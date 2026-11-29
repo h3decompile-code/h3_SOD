@@ -6,15 +6,24 @@ namespace h3::combat {
 
 namespace {
 
-bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
-    return game::WearsArtifact(h, artifact, *c.tables);
+// A double-wide stack's attack directions: the 6 hex sides and 6, 7 (its two ends).
+constexpr int32_t kWideDirections = 8;
+// Bits 6 and 7 of an attack mask: the two ends, never valid for a single-hex stack.
+constexpr uint32_t kWideEndDirectionBits = 0xc0u;
+// The castle's tower stacks' positions and their redraw marks (+0x2c..0x2e: turretAnimation[keep, lower, upper]).
+constexpr int32_t kLowerTowerHex = 0xfb, kKeepHex = 0xfe, kUpperTowerHex = 0xff;
+constexpr size_t kRedrawKeep = 0x2c, kRedrawLowerTower = 0x2d, kRedrawUpperTower = 0x2e;
+
+// A cast rather than Raw(): a call here (Wears is inlined into its callers) could change MSVC's inlining.
+bool Wears(const game::HeroState& h, ArtifactId artifact, const CombatContext& c) {
+    return game::WearsArtifact(h, static_cast<int32_t>(artifact), *c.tables);
 }
 
 bool OnGrid(int32_t hex) { return hex >= 0 && hex < kHexCount; }
 
 // The stack at flat index side * 21 + index of army[2][21] (nullptr outside the array).
 const BattleStack* Flat(const Battle& b, int32_t flat) {
-    if (flat < 0 || flat >= 2 * kStacksPerSide) return nullptr;
+    if (flat < 0 || flat >= kSides * kStacksPerSide) return nullptr;
     return &b.stacks[size_t(flat / kStacksPerSide)][size_t(flat % kStacksPerSide)];
 }
 
@@ -57,20 +66,22 @@ void SetupAdjacency(Battle& b) {
         for (int32_t d = 0; d < kHexDirections; ++d) {
             int16_t& out = b.adjacency[size_t(hex * kHexDirections + d)];
             // The edge columns only get the neighbours on their inner side (column 0: 0..2, column 16: 3..5).
-            if ((col == 0 && d >= 3) || (col == 16 && d < 3)) {
+            if ((col == 0 && d >= 3) || (col == kHexColumns - 1 && d < 3)) {
                 out = -1;
                 continue;
             }
             int32_t n = 0;
             switch (d) {
-            case 0: n = even ? hex - 16 : hex - 17; break;
+            case 0: n = even ? hex - (kHexColumns - 1) : hex - kHexColumns; break;
             case 1: n = hex + 1; break;
-            case 2: n = even ? hex + 18 : hex + 17; break;
-            case 3: n = even ? hex + 17 : hex + 16; break;
+            case 2: n = even ? hex + (kHexColumns + 1) : hex + kHexColumns; break;
+            case 3: n = even ? hex + kHexColumns : hex + (kHexColumns - 1); break;
             case 4: n = hex - 1; break;
-            default: n = even ? hex - 17 : hex - 18; break;
+            default: n = even ? hex - kHexColumns : hex - (kHexColumns + 1); break;
             }
-            out = (n < 0 || n >= kHexCount || n % kHexColumns == 0 || n % kHexColumns == 16) ? int16_t(-1) : int16_t(n);
+            out = (n < 0 || n >= kHexCount || n % kHexColumns == 0 || n % kHexColumns == kHexColumns - 1)
+                      ? int16_t(-1)
+                      : int16_t(n);
         }
     }
 }
@@ -130,7 +141,7 @@ StackRef CellStack(const Battle& b, int32_t hex) {
     const int8_t side = b.field.cellSide[size_t(hex)];
     if (side < 0) return r;
     const int32_t flat = side * kStacksPerSide + b.field.cellIndex[size_t(hex)];
-    if (flat < 0 || flat >= 2 * kStacksPerSide) {
+    if (flat < 0 || flat >= kSides * kStacksPerSide) {
         r.side = kBadSide;
         return r;
     }
@@ -178,10 +189,10 @@ std::optional<bool> EnemyAdjacent(const Battle& b, StackRef self, StackRef excep
 // army::canShoot 0x442610 (0x442e90).
 std::optional<bool> CanShoot(const Battle& b, StackRef self, StackRef except, const CombatContext& c) {
     const BattleStack& s = b.At(self);
-    if (s.type == 0x92 || s.type == kArrowTower) return true;
+    if (IsCreature(s, CreatureId::Ballista) || s.type == kArrowTower) return true;
     if (!(s.info.flags & kShooter) || s.info.shots <= 0) return false;
     const game::HeroState* h = Controller(s, b.field);
-    if (!h || !Wears(*h, 137, c)) {  // the Bow of the Sharpshooter lets a stack shoot next to enemies
+    if (!h || !Wears(*h, ArtifactId::BowOfTheSharpshooter, c)) {  // it lets a stack shoot next to enemies
         std::optional<bool> adj = EnemyAdjacentToHex(b, self, s.position, except);
         if (!adj) return std::nullopt;
         if (*adj) return false;
@@ -191,7 +202,8 @@ std::optional<bool> CanShoot(const Battle& b, StackRef self, StackRef except, co
             if (*adj) return false;
         }
     }
-    if (s.spellDuration[kSpellForgetfulness] != 0 && s.forgetfulnessLevel >= 2) return false;
+    if (s.spellDuration[kSpellForgetfulness] != 0 && s.forgetfulnessLevel >= Raw(SecondarySkillLevel::Advanced))
+        return false;
     return true;
 }
 
@@ -254,8 +266,8 @@ std::optional<bool> ValidAttack(const Battle& b, StackRef self, int32_t hex, int
 // army::getAttackMask 0x524010 (0x523e50).
 std::optional<uint32_t> AttackMask(const Battle& b, StackRef self, int32_t hex, int32_t mode, int32_t target) {
     const bool wide = (b.At(self).info.flags & kDoubleWide) != 0;
-    uint32_t mask = wide ? 0u : 0xc0u;
-    const int32_t n = wide ? 8 : 6;
+    uint32_t mask = wide ? 0u : kWideEndDirectionBits;
+    const int32_t n = wide ? kWideDirections : kHexDirections;
     for (int32_t d = 0; d < n; ++d) {
         const std::optional<bool> v = ValidAttack(b, self, hex, d, mode, target);
         if (!v) return std::nullopt;
@@ -269,8 +281,8 @@ std::optional<int32_t> DirectionToHex(const Battle& b, const BattleStack& s, int
                                       int32_t targetHex) {
     const int32_t other =
         (target.info.flags & kDoubleWide) ? targetHex + (target.orientation != 0 ? 1 : -1) : targetHex;
-    for (int32_t d = 0; d < 8; ++d) {
-        if (d >= 6 && !(s.info.flags & kDoubleWide)) continue;
+    for (int32_t d = 0; d < kWideDirections; ++d) {
+        if (d >= kHexDirections && !(s.info.flags & kDoubleWide)) continue;
         const std::optional<int32_t> n = AdjacentHex(s, b, hex, d);
         if (!n) return std::nullopt;
         if (*n == targetHex || *n == other) return d;
@@ -281,15 +293,15 @@ std::optional<int32_t> DirectionToHex(const Battle& b, const BattleStack& s, int
 // army::getAttackDirection(hex, target) 0x4455d0 (0x445e50).
 std::optional<int32_t> DirectionToStack(const Battle& b, const BattleStack& s, int32_t hex, StackRef target) {
     int32_t found = -1;
-    for (int32_t d = 0; d < 8; ++d) {
-        if (d >= 6 && !(s.info.flags & kDoubleWide)) continue;
+    for (int32_t d = 0; d < kWideDirections; ++d) {
+        if (d >= kHexDirections && !(s.info.flags & kDoubleWide)) continue;
         const std::optional<int32_t> n = AdjacentHex(s, b, hex, d);
         if (!n) return std::nullopt;
         if (!OnGrid(*n)) continue;
         const StackRef o = CellStack(b, *n);
         if (o.Bad()) return std::nullopt;
         if (o != target) continue;
-        if (d > 5 || (s.orientation == 0) == (d >= 3)) return d;
+        if (d > kHexDirections - 1 || (s.orientation == 0) == (d >= 3)) return d;
         if (found == -1) found = d;
     }
     return found;
@@ -324,7 +336,7 @@ bool TurnStack(Battle& b, StackRef self) {
 // combatManager::resetHitByCreature 0x465bc0 (0x466170): stacks 0..19 of each side.
 void ResetHitByCreature(Battle& b) {
     for (auto& side : b.stacks)
-        for (int i = 0; i < 20; ++i) side[size_t(i)].hitThisAttack = 0;
+        for (int i = 0; i < kSideStacks; ++i) side[size_t(i)].hitThisAttack = 0;
 }
 
 // combatManager::resetLimitCreature 0x493290 (0x4934e0).
@@ -336,9 +348,9 @@ void ResetLimitCreature(Battle& b) {
 // combatManager::markTowerForEffect 0x46a040 (0x46a5f0).
 void MarkTower(Battle& b, const BattleStack& tower) {
     switch (tower.position) {
-    case 0xfb: b.redraw[0x2d] = 1; break;
-    case 0xfe: b.redraw[0x2c] = 1; break;
-    case 0xff: b.redraw[0x2e] = 1; break;
+    case kLowerTowerHex: b.redraw[kRedrawLowerTower] = 1; break;
+    case kKeepHex: b.redraw[kRedrawKeep] = 1; break;
+    case kUpperTowerHex: b.redraw[kRedrawUpperTower] = 1; break;
     default: break;
     }
 }
@@ -350,7 +362,7 @@ bool MarkRedraw(Battle& b, int32_t side, int32_t index) {
         MarkTower(b, *s);
         return true;
     }
-    const int32_t flat = side * 20 + index;
+    const int32_t flat = side * kSideStacks + index;
     if (flat < 0 || flat >= int32_t(b.redraw.size())) return false;
     b.redraw[size_t(flat)] = 1;
     return true;
@@ -395,8 +407,8 @@ void EraseLink(std::vector<StackRef>& v, StackRef r) {
 // army::addAura 0x43e790 (0x43f010).
 bool AddAura(Battle& b, StackRef self) {
     const BattleStack& s = b.At(self);
-    const bool unicorn = s.type == 0x18 || s.type == 0x19;
-    for (int32_t d = (s.info.flags & kDoubleWide) ? 7 : 5; d >= 0; --d) {
+    const bool unicorn = IsCreature(s, CreatureId::Unicorn) || IsCreature(s, CreatureId::WarUnicorn);
+    for (int32_t d = (s.info.flags & kDoubleWide) ? kWideDirections - 1 : kHexDirections - 1; d >= 0; --d) {
         const std::optional<int32_t> n = AdjacentHex(s, b, s.position, d);
         if (!n) return false;
         if (!OnGrid(*n)) continue;
@@ -404,7 +416,8 @@ bool AddAura(Battle& b, StackRef self) {
         if (o.Bad()) return false;
         if (o.Null()) continue;
         const BattleStack& u = b.At(o);
-        if ((u.type == 0x18 || u.type == 0x19) && ControllingSide(u) == s.side && !(u.info.flags & kStackGone)) {
+        if ((IsCreature(u, CreatureId::Unicorn) || IsCreature(u, CreatureId::WarUnicorn)) &&
+            ControllingSide(u) == s.side && !(u.info.flags & kStackGone)) {
             if (!Contains(b.Links(o).auraTargets, self)) b.Links(o).auraTargets.push_back(self);
             if (!Contains(b.Links(self).auraSources, o)) b.Links(self).auraSources.push_back(o);
         }

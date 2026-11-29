@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "h3/core/random.h"
+#include "h3/rmg/rmg_ids.h"
 #include "h3/rmg/rmg_template.h"
 #include "h3/rmg/terrain_painter.h"
 #include "h3/rmg/voronoi.h"
@@ -43,7 +44,7 @@ struct Zone {
     MapPosition primaryTownEntrance;
     bool hasPrimaryTown = false;
     int32_t questPlacementScore = 0;     // +0x40
-    int32_t objectCountByType[232]{};
+    int32_t objectCountByType[kRmgObjectTypeCount]{};
     std::vector<int16_t> zoneDistances;  // +0x3e4: steps through the connection graph to each original zone
     std::vector<Point> boundary;         // +0x3f4: the clipped polygon's vertices
     std::vector<Point> entrances;        // +0x404: connection entrances
@@ -73,7 +74,7 @@ struct MapCell {
     uint16_t cost = 32700, zonePathCost = 32700;
     uint16_t objectDistance = 32700;
     int8_t zone = -1, connectionZone = -1;
-    int8_t terrain = 8, frame = 21, riverType = 0, riverFrame = 0, roadType = 0, roadFrame = 0;
+    int8_t terrain = kRmgTerrainWater, frame = kRmgWaterBaseFrame, riverType = 0, riverFrame = 0, roadType = 0, roadFrame = 0;
     uint8_t blockedDirections = 0, connectionDirection = 0;
     bool flipX = false, flipY = false, riverFlipX = false, riverFlipY = false, roadFlipX = false, roadFlipY = false;
     bool coastal = false, objectEntrance = false, placementOutline = false, connectionVisited = false;
@@ -89,7 +90,7 @@ struct MapCell {
     void SetTerrain(int32_t newTerrain, int32_t newFrame, bool newFlipX, bool newFlipY) {
         terrain = int8_t(newTerrain), frame = int8_t(newFrame), flipX = newFlipX, flipY = newFlipY;
     }
-    bool IsPassable() const { return passable && terrain != 9; }
+    bool IsPassable() const { return passable && terrain != kRmgTerrainRock; }
     // setObstacleFill / setPathClearance: a border connection's cells keep their marks; setting one clears the other.
     void SetObstacleFill(bool v) {
         if (connectionPresent) return;
@@ -172,8 +173,8 @@ struct ZoneLayout : CellGrid {
     }
     int32_t waterContent = kWaterNormal;
     int32_t mapVersion = kMapSod;
-    int32_t playerIndexMap[9]{-1, -1, -1, -1, -1, -1, -1, -1, -1};  // +1-based template player -> seat
-    int32_t townChoices[8]{-1, -1, -1, -1, -1, -1, -1, -1};
+    int32_t playerIndexMap[kRmgPlayerCount + 1]{-1, -1, -1, -1, -1, -1, -1, -1, -1};  // +1-based template player -> seat
+    int32_t townChoices[kRmgPlayerCount]{-1, -1, -1, -1, -1, -1, -1, -1};
     std::vector<std::unique_ptr<Zone>> zones;
 };
 
@@ -225,6 +226,6 @@ private:
 };
 
 // g_rmgDirections 0x69cdc0: east first, clockwise (a C++ global the stand does not construct).
-extern const int32_t kRmgDirections[8][2];
+extern const int32_t kRmgDirections[kRmgDirectionCount][2];
 
 }  // namespace h3::rmg

@@ -23,18 +23,22 @@
 
 #include "h3/game/artifacts.h"
 #include "h3/game/creatures.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/map/newmap.h"
 #include "h3/map/newmap_tail.h"
 
 namespace h3::town {
 
+constexpr int kMarketEfficiencyRows = 11;  // the efficiency tables' rows: markets owned 0..10
+constexpr int kGiveRecipientSlots = 7;     // the give window's slots: the players other than the local one
+
 // g_artifactMarketValues 0x68c490 + 2 (u16[7]), g_artifactPurchaseEfficency 0x678370 and g_creatureSaleEfficency
 // 0x67839c (float[11]); the resource market values and g_tradingPostEfficency are adv::kMarketValues and
 // adv::kTradingPostEfficiency.
-extern const std::array<int32_t, 7> kArtifactMarketValues;
-extern const std::array<float, 11> kArtifactPurchaseEfficiency;
-extern const std::array<float, 11> kCreatureSaleEfficiency;
+extern const std::array<int32_t, game::kResourceCount> kArtifactMarketValues;
+extern const std::array<float, kMarketEfficiencyRows> kArtifactPurchaseEfficiency;
+extern const std::array<float, kMarketEfficiencyRows> kCreatureSaleEfficiency;
 
 // The windows (g_marketWindow) and the sources (g_marketSource).
 enum MarketWindow : int32_t { kTradeWindow = 0, kGiveWindow = 1, kBuyWindow = 2, kSellArtifactWindow = 3,
@@ -56,7 +60,7 @@ struct Market {
     int32_t maxTradeUnits = 0;      // g_maxTradeUnits 0x6aaa94
     int32_t rightAmount = 0;        // g_rightAmount 0x6aaab0
     uint8_t backpackStart = 0;      // g_backpackStart 0x6aaa70
-    std::array<int32_t, 7> recipients{};  // TGiveResourceWindow +0x64: the players of the give window's slots
+    std::array<int32_t, kGiveRecipientSlots> recipients{};  // TGiveResourceWindow +0x64: the players of the give window's slots
     int32_t recipientCount = 0;
     int32_t dialogReturn = 0;       // g_windowManager->m_dialogReturn after a tab
 };

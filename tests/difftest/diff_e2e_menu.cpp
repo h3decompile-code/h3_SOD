@@ -668,13 +668,13 @@ TEST(Zz_E2EMenuCase) {
     const std::string which = Env("H3_E2E_MENU_CASE");
     if (which.empty()) SKIP("run by Diff_E2EMenu");
     if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
-    const size_t k = size_t(std::atoi(which.c_str()));
-    if (k >= sizeof kCases / sizeof kCases[0]) SKIP("no such case");
-    Case c = kCases[k];
+    const size_t caseIndex = size_t(std::atoi(which.c_str()));
+    if (caseIndex >= sizeof kCases / sizeof kCases[0]) SKIP("no such case");
+    Case c = kCases[caseIndex];
     // H3_E2E_MAP: another test map for this case's script (a path under Maps).
     const std::string mapOverride = Env("H3_E2E_MAP");
     if (!mapOverride.empty()) c.map = mapOverride.c_str();
-    std::printf("  case %zu: %s\n", k, c.map ? c.map : "a random map");
+    std::printf("  case %zu: %s\n", caseIndex, c.map ? c.map : "a random map");
     const std::string root = MakeRoot(c);
     CHECK(!root.empty());
     if (root.empty()) return;

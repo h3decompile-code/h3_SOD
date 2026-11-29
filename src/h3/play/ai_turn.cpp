@@ -103,10 +103,7 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     w.gw.creatures = d.creatures;
     w.gw.townConstants = d.townConstants;
     w.gw.tables = d.tables;
-    w.gw.heroes = &game.heroes;
-    w.gw.towns = &game.towns;
-    w.gw.players = &game.players;
-    w.gw.playerTowns = &game.playerTowns;
+    w.gw.game = model::GameOf(game);
     w.gw.body = &game.map.map.body;
     w.tc.ai = &session.ai;
     w.tc.world.game = &game;
@@ -602,24 +599,19 @@ void AiTurn::Refresh() {
         w.lev.goldValue[size_t(p)] = session_.ai[size_t(p)].resourceValue[6];
     }
     // The search world's and the hero world's copies (the lighthouse changes the mobility at sea; hiring).
-    w.hw = map::HeroWorldOf(game, false);
-    for (int p = 0; p < 8; ++p) {
-        adv::SearchWorld::Player& sp = w.sw.players[size_t(p)];
-        sp.townCount = game.playerTowns[size_t(p)].count;
-        sp.towns = game.playerTowns[size_t(p)].towns;
-        sp.isHuman = game.players[size_t(p)].human;
-    }
-    for (size_t i = 0; i < w.sw.heroOwner.size(); ++i) w.sw.heroOwner[i] = int8_t(game.map.scenario.heroOwner[i]);
     // The checks' copies too: endTurn's town checks search after the turn's captures (enterTown's castle gates read
     // the hero's player's towns as they are then, the original's playerData).
+    w.hw = map::HeroWorldOf(game, false);
     w.checkHeroWorld = map::HeroWorldOf(game, false);
-    for (int p = 0; p < 8; ++p) {
-        adv::SearchWorld::Player& sp = w.csw.players[size_t(p)];
-        sp.townCount = game.playerTowns[size_t(p)].count;
-        sp.towns = game.playerTowns[size_t(p)].towns;
-        sp.isHuman = game.players[size_t(p)].human;
+    for (adv::SearchWorld* sw : {&w.sw, &w.csw}) {
+        for (int p = 0; p < map::kPlayerCount; ++p) {
+            adv::SearchWorld::Player& sp = sw->players[size_t(p)];
+            sp.townCount = game.playerTowns[size_t(p)].count;
+            sp.towns = game.playerTowns[size_t(p)].towns;
+            sp.isHuman = game.players[size_t(p)].human;
+        }
+        for (size_t i = 0; i < sw->heroOwner.size(); ++i) sw->heroOwner[i] = int8_t(game.map.scenario.heroOwner[i]);
     }
-    for (size_t i = 0; i < w.csw.heroOwner.size(); ++i) w.csw.heroOwner[i] = int8_t(game.map.scenario.heroOwner[i]);
 }
 
 int AiTurn::Run() {

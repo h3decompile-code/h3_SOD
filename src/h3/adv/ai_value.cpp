@@ -1,12 +1,35 @@
 #include "h3/adv/ai_value.h"
 
+#include "h3/combat/combat_ids.h"
 #include "h3/core/crt.h"
+#include "h3/model/ids.h"
 
 namespace h3::adv {
 
+namespace {
+
+// The quest's class (map::Quest::type; the getType of type_quest's nine subclasses).
+enum QuestKind : int32_t {
+    kQuestExperienceLevel = 1,
+    kQuestPrimarySkills = 2,
+    kQuestDefeatHero = 3,
+    kQuestDefeatMonster = 4,
+    kQuestArtifacts = 5,
+    kQuestCreatures = 6,
+    kQuestResources = 7,
+    kQuestBeHero = 8,
+    kQuestBelongToPlayer = 9,
+};
+
+constexpr int32_t kPrimarySkillCount = content::IdTraits<content::PrimarySkill>::kOriginalCount;  // 4
+constexpr int32_t kSpellPower = content::Raw(content::PrimarySkill::SpellPower);  // power and knowledge: at least 1
+constexpr int32_t kPrimarySkillCap = 99;
+
+}  // namespace
+
 int32_t AiResourceCost(const AiPlayer& p, const int32_t* cost) {
     int32_t total = 0;
-    for (int i = 0; i < 7; ++i) total = Ftol(double(cost[i]) * p.resourceValue[size_t(i)] + double(total));
+    for (int i = 0; i < model::kClassicResourceCount; ++i) total = Ftol(double(cost[i]) * p.resourceValue[size_t(i)] + double(total));
     return total;
 }
 
@@ -29,7 +52,7 @@ namespace {
 
 int32_t CreatureTotal(const game::HeroState& h, int32_t type) {  // armyGroup::getCreatureTotal
     uint32_t total = 0;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < combat::kHeroArmySlots; ++k)
         if (h.armyTypes[k] == type) total += uint32_t(h.armyCounts[k]);
     return int32_t(total);
 }
@@ -37,43 +60,43 @@ int32_t CreatureTotal(const game::HeroState& h, int32_t type) {  // armyGroup::g
 }  // namespace
 
 std::optional<bool> QuestIsSatisfied(const map::Quest& q, const QuestState& s, const game::HeroState& h,
-                                     const std::array<int32_t, 7>* ownerResources) {
+                                     const std::array<int32_t, model::kClassicResourceCount>* ownerResources) {
     switch (q.type) {
-    case 1:
+    case kQuestExperienceLevel:
         return int32_t(q.value) <= h.level;
-    case 2:
-        for (int k = 0; k < 4; ++k) {
+    case kQuestPrimarySkills:
+        for (int k = 0; k < kPrimarySkillCount; ++k) {
             const int8_t skill = h.primarySkill[k];
-            const int32_t have = skill > 99 ? 99 : skill > 0 ? skill : (k >= 2 ? 1 : 0);
+            const int32_t have = skill > kPrimarySkillCap ? kPrimarySkillCap : skill > 0 ? skill : (k >= kSpellPower ? 1 : 0);
             if (have < int8_t(q.primary[size_t(k)])) return false;
         }
         return true;
-    case 3:
+    case kQuestDefeatHero:
         if (h.owner < 0) return false;
         return ((1u << (h.owner & 31)) & s.defeatedBy) != 0;
-    case 4:
+    case kQuestDefeatMonster:
         if (h.owner < 0) return false;
         return h.owner == s.killer;
-    case 5:
+    case kQuestArtifacts:
         if (q.artifacts.empty()) return false;
         for (const int32_t a : q.artifacts)
             if (!HasArtifact(h, a)) return false;
         return true;
-    case 6:
+    case kQuestCreatures:
         if (q.creatureTypes.empty()) return false;
         if (q.creatureCounts.size() < q.creatureTypes.size()) return std::nullopt;
         for (size_t i = 0; i < q.creatureTypes.size(); ++i)
             if (CreatureTotal(h, q.creatureTypes[i]) < q.creatureCounts[i]) return false;
         return true;
-    case 7:
+    case kQuestResources:
         if (h.owner < 0) return false;
         if (!ownerResources) return std::nullopt;
-        for (size_t i = 0; i < 7; ++i)
+        for (size_t i = 0; i < size_t(model::kClassicResourceCount); ++i)
             if (q.resources[i] > (*ownerResources)[i]) return false;
         return true;
-    case 8:
+    case kQuestBeHero:
         return h.id == int32_t(q.value);
-    case 9:
+    case kQuestBelongToPlayer:
         return h.owner == int32_t(q.value);
     default:
         return std::nullopt;
@@ -83,9 +106,10 @@ std::optional<bool> QuestIsSatisfied(const map::Quest& q, const QuestState& s, c
 std::optional<int32_t> QuestAiPaymentValue(const map::Quest& q, int32_t player, const std::vector<game::CreatureInfo>& creatures,
                                            const AiPlayer* playerData, const ArtifactValue& artifactValue) {
     switch (q.type) {
-    case 1: case 2: case 3: case 4: case 8: case 9:
+    case kQuestExperienceLevel: case kQuestPrimarySkills: case kQuestDefeatHero: case kQuestDefeatMonster:
+    case kQuestBeHero: case kQuestBelongToPlayer:
         return 0;
-    case 5: {
+    case kQuestArtifacts: {
         uint32_t total = 0;
         for (const int32_t a : q.artifacts) {
             if (!artifactValue) return std::nullopt;
@@ -95,7 +119,7 @@ std::optional<int32_t> QuestAiPaymentValue(const map::Quest& q, int32_t player, 
         }
         return int32_t(total);
     }
-    case 6: {
+    case kQuestCreatures: {
         if (q.creatureCounts.size() < q.creatureTypes.size()) return std::nullopt;
         uint32_t total = 0;
         for (size_t i = 0; i < q.creatureTypes.size(); ++i) {
@@ -105,7 +129,7 @@ std::optional<int32_t> QuestAiPaymentValue(const map::Quest& q, int32_t player, 
         }
         return int32_t(total);
     }
-    case 7:
+    case kQuestResources:
         if (!playerData) return std::nullopt;
         return AiResourceCost(*playerData, q.resources.data());
     default:

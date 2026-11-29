@@ -15,7 +15,7 @@ namespace h3::adv::visit {
 namespace {
 
 constexpr int32_t kAdmiralsHat = 0x88, kSeaCaptainsHat = 0x7b;
-constexpr uint32_t kBoatFlag = 0x40000, kSpeedCheat = 0x1000000;
+constexpr uint32_t kBoatFlag = hero_flag::kInBoat, kSpeedCheat = hero_flag::kSpeedCheat;
 
 }  // namespace
 
@@ -72,7 +72,7 @@ int Visit::CheckAdjacentMon() {
     if (p->currentHero < 0 || size_t(p->currentHero) >= g.heroes.size())
         return Refuse("checkAdjacentMon: no current hero (the original reads through NULL)");
     HeroState& x = g.heroes[size_t(p->currentHero)];
-    uint32_t monster = 0x3cff00ffu;
+    uint32_t monster = kSearchNoPoint;
     if (!FindAdjacentMonster(*w.context->sw, MakePoint(x.x, x.y, x.z), monster, monster)) return 0;
     StopCursor(*w.context, true);
     x.destY = -1;
@@ -111,11 +111,11 @@ std::optional<bool> Visit::RandomLith(const std::vector<uint32_t>& points, int32
         const int64_t i = (int64_t(PointZ(pt)) * b.size + PointY(pt)) * b.size + PointX(pt);
         if (i < 0 || i >= int64_t(b.cells.size())) return std::nullopt;
         const map::MapCell& c = b.cells[size_t(i)];
-        if (c.objectType == o::kHero && (c.flags & 0x1000)) {
+        if (c.objectType == o::kHero && (c.flags & cell_flag::kTrigger)) {
             if (c.setup >= g.heroes.size()) return std::nullopt;
             if (!game::OnSameTeam(g, g.heroes[c.setup].owner, w.localPlayer)) return true;
         }
-        return c.objectType == exitType && c.setup != excluded && (c.flags & 0x1000);
+        return c.objectType == exitType && c.setup != excluded && (c.flags & cell_flag::kTrigger);
     };
     int32_t count = 0;
     for (const uint32_t pt : points) {
@@ -191,30 +191,49 @@ int Visit::Monolith(bool twoWay) {
 
 // The whirlpool (advManager::doWhirlpool 0x4acaa0 (ENG 0x4ac790) inlined before the exit): a human owner's hero
 // without the Sea Captain's Hat loses half its weakest stack (by count · fight value; a lone stack keeps one), with a
-// message; then a random other whirlpool's exit.
+// message; then a random other whirlpool's exit. SoD_SP's FixCreaturesOverflow chooses the stack by a 64-bit product
+// (mod::WhirlpoolWide).
 int Visit::Whirlpool() {
     if (game::IsHuman(g, h.owner) && !game::WearsArtifact(h, kSeaCaptainsHat, *w.own->tables)) {
         int32_t weakest = -1, weakestValue = 99999999;
         const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
-        for (int k = 0; k < 7; ++k) {
+        int stacks = 0;
+        for (const int32_t type : h.armyTypes) stacks += type != -1;  // armyGroup::getNumArmies
+        // SoD_SP's FixCreaturesOverflow (HiHook 0x4ac790, handler 0x1000f150): the least unsigned 64-bit product
+        // (`wideWeakest`); without a stack it returns before the loop; none chosen: no loss and no message.
+        const bool wide = mod::WhirlpoolWide();
+        int32_t wideWeakest = -1;
+        uint64_t least = UINT64_MAX;
+        for (int k = 0; k < game::kArmySlotCount && !(wide && stacks == 0); ++k) {
             if (h.armyCounts[k] <= 0) continue;
             if (h.armyTypes[k] < 0 || size_t(h.armyTypes[k]) >= cr.size()) return Refuse("whirlpool: a creature past the table");
-            const int32_t v = int32_t(uint32_t(h.armyCounts[k]) * uint32_t(cr[size_t(h.armyTypes[k])].fightValue));
+            const int32_t fight = cr[size_t(h.armyTypes[k])].fightValue;
+            const int32_t v = int32_t(uint32_t(h.armyCounts[k]) * uint32_t(fight));
             if (v < weakestValue) {
                 weakest = k;
                 weakestValue = v;
             }
+            const uint64_t wv = uint64_t(int64_t(h.armyCounts[k]) * int64_t(fight));
+            if (wv < least) {
+                wideWeakest = k;
+                least = wv;
+            }
         }
-        int stacks = 0;
-        for (int k = 0; k < 7; ++k) stacks += h.armyTypes[k] != -1;
-        if (weakest < 0) return Refuse("whirlpool: no stack with troops (the original indexes −1)");
-        if (stacks > 1) {
-            h.armyCounts[weakest] >>= 1;
-            if (h.armyCounts[weakest] == 0) h.armyTypes[weakest] = -1;
-        } else if (h.armyCounts[weakest] > 1) {
-            h.armyCounts[weakest] >>= 1;
+        if (wide) {
+            if (wideWeakest != weakest) mod::NoteChange("FixCreaturesOverflow: doWhirlpool");
+            weakest = wideWeakest;
         }
-        if (Message(Event(168)) != 0) return kNotReproduced;
+        if (weakest >= 0) {
+            if (stacks > 1) {
+                h.armyCounts[weakest] >>= 1;
+                if (h.armyCounts[weakest] == 0) h.armyTypes[weakest] = -1;
+            } else if (h.armyCounts[weakest] > 1) {
+                h.armyCounts[weakest] >>= 1;
+            }
+            if (Message(Event(168)) != 0) return kNotReproduced;
+        } else if (!wide) {
+            return Refuse("whirlpool: no stack with troops (the original indexes −1)");
+        }
     }
     uint32_t to = 0;
     const std::optional<bool> found = RandomLith(g.lists.whirlpools, o::kWhirlpool, cell->setup, to);
@@ -239,7 +258,7 @@ int Visit::SubterraneanGate() {
         const int64_t i = (int64_t(PointZ(to)) * b.size + PointY(to)) * b.size + PointX(to);
         if (i < 0 || i >= int64_t(b.cells.size())) return Refuse("gate: a cell past the map");
         const map::MapCell& c = b.cells[size_t(i)];
-        if (!(c.objectType == o::kHero && (c.flags & 0x1000)) && c.objectType != o::kSubterraneanGate) to = 0x3cff00ffu;
+        if (!(c.objectType == o::kHero && (c.flags & cell_flag::kTrigger)) && c.objectType != o::kSubterraneanGate) to = kSearchNoPoint;
     }
     if ((to & 0x3ff) == 0xff) return Message(Event(153));
     return TeleportOut(to, false);

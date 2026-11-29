@@ -703,7 +703,15 @@ void CombatStartRun(int mode) {
                 ours.b.view = &openView;
             }
         }
+#ifdef H3_HD_STAND
+        // The HD stand's mod asks game::isMultiplayer through the image's g_remoteOn (mod::MultiplayerProbe): during
+        // our open it holds what the image's network open below gets.
+        *At<uint32_t>(ca::kNetwork) = Eng() && it % 6 == 4 && rightPlayer >= 0 ? 1u : 0u;
+#endif
         if (set) opened = OpenBattle(ours.b, ourIn, loop, c, rng, globalsOurs, &trace);
+#ifdef H3_HD_STAND
+        *At<uint32_t>(ca::kNetwork) = 0;
+#endif
         const std::vector<std::string> oursVisible = g_visibleTrace;
         ours.b.view = nullptr;
         ours.b.field.hidden = true;

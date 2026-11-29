@@ -7,8 +7,21 @@ namespace h3::combat {
 
 namespace {
 
-bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
-    return game::WearsArtifact(h, artifact, *c.tables);
+// Immediates of the damage code (balance; the .rdata constants are in battle_stack.h).
+constexpr int32_t kDeathBlowChance = 20;      // Dread Knight: percent
+constexpr int32_t kGoldGolemPercent = 15;     // the spell damage a Gold Golem takes
+constexpr int32_t kDiamondGolemDivisor = 20;  // a Diamond Golem takes 1/20
+constexpr int32_t kTopCreatureLevel = 6;     // creature levels 0..6
+constexpr int32_t kShotRangeHexes = 10;      // a shot farther than this is not optimal (half damage)
+constexpr int32_t kSlayerAttack = 8;         // Slayer's attack bonus against its kings
+constexpr int32_t kMoatDefensePenalty = 3;   // defense lost by a stack standing in the moat
+constexpr int32_t kPrimarySkillCap = 99;     // the ballista's damage reads the hero's attack up to 99
+constexpr int32_t kDamageRolls = 10;         // more creatures than this: 10 rolls scaled to the count
+constexpr int32_t kLuckChanceCap = 3;        // luck above 3 rolls as 3
+constexpr int32_t kLuckDie = 24;             // good luck: luck in 24
+
+bool Wears(const game::HeroState& h, ArtifactId artifact, const CombatContext& c) {
+    return game::WearsArtifact(h, Raw(artifact), *c.tables);
 }
 
 const game::HeroSpecialty& Spec(const game::HeroState& h, const CombatContext& c) {
@@ -21,12 +34,12 @@ int32_t Sub(int32_t a, int32_t b) { return int32_t(uint32_t(a) - uint32_t(b)); }
 int32_t Mul(int32_t a, int32_t b) { return int32_t(uint32_t(a) * uint32_t(b)); }
 
 // A secondary skill factor with the skill specialty: (level * 0.05f + 1) * f, rounded to a float (x87, FSTP float).
-float SkillFactor(const game::HeroState& h, const float* table, int skill, const CombatContext& c) {
-    const int8_t level = h.secSkill[skill];
-    float f = table[level + 128];
+float SkillFactor(const game::HeroState& h, const float* table, SecondarySkill skill, const CombatContext& c) {
+    const int8_t level = h.secSkill[Raw(skill)];
+    float f = table[level + kSignedByteBias];
     if (level > 0) {
         const game::HeroSpecialty& spec = Spec(h, c);
-        if (spec.type == 0 && spec.bonusId == skill)
+        if (spec.type == Raw(SpecialtyType::Skill) && spec.bonusId == Raw(skill))
             f = float((double(float(h.level)) * double(kLevelStep) + double(kOneF)) * double(f));
     }
     return f;
@@ -66,22 +79,22 @@ std::string FormatRounded(int32_t value, int32_t reference) {  // formatRounded 
 }  // namespace
 
 float ArcheryFactor(const game::HeroState& h, const CombatContext& c) {
-    float f = c.constants->archery[h.secSkill[1] + 128];
-    if (h.secSkill[1] > 0) {
-        f = SkillFactor(h, c.constants->archery, 1, c);
-        if (Wears(h, 60, c)) f = float(double(f) + double(kLevelStep));     // Bow of Elven Cherrywood
-        if (Wears(h, 61, c)) f = float(double(f) + double(kBowstring));     // Bowstring of the Unicorn's Mane
-        if (Wears(h, 62, c)) f = float(double(f) + double(kAngelFeather));  // Angel Feather Arrows
+    float f = c.constants->archery[h.secSkill[Raw(SecondarySkill::Archery)] + kSignedByteBias];
+    if (h.secSkill[Raw(SecondarySkill::Archery)] > 0) {
+        f = SkillFactor(h, c.constants->archery, SecondarySkill::Archery, c);
+        if (Wears(h, ArtifactId::BowOfElvenCherrywood, c)) f = float(double(f) + double(kLevelStep));     // Bow of Elven Cherrywood
+        if (Wears(h, ArtifactId::BowstringOfTheUnicornsMane, c)) f = float(double(f) + double(kBowstring));     // Bowstring of the Unicorn's Mane
+        if (Wears(h, ArtifactId::AngelFeatherArrows, c)) f = float(double(f) + double(kAngelFeather));  // Angel Feather Arrows
     }
     return f;
 }
 
 float OffenseFactor(const game::HeroState& h, const CombatContext& c) {
-    return SkillFactor(h, c.constants->offense, 22, c);
+    return SkillFactor(h, c.constants->offense, SecondarySkill::Offense, c);
 }
 
 double ArmorerFactor(const game::HeroState& h, const CombatContext& c) {
-    float f = SkillFactor(h, c.constants->armorer, 23, c);
+    float f = SkillFactor(h, c.constants->armorer, SecondarySkill::Armorer, c);
     if (f > kOneF) f = 1.0f;
     return double(kOneF) - double(f);
 }
@@ -89,26 +102,26 @@ double ArmorerFactor(const game::HeroState& h, const CombatContext& c) {
 std::optional<int32_t> HeroSpellBonus(const game::HeroState& h, int32_t spell, int32_t creatureLevel, int32_t base,
                                       const CombatContext& c) {
     const game::HeroSpecialty& spec = Spec(h, c);
-    if (spec.type != 3 || spec.bonusId != spell) return 0;
-    switch (spell) {
-    case 13:  // Fire Wall
+    if (spec.type != Raw(SpecialtyType::Spell) || spec.bonusId != spell) return 0;
+    switch (FromRaw<SpellId>(spell)) {
+    case SpellId::FireWall:
         return base;
-    case 15:  // Magic Arrow
+    case SpellId::MagicArrow:
         return base >> 1;
-    case 43:
-    case 44:
-    case 45:
-    case 46:
-    case 48:
-    case 53:
-        if (creatureLevel < 0 || creatureLevel > 6) return std::nullopt;
+    case SpellId::Bloodlust:
+    case SpellId::Precision:
+    case SpellId::Weakness:
+    case SpellId::StoneSkin:
+    case SpellId::Prayer:
+    case SpellId::Haste:
+        if (creatureLevel < 0 || creatureLevel > kTopCreatureLevel) return std::nullopt;
         return c.constants->spellBonusA[creatureLevel];
-    case 47:
+    case SpellId::DisruptingRay:
         return 2;
-    case 51:
+    case SpellId::Fortune:
         return 3 - base;
-    case 55:
-        if (creatureLevel < 0 || creatureLevel > 6) return std::nullopt;
+    case SpellId::Slayer:
+        if (creatureLevel < 0 || creatureLevel > kTopCreatureLevel) return std::nullopt;
         return c.constants->spellBonusB[creatureLevel];
     default: {
         if (creatureLevel + 1 == 0) return std::nullopt;
@@ -120,11 +133,11 @@ std::optional<int32_t> HeroSpellBonus(const game::HeroState& h, int32_t spell, i
 
 bool InMoat(int32_t hex, const BattleField& f, const CombatConstants& k) {
     if (!f.hasMoat) return false;
-    for (int i = 0; i < 11; ++i)
-        if (k.moatA[i] == hex && (f.siegeKind == 3 || hex != 0x5f)) return true;
-    if (f.hasTown && f.townType == 7)  // Fortress: the second moat row
-        for (int i = 0; i < 11; ++i)
-            if (k.moatB[i] == hex && (f.siegeKind == 3 || hex != 0x5e)) return true;
+    for (int i = 0; i < kHexRows; ++i)
+        if (k.moatA[i] == hex && (f.siegeKind == kDrawbridgeUp || hex != kGateHex)) return true;
+    if (f.hasTown && f.townType == Raw(TownType::Fortress))  // Fortress: the second moat row
+        for (int i = 0; i < kHexRows; ++i)
+            if (k.moatB[i] == hex && (f.siegeKind == kDrawbridgeUp || hex != kFortressGateHex)) return true;
     return false;
 }
 
@@ -148,16 +161,16 @@ bool InLineOfSight(int32_t from, int32_t to, const BattleField& f, const CombatC
     sx = float(double(sx) / double(kSightSteps));
     sy = float(double(sy) / double(kSightSteps));
     float fx = float(x1), fy = float(y1);
-    const int32_t steps = n * 17;
+    const int32_t steps = n * kHexColumns;
     for (int32_t i = 0; i < steps; ++i) {
         fx = float(double(fx) + double(sx));
         fy = float(double(fy) + double(sy));
-        const int32_t hex = Ftol(fy) * 17 + Ftol(fx);
-        if (hex == 0x60) {
-            if (f.siegeKind == 3) return false;
+        const int32_t hex = Ftol(fy) * kHexColumns + Ftol(fx);
+        if (hex == kDrawbridgeHex) {
+            if (f.siegeKind == kDrawbridgeUp) return false;
             continue;
         }
-        for (int w = 0; w < 11; ++w)
+        for (int w = 0; w < kHexRows; ++w)
             if (hex == k.wallColumns[w] && (f.obstacleBits[k.wallColumns[w]] & 2)) return false;
     }
     return true;
@@ -165,23 +178,25 @@ bool InLineOfSight(int32_t from, int32_t to, const BattleField& f, const CombatC
 
 bool ShotThroughWall(const BattleStack& shooter, int32_t from, int32_t to, const CombatContext& c) {
     const int32_t t = shooter.type;
-    if (t == 0x22 || t == 0x23 || t == 0x88 || t == 0x89 || t == 0x95) return false;  // mages, enchanters, sharpshooters, towers
+    if (t == Raw(CreatureId::Mage) || t == Raw(CreatureId::ArchMage) || t == Raw(CreatureId::Enchanter) ||
+        t == Raw(CreatureId::Sharpshooter) || t == Raw(CreatureId::ArrowTower))
+        return false;
     const CombatConstants& k = *c.constants;
     if (from >= k.wallColumns[from / kHexColumns]) return false;  // the shooter is not outside
     if (to < k.wallColumns[to / kHexColumns]) return false;       // the target is not inside
     if (const game::HeroState* h = Controller(shooter, *c.field))
-        if (Wears(*h, 91, c) || Wears(*h, 137, c)) return false;   // Golden Bow, Bow of the Sharpshooter
+        if (Wears(*h, ArtifactId::GoldenBow, c) || Wears(*h, ArtifactId::BowOfTheSharpshooter, c)) return false;
     return !InLineOfSight(from, to, *c.field, k);
 }
 
 bool ShotNotOptimal(const BattleStack& shooter, const BattleStack& target, const CombatContext& c) {
     if (const game::HeroState* h = Controller(shooter, *c.field))
-        if (Wears(*h, 91, c) || Wears(*h, 137, c)) return false;
-    if (shooter.type == 0x95 || shooter.type == 0x89) return false;
+        if (Wears(*h, ArtifactId::GoldenBow, c) || Wears(*h, ArtifactId::BowOfTheSharpshooter, c)) return false;
+    if (IsCreature(shooter, CreatureId::ArrowTower) || IsCreature(shooter, CreatureId::Sharpshooter)) return false;
     const int32_t from = (shooter.info.flags & kDoubleWide) ? OtherHex(shooter) : shooter.position;
-    if (HexDistance(from, target.position) <= 10) return false;
+    if (HexDistance(from, target.position) <= kShotRangeHexes) return false;
     if (!(target.info.flags & kDoubleWide)) return true;
-    return HexDistance(from, OtherHex(target)) > 10;
+    return HexDistance(from, OtherHex(target)) > kShotRangeHexes;
 }
 
 std::optional<int32_t> AdjustedAttack(const BattleStack& s, const BattleStack* enemy, bool shooting,
@@ -194,10 +209,10 @@ std::optional<int32_t> AdjustedAttack(const BattleStack& s, const BattleStack* e
     }
     if (Has(s, kSpellSlayer) && enemy) {
         const uint32_t fl = enemy->info.flags;
-        const bool slay = ((fl & kKing1) && s.slayerType >= 0) || ((fl & kKing2) && s.slayerType >= 2) ||
-                          ((fl & kKing3) && s.slayerType >= 3);
+        const bool slay = ((fl & kKing1) && s.slayerType >= Raw(SecondarySkillLevel::None)) || ((fl & kKing2) && s.slayerType >= Raw(SecondarySkillLevel::Advanced)) ||
+                          ((fl & kKing3) && s.slayerType >= Raw(SecondarySkillLevel::Expert));
         if (slay) {
-            a = Add(a, 8);
+            a = Add(a, kSlayerAttack);
             if (const game::HeroState* h = Controller(s, *c.field)) {
                 const std::optional<int32_t> b = HeroSpellBonus(*h, kSpellSlayer, s.info.level, 8, c);
                 if (!b) return std::nullopt;
@@ -214,15 +229,15 @@ int32_t AdjustedDefense(const BattleStack& s, const BattleStack* attacker, bool 
     if (defending && Has(s, kSpellFrenzy)) return 0;
     int32_t d = s.info.defence;
     if (attacker) {
-        if (attacker->type == 0x60 || attacker->type == 0x61) {  // Behemoth, Ancient Behemoth
+        if (IsCreature(*attacker, CreatureId::Behemoth) || IsCreature(*attacker, CreatureId::AncientBehemoth)) {
             const double fd = double(float(d));
-            d = Ftol(fd - fd * double(attacker->type == 0x60 ? kBehemothFactor : kAncientBehemothFactor));
+            d = Ftol(fd - fd * double(IsCreature(*attacker, CreatureId::Behemoth) ? kBehemothFactor : kAncientBehemothFactor));
         }
     }
     const BattleField& f = *c.field;
     if (f.hasMoat) {
         const int32_t second = (s.info.flags & kDoubleWide) ? OtherHex(s) : -1;
-        if (InMoat(s.position, f, *c.constants) || InMoat(second, f, *c.constants)) d = Sub(d, 3);
+        if (InMoat(s.position, f, *c.constants) || InMoat(second, f, *c.constants)) d = Sub(d, kMoatDefensePenalty);
     }
     return d;
 }
@@ -250,12 +265,12 @@ std::optional<int32_t> BaseDamage(const BattleStack& s, bool average, const Comb
         if (n < 1) n = 1;
     }
     int32_t low = s.info.damageLow, high = s.info.damageHigh;
-    if (s.type == 0x92) {  // the ballista: times the hero's attack + 1
+    if (IsCreature(s, CreatureId::Ballista)) {  // times the hero's attack + 1
         const game::HeroState* h = Controller(s, *c.field);
         if (!h) return std::nullopt;
-        const int8_t a = h->primarySkill[0];
-        low = Mul(low, (a > 99 ? 99 : a > 0 ? int32_t(a) : 0) + 1);
-        high = Mul(high, a > 99 ? 100 : a > 0 ? int32_t(a) + 1 : 1);
+        const int8_t a = h->primarySkill[Raw(PrimarySkill::Attack)];
+        low = Mul(low, (a > kPrimarySkillCap ? kPrimarySkillCap : a > 0 ? int32_t(a) : 0) + 1);
+        high = Mul(high, a > kPrimarySkillCap ? kPrimarySkillCap + 1 : a > 0 ? int32_t(a) + 1 : 1);
     }
     if (Has(s, kSpellBless)) return Mul(Add(s.blessDamage, high), n);
     if (Has(s, kSpellCurse)) {
@@ -265,9 +280,9 @@ std::optional<int32_t> BaseDamage(const BattleStack& s, bool average, const Comb
     }
     if (average) return Mul(Add(high, low), n) / 2;
     int32_t sum = 0;
-    if (n > 10) {
-        for (int i = 0; i < 10; ++i) sum = Add(sum, rng.Range(low, high));
-        return Mul(sum, n) / 10;
+    if (n > kDamageRolls) {
+        for (int i = 0; i < kDamageRolls; ++i) sum = Add(sum, rng.Range(low, high));
+        return Mul(sum, n) / kDamageRolls;
     }
     for (int32_t i = 0; i < n; ++i) sum = Add(sum, rng.Range(low, high));
     return sum;
@@ -278,7 +293,8 @@ std::optional<int32_t> AttackerBonus(const BattleStack& s, int32_t base, bool sh
     if (!target) return std::nullopt;  // the target is read before any check
     const BattleStack& t = *target;
     int32_t bonus = 0;
-    if ((s.type == 10 || s.type == 11) && t.type != 0 && t.type != 1)  // jousting, not against pikemen
+    if ((IsCreature(s, CreatureId::Cavalier) || IsCreature(s, CreatureId::Champion)) &&
+        !IsCreature(t, CreatureId::Pikeman) && !IsCreature(t, CreatureId::Halberdier))  // jousting
         bonus = Ftol(double(base) * double(hexes) * kAttackStep);
     if (s.isLucky > 0) bonus = Add(bonus, base);
     const std::optional<int32_t> atk = AdjustedAttack(s, &t, shooting, c);
@@ -291,50 +307,50 @@ std::optional<int32_t> AttackerBonus(const BattleStack& s, int32_t base, bool sh
     }
     // Elementals against their opposites.
     const int32_t tt = t.type;
-    switch (s.type) {
-    case 0x70:
-    case 0x7f:  // air, storm
-        if (tt == 0x71 || tt == 0x7d) bonus = Add(bonus, base);
+    switch (FromRaw<CreatureId>(s.type)) {
+    case CreatureId::AirElemental:
+    case CreatureId::StormElemental:
+        if (tt == Raw(CreatureId::EarthElemental) || tt == Raw(CreatureId::MagmaElemental)) bonus = Add(bonus, base);
         break;
-    case 0x71:
-    case 0x7d:  // earth, magma
-        if (tt == 0x70 || tt == 0x7f) bonus = Add(bonus, base);
+    case CreatureId::EarthElemental:
+    case CreatureId::MagmaElemental:
+        if (tt == Raw(CreatureId::AirElemental) || tt == Raw(CreatureId::StormElemental)) bonus = Add(bonus, base);
         break;
-    case 0x72:
-    case 0x81:  // fire, energy
-        if (tt == 0x73 || tt == 0x7b) bonus = Add(bonus, base);
+    case CreatureId::FireElemental:
+    case CreatureId::EnergyElemental:
+        if (tt == Raw(CreatureId::WaterElemental) || tt == Raw(CreatureId::IceElemental)) bonus = Add(bonus, base);
         break;
-    case 0x73:
-    case 0x7b:  // water, ice
-        if (tt == 0x72 || tt == 0x81) bonus = Add(bonus, base);
+    case CreatureId::WaterElemental:
+    case CreatureId::IceElemental:
+        if (tt == Raw(CreatureId::FireElemental) || tt == Raw(CreatureId::EnergyElemental)) bonus = Add(bonus, base);
         break;
     default:
         break;
     }
     // Hate.
     bool hate = false;
-    switch (s.type) {
-    case 0x0c:
-    case 0x0d:
-        hate = tt == 0x36 || tt == 0x37;  // angels - devils
+    switch (FromRaw<CreatureId>(s.type)) {
+    case CreatureId::Angel:
+    case CreatureId::Archangel:
+        hate = tt == Raw(CreatureId::Devil) || tt == Raw(CreatureId::ArchDevil);
         break;
-    case 0x24:
-    case 0x25:
-        hate = tt == 0x34 || tt == 0x35;  // genies - efreet
+    case CreatureId::Genie:
+    case CreatureId::MasterGenie:
+        hate = tt == Raw(CreatureId::Efreeti) || tt == Raw(CreatureId::EfreetSultan);
         break;
-    case 0x29:
-        hate = tt == 0x53;  // titan - black dragon
+    case CreatureId::Titan:
+        hate = tt == Raw(CreatureId::BlackDragon);
         break;
-    case 0x34:
-    case 0x35:
-        hate = tt == 0x24 || tt == 0x25;
+    case CreatureId::Efreeti:
+    case CreatureId::EfreetSultan:
+        hate = tt == Raw(CreatureId::Genie) || tt == Raw(CreatureId::MasterGenie);
         break;
-    case 0x36:
-    case 0x37:
-        hate = tt == 0x0c || tt == 0x0d;
+    case CreatureId::Devil:
+    case CreatureId::ArchDevil:
+        hate = tt == Raw(CreatureId::Angel) || tt == Raw(CreatureId::Archangel);
         break;
-    case 0x53:
-        hate = tt == 0x29;
+    case CreatureId::BlackDragon:
+        hate = tt == Raw(CreatureId::Titan);
         break;
     default:
         break;
@@ -361,16 +377,16 @@ std::optional<int32_t> AttackerDamageBonuses(const BattleStack& s, int32_t base,
                                              DamageEvents* ev) {
     std::optional<int32_t> bonus = AttackerBonus(s, base, shooting, &target, !simulate, hexes, c, ev);
     if (!bonus) return std::nullopt;
-    if (s.type == 0x43) {  // Dread Knight: death blow
-        if (!simulate && rng.Range(1, 100) <= 20) {
+    if (IsCreature(s, CreatureId::DreadKnight)) {  // death blow
+        if (!simulate && rng.Range(1, kPercentMax) <= kDeathBlowChance) {
             *bonus = Add(*bonus, base);
             if (!c.field->hidden && ev) ev->deathBlowHint = true;
         }
-    } else if (s.type == 0x92) {  // the ballista: Artillery
+    } else if (IsCreature(s, CreatureId::Ballista)) {  // Artillery
         const game::HeroState* h = Controller(s, *c.field);
         if (!h) return std::nullopt;
-        const int8_t level = h->secSkill[20];
-        if (!simulate && rng.Range(1, 100) <= c.constants->artillery[level + 128]) {
+        const int8_t level = h->secSkill[Raw(SecondarySkill::Artillery)];
+        if (!simulate && rng.Range(1, kPercentMax) <= c.constants->artillery[level + kSignedByteBias]) {
             *bonus = Add(*bonus, base);
             if (!c.field->hidden && ev) ev->deathBlowHint = true;
         }
@@ -388,8 +404,10 @@ std::optional<double> AttackerDamageReduction(const BattleStack& s, const Battle
         const double t = kOneD - double(Sub(def, *atk)) * kDefenseStep;
         r = t < kDefenseFloor ? 0.3 : t;
     }
-    if (s.type == 0x78 && (target.info.flags & kMindImmunity)) r *= kHalf;  // Psychic Elemental
-    if (s.type == 0x79 && (target.type == 0x79 || target.type == 0x53)) r *= kHalf;  // Magic Elemental
+    if (IsCreature(s, CreatureId::PsychicElemental) && (target.info.flags & kMindImmunity)) r *= kHalf;  // Psychic Elemental
+    if (IsCreature(s, CreatureId::MagicElemental) &&
+        (IsCreature(target, CreatureId::MagicElemental) || IsCreature(target, CreatureId::BlackDragon)))
+        r *= kHalf;
     if (shooting) {
         const int32_t from = (s.info.flags & kDoubleWide) ? OtherHex(s) : s.position;
         if (ShotThroughWall(s, from, target.position, c)) r *= kHalf;
@@ -436,13 +454,13 @@ namespace {
 // army::getFireShieldStrength GOG 0x443130.
 float FireShieldStrength(const BattleStack& s) {
     if (Has(s, kSpellFireShield)) return s.fireShieldEffect;
-    return s.type == 0x35 ? kSultanFireShield : kZeroF;
+    return IsCreature(s, CreatureId::EfreetSultan) ? kSultanFireShield : kZeroF;
 }
 }  // namespace
 
 std::optional<int32_t> FireShieldDamage(int32_t damage, const BattleStack& attacker, const BattleStack& defender,
                                         int32_t defenderHealth, const CombatContext& c) {
-    if (!Has(defender, kSpellFireShield) && defender.type != 0x35) return 0;
+    if (!Has(defender, kSpellFireShield) && !IsCreature(defender, CreatureId::EfreetSultan)) return 0;
     if (attacker.info.flags & kFireImmunity) return 0;
     const int32_t v = defenderHealth < damage ? defenderHealth : damage;
     const int32_t fs = Ftol(double(FireShieldStrength(defender)) * double(float(v)));
@@ -453,10 +471,12 @@ std::optional<int32_t> SorceryDamage(const game::HeroState& h, int32_t spell, in
                                      const CombatContext& c) {
     float d = float(damage);
     const uint32_t school = (*c.spells)[size_t(spell)].school;
-    if (((school & 1) && Wears(h, 79, c)) || ((school & 8) && Wears(h, 80, c)) || ((school & 2) && Wears(h, 81, c)) ||
-        ((school & 4) && Wears(h, 82, c)))  // the orbs
+    if (((school & kSchoolAir) && Wears(h, ArtifactId::OrbOfTheFirmament, c)) ||
+        ((school & kSchoolEarth) && Wears(h, ArtifactId::OrbOfSilt, c)) ||
+        ((school & kSchoolFire) && Wears(h, ArtifactId::OrbOfTempestuousFire, c)) ||
+        ((school & kSchoolWater) && Wears(h, ArtifactId::OrbOfDrivingRain, c)))  // the orbs
         d = float(double(d) * double(kOrbFactor));
-    const float f = SkillFactor(h, c.constants->sorcery, 25, c);
+    const float f = SkillFactor(h, c.constants->sorcery, SecondarySkill::Sorcery, c);
     d = float((double(f) + double(kOneF)) * double(d));
     if (target) {
         const std::optional<int32_t> b = HeroSpellBonus(h, spell, target->info.level, Ftol(d), c);
@@ -467,27 +487,32 @@ std::optional<int32_t> SorceryDamage(const game::HeroState& h, int32_t spell, in
 }
 
 int32_t CreatureSpellDamage(int32_t damage, int32_t spell, int32_t creature) {
-    switch (creature) {
-    case 0x20:  // Stone Golem
+    switch (FromRaw<CreatureId>(creature)) {
+    case CreatureId::StoneGolem:
         return damage / 2;
-    case 0x21:  // Iron Golem
+    case CreatureId::IronGolem:
         return damage / 4;
-    case 0x70:
-    case 0x7f:  // air, storm elementals: lightning bolt, chain lightning, armageddon, titan's bolt
-        return spell == 0x1a || spell == 0x11 || spell == 0x13 || spell == 0x39 ? Mul(damage, 2) : damage;
-    case 0x71:
-    case 0x7d:  // earth, magma: meteor shower
-        return spell == 0x17 ? Mul(damage, 2) : damage;
-    case 0x72:
-    case 0x81:  // fire, energy: ice bolt, frost ring
-        return spell == 0x10 || spell == 0x14 ? Mul(damage, 2) : damage;
-    case 0x73:
-    case 0x7b:  // water, ice: fireball, inferno, armageddon
-        return spell == 0x15 || spell == 0x16 || spell == 0x1a ? Mul(damage, 2) : damage;
-    case 0x74:  // Gold Golem
-        return Mul(damage, 15) / 100;
-    case 0x75:  // Diamond Golem
-        return damage / 20;
+    case CreatureId::AirElemental:
+    case CreatureId::StormElemental:
+        return IsSpell(spell, SpellId::Armageddon) || IsSpell(spell, SpellId::LightningBolt) ||
+                       IsSpell(spell, SpellId::ChainLightning) || IsSpell(spell, SpellId::TitansLightningBolt)
+                   ? Mul(damage, 2)
+                   : damage;
+    case CreatureId::EarthElemental:
+    case CreatureId::MagmaElemental:
+        return IsSpell(spell, SpellId::MeteorShower) ? Mul(damage, 2) : damage;
+    case CreatureId::FireElemental:
+    case CreatureId::EnergyElemental:
+        return IsSpell(spell, SpellId::IceBolt) || IsSpell(spell, SpellId::FrostRing) ? Mul(damage, 2) : damage;
+    case CreatureId::WaterElemental:
+    case CreatureId::IceElemental:
+        return IsSpell(spell, SpellId::Fireball) || IsSpell(spell, SpellId::Inferno) || IsSpell(spell, SpellId::Armageddon)
+                   ? Mul(damage, 2)
+                   : damage;
+    case CreatureId::GoldGolem:
+        return Mul(damage, kGoldGolemPercent) / kPercentMax;
+    case CreatureId::DiamondGolem:
+        return damage / kDiamondGolemDivisor;
     default:
         return damage;
     }
@@ -497,10 +522,10 @@ int32_t ProtectionDamage(int32_t damage, int32_t spell, const BattleStack* targe
     if (!target) return damage;
     const uint32_t school = (*c.spells)[size_t(spell)].school;
     const double d = double(float(damage));
-    if ((school & 8) && Has(*target, kSpellProtectEarth)) return Ftol(d * double(target->protectEarth));
-    if ((school & 1) && Has(*target, kSpellProtectAir)) return Ftol(d * double(target->protectAir));
-    if ((school & 2) && Has(*target, kSpellProtectFire)) return Ftol(d * double(target->protectFire));
-    if ((school & 4) && Has(*target, kSpellProtectWater)) return Ftol(d * double(target->protectWater));
+    if ((school & kSchoolEarth) && Has(*target, kSpellProtectEarth)) return Ftol(d * double(target->protectEarth));
+    if ((school & kSchoolAir) && Has(*target, kSpellProtectAir)) return Ftol(d * double(target->protectAir));
+    if ((school & kSchoolFire) && Has(*target, kSpellProtectFire)) return Ftol(d * double(target->protectFire));
+    if ((school & kSchoolWater) && Has(*target, kSpellProtectWater)) return Ftol(d * double(target->protectWater));
     return damage;
 }
 
@@ -569,12 +594,12 @@ std::optional<std::pair<int32_t, int32_t>> DamagePreview(const BattleStack& s, c
     int32_t low = Mul(s.info.damageLow, s.count), high = Mul(s.info.damageHigh, s.count);
     Random unused;
     if (!Has(s, kSpellBless) && !Has(s, kSpellCurse)) {
-        if (s.type == 0x92) {
+        if (IsCreature(s, CreatureId::Ballista)) {
             const game::HeroState* h = Controller(s, *c.field);
             if (!h) return std::nullopt;
-            const int8_t a = h->primarySkill[0];
-            low = Mul(low, (a > 99 ? 99 : a > 0 ? int32_t(a) : 0) + 1);
-            high = Mul(high, a > 99 ? 100 : a > 0 ? int32_t(a) + 1 : 1);
+            const int8_t a = h->primarySkill[Raw(PrimarySkill::Attack)];
+            low = Mul(low, (a > kPrimarySkillCap ? kPrimarySkillCap : a > 0 ? int32_t(a) : 0) + 1);
+            high = Mul(high, a > kPrimarySkillCap ? kPrimarySkillCap + 1 : a > 0 ? int32_t(a) + 1 : 1);
         }
     } else {
         const std::optional<int32_t> b = BaseDamage(s, true, c, unused);
@@ -594,13 +619,14 @@ std::string DamagePreviewText(int32_t low, int32_t high) {
 }
 
 bool CancelSpell(BattleStack& s, int32_t spell) {
-    switch (spell) {
-    case 45: case 46: case 48: case 53: case 54: case 60: case 72: case 73: case 75:
+    switch (FromRaw<SpellId>(spell)) {
+    case SpellId::Weakness: case SpellId::StoneSkin: case SpellId::Prayer: case SpellId::Haste: case SpellId::Slow:
+    case SpellId::Hypnotize: case SpellId::Bind: case SpellId::Disease: case SpellId::Aging:
         return false;
     default:
         break;
     }
-    if (s.spellDuration[spell] < 1 || spell == 47) return true;
+    if (s.spellDuration[spell] < 1 || spell == Raw(SpellId::DisruptingRay)) return true;
     --s.activeSpellCount;
     s.spellDuration[spell] = 0;
     for (auto it = s.spellQueue.begin(); it != s.spellQueue.end(); ++it)
@@ -635,8 +661,8 @@ std::optional<int32_t> ApplyPhysicalDamage(BattleStack& s, int32_t amount) {
 void RollLuck(BattleStack& s, const BattleField& f, Random& rng, bool* luckHint) {
     s.isLucky = 0;
     if (!f.heroes[size_t(ControllingSide(s))] || s.luck <= 0) return;
-    const int32_t chance = s.luck < 4 ? s.luck : 3;
-    if (rng.Range(1, 24) <= chance) {
+    const int32_t chance = s.luck < kLuckChanceCap + 1 ? s.luck : kLuckChanceCap;
+    if (rng.Range(1, kLuckDie) <= chance) {
         s.isLucky = 1;
         if (luckHint && !f.hidden) *luckHint = true;
     }

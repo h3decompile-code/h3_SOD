@@ -10,6 +10,7 @@
 #include "h3/combat/cast_spell.h"
 #include "h3/combat/damage.h"
 #include "h3/combat/spell_effects.h"
+#include "h3/combat/ai_spell_value.h"
 #include "h3/game/hero_skills.h"
 #include "h3/mod/options.h"
 
@@ -20,9 +21,34 @@ namespace {
 // AI spell classes (spell flags & 0x1f8000).
 constexpr uint32_t kDirectDamage = 0x8000, kOpeningDamage = 0x10000, kMassDamage = 0x20000, kEnchantment = 0x40000,
                    kResurrection = 0x80000, kClassMask = 0x1f8000;
-constexpr int32_t kChainLightning = 19, kFrostRing = 20, kFireball = 21, kInferno = 22, kMeteorShower = 23;
-constexpr int32_t kAntiMagic = 34, kDispel = 35, kMagicMirror = 36, kCure = 37, kResurrect = 38, kAnimateDead = 39;
-constexpr int32_t kFamiliar = 0x2b;
+constexpr int32_t kChainLightning = Raw(SpellId::ChainLightning), kFrostRing = Raw(SpellId::FrostRing),
+                  kFireball = Raw(SpellId::Fireball), kInferno = Raw(SpellId::Inferno),
+                  kMeteorShower = Raw(SpellId::MeteorShower);
+constexpr int32_t kAntiMagic = Raw(SpellId::AntiMagic), kDispel = Raw(SpellId::Dispel),
+                  kMagicMirror = Raw(SpellId::MagicMirror), kCure = Raw(SpellId::Cure),
+                  kResurrect = Raw(SpellId::Resurrection), kAnimateDead = Raw(SpellId::AnimateDead);
+constexpr int32_t kProtectAir = Raw(SpellId::ProtectionFromAir), kProtectEarth = Raw(SpellId::ProtectionFromEarth);
+constexpr int32_t kFamiliar = Raw(CreatureId::Familiar);
+constexpr int32_t kBasic = Raw(SecondarySkillLevel::Basic), kAdvanced = Raw(SecondarySkillLevel::Advanced),
+                  kExpert = Raw(SecondarySkillLevel::Expert);
+constexpr int32_t kChainJumps = 3;              // chain lightning: three more targets, each at half the damage
+constexpr int32_t kAiCombatRounds = 4;          // the quick combat's rounds (1..3, the last melee round 4)
+constexpr int32_t kPrimarySkillCap = 99;        // spell power, attack and defense count up to 99
+constexpr int kSpellPower = Raw(PrimarySkill::SpellPower);
+constexpr int32_t kCursedGroundMaxLevel = 1;    // cursed ground: only level 1 spells
+constexpr int32_t kRecantersCloakMaxLevel = 2;  // Recanter's Cloak: spells above level 2 cannot be cast
+constexpr int32_t kFamiliarManaDivisor = 5;     // a familiar gets back a fifth of the enemy hero's spell cost
+constexpr uint32_t kFlyer = 1u << 1;            // creature flag: flies (over the walls)
+constexpr int32_t kPlayerSlots = 8;             // the game's players
+// AutoResolveCombat's flat copy of the two army groups: per side the 7 types, then the 7 counts.
+constexpr int32_t kFlatPerSide = 2 * kHeroArmySlots;
+constexpr int32_t kHitPointsBefore = 8;         // CombatConstants::hitPointsBefore: the records of types -8..-1
+constexpr int32_t kHeroExperienceValue = 500;   // a defeated hero's experience
+constexpr int32_t kHardestDifficulty = 4;       // difficulty 0..4
+constexpr int32_t kVictoryDefeatHero = 5;       // victoryType: defeat a hero
+constexpr int32_t kLossLoseHero = 1;            // lossType: lose a hero
+constexpr uint32_t kVictoryHeroValue = 5000000u;  // the value of a battle with the hero of a victory / loss condition
+constexpr int32_t kLoserRetreatPercent = 60;    // the losing hero retreats (keeps its artifacts) this often
 
 // type_spell_choice (type_enchant_data: spell, mastery, power, duration; then the value and the targets).
 struct Choice {
@@ -168,7 +194,7 @@ struct Sim {
     std::optional<bool> ChainValue(const AiCombatData& self, Choice& ch, const AiCombatData& def,
                                    int32_t damage) const {
         int32_t excluded = 1 << ch.target, target = ch.target;
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < kChainJumps; ++k) {
             damage /= 2;
             const Opt t = NextChainTarget(self, excluded, def, target, damage);
             if (!t) return std::nullopt;
@@ -216,7 +242,7 @@ struct Sim {
     }
     std::optional<bool> CastChain(const AiCombatData& self, Choice& ch, AiCombatData& def, int32_t damage) const {
         int32_t excluded = 1 << ch.target, target = ch.target;
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < kChainJumps; ++k) {
             damage /= 2;
             const Opt t = NextChainTarget(self, excluded, def, target, damage);
             if (!t) return std::nullopt;
@@ -304,14 +330,15 @@ struct Sim {
     void EnchantmentChoice(const AiCombatData& self, Choice& ch, const AiCombatData& def) const {
         const int32_t s = ch.spell;
         if (!def.canCastSpells &&
-            (s == kDispel || s == kAntiMagic || (s >= 30 && s <= 33) || s == kMagicMirror || s == kCure))
+            (s == kDispel || s == kAntiMagic || (s >= kProtectAir && s <= kProtectEarth) || s == kMagicMirror ||
+             s == kCure))
             return;
         if (s == kDispel) {
             SideEnchantment(self, ch, self.hero);
-            if (ch.mastery < 2) return;
+            if (ch.mastery < kAdvanced) return;
             const Choice ours = ch;
             SideEnchantment(def, ch, self.hero);
-            if (ch.mastery != 2) return;
+            if (ch.mastery != kAdvanced) return;
             if (ours.value >= ch.value) return;
             ch.secondTarget = ch.target;
             ch.target = -1;
@@ -337,7 +364,7 @@ struct Sim {
     }
     std::optional<bool> CastEnchantment(AiCombatData& self, Choice& ch, AiCombatData& def) const {
         if (ch.spell == kDispel) {
-            if (ch.mastery < 3) {
+            if (ch.mastery < kExpert) {
                 if (ch.target < 0) {
                     if (ch.secondTarget >= 0) {
                         ch.target = ch.secondTarget;
@@ -360,16 +387,19 @@ struct Sim {
         const game::HeroState& h = *self.hero;
         const game::HeroTables& t = *c.tables;
         const bool recanter =
-            game::WearsArtifact(h, 0x53, t) || (self.enemyHero && game::WearsArtifact(*self.enemyHero, 0x53, t));
-        const int32_t power = h.primarySkill[2] > 99 ? 99 : h.primarySkill[2] < 1 ? 1 : h.primarySkill[2];
+            game::WearsArtifact(h, Raw(ArtifactId::RecantersCloak), t) ||
+            (self.enemyHero && game::WearsArtifact(*self.enemyHero, Raw(ArtifactId::RecantersCloak), t));
+        const int32_t power = h.primarySkill[kSpellPower] > kPrimarySkillCap ? kPrimarySkillCap
+                             : h.primarySkill[kSpellPower] < 1         ? 1
+                                                                     : h.primarySkill[kSpellPower];
         const int32_t duration = power + SpellDurationBonus(h, c);
         Choice best;
         int32_t bestCost = 0;
-        for (int32_t spell = 10; spell < 70; ++spell) {
+        for (int32_t spell = Raw(SpellId::QuickSand); spell < Raw(SpellId::Stone); ++spell) {  // the combat spells
             if (!h.availableSpells[spell]) continue;
             const game::SpellInfo& sp = Spell(spell);
-            if (sp.level > 1 && self.terrain == 2) continue;
-            if (sp.level > 2 && recanter) continue;
+            if (sp.level > kCursedGroundMaxLevel && self.terrain == kSpecialCursedGround) continue;
+            if (sp.level > kRecantersCloakMaxLevel && recanter) continue;
             const std::optional<int32_t> mastery = adv::SpellExpertise(h, spell, self.terrain, t);
             const std::optional<int32_t> cost = adv::SpellCost(h, spell, def.army->types.data(), self.terrain, t);
             if (!mastery || !cost) return std::nullopt;
@@ -413,7 +443,7 @@ struct Sim {
         }
         if (best.spell == -1) return true;
         self.mana -= bestCost;
-        if (def.hero && HasCreature(def, kFamiliar)) def.mana += bestCost / 5;
+        if (def.hero && HasCreature(def, kFamiliar)) def.mana += bestCost / kFamiliarManaDivisor;
         switch (Spell(best.spell).flags & kClassMask) {
         case kDirectDamage:
         case kOpeningDamage: return CastDamageSpell(self, best, def);
@@ -541,21 +571,21 @@ struct Sim {
         }
         if (index < 0) return false;
         int32_t bestValue = 0, bestIndex = 0;
-        for (int32_t meleeRound = 4; meleeRound >= current; --meleeRound) {
+        for (int32_t meleeRound = kAiCombatRounds; meleeRound >= current; --meleeRound) {
             AiCombatData data = self, foe = enemy;
             int32_t round;
             for (round = current; round < meleeRound; ++round) {
                 if (data.total <= 0 || foe.total <= 0) break;
                 if (!CastSpells(data, foe, round) || !RangedCombat(data, foe)) return std::nullopt;
             }
-            for (round = meleeRound; round < 4; ++round) {
+            for (round = meleeRound; round < kAiCombatRounds; ++round) {
                 if (data.total <= 0 || foe.total <= 0) break;
                 if (!CastSpells(data, foe, round) || !MeleeCombat(data, round, foe)) return std::nullopt;
             }
             if (!GeneralMelee(data, foe)) return std::nullopt;
             int32_t value = data.total;
             if (value == 0) value = -foe.total;
-            if (meleeRound == 4 || bestValue < value) {
+            if (meleeRound == kAiCombatRounds || bestValue < value) {
                 bestValue = value;
                 bestIndex = meleeRound;
             }
@@ -570,20 +600,20 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
     const game::HeroState* h = d.hero;
     auto skill = [](const game::HeroState& x, int k) -> int32_t {
         const int8_t v = x.primarySkill[k];
-        return v > 99 ? 99 : v < 1 ? 0 : v;
+        return v > kPrimarySkillCap ? kPrimarySkillCap : v < 1 ? 0 : v;
     };
-    d.tacticsAdvantage = h ? h->secSkill[19] : 0;
+    d.tacticsAdvantage = h ? h->secSkill[Raw(SecondarySkill::Tactics)] : 0;
     if (enemy) {
-        d.tacticsAdvantage -= enemy->secSkill[19];
+        d.tacticsAdvantage -= enemy->secSkill[Raw(SecondarySkill::Tactics)];
         if (d.tacticsAdvantage < 0) d.tacticsAdvantage = 0;
     }
     double force = baseModifier;
     if (h) {
-        int32_t attack = skill(*h, 0), defense = skill(*h, 1);
+        int32_t attack = skill(*h, Raw(PrimarySkill::Attack)), defense = skill(*h, Raw(PrimarySkill::Defense));
         if (enemy) {
-            const int32_t enemyDefense = skill(*enemy, 1);
+            const int32_t enemyDefense = skill(*enemy, Raw(PrimarySkill::Defense));
             attack -= enemyDefense < attack ? enemyDefense : attack;
-            const int32_t enemyAttack = skill(*enemy, 0);
+            const int32_t enemyAttack = skill(*enemy, Raw(PrimarySkill::Attack));
             defense -= enemyAttack < defense ? enemyAttack : defense;
         }
         const double d1 = std::sqrt(double(defense) * 0.05 + 1.0);
@@ -598,7 +628,7 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
     }
     d.total = 0;
     d.creatures.clear();
-    for (int32_t i = 0; i < 7; ++i) {
+    for (int32_t i = 0; i < kHeroArmySlots; ++i) {
         const int32_t type = d.army->types[size_t(i)];
         if (type == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, type);  // the exe's row past the table (UI round 22)
@@ -620,11 +650,11 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
         m.value = Ftol(std::sqrt(hitPoints / double(traits.hitPoints)) * double(traits.fightValue) * force);
         m.totalValue = int32_t(uint32_t(m.value) * uint32_t(m.number));
         int32_t category = 0;
-        if (!(traits.flags & 4)) {
+        if (!(traits.flags & kShooter)) {
             if (speed == 0) return std::nullopt;  // division by zero
             category = (speed + 2 * (7 - d.tacticsAdvantage)) / speed;
             if (category > 4) category = 4;
-            if (d.wallSpeedLimit > category && !(traits.flags & 2)) category = d.wallSpeedLimit;
+            if (d.wallSpeedLimit > category && !(traits.flags & kFlyer)) category = d.wallSpeedLimit;
         }
         m.category = category;
         m.valuePerHit = double(m.value) / hitPoints;
@@ -632,13 +662,13 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
         m.finalMeleeModifier = 1.0;
         m.rangedModifier = 0.0;
         if (category == 0) {
-            if (!(traits.flags & 0x1000)) {
+            if (!(traits.flags & kNoMeleePenalty)) {
                 m.meleeModifier = 0.1;
                 m.finalMeleeModifier = 0.7;
             }
             m.rangedModifier = archery;
-            if (traits.flags & 0x8000) m.rangedModifier = archery + archery;
-            if (d.wallArcheryPenalty && type != 0x23) m.rangedModifier = m.rangedModifier / 2.0;
+            if (traits.flags & kDoubleAttack) m.rangedModifier = archery + archery;
+            if (d.wallArcheryPenalty && type != Raw(CreatureId::ArchMage)) m.rangedModifier = m.rangedModifier / 2.0;
         }
         d.total += m.totalValue;
         d.creatures.push_back(m);
@@ -660,16 +690,16 @@ std::optional<AiCombatData> MakeAiCombatData(const game::HeroState* hero, AiArmy
     d.wallSpeedLimit = 0;
     if (enemyTown) {
         const uint64_t built = enemyTown->built;
-        if ((built >> 7) & 1) d.wallArcheryPenalty = 1, d.wallSpeedLimit = 4;
-        if ((built >> 8) & 1) d.wallArcheryPenalty = 1, d.wallSpeedLimit = 5;
-        if ((built >> 9) & 1) d.wallArcheryPenalty = 1, d.wallSpeedLimit = 6;
+        if ((built >> Raw(BuildingId::Fort)) & 1) d.wallArcheryPenalty = 1, d.wallSpeedLimit = 4;
+        if ((built >> Raw(BuildingId::Citadel)) & 1) d.wallArcheryPenalty = 1, d.wallSpeedLimit = 5;
+        if ((built >> Raw(BuildingId::Castle)) & 1) d.wallArcheryPenalty = 1, d.wallSpeedLimit = 6;
         if (hero) {
-            if (hero->availableSpells[14]) {  // Earthquake
+            if (hero->availableSpells[Raw(SpellId::Earthquake)]) {
                 d.wallArcheryPenalty = 0;
                 d.wallSpeedLimit = 0;
             }
             if (d.wallSpeedLimit > 0) {
-                d.wallSpeedLimit = int16_t(d.wallSpeedLimit - hero->secSkill[10]);
+                d.wallSpeedLimit = int16_t(d.wallSpeedLimit - hero->secSkill[Raw(SecondarySkill::Ballistics)]);
                 if (d.wallSpeedLimit < 2) d.wallSpeedLimit = 2;
             }
         }
@@ -679,32 +709,32 @@ std::optional<AiCombatData> MakeAiCombatData(const game::HeroState* hero, AiArmy
     d.mana = hero ? hero->spellPoints : 0;
     const game::HeroTables& t = *c.tables;
     d.canCastSpells = 1;
-    if (!hero || !game::WearsArtifact(*hero, 0, t)) d.canCastSpells = 0;
-    if (hero && game::WearsArtifact(*hero, 126, t)) d.canCastSpells = 0;
+    if (!hero || !game::WearsArtifact(*hero, Raw(ArtifactId::Spellbook), t)) d.canCastSpells = 0;
+    if (hero && game::WearsArtifact(*hero, Raw(ArtifactId::OrbOfInhibition), t)) d.canCastSpells = 0;
     d.terrain = -1;
     if (cellSpecial) {
-        switch (*cellSpecial) {
-        case 0x2e: d.terrain = 1; break;
-        case 0xe4: d.terrain = 6; break;
-        case 0xe2: d.terrain = 7; break;
-        case 0xe7: d.terrain = 8; break;
-        case 0xe5: d.terrain = 9; break;
-        case 0x15:
-            d.terrain = 2;
+        switch (FromRaw<ObjectType>(*cellSpecial)) {
+        case ObjectType::MagicPlains1: d.terrain = kSpecialMagicPlains; break;
+        case ObjectType::LucidPools: d.terrain = kSpecialLucidPools; break;
+        case ObjectType::FieryFields: d.terrain = kSpecialFieryFields; break;
+        case ObjectType::Rocklands: d.terrain = kSpecialRocklands; break;
+        case ObjectType::MagicClouds: d.terrain = kSpecialMagicClouds; break;
+        case ObjectType::CursedGround:
+            d.terrain = kSpecialCursedGround;
             if (c.mapKind < 2) d.canCastSpells = 0;
             break;
-        case 0x21: d.canCastSpells = 0; break;
+        case ObjectType::Garrison: d.canCastSpells = 0; break;
         default: break;
         }
     }
-    if (enemyHero && game::WearsArtifact(*enemyHero, 126, t)) d.canCastSpells = 0;
+    if (enemyHero && game::WearsArtifact(*enemyHero, Raw(ArtifactId::OrbOfInhibition), t)) d.canCastSpells = 0;
     if (!InitializeCreatures(d, baseModifier, enemyHero, c)) return std::nullopt;
     return d;
 }
 
 std::optional<bool> SimulateAiCombat(AiCombatData& attacker, AiCombatData& defender, const CombatContext& c) {
     const Sim s{c};
-    for (int32_t round = 1; round < 4; ++round) {
+    for (int32_t round = 1; round < kAiCombatRounds; ++round) {
         if (attacker.total <= 0 || defender.total <= 0) break;
         const std::optional<bool> we = s.ChooseMelee(attacker, defender, round);
         if (!we) return std::nullopt;
@@ -728,7 +758,7 @@ void AdjustAiArmy(AiCombatData& d) {
     // QuickCombatHooks' heroLoses.
     AiArmy& a = *d.army;
     if (d.total == 0) {
-        for (size_t i = 0; i < 7; ++i) {
+        for (size_t i = 0; i < kHeroArmySlots; ++i) {
             a.types[i] = -1;
             a.counts[i] = 0;
         }
@@ -768,26 +798,26 @@ std::optional<bool> AiAutoCombat(game::HeroState* attackingHero, game::HeroState
 
 std::optional<bool> AutoResolveCombat(Battle& b, const AutoResolveInputs& in, const CombatContext& c, Random& rng) {
     if (!b.hasArmyGroup[0] || !b.hasArmyGroup[1]) return std::nullopt;
-    AiArmy local[2];
-    for (size_t side = 0; side < 2; ++side) {
+    AiArmy local[kSides];
+    for (size_t side = 0; side < kSides; ++side) {
         local[side].types = b.armyGroupTypes[side];
         local[side].counts = b.armyGroupCounts[side];
     }
     if (!AiAutoCombat(in.heroes[0], in.heroes[1], local[0], local[1], in.town, in.cellSpecial, c, rng))
         return std::nullopt;
     // The two copies lie one after the other: a slot past 6 reads the next copy's fields.
-    int32_t flat[28];
-    for (size_t side = 0; side < 2; ++side)
-        for (size_t i = 0; i < 7; ++i) {
-            flat[side * 14 + i] = local[side].types[i];
-            flat[side * 14 + 7 + i] = local[side].counts[i];
+    int32_t flat[kSides * kFlatPerSide];
+    for (size_t side = 0; side < kSides; ++side)
+        for (size_t i = 0; i < kHeroArmySlots; ++i) {
+            flat[side * kFlatPerSide + i] = local[side].types[i];
+            flat[side * kFlatPerSide + kHeroArmySlots + i] = local[side].counts[i];
         }
-    for (int32_t side = 0; side < 2; ++side)
+    for (int32_t side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if (s.count <= 0 || (s.info.flags & kSiegeWeapon) || s.slotIndex < 0) continue;
-            const int32_t k = side * 14 + 7 + s.slotIndex;
-            if (k >= 28) return std::nullopt;
+            const int32_t k = side * kFlatPerSide + kHeroArmySlots + s.slotIndex;
+            if (k >= kSides * kFlatPerSide) return std::nullopt;
             s.count = flat[k];
             if (s.count == 0) s.info.flags |= kStackGone;
         }
@@ -797,7 +827,7 @@ std::optional<bool> AutoResolveCombat(Battle& b, const AutoResolveInputs& in, co
 namespace {
 
 uint8_t IsHuman(int32_t player, const AiCombatWorld& w) {
-    if (player < 0 || player >= 8) player = 0;
+    if (player < 0 || player >= kPlayerSlots) player = 0;
     return w.isHuman[size_t(player)];
 }
 
@@ -808,16 +838,16 @@ bool BelongsToHuman(const game::HeroState& h, const AiCombatWorld& w) { return h
 bool AppliesToPlayer(int32_t player, const AiCombatWorld& w) {
     if (w.victoryForComputer) return true;
     int32_t team = player;
-    if (player >= 0) team = player < 8 ? w.teams[size_t(player)] : 0;
+    if (player >= 0) team = player < kPlayerSlots ? w.teams[size_t(player)] : 0;
     if (team < 0) return false;
-    for (int32_t p = 0; p < 8; ++p)
+    for (int32_t p = 0; p < kPlayerSlots; ++p)
         if (w.teams[size_t(p)] == team && IsHuman(p, w)) return true;
     return false;
 }
 
 std::optional<int32_t> ArmyAiValue(const AiArmy& a, const CombatContext& c) {
     uint32_t total = 0;
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < kHeroArmySlots; ++i) {
         const int32_t t = a.types[i];
         if (t == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
@@ -829,7 +859,7 @@ std::optional<int32_t> ArmyAiValue(const AiArmy& a, const CombatContext& c) {
 
 AiArmy HeroArmy(const game::HeroState& h) {
     AiArmy a;
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < kHeroArmySlots; ++i) {
         a.types[i] = h.armyTypes[i];
         a.counts[i] = h.armyCounts[i];
     }
@@ -837,7 +867,7 @@ AiArmy HeroArmy(const game::HeroState& h) {
 }
 
 void PutHeroArmy(game::HeroState& h, const AiArmy& a) {
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < kHeroArmySlots; ++i) {
         h.armyTypes[i] = a.types[i];
         h.armyCounts[i] = a.counts[i];
     }
@@ -852,14 +882,14 @@ void GroupAdd(AiArmy& a, int32_t type, int32_t count) {
 
 std::optional<int32_t> ExperienceValueOfStack(const AiArmy& a, bool hero, const CombatContext& c) {
     uint32_t total = 0;
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < kHeroArmySlots; ++i) {
         if (a.counts[i] <= 0) continue;
         const int32_t t = a.types[i];
         // akCreatureTypeTraits[type].hitPoints unchecked: an empty slot (-1) with a count (hacked maps) reads the
         // records before the table (CombatConstants::hitPointsBefore); further out stays refused.
         int32_t hp = 0;
-        if (t >= -8 && t < 0) {
-            hp = c.constants->hitPointsBefore[t + 8];
+        if (t >= -kHitPointsBefore && t < 0) {
+            hp = c.constants->hitPointsBefore[t + kHitPointsBefore];
         } else {
             const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
             if (!row) return std::nullopt;
@@ -867,7 +897,7 @@ std::optional<int32_t> ExperienceValueOfStack(const AiArmy& a, bool hero, const 
         }
         total += uint32_t(hp) * uint32_t(a.counts[i]);
     }
-    if (hero) total += 500;
+    if (hero) total += kHeroExperienceValue;
     return int32_t(total);
 }
 
@@ -899,7 +929,7 @@ bool CreateSkeletons(const game::HeroState& h, const AiArmy& dead, AiArmy& desti
     if (raisedHp == 0) return false;
     const float raisedHpF = float(raisedHp);
     uint32_t total = 0;
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < kHeroArmySlots; ++i) {
         const int32_t count = dead.counts[i];
         const int32_t t = dead.types[i];
         int32_t hp;
@@ -931,11 +961,11 @@ std::optional<int32_t> AiValueOfCombat(const game::HeroState* attackingHero, con
     double aggression = double(a.aiAggressiveness);
     AiArmy localDefender = defendingArmy;
     double defenderLuck = 1.25;
-    if (w.victoryType == 5 && w.victoryHeroId == a.id) aggression *= 0.5;
+    if (w.victoryType == kVictoryDefeatHero && w.victoryHeroId == a.id) aggression *= 0.5;
     bool human = BelongsToHuman(a, w);
     if (defendingHero && BelongsToHuman(*defendingHero, w)) human = true;
     if ((defendingTown && defendingTown->owner >= 0 && IsHuman(defendingTown->owner, w)) || human) {
-        if (w.difficulty < 0 || w.difficulty > 4) return std::nullopt;
+        if (w.difficulty < 0 || w.difficulty > kHardestDifficulty) return std::nullopt;
         defenderLuck = kDefenseEstimates[size_t(w.difficulty)];
     }
     std::optional<AiCombatData> attacker =
@@ -969,9 +999,11 @@ std::optional<int32_t> AiValueOfCombat(const game::HeroState* attackingHero, con
         if (!armyValue) return std::nullopt;
         value = Ftol(double(AttackBonus(player, w)) * double(float(*armyValue)) + double(float(value)));
         if (defendingHero) {
-            if (w.victoryType == 5 && w.victoryHeroId == defendingHero->id && AppliesToPlayer(w.localPlayer, w))
-                value = int32_t(uint32_t(value) + 5000000u);
-            if (w.lossType == 1 && w.lossHeroId == defendingHero->id) value = int32_t(uint32_t(value) + 5000000u);
+            if (w.victoryType == kVictoryDefeatHero && w.victoryHeroId == defendingHero->id &&
+                AppliesToPlayer(w.localPlayer, w))
+                value = int32_t(uint32_t(value) + kVictoryHeroValue);
+            if (w.lossType == kLossLoseHero && w.lossHeroId == defendingHero->id)
+                value = int32_t(uint32_t(value) + kVictoryHeroValue);
         }
     }
     return value;
@@ -983,7 +1015,10 @@ namespace {
 // into to's backpack (body slots first, then the backpack from its end), each removed from src; it stops at the first
 // one the backpack does not take. false: not reproduced (AddToBackpack's or RemoveArtifact's refusals).
 bool TransferArtifacts(game::HeroState& to, game::HeroState& src, const game::HeroTables& t) {
-    auto kept = [](int32_t id) { return id == -1 || id == 2 || id == 0 || (id >= 3 && id <= 6); };
+    auto kept = [](int32_t id) {
+        return id == -1 || id == Raw(ArtifactId::Grail) || id == Raw(ArtifactId::Spellbook) ||
+               (id >= Raw(ArtifactId::Catapult) && id <= Raw(ArtifactId::FirstAidTent));  // the war machines
+    };
     for (int slot = 0; slot < game::kArtifactSlotCount; ++slot) {
         const game::HeroArtifact a = src.bodyArtifacts[slot];
         if (kept(a.id)) continue;
@@ -1011,8 +1046,8 @@ void AiEagleEye(game::HeroState& winner, const game::HeroState& loser, const Com
     for (int spell = 0; spell < game::kHeroSpellCount; ++spell) {
         if (!loser.availableSpells[spell] || winner.availableSpells[spell]) continue;
         const game::SpellInfo& info = (*c.spells)[size_t(spell)];
-        if (eagle + 1 < info.level || !(info.flags & 1)) continue;
-        if (info.level <= winner.secSkill[7] + 2) {
+        if (eagle + 1 < info.level || !(info.flags & kSpellBattle)) continue;
+        if (info.level <= winner.secSkill[Raw(SecondarySkill::Wisdom)] + 2) {
             game::AddSpell(winner, spell);
             return;
         }
@@ -1050,7 +1085,7 @@ std::optional<bool> AiQuickCombat(game::HeroState& attackingHero, game::HeroStat
     if (wd.total > 0) {
         if (wh) {
             bool retreated = false;
-            if (lh && rng.Range(0, 100) < 60) retreated = true;
+            if (lh && rng.Range(0, kPercentMax) < kLoserRetreatPercent) retreated = true;
             const std::optional<int32_t> exp = ExperienceValueOfStack(la, lh && !retreated, c);
             const std::optional<double> bonus = ExperienceBonusFactor(*wh, c);
             if (!exp || !bonus) return std::nullopt;
@@ -1059,11 +1094,11 @@ std::optional<bool> AiQuickCombat(game::HeroState& attackingHero, game::HeroStat
                 const std::optional<int32_t> cap = game::ExperienceForLevel(level.maxHeroLevel, *level.constants);
                 if (!cap) return std::nullopt;
                 const bool capped = int32_t(uint32_t(wh->experience) + uint32_t(experience)) > *cap;
-                if (capped && wh->owner >= 0 && wh->owner < 8 && level.localHuman[size_t(wh->owner)])
+                if (capped && wh->owner >= 0 && wh->owner < kPlayerSlots && level.localHuman[size_t(wh->owner)])
                     return std::nullopt;
             }
             if (!game::GiveExperience(*wh, experience, true, level)) return std::nullopt;
-            if (lh) RemoveArtifactById(*lh, 2, t);  // the Grail
+            if (lh) RemoveArtifactById(*lh, Raw(ArtifactId::Grail), t);
             if (!retreated && lh && !TransferArtifacts(*lh, *wh, t)) return std::nullopt;
             if (town) {
                 if (!hooks || !hooks->claimTown || !hooks->claimTown(town->number, wh->owner)) return std::nullopt;
@@ -1071,7 +1106,7 @@ std::optional<bool> AiQuickCombat(game::HeroState& attackingHero, game::HeroStat
             }
         }
     } else if (wh) {
-        RemoveArtifactById(*wh, 2, t);
+        RemoveArtifactById(*wh, Raw(ArtifactId::Grail), t);
     }
     // adjustArmy GOG 0x424880 (true) of the winner, then of the loser: a side with nothing left loses its hero.
     // SoD_SP's AINecromancy moves the loser's to the end (LoHook 0x426fe4 skips it, the HiHook on doAftermath 0x426ee0

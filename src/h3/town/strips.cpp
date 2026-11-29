@@ -1,5 +1,6 @@
 #include "h3/town/strips.h"
 
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_skills.h"
 
 namespace h3::town {
@@ -7,6 +8,11 @@ namespace h3::town {
 namespace {
 
 using map::kNotReproduced;
+
+// townManager::setArmyCommand's commands (townManager::doCommand's numbers).
+constexpr int32_t kCommandRestricted = -1, kCommandCreatureWindow = 1, kCommandMerge = 2, kCommandMove = 3,
+                  kCommandSplit = 5;
+constexpr int32_t kMaxHeroesPerPlayer = 8;  // the heroes a player may own on the map
 
 }  // namespace
 
@@ -19,27 +25,27 @@ int32_t StripCommand(const StripClick& c, bool splitEnabled, int32_t localPlayer
             restricted = true;
         }
     }
-    if (c.sameStrip && c.srcIndex == c.destIndex) return 1;
+    if (c.sameStrip && c.srcIndex == c.destIndex) return kCommandCreatureWindow;
     if (c.srcOwner != localPlayer) return kSelectArmy;
     const int32_t anchor = c.dest.types[c.destIndex], selected = c.src.types[c.srcIndex];
     if (anchor == selected && c.srcOwner == c.destOwner) {
-        if (splitEnabled) return 5;
-        return restricted ? -1 : 2;
+        if (splitEnabled) return kCommandSplit;
+        return restricted ? kCommandRestricted : kCommandMerge;
     }
     if (splitEnabled) {
-        if (anchor == -1) return 5;
+        if (anchor == -1) return kCommandSplit;
     } else if (anchor == -1) {
-        return restricted ? -1 : 3;
+        return restricted ? kCommandRestricted : kCommandMove;
     }
     if (c.destOwner != c.srcOwner) return kSelectArmy;
-    return 3;
+    return kCommandMove;
 }
 
 void MergeStacks(ArmyRef src, int32_t srcIndex, ArmyRef dest, int32_t& destIndex, bool sameStrip) {
     if (!sameStrip) {
         const int32_t creature = src.types[srcIndex];
         if (dest.types[destIndex] != creature) {
-            for (int i = 0; i < 7; ++i)
+            for (int i = 0; i < game::kArmySlotCount; ++i)
                 if (dest.types[i] == creature) {
                     destIndex = i;
                     break;
@@ -100,7 +106,7 @@ int MoveHeroFromGarrison(map::NewMapGame& g, int32_t town, bool localHuman, cons
     if (town < 0 || size_t(town) >= g.towns.size()) return kNotReproduced;
     game::TownState& t = g.towns[size_t(town)];
     if (t.owner < 0 || t.owner >= map::kPlayerCount) return kNotReproduced;
-    if (g.players[size_t(t.owner)].heroCount >= 8) {
+    if (g.players[size_t(t.owner)].heroCount >= kMaxHeroesPerPlayer) {
         refused = true;
         return 0;
     }

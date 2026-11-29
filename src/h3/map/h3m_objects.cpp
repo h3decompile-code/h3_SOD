@@ -5,10 +5,73 @@
 #include "h3/game/adventure_data.h"
 #include "h3/map/h3m_heroes.h"
 #include "h3/map/h3m_towns.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::map {
 
 namespace {
+
+using O = content::ObjectType;
+using content::Raw;
+
+constexpr int32_t kGenerator1 = Raw(O::CreatureGenerator1);
+constexpr int32_t kTownObject = Raw(O::Town);
+constexpr int32_t kBoatObject = Raw(O::Boat);
+constexpr int32_t kLighthouseObject = Raw(O::Lighthouse);
+constexpr int32_t kRandomDwellingLevel = Raw(O::RandomDwellingLevel);
+constexpr int32_t kRandomDwellingFaction = Raw(O::RandomDwellingFaction);
+constexpr int kMineTypeLighthouse = 100;     // Mine::type of a lighthouse (the mines' own are the resources 0..6)
+constexpr int kAbandonedMineSubtype = 7;     // object 53's subtype of the abandoned mine
+constexpr int kDwellingCreatureSlots = 4;    // Dwelling::creatures / counts
+constexpr int kEntranceFlag = 0x1000;        // MapCell::flags bit 12: the object's entrance (trigger) cell
+constexpr int kEntranceBit = 12;
+constexpr size_t kMaxTreasures = 4000;       // TreasureData records the game keeps (the index has 12 bits)
+constexpr size_t kMaxMonsterMessages = 4000;
+constexpr size_t kMaxBlackBoxes = 400;       // Pandora's boxes and events
+constexpr size_t kMaxBoats = 64;
+// The monster's disposition byte (H3API eDisposition).
+constexpr int kDispositionCompliant = 0, kDispositionFriendly = 1, kDispositionAggressive = 2,
+              kDispositionHostile = 3, kDispositionSavage = 4;
+// The scholar's bonus type (setup bits 0..2).
+constexpr int kScholarPrimarySkill = 0, kScholarSecondarySkill = 1, kScholarSpell = 2;
+// The RoE witch hut's skill mask: skills 0..15 except Leadership and Necromancy.
+constexpr uint32_t kRoeWitchHutSkills =
+    0xFFFFu & ~(1u << Raw(content::SecondarySkill::Leadership)) & ~(1u << Raw(content::SecondarySkill::Necromancy));
+static_assert(kRoeWitchHutSkills == 0xEFBF);
+
+// The setup words the readers below build (bit layouts as the comments of each reader give them). The `Keep` masks are
+// the original's AND masks: they keep every bit but the field (some clear neighbouring bits too, as noted).
+// Artifacts, spell scrolls, resources: bit 31 "has message and guards", bits 19..30 the TreasureData index.
+constexpr int kTreasureIndexMask = 0xFFF, kTreasureIndexShift = 19;
+constexpr int kTreasureKeep = 0x7FFFF;                // bits 0..18
+constexpr uint32_t kTreasureHasData = 0x80000000u;
+constexpr uint32_t kScrollSpellMask = 0xFFu;          // a spell scroll's spell: bits 0..7
+constexpr int kResourceAmountMask = 0x7FFFF;          // a resource's amount: bits 0..18
+// Pandora's boxes and events: bits 0..9 the box index.
+constexpr int kBoxIndexMask = 0x3FF;
+// Events: bits 10..17 the players, 18 "for AI", 19 "once only".
+constexpr int kEventPlayersShift = 10, kEventForAiBit = 18, kEventOnceBit = 19;
+constexpr uint32_t kEventPlayersKeep = 0xFFFC03FFu, kEventForAiKeep = 0xFFFBFFFFu, kEventOnceKeep = 0xFFF7FFFFu;
+// Monsters: bits 0..11 count, 12..16 disposition, 17 "never flees", 18 "does not grow", 19..26 the message index,
+// 31 "has message".
+constexpr int kMonsterCountMask = 0xFFF;
+constexpr uint32_t kMonsterCountKeep = 0xFFFFF000u;
+constexpr int kMonsterDispositionMask = 0x1F, kMonsterDispositionShift = 12;
+constexpr uint32_t kMonsterDispositionKeep = 0xFFFE0FFFu;
+constexpr int kMonsterMessageMask = 0xFF, kMonsterMessageShift = 19;
+constexpr uint32_t kMonsterMessageKeep = 0xF807FFFFu, kMonsterHasMessage = 0x80000000u;
+constexpr int kMonsterNeverFleesBit = 17, kMonsterNoGrowBit = 18;
+constexpr uint32_t kMonsterNoGrowKeep = 0x87FBFFFFu;  // also clears bits 27..30
+// Scholars: bits 0..2 bonus type, 3..5 primary skill, 6..12 secondary skill, 13..22 spell.
+constexpr uint32_t kScholarTypeMaskU = 7u;
+constexpr int kScholarTypeMask = 7, kScholarTypeBits = 3;
+constexpr int kScholarPrimaryShift = 3;
+constexpr uint32_t kScholarPrimaryKeep = 0xFFFFFFC7u;
+constexpr int kScholarSecondaryMask = 0x7F, kScholarSecondaryShift = 6;
+constexpr uint32_t kScholarSecondaryKeep = 0xFFFFE03Fu;
+// Scholars and shrines: the spell in bits 13..22.
+constexpr int kSetupSpellMask = 0x3FF, kSetupSpellShift = 13;
+constexpr uint32_t kSetupSpellKeep = 0xFF801FFFu;
 
 // Remembers whether the original would have met a stream error (a read result of −1) inside the object.
 class ErrorTrackingFile : public MapFile {
@@ -36,7 +99,7 @@ int ReadTreasure(MapFile& f, Treasure& t, int32_t version) {
     if (Short(f.Read(&b, 1), 1)) return -1;
     t.hasGuards = b != 0;
     if (t.hasGuards)
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             if (version == kVersionRoE) {
                 int8_t type = 0;
                 f.Read(&type, 1);  // not checked
@@ -67,9 +130,9 @@ int ReadTreasurePrefix(MapFile& f, MapObject& o, MapObjects& s, int32_t version)
     const int r = ReadTreasure(f, t, version);
     if (r == kNotReproduced) return r;
     if (r != 0) return -1;
-    if (count >= 4000) return 0;
+    if (count >= kMaxTreasures) return 0;
     s.treasures.push_back(std::move(t));
-    o.setup = (o.setup & 0x7FFFF) | 0x80000000u | uint32_t(count & 0xFFF) << 19;
+    o.setup = (o.setup & kTreasureKeep) | kTreasureHasData | uint32_t(count & kTreasureIndexMask) << kTreasureIndexShift;
     return 1;
 }
 
@@ -82,7 +145,7 @@ int ReadSpellScroll(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
     if (r < 0) return r;
     uint8_t spell = 0;
     if (Short(f.Read(&spell, 1), 1)) return -1;
-    o.setup = (o.setup & ~0xFFu) | spell;
+    o.setup = (o.setup & ~kScrollSpellMask) | spell;
     uint8_t pad[3];
     return Short(f.Read(pad, 3), 3) ? -1 : 0;
 }
@@ -92,7 +155,7 @@ int ReadResource(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
     if (r < 0) return r;
     uint32_t amount = 0;
     if (Short(f.Read(&amount, 4), 4)) return -1;
-    o.setup = (o.setup & ~0x7FFFFu) | (amount & 0x7FFFF);
+    o.setup = (o.setup & ~uint32_t(kResourceAmountMask)) | (amount & kResourceAmountMask);
     uint8_t pad[4];
     return Short(f.Read(pad, 4), 4) ? -1 : 0;
 }
@@ -127,11 +190,11 @@ int ReadBlackBox(MapFile& f, BlackBox& b, int32_t version) {
     b.morale = int8_t(u8);
     if (Short(f.Read(&u8, 1), 1)) return -1;
     b.luck = int8_t(u8);
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kResourceCount; ++k) {
         if (Short(f.Read(&u32, 4), 4)) return -1;
         b.resources[k] = int32_t(u32);
     }
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < game::kPrimarySkillCount; ++k) {
         if (Short(f.Read(&u8, 1), 1)) return -1;
         b.primary[k] = u8;
     }
@@ -165,7 +228,7 @@ int ReadBlackBox(MapFile& f, BlackBox& b, int32_t version) {
     if (Short(f.Read(&u8, 1), 1)) return -1;
     const int n = int8_t(u8);
     b.creatures = Army{};  // armyGroup::initialize
-    if (n > 7) return kNotReproduced;
+    if (n > game::kArmySlotCount) return kNotReproduced;
     for (int k = 0; k < n; ++k) {
         if (version == kVersionRoE) {
             int8_t type = 0;
@@ -193,9 +256,9 @@ int ReadPandora(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
     const int r = ReadBlackBox(f, b, version);
     if (r == kNotReproduced) return r;
     if (r != 0) return -1;
-    if (count < 400) {
+    if (count < kMaxBlackBoxes) {
         s.blackBoxes.push_back(std::move(b));
-        o.setup = (o.setup & ~0x3FFu) | uint32_t(count & 0x3FF);
+        o.setup = (o.setup & ~uint32_t(kBoxIndexMask)) | uint32_t(count & kBoxIndexMask);
     }
     return 0;
 }
@@ -210,14 +273,14 @@ int ReadEvent(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
     if (r != 0) return -1;
     uint8_t u8 = 0;
     if (Short(f.Read(&u8, 1), 1)) return -1;
-    o.setup = (o.setup & 0xFFFC03FFu) | uint32_t(u8) << 10;
+    o.setup = (o.setup & kEventPlayersKeep) | uint32_t(u8) << kEventPlayersShift;
     if (Short(f.Read(&u8, 1), 1)) return -1;
-    o.setup = (o.setup & 0xFFFBFFFFu) | uint32_t(u8 & 1) << 18;
+    o.setup = (o.setup & kEventForAiKeep) | uint32_t(u8 & 1) << kEventForAiBit;
     if (Short(f.Read(&u8, 1), 1)) return -1;
-    o.setup = (o.setup & 0xFFF7FFFFu) | uint32_t(u8 & 1) << 19;
-    if (count < 400) {
+    o.setup = (o.setup & kEventOnceKeep) | uint32_t(u8 & 1) << kEventOnceBit;
+    if (count < kMaxBlackBoxes) {
         s.blackBoxes.push_back(std::move(b));
-        o.setup = (o.setup & ~0x3FFu) | uint32_t(count & 0x3FF);
+        o.setup = (o.setup & ~uint32_t(kBoxIndexMask)) | uint32_t(count & kBoxIndexMask);
     }
     uint8_t pad[4];
     return Short(f.Read(pad, 4), 4) ? -1 : 0;
@@ -227,11 +290,11 @@ int ReadEvent(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
 // change); a negative count there is reset to 0 before the addition.
 void AddStack(Army& a, int32_t type, int32_t count) {
     int k = 0;
-    while (k < 7 && a.types[k] != type) ++k;
-    if (k == 7) {
+    while (k < game::kArmySlotCount && a.types[k] != type) ++k;
+    if (k == game::kArmySlotCount) {
         k = 0;
-        while (k < 7 && a.types[k] != -1) ++k;
-        if (k == 7) return;
+        while (k < game::kArmySlotCount && a.types[k] != -1) ++k;
+        if (k == game::kArmySlotCount) return;
     }
     a.types[k] = type;
     if (a.counts[k] < 0) a.counts[k] = 0;
@@ -241,23 +304,23 @@ void AddStack(Army& a, int32_t type, int32_t count) {
 }  // namespace
 
 int InitDwelling(Dwelling& d, int32_t owner, const ObjectReadContext& ctx) {
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < kDwellingCreatureSlots; ++k) {
         d.creatures[k] = -1;
         d.counts[k] = 0;
     }
     d.guards = Army{};
     const int sub = int8_t(d.subtype);
-    if (d.type == 17) {
+    if (d.type == kGenerator1) {
         if (sub < 0 || sub >= game::kDwellingSubtypeCount) return kNotReproduced;  // reads past the table
         d.creatures[0] = game::kDwellingCreatures[sub];
     } else {
         if (sub < 0 || sub >= game::kDwelling4SubtypeCount) return kNotReproduced;
-        for (int k = 0; k < 4; ++k) d.creatures[k] = game::kDwelling4Creatures[sub][k];
+        for (int k = 0; k < kDwellingCreatureSlots; ++k) d.creatures[k] = game::kDwelling4Creatures[sub][k];
     }
     d.unknown58 = 0xFF;
     d.owner = 0xFF;
     d.guards = Army{};  // grow: armyGroup::initialize
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < kDwellingCreatureSlots; ++k) {
         const int32_t c = d.creatures[k];
         if (c == -1) continue;
         if (c < 0 || size_t(c) >= ctx.creatures->size()) return kNotReproduced;
@@ -268,7 +331,7 @@ int InitDwelling(Dwelling& d, int32_t owner, const ObjectReadContext& ctx) {
     if (owner == -1) return 0;  // the owner stays −1
     // Refuses generator::setOwner's town::changeGeneratorBonus GOG 0x5bfe50 for an owner with towns (their dwelling
     // bonus is not read yet here).
-    if (owner < 0 || owner > 7 || ctx.playerTownCounts[size_t(owner)] != 0) return kNotReproduced;
+    if (owner < 0 || owner > kPlayerCount - 1 || ctx.playerTownCounts[size_t(owner)] != 0) return kNotReproduced;
     d.owner = uint8_t(owner);
     return 0;
 }
@@ -299,8 +362,10 @@ int ReadDwelling(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContex
 // The cell of a type_obscuring_object's position bitfields (x, y: signed 10 bits, z: signed 4 bits); nullptr outside the
 // cell array.
 MapCell* ObscuredCell(const Boat& b, MapBody& body) {
-    const int32_t cx = int32_t(uint32_t(b.px & 0x3FF) << 22) >> 22, cy = int32_t(uint32_t(b.py & 0x3FF) << 22) >> 22;
-    const int32_t cz = int32_t(uint32_t(b.pz & 0xF) << 28) >> 28;
+    constexpr int kCoordShift = 32 - kPointCoordBits, kZShift = 32 - kPointZBits;  // sign extension
+    const int32_t cx = int32_t(uint32_t(b.px & kPointCoordMask) << kCoordShift) >> kCoordShift,
+                  cy = int32_t(uint32_t(b.py & kPointCoordMask) << kCoordShift) >> kCoordShift;
+    const int32_t cz = int32_t(uint32_t(b.pz & kPointZMask) << kZShift) >> kZShift;
     const int64_t cell = (int64_t(cz) * body.size + cy) * body.size + cx;
     if (cell < 0 || cell >= int64_t(body.cells.size())) return nullptr;
     return &body.cells[size_t(cell)];
@@ -310,19 +375,19 @@ MapCell* ObscuredCell(const Boat& b, MapBody& body) {
 
 bool ObscureCell(Boat& b, int32_t type, uint32_t setup, MapBody& body) {
     if (b.obscuring) return true;
-    b.px = uint16_t(b.x & 0x3FF);
-    b.py = uint16_t(b.y & 0x3FF);
-    b.pz = uint8_t(b.z & 0xF);
+    b.px = uint16_t(b.x & kPointCoordMask);
+    b.py = uint16_t(b.y & kPointCoordMask);
+    b.pz = uint8_t(b.z & kPointZMask);
     MapCell* c = ObscuredCell(b, body);
     if (!c) return false;
     b.obscuring = 1;
     b.cellObjectType = c->objectType;
-    b.cellEntrance = uint8_t((c->flags >> 12) & 1);
+    b.cellEntrance = uint8_t((c->flags >> kEntranceBit) & 1);
     b.cellSetup = c->setup;
-    c->flags |= 0x1000;
+    c->flags |= kEntranceFlag;
     c->objectType = type;
     c->setup = setup;
-    return !(b.cellObjectType == 98 && b.cellEntrance);  // writes into the town (or through NULL)
+    return !(b.cellObjectType == kTownObject && b.cellEntrance);  // writes into the town (or through NULL)
 }
 
 bool RestoreCell(Boat& b, MapBody& body) {
@@ -331,9 +396,9 @@ bool RestoreCell(Boat& b, MapBody& body) {
     if (!c) return false;
     b.obscuring = 0;
     c->objectType = b.cellObjectType;
-    c->flags = uint16_t((c->flags & 0xEFFF) | (b.cellEntrance & 1) << 12);
+    c->flags = uint16_t((c->flags & (0xFFFF & ~kEntranceFlag)) | (b.cellEntrance & 1) << kEntranceBit);
     c->setup = b.cellSetup;
-    return !(b.cellObjectType == 98 && b.cellEntrance);  // −1 into the town (or through NULL)
+    return !(b.cellObjectType == kTownObject && b.cellEntrance);  // −1 into the town (or through NULL)
 }
 
 namespace {
@@ -349,7 +414,7 @@ int ReadBoat(MapObject& o, MapObjects& s, const ObjectReadContext& ctx) {
     size_t index = 0;
     while (index < s.boats.size() && s.boats[index].active) ++index;
     if (index == s.boats.size()) {
-        if (s.boats.size() >= 64) {
+        if (s.boats.size() >= kMaxBoats) {
             o.setup = 0xFFFFFFFF;
             return 0;
         }
@@ -367,7 +432,7 @@ int ReadBoat(MapObject& o, MapObjects& s, const ObjectReadContext& ctx) {
     b.owner = 0xFF;
     b.hero = -1;
     b.unknown24 = 0;
-    if (!ObscureCell(b, 8, uint32_t(index), *ctx.body)) return kNotReproduced;
+    if (!ObscureCell(b, kBoatObject, uint32_t(index), *ctx.body)) return kNotReproduced;
     o.setup = uint32_t(index);
     return 0;
 }
@@ -386,26 +451,26 @@ int ReadMonster(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext
     if (ctx.version != kVersionRoE) f.Read(&id, 4);  // not checked
     uint16_t n = 0;
     if (Short(f.Read(&n, 2), 2)) return -1;
-    o.setup = (o.setup & 0xFFFFF000u) | (n & 0xFFF);
+    o.setup = (o.setup & kMonsterCountKeep) | (n & kMonsterCountMask);
     uint8_t b = 0;
     if (Short(f.Read(&b, 1), 1)) return -1;
     uint32_t disposition;
     switch (int8_t(b)) {
-    case 0: disposition = 0xFC; break;  // compliant: −4
-    case 1: disposition = uint32_t(ctx.rng->Range(1, 7)); break;
-    case 2: disposition = uint32_t(ctx.rng->Range(1, 10)); break;
-    case 3: disposition = uint32_t(ctx.rng->Range(4, 10)); break;
-    case 4: disposition = 10; break;
+    case kDispositionCompliant: disposition = 0xFC; break;  // −4
+    case kDispositionFriendly: disposition = uint32_t(ctx.rng->Range(1, 7)); break;
+    case kDispositionAggressive: disposition = uint32_t(ctx.rng->Range(1, 10)); break;
+    case kDispositionHostile: disposition = uint32_t(ctx.rng->Range(4, 10)); break;
+    case kDispositionSavage: disposition = 10; break;
     default: disposition = b; break;  // 5..255 (the switch compares the sign-extended byte unsigned)
     }
-    o.setup = (o.setup & 0xFFFE0FFFu) | (disposition & 0x1F) << 12;
+    o.setup = (o.setup & kMonsterDispositionKeep) | (disposition & kMonsterDispositionMask) << kMonsterDispositionShift;
     if (Short(f.Read(&b, 1), 1)) return -1;
     if (b) {
         MonsterMessage m;
         bool undefined = false;
         ReadString(f, m.message, &undefined);  // the result is not checked
         if (undefined) return kNotReproduced;
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kResourceCount; ++k) {
             int32_t v = 0;
             if (Short(f.Read(&v, 4), 4)) return -1;
             m.resources[k] = v;
@@ -419,18 +484,19 @@ int ReadMonster(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext
             f.Read(&art, 2);  // not checked
             m.artifact = art;
         }
-        if (count < 4000) {
+        if (count < kMaxMonsterMessages) {
             s.monsterMessages.push_back(std::move(m));
-            o.setup = (o.setup & 0xF807FFFFu) | 0x80000000u | uint32_t(count & 0xFF) << 19;
+            o.setup = (o.setup & kMonsterMessageKeep) | kMonsterHasMessage |
+                      uint32_t(count & kMonsterMessageMask) << kMonsterMessageShift;
         }
     }
     if (Short(f.Read(&b, 1), 1)) return -1;
-    o.setup = (o.setup & ~(1u << 17)) | uint32_t(b & 1) << 17;
+    o.setup = (o.setup & ~(1u << kMonsterNeverFleesBit)) | uint32_t(b & 1) << kMonsterNeverFleesBit;
     if (Short(f.Read(&b, 1), 1)) return -1;
-    o.setup = (o.setup & 0x87FBFFFFu) | uint32_t(b & 1) << 18;
+    o.setup = (o.setup & kMonsterNoGrowKeep) | uint32_t(b & 1) << kMonsterNoGrowBit;
     uint8_t pad[2];
     if (Short(f.Read(pad, 2), 2)) return -1;
-    RecordMonsterIdentifier(s, id, o.x, o.y, uint8_t(o.z & 0xF));
+    RecordMonsterIdentifier(s, id, o.x, o.y, uint8_t(o.z & kPointZMask));
     return 0;
 }
 
@@ -457,39 +523,42 @@ int ReadScholar(MapFile& f, MapObject& o, const ObjectReadContext& ctx) {
     bool random = false;
     if (b == 0xFF) {
         random = true;
-        o.setup = (o.setup & ~7u) | (uint32_t(ctx.rng->Range(0, 2)) & 7);
+        o.setup = (o.setup & ~kScholarTypeMaskU) |
+                  (uint32_t(ctx.rng->Range(kScholarPrimarySkill, kScholarSpell)) & kScholarTypeMask);
     } else {
-        o.setup = (o.setup & ~7u) | (b & 7);
+        o.setup = (o.setup & ~kScholarTypeMaskU) | (b & kScholarTypeMask);
     }
     if (Short(f.Read(&b, 1), 1)) return -1;
     o.setup = (o.setup & ~0x20u) | 0x7FFFD8;
-    switch (int32_t(o.setup << 29) >> 29) {  // the 3-bit field, sign-extended
-    case 0:
-        if (random) o.setup = (o.setup & 0xFFFFFFC7u) | (uint32_t(ctx.rng->Range(0, 3)) & 7) << 3;
-        else o.setup = (o.setup & 0xFFFFFFC7u) | uint32_t(b & 7) << 3;
+    switch (int32_t(o.setup << (32 - kScholarTypeBits)) >> (32 - kScholarTypeBits)) {  // the 3-bit field, sign-extended
+    case kScholarPrimarySkill:
+        if (random)
+            o.setup = (o.setup & kScholarPrimaryKeep) | (uint32_t(ctx.rng->Range(0, 3)) & 7) << kScholarPrimaryShift;
+        else
+            o.setup = (o.setup & kScholarPrimaryKeep) | uint32_t(b & 7) << kScholarPrimaryShift;
         break;
-    case 1:
+    case kScholarSecondarySkill:
         if (random) {
             std::vector<int32_t> allowed;
             for (int i = 0; i < game::kSecondarySkillCount; ++i)
                 if (!ctx.scenario->bannedSkills[size_t(i)]) allowed.push_back(i);
             if (allowed.empty()) return kNotReproduced;  // the original reads element 0 of an empty vector
             const int32_t k = allowed[size_t(ctx.rng->Range(0, int(allowed.size()) - 1))];
-            o.setup = (o.setup & 0xFFFFE03Fu) | uint32_t(k & 0x7F) << 6;
+            o.setup = (o.setup & kScholarSecondaryKeep) | uint32_t(k & kScholarSecondaryMask) << kScholarSecondaryShift;
         } else {
-            o.setup = (o.setup & 0xFFFFE03Fu) | uint32_t(b & 0x7F) << 6;
+            o.setup = (o.setup & kScholarSecondaryKeep) | uint32_t(b & kScholarSecondaryMask) << kScholarSecondaryShift;
         }
         break;
-    case 2:
+    case kScholarSpell:
         if (random) {
             std::vector<int32_t> allowed;
             for (int i = 0; i < game::kHeroSpellCount; ++i)
                 if ((*ctx.spells)[size_t(i)].school != 0 && !ctx.scenario->disabledSpells[size_t(i)]) allowed.push_back(i);
             if (allowed.empty()) return kNotReproduced;
             const int32_t k = allowed[size_t(ctx.rng->Range(0, int(allowed.size()) - 1))];
-            o.setup = (o.setup & 0xFF801FFFu) | uint32_t(k & 0x3FF) << 13;
+            o.setup = (o.setup & kSetupSpellKeep) | uint32_t(k & kSetupSpellMask) << kSetupSpellShift;
         } else {
-            o.setup = (o.setup & 0xFF801FFFu) | uint32_t(int32_t(int8_t(b)) & 0x3FF) << 13;
+            o.setup = (o.setup & kSetupSpellKeep) | uint32_t(int32_t(int8_t(b)) & kSetupSpellMask) << kSetupSpellShift;
         }
         break;
     default: break;
@@ -506,7 +575,7 @@ int ReadGarrison(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContex
     g.owner = b;
     uint8_t pad[8];
     if (Short(f.Read(pad, 3), 3)) return -1;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         if (ctx.version == kVersionRoE) {
             int8_t type = 0;
             f.Read(&type, 1);  // not checked
@@ -536,7 +605,7 @@ int ReadGarrison(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContex
     return Short(f.Read(pad, 8), 8) ? -1 : 0;
 }
 
-// readMineData 0x501670 (0x501390): mines and lighthouses (type 100).
+// readMineData 0x501670 (0x501390): mines and lighthouses (Mine::type 100).
 int ReadMine(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& ctx) {
     Mine m;
     uint8_t b = 0;
@@ -545,7 +614,7 @@ int ReadMine(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& c
     uint8_t pad[3];
     if (Short(f.Read(pad, 3), 3)) return -1;
     const ObjectTemplate& t = (*ctx.templates)[o.templateIndex];
-    m.type = t.type == 42 ? 100 : uint8_t(t.subtype);
+    m.type = t.type == kLighthouseObject ? kMineTypeLighthouse : uint8_t(t.subtype);
     int32_t x, y;
     if (!FindTrigger(o, t, ctx, x, y)) return kNotReproduced;
     m.x = uint8_t(x);
@@ -587,7 +656,7 @@ void ReadRandomDwelling(MapFile& f, uint32_t index, MapObjects& s, const ObjectT
     f.Read(&d.owner, 1);
     uint8_t pad[3];
     f.Read(pad, 3);
-    if (t.type == 218) {  // faction fixed by the subtype, level random
+    if (t.type == kRandomDwellingFaction) {  // faction fixed by the subtype, level random
         d.town = 0;
         d.factions = uint16_t(1u << (t.subtype & 31));
     } else {
@@ -596,7 +665,7 @@ void ReadRandomDwelling(MapFile& f, uint32_t index, MapObjects& s, const ObjectT
         d.town = int32_t(town);
         if (town == 0) f.Read(&d.factions, 2);
     }
-    if (t.type == 217) {  // level fixed by the subtype
+    if (t.type == kRandomDwellingLevel) {  // level fixed by the subtype
         d.minLevel = d.maxLevel = uint8_t(t.subtype);
     } else {
         f.Read(&d.minLevel, 1);
@@ -652,25 +721,40 @@ int ReadMapObject(MapFile& file, MapObject& o, uint32_t index, MapObjects& s, co
 
     int r = 0;
     switch (t.type) {
-    case 5: case 65: case 66: case 67: case 68: case 69: r = ReadArtifact(f, o, s, ctx.version); break;
-    case 93: r = ReadSpellScroll(f, o, s, ctx.version); break;
-    case 76: case 79: r = ReadResource(f, o, s, ctx.version); break;
-    case 54: case 71: case 72: case 73: case 74: case 75: case 162: case 163: case 164:
+    case Raw(O::Artifact):
+    case Raw(O::RandomArt):
+    case Raw(O::RandomTreasureArt):
+    case Raw(O::RandomMinorArt):
+    case Raw(O::RandomMajorArt):
+    case Raw(O::RandomRelicArt): r = ReadArtifact(f, o, s, ctx.version); break;
+    case Raw(O::SpellScroll): r = ReadSpellScroll(f, o, s, ctx.version); break;
+    case Raw(O::RandomResource): case Raw(O::Resource): r = ReadResource(f, o, s, ctx.version); break;
+    case Raw(O::Monster):
+    case Raw(O::RandomMonster):
+    case Raw(O::RandomMonsterL1):
+    case Raw(O::RandomMonsterL2):
+    case Raw(O::RandomMonsterL3):
+    case Raw(O::RandomMonsterL4):
+    case Raw(O::RandomMonsterL5):
+    case Raw(O::RandomMonsterL6):
+    case Raw(O::RandomMonsterL7):
         r = ReadMonster(f, o, s, ctx);
         break;
-    case 59: case 91: r = ReadSign(f, o, s); break;
-    case 81: r = ReadScholar(f, o, ctx); break;
-    case 33: r = ReadGarrison(f, o, s, ctx); break;
-    case 42: r = ReadMine(f, o, s, ctx); break;
-    case 53: r = t.subtype == 7 ? ReadAbandonedMine(f, o, s, ctx) : ReadMine(f, o, s, ctx); break;
-    case 36: {  // grail
+    case Raw(O::OceanBottle): case Raw(O::Sign): r = ReadSign(f, o, s); break;
+    case Raw(O::Scholar): r = ReadScholar(f, o, ctx); break;
+    case Raw(O::Garrison): r = ReadGarrison(f, o, s, ctx); break;
+    case Raw(O::Lighthouse): r = ReadMine(f, o, s, ctx); break;
+    case Raw(O::Mine):
+        r = t.subtype == kAbandonedMineSubtype ? ReadAbandonedMine(f, o, s, ctx) : ReadMine(f, o, s, ctx);
+        break;
+    case Raw(O::Grail): {
         if (Short(f.Read(&b, 1), 1)) break;
         s.grail = {o.x, o.y, o.z, b, true};
         uint8_t p3[3];
         f.Read(p3, 3);  // not checked
         break;
     }
-    case 87: {  // shipyard: the owner in the low byte, bits 8..23 set
+    case Raw(O::Shipyard): {  // the owner in the low byte, bits 8..23 set
         if (Short(f.Read(&b, 1), 1)) break;
         o.setup = (o.setup & ~0xFFu) | b;
         uint8_t p3[3];
@@ -678,23 +762,25 @@ int ReadMapObject(MapFile& file, MapObject& o, uint32_t index, MapObjects& s, co
         o.setup |= 0xFFFF00;
         break;
     }
-    case 88: case 89: case 90: {  // shrines: the spell in bits 13..22, the other bits stay as in the prototype
+    case Raw(O::ShrineOfMagicIncantation):
+    case Raw(O::ShrineOfMagicGesture):
+    case Raw(O::ShrineOfMagicThought): {  // the spell in bits 13..22, the other bits stay as in the prototype
         if (Short(f.Read(&b, 1), 1)) break;
-        o.setup = (o.setup & 0xFF801FFFu) | (uint32_t(int32_t(int8_t(b))) & 0x3FF) << 13;
+        o.setup = (o.setup & kSetupSpellKeep) | (uint32_t(int32_t(int8_t(b))) & kSetupSpellMask) << kSetupSpellShift;
         uint8_t p3[3];
         f.Read(p3, 3);  // not checked
         break;
     }
-    case 113:  // witch hut: RoE — every skill except Leadership and Necromancy
+    case Raw(O::WitchHut):  // RoE: every skill except Leadership and Necromancy
         if (ctx.version == kVersionRoE) {
-            o.setup = 0xEFBF;
+            o.setup = kRoeWitchHutSkills;
         } else {
             uint32_t v = 0;
             f.Read(&v, 4);  // not checked
             o.setup = v;
         }
         break;
-    case 214: {  // hero placeholder (no read is checked)
+    case Raw(O::HeroPlaceholder): {  // no read is checked
         HeroPlaceholder p;
         p.object = index;
         f.Read(&p.owner, 1);
@@ -707,15 +793,17 @@ int ReadMapObject(MapFile& file, MapObject& o, uint32_t index, MapObjects& s, co
         s.placeholders.push_back(p);
         break;
     }
-    case 216: case 217: case 218: ReadRandomDwelling(f, index, s, t); break;
-    case 6: r = ReadPandora(f, o, s, ctx.version); break;
-    case 26: r = ReadEvent(f, o, s, ctx.version); break;
-    case 17: case 20: r = ReadDwelling(f, o, s, ctx); break;
-    case 8: r = ReadBoat(o, s, ctx); break;
-    case 77: case 98: r = ReadTown(f, o, s, ctx); break;
-    case 83: r = ReadSeerHutObject(f, o, s, ctx); break;
-    case 215: r = ReadQuestGuardObject(f, o, s, ctx); break;
-    case 34: case 62: case 70: r = ReadHeroObject(f, o, t, ctx); break;
+    case Raw(O::RandomDwelling):
+    case Raw(O::RandomDwellingLevel):
+    case Raw(O::RandomDwellingFaction): ReadRandomDwelling(f, index, s, t); break;
+    case Raw(O::PandorasBox): r = ReadPandora(f, o, s, ctx.version); break;
+    case Raw(O::Event): r = ReadEvent(f, o, s, ctx.version); break;
+    case Raw(O::CreatureGenerator1): case Raw(O::CreatureGenerator4): r = ReadDwelling(f, o, s, ctx); break;
+    case Raw(O::Boat): r = ReadBoat(o, s, ctx); break;
+    case Raw(O::RandomTown): case Raw(O::Town): r = ReadTown(f, o, s, ctx); break;
+    case Raw(O::SeerHut): r = ReadSeerHutObject(f, o, s, ctx); break;
+    case Raw(O::QuestGuard): r = ReadQuestGuardObject(f, o, s, ctx); break;
+    case Raw(O::Hero): case Raw(O::Prison): case Raw(O::RandomHero): r = ReadHeroObject(f, o, t, ctx); break;
     default: break;  // no data
     }
     if (r == kNotReproduced || f.error) return kNotReproduced;

@@ -19,10 +19,10 @@ constexpr int kSourceTown = 0x62;
 const char* const kCreatureBackgrounds[10] = {"CrBkgNeu.pcx", "CrBkgCas.pcx", "CrBkgRam.pcx", "CrBkgTow.pcx",
                                                "CrBkgInf.pcx", "CrBkgNec.pcx", "CrBkgDun.pcx", "CrBkgStr.pcx",
                                                "CrBkgFor.pcx", "CrBkgEle.pcx"};
-
+using namespace recruit_window_ids;  // the creature and resource ids (recruit_window.h)
 // game::getAlignment: on an RoE map the four base elementals (112..115) have no town.
 int Alignment(const ScreenWorld& w, int creature) {
-    if (w.game->mapKind == 0 && creature >= 112 && creature <= 115) return -1;
+    if (w.game->mapKind == kMapKindRoe && creature >= kFirstElemental && creature <= kLastElemental) return -1;
     return (*w.heroTables->creatures)[size_t(creature)].town;
 }
 
@@ -197,8 +197,8 @@ int RecruitManager::Open() {
     updateNeeded = 0;
     errorExit = 0;
     w.acceptButton->Enable(false);
-    const int gold = (*world.heroTables->creatures)[size_t(u.monsterType)].cost[6];
-    if (*u.numAvail == 0 || world.game->players[size_t(world.currentPlayer)].resources[6] < gold) {
+    const int gold = (*world.heroTables->creatures)[size_t(u.monsterType)].cost[kGold];
+    if (*u.numAvail == 0 || world.game->players[size_t(world.currentPlayer)].resources[kGold] < gold) {
         w.acceptButton->Enable(false);
         w.maximumButton->Enable(false);
     }
@@ -266,7 +266,7 @@ int RecruitManager::Main(Message& msg) {
             IconWidget* c = w.creatures[size_t(slot)];
             if (!c) continue;
             const int type = u.monTypes[size_t(slot)];
-            if (type >= 145 && type <= 148)
+            if (type >= kFirstSiegeEngine && type <= kLastSiegeEngine)
                 c->NextRandomSiegeEngineFrame(*ui.rng);
             else
                 c->NextRandomFrame(*ui.rng);
@@ -321,7 +321,7 @@ int RecruitManager::Main(Message& msg) {
                 const bool siege = (c.flags & kSiegeWeapon) != 0;
                 const bool joins = siege || town::CanJoin(u.army, u.monsterType);
                 const bool fullPack = siege && u.hero >= 0 &&
-                                      int8_t(world.game->heroes[size_t(u.hero)].backpackCount) + u.numberToBuy > 64;
+                                      int8_t(world.game->heroes[size_t(u.hero)].backpackCount) + u.numberToBuy > game::kBackpackSize;
                 const int bought = u.numberToBuy;
                 const std::optional<town::AcceptResult> r = town::Accept(u, rw);
                 if (!r) {
@@ -425,13 +425,13 @@ void QuickViewRecruit(ScreenWorld& w, int creature, int count) {
         m.text = t.c_str();
         window.BroadcastMessage(m);
     };
-    setText(0x200, w.G(Num(c.cost[6])));
+    setText(RecruitWindow::kGoldPerTroop, w.G(Num(c.cost[kGold])));
     if (altResource != -1) {
-        setText(0x204, w.G(Num(resourcesPerTroop)));
-        window.BroadcastMessage(kMsgWidget, kCmdSetIconFrame, 0x1fc, altResource);
+        setText(RecruitWindow::kResourcePerTroop, w.G(Num(resourcesPerTroop)));
+        window.BroadcastMessage(kMsgWidget, kCmdSetIconFrame, RecruitWindow::kResourceIcon, altResource);
     } else {
-        window.BroadcastMessage(kMsgWidget, kCmdClearStatus, 0x1fc, kStActive | kStDrawn);
-        window.BroadcastMessage(kMsgWidget, kCmdClearStatus, 0x204, kStActive | kStDrawn);
+        window.BroadcastMessage(kMsgWidget, kCmdClearStatus, RecruitWindow::kResourceIcon, kStActive | kStDrawn);
+        window.BroadcastMessage(kMsgWidget, kCmdClearStatus, RecruitWindow::kResourcePerTroop, kStActive | kStDrawn);
     }
     u.wm->DoQuickView(&window);
 }

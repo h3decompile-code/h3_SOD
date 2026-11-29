@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "wider_world",
+  "version": "3.0.0",
+  "author": "Example Author",
+  "defaultLanguage": "en",
+  "game": ">=1.0",
+  "network": "all",
+  "logic": "bin/wider_world.dll",
+  "dependencies": [
+    { "id": "fair_armies", "version": ">=2.0", "kind": "optional" }
+  ],
+  "settings": "settings.json"
+}

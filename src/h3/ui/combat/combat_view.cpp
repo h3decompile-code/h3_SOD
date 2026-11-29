@@ -29,9 +29,9 @@ enum : int32_t {
     kTextRaisedOne = 547,
     kTextRaisedMany = 548,
 };
-constexpr uint32_t kSiegeWeapon = 0x40;
-constexpr int32_t kSpellResurrection = 38;
-constexpr size_t kMoatNames = 9;  // the last block of ARRAYTXT.TXT
+constexpr uint32_t kSiegeWeapon = combat::kSiegeWeapon;
+constexpr int32_t kSpellResurrection = Raw(content::SpellId::Resurrection);
+constexpr size_t kMoatNames = kCombatTowns;  // the last block of ARRAYTXT.TXT: one per town type
 
 }  // namespace
 
@@ -211,7 +211,7 @@ bool CombatView::SpellEffectAtHex(int32_t effect, int32_t hex, int32_t delay, bo
 }
 
 bool CombatView::TowerShotStart(int32_t archer, const StackRef& target, int32_t& sample) {
-    if (archer < 0 || archer > 2) return false;
+    if (archer < 0 || archer > kArrowTowers - 1) return false;
     // g_monFrameInfo[the archer's creature] (the towns' archers: creatures of the table, cranim.txt's rows).
     const int32_t kind = battle_.towers[size_t(archer)].kind;
     if (kind < 0 || size_t(kind) >= db_.creatureAnimations.size() || size_t(kind) >= db_.creatures.size()) return false;

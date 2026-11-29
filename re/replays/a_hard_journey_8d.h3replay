@@ -1,0 +1,34 @@
+h3replay 1
+# Source of a_hard_journey_8d.h3replay: the control smoke test's map, eight days (a week change).
+map A Hard Journey.h3m sha256=02512f1c42eb752084dcef06c518bb5c5490550ef4aa5f9e42471a9a9d274e24
+exe sha256=47544156309af1c0f6f670a6fea21cc0f13fd610cc6fafd00608dbe78c6f35c1
+in click 620 70
+in click 650 70
+in click 495 553
+hash turn d=1 p=0 29375de713818de7
+in key 0x1c
+in key 0x12
+in key 0x1c
+hash turn d=2 p=0 0aa8e93d13a276d1
+in key 0x12
+in key 0x1c
+hash turn d=3 p=0 2c7633c03b9c7707
+in key 0x12
+in key 0x1c
+hash turn d=4 p=0 5136b4b04071b009
+in key 0x12
+in key 0x1c
+hash turn d=5 p=0 d6803467d01960cc
+in key 0x12
+in key 0x1c
+hash turn d=6 p=0 f5cc1c88ea2001d6
+in key 0x12
+in key 0x1c
+hash turn d=7 p=0 50df258789676f6c
+in key 0x12
+in key 0x1c
+hash turn d=8 p=0 7b8abb132b916aab
+in key 0x12
+in key 0x1c
+hash turn d=9 p=0 cd0a7b70616f8147
+end day limit (Run returned 0)

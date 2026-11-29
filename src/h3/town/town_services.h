@@ -24,10 +24,20 @@
 
 #include "h3/adv/ai_hire.h"
 #include "h3/adv/town_buy.h"
+#include "h3/content/ids.h"
+#include "h3/game/game_ids.h"
 #include "h3/map/newmap.h"
 #include "h3/map/newmap_tail.h"
 
 namespace h3::town {
+
+// The blacksmith's war machines: the artifact and the creature.
+constexpr int32_t kSmithBallista = content::Raw(content::ArtifactId::Ballista);
+constexpr int32_t kSmithFirstAidTent = content::Raw(content::ArtifactId::FirstAidTent);
+constexpr int32_t kSmithAmmoCart = content::Raw(content::ArtifactId::AmmoCart);
+constexpr int32_t kSmithBallistaCreature = content::Raw(content::CreatureId::Ballista);
+constexpr int32_t kSmithFirstAidTentCreature = content::Raw(content::CreatureId::FirstAidTent);
+constexpr int32_t kSmithAmmoCartCreature = content::Raw(content::CreatureId::AmmoCart);
 
 struct ServicesWorld {
     map::NewMapGame* game = nullptr;
@@ -39,8 +49,14 @@ struct ServicesWorld {
     int32_t localPlayer = 0;                    // game::getLocalPlayerGamePos
     bool inCampaign = false;                    // [0x69774c]
     // g_blacksmithArtifacts 0x6aa9f8 (a CRT initializer's records) and g_blacksmithMachines 0x642e90.
-    std::array<int32_t, 9> blacksmithArtifacts{4, 6, 5, 5, 6, 4, 5, 6, 4};
-    std::array<int32_t, 9> blacksmithMachines{146, 147, 148, 148, 147, 146, 148, 147, 146};
+    // Per town type: Castle, Rampart, Tower, Inferno, Necropolis, Dungeon, Stronghold, Fortress, Conflux.
+    std::array<int32_t, game::kTownTypeCount> blacksmithArtifacts{
+        kSmithBallista, kSmithFirstAidTent, kSmithAmmoCart, kSmithAmmoCart, kSmithFirstAidTent,
+        kSmithBallista, kSmithAmmoCart, kSmithFirstAidTent, kSmithBallista};
+    std::array<int32_t, game::kTownTypeCount> blacksmithMachines{
+        kSmithBallistaCreature, kSmithFirstAidTentCreature, kSmithAmmoCartCreature, kSmithAmmoCartCreature,
+        kSmithFirstAidTentCreature, kSmithBallistaCreature, kSmithAmmoCartCreature, kSmithFirstAidTentCreature,
+        kSmithBallistaCreature};
 };
 
 // TBlacksmithWindow's buy button: the current player is the local human, the local player has the machine's gold, and

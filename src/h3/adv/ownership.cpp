@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <optional>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/hero_context.h"
 #include "h3/adv/new_day.h"
 #include "h3/game/victory.h"
@@ -20,9 +21,10 @@ using game::HeroState;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr uint32_t kBoatFlag = 0x40000, kTavernFlag = 0x20000;
+constexpr uint32_t kBoatFlag = hero_flag::kInBoat, kTavernFlag = hero_flag::kInTavern;
 constexpr uint8_t kAvailableNone = 0xff, kTavernPool = 0x40;
-constexpr int32_t kTownObject = 98;
+constexpr int32_t kTownObject = content::Raw(content::ObjectType::Town);
+constexpr int32_t kTower = content::Raw(content::TownType::Tower);
 constexpr int kVictoryCaptureTown = 6;
 
 int32_t Signed10(uint32_t v) { return int32_t(v << 22) >> 22; }
@@ -67,7 +69,7 @@ bool RestoreHeroCell(map::NewMapGame& g, HeroState& h) {
     h.isVisible = 0;
     map::MapCell& c = body.cells[size_t(index)];
     c.objectType = h.objectTypeUnder;
-    c.flags = uint16_t((c.flags & 0xefff) | (h.objectBelowFlag & 1) << 12);
+    c.flags = uint16_t((c.flags & uint16_t(~cell_flag::kTrigger)) | (h.objectBelowFlag & 1) << cell_flag::kTriggerShift);
     c.setup = h.objectBelowSetup;
     if (h.objectTypeUnder == kTownObject && h.objectBelowFlag) {
         const int32_t town = int32_t(h.objectBelowSetup);
@@ -140,7 +142,7 @@ int DeallocateHero(map::NewMapGame& g, int hero, bool gameLoaded, bool remoteMov
     }
     if (!RestoreHeroCell(g, h)) return kNotReproduced;
     if (!c.combatSurrendered)
-        for (int k = 0; k < 7; ++k) {  // armyGroup::dismiss
+        for (int k = 0; k < game::kArmySlotCount; ++k) {  // armyGroup::dismiss
             h.armyTypes[k] = -1;
             h.armyCounts[k] = 0;
         }
@@ -308,10 +310,10 @@ int ClaimTown(map::NewMapGame& g, int32_t number, int32_t owner, bool checkEndGa
             }
         }
         if (!map::SetVisibility(t.x, t.y, t.z, owner, 5, false, w)) return kNotReproduced;
-        if (t.type == 2) {
-            if ((t.built & game::BuildingBit(21)) && !map::SetVisibility(t.x, t.y, t.z, owner, 20, false, w))
+        if (t.type == kTower) {
+            if ((t.built & game::BuildingBit(kLookoutTower)) && !map::SetVisibility(t.x, t.y, t.z, owner, 20, false, w))
                 return kNotReproduced;
-            if (t.built & game::BuildingBit(26)) {
+            if (t.built & game::BuildingBit(kGrailBuilding)) {
                 if (!map::SetVisibility(w.mapWidth / 2, w.mapHeight / 2, 0, owner, w.mapWidth, false, w))
                     return kNotReproduced;
                 if (g.map.map.body.underground != 0 &&

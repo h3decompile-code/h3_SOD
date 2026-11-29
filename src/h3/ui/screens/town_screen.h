@@ -27,12 +27,14 @@
 #include <string>
 #include <vector>
 
+#include "h3/content/ids.h"
 #include "h3/map/newmap_tail.h"
 #include "h3/town/market.h"
 #include "h3/town/recruit.h"
 #include "h3/town/town_services.h"
 #include "h3/ui/screens/adv_popup.h"
 #include "h3/ui/screens/hall.h"
+#include "h3/ui/screens/hero_screen.h"
 
 namespace h3::ui::screens {
 
@@ -103,7 +105,9 @@ public:
         kPortrait = 124, kVisitingPortraitSelector = 125, kHeroSelector0 = 140, kPanorama = 147, kBottom = 148,
         kTownName = 149, kTownPortrait = 150, kStatusText = 151, kUpArrow = 152, kDownArrow = 153, kDivide = 154,
         kTown0 = 155, kHallIcon = 158, kCastleIcon = 159, kIncome = 160, kSelector = 163, kBonus0 = 164,
-        kBonusText0 = 172, kExit = 0x7800
+        kBonusText0 = 172, kExit = 0x7800,
+        // the strips' cells (strip: pos 0 the garrison row, 1 the visiting hero's): creature, count text, selector
+        kGarrisonCreature0 = 101, kGarrisonCount0 = 108, kHeroCreature0 = 126, kHeroCount0 = 133
     };
     TownScreenWindow(ScreenWorld& world, int currentTown);
     void UpdateTownLocator(int i);
@@ -130,6 +134,12 @@ public:
     void Close() override;
     int Main(Message& msg) override;
 
+    // m_command: what a click on a strip cell / portrait does (doCommand's cases; -1 none, -2 nothing selectable).
+    enum : int {
+        kDoSelect = 0, kDoViewArmy = 1, kDoMerge = 2, kDoMoveOrSwap = 3, kDoViewHero = 4, kDoSplit = 5,
+        kDoHeroToGarrison = 7, kDoHeroFromGarrison = 8, kDoSwapHeroes = 9
+    };
+
     // The parts the other town windows and the tests use.
     void SetupTown(bool fade);
     void RedrawTownScreen();
@@ -144,8 +154,8 @@ public:
     TownScreenWorld& tw;
     TownManagerState state;  // +0x194 lastHover, +0x198 lastQualifier, +0x1a0, +0x1a8, +0x1cc
     std::unique_ptr<BitmapBorder16> panorama;                 // +0x3c
-    std::array<res::Def*, 7> monPix{};                        // +0x40
-    std::array<std::unique_ptr<TownObject>, 44> townObjects;  // +0x5c
+    std::array<res::Def*, game::kDwellingLevelCount> monPix{};  // +0x40
+    std::array<std::unique_ptr<TownObject>, game::kBuildingCount> townObjects;  // +0x5c
     int townObjectCount = 0;                                  // +0x10c
     int loadedTownType = -1;                                  // +0x110
     std::unique_ptr<TownScreenWindow> townWindow;             // +0x118
@@ -205,5 +215,51 @@ std::string BuildingInfo(const ScreenWorld& world, const game::TownState& t, int
 // Bitmap816::zBufferDraw(0, 0, w, h, zBuffer, x, y, id): the picture's non-zero pixels write id into the 800 x 600
 // word buffer.
 void ZBufferDraw(const res::Pcx8& p, int sx, int sy, int sw, int sh, uint16_t* dst, int dx, int dy, int id);
+
+// The content ids and codes town_screen.cpp uses (its anonymous namespace pulls them in with a using-directive; the
+// .cpp's line numbers are recorded by its refusals, so its own constants live here).
+namespace town_screen_ids {
+using B = content::BuildingId;
+constexpr int kMageGuild1 = content::Raw(B::MageGuild1), kMageGuild2 = content::Raw(B::MageGuild2),
+              kMageGuild3 = content::Raw(B::MageGuild3), kMageGuild4 = content::Raw(B::MageGuild4),
+              kMageGuild5 = content::Raw(B::MageGuild5), kTavern = content::Raw(B::Tavern),
+              kDock = content::Raw(B::Shipyard), kFort = content::Raw(B::Fort), kCitadel = content::Raw(B::Citadel),
+              kCastle = content::Raw(B::Castle), kVillageHall = content::Raw(B::VillageHall),
+              kTownHall = content::Raw(B::TownHall), kCityHall = content::Raw(B::CityHall),
+              kCapitol = content::Raw(B::Capitol), kMarketplace = content::Raw(B::Marketplace),
+              kSilo = content::Raw(B::ResourceSilo), kBlacksmith = content::Raw(B::Blacksmith),
+              kSpecial = content::Raw(B::Special17), kHorde = content::Raw(B::Horde1),
+              kHordeUpg = content::Raw(B::Horde1Upgraded), kDockWithBoat = content::Raw(B::Ship),
+              kExtra0 = content::Raw(B::Special21), kExtra1 = content::Raw(B::Special22),
+              kExtra2 = content::Raw(B::Special23), kHorde2 = content::Raw(B::Horde2),
+              kHorde2Upg = content::Raw(B::Horde2Upgraded), kGrail = content::Raw(B::Grail),
+              kExtra3 = content::Raw(B::Decor27), kExtra4 = content::Raw(B::Decor28),
+              kExtra5 = content::Raw(B::Decor29), kDwelling0 = content::Raw(B::Dwelling1),
+              kDwellingUpg0 = content::Raw(B::Dwelling1Upgraded), kDwelling6Upg = content::Raw(B::Dwelling7Upgraded);
+constexpr int kDwellingUpgradeStep = kDwellingUpg0 - kDwelling0;  // 7: a level's upgraded creature / dwelling
+using T = content::TownType;
+constexpr int kCastleTown = content::Raw(T::Castle), kRampart = content::Raw(T::Rampart),
+              kTower = content::Raw(T::Tower), kInferno = content::Raw(T::Inferno),
+              kNecropolis = content::Raw(T::Necropolis), kDungeon = content::Raw(T::Dungeon),
+              kStronghold = content::Raw(T::Stronghold), kFortress = content::Raw(T::Fortress),
+              kConflux = content::Raw(T::Conflux);
+using A = content::ArtifactId;
+constexpr int kArtSpellbook = content::Raw(A::Spellbook), kArtGrail = content::Raw(A::Grail),
+              kStatueOfLegion = content::Raw(A::StatueOfLegion), kLegsOfLegion = content::Raw(A::LegsOfLegion),
+              kLoinsOfLegion = content::Raw(A::LoinsOfLegion), kTorsoOfLegion = content::Raw(A::TorsoOfLegion),
+              kArmsOfLegion = content::Raw(A::ArmsOfLegion), kHeadOfLegion = content::Raw(A::HeadOfLegion);
+constexpr int kWood = content::Raw(content::Resource::Wood), kGold = content::Raw(content::Resource::Gold);
+// The mage guild's campaign check (genrltxt 737, the Yog text): hero 45 (HeroId::Solmyr's number; homm3-decomp's
+// hero::LEVEL_UP_OVERRIDE_HERO_ID) in campaign 14.
+constexpr int kNoMagicCampaignHero = 45, kNoMagicCampaign = 14;
+constexpr int kBoatLimit = 0x40;  // game::getBoatsBuilt below this opens the shipyard
+constexpr int kHeroLimit = 8;      // a player's heroes on the map (genrltxt 19 past it)
+using hero_screen_ids::kCreatureIconFrame0;
+// bldgspec.txt: 11 rows per town type (row 10: the resource silo); dwelling.txt: one row per dwelling 30..43.
+constexpr int kSpecialTextRows = 11, kSpecialTextSiloRow = 10, kDwellingTextRows = kDwelling6Upg - kDwelling0 + 1;
+// The widget ids of the growth bonuses and the resource display, as case labels.
+constexpr int kBonusIcon0 = TownScreenWindow::kBonus0, kBonusText0 = TownScreenWindow::kBonusText0,
+              kResText0 = ResourceDisplay::kTextId, kResBorder0 = ResourceDisplay::kBorderId;
+}  // namespace town_screen_ids
 
 }  // namespace h3::ui::screens

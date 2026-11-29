@@ -1,0 +1,8 @@
+{
+  "name": "calendar.longWinter",
+  "events": [
+    { "season": "winter", "week": 1, "text": "event.firstSnow" },
+    { "season": "winter", "week": 3, "text": "event.blizzard" },
+    { "season": "spring", "week": 2, "text": "event.thaw" }
+  ]
+}

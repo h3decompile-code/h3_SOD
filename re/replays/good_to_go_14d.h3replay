@@ -1,0 +1,112 @@
+h3replay 1
+# Source of good_to_go_14d.h3replay: a new game on the smallest standard map, then two weeks of end turns
+# (the computers' turns, perDay / perWeek, the economy).
+map Good to Go.h3m sha256=290a97722acd262e770923c3709e2a111c2e9367210048341c8840681a246689
+exe sha256=47544156309af1c0f6f670a6fea21cc0f13fd610cc6fafd00608dbe78c6f35c1
+in click 620 70
+in click 650 70
+in click 495 553
+hash turn d=1 p=0 059a11e110579ea3
+in key 0x1c
+in key 0x1c
+in key 0x12
+in key 0x1c
+hash turn d=1 p=1 e47d02b4fb4e6d19
+hash turn d=1 p=3 001a626bd1d7ab94
+hash turn d=1 p=4 3ec1d05d6403639a
+hash turn d=2 p=0 37501e61e3d387bf
+in key 0x12
+in key 0x1c
+hash turn d=2 p=1 872ca2c375232e6b
+hash turn d=2 p=3 8b0c3145f317c181
+hash turn d=2 p=4 b3e09ea1feac5851
+hash turn d=3 p=0 9e80feca24c2735a
+in key 0x12
+in key 0x1c
+hash turn d=3 p=1 93d6b04063518d9d
+hash turn d=3 p=3 da7a46f43488bc2c
+hash turn d=3 p=4 0a5505290d0a2ed6
+hash turn d=4 p=0 a4598d40afd74536
+in key 0x12
+in key 0x1c
+hash turn d=4 p=1 b965ac6276aa05e9
+hash turn d=4 p=3 d15b2c982dbf7eaa
+hash turn d=4 p=4 af726dc62886a439
+hash turn d=5 p=0 a67e5eb367ba92c0
+in key 0x12
+in key 0x1c
+hash turn d=5 p=1 2e848fc918004625
+hash turn d=5 p=3 0e99998fbf1aeb7c
+hash turn d=5 p=4 beb3456baba13074
+hash turn d=6 p=0 299663fc59817026
+in key 0x12
+in key 0x1c
+hash turn d=6 p=1 58c7568cc6a29bfa
+hash turn d=6 p=3 d213af0f6377470f
+hash turn d=6 p=4 52da94788408ac54
+hash turn d=7 p=0 e73dc5cee3f35e20
+in key 0x12
+in key 0x1c
+hash turn d=7 p=1 90eb4d9a722342e2
+hash turn d=7 p=3 9c0d74721ebe4853
+hash turn d=8 p=0 5271605c4f7f147e
+in key 0x12
+in key 0x1c
+hash turn d=8 p=1 8a9ce92445497956
+hash turn d=8 p=3 4ef1f225c4e01bd2
+hash turn d=8 p=4 69bcde8ff7f358d8
+hash turn d=9 p=0 6e9a06ce6efc460e
+in key 0x12
+in key 0x1c
+hash turn d=9 p=1 471bc2e128147f56
+hash turn d=9 p=3 a338d78e913e8de4
+hash turn d=9 p=4 7621ffb0d14df924
+hash turn d=10 p=0 194f7387fce20088
+in key 0x12
+in key 0x1c
+hash turn d=10 p=1 ffd63b1c97793348
+hash turn d=10 p=3 0a05ed0c1dd36aab
+hash turn d=10 p=4 8f59e19978668643
+hash turn d=11 p=0 f3e2c01cf2d6fd5c
+in key 0x12
+in key 0x1c
+hash turn d=11 p=3 ca84f2d644cbb8d8
+hash turn d=11 p=4 f17a4201a163f592
+hash turn d=12 p=0 c9110bf1cb23d944
+in key 0x12
+in key 0x1c
+hash turn d=12 p=1 7daaca7403e1919c
+hash turn d=12 p=3 c0da4a93a92659d6
+hash turn d=12 p=4 c6c16c8f5b5dea17
+hash turn d=13 p=0 36c737af34d4b310
+in key 0x12
+in key 0x1c
+hash turn d=13 p=3 eac537c742d2f9c9
+hash turn d=13 p=4 684e245c0e8af2ce
+hash battle n=1 r=0 ef9d8b7fdd97408e
+in key 0x1e
+in key 0x1e
+in key 0x1e
+in key 0x1e
+in idle 1
+hash battle n=1 r=1 79bc7eb52a551c43
+in idle 2
+hash battle n=1 r=2 5e32d21da6695686
+in key 0x1c
+in key 0x1c
+in key 0x1c
+in key 0x1c
+in click 351 413
+in key 0x1c
+hash turn d=14 p=0 679c45ed13d2396c
+in key 0x12
+in key 0x1c
+hash turn d=14 p=3 0c4124e5f98110c9
+hash battle n=2 r=0 afca48837fb41199
+in key 0x1e
+in key 0x1e
+in key 0x1e
+in key 0x1e
+hash turn d=14 p=4 fb2e7c8884a7d590
+hash turn d=15 p=0 dfbda9148b9da0a9
+end day limit (Run returned 0)

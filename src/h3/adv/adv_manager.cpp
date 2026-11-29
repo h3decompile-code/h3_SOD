@@ -2,6 +2,7 @@
 // source and the exe differ, the exe wins (noted at the place).
 #include "h3/adv/adv_manager.h"
 #include "h3/map/player_record.h"
+#include "h3/adv/adv_ids.h"
 
 #include "h3/game/victory.h"
 
@@ -20,8 +21,13 @@ constexpr int kScenInfoRestart = 0x6f;  // SYSOPT_COMMAND_111: the scenario info
 constexpr int kWidgetUpdateDimmed = 0x4008;
 constexpr int kMoveButtonStatus = 5;    // WIDGET_SET_STATUS
 constexpr int kModControlKeys = 0xc;
-constexpr int kObjectGarrison = 33, kObjectHero = 34, kObjectMonster = 54, kObjectShipyard = 87, kObjectTown = 98;
-constexpr int kObjectAnchor = 3;        // the trigger cell type SPACE does not visit
+using content::ObjectType;
+using content::Raw;
+constexpr int kObjectGarrison = Raw(ObjectType::Garrison), kObjectHero = Raw(ObjectType::Hero),
+              kObjectMonster = Raw(ObjectType::Monster), kObjectShipyard = Raw(ObjectType::Shipyard),
+              kObjectTown = Raw(ObjectType::Town);
+constexpr int kObjectAnchor = Raw(ObjectType::AnchorPoint);  // the trigger cell type SPACE does not visit
+constexpr int kMapSmall = 36, kMapMedium = 72, kMapLarge = 108;  // the map sides S, M, L (the radar's scale)
 
 map::PlayerState& Player(const AdvInputWorld& w, int32_t p) { return w.game->players[size_t(p & 7)]; }
 
@@ -261,7 +267,7 @@ int ProcessKeyPress(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
             s.refused = "processKeyPress: SPACE on a cell past the map";
             return 1;
         }
-        if (!(cell->flags & 0x1000)) break;  // not a trigger
+        if (!(cell->flags & cell_flag::kTrigger)) break;
         if (cell->objectType == kObjectAnchor) break;
         host.DoEvent(index, at);
         return 1;
@@ -666,9 +672,9 @@ void ProcessRadarSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& 
     host.DemobilizeCurrHero(false, true);
     float scale;
     switch (w.mapHeight) {
-    case 36: scale = 4.0f; break;
-    case 72: scale = 2.0f; break;
-    case 108: scale = 1.3333f; break;
+    case kMapSmall: scale = 4.0f; break;
+    case kMapMedium: scale = 2.0f; break;
+    case kMapLarge: scale = 1.3333f; break;
     default: scale = 1.0f; break;
     }
     const int mapY = RadarCell(msg.mouseY - w.radar.y, scale);

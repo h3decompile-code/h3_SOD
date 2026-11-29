@@ -11,6 +11,7 @@
 #include <functional>
 
 #include "h3/adv/new_day.h"
+#include "h3/model/game.h"
 #include "h3/play/game_state.h"
 
 namespace h3::play {
@@ -34,8 +35,14 @@ struct LoopResult {
     const char* perDayStep = nullptr;  // perWeek / perMonth's failed step (WeekContext::failedStep)
 };
 
-// Whether player p takes a turn: alive, with a hero or a town.
+// Whether player p takes a turn: a player of the game, alive, with a hero or a town.
+bool TakesTurn(const model::Game& g, int32_t p);
 bool TakesTurn(const map::NewMapGame& g, int32_t p);
+
+// The day loop on the model facade (both storages; the classic RunDays below runs it): each day the game's players in
+// order (TakesTurn; setCurrent before the turn), then perDay (0, or map::kNotReproduced: stopped at "perDay").
+int RunDays(const model::Game& game, int32_t days, LoopHooks& hooks, const std::function<int()>& perDay,
+            const std::function<void(int32_t player)>& setCurrent, LoopResult& r);
 
 // The days of the game: up to `days` days of turns and perDay (dc: perDay's context; its week context's failedStep is
 // reported). Returns LoopResult::result.

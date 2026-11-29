@@ -4,6 +4,7 @@
 // window part of townManager::handleMageGuildClick 0x5ce560 (the spellbook purchase in front of it is
 // h3/town/town_services.h's). Not modelled: ResourceManager::del_Spr_from_Cache in the constructor and destructor
 // (it frees cached sprites nobody references; it changes no picture).
+#include "h3/content/ids.h"
 #include "h3/ui/screens/adv_popup.h"
 
 namespace h3::ui::screens {
@@ -28,5 +29,12 @@ void SetupMage(const ScreenWorld& world, Window& window);
 // The window part of handleMageGuildClick: the window, setupMage, the popup's resource bar (createPopupBank: a small
 // TResourceDisplay updated and drawn), drawWindow, updateScreen and doModal; then the bar and the window are deleted.
 void RunMageGuild(ScreenWorld& world);
+
+// The ids mage_guild.cpp uses (its anonymous namespace pulls them in; the .cpp's line numbers are recorded by its
+// refusals, so they live here).
+namespace mage_guild_ids {
+constexpr int kConflux = content::Raw(content::TownType::Conflux), kTower = content::Raw(content::TownType::Tower);
+constexpr int kLibrary = content::Raw(content::BuildingId::TowerLibrary), kGrail = content::Raw(content::BuildingId::Grail);
+}  // namespace mage_guild_ids
 
 }  // namespace h3::ui::screens

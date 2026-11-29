@@ -22,6 +22,7 @@
 #include <memory>
 #include <vector>
 
+#include "h3/content/ids.h"
 #include "h3/town/recruit.h"
 #include "h3/ui/screens/adv_popup.h"
 #include "h3/ui/widgets.h"
@@ -142,5 +143,20 @@ private:
 
 // game::overview over the given world.
 void RunOverview(const OverviewWorld& w);
+
+// The ids overview.cpp uses (its anonymous namespace pulls them in; the .cpp's line numbers are recorded by its
+// refusals, so they live here).
+namespace overview_ids {
+using Bld = content::BuildingId;
+constexpr int kTownObject = content::Raw(content::ObjectType::Town);
+constexpr int kGenerator1 = content::Raw(content::ObjectType::CreatureGenerator1);
+constexpr int kGarrisonObject = content::Raw(content::ObjectType::Garrison);  // advobjnames.txt row
+constexpr int kCastleTown = content::Raw(content::TownType::Castle), kDungeon = content::Raw(content::TownType::Dungeon);
+constexpr int kFortId = content::Raw(Bld::Fort), kCitadelId = content::Raw(Bld::Citadel),
+              kCastleId = content::Raw(Bld::Castle), kTownHallId = content::Raw(Bld::TownHall),
+              kCityHallId = content::Raw(Bld::CityHall), kCapitolId = content::Raw(Bld::Capitol),
+              kPortalId = content::Raw(Bld::DungeonPortalOfSummoning), kDwelling0Id = content::Raw(Bld::Dwelling1),
+              kDwelling0UpgId = content::Raw(Bld::Dwelling1Upgraded), kLighthouseId = content::Raw(Bld::CastleLighthouse);
+}  // namespace overview_ids
 
 }  // namespace h3::ui::screens

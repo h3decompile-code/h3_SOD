@@ -13,8 +13,8 @@
 
 // h3_hdstand [filter]: the HD options' diff tests against the exe HD Mod regenerates with HD Mod and its packs loaded
 // (hd_stand.h). H3_HD_DIR: the copy of the game folder with HD Mod (never Original\); without it the run is skipped.
-// H3_HD_DUMP=<path>: also writes patcher_x86's dump of the process there. The default filter is "Hd" (the stand's own
-// tests).
+// H3_HD_DUMP=<path>: also writes patcher_x86's dump of the process there. H3_HD_HOOKS=<path>: the patch objects at
+// every injection address (hd::DumpPatchObjects). The default filter is "Hd" (the stand's own tests).
 //
 // H3_HD_OPTIONS=<name>=<0|1>,...[,mp=<0|1>]: a run of the ordinary diff tests (they are linked in; give their filter)
 // with SoD_SP's options set as listed (the others 0, OriginalRNG 1) on both sides, the image as the original but the
@@ -59,6 +59,7 @@ bool ApplyOptionRun(const std::string& spec) {
         return false;
     }
     for (int i = 0; i < hdopt::kSodSpOptionCount; ++i) bytes[i] = 0;
+    bytes[hdopt::kDevelopment] = 0;
     bytes[hdopt::kOriginalRng] = 1;
     h3::mod::Options ours;
     ours.sodsp.loaded = true;
@@ -97,12 +98,28 @@ bool ApplyOptionRun(const std::string& spec) {
         }
     }
     h3::mod::Current() = ours;
-    h3::mod::Multiplayer() = multiplayer;
     *reinterpret_cast<uint32_t*>(uintptr_t(hdopt::kRemoteOn)) = 0;
     *reinterpret_cast<uint32_t*>(uintptr_t(hdopt::kNetProtocol)) = multiplayer ? 3 : 0;
+    // Ours asks game::isMultiplayer as the image does: its g_remoteOn (the combat tests make every fourth battle a
+    // network one) or the hot seat protocol.
+    h3::mod::MultiplayerProbe() = &hdopt::ImageIsMultiplayer;
     const int found = hd::UseOriginal(keep);
     if (found != int(keep.size()))
         std::printf("[hd] %d of the kept injections are not in the stand\n", int(keep.size()) - found);
+    // SoD_SP's naked stubs are its own direct jumps (no injections) and not in force on the stand: written for the
+    // options that use them (hdopt::InstallSodSpStubs).
+    if (spec.find("FixTurretBug") != std::string::npos)
+        std::printf("[hd] SoD_SP's FixTurretBug stubs written at %d of 3 sites\n",
+                    hdopt::InstallSodSpStubs(hdopt::TurretStubs()));
+    if (spec.find("FixCreaturesOverflow") != std::string::npos)
+        std::printf("[hd] SoD_SP's FixCreaturesOverflow stubs written at %d of 4 sites\n",
+                    hdopt::InstallSodSpStubs(hdopt::CreaturesOverflowStubs()));
+    // castSpell's HiHook chain: SoD_SP's link alone; its rand seeded from the game generator on both sides.
+    if (spec.find("AIMagicMirror") != std::string::npos) {
+        h3::mod::SodSpRandFollowsGame() = true;
+        std::printf("[hd] SoD_SP's castSpell link %s\n",
+                    hdopt::InstallSodSpCastSpellLink() ? "installed" : "NOT installed (site or SoD_SP.dll missing)");
+    }
     std::printf("[hd] option run %s: the original with %d injections of HD kept\n", spec.c_str(), found);
     return true;
 }
@@ -191,6 +208,9 @@ int main(int argc, char** argv) {
                 std::printf("[hd] jump %08x -> %08x %s+%x\n", at, to, base ? base + 1 : name,
                             unsigned(to - uint32_t(uintptr_t(m))));
             }
+    // H3_HD_HOOKS=<path>: patcher_x86's patch objects at every injection address (the handlers hooks store).
+    if (const char* h = std::getenv("H3_HD_HOOKS"))
+        if (*h) std::printf("[hd] patch objects %s: %d addresses\n", h, hd::DumpPatchObjects(h));
     const char* filter = argc > 1 ? argv[1] : "Hd";
     const bool failed = test::RunAll(filter);
     for (const auto& [option, n] : h3::mod::Changes())

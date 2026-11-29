@@ -19,14 +19,32 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kCerberus = 0x2f, kCavalier = 0x0a, kChampion = 0x0b, kBind = 72;
+constexpr int32_t kCerberus = Raw(CreatureId::Cerberus), kCavalier = Raw(CreatureId::Cavalier),
+                  kChampion = Raw(CreatureId::Champion), kBind = Raw(SpellId::Bind);
 constexpr uint32_t kFlyingArmy = 1u << 1;
-constexpr uint32_t kExtendedAttack = 1u << 3, kMultiHeaded = 1u << 19;
+constexpr uint32_t kExtendedAttack = kAttacksTwoHexes, kMultiHeaded = kMultiHead;
+constexpr uint32_t kCatapultFlag = 1u << 5;     // creature flag: attacks the walls (cyclopes)
+constexpr uint32_t kFireballAttack = 1u << 20;  // creature flag: the attack hits the cells around (magogs)
+// A double-wide stack has 8 cells around it, a single one 6 (kHexDirections).
+constexpr int32_t kWideDirections = 8;
+constexpr uint32_t kAllWideDirections = 0xff, kAllDirections = 0x3f;  // every direction's bit
+constexpr uint8_t kFireWallObstacle = 0x10;     // BattleField::obstacleBits: a fire wall burns on the cell
+// The wall sections whose archers count (m_wallLevel): the upper tower, the lower tower and the keep.
+constexpr int32_t kSectionUpperTower = 5, kSectionLowerTower = 13, kSectionKeep = 14;
+constexpr int32_t kHardDifficulty = 2;          // difficulty 0..4: from Rook (hard) on the AI looks further
+// CombatPathCell: pos bits 0..9 the hex; the flags the search keeps (bits 1..25: not reached, no flight steps).
+constexpr uint32_t kCellHexMask = 0x3ffu, kCellFlagsKeep = 0x3fffffeu;
+// The actions the AI chooses (BattleAction) as compile-time constants: a Raw() call in the code changes MSVC's
+// inlining decisions.
+constexpr int32_t kActionWalk = Raw(BattleAction::Walk), kActionDefend = Raw(BattleAction::Defend),
+                  kActionWalkAttack = Raw(BattleAction::WalkAttack), kActionShoot = Raw(BattleAction::Shoot),
+                  kActionWait = Raw(BattleAction::Wait), kActionCatapult = Raw(BattleAction::Catapult),
+                  kActionNothing = Raw(BattleAction::Nothing);
 
 bool Valid(int32_t h) { return h >= 0 && h < kHexCount; }
 // army::offsetToFront GOG 0x445cd0.
 int32_t OffsetToFront(const BattleStack& s) { return s.orientation ? 1 : -1; }
-uint32_t Bit(const BattleStack& s) { return 1u << (uint32_t(s.sideIndex) & 31); }
+uint32_t Bit(const BattleStack& s) { return 1u << (uint32_t(s.sideIndex) & kBitIndexMask); }
 
 // m_adjacentCells[hex][dir]. nullopt: a hex outside the table.
 std::optional<int32_t> Adjacent(const Battle& b, int32_t hex, int32_t dir) {
@@ -37,24 +55,24 @@ std::optional<int32_t> Adjacent(const Battle& b, int32_t hex, int32_t dir) {
 // army::getClockwise / getCounterClockwise.
 std::optional<int32_t> Turn(const BattleStack& s, int32_t dir, int32_t step, const CombatContext& c) {
     if (s.info.flags & kDoubleWide) {
-        if (dir < 0 || dir >= 8) return std::nullopt;
-        return c.attack->circleDir[(c.attack->circleIndex[dir] + step) % 8];
+        if (dir < 0 || dir >= kWideDirections) return std::nullopt;
+        return c.attack->circleDir[(c.attack->circleIndex[dir] + step) % kWideDirections];
     }
-    return (dir + (step == 1 ? 1 : 5)) % 6;
+    return (dir + (step == 1 ? 1 : kHexDirections - 1)) % kHexDirections;
 }
 
 // army::getMultiHeadDirections GOG 0x448ab0 (ourHex, enemy, enemyHex).
 std::optional<uint32_t> MultiHeadDirections(const Battle& b, const BattleStack& s, int32_t ourHex,
                                             const BattleStack& enemy, int32_t enemyHex, const CombatContext& c) {
-    uint32_t mask = (s.info.flags & kDoubleWide) ? 0xff : 0x3f;
+    uint32_t mask = (s.info.flags & kDoubleWide) ? kAllWideDirections : kAllDirections;
     if (s.type == kCerberus) {
         const std::optional<int32_t> dir = DirectionToHex(b, s, ourHex, enemy, enemyHex);
         if (!dir) return std::nullopt;
-        const std::optional<int32_t> ccw = Turn(s, *dir, 7, c), cw = Turn(s, *dir, 1, c);
+        const std::optional<int32_t> ccw = Turn(s, *dir, kWideDirections - 1, c), cw = Turn(s, *dir, 1, c);
         if (!ccw || !cw) return std::nullopt;
-        mask = 1u << (uint32_t(*dir) & 31);
-        mask |= 1u << (uint32_t(*ccw) & 31);
-        mask |= 1u << (uint32_t(*cw) & 31);
+        mask = 1u << (uint32_t(*dir) & kBitIndexMask);
+        mask |= 1u << (uint32_t(*ccw) & kBitIndexMask);
+        mask |= 1u << (uint32_t(*cw) & kBitIndexMask);
     }
     return mask;
 }
@@ -124,7 +142,7 @@ bool CheckAdjacentHexes(const Battle& b, AttackHexChooser& h, int32_t enemyHex, 
         if (!Valid(hex)) continue;
         const CombatPathCell& cell = h.search->cells[size_t(hex)];
         if (!(cell.flags & kCombatCellReached)) continue;
-        if ((cell.flags >> 26) > 0) continue;
+        if ((cell.flags >> kCellFlightStepsShift) > 0) continue;
         const int32_t turns = AttackTime(h, cell, hex);
         if (h.bestHex >= 0 && h.bestTime < turns) continue;
         uint32_t checked = 0;
@@ -207,10 +225,10 @@ std::optional<bool> FindAttackHexes(const Battle& b, StackRef other, const Battl
         }
         return true;
     };
-    if (!sweep(o.position, 0, (o.info.flags & kDoubleWide) ? 8 : 6)) return std::nullopt;
+    if (!sweep(o.position, 0, (o.info.flags & kDoubleWide) ? kWideDirections : kHexDirections)) return std::nullopt;
     if (enemy.info.flags & kDoubleWide) {
         const int32_t second = o.position - OffsetToFront(enemy);
-        if (!(enemy.orientation == 0 ? sweep(second, 0, 3) : sweep(second, 3, 6))) return std::nullopt;
+        if (!(enemy.orientation == 0 ? sweep(second, 0, 3) : sweep(second, 3, kHexDirections))) return std::nullopt;
     }
     return true;
 }
@@ -234,7 +252,7 @@ bool MarkMultiheadedEnemy(const Battle& b, StackRef us, StackRef enemy, std::arr
         const BattleStack& other = b.At(r);
         if (other.info.flags & kStackGone) continue;
         if (r == us) continue;
-        if (other.type == 0x95) continue;
+        if (other.type == Raw(CreatureId::ArrowTower)) continue;
         if (p.simulated && StackHitPoints(other, true) == 0) continue;
         if (!Valid(other.position)) return false;
         if (!b.availableLeft[size_t(other.position)]) continue;
@@ -245,7 +263,7 @@ bool MarkMultiheadedEnemy(const Battle& b, StackRef us, StackRef enemy, std::arr
             const int32_t hex = hexes[j];
             const std::optional<uint32_t> directions = MultiHeadDirections(b, e, hex, other, other.position, c);
             if (!directions) return false;
-            for (int32_t dir = (e.info.flags & kDoubleWide) ? 8 : 6; dir-- > 0;) {
+            for (int32_t dir = (e.info.flags & kDoubleWide) ? kWideDirections : kHexDirections; dir-- > 0;) {
                 if (!(*directions & (1u << dir))) continue;
                 const std::optional<int32_t> target = AdjacentHex(e, b, hex, dir);
                 if (!target) return false;
@@ -288,9 +306,10 @@ std::optional<bool> MarkEnemyAttacks(Battle& b, CombatSearch& s, StackRef us, st
     for (int32_t i = 0; i < b.stackCount[size_t(enemySide)]; ++i) {
         const StackRef er{int8_t(enemySide), int8_t(i)};
         const BattleStack& enemy = b.At(er);
-        const bool cannotAttack = Incapacitated(enemy) || (enemy.info.flags & kStackGone) || enemy.type == 0x93 ||
-                                  enemy.type == 0x94;
-        if (cannotAttack || enemy.type == 0x95) continue;
+        const bool cannotAttack = Incapacitated(enemy) || (enemy.info.flags & kStackGone) ||
+                                  enemy.type == Raw(CreatureId::FirstAidTent) ||
+                                  enemy.type == Raw(CreatureId::AmmoCart);
+        if (cannotAttack || enemy.type == Raw(CreatureId::ArrowTower)) continue;
         const std::optional<bool> shoots = CanShoot(b, er, StackRef{}, c);
         if (!shoots) return std::nullopt;
         if (*shoots) {
@@ -302,7 +321,7 @@ std::optional<bool> MarkEnemyAttacks(Battle& b, CombatSearch& s, StackRef us, st
         bool reaches = false;
         for (int32_t j = 0; j < b.stackCount[size_t(side)]; ++j) {
             const BattleStack& f = b.stacks[size_t(side)][size_t(j)];
-            if ((f.info.flags & kStackGone) || f.type == 0x95) continue;
+            if ((f.info.flags & kStackGone) || f.type == Raw(CreatureId::ArrowTower)) continue;
             if (!Valid(f.position)) return std::nullopt;
             if (b.availableLeft[size_t(f.position)] && int32_t(s.cells[size_t(f.position)].cost) <= StackSpeed(enemy)) {
                 reaches = true;
@@ -311,7 +330,7 @@ std::optional<bool> MarkEnemyAttacks(Battle& b, CombatSearch& s, StackRef us, st
         }
         if (reaches) {
             dangerous |= Bit(enemy);
-            if ((enemy.info.flags & kMultiHeaded) && difficulty >= 2 && !b.notAi[size_t(side)] &&
+            if ((enemy.info.flags & kMultiHeaded) && difficulty >= kHardDifficulty && !b.notAi[size_t(side)] &&
                 !MarkMultiheadedEnemy(b, us, er, attacks, *floor, s, p, difficulty, c))
                 return std::nullopt;
             continue;
@@ -350,7 +369,7 @@ std::optional<int32_t> AreaEffectThreat(const Battle& b, int32_t side, StackRef 
         const StackRef er{int8_t(side), int8_t(i)};
         const BattleStack& enemy = b.At(er);
         if (!(marked & Bit(enemy))) continue;
-        if (enemy.info.flags & (1u << 20)) {  // fireball attack
+        if (enemy.info.flags & kFireballAttack) {
             const std::optional<bool> shoots = CanShoot(b, er, StackRef{}, c);
             if (!shoots) return std::nullopt;
             if (*shoots) {
@@ -368,9 +387,11 @@ std::optional<int32_t> AreaEffectThreat(const Battle& b, int32_t side, StackRef 
     if (CanCastSpells(b, side, true, c)) {
         const game::HeroState* hero = b.field.heroes[size_t(side)];
         int32_t best = 0;
-        for (int32_t spell = 10; spell < 70; ++spell) {
+        for (int32_t spell = Raw(SpellId::QuickSand); spell < Raw(SpellId::Stone); ++spell) {
             if (!hero->availableSpells[spell]) continue;
-            if (spell != 0x14 && spell != 0x15 && spell != 0x16 && spell != 0x17) continue;
+            if (spell != Raw(SpellId::FrostRing) && spell != Raw(SpellId::Fireball) && spell != Raw(SpellId::Inferno) &&
+                spell != Raw(SpellId::MeteorShower))
+                continue;
             const std::optional<int32_t> mastery =
                 adv::SpellExpertise(*hero, spell, b.field.specialTerrain, *c.tables);
             if (!mastery) return std::nullopt;
@@ -412,7 +433,7 @@ std::optional<bool> MarkFriendlyArmies(const Battle& b, StackRef us, std::array<
     for (int32_t i = 0; i < b.stackCount[size_t(group)]; ++i) {
         const StackRef fr{int8_t(group), int8_t(i)};
         const BattleStack& f = b.At(fr);
-        if ((f.info.flags & kStackGone) || f.type == 0x95 || fr == us) continue;
+        if ((f.info.flags & kStackGone) || f.type == Raw(CreatureId::ArrowTower) || fr == us) continue;
         int32_t meleeValue = 0;
         if (f.info.flags & kExtendedAttack) {
             const std::optional<int32_t> damage = AverageDamageAgainst(f, b.At(us), false, f.count, true, 0, c);
@@ -423,7 +444,7 @@ std::optional<bool> MarkFriendlyArmies(const Battle& b, StackRef us, std::array<
             meleeValue = *v;
         }
         if (*area == 0 && meleeValue == 0) continue;
-        for (int32_t dir = (f.info.flags & kDoubleWide) ? 8 : 6; dir-- > 0;) {
+        for (int32_t dir = (f.info.flags & kDoubleWide) ? kWideDirections : kHexDirections; dir-- > 0;) {
             const std::optional<int32_t> hexo = AdjacentHex(f, b, f.position, dir);
             if (!hexo) return std::nullopt;
             const int32_t hex = *hexo;
@@ -452,13 +473,13 @@ std::optional<bool> MarkFriendlyArmies(const Battle& b, StackRef us, std::array<
 std::optional<bool> MarkFirewalls(const Battle& b, StackRef us, std::array<int32_t, kHexCount>& attacks,
                                   const AiParams& p, const CombatContext& c) {
     for (int32_t i = 0; i < kHexCount; ++i) {
-        if (!(b.field.obstacleBits[size_t(i)] & 0x10)) continue;
+        if (!(b.field.obstacleBits[size_t(i)] & kFireWallObstacle)) continue;
         const int32_t index = b.obstacleIndex[size_t(i)];
         if (index < 0 || size_t(index) >= b.obstacles.size()) return std::nullopt;
         const Battle::Obstacle& o = b.obstacles[size_t(index)];
         if (o.ownerSide < 0 || o.ownerSide > 1) return std::nullopt;  // m_heroes[owner] outside the pair
         const std::optional<int32_t> damage =
-            SpellDamageOnTarget(o.damage, 0x0d, b.field.heroes[size_t(o.ownerSide)], &b.At(us), c);
+            SpellDamageOnTarget(o.damage, Raw(SpellId::FireWall), b.field.heroes[size_t(o.ownerSide)], &b.At(us), c);
         if (!damage) return std::nullopt;
         const std::optional<int32_t> loss =
             LossCombatValue(b, us, p.lowestAttack, p.lowestAttack, false, *damage, p.killsOnly != 0, c);
@@ -484,9 +505,9 @@ std::optional<bool> MarkMoat(const Battle& b, StackRef us, std::array<int32_t, k
         }
         return true;
     };
-    if (!row(c.constants->moatA, 0x5f)) return std::nullopt;
+    if (!row(c.constants->moatA, kGateHex)) return std::nullopt;
     if (!b.moatSecond) return true;
-    if (!row(c.constants->moatB, 0x5e)) return std::nullopt;
+    if (!row(c.constants->moatB, kFortressGateHex)) return std::nullopt;
     return true;
 }
 
@@ -509,7 +530,7 @@ std::optional<int32_t> AttackChange(const Battle& b, StackRef us, StackRef enemy
     for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
         const StackRef fr{int8_t(side), int8_t(i)};
         const BattleStack& f = b.At(fr);
-        if (f.type == 0x95) continue;
+        if (f.type == Raw(CreatureId::ArrowTower)) continue;
         if (!(f.aiPossibleTargets & Bit(e))) continue;
         // getAttackValue(friend, enemy, enemyHits, params).
         const std::optional<int32_t> hit = AiAttackDamage(b, fr, StackHitPoints(f, p.simulated != 0), enemy, false, 0, c);
@@ -530,13 +551,13 @@ std::optional<int32_t> AttackChange(const Battle& b, StackRef us, StackRef enemy
 }
 
 std::optional<bool> HasRangedAdvantage(const Battle& b, const AiParams& p, const CombatContext& c) {
-    std::array<int32_t, 2> total{}, shooter{};
-    for (int side = 0; side < 2; ++side) {
+    std::array<int32_t, kSides> total{}, shooter{};
+    for (int side = 0; side < kSides; ++side) {
         if (b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             const StackRef r{int8_t(side), int8_t(i)};
             const BattleStack& s = b.At(r);
-            if ((s.info.flags & kStackGone) || Incapacitated(s) || s.type == 0x95) continue;
+            if ((s.info.flags & kStackGone) || Incapacitated(s) || s.type == Raw(CreatureId::ArrowTower)) continue;
             const std::optional<int32_t> value = StackCombatValue(b, r, p.lowestAttack, p.lowestDefense, c);
             const std::optional<bool> shoots = CanShoot(b, r, StackRef{}, c);
             if (!value || !shoots) return std::nullopt;
@@ -553,24 +574,24 @@ std::optional<bool> HasRangedAdvantage(const Battle& b, const AiParams& p, const
             shooter[size_t(side)] += *best;
         }
     }
-    if (b.field.siege >= 2) {
+    if (b.field.siege >= kSiegeCitadel) {
         if (!b.field.hasTown) return std::nullopt;  // calcNumLevelArchers on a null town
         game::TownState town;  // town::calcNumLevelArchers over the battle's town masks
         town.buildable = b.field.townLegal;
         town.built = b.field.townBuilt;
         int32_t archers = 0, archerLevel = 0;
         game::CalcNumLevelArchers(town, archers, archerLevel);
-        const int32_t archerValue = (*c.creatures)[2].aiValue;
-        if (b.wallLevel[14] > 0) shooter[1] += archerValue * archers;
-        if (b.field.siege == 3) {
-            if (b.wallLevel[13] > 0) shooter[1] += archerValue * (archers + 1) / 2;
-            if (b.wallLevel[5] > 0) shooter[1] += archerValue * (archers + 1) / 2;
+        const int32_t archerValue = (*c.creatures)[Raw(CreatureId::Archer)].aiValue;
+        if (b.wallLevel[kSectionKeep] > 0) shooter[1] += archerValue * archers;
+        if (b.field.siege == kSiegeCastle) {
+            if (b.wallLevel[kSectionLowerTower] > 0) shooter[1] += archerValue * (archers + 1) / 2;
+            if (b.wallLevel[kSectionUpperTower] > 0) shooter[1] += archerValue * (archers + 1) / 2;
         }
     }
     return shooter[size_t(p.ourGroup)] > shooter[size_t(p.enemyGroup)];
 }
 
-bool InCastle(int32_t hex, const CombatContext& c) { return hex >= c.constants->wallColumns[hex / 17]; }
+bool InCastle(int32_t hex, const CombatContext& c) { return hex >= c.constants->wallColumns[hex / kHexColumns]; }
 
 std::optional<bool> ShouldStayInCastle(const Battle& b, const AiParams& p, const CombatContext& c) {
     if (!b.field.siege) return false;
@@ -596,7 +617,7 @@ std::optional<bool> ShouldStayInCastle(const Battle& b, const AiParams& p, const
     if (!*advantage) return false;
     for (int32_t i = 0; i < b.stackCount[size_t(p.ourGroup)]; ++i) {
         const BattleStack& s = b.stacks[size_t(p.ourGroup)][size_t(i)];
-        if ((s.info.flags & kStackGone) || s.type == 0x95) continue;
+        if ((s.info.flags & kStackGone) || s.type == Raw(CreatureId::ArrowTower)) continue;
         if (!Valid(s.position)) return std::nullopt;
         if (!InCastle(s.position, c)) return false;
     }
@@ -609,9 +630,9 @@ std::optional<bool> MoveToward(Battle& b, CombatSearch& s, StackRef us, int32_t 
     const BattleStack& a = b.At(us);
     if (a.spellDuration[kBind] != 0 || StackSpeed(a) == 0) return false;
     const bool placement = b.tacticsPhase != 0;
-    if (!FindCombatPath(b, s, us, b.currentActiveSide, target, placement, 0x7f, -1, k)) return std::nullopt;
+    if (!FindCombatPath(b, s, us, b.currentActiveSide, target, placement, kNoReachLimit, -1, k)) return std::nullopt;
     if (s.path.empty()) return false;
-    b.nextAction = 2;
+    b.nextAction = kActionWalk;
     int32_t moveLeft = StackSpeed(a);
     int32_t pathIndex = int32_t(s.path.size()) - 1;
     int32_t hex = a.position;
@@ -619,7 +640,7 @@ std::optional<bool> MoveToward(Battle& b, CombatSearch& s, StackRef us, int32_t 
     b.nextActionGridIndex = hex;
     if (placement) moveLeft = pathIndex + 1;  // the whole path: the stack is only placed
     if (placement || b.waitPhase) considerWaiting = false;
-    if (difficulty < 2 && !b.notAi[size_t(a.side)]) considerWaiting = false;
+    if (difficulty < kHardDifficulty && !b.notAi[size_t(a.side)]) considerWaiting = false;
     const bool wide = (a.info.flags & kDoubleWide) != 0;
     auto danger = [&](int32_t h) -> std::optional<int32_t> {
         if (!Valid(h)) return std::nullopt;
@@ -651,7 +672,7 @@ std::optional<bool> MoveToward(Battle& b, CombatSearch& s, StackRef us, int32_t 
         hex = *next;
         if (!Valid(hex)) break;
         const CombatPathCell& cell = s.cells[size_t(hex)];
-        if ((cell.flags >> 26) != 0) continue;
+        if ((cell.flags >> kCellFlightStepsShift) != 0) continue;
         const int32_t second = wide ? hex + OffsetToFront(a) : hex;
         bool take = !(((step <= limit && committed) || considerWaiting) && attacks);
         if (!take) {
@@ -673,15 +694,15 @@ std::optional<bool> MoveToward(Battle& b, CombatSearch& s, StackRef us, int32_t 
         if (!Valid(second)) return std::nullopt;
         if (!(a.info.flags & kFlyingArmy) && (s.moat[size_t(hex)] || s.moat[size_t(second)])) moveLeft = 0;
     }
-    if (considerWaiting && b.nextActionGridIndex != hex && bestDanger >= startDanger) b.nextAction = 8;
-    if (b.nextActionGridIndex == a.position) b.nextAction = considerWaiting ? 8 : 3;
+    if (considerWaiting && b.nextActionGridIndex != hex && bestDanger >= startDanger) b.nextAction = kActionWait;
+    if (b.nextActionGridIndex == a.position) b.nextAction = considerWaiting ? kActionWait : kActionDefend;
     return true;
 }
 
 namespace {
 
 // combatManager::leftOfMoat GOG 0x467490 (hex): left of the row's moat hex (g_moatHexes).
-bool LeftOfMoat(int32_t hex, const CombatContext& c) { return hex < c.constants->moatA[hex / 17]; }
+bool LeftOfMoat(int32_t hex, const CombatContext& c) { return hex < c.constants->moatA[hex / kHexColumns]; }
 
 }  // namespace
 
@@ -702,17 +723,17 @@ std::optional<bool> ValidTeleport(const Battle& b, StackRef self, int32_t hex, c
     if (old < 0 || old >= kHexCount || hex < 0 || hex >= kHexCount) return std::nullopt;
     const bool sight = InLineOfSight(old, hex, b.field, *c.constants);
     const bool crossesMoat = b.field.hasMoat && LeftOfMoat(old, c) != LeftOfMoat(hex, c);
-    if (mastery < 2 && crossesMoat) return false;
-    if (mastery < 3 && !sight) return false;
+    if (mastery < Raw(SecondarySkillLevel::Advanced) && crossesMoat) return false;
+    if (mastery < Raw(SecondarySkillLevel::Expert) && !sight) return false;
     return true;
 }
 
 std::optional<bool> MarkTeleport(Battle& b, CombatSearch& s, StackRef self, int32_t group, const CombatContext& c) {
     for (int32_t hex = 0; hex < kHexCount; ++hex) {
         CombatPathCell& cell = s.cells[size_t(hex)];
-        cell.pos = (cell.pos & ~0x3ffu) | uint32_t(hex);
+        cell.pos = (cell.pos & ~kCellHexMask) | uint32_t(hex);
         bool valid = false;
-        if (hex % 17 != 0 && hex % 17 != 16) {
+        if (hex % kHexColumns != 0 && hex % kHexColumns != kHexColumns - 1) {
             const std::optional<bool> fits = CanFit(b, self, hex);
             if (!fits) return std::nullopt;
             if (*fits) {
@@ -723,7 +744,7 @@ std::optional<bool> MarkTeleport(Battle& b, CombatSearch& s, StackRef self, int3
         }
         if (valid) {
             b.availableLeft[size_t(hex)] = 1;
-            cell.flags = (cell.flags & 0x3fffffeu) | kCombatCellReached;
+            cell.flags = (cell.flags & kCellFlagsKeep) | kCombatCellReached;
             cell.cost = 1;
         } else {
             b.availableLeft[size_t(hex)] = 0;
@@ -737,13 +758,13 @@ std::optional<bool> MarkTeleport(Battle& b, CombatSearch& s, StackRef self, int3
         b.availableLeft[size_t(hex)] = 1;
         s.cells[size_t(hex)].cost = 1;
     };
-    for (int32_t enemyGroup = 0; enemyGroup < 2; ++enemyGroup) {
+    for (int32_t enemyGroup = 0; enemyGroup < kSides; ++enemyGroup) {
         if (enemyGroup == group) continue;
         for (int32_t i = 0; i < b.stackCount[size_t(otherGroup)]; ++i) {
             const StackRef er{int8_t(enemyGroup), int8_t(i)};
             const BattleStack& enemy = b.At(er);
-            if (er == self || (enemy.info.flags & kStackGone) || enemy.type == 0x95) continue;
-            int32_t direction = (enemy.info.flags & kDoubleWide) ? 8 : 6;
+            if (er == self || (enemy.info.flags & kStackGone) || enemy.type == Raw(CreatureId::ArrowTower)) continue;
+            int32_t direction = (enemy.info.flags & kDoubleWide) ? kWideDirections : kHexDirections;
             while (direction-- > 0) {
                 const std::optional<int32_t> adjacent = AdjacentHex(enemy, b, enemy.position, direction);
                 if (!adjacent) return std::nullopt;
@@ -770,9 +791,10 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
     uint32_t marked = 0;
     if ((difficulty > 0 || human) && !MarkEnemyAttacks(b, s, us, attacks, marked, p, difficulty, k, c))
         return std::nullopt;
-    if ((difficulty >= 2 || human) && !MarkFriendlyArmies(b, us, attacks, marked, p, c)) return std::nullopt;
+    if ((difficulty >= kHardDifficulty || human) && !MarkFriendlyArmies(b, us, attacks, marked, p, c))
+        return std::nullopt;
     const BattleStack& cur = b.At(us);
-    const int32_t budget = Incapacitated(cur) ? 0 : 127;
+    const int32_t budget = Incapacitated(cur) ? 0 : kNoReachLimit;
     if (teleport) {
         if (!MarkTeleport(b, s, us, ourGroup, c)) return std::nullopt;
     } else if (!SeedCombatPosition(b, s, us, ourGroup, budget, b.tacticsPhase != 0, -1, k, c)) {
@@ -780,8 +802,9 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
     }
     const std::optional<bool> staying = ShouldStayInCastle(b, p, c);
     if (!staying) return std::nullopt;
-    const bool cannotAttack = Incapacitated(cur) || (cur.info.flags & kStackGone) || cur.type == 0x93 ||
-                              cur.type == 0x94;
+    const bool cannotAttack = Incapacitated(cur) || (cur.info.flags & kStackGone) ||
+                              cur.type == Raw(CreatureId::FirstAidTent) ||
+                              cur.type == Raw(CreatureId::AmmoCart);
     StackRef bestTarget;
     int32_t bestValue = 0, bestTime = 0, bestHexValue = 0, bestHex = -1;
     bool bestBlocking = false;
@@ -789,7 +812,7 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
     for (int32_t i = 0; i < b.stackCount[size_t(enemyGroup)]; ++i) {
         const StackRef er{int8_t(enemyGroup), int8_t(i)};
         const BattleStack& enemy = b.At(er);
-        if ((enemy.info.flags & kStackGone) || enemy.type == 0x95) continue;
+        if ((enemy.info.flags & kStackGone) || enemy.type == Raw(CreatureId::ArrowTower)) continue;
         if (p.simulated && StackHitPoints(enemy, true) == 0) continue;
         if (!Valid(enemy.position)) return std::nullopt;
         if (StackSpeed(cur) == 0 || cur.spellDuration[kBind]) {
@@ -800,7 +823,7 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
             continue;
         int32_t change = 0;
         bool blocking = false;
-        if (b.availableLeft[size_t(enemy.position)] && (difficulty >= 2 || human) && !cannotAttack &&
+        if (b.availableLeft[size_t(enemy.position)] && (difficulty >= kHardDifficulty || human) && !cannotAttack &&
             !(enemy.info.flags & kMultiHeaded)) {
             if (int32_t(s.cells[size_t(enemy.position)].cost) <= StackSpeed(cur)) {
                 const std::optional<int32_t> ch = AttackChange(b, us, er, p, c);
@@ -823,7 +846,7 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
         const int32_t hexValue = chooser->bestValue;
         if (hexValue <= 0 || (cur.info.flags & kSummoned) || (difficulty == 0 && !human)) {
             change += hexValue;
-        } else if (cur.type == 0x48 || cur.type == 0x49) {  // harpies
+        } else if (cur.type == Raw(CreatureId::Harpy) || cur.type == Raw(CreatureId::HarpyHag)) {  // harpies
             if (change < hexValue) {
                 blocking = true;
                 change = hexValue;
@@ -865,18 +888,18 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
         bestBlocking = blocking;
         bestHex = chooser->bestHex;
         bestTime = chooser->bestTime;
-        bestHexValue = hexValue * randomFactor / (bestTime * 100);
+        bestHexValue = hexValue * randomFactor / (bestTime * kPercentMax);
         bestValue = score / bestTime;
     }
     actionValue = std::max(bestValue, bestHexValue);
     if (teleport) {
         if (!bestTarget.Null() && actionValue >= 0) {
-            b.nextAction = 6;
+            b.nextAction = kActionWalkAttack;
             b.nextActionExtra = bestHex;
             b.nextActionGridIndex = b.At(bestTarget).position;
             return true;
         }
-        b.nextAction = 3;
+        b.nextAction = kActionDefend;
         return true;
     }
     if (!p.simulated) {
@@ -895,7 +918,7 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
     if (bestTarget.Null() && b.field.siege > 0 && b.currentActiveSide == 0) {
         // The attacker walks along its row toward the wall: the last reachable cell before it out of the moat.
         if (!Valid(cur.position)) return std::nullopt;
-        int32_t hex = c.constants->wallColumns[cur.position / 17];
+        int32_t hex = c.constants->wallColumns[cur.position / kHexColumns];
         for (; hex > cur.position; --hex) {
             if (!(s.cells[size_t(hex)].flags & kCombatCellReached)) continue;
             if (!InMoat(hex, b.field, *c.constants)) {
@@ -907,7 +930,7 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
             if (!MoveToward(b, s, us, hex, &attacks, false, difficulty, k)) return std::nullopt;
             return true;
         }
-        b.nextAction = 3;
+        b.nextAction = kActionDefend;
         return true;
     }
     if (bestTarget.Null() || (bestValue < 0 && bestValue < bestHexValue && !(cur.info.flags & kSummoned) &&
@@ -942,7 +965,7 @@ std::optional<bool> ChooseMeleeTarget(Battle& b, CombatSearch& s, StackRef us, b
     actionValue = bestValue;
     if (bestTime <= 1 && !b.tacticsPhase) {
         b.nextActionExtra = bestHex;
-        b.nextAction = 6;
+        b.nextAction = kActionWalkAttack;
         b.nextActionGridIndex = b.At(bestTarget).position;
         return true;
     }
@@ -960,8 +983,8 @@ std::optional<bool> ChooseDefenseHex(const Battle& b, StackRef us, StackRef clie
     openHexes = 0;
     bestHex = -1;
     int32_t bestTravelTime = 0, bestCovered = 0;
-    for (int32_t dir = 0; dir < 8; ++dir) {
-        if (dir >= 6 && !(cl.info.flags & kDoubleWide)) continue;
+    for (int32_t dir = 0; dir < kWideDirections; ++dir) {
+        if (dir >= kHexDirections && !(cl.info.flags & kDoubleWide)) continue;
         const std::optional<int32_t> hexo = AdjacentHex(cl, b, cl.position, dir);
         if (!hexo) return std::nullopt;
         const int32_t hex = *hexo;
@@ -1009,7 +1032,7 @@ std::optional<bool> AttemptShooterDefense(Battle& b, CombatSearch& s, StackRef u
         const StackRef cr{int8_t(side), int8_t(i)};
         const BattleStack& client = b.At(cr);
         if (client.info.flags & kStackGone) continue;
-        if (client.type == 0x95 || client.type == 0x91) continue;
+        if (client.type == Raw(CreatureId::ArrowTower) || client.type == Raw(CreatureId::Catapult)) continue;
         const std::optional<bool> shoots = CanShoot(b, cr, StackRef{}, c);
         if (!shoots) return std::nullopt;
         if (!*shoots) continue;
@@ -1032,7 +1055,7 @@ std::optional<bool> AttemptShooterDefense(Battle& b, CombatSearch& s, StackRef u
     }
     if (bestClient.Null()) return false;
     if (hex == cur.position) {
-        b.nextAction = 3;
+        b.nextAction = kActionDefend;
         return true;
     }
     if (!MoveToward(b, s, us, bestHex, nullptr, false, difficulty, k)) return std::nullopt;
@@ -1042,7 +1065,7 @@ std::optional<bool> AttemptShooterDefense(Battle& b, CombatSearch& s, StackRef u
 std::optional<bool> ChooseToRun(Battle& b, CombatSearch& s, StackRef us, const std::array<int32_t, kHexCount>& attacks,
                                 int32_t difficulty, const PathConstants& k) {
     const BattleStack& cur = b.At(us);
-    if (difficulty < 2 && !b.notAi[size_t(cur.side)]) return false;
+    if (difficulty < kHardDifficulty && !b.notAi[size_t(cur.side)]) return false;
     if (!Valid(cur.position)) return std::nullopt;
     int32_t worst = attacks[size_t(cur.position)];
     if (cur.info.flags & kDoubleWide) {
@@ -1053,7 +1076,7 @@ std::optional<bool> ChooseToRun(Battle& b, CombatSearch& s, StackRef us, const s
     int32_t bestDistance = 0, bestHex = -1;
     for (int32_t hex = 0; hex < kHexCount; ++hex) {
         const CombatPathCell& cell = s.cells[size_t(hex)];
-        if (!(cell.flags & kCombatCellReached) || (cell.flags >> 26) > 0) continue;
+        if (!(cell.flags & kCombatCellReached) || (cell.flags >> kCellFlightStepsShift) > 0) continue;
         const int32_t distance = cell.cost;
         if (distance > StackSpeed(cur)) continue;
         int32_t danger = attacks[size_t(hex)];
@@ -1089,11 +1112,11 @@ std::optional<int32_t> ChooseMeleeAction(Battle& b, CombatSearch& s, StackRef us
         if (!cast) return std::nullopt;
         if (*cast) return actionValue;
     }
-    if (!b.waitPhase && (difficulty >= 2 || b.notAi[size_t(side)])) {
-        b.nextAction = 8;
+    if (!b.waitPhase && (difficulty >= kHardDifficulty || b.notAi[size_t(side)])) {
+        b.nextAction = kActionWait;
         return 0;
     }
-    b.nextAction = 3;
+    b.nextAction = kActionDefend;
     return 0;
 }
 
@@ -1133,7 +1156,7 @@ std::optional<int32_t> ChooseShooterTarget(Battle& b, StackRef us, const AiParam
     for (int32_t i = 0; i < b.stackCount[size_t(enemyGroup)]; ++i) {
         const StackRef tr{int8_t(enemyGroup), int8_t(i)};
         const BattleStack& target = b.At(tr);
-        if ((target.info.flags & kStackGone) || target.type == 0x95) continue;
+        if ((target.info.flags & kStackGone) || target.type == Raw(CreatureId::ArrowTower)) continue;
         if (p.simulated && StackHitPoints(target, true) == 0) continue;
         int32_t hex = target.position;
         int32_t value;
@@ -1203,7 +1226,7 @@ std::optional<bool> ChooseCyclopsAction(Battle& b, CombatSearch& s, int32_t best
     for (; target < 4; ++target)
         if (strength(kWalls[target]) == weakest && --choice == 0) break;
     if (target == 4) return std::nullopt;  // walls[4]: a read past the table
-    b.nextAction = 9;
+    b.nextAction = kActionCatapult;
     b.nextActionGridIndex = kWallTargets[size_t(kWalls[target])].targetHex;
     b.nextActionExtra = -1;
     return true;
@@ -1219,13 +1242,13 @@ std::optional<bool> ChooseShooterAction(Battle& b, CombatSearch& s, StackRef us,
     if (!FindAiTargets(b, s, 1 - side, StackRef{}, false, *p, difficulty, k, c)) return std::nullopt;
     std::optional<int32_t> action = ChooseShooterTarget(b, us, *p, bestValue, difficulty, c);
     if (!action) return std::nullopt;
-    if (!simulated && (b.At(us).info.flags & (1u << 5))) {  // a catapult (cyclopes)
+    if (!simulated && (b.At(us).info.flags & kCatapultFlag)) {  // cyclopes
         const std::optional<bool> wall = ChooseCyclopsAction(b, s, bestValue, side, *p, difficulty, k, c, rng);
         if (!wall) return std::nullopt;
         if (*wall) return true;
     }
     if (*action < 0) {
-        b.nextAction = 3;
+        b.nextAction = kActionDefend;
         return true;
     }
     if (p->killsOnly && !bestValue) {
@@ -1233,7 +1256,7 @@ std::optional<bool> ChooseShooterAction(Battle& b, CombatSearch& s, StackRef us,
         action = ChooseShooterTarget(b, us, *p, bestValue, difficulty, c);
         if (!action) return std::nullopt;
     }
-    b.nextAction = 7;
+    b.nextAction = kActionShoot;
     b.nextActionGridIndex = *action;
     return true;
 }
@@ -1269,7 +1292,7 @@ bool SimulateMeleeFrom(Battle& b, const CombatSearch& s, StackRef us, int32_t he
         const std::optional<uint32_t> directions = MultiHeadDirections(b, cur, hex, b.At(target), enemyHex, c);
         if (!directions) return false;
         uint32_t hit = 0;
-        int32_t direction = 7;
+        int32_t direction = kWideDirections - 1;
         do {
             if (!(*directions & (1u << direction))) continue;
             const std::optional<int32_t> adjacent = AdjacentHex(cur, b, hex, direction);
@@ -1318,7 +1341,7 @@ std::optional<bool> SimulateMeleeAttack(Battle& b, const CombatSearch& s, StackR
     if (retaliates && (difficulty > 0 || b.notAi[size_t(side)]) &&
         !SimulateMeleeFrom(b, s, target, t.position, us, hex, 1 - side, c))
         return std::nullopt;
-    if ((b.At(us).info.flags & (1u << 15)) && b.At(target).aiExpectedDamage < hitPoints &&
+    if ((b.At(us).info.flags & kDoubleAttack) && b.At(target).aiExpectedDamage < hitPoints &&
         !SimulateMeleeFrom(b, s, us, hex, target, b.At(target).position, side, c))
         return std::nullopt;
     return true;
@@ -1331,18 +1354,21 @@ std::optional<size_t> SimulateActions(Battle& b, CombatSearch& s, const std::vec
     for (; i < order.size(); ++i) {
         const StackRef us = order[i];
         const BattleStack& cur = b.At(us);
-        const bool cannotAttack = Incapacitated(cur) || (cur.info.flags & kStackGone) || cur.type == 0x93 ||
-                                  cur.type == 0x94;
-        if (cannotAttack || cur.spellDuration[59] || cur.type == 0x91 || StackHitPoints(cur, true) == 0) continue;
+        const bool cannotAttack = Incapacitated(cur) || (cur.info.flags & kStackGone) ||
+                                  cur.type == Raw(CreatureId::FirstAidTent) ||
+                                  cur.type == Raw(CreatureId::AmmoCart);
+        if (cannotAttack || cur.spellDuration[kSpellBerserk] || cur.type == Raw(CreatureId::Catapult) ||
+            StackHitPoints(cur, true) == 0)
+            continue;
         if (ControllingSide(cur) != side) return i;
         const std::optional<bool> shooting = CanShoot(b, us, StackRef{}, c);
         if (!shooting) return std::nullopt;
         if (*shooting) {
             if (!ChooseShooterAction(b, s, us, true, side, difficulty, k, c, rng)) return std::nullopt;
-            if (b.nextAction != 7) continue;
+            if (b.nextAction != kActionShoot) continue;
         } else {
             if (!ChooseMeleeAction(b, s, us, false, true, side, difficulty, k, c, rng)) return std::nullopt;
-            if (b.nextAction != 6) continue;
+            if (b.nextAction != kActionWalkAttack) continue;
         }
         const int32_t hex = b.nextActionGridIndex;
         if (!Valid(hex)) continue;
@@ -1386,8 +1412,8 @@ std::optional<bool> DoCompAi(Battle& b, CombatSearch& s, int32_t difficulty, con
     cur.targetIndex = -1;
     const std::optional<bool> shoots = CanShoot(b, us, StackRef{}, c);
     if (!shoots) return std::nullopt;
-    b.nextAction = 3;
-    if (*shoots || cur.type == 0x92) {
+    b.nextAction = kActionDefend;
+    if (*shoots || cur.type == Raw(CreatureId::Ballista)) {
         if (b.tacticsPhase) return PlaceShooter(b, s, us, difficulty, k, c);
         return ChooseShooterAction(b, s, us, false, b.currentActiveSide, difficulty, k, c, rng);
     }
@@ -1401,17 +1427,17 @@ std::optional<bool> PlaceShooter(Battle& b, CombatSearch& s, StackRef us, int32_
     if (side < 0 || side > 1) return std::nullopt;
     const BattleStack& cur = b.At(us);
     if (!StackSpeed(cur) || (!difficulty && !b.notAi[size_t(side)])) {
-        b.nextAction = 8;
+        b.nextAction = kActionWait;
         return true;
     }
     int32_t bestHex = cur.position, bestOpenHexes = 100;
-    if (!SeedCombatPosition(b, s, us, side, 127, b.tacticsPhase != 0, -1, k, c)) return std::nullopt;
+    if (!SeedCombatPosition(b, s, us, side, kNoReachLimit, b.tacticsPhase != 0, -1, k, c)) return std::nullopt;
     for (int32_t hex = 0; hex < kHexCount; ++hex) {
         if (OutsidePlacement(b, side, hex)) continue;
         if (!(s.cells[size_t(hex)].flags & kCombatCellReached)) continue;
         int32_t value = 0;
-        for (int32_t dir = 0; dir < 8; ++dir) {
-            if (dir >= 6 && !(cur.info.flags & kDoubleWide)) continue;
+        for (int32_t dir = 0; dir < kWideDirections; ++dir) {
+            if (dir >= kHexDirections && !(cur.info.flags & kDoubleWide)) continue;
             const std::optional<int32_t> adjacent = AdjacentHex(cur, b, hex, dir);
             if (!adjacent) return std::nullopt;
             if (*adjacent < 0 || *adjacent >= kHexCount) continue;
@@ -1429,10 +1455,10 @@ std::optional<bool> PlaceShooter(Battle& b, CombatSearch& s, StackRef us, int32_
         bestOpenHexes = value;
     }
     if (bestHex == cur.position) {
-        b.nextAction = 8;
+        b.nextAction = kActionWait;
         return true;
     }
-    b.nextAction = 2;
+    b.nextAction = kActionWalk;
     b.nextActionGridIndex = bestHex;
     return true;
 }
@@ -1444,8 +1470,9 @@ std::optional<bool> BerserkAttack(Battle& b, CombatSearch& s, StackRef us, Stack
     cur.targetSide = t.side;
     cur.targetIndex = t.sideIndex;
     int32_t hex = t.position;
-    if ((hex % 17 == 0 || hex % 17 == 16) && (t.info.flags & kDoubleWide)) hex = SecondHex(t);
-    if (!FindCombatPath(b, s, us, -1, hex, b.tacticsPhase != 0, 127, -1, k)) return std::nullopt;
+    if ((hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1) && (t.info.flags & kDoubleWide))
+        hex = SecondHex(t);
+    if (!FindCombatPath(b, s, us, -1, hex, b.tacticsPhase != 0, kNoReachLimit, -1, k)) return std::nullopt;
     auto doh = [&]() {
         if (t.side == cur.side) {
             if (t.side < 0 || t.side > 1) return false;
@@ -1454,11 +1481,11 @@ std::optional<bool> BerserkAttack(Battle& b, CombatSearch& s, StackRef us, Stack
         return true;
     };
     if (s.path.empty()) {
-        b.nextAction = 12;
+        b.nextAction = kActionNothing;
         return true;
     }
     if (s.path.size() == 1) {
-        b.nextAction = 6;
+        b.nextAction = kActionWalkAttack;
         b.nextActionExtra = cur.position;
         b.nextActionGridIndex = t.position;
         if (!doh()) return std::nullopt;
@@ -1472,7 +1499,7 @@ std::optional<bool> BerserkAttack(Battle& b, CombatSearch& s, StackRef us, Stack
         if (!MoveToward(b, s, us, step, nullptr, false, difficulty, k)) return std::nullopt;
         return true;
     }
-    b.nextAction = 6;
+    b.nextAction = kActionWalkAttack;
     b.nextActionExtra = step;
     b.nextActionGridIndex = t.position;
     if (!doh()) return std::nullopt;
@@ -1497,7 +1524,7 @@ std::optional<int32_t> MultiHeadBonus(const Battle& b, int32_t side, StackRef us
     const std::optional<uint32_t> valid = MultiHeadDirections(b, s, ourHex, b.At(enemy), enemyHex, c);
     if (!valid) return std::nullopt;
     int32_t value = 0;
-    for (int32_t i = 0; i < 8; ++i) {
+    for (int32_t i = 0; i < kWideDirections; ++i) {
         if (!(*valid & (1u << i))) continue;
         const std::optional<int32_t> hex = AdjacentHex(s, b, ourHex, i);
         if (!hex) return std::nullopt;
@@ -1562,8 +1589,8 @@ std::optional<bool> FindAttackHex(const Battle& b, AttackHexChooser& h, int32_t 
     h.bestHex = -1;
     const BattleStack& att = b.At(h.attacker);
     const BattleStack& def = b.At(h.defender);
-    if (!CheckAdjacentHexes(b, h, def.position, 0, 6, difficulty, c)) return std::nullopt;
-    if ((def.info.flags & kDoubleWide) && !CheckAdjacentHexes(b, h, SecondHex(def), 0, 6, difficulty, c))
+    if (!CheckAdjacentHexes(b, h, def.position, 0, kHexDirections, difficulty, c)) return std::nullopt;
+    if ((def.info.flags & kDoubleWide) && !CheckAdjacentHexes(b, h, SecondHex(def), 0, kHexDirections, difficulty, c))
         return std::nullopt;
     if (att.info.flags & kDoubleWide) {
         int32_t hex = def.position;
@@ -1571,7 +1598,8 @@ std::optional<bool> FindAttackHex(const Battle& b, AttackHexChooser& h, int32_t 
         if ((def.info.flags & kDoubleWide) && offset == OffsetToFront(def)) hex = SecondHex(def);
         const std::optional<int32_t> second = Adjacent(b, hex, offset < 0 ? 4 : 1);
         if (!second) return std::nullopt;
-        if (Valid(*second) && !CheckAdjacentHexes(b, h, *second, offset < 0 ? 3 : 0, offset < 0 ? 6 : 3, difficulty, c))
+        if (Valid(*second) &&
+            !CheckAdjacentHexes(b, h, *second, offset < 0 ? 3 : 0, offset < 0 ? kHexDirections : 3, difficulty, c))
             return std::nullopt;
     }
     return Valid(h.bestHex);

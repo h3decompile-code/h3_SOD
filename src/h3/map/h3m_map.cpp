@@ -4,13 +4,17 @@
 #include <cstdio>
 #include <cstring>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
+constexpr int kFileCoastBit = 0x40;  // the .h3m cell's flags byte: bits 0..5 the mirror bits, 6 coast
+
 // bitset<48> from 6 bytes into bits 0..47 of an 8-byte mask (bits 48..63 are left alone).
 void SetBits48(uint64_t& mask, const uint8_t* b) {
     uint64_t v = 0;
-    for (int i = 0; i < 6; ++i) v |= uint64_t(b[i]) << (8 * i);
+    for (int i = 0; i < kTemplateMaskHeight; ++i) v |= uint64_t(b[i]) << (8 * i);
     mask = (mask & ~0xFFFFFFFFFFFFull) | v;
 }
 void StrRev(char* s) { std::reverse(s, s + std::strlen(s)); }  // _strrev
@@ -47,15 +51,16 @@ int ReadMapLayer(MapFile& f, MapBody& m, int32_t level) {
             if (!read()) return -1;
             c->roadSprite = b;
             if (!read()) return -1;
-            uint16_t flags = uint16_t((c->flags & 0xFFC0) | (b & 0x3F));  // mirror bits of terrain, river, road
-            if ((b & 0x40) && c->terrain != 8) {                            // coast
-                c->objectType = 3;
-                flags = uint16_t((flags & 0xEFFF) | 0x200);
+            uint16_t flags = uint16_t((c->flags & (kCellFlagsAll & ~kCellMirrorBits)) | (b & kCellMirrorBits));
+            if ((b & kFileCoastBit) && c->terrain != kTerrainWater) {
+                c->objectType = kCoastObject;
+                flags = uint16_t((flags & (kCellFlagsAll & ~kCellEntrance)) | kCellCoast);
             }
-            flags = uint16_t((flags & 0xFEFF) | 0x40);  // canDig
-            if (c->terrain == 9) flags = uint16_t((flags & 0xFFBF) | 0x100);  // rock: cannotAccess
-            if (c->terrain == 8 && int8_t(c->terrainSprite) < 20) flags |= 0x200;
-            if (c->terrain == 8 || c->terrain == 7 || c->river != 0 || c->road != 0) flags |= 0x80;  // animated
+            flags = uint16_t((flags & (kCellFlagsAll & ~kCellBlocked)) | kCellCanDig);
+            if (c->terrain == kTerrainRock) flags = uint16_t((flags & (kCellFlagsAll & ~kCellCanDig)) | kCellBlocked);
+            if (c->terrain == kTerrainWater && int8_t(c->terrainSprite) < 20) flags |= kCellCoast;
+            if (c->terrain == kTerrainWater || c->terrain == kTerrainLava || c->river != 0 || c->road != 0)
+                flags |= kCellAnimated;
             c->flags = flags;
         }
     return size * size;

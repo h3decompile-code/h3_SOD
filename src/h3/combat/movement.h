@@ -22,8 +22,8 @@
 
 namespace h3::combat {
 
-constexpr int32_t kGateOuter = 0x60, kGateInner = 0x5f, kGateFront = 0x5e;  // hexes 96, 95, 94
-constexpr int kFortress = 7;  // town type: the gate also needs hex 94 empty to close
+constexpr int32_t kGateOuter = kDrawbridgeHex, kGateInner = kGateHex, kGateFront = kFortressGateHex;  // 96, 95, 94
+constexpr int kFortress = Raw(TownType::Fortress);  // the gate also needs hex 94 empty to close
 
 // placeArmyInGrid GOG 0x4687c0 (stack, hex): the cell names the stack (side, index), its second-hex flag −1; a
 // double-wide stack also takes hex + (orientation ? 1 : −1), the head flagged (orientation == 0) and the tail

@@ -10,6 +10,15 @@ namespace h3::campaign {
 
 namespace {
 
+// The campaign file versions: 4 Restoration of Erathia, 5 Armageddon's Blade (the music byte), 6 Shadow of Death (the
+// crossover artifacts as 144 bits; older files hold 129).
+constexpr int32_t kVersionRoe = 4, kVersionAb = 5, kVersionSod = 6;
+constexpr size_t kLegacyCrossoverArtifacts = 129;
+// ScenarioStruct's keep byte: what the crossover heroes carry over.
+constexpr int kRetainXp = 1 << 0, kRetainPrimary = 1 << 1, kRetainSecondary = 1 << 2, kRetainSpellbook = 1 << 3,
+              kRetainArtifacts = 1 << 4;
+constexpr int32_t kLastPlayer = game::kPlayerCount - 1;
+
 // Reads exactly n bytes (false: a short read or an error: the original's local keeps stack garbage).
 bool Get(map::MapFile& f, void* p, int n) { return f.Read(p, n) == n; }
 template <class T>
@@ -148,7 +157,7 @@ bool ReadBonus(map::MapFile& f, Bonus& b) {
 
 bool ReadStartOption(map::MapFile& f, StartOption& o) {
     switch (o.type) {
-    case 1: {  // TCampaignStartBonusOption::read
+    case kStartOptionBonus: {  // TCampaignStartBonusOption::read
         uint8_t player = 0, count = 0;
         if (!GetValue(f, player) || !GetValue(f, count)) return false;
         o.player = player;
@@ -162,7 +171,7 @@ bool ReadStartOption(map::MapFile& f, StartOption& o) {
         }
         return true;
     }
-    case 2: {  // TCampaignStartCrossoverOption::read
+    case kStartOptionCrossover: {  // TCampaignStartCrossoverOption::read
         uint8_t count = 0;
         if (!GetValue(f, count)) return false;
         for (int i = 0; i < count; ++i) {
@@ -172,7 +181,7 @@ bool ReadStartOption(map::MapFile& f, StartOption& o) {
         }
         return true;
     }
-    case 3: {  // TCampaignStartHeroOption::read: a signed count
+    case kStartOptionHero: {  // TCampaignStartHeroOption::read: a signed count
         int8_t count = 0;
         if (!GetValue(f, count)) return false;
         if (count < 0) return false;  // while (count--) from a negative count
@@ -220,7 +229,7 @@ bool SetBuildingBonusTown(Bonus& b, int32_t town, const CampaignConstants& k) {
 // TCampaignStartBonusOption::setTown GOG 0x4853c0: every bonus's setTown (virtual) with the main town type of the
 // option's player slot in the map header. false: not reproduced (a player past the 8 slots, the building table).
 bool SetStartOptionTown(StartOption& o, const map::MapHeader& h, const CampaignConstants& k) {
-    if (o.player < 0 || o.player > 7) return false;  // the slot array read past 8
+    if (o.player < 0 || o.player > kLastPlayer) return false;  // the slot array read past 8
     const int32_t town = h.I32(map::kSlotOffset + map::kSlotSize * size_t(o.player) + 0x10);
     for (Bonus& b : o.bonuses) {
         const bool ok = b.type == kBonusBuilding ? SetBuildingBonusTown(b, town, k) : SetBonusTownBase(b, town);
@@ -233,7 +242,7 @@ bool SetStartOptionTown(StartOption& o, const map::MapHeader& h, const CampaignC
 // variable difficulty, music, the scenario records). false: not reproduced; a version below 4 sets the file error.
 bool ReadCampaignHeader(map::MapFile& f, const LoadContext& ctx, Campaign& c) {
     if (!GetValue(f, c.version)) return false;
-    if (c.version < 4) {
+    if (c.version < kVersionRoe) {
         c.fileError = kFileVersionUnsupported;
         return true;
     }
@@ -246,7 +255,7 @@ bool ReadCampaignHeader(map::MapFile& f, const LoadContext& ctx, Campaign& c) {
     int8_t variable = 0;
     if (!GetValue(f, variable)) return false;
     c.variableDifficulty = variable != 0;
-    if (c.version < 5) {
+    if (c.version < kVersionAb) {
         c.music = 0x25;
     } else {
         int8_t music = 0;
@@ -341,23 +350,23 @@ bool ReadScenario(map::MapFile& f, int32_t numScenarios, int32_t version, Scenar
     if (!ReadMapText(f, s.prologue) || !ReadMapText(f, s.epilogue)) return false;
     uint8_t keep = 0;
     if (!GetValue(f, keep)) return false;
-    s.retainXp = keep & 1;
-    s.retainPrimary = (keep & 2) != 0;
-    s.retainSecondary = (keep & 4) != 0;
-    s.retainSpellbook = (keep & 8) != 0;
-    s.retainArtifacts = (keep & 16) != 0;
+    s.retainXp = keep & kRetainXp;
+    s.retainPrimary = (keep & kRetainPrimary) != 0;
+    s.retainSecondary = (keep & kRetainSecondary) != 0;
+    s.retainSpellbook = (keep & kRetainSpellbook) != 0;
+    s.retainArtifacts = (keep & kRetainArtifacts) != 0;
     if (!GetBits(f, s.crossoverCreatures)) return false;
-    if (version >= 6) {
+    if (version >= kVersionSod) {
         if (!GetBits(f, s.crossoverArtifacts)) return false;
     } else {
-        std::bitset<129> legacy;
+        std::bitset<kLegacyCrossoverArtifacts> legacy;
         if (!GetBits(f, legacy)) return false;
         for (size_t i = 0; i < legacy.size(); ++i) s.crossoverArtifacts[i] = legacy[i];
     }
     uint8_t type = 0;
     if (!GetValue(f, type)) return false;
     s.options = StartOption{};
-    s.options.type = type >= 1 && type <= 3 ? type : 0;
+    s.options.type = type >= kStartOptionBonus && type <= kStartOptionHero ? type : 0;
     return ReadStartOption(f, s.options);
 }
 
@@ -393,9 +402,9 @@ std::optional<Campaign> LoadCampaign(const std::vector<uint8_t>& file, const Loa
         hc.campaignMapArg = i;
         if (map::ReadMapHeader(m, mapHeader, hc) != 0 || inflater.Refused()) return std::nullopt;
         // applyCampaignMapHeader: the options' towns, the placeholders, the crossover hero counts.
-        if (s.options.type == 1 && !SetStartOptionTown(s.options, mapHeader, *ctx.constants)) return std::nullopt;
+        if (s.options.type == kStartOptionBonus && !SetStartOptionTown(s.options, mapHeader, *ctx.constants)) return std::nullopt;
         s.placeholders = mapHeader.placeholders;
-        for (size_t p = 0; p < 8; ++p)
+        for (size_t p = 0; p < game::kPlayerCount; ++p)
             s.crossoverHeroCount[p] = mapHeader.I32(map::kSlotOffset + map::kSlotSize * p + 0x30);
     }
     return c;

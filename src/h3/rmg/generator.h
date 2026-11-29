@@ -28,6 +28,7 @@
 #include "h3/game/spells.h"
 #include "h3/map/h3m_library.h"
 #include "h3/res/text.h"
+#include "h3/rmg/rmg_ids.h"
 #include "h3/rmg/zones.h"
 
 namespace h3::rmg {
@@ -40,7 +41,7 @@ struct NotReproduced {
 // rand_trn.txt row (TRmgObjectPlacementRule, 0x4c bytes).
 struct PlacementRule {
     int32_t index = 0;
-    int32_t terrainScores[10]{};
+    int32_t terrainScores[kRmgTerrainCount]{};
     std::vector<int32_t> adjacentScores, blockedScores;
 };
 
@@ -52,7 +53,7 @@ struct Prototype {
     int32_t prototypeIndex = 0;
     PlacementRule* placementRule = nullptr;
     std::vector<Point> outline;  // buildOutline 0x532c80
-    int32_t overlapPriorities[8][6]{};
+    int32_t overlapPriorities[kRmgFootprintWidth][kRmgFootprintHeight]{};
     bool prioritiesInitialized = false;
 
     void BuildOutline();             // 0x532c80
@@ -65,7 +66,7 @@ inline bool IsPassableCell(const map::ObjectTypeRecord& t, uint32_t x, uint32_t 
 inline bool IsTriggerCell(const map::ObjectTypeRecord& t, uint32_t x, uint32_t y) { return CellBit(t.entrances, x, y); }
 inline bool IsPlacedCell(const map::ObjectTypeRecord& t, uint32_t x, uint32_t y) { return CellBit(t.colors, x, y); }
 inline bool IsRecommendedTerrain(const map::ObjectTypeRecord& t, int32_t terrain) {
-    if (uint32_t(terrain) >= 10) throw NotReproduced{"terrain bit"};  // bitset::test throws out_of_range
+    if (uint32_t(terrain) >= uint32_t(kRmgTerrainCount)) throw NotReproduced{"terrain bit"};  // bitset::test throws out_of_range
     return (t.editorTerrains >> terrain) & 1;
 }
 
@@ -88,10 +89,10 @@ struct Object {
     int32_t player = -1;                      // town
     bool hasFort = false;                     // town
     int32_t experience = 0;                   // black box, seer hut, hero
-    int32_t resources[7]{};                   // black box
+    int32_t resources[kRmgResourceCount]{};   // black box
     int32_t creatureType = -1, creatureCount = 0;  // black box, seer hut
     std::vector<int32_t> spells;              // black box
-    int32_t artifact = -1, resourceType = 6, resourceCount = 0;  // seer hut
+    int32_t artifact = -1, resourceType = kRmgGold, resourceCount = 0;  // seer hut
     int32_t spell = 0;                        // spell scroll
     int32_t heroIndex = 0;                    // hero (prison)
     int32_t value = 0;                        // keymaster tent
@@ -134,8 +135,8 @@ struct GeneratorData {
 // TRandomMapRequest (0x50 bytes) and the results of generateToFile.
 struct GeneratorRequest {
     GeneratorRequest();
-    bool humanSeats[8]{};
-    int32_t townChoices[8]{-1, -1, -1, -1, -1, -1, -1, -1};
+    bool humanSeats[kRmgPlayerCount]{};
+    int32_t townChoices[kRmgPlayerCount]{-1, -1, -1, -1, -1, -1, -1, -1};
     int32_t width = 72, height = 72, levels = 1;
     int32_t humanPlayers = 2, humanTeams = 2, computerPlayers = 0, computerTeams = 8;
     int32_t waterContent = kWaterRandom;
@@ -254,28 +255,29 @@ public:
     Random& rng;
     const Checkpoint* checkpoint = nullptr;
     int32_t randomSeed = 0;
-    std::array<std::vector<Prototype*>, 232> prototypes;
+    std::array<std::vector<Prototype*>, kRmgObjectTypeCount> prototypes;
     std::vector<PlacementRule> placementRules;
     std::vector<Object*> objects;
-    uint8_t fixedHumanPlayers[8]{};
+    uint8_t fixedHumanPlayers[kRmgPlayerCount]{};
     int32_t nextObjectId = 1;
     int32_t humanPlayerCount = 0, humanTeamCount = 0, computerPlayerCount = 0, computerTeamCount = 0;
     int32_t nextSeerHutPrototypeIndex = 0;
     int32_t nextKeyTentColor = 0;  // never set by the constructor (stack memory in the original)
     int32_t primaryTownZoneCount = 0;
-    int32_t primaryTownZoneCountsByAlignment[9]{};
-    uint8_t disabledHeroes[156]{};
-    uint8_t usedQuestArtifacts[144]{};
+    int32_t primaryTownZoneCountsByAlignment[kRmgTownTypeCount]{};
+    uint8_t disabledHeroes[kRmgHeroCount]{};
+    uint8_t usedQuestArtifacts[kRmgArtifactCount]{};
     bool questArtifactPoolLow = false;
     int32_t monsterStrength = 0;
     std::string templateName;
     std::vector<std::unique_ptr<Template>> templates;
     std::vector<Definition*> objectGenerators;
     std::vector<uint8_t> disabledKeyTents;
-    int32_t objectCountByType[232]{};
+    int32_t objectCountByType[kRmgObjectTypeCount]{};
     std::vector<MapPosition> roadTargets;
     std::vector<Object*> monolithsOneWay, monolithsTwoWay;
-    int32_t mapObjectLimits[232]{}, zoneObjectLimits[232]{};  // g_rmgMapObjectLimits 0x69ce4c, g_rmgZoneObjectLimits 0x69d1f4
+    // g_rmgMapObjectLimits 0x69ce4c, g_rmgZoneObjectLimits 0x69d1f4.
+    int32_t mapObjectLimits[kRmgObjectTypeCount]{}, zoneObjectLimits[kRmgObjectTypeCount]{};
 
 private:
     // Storage: the original news and deletes; deleted objects stay here (their reference counts are released).

@@ -19,29 +19,47 @@
 #include "h3/combat/siege.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/game/hero_level.h"
+#include "h3/combat/ai_spellcaster.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kMagicPlains = 1;     // combatManager +0x53c0
-constexpr int kEagleEyeSkill = 11;
-constexpr int32_t kFamiliar = 0x2b;
+constexpr int32_t kMagicPlains = kSpecialMagicPlains;  // combatManager +0x53c0
+constexpr int kEagleEyeSkill = Raw(SecondarySkill::EagleEye);
+constexpr int32_t kFamiliar = Raw(CreatureId::Familiar);
 constexpr int32_t kHeroSpellCount = 70;  // hero::NUM_SPELLS: Dispel helpful's range
 enum : int32_t {
-    kMagicArrow = 0x0f, kIceBolt = 0x10, kLightningBolt = 0x11, kImplosion = 0x12, kDispel = 0x23,
-    kResurrection = 0x26, kAnimateDead = 0x27, kSacrifice = 0x28, kBloodlust = 0x2b, kTitansBolt = 0x39,
-    kTeleport = 0x3f, kStone = 0x46, kPoison = 0x47, kBind = 0x48, kAge = 0x4b, kDispelHelpful = 0x4e,
-    kAcidBreath = 0x50,
+    kMagicArrow = Raw(SpellId::MagicArrow), kIceBolt = Raw(SpellId::IceBolt),
+    kLightningBolt = Raw(SpellId::LightningBolt), kImplosion = Raw(SpellId::Implosion), kDispel = Raw(SpellId::Dispel),
+    kResurrection = Raw(SpellId::Resurrection), kAnimateDead = Raw(SpellId::AnimateDead),
+    kSacrifice = Raw(SpellId::Sacrifice), kBloodlust = Raw(SpellId::Bloodlust),
+    kTitansBolt = Raw(SpellId::TitansLightningBolt), kTeleport = Raw(SpellId::Teleport), kStone = Raw(SpellId::Stone),
+    kPoison = Raw(SpellId::Poison), kBind = Raw(SpellId::Bind), kAge = Raw(SpellId::Aging),
+    kDispelHelpful = Raw(SpellId::DragonflyDispel), kAcidBreath = Raw(SpellId::AcidBreath),
 };
 
-constexpr int32_t kCure = 0x25, kHypnotizeSpell = 0x3c;
+constexpr int32_t kCure = Raw(SpellId::Cure), kHypnotizeSpell = Raw(SpellId::Hypnotize);
 enum : int32_t {
-    kChainLightning = 0x13, kFrostRing = 0x14, kFireball = 0x15, kInferno = 0x16, kMeteorShower = 0x17,
-    kDeathRipple = 0x18, kDestroyUndead = 0x19, kArmageddon = 0x1a, kBerserk = 0x3b, kDisruptingRay = 0x2f,
-    kRemoveObstacle = 0x40, kCloneSpell = 0x41, kSummonFire = 0x42, kSummonEarth = 0x43, kSummonWater = 0x44,
-    kSummonAir = 0x45, kEarthquake = 0x0e, kQuicksand = 0x0a, kLandMine = 0x0b, kForceField = 0x0c, kFireWall = 0x0d,
+    kChainLightning = Raw(SpellId::ChainLightning), kFrostRing = Raw(SpellId::FrostRing),
+    kFireball = Raw(SpellId::Fireball), kInferno = Raw(SpellId::Inferno), kMeteorShower = Raw(SpellId::MeteorShower),
+    kDeathRipple = Raw(SpellId::DeathRipple), kDestroyUndead = Raw(SpellId::DestroyUndead),
+    kArmageddon = Raw(SpellId::Armageddon), kBerserk = Raw(SpellId::Berserk),
+    kDisruptingRay = Raw(SpellId::DisruptingRay),
+    kRemoveObstacle = Raw(SpellId::RemoveObstacle), kCloneSpell = Raw(SpellId::Clone),
+    kSummonFire = Raw(SpellId::FireElemental), kSummonEarth = Raw(SpellId::EarthElemental),
+    kSummonWater = Raw(SpellId::WaterElemental), kSummonAir = Raw(SpellId::AirElemental),
+    kEarthquake = Raw(SpellId::Earthquake), kQuicksand = Raw(SpellId::QuickSand), kLandMine = Raw(SpellId::LandMine),
+    kForceField = Raw(SpellId::ForceField), kFireWall = Raw(SpellId::FireWall),
 };
+
+constexpr int32_t kSpellEffectDelay = 100;  // BattleView::SpellEffect / SpellEffectAtHex: the delay of most effects
+constexpr int32_t kBoltEffectDelay = 10;    // the lightning bolt's
+constexpr int32_t kHalfCellWidth = 22;      // a cell is 44 pixels wide
+constexpr int32_t kFirstCombatSpell = Raw(SpellId::QuickSand);  // spells 0..9 are the adventure map's
+constexpr int32_t kAdvancedMastery = Raw(SecondarySkillLevel::Advanced);
+constexpr int32_t kExpertMastery = Raw(SecondarySkillLevel::Expert);
 
 // TPickANumber(low, high): pick() takes Range(0, left - 1) as the rank among the numbers not taken yet; low - 1 when
 // none is left.
@@ -69,18 +87,30 @@ struct PickANumber {
 // the extra hexes' offsets from the anchor.
 const std::vector<int8_t> kSingleHex = {0};
 const std::vector<int8_t> kForceField2 = {0, -16}, kForceField3 = {0, -16, -34};
-constexpr uint8_t kMagicObstacles = 0x04 | 0x08 | 0x10 | 0x20;  // quicksand, land mine, fire wall, force field
+// The cell attributes (BattleField::obstacleBits, hexcell::TAttributes): bit 0 the obstacle's anchor, then these.
+constexpr int32_t kCellBlocked = 0x02, kCellQuicksand = 0x04, kCellLandMine = 0x08, kCellFireWall = 0x10,
+                  kCellForceField = 0x20;
+constexpr int32_t kCellObstacleMask = 0x3f;  // the anchor, blocked and the magic obstacles
+constexpr uint8_t kMagicObstacles = kCellQuicksand | kCellLandMine | kCellFireWall | kCellForceField;
+// The spell obstacles' shapes in the combined obstacle list (s_obstacleInfo[91], s_quicksandInfo, s_landMineInfo,
+// s_wallObstacleInfo[5]).
+constexpr int32_t kObstacleShapeQuicksand = 91, kObstacleShapeLandMine = 92, kObstacleShapeForceField2 = 93,
+                  kObstacleShapeForceField3 = 94, kObstacleShapeFireWall = 97;
 
-bool Wears(const game::HeroState* h, int artifact, const CombatContext& c) {
-    return h && game::WearsArtifact(*h, artifact, *c.tables);
+bool Wears(const game::HeroState* h, ArtifactId artifact, const CombatContext& c) {
+    return h && game::WearsArtifact(*h, Raw(artifact), *c.tables);
 }
 
 bool IsInfluence(int32_t spell) {
-    switch (spell) {
-    case 0x1b: case 0x1c: case 0x1d: case 0x1e: case 0x1f: case 0x20: case 0x21: case 0x22: case 0x24: case 0x29:
-    case 0x2a: case 0x2c: case 0x2d: case 0x2e: case 0x30: case 0x31: case 0x32: case 0x33: case 0x34: case 0x35:
-    case 0x36: case 0x37: case 0x38: case 0x3a: case 0x3c: case 0x3d: case 0x3e: case 0x49: case 0x4a:
-    case kBloodlust:
+    switch (FromRaw<SpellId>(spell)) {
+    case SpellId::Shield: case SpellId::AirShield: case SpellId::FireShield: case SpellId::ProtectionFromAir:
+    case SpellId::ProtectionFromFire: case SpellId::ProtectionFromWater: case SpellId::ProtectionFromEarth:
+    case SpellId::AntiMagic: case SpellId::MagicMirror: case SpellId::Bless: case SpellId::Curse:
+    case SpellId::Precision: case SpellId::Weakness: case SpellId::StoneSkin: case SpellId::Prayer: case SpellId::Mirth:
+    case SpellId::Sorrow: case SpellId::Fortune: case SpellId::Misfortune: case SpellId::Haste: case SpellId::Slow:
+    case SpellId::Slayer: case SpellId::Frenzy: case SpellId::Counterstrike: case SpellId::Hypnotize:
+    case SpellId::Forgetfulness: case SpellId::Blind: case SpellId::Disease: case SpellId::Paralyze:
+    case SpellId::Bloodlust:
         return true;
     default:
         return false;
@@ -99,17 +129,17 @@ std::optional<float> EagleEyeChance(const game::HeroState& h, const CombatContex
     // g_eagleEyeFactors[skill] unchecked: the exe's window (CombatConstants::eagleEye) for any level.
     const int8_t skill = h.secSkill[kEagleEyeSkill];
     if (!c.constants) return std::nullopt;
-    float f = c.constants->eagleEye[skill + 128];
+    float f = c.constants->eagleEye[skill + kSignedByteBias];
     if (skill > 0) {
         if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
         const game::HeroSpecialty& sp = (*c.tables->specialties)[size_t(h.id)];
         // (level * 0.05f + 1.0f) * factor on the x87 stack (53-bit precision): one rounding to float at the store; only
         // the level is rounded to a float first (FILD, FSTP float).
-        if (sp.type == 0 && sp.bonusId == kEagleEyeSkill)
+        if (sp.type == Raw(SpecialtyType::Skill) && sp.bonusId == kEagleEyeSkill)
             f = float((double(float(h.level)) * double(0.05f) + 1.0) * double(f));
-        if (Wears(&h, 0x3f, c)) f = f + 0.05f;
-        if (Wears(&h, 0x40, c)) f = f + 0.1f;
-        if (Wears(&h, 0x41, c)) f = f + 0.15f;
+        if (Wears(&h, ArtifactId::BirdOfPerception, c)) f = f + 0.05f;
+        if (Wears(&h, ArtifactId::StoicWatchman, c)) f = f + 0.1f;
+        if (Wears(&h, ArtifactId::EmblemOfCognizance, c)) f = f + 0.15f;
     }
     return f > 1.0f ? 1.0f : f;
 }
@@ -123,7 +153,7 @@ std::optional<bool> ValidTarget(const Battle& b, int32_t spell, int32_t side, St
 
 // The m_effected mark of stack (side, i): [2][20].
 bool Mark(Battle& b, int side, int32_t i) {
-    const size_t k = size_t(side) * 20 + size_t(i);
+    const size_t k = size_t(side) * kSideStacks + size_t(i);
     if (k >= b.massSpellTarget.size()) return false;
     b.massSpellTarget[k] = 1;
     return true;
@@ -134,14 +164,14 @@ bool Mark(Battle& b, int side, int32_t i) {
 bool MassInfluence(Battle& b, const game::HeroState* hero, int32_t spell, int32_t level, int32_t power, int32_t side,
                    const CombatContext& c, Random& rng) {
     ClearEffects(b);
-    for (int s = 0; s < 2; ++s) {
+    for (int s = 0; s < kSides; ++s) {
         if (b.stackCount[size_t(s)] > kStacksPerSide) return false;
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
             const StackRef r{int8_t(s), int8_t(i)};
             if (b.At(r).spellDuration[kHypnotizeSpell] != 0) continue;
             const std::optional<double> chance = CastWorkChance(b, spell, side, r, false, true, c);
             if (!chance) return false;
-            if (rng.Range(1, 100) > Ftol(*chance * double(kChanceScale))) continue;
+            if (rng.Range(1, kPercentMax) > Ftol(*chance * double(kChanceScale))) continue;
             if (!ApplySpell(b, r, spell, power, level, hero, c) || !Mark(b, s, i)) return false;
         }
     }
@@ -154,7 +184,10 @@ bool Cure(Battle& b, StackRef r, int32_t level, int32_t power, const game::HeroS
     BattleStack& a = b.At(r);
     a.hitPointsFactor = 1.0f;
     AdjustHitPoints(a);
-    for (int32_t spell : {0x2a, 0x2d, 0x32, 0x34, 0x36, 0x3b, 0x3c, 0x3d, 0x3e, 0x46, 0x47, 0x49, 0x4a, 0x4b})
+    for (int32_t spell : {Raw(SpellId::Curse), Raw(SpellId::Weakness), Raw(SpellId::Sorrow), Raw(SpellId::Misfortune),
+                          Raw(SpellId::Slow), Raw(SpellId::Berserk), Raw(SpellId::Hypnotize),
+                          Raw(SpellId::Forgetfulness), Raw(SpellId::Blind), Raw(SpellId::Stone), Raw(SpellId::Poison),
+                          Raw(SpellId::Disease), Raw(SpellId::Paralyze), Raw(SpellId::Aging)})
         if (!CancelIndividualSpell(b, r, spell)) return false;
     const game::SpellInfo& sp = (*c.spells)[size_t(kCure)];
     const std::optional<int32_t> effect = MasteryEffect(c, kCure, level);
@@ -182,13 +215,28 @@ enum : int32_t {
     kTextCreatureCastsOne = 566, kTextCreatureCastsMany = 567, kTextTargetSuffix = 568, kTextSummonCreatures = 676,
     kTextIncantationFails = 542,
 };
-constexpr int32_t kAngelicAlliance = 0x81, kArmorOfTheDamned = 0x84;
-constexpr int32_t kSpellDisease = 0x49, kSpellBlind = 0x3e, kSpellCurse = 0x2a, kSpellParalyze = 0x4a,
-                  kSpellPrayer = 0x30, kSpellWeakness = 0x2d, kSpellMisfortune = 0x34, kSpellSlow = 0x36,
-                  kSpellMagicMirror = 0x24;
-// TSpellEffectID: the sacrifice's slay, the magic resistance, the familiars' channel.
-constexpr int32_t kEffectSacrificeSlay = 51, kEffectMagicResistance = 78, kEffectChannelSuck = 75,
-                  kEffectChannelSpew = 76, kEffectForceField2 = 32, kEffectForceField3 = 33, kEffectBerserk = 35;
+constexpr int32_t kAngelicAlliance = Raw(ArtifactId::AngelicAlliance);
+constexpr int32_t kArmorOfTheDamned = Raw(ArtifactId::ArmorOfTheDamned);
+constexpr int32_t kSpellDisease = Raw(SpellId::Disease), kSpellBlind = Raw(SpellId::Blind),
+                  kSpellCurse = Raw(SpellId::Curse), kSpellParalyze = Raw(SpellId::Paralyze),
+                  kSpellPrayer = Raw(SpellId::Prayer), kSpellWeakness = Raw(SpellId::Weakness),
+                  kSpellMisfortune = Raw(SpellId::Misfortune), kSpellSlow = Raw(SpellId::Slow),
+                  kSpellMagicMirror = Raw(SpellId::MagicMirror);
+// TSpellEffectID: the lightning bolts, the sacrifice's slay, the magic resistance, the familiars' channel.
+constexpr int32_t kEffectLightningBolt = Raw(MagicAnimation::LightningBolt),
+                  kEffectChainLightningBolt = Raw(MagicAnimation::ChainLightningBolt);
+constexpr int32_t kEffectSacrificeSlay = Raw(MagicAnimation::SacrificeSlay),
+                  kEffectMagicResistance = Raw(MagicAnimation::MagicResistance),
+                  kEffectChannelSuck = Raw(MagicAnimation::MagicChannelSuck),
+                  kEffectChannelSpew = Raw(MagicAnimation::MagicChannelSpew),
+                  kEffectForceField2 = Raw(MagicAnimation::ForceField2),
+                  kEffectForceField3 = Raw(MagicAnimation::ForceField3), kEffectBerserk = Raw(MagicAnimation::Berserk);
+// The dispel effects the spell obstacles leave.
+constexpr int32_t kEffectDispelQuicksand = Raw(MagicAnimation::DispelQuicksand),
+                  kEffectDispelLandMine = Raw(MagicAnimation::DispelLandMine),
+                  kEffectDispelForceField2 = Raw(MagicAnimation::DispelForceField2),
+                  kEffectDispelForceField3 = Raw(MagicAnimation::DispelForceField3),
+                  kEffectDispelFireWall = Raw(MagicAnimation::DispelFireWall1);
 
 std::string HeroName(const game::HeroState& h) { return game::HeroNameText(h); }
 
@@ -218,7 +266,8 @@ bool ShowSpellMessage(Battle& b, Caster caster, int32_t spell, StackRef target, 
         case kAge: {
             const BattleStack& t = b.At(target);
             const int32_t lost =
-                Ftol(double(float(t.baseHitPoints)) * double(t.hitPointsFactor) + double(0.95f)) - t.info.hitPoints;
+                Ftol(double(float(t.baseHitPoints)) * double(t.hitPointsFactor) + double(kHealthRound)) -
+                t.info.hitPoints;
             message = FormatGameText(text(one ? kTextAgeOne : kTextAgeMany).c_str(), targetName.c_str(), lost);
             break;
         }
@@ -268,7 +317,7 @@ bool ShowSpellCastFailure(Battle& b, StackRef target) {
     v.Message(FormatGameText(v.GeneralText(kTextMagicResistance).c_str(), v.StackName(target, -1).c_str(),
                              v.GeneralText(b.At(target).count == 1 ? kTextCreatureSingular : kTextCreaturePlural).c_str()),
               true, false);
-    if (!v.SpellEffect(kEffectMagicResistance, target, 100, false)) return false;
+    if (!v.SpellEffect(kEffectMagicResistance, target, kSpellEffectDelay, false)) return false;
     v.WaitSound(sound);
     return true;
 }
@@ -291,7 +340,7 @@ std::optional<int32_t> TargetSpellDamage(Battle& b, int32_t spell, int32_t power
 // then, in any battle, the dead marks (+0x13438) and the vanish flag cleared; an effected stack with no creatures dies
 // (a siege weapon also takes its artifact from the side's hero), a frame when one died; makeCreaturesVanish (when one
 // vanishes) and checkRebirth.
-bool ShowMassSpell(Battle& b, int32_t effect, bool wince, std::array<game::HeroState*, 2> heroes,
+bool ShowMassSpell(Battle& b, int32_t effect, bool wince, std::array<game::HeroState*, kSides> heroes,
                    const CombatContext& c, Random& rng) {
     // In the view's frames: isQuickCombat 0x46a4a0 (Shown), ResourceManager::GetSprite 0x55c7b0 (loadSpellEffect),
     // army::playSample 0x43d540 (the winces and deaths, the host's), playImmEffect 0x4b69f0 (the host's).
@@ -300,10 +349,10 @@ bool ShowMassSpell(Battle& b, int32_t effect, bool wince, std::array<game::HeroS
     b.vanish.fill(0);
     b.removeDeadCreatures = 0;
     bool died = false;
-    for (int s = 0; s < 2; ++s) {
+    for (int s = 0; s < kSides; ++s) {
         if (b.stackCount[size_t(s)] > kStacksPerSide) return false;
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
-            const size_t k = size_t(s) * 20 + size_t(i);
+            const size_t k = size_t(s) * kSideStacks + size_t(i);
             if (k >= b.massSpellTarget.size()) return false;
             BattleStack& a = b.stacks[size_t(s)][size_t(i)];
             if (!b.massSpellTarget[k] || a.count != 0) continue;
@@ -323,7 +372,7 @@ std::optional<bool> Works(const Battle& b, int32_t spell, int32_t side, StackRef
                           const CombatContext& c, Random& rng) {
     const std::optional<double> chance = CastWorkChance(b, spell, side, t, redirected, true, c);
     if (!chance) return std::nullopt;
-    return rng.Range(1, 100) <= Ftol(*chance * double(kChanceScale));
+    return rng.Range(1, kPercentMax) <= Ftol(*chance * double(kChanceScale));
 }
 
 // combatManager::hexToPoint / pointToHex / getDistance: the hex grid in skewed coordinates.
@@ -331,12 +380,12 @@ struct HexPoint {
     int32_t x, y;
 };
 HexPoint HexToPoint(int32_t hex) {
-    const int32_t col = hex % 17, row = hex / 17;
+    const int32_t col = hex % kHexColumns, row = hex / kHexColumns;
     return {col - (row + 1) / 2, col + row / 2};
 }
 int32_t PointToHex(HexPoint p) {
     const int32_t col = (p.x + p.y + 1) / 2, row = p.y - p.x;
-    if (col > 0 && col < 16 && row >= 0 && row < kHexCount / 17) return row * 17 + col;
+    if (col > 0 && col < kHexColumns - 1 && row >= 0 && row < kHexCount / kHexColumns) return row * kHexColumns + col;
     return -1;
 }
 int32_t HexPointDistance(HexPoint start, HexPoint stop) {
@@ -356,7 +405,7 @@ bool ShowSpellMessageOf(Battle& b, Caster caster, int32_t spell, StackRef target
     return ShowSpellMessage(b, caster, spell, target, c);
 }
 
-bool ShowMassSpellOf(Battle& b, int32_t effect, bool wince, std::array<game::HeroState*, 2> heroes,
+bool ShowMassSpellOf(Battle& b, int32_t effect, bool wince, std::array<game::HeroState*, kSides> heroes,
                      const CombatContext& c, Random& rng) {
     return ShowMassSpell(b, effect, wince, heroes, c, rng);
 }
@@ -408,7 +457,7 @@ std::optional<std::vector<StackRef>> MarkAreaTargets(Battle& b, int32_t hex, int
         if (r.Bad()) return std::nullopt;
         const BattleStack& t = b.At(r);
         if (t.info.flags & kStackGone) continue;
-        const size_t k = size_t(t.side) * 20 + size_t(t.sideIndex);
+        const size_t k = size_t(t.side) * kSideStacks + size_t(t.sideIndex);
         if (t.side < 0 || t.side > 1 || t.sideIndex < 0 || k >= b.massSpellTarget.size()) return std::nullopt;
         if (b.massSpellTarget[k]) continue;
         b.massSpellTarget[k] = 1;
@@ -439,7 +488,8 @@ bool AreaEffect(Battle& b, int32_t spell, int32_t hex, int32_t mastery, int32_t 
     // 0x5a4810 (MarkSpellArea), modifySpellDamage 0x5a78e0 (SpellDamage; army::getController 0x442690 gives its
     // unused target hero), army::damage 0x444090 (ApplyPhysicalDamage), damageMessage 0x469a90 (the view).
     const bool shown = Shown(b);
-    if (shown && !b.view->SpellEffectAtHex((*c.spells)[size_t(spell)].animation, hex, 100, false)) return false;
+    if (shown && !b.view->SpellEffectAtHex((*c.spells)[size_t(spell)].animation, hex, kSpellEffectDelay, false))
+        return false;
     const std::optional<std::vector<StackRef>> targets = MarkSpellArea(b, spell, hex, mastery, c);
     if (!targets) return false;
     const int32_t side = b.currentActiveSide;
@@ -452,7 +502,7 @@ bool AreaEffect(Battle& b, int32_t spell, int32_t hex, int32_t mastery, int32_t 
         if (!works) return false;
         BattleStack& t = b.At(r);
         if (!*works) {
-            b.massSpellTarget[size_t(t.side) * 20 + size_t(t.sideIndex)] = 0;
+            b.massSpellTarget[size_t(t.side) * kSideStacks + size_t(t.sideIndex)] = 0;
             continue;
         }
         const std::optional<int32_t> d = SpellDamage(spell, power, mastery, hero, &t, c);
@@ -482,7 +532,7 @@ bool AreaEffect(Battle& b, int32_t spell, int32_t hex, int32_t mastery, int32_t 
 // side's hero as the caster) and is marked; the frames (visible: BattleView::ArmageddonFrames); the stacks' +0x20
 // cleared; the dead marked ones die as in showMassSpell (a frame when one died, makeCreaturesVanish); the message of
 // the spell's damage (computed without a hero) when one was hit; checkRebirth.
-bool Armageddon(Battle& b, int32_t mastery, int32_t power, std::array<game::HeroState*, 2> heroes,
+bool Armageddon(Battle& b, int32_t mastery, int32_t power, std::array<game::HeroState*, kSides> heroes,
                 const CombatContext& c, Random& rng) {
     // Inlined here: modifySpellDamage 0x5a78e0 (SpellDamage; army::getController 0x442690 its unused target hero),
     // army::damage 0x444090, isQuickCombat 0x46a4a0 (Shown); in the view: ResourceManager::GetSprite 0x55c7b0,
@@ -491,7 +541,7 @@ bool Armageddon(Battle& b, int32_t mastery, int32_t power, std::array<game::Hero
     const int32_t side = b.currentActiveSide;
     const bool shown = Shown(b);
     bool damageDone = false;
-    for (int s = 0; s < 2; ++s) {
+    for (int s = 0; s < kSides; ++s) {
         if (b.stackCount[size_t(s)] > kStacksPerSide) return false;
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
             const StackRef r{int8_t(s), int8_t(i)};
@@ -505,15 +555,15 @@ bool Armageddon(Battle& b, int32_t mastery, int32_t power, std::array<game::Hero
         }
     }
     if (shown && !b.view->ArmageddonFrames((*c.spells)[size_t(kArmageddon)].animation)) return false;
-    for (int s = 0; s < 2; ++s)
+    for (int s = 0; s < kSides; ++s)
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) b.stacks[size_t(s)][size_t(i)].fireShieldAnimation = 0;
     b.vanish.fill(0);
     b.removeDeadCreatures = 0;
     bool died = false;
-    for (int s = 0; s < 2; ++s)
+    for (int s = 0; s < kSides; ++s)
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
             BattleStack& a = b.stacks[size_t(s)][size_t(i)];
-            if (!b.massSpellTarget[size_t(s) * 20 + size_t(i)] || a.count != 0) continue;
+            if (!b.massSpellTarget[size_t(s) * kSideStacks + size_t(i)] || a.count != 0) continue;
             if (!ProcessDeath(b, StackRef{int8_t(s), int8_t(i)}, rng)) return false;
             if ((a.info.flags & kSiegeWeapon) && !DestroySiegeWeaponArtifact(heroes[size_t(s)], a.type, c)) return false;
             died = true;
@@ -533,14 +583,14 @@ bool Armageddon(Battle& b, int32_t mastery, int32_t power, std::array<game::Hero
 // victim: its damage; else the spell's without a target) - before showMassSpell for Death Ripple, after it for Destroy
 // Undead -, showMassSpell with the stacks wincing when one was hit, a frame; checkRebirth.
 bool MassDamage(Battle& b, int32_t spell, int32_t mastery, int32_t power, const game::HeroState* hero,
-                std::array<game::HeroState*, 2> heroes, const CombatContext& c, Random& rng) {
+                std::array<game::HeroState*, kSides> heroes, const CombatContext& c, Random& rng) {
     const bool shown = Shown(b);
     if (shown && !ShowSpellMessage(b, Caster::Hero, spell, StackRef{}, c)) return false;
     ClearEffects(b);
     const int32_t side = b.currentActiveSide;
     bool any = false, multiple = false;
     int32_t damage = 0;
-    for (int s = 0; s < 2; ++s) {
+    for (int s = 0; s < kSides; ++s) {
         if (b.stackCount[size_t(s)] > kStacksPerSide) return false;
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
             const StackRef r{int8_t(s), int8_t(i)};
@@ -589,7 +639,7 @@ bool MassDamage(Battle& b, int32_t spell, int32_t mastery, int32_t power, const 
 std::optional<int32_t> MidX(const Battle& b, const BattleStack& s) {
     if (s.position < 0 || s.position >= kHexCount) return std::nullopt;
     int32_t x = b.squareX[size_t(s.position)];
-    if (s.info.flags & kDoubleWide) x += s.orientation ? 22 : -22;
+    if (s.info.flags & kDoubleWide) x += s.orientation ? kHalfCellWidth : -kHalfCellWidth;
     return x;
 }
 // army::midY GOG 0x446630.
@@ -605,10 +655,10 @@ std::optional<int32_t> NextChainLightningTarget(const Battle& b, const BattleSta
     int32_t best = 999999, bestHex = -1;
     const std::optional<int32_t> x = MidX(b, last), y = MidY(b, last);
     if (!x || !y) return std::nullopt;
-    for (int s = 0; s < 2; ++s) {
+    for (int s = 0; s < kSides; ++s) {
         if (b.stackCount[size_t(s)] > kStacksPerSide) return std::nullopt;
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
-            if (b.massSpellTarget[size_t(s) * 20 + size_t(i)]) continue;
+            if (b.massSpellTarget[size_t(s) * kSideStacks + size_t(i)]) continue;
             const StackRef r{int8_t(s), int8_t(i)};
             if (rng) {
                 const std::optional<bool> works = Works(b, kChainLightning, 1 - s, r, false, c, *rng);
@@ -661,7 +711,7 @@ bool ChainLightning(Battle& b, int32_t hex, int32_t mastery, int32_t power, cons
             const std::optional<int32_t> x = MidX(b, t), y = MidY(b, t);
             if (!x || !y) return false;
             if (i == 0) {
-                if (!b.view->SpellEffect(37, r, 0, false)) return false;
+                if (!b.view->SpellEffect(kEffectChainLightningBolt, r, 0, false)) return false;
                 curX = *x;
                 curY = *y;
             } else {
@@ -700,9 +750,9 @@ bool ChainLightning(Battle& b, int32_t hex, int32_t mastery, int32_t power, cons
         if (hex == -1) break;
         damage /= 2;
     }
-    for (int s = 0; s < 2; ++s)
+    for (int s = 0; s < kSides; ++s)
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i)
-            b.stacks[size_t(s)][size_t(i)].fireShieldAnimation = b.massSpellTarget[size_t(s) * 20 + size_t(i)];
+            b.stacks[size_t(s)][size_t(i)].fireShieldAnimation = b.massSpellTarget[size_t(s) * kSideStacks + size_t(i)];
     // The message's damage: modifySpellDamage of the base with the caster's hero and no target.
     const std::optional<int32_t> shownDamage = SpellDamageOnTarget(base, kChainLightning, hero, nullptr, c);
     if (!shownDamage || !AfterHit(b, c, rng, sp.animation)) return false;
@@ -717,7 +767,7 @@ bool ChainLightning(Battle& b, int32_t hex, int32_t mastery, int32_t power, cons
 // any stack on the cell is in the way).
 std::optional<bool> PrototypeFits(const Battle& b, const BattleStack& s, int32_t hex) {
     auto free = [&](int32_t h) -> std::optional<bool> {
-        if (h < 0 || h >= kHexCount || h % 17 == 0 || h % 17 == 16) return false;
+        if (h < 0 || h >= kHexCount || h % kHexColumns == 0 || h % kHexColumns == kHexColumns - 1) return false;
         const std::optional<bool> blocked = HexBlocked(b, h);
         if (!blocked) return std::nullopt;
         if (*blocked) return false;
@@ -737,7 +787,7 @@ std::optional<bool> PrototypeFits(const Battle& b, const BattleStack& s, int32_t
 // the rows left) until one fits a prototype of the creature facing the enemy; the side's summoned type is set, the gate
 // is lowered for it, then addArmy of effect[level] * power creatures, summoned (bit 22).
 bool SummonElemental(Battle& b, int32_t spell, int32_t type, int32_t power, int32_t level,
-                     std::array<game::HeroState*, 2> heroes, const CombatContext& c, Random& rng) {
+                     std::array<game::HeroState*, kSides> heroes, const CombatContext& c, Random& rng) {
     const int32_t side = b.currentActiveSide;
     if (type < 0 || size_t(type) >= c.creatures->size()) return false;
     BattleStack proto;
@@ -750,13 +800,13 @@ bool SummonElemental(Battle& b, int32_t spell, int32_t type, int32_t power, int3
     int32_t left = 1, right = 15, hex = -1;
     for (;;) {
         const int32_t column = side ? right : left;
-        PickANumber picker(0, 10);
+        PickANumber picker(0, kHexRows - 1);
         for (;;) {
             const int32_t pick = picker.Pick(rng);
             if (pick >= 0) {
-                const std::optional<bool> fits = PrototypeFits(b, proto, pick * 17 + column);
+                const std::optional<bool> fits = PrototypeFits(b, proto, pick * kHexColumns + column);
                 if (!fits) return false;
-                if (*fits) hex = pick * 17 + column;
+                if (*fits) hex = pick * kHexColumns + column;
             }
             if (pick < 0 || hex != -1) break;
         }
@@ -790,7 +840,7 @@ bool SummonElemental(Battle& b, int32_t spell, int32_t type, int32_t power, int3
 // row) where the stack fits gets a clone (addArmy, bit 23, then summoned): it lasts the hero's duration bonus + spell
 // power rounds, the two stacks point at each other (+0x28 / +0x24); the redraw flags of both are set. No cell: a
 // message dialog (nullopt).
-std::optional<bool> MirrorImage(Battle& b, int32_t hex, std::array<game::HeroState*, 2> heroes,
+std::optional<bool> MirrorImage(Battle& b, int32_t hex, std::array<game::HeroState*, kSides> heroes,
                                 const CombatContext& c) {
     if (hex < 0 || hex >= kHexCount) return true;
     const StackRef src = CellStack(b, hex);
@@ -807,8 +857,8 @@ std::optional<bool> MirrorImage(Battle& b, int32_t hex, std::array<game::HeroSta
                 from = s.position + (s.orientation ? 1 : -1);  // offsetToFront(-1)
             }
             const bool right = s.orientation == 1;
-            for (int32_t k = 0; k < 6; ++k) {
-                const int32_t dir = right ? k : 5 - k;
+            for (int32_t k = 0; k < kHexDirections; ++k) {
+                const int32_t dir = right ? k : kHexDirections - 1 - k;
                 if (right && dir == 1 && part == 0 && distance == 1) continue;
                 if (right && dir == 4 && part == 0 && distance == 1) continue;
                 if (right && dir == 4 && part == 1 && distance <= 2) continue;
@@ -820,7 +870,7 @@ std::optional<bool> MirrorImage(Battle& b, int32_t hex, std::array<game::HeroSta
                     const std::optional<int32_t> next = AdjacentHexNoArmy(b, h, dir);
                     if (!next) return std::nullopt;
                     h = *next;
-                    if (h < 0 || h >= kHexCount || h % 17 == 0 || h % 17 == 16) continue;
+                    if (h < 0 || h >= kHexCount || h % kHexColumns == 0 || h % kHexColumns == kHexColumns - 1) continue;
                     const std::optional<bool> fits = CanFit(b, src, h);
                     if (!fits) return std::nullopt;
                     if (!*fits) continue;
@@ -872,10 +922,10 @@ std::optional<bool> MirrorImage(Battle& b, int32_t hex, std::array<game::HeroSta
 // shifts the cells of even rows left) get the attributes and the index, the anchor bit 0 and the index. false: a cell
 // outside the squares.
 bool PlaceObstacle(Battle& b, int32_t id, int32_t hex, uint8_t attributes) {
-    const bool oddRow = ((hex / 17) & 1) != 0;
+    const bool oddRow = ((hex / kHexColumns) & 1) != 0;
     for (int8_t off : b.obstacles[size_t(id)].cells) {
         int32_t cell = off + hex;
-        if (oddRow && !((cell / 17) & 1)) --cell;
+        if (oddRow && !((cell / kHexColumns) & 1)) --cell;
         if (cell < 0 || cell >= kHexCount) return false;
         b.field.obstacleBits[size_t(cell)] |= attributes;
         b.obstacleIndex[size_t(cell)] = id;
@@ -929,15 +979,18 @@ bool ScatterObstacles(Battle& b, bool mines, int32_t mastery, int32_t power, con
         int32_t hex;
         do {
             hex = picker.Pick(rng);
-        } while (hex >= 0 && (hex % 17 == 0 || hex % 17 == 16 || (b.field.obstacleBits[size_t(hex)] & 0x3f) ||
+        } while (hex >= 0 && (hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1 ||
+                              (b.field.obstacleBits[size_t(hex)] & kCellObstacleMask) ||
                               b.field.cellSide[size_t(hex)] >= 0 || b.dead[size_t(hex)].count > 0));
         if (hex < 0) break;
         // Visible: the placement's sample (memorySample of Quiksand.wav / landmine.wav) and the spell's effect at the
         // cell; after the placement a frame, the sample waited for.
         const int32_t sound = shown ? b.view->PlaySound(mines ? "landmine.wav" : "Quiksand.wav") : -1;
-        if (shown && !b.view->SpellEffectAtHex(sp.animation, hex, 100, true)) return false;
+        if (shown && !b.view->SpellEffectAtHex(sp.animation, hex, kSpellEffectDelay, true)) return false;
         if (!AddObstacle(b, kSingleHex, uint8_t(hex), side, b.onNativeTerrain[size_t(1 - side)], damage, 0,
-                         mines ? 59 : 58, hex, mines ? 0x08 : 0x04, int16_t(mines ? 92 : 91)))
+                         mines ? kEffectDispelLandMine : kEffectDispelQuicksand, hex,
+                         mines ? kCellLandMine : kCellQuicksand,
+                         int16_t(mines ? kObstacleShapeLandMine : kObstacleShapeQuicksand)))
             return false;
         if (shown) {
             b.view->DrawFrame(true, false, false, 0, true, false);
@@ -951,15 +1004,15 @@ bool ScatterObstacles(Battle& b, bool mines, int32_t mastery, int32_t power, con
 // stagger; row 2 two rows above.
 int32_t SpellWallHex(int32_t hex, int32_t row, int32_t side) {
     if (row == 1) {
-        int32_t h = hex - 17;
-        if ((hex / 17) & 1) {
+        int32_t h = hex - kHexColumns;
+        if ((hex / kHexColumns) & 1) {
             if (side == 1) --h;
         } else if (side == 0) {
             ++h;
         }
         return h;
     }
-    if (row == 2) return hex - 34;
+    if (row == 2) return hex - 2 * kHexColumns;
     return hex;
 }
 
@@ -1029,20 +1082,20 @@ std::optional<StackRef> FindResurrectionTarget(const Battle& b, bool animate, in
         if (!ok) return std::nullopt;
         return *ok ? r : StackRef{};
     }
-    if (b.field.obstacleBits[size_t(hex)] & 2) return StackRef{};
+    if (b.field.obstacleBits[size_t(hex)] & kCellBlocked) return StackRef{};
     const DeadList& d = b.dead[size_t(hex)];
     if (d.count > kDeadPerHex) return std::nullopt;  // the arrays overlap past 14
     for (int32_t i = d.count - 1; i >= 0; --i) {
         if (d.side[i] != side) continue;
         const int32_t flat = d.side[i] * kStacksPerSide + d.index[i];
-        if (d.index[i] < 0 || flat < 0 || flat >= 2 * kStacksPerSide) return std::nullopt;
+        if (d.index[i] < 0 || flat < 0 || flat >= kSides * kStacksPerSide) return std::nullopt;
         const StackRef r{d.side[i], d.index[i]};
         if (!(b.At(r).info.flags & needed)) continue;
         for (int32_t part = 0; part < 2; ++part) {
             if (d.second[i] != part) continue;
             const int32_t other = part == 0 ? hex + 1 : hex - 1;
             if (other < 0 || other >= kHexCount) return std::nullopt;
-            if (b.field.cellSide[size_t(other)] >= 0 || (b.field.obstacleBits[size_t(other)] & 2)) goto next;
+            if (b.field.cellSide[size_t(other)] >= 0 || (b.field.obstacleBits[size_t(other)] & kCellBlocked)) goto next;
         }
         {
             const std::optional<bool> ok = valid(r);
@@ -1087,39 +1140,40 @@ std::optional<bool> ValidSpellTarget(const Battle& b, int32_t spell, int32_t mas
     if (hex < 0 || hex >= kHexCount || spell < 0 || spell >= kSpellSlots) return false;
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
     auto freeCell = [&](int32_t h) {
-        return h >= 0 && h < kHexCount && h % 17 != 0 && h % 17 != 16 && !(b.field.obstacleBits[size_t(h)] & 0x3f) &&
-               b.field.cellSide[size_t(h)] < 0;
+        return h >= 0 && h < kHexCount && h % kHexColumns != 0 && h % kHexColumns != kHexColumns - 1 &&
+               !(b.field.obstacleBits[size_t(h)] & kCellObstacleMask) && b.field.cellSide[size_t(h)] < 0;
     };
-    if (sp.flags & 0x20070) {
+    if (sp.flags & (kSpellTraitSingleTarget | kSpellTraitSingleBelowAdvanced | kSpellTraitSingleBelowExpert |
+                    kSpellTraitMassDamage)) {
         const std::optional<StackRef> t = FindSpellTarget(b, spell, side, hex, first, creatureSpell, c);
         if (!t) return std::nullopt;
         if (t->Null()) return false;
         return ValidSpellTarget(b, spell, side, *t, first, c, creatureSpell);  // validSpellTargetArmy
     }
-    if (sp.flags & 0x100) {
+    if (sp.flags & kSpellTraitRemoveObstacle) {
         if (b.obstacleIndex[size_t(hex)] < 0) return false;
         const uint8_t bits = b.field.obstacleBits[size_t(hex)];
-        switch (mastery) {
-        case 0:
-        case 1:
+        switch (FromRaw<SecondarySkillLevel>(mastery)) {
+        case SecondarySkillLevel::None:
+        case SecondarySkillLevel::Basic:
             return !(bits & kMagicObstacles);
-        case 2:
-            return !(bits & kMagicObstacles) || (bits & 0x10);
-        case 3:
+        case SecondarySkillLevel::Advanced:
+            return !(bits & kMagicObstacles) || (bits & kCellFireWall);
+        case SecondarySkillLevel::Expert:
             return true;
         default:
             return false;
         }
     }
     if (spell == kFireWall) {
-        const int32_t n = mastery < 2 ? 2 : 3;
+        const int32_t n = mastery < kAdvancedMastery ? 2 : 3;
         for (int32_t i = 0; i < n; ++i)
             if (!freeCell(SpellWallHex(hex, i, b.currentActiveSide))) return false;
     } else if (spell == kForceField) {
-        const bool oddRow = ((hex / 17) & 1) != 0;
-        for (int8_t off : mastery >= 2 ? kForceField3 : kForceField2) {
+        const bool oddRow = ((hex / kHexColumns) & 1) != 0;
+        for (int8_t off : mastery >= kAdvancedMastery ? kForceField3 : kForceField2) {
             int32_t h = hex + off;
-            if (oddRow && !((h / 17) & 1)) --h;
+            if (oddRow && !((h / kHexColumns) & 1)) --h;
             if (!freeCell(h)) return false;
         }
     }
@@ -1129,7 +1183,7 @@ std::optional<bool> ValidSpellTarget(const Battle& b, int32_t spell, int32_t mas
 std::optional<bool> HasValidSpellTarget(const Battle& b, int32_t spell, int32_t mastery, int32_t side, bool first,
                                         int32_t creatureSpell, const CombatContext& c) {
     for (int32_t hex = 0; hex < kHexCount; ++hex) {
-        if (hex % 17 == 0 || hex % 17 == 16) continue;
+        if (hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1) continue;
         if (spell == kChainLightning && b.field.cellSide[size_t(hex)] >= 0) {
             const StackRef r = CellStack(b, hex);
             if (r.Bad()) return std::nullopt;
@@ -1144,31 +1198,33 @@ std::optional<bool> HasValidSpellTarget(const Battle& b, int32_t spell, int32_t 
 
 int32_t ElementalType(int32_t spell) {
     switch (spell) {
-    case kSummonFire: return 0x72;   // CREATURE_FIRE_ELEMENTAL
-    case kSummonEarth: return 0x71;  // CREATURE_EARTH_ELEMENTAL
-    case kSummonWater: return 0x73;  // CREATURE_WATER_ELEMENTAL
-    case kSummonAir: return 0x70;    // CREATURE_AIR_ELEMENTAL
+    case kSummonFire: return Raw(CreatureId::FireElemental);
+    case kSummonEarth: return Raw(CreatureId::EarthElemental);
+    case kSummonWater: return Raw(CreatureId::WaterElemental);
+    case kSummonAir: return Raw(CreatureId::AirElemental);
     default: return -1;              // CREATURE_NONE
     }
 }
 
 bool CanCastSpells(const Battle& b, int32_t side, bool heroSpell, const CombatContext& c) {
-    if (!heroSpell && b.field.specialTerrain == 2) return false;  // cursed ground: no creature spells
+    if (!heroSpell && b.field.specialTerrain == kSpecialCursedGround) return false;  // no creature spells
     if (b.antiMagicGarrison) return false;
     if (heroSpell) {
         const game::HeroState* h = b.field.heroes[size_t(side)];
-        if (!h || !Wears(h, 0, c)) return false;
+        if (!h || !Wears(h, ArtifactId::Spellbook, c)) return false;
     }
-    if (Wears(b.field.heroes[0], 0x7e, c) || Wears(b.field.heroes[1], 0x7e, c)) return false;
+    if (Wears(b.field.heroes[0], ArtifactId::OrbOfInhibition, c) ||
+        Wears(b.field.heroes[1], ArtifactId::OrbOfInhibition, c))
+        return false;
     return true;
 }
 
 int32_t SpellDurationBonus(const game::HeroState& h, const CombatContext& c) {
     int32_t bonus = 0;
-    if (Wears(&h, 0x4c, c)) bonus += 1;
-    if (Wears(&h, 0x4d, c)) bonus += 2;
-    if (Wears(&h, 0x4e, c)) bonus += 3;
-    if (Wears(&h, 0x8b, c)) bonus += 50;
+    if (Wears(&h, ArtifactId::CollarOfConjuring, c)) bonus += 1;
+    if (Wears(&h, ArtifactId::RingOfConjuring, c)) bonus += 2;
+    if (Wears(&h, ArtifactId::CapeOfConjuring, c)) bonus += 3;
+    if (Wears(&h, ArtifactId::RingOfTheMagi, c)) bonus += 50;
     return bonus;
 }
 
@@ -1208,12 +1264,54 @@ std::optional<StackRef> AddArmy(Battle& b, int32_t side, int32_t type, int32_t c
     return r;
 }
 
+namespace {
+
+// SoD_SP's AIMagicMirror, the castSpell HiHook's link of SoD_SP (0x5a0140, handler 0x1000b0c0; HD's links in the same
+// chain are not ported: the original). In single player, while the action is a hero's spell (+0x3c = 1) of a side
+// that is not a local human, a single-target spell (H3Spell::SingleTarget(spell, the level argument)) other than
+// Dispel and Sacrifice aimed at a stack of the other side with a Magic Mirror chance is turned, by SoD_SP's own roll,
+// onto a stack of the caster's side: TPickANumber(0, count - 1) by the game's generator until a stack not gone nor
+// an arrow tower (none: the second hex stays). The second hex is castSpell's mirror target, as the human's command
+// sets it (human.cpp). false: refused (the target hex outside the squares: the handler reads past them).
+bool AiMagicMirror(const Battle& b, int32_t spell, int32_t hex, int32_t& secondHex, int32_t level,
+                   const CombatContext& c, Random& rng) {
+    constexpr int32_t kHeroCastAction = 1;
+    const int32_t side = b.currentActiveSide;
+    if (!mod::SodSp(&mod::Options::SodSp::aiMagicMirror) || mod::Multiplayer() || b.nextAction != kHeroCastAction ||
+        b.localHuman[size_t(side)] || !SingleTarget((*c.spells)[size_t(spell)], level) || spell == kDispel ||
+        spell == kSacrifice)
+        return true;
+    if (hex < 0 || hex >= kHexCount) return false;
+    const StackRef t = CellStack(b, hex);
+    if (t.Null()) return true;
+    if (t.Bad()) return false;
+    const BattleStack& target = b.At(t);
+    if (target.side == side) return true;
+    const int32_t chance = MagicMirrorChance(target, c);
+    if (chance <= 0) return true;
+    if (mod::SodSpRandFollowsGame()) mod::SodSpRandState() = rng.State();
+    if (!mod::AiMagicMirrorRoll(chance)) return true;
+    PickANumber picker(0, b.stackCount[size_t(side)] - 1);
+    for (;;) {
+        const int32_t i = picker.Pick(rng);
+        if (i < 0) return true;
+        const BattleStack& s = b.stacks[size_t(side)][size_t(i)];
+        if ((s.info.flags & kStackGone) || s.type == kArrowTower) continue;
+        secondHex = s.position;
+        mod::NoteChange("AIMagicMirror");
+        return true;
+    }
+}
+
+}  // namespace
+
 std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster caster, int32_t secondHex, int32_t level,
-                              int32_t power, std::array<game::HeroState*, 2> heroes, const CombatContext& c,
+                              int32_t power, std::array<game::HeroState*, kSides> heroes, const CombatContext& c,
                               Random& rng) {
     if (!Runs(b) || spell < 0 || spell >= kSpellSlots) return std::nullopt;
     const int32_t side = b.currentActiveSide;
     if (side < 0 || side > 1) return std::nullopt;
+    if (!AiMagicMirror(b, spell, hex, secondHex, level, c, rng)) return std::nullopt;
     const int32_t other = 1 - side;
     game::HeroState* casting = caster == Caster::Creature ? nullptr : heroes[size_t(side)];
     game::HeroState* otherHero = heroes[size_t(other)];
@@ -1228,7 +1326,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
         if (!e) return std::nullopt;
         mastery = *e;
     } else {
-        mastery = b.field.specialTerrain == kMagicPlains ? 3 : level;
+        mastery = b.field.specialTerrain == kMagicPlains ? kExpertMastery : level;
     }
 
     int32_t manaCost = 0;
@@ -1248,7 +1346,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
             otherHero->secSkill[kEagleEyeSkill] + 1 >= sp.level) {
             const std::optional<float> chance = EagleEyeChance(*otherHero, c);
             if (!chance) return std::nullopt;
-            if (rng.Range(1, 100) <= Ftol(double(*chance) * 100.0)) b.eagleEye[size_t(other)].insert(spell);
+            if (rng.Range(1, kPercentMax) <= Ftol(double(*chance) * 100.0)) b.eagleEye[size_t(other)].insert(spell);
         }
         const std::optional<int32_t> cost =
             adv::SpellCost(*casting, spell, b.hasArmyGroup[size_t(other)] ? b.armyGroupTypes[size_t(other)].data() : nullptr,
@@ -1272,11 +1370,12 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
     }
     if (caster == Caster::Hero) {
         power = b.spellPower[size_t(side)];
-        if (sp.flags & 4) power += SpellDurationBonus(*casting, c);
+        if (sp.flags & kSpellTraitTimeScale) power += SpellDurationBonus(*casting, c);
     }
     // The cast animation reads the hero's class and sex tables (castX/castY, even in a quick combat).
     if (caster != Caster::Creature &&
-        (!casting || casting->heroClass < 0 || casting->heroClass >= 18 || casting->id < 0 || casting->id >= 156))
+        (!casting || casting->heroClass < 0 || casting->heroClass >= content::IdTraits<HeroClass>::kOriginalCount ||
+         casting->id < 0 || casting->id >= content::IdTraits<content::HeroId>::kOriginalCount))
         return std::nullopt;
     // The cast point: the hero's hand after its cast frames, or the casting stack's middle.
     int32_t castX = 0, castY = 0;
@@ -1294,7 +1393,8 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
     bool redirected = false;
     if (secondHex != -1 && spell != kTeleport && spell != kSacrifice) {
         // Magic Mirror's effect over the first target (none: the original reads a null stack).
-        if (shown && (target.Null() || !v->SpellEffect((*c.spells)[size_t(kSpellMagicMirror)].animation, target, 100, false)))
+        if (shown && (target.Null() || !v->SpellEffect((*c.spells)[size_t(kSpellMagicMirror)].animation, target,
+                                                       kSpellEffectDelay, false)))
             return std::nullopt;
         const std::optional<StackRef> t = FindSpellTarget(b, spell, other, secondHex, false, int32_t(caster), c);
         if (!t) return std::nullopt;
@@ -1305,12 +1405,14 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
     if (caster != Caster::Creature && !target.Null()) {
         const std::optional<double> chance = CastWorkChance(b, spell, side, target, redirected, true, c, int32_t(caster));
         if (!chance) return std::nullopt;
-        works = rng.Range(1, 100) <= Ftol(*chance * double(kChanceScale));
+        works = rng.Range(1, kPercentMax) <= Ftol(*chance * double(kChanceScale));
     }
     // From here the mastery indexes effect[] and the spells' own tables unchecked: a mastery past expert (a hacked
     // school level up to 127) reads on (MasteryEffect, MasteryAt).
     auto message = [&](StackRef t) { return ShowSpellMessage(b, caster, spell, t, c); };
-    auto effectOn = [&](StackRef t, bool wince) { return !shown || v->SpellEffect(sp.animation, t, 100, wince); };
+    auto effectOn = [&](StackRef t, bool wince) {
+        return !shown || v->SpellEffect(sp.animation, t, kSpellEffectDelay, wince);
+    };
     if (works) {
         if (shown) v->LaunchSound(sp.soundName);  // launchSample(traits->m_sample, -1, 3)
         auto needTarget = [&]() { return !target.Null(); };
@@ -1325,7 +1427,8 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                 if (spell == kMagicArrow && !v->SpellMissile(kMissileMagicArrow, castX, castY, target))
                     return std::nullopt;
                 if (spell == kIceBolt && !v->SpellMissile(kMissileIceBolt, castX, castY, target)) return std::nullopt;
-                if ((spell == kLightningBolt || spell == kTitansBolt) && !v->SpellEffect(1, target, 10, false))
+                if ((spell == kLightningBolt || spell == kTitansBolt) &&
+                    !v->SpellEffect(kEffectLightningBolt, target, kBoltEffectDelay, false))
                     return std::nullopt;
             }
             BattleStack& t = b.At(target);
@@ -1366,7 +1469,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                 break;
             }
             ClearEffects(b);
-            for (int s = 0; s < 2; ++s) {
+            for (int s = 0; s < kSides; ++s) {
                 if (b.stackCount[size_t(s)] > kStacksPerSide) return std::nullopt;
                 for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
                     const StackRef r{int8_t(s), int8_t(i)};
@@ -1386,7 +1489,8 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                 if (b.field.obstacleBits[ob.anchor] & kMagicObstacles) {
                     const int32_t anchor = ob.anchor, dispel = ob.dispelEffect;
                     if (!RemoveObstacle(b, int32_t(o))) return std::nullopt;
-                    if (shown && dispel != -1 && !v->SpellEffectAtHex(dispel, anchor, 100, false)) return std::nullopt;
+                    if (shown && dispel != -1 && !v->SpellEffectAtHex(dispel, anchor, kSpellEffectDelay, false))
+                        return std::nullopt;
                 }
             }
             break;
@@ -1410,7 +1514,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
             break;
         case kDispelHelpful:
             if (!needTarget()) return std::nullopt;
-            for (int32_t i = 10; i < kHeroSpellCount; ++i)
+            for (int32_t i = kFirstCombatSpell; i < kHeroSpellCount; ++i)
                 if (b.At(target).spellDuration[i] != 0 && (*c.spells)[size_t(i)].target > 0)
                     if (!CancelIndividualSpell(b, target, i)) return std::nullopt;
             if (!message(target) || !effectOn(target, false)) return std::nullopt;
@@ -1457,7 +1561,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                 if (!ok) return std::nullopt;
                 if (!*ok) {
                     const BattleStack& t = b.At(r);
-                    b.massSpellTarget[size_t(t.side) * 20 + size_t(t.sideIndex)] = 0;
+                    b.massSpellTarget[size_t(t.side) * kSideStacks + size_t(t.sideIndex)] = 0;
                 } else if (!ApplySpell(b, r, spell, power, mastery, casting, c)) {
                     return std::nullopt;
                 }
@@ -1515,7 +1619,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
             const int32_t index = b.obstacleIndex[size_t(hex)];
             if (index < 0 || size_t(index) >= b.obstacles.size()) return std::nullopt;  // a read past the vector
             const int32_t replacement = b.obstacles[size_t(index)].dispelEffect;
-            if (shown && !v->SpellEffectAtHex(sp.animation, hex, 100, false)) return std::nullopt;
+            if (shown && !v->SpellEffectAtHex(sp.animation, hex, kSpellEffectDelay, false)) return std::nullopt;
             // -1: the obstacle fizzles out (its drawing extent, from the sprite, saved first); else it goes and its
             // replacement effect plays. Either way the obstacle is removed.
             if (replacement == -1) {
@@ -1524,7 +1628,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                 if (shown) v->ObstacleFizzleEnd(replacement);
             } else {
                 if (!RemoveObstacle(b, index)) return std::nullopt;
-                if (shown && !v->SpellEffectAtHex(replacement, hex, 100, false)) return std::nullopt;
+                if (shown && !v->SpellEffectAtHex(replacement, hex, kSpellEffectDelay, false)) return std::nullopt;
             }
             break;
         }
@@ -1542,7 +1646,8 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
             const std::optional<int32_t> bonus = HeroSpellBonus(*casting, spell, b.At(*t).info.level, hitPoints, c);
             if (!bonus) return std::nullopt;
             hitPoints += *bonus;
-            if (!ResurrectTarget(b, *t, hitPoints, spell == kResurrection && mastery < 2)) return std::nullopt;
+            if (!ResurrectTarget(b, *t, hitPoints, spell == kResurrection && mastery < kAdvancedMastery))
+                return std::nullopt;
             break;
         }
         case kSacrifice: {
@@ -1568,11 +1673,14 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                 return std::nullopt;
             break;
         case kForceField: {
-            const bool wide = mastery >= 2;
-            if (shown && !v->SpellEffectAtHex(wide ? kEffectForceField3 : kEffectForceField2, hex, 100, true))
+            const bool wide = mastery >= kAdvancedMastery;
+            if (shown &&
+                !v->SpellEffectAtHex(wide ? kEffectForceField3 : kEffectForceField2, hex, kSpellEffectDelay, true))
                 return std::nullopt;
-            if (!AddObstacle(b, wide ? kForceField3 : kForceField2, uint8_t(hex), side, 1, 0, 2, wide ? 61 : 60, hex,
-                             0x20 | 0x02, int16_t(wide ? 94 : 93)))
+            if (!AddObstacle(b, wide ? kForceField3 : kForceField2, uint8_t(hex), side, 1, 0, 2,
+                             wide ? kEffectDispelForceField3 : kEffectDispelForceField2, hex,
+                             kCellForceField | kCellBlocked,
+                             int16_t(wide ? kObstacleShapeForceField3 : kObstacleShapeForceField2)))
                 return std::nullopt;
             if (!message(StackRef{})) return std::nullopt;
             break;
@@ -1581,11 +1689,13 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
             const std::optional<int32_t> effect = MasteryEffect(c, kFireWall, mastery);
             if (!effect) return std::nullopt;
             const int32_t damage = *effect + sp.power * power;
-            const int32_t n = (mastery >= 2) + 2;
+            const int32_t n = (mastery >= kAdvancedMastery) + 2;
             for (int32_t i = 0; i < n; ++i) {
-                if (shown && !v->SpellEffectAtHex(sp.animation, hex, 100, true)) return std::nullopt;
+                if (shown && !v->SpellEffectAtHex(sp.animation, hex, kSpellEffectDelay, true)) return std::nullopt;
                 const uint8_t anchor = uint8_t(SpellWallHex(hex, i, side));  // a byte: placed where it wraps to
-                if (!AddObstacle(b, kSingleHex, anchor, side, 1, damage, 2, 66, anchor, 0x10, 97)) return std::nullopt;
+                if (!AddObstacle(b, kSingleHex, anchor, side, 1, damage, 2, kEffectDispelFireWall, anchor,
+                                 kCellFireWall, kObstacleShapeFireWall))
+                    return std::nullopt;
                 if (shown) v->DrawFrame(true, false, false, 0, true, false);
             }
             if (!message(StackRef{})) return std::nullopt;
@@ -1617,9 +1727,10 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                     return std::nullopt;
                 if (shown) {
                     std::vector<StackRef> marked;
-                    for (int s = 0; s < 2; ++s)
+                    for (int s = 0; s < kSides; ++s)
                         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i)
-                            if (b.massSpellTarget[size_t(s) * 20 + size_t(i)]) marked.push_back({int8_t(s), int8_t(i)});
+                            if (b.massSpellTarget[size_t(s) * kSideStacks + size_t(i)])
+                                marked.push_back({int8_t(s), int8_t(i)});
                     if (!v->TintFrames(marked, true)) return std::nullopt;
                 }
             }
@@ -1640,7 +1751,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
         return std::nullopt;
     }
 
-    for (int s = 0; s < 2; ++s) {
+    for (int s = 0; s < kSides; ++s) {
         if (b.stackCount[size_t(s)] > kStacksPerSide) return std::nullopt;
         for (int32_t i = 0; i < b.stackCount[size_t(s)]; ++i) {
             BattleStack& a = b.stacks[size_t(s)][size_t(i)];
@@ -1662,7 +1773,7 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
         int32_t familiars = 0;
         const int32_t n = b.stackCount[size_t(other)];
         if (n > kStacksPerSide) return std::nullopt;
-        for (int s = 0; s < 2; ++s)  // the original counts both sides with the other side's stack count
+        for (int s = 0; s < kSides; ++s)  // the original counts both sides with the other side's stack count
             for (int32_t i = 0; i < n; ++i) {
                 const BattleStack& a = b.stacks[size_t(s)][size_t(i)];
                 if (a.type == kFamiliar && ControllingSide(a) != side) familiars += a.count;
@@ -1675,9 +1786,11 @@ std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster cast
                                           v->TypeName(kFamiliar, one ? 1 : 2).c_str(), recovered),
                            true, false);
                 const int32_t drain = v->PlaySound("MagChDrn.wav");
-                if (!v->SpellEffectAtHex(kEffectChannelSpew, side ? 16 : 0, 100, false)) return std::nullopt;
+                if (!v->SpellEffectAtHex(kEffectChannelSpew, side ? kHexColumns - 1 : 0, kSpellEffectDelay, false))
+                    return std::nullopt;
                 const int32_t fill = v->PlaySound("MagChFil.wav");
-                if (!v->SpellEffectAtHex(kEffectChannelSuck, side ? 0 : 16, 100, false)) return std::nullopt;
+                if (!v->SpellEffectAtHex(kEffectChannelSuck, side ? 0 : kHexColumns - 1, kSpellEffectDelay, false))
+                    return std::nullopt;
                 v->WaitSound(drain);
                 v->WaitSound(fill);
             }

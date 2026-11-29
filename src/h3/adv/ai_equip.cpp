@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/ai_start_turn.h"
 #include "h3/combat/ai_spell_value.h"
 #include "h3/combat/ai_values.h"
@@ -15,19 +16,22 @@ using game::HeroArtifact;
 using game::HeroState;
 using map::kNotReproduced;
 
-constexpr int32_t kAngelicAlliance = 0x81, kSpiritOfOppression = 0x54;
-constexpr int32_t kMinotaur = 0x4e, kMinotaurKing = 0x4f, kHalfling = 0x8a;
+constexpr int32_t kAngelicAlliance = Raw(content::ArtifactId::AngelicAlliance),
+                  kSpiritOfOppression = Raw(content::ArtifactId::SpiritOfOppression);
+constexpr int32_t kMinotaur = Raw(content::CreatureId::Minotaur), kMinotaurKing = Raw(content::CreatureId::MinotaurKing),
+                  kHalfling = Raw(content::CreatureId::Halfling);
 constexpr uint32_t kNoMorale = 0x20000;
-constexpr int kBodySlots = 19, kSwapSlots = 17;
+constexpr int kBodySlots = game::kArtifactSlotCount, kSwapSlots = 17;
+constexpr int kSpellPower = Raw(content::PrimarySkill::SpellPower);  // power and knowledge count as at least 1
 
 int32_t Clamp3(int32_t v) { return v < -3 ? -3 : v > 3 ? 3 : v; }
 
 // hero::getPrimarySkill(skill): at most 99; at least 0 for attack and defense, 1 for power and knowledge.
 int32_t PrimarySkill(const HeroState& h, int skill) {
     const int8_t v = h.primarySkill[skill];
-    if (v > 99) return 99;
+    if (v > kAiPrimarySkillCap) return kAiPrimarySkillCap;
     if (v > 0) return v;
-    return skill >= 2 ? 1 : 0;
+    return skill >= kSpellPower ? 1 : 0;
 }
 
 
@@ -54,7 +58,7 @@ std::optional<int32_t> GetFullValue(const HeroState& h, const EquipWorld& w) {
     const std::optional<combat::SpellValue> caster = combat::MakeSpellValue(h, *terrain, c);
     if (!caster) return std::nullopt;
     int32_t value = 0;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         const int32_t creature = h.armyTypes[i];
         if (creature == -1) continue;
         if (creature < 0 || size_t(creature) >= c.creatures->size()) return std::nullopt;
@@ -199,7 +203,7 @@ int AiEquipArtifacts(HeroState& h, const EquipWorld& w) {
         const HeroArtifact a = h.backpack[slot];
         if (a.id == -1) continue;
         uint8_t added = 0;
-        if (AddArtifact(h, a, baseValue, nullptr, 19, nullptr, 0, w, added) != 0) return kNotReproduced;
+        if (AddArtifact(h, a, baseValue, nullptr, kBodySlots, nullptr, 0, w, added) != 0) return kNotReproduced;
         if (added) game::RemoveBackpackArtifact(h, int16_t(slot));
     }
     return 0;
@@ -231,7 +235,7 @@ int AiSwapArtifacts(HeroState& source, HeroState& dest, const EquipWorld& w) {
         const HeroArtifact a = source.backpack[slot];
         if (a.id == -1) continue;
         uint8_t added = 0;
-        if (AddArtifact(dest, a, destValue, nullptr, 19, nullptr, 0, w, added) != 0) return kNotReproduced;
+        if (AddArtifact(dest, a, destValue, nullptr, kBodySlots, nullptr, 0, w, added) != 0) return kNotReproduced;
         if (added) game::RemoveBackpackArtifact(source, int16_t(slot));
     }
     return 0;

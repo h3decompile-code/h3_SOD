@@ -25,12 +25,37 @@ constexpr size_t kLType = 0x7c, kLTownX = 0x80, kLTownY = 0x84, kLTownZ = 0x88, 
                  kLLost = 0x9e, kLLoser = 0x9f;
 constexpr size_t kTeams = 0x0d;
 
-constexpr int32_t kMonsterObject = 54, kShipyardObject = 87, kHeroObject = 34, kTownObject = 98;
+using content::Raw;
+constexpr int32_t kMonsterObject = Raw(content::ObjectType::Monster),
+                  kShipyardObject = Raw(content::ObjectType::Shipyard), kHeroObject = Raw(content::ObjectType::Hero), kTownObject = Raw(content::ObjectType::Town);
 constexpr uint16_t kEntrance = 0x1000;
-constexpr int kGrailBuilding = 26;
+using B = content::BuildingId;
+constexpr int kGrailBuilding = Raw(B::Grail);
+constexpr int kTownHall = Raw(B::TownHall), kCityHall = Raw(B::CityHall), kCapitol = Raw(B::Capitol),
+              kFort = Raw(B::Fort), kCitadel = Raw(B::Citadel), kCastle = Raw(B::Castle);
+constexpr int32_t kAirElemental = Raw(content::CreatureId::AirElemental),
+                  kWaterElemental = Raw(content::CreatureId::WaterElemental);
+// The campaign heroes and artifacts CheckForDefeatedHeroLoss names.
+using H = content::HeroId;
+constexpr int32_t kLordHaart = Raw(H::LordHaart), kCatherine = Raw(H::Catherine), kGelu = Raw(H::Gelu),
+                  kRoland = Raw(H::Roland), kKilgor = Raw(H::Kilgor), kGird = Raw(H::Gird),
+                  kGurnisson = Raw(H::Gurnisson), kOris = Raw(H::Oris), kAdrienne = Raw(H::Adrienne),
+                  kDracon = Raw(H::Dracon), kSolmyr = Raw(H::Solmyr), kClancy = Raw(H::Clancy),
+                  kSandro = Raw(H::Sandro), kThant = Raw(H::Thant), kYog = Raw(H::Yog), kGem = Raw(H::Gem),
+                  kCragHack = Raw(H::CragHack);
+using A = content::ArtifactId;
+constexpr int32_t kOrbOfTheFirmament = Raw(A::OrbOfTheFirmament), kOrbOfDrivingRain = Raw(A::OrbOfDrivingRain),
+                  kOrbOfSilt = Raw(A::OrbOfSilt), kOrbOfTempestuousFire = Raw(A::OrbOfTempestuousFire),
+                  kOrbOfInhibition = Raw(A::OrbOfInhibition), kSwordOfHellfire = Raw(A::SwordOfHellfire),
+                  kAngelicAlliance = Raw(A::AngelicAlliance), kVampiresCowl = Raw(A::VampiresCowl),
+                  kDeadMansBoots = Raw(A::DeadMansBoots);
 constexpr uint8_t kTavernPool = 0x40, kUnavailable = 0xff;
 
 int8_t Team(const MapHeader& h, int32_t p) { return int8_t(h.U8(kTeams + size_t(p))); }
+
+// The classic game on the facade. The views are handles (model/game.h): a const game gives a view that the rules
+// here only read.
+model::Game Model(const NewMapGame& g) { return model::GameOf(g); }
 
 // The packed type_point fields: x and y 10 bits, z 4 bits; equal when those bits are.
 bool SamePoint(int32_t x1, int32_t y1, int32_t z1, int32_t x2, int32_t y2, int32_t z2) {
@@ -52,7 +77,7 @@ int32_t CurrentIndex(const VictoryContext& c) { return c.currentPlayer >= 0 ? c.
 // The current player (g_currentPlayer): its record, nullptr when there is none (or it is outside 0..7).
 map::PlayerState* CurrentPlayer(NewMapGame& g, const VictoryContext& c) {
     const int32_t p = CurrentIndex(c);
-    if (!c.own->activePlayer || p < 0 || p >= map::kPlayerCount) return nullptr;
+    if (!c.own->activePlayer || !Model(g).IsPlayer(p)) return nullptr;
     return &g.players[size_t(p)];
 }
 
@@ -61,8 +86,9 @@ map::PlayerState* CurrentPlayer(NewMapGame& g, const VictoryContext& c) {
 std::optional<bool> LivingCurrent(const NewMapGame& g, const VictoryContext& c) {
     if (!c.own->activePlayer) return false;
     const int32_t local = c.own->localPlayer;
-    if (local < 0 || local >= map::kPlayerCount) return std::nullopt;
-    return g.isDead[size_t(local)] == 0;
+    const model::Game m = Model(g);
+    if (!m.IsPlayer(local)) return std::nullopt;
+    return !m.PlayerAt(local).IsDead();
 }
 
 // isHumanAlly(local) || appliesToComputer: the team of a local player 0..7 that is not negative has a human.
@@ -71,9 +97,7 @@ bool HumanAllyOrComputer(const NewMapGame& g, const VictoryContext& c) {
     const int32_t local = c.own->localPlayer;
     if (local >= 0) {
         const int32_t team = Team(h, local);
-        if (team >= 0)
-            for (int p = 0; p < 8; ++p)
-                if (Team(h, p) == team && IsHuman(g, p)) return true;
+        if (team >= 0 && TeamHasHuman(Model(g), team)) return true;
     }
     return h.U8(kVComputer) != 0;
 }
@@ -148,9 +172,9 @@ bool Reveal(NewMapGame& g, int32_t x, int32_t y, int32_t z, int32_t owner, const
 int DwellingBonus(NewMapGame& g, const map::Dwelling& d, int32_t delta, const VictoryContext& c) {
     const int8_t owner = int8_t(d.owner);
     if (owner < 0) return 0;
-    if (owner >= map::kPlayerCount) return kNotReproduced;
+    if (!Model(g).IsPlayer(owner)) return kNotReproduced;
     const int32_t creature = d.creatures[0];
-    if (g.mapKind == 0 && creature >= 0x70 && creature <= 0x73) return 0;
+    if (g.mapKind == 0 && creature >= kAirElemental && creature <= kWaterElemental) return 0;
     const std::vector<CreatureInfo>& creatures = *c.own->tables->creatures;
     if (creature < 0 || size_t(creature) >= creatures.size()) return kNotReproduced;
     const int32_t town = creatures[size_t(creature)].town;
@@ -519,9 +543,7 @@ bool AppliesToPlayer(const NewMapGame& g, int32_t player) {
     if (h.U8(kVComputer)) return true;
     const int32_t team = player >= 0 ? Team(h, player) : player;
     if (team < 0) return false;
-    for (int p = 0; p < 8; ++p)
-        if (Team(h, p) == team && IsHuman(g, p)) return true;
-    return false;
+    return TeamHasHuman(Model(g), team);
 }
 
 int CheckForArtifactWin(NewMapGame& g, const VictoryContext& c) {
@@ -557,10 +579,7 @@ int CheckForArtifactWin(NewMapGame& g, const VictoryContext& c) {
     if (!*alive) return 0;
     const int32_t local = c.own->localPlayer;
     const int32_t team = Team(h, local);
-    bool human = false;
-    if (team >= 0)
-        for (int p = 0; p < 8; ++p)
-            if (Team(h, p) == team && IsHuman(g, p)) human = true;
+    const bool human = team >= 0 && TeamHasHuman(Model(g), team);
     if (!human && !h.U8(kVComputer)) return 0;
     const map::PlayerState& p = *CurrentPlayer(g, c);
     const int32_t artifact = h.I32(kVArtifact);
@@ -644,15 +663,15 @@ int CheckForUpgradedTown(NewMapGame& g, const VictoryContext& c) {
     auto has = [&t](int b) { return (t.builtIncluded & BuildingBit(b)) != 0; };
     bool hall = false, fort = false;
     switch (int8_t(h.U8(kVHall))) {
-    case 0: hall = has(11); break;
-    case 1: hall = has(12); break;
-    case 2: hall = has(13); break;
+    case 0: hall = has(kTownHall); break;
+    case 1: hall = has(kCityHall); break;
+    case 2: hall = has(kCapitol); break;
     default: break;
     }
     switch (int8_t(h.U8(kVCastle))) {
-    case 0: fort = has(7); break;
-    case 1: fort = has(8); break;
-    case 2: fort = has(9); break;
+    case 0: fort = has(kFort); break;
+    case 1: fort = has(kCitadel); break;
+    case 2: fort = has(kCastle); break;
     default: break;
     }
     if (!hall || !fort) return 0;
@@ -666,11 +685,13 @@ int CheckForGrailBuildingWin(NewMapGame& g, const VictoryContext& c) {
     const std::optional<bool> alive = LivingCurrent(g, c);
     if (!alive) return kNotReproduced;
     if (!*alive) return 0;
-    for (int p = 0; p < 8; ++p) {
-        if (!OnSameTeam(g, p, c.own->localPlayer)) continue;
-        const map::PlayerTowns& pt = g.playerTowns[size_t(p)];
-        for (int i = 0; i < pt.count; ++i) {
-            const TownState* t = SlotTown(g, pt, p, i);
+    const model::Game m = Model(g);
+    for (const model::Player pl : m.Players()) {
+        if (!OnSameTeam(m, pl.Index(), c.own->localPlayer)) continue;
+        for (int i = 0; i < pl.TownCount(); ++i) {
+            const std::optional<int32_t> entry = pl.TownAt(i);
+            if (!entry) return kNotReproduced;  // past the 48 slots (the original reads playerData's next fields)
+            const TownState* t = ListTown(g, int8_t(*entry));
             if (!t) return kNotReproduced;
             if (IsGrailTarget(g, *t) && (t->builtIncluded & BuildingBit(kGrailBuilding))) {
                 Win(h, t->owner);
@@ -820,50 +841,51 @@ bool CheckForDefeatedHeroLoss(const NewMapGame& g, const HeroState& h, const Her
         };
         switch (g.bigCampaignIndex) {
         case 3:
-            if (map == 2 && (id == 4 || h.picture == 0x92)) return true;
+            if (map == 2 && (id == kLordHaart || h.picture == kCatherine)) return true;
             break;
         case 7:
-            if ((map == 6 || map == 7) && any({0x94, 0x98, 0x92})) return true;
+            if ((map == 6 || map == 7) && any({kGelu, kRoland, kCatherine})) return true;
             break;
         case 10:
-            if (id == 0x95) return true;
-            if ((map == 1 || map == 2) && any({0x68, 0x61, 0x6e})) return true;
+            if (id == kKilgor) return true;
+            if ((map == 1 || map == 2) && any({kGird, kGurnisson, kOris})) return true;
             break;
         case 12:
-            if (id == 0x91) return true;
+            if (id == kAdrienne) return true;
             break;
         case 9:
-            if (id == 0x93) return true;
+            if (id == kDracon) return true;
             break;
         case 14:
-            if (id == 0x2d) return true;
+            if (id == kSolmyr) return true;
             if (map == 2)
-                for (const int32_t a : {0x4f, 0x52, 0x50, 0x51, 0x7e, 0x0b})
+                for (const int32_t a : {kOrbOfTheFirmament, kOrbOfDrivingRain, kOrbOfSilt, kOrbOfTempestuousFire,
+                                        kOrbOfInhibition, kSwordOfHellfire})
                     if (HasArtifact(h, a)) return true;
             if (map == 2 || map == 3 || map == 4) {
-                if (HasArtifact(h, 0x81)) return true;  // the Angelic Alliance
+                if (HasArtifact(h, kAngelicAlliance)) return true;
                 const uint32_t* parts = t.combinations[0].parts;
                 for (int32_t a = 0; a < kArtifactCount; ++a)
                     if (IsPart(parts, a) && HasArtifact(h, a)) return true;
             }
             break;
         case 15:
-            if (map == 1 && id == 0x16) return true;
-            if (map == 2 && (id == 0x16 || HasArtifact(h, 0x37))) return true;
-            if (map == 3 && (id == 0x16 || HasArtifact(h, 0x38))) return true;
+            if (map == 1 && id == kClancy) return true;
+            if (map == 2 && (id == kClancy || HasArtifact(h, kVampiresCowl))) return true;
+            if (map == 3 && (id == kClancy || HasArtifact(h, kDeadMansBoots))) return true;
             break;
         case 17:
-            if ((map == 2 || map == 3) && any({0x4a, 0x4c})) return true;
+            if ((map == 2 || map == 3) && any({kSandro, kThant})) return true;
             break;
         case 18:
-            if (map == 4 && id == 0x60) return true;
-            if (map == 5 && id == 0x94) return true;
-            if (map == 8 && any({0x1b, 0x94})) return true;
-            if (map == 9 && any({0x60, 0x66})) return true;
-            if ((map == 10 || map == 11) && any({0x1b, 0x94, 0x66, 0x60})) return true;
+            if (map == 4 && id == kYog) return true;
+            if (map == 5 && id == kGelu) return true;
+            if (map == 8 && any({kGem, kGelu})) return true;
+            if (map == 9 && any({kYog, kCragHack})) return true;
+            if ((map == 10 || map == 11) && any({kGem, kGelu, kCragHack, kYog})) return true;
             break;
         case 19:
-            if ((map == 0 || map == 2) && id == 0x4a) return true;
+            if ((map == 0 || map == 2) && id == kSandro) return true;
             break;
         default:
             break;
@@ -906,19 +928,51 @@ bool CheckForTimeLimitExpired(NewMapGame& g, const VictoryContext& c) {
 bool PlayerIsHuman(const map::PlayerState& ps) { return ps.human != 0; }
 
 // game::isLastHuman GOG 0x4cec50: no human after the position (true for a position past the last).
-bool IsLastHuman(const NewMapGame& g, int32_t gamePos) {
+bool IsLastHuman(const model::Game& g, int32_t gamePos) {
+    const int32_t count = g.PlayerCount();
     int32_t i = gamePos + 1;
-    if (i >= map::kPlayerCount) return true;
+    if (i >= count) return true;
     do {
         if (IsHuman(g, i)) return false;
-    } while (++i < map::kPlayerCount);
+    } while (++i < count);
     return true;
 }
+bool IsLastHuman(const NewMapGame& g, int32_t gamePos) { return IsLastHuman(Model(g), gamePos); }
 
-// game::isHuman GOG 0x4ce940.
-bool IsHuman(const NewMapGame& g, int32_t p) {
-    if (p < 0 || p >= map::kPlayerCount) p = 0;
-    return PlayerIsHuman(g.players[size_t(p)]);
+// game::isHuman GOG 0x4ce940 (playerData::isHuman of the player, player 0 outside the game).
+bool IsHuman(const model::Game& g, int32_t p) {
+    if (!g.IsPlayer(p)) p = 0;
+    return g.PlayerAt(p).IsHuman();
+}
+bool IsHuman(const NewMapGame& g, int32_t p) { return IsHuman(Model(g), p); }
+
+bool TeamHasHuman(const model::Game& g, int32_t team) {
+    for (const model::Player p : g.Players())
+        if (p.Team() == team && IsHuman(g, p.Index())) return true;
+    return false;
+}
+
+int32_t EnemyCount(const model::Game& g, int32_t pos) {
+    const bool inGame = g.IsPlayer(pos);
+    const int32_t team = inGame ? g.TeamOf(pos) : 0;
+    int32_t enemies = 0;
+    for (const model::Player p : g.Players())
+        if (!p.IsDead() && !(inGame && p.Team() == team)) ++enemies;
+    return enemies;
+}
+
+LossStep PlayerLossStep(int32_t heroCount, int32_t townCount, int8_t countdown) {
+    if (heroCount == 0 && townCount == 0) return LossStep::Eliminated;
+    if (townCount != 0) return LossStep::Alive;
+    if (countdown == -1) return LossStep::CountdownStarts;
+    if (countdown == 0) return LossStep::CountdownExpired;
+    return LossStep::Counting;
+}
+
+int8_t StepCountdown(LossStep step, int8_t countdown) {
+    if (step == LossStep::Alive) return -1;
+    if (step == LossStep::CountdownStarts) return 7;
+    return countdown;
 }
 
 bool BelongsToHuman(const NewMapGame& g, const HeroState& h) {
@@ -927,52 +981,55 @@ bool BelongsToHuman(const NewMapGame& g, const HeroState& h) {
 }
 
 bool IsLocalHuman(const NewMapGame& g, int32_t p, const VictoryContext& c) {
-    if (p < 0 || p >= map::kPlayerCount) return false;
+    if (!Model(g).IsPlayer(p)) return false;
     return g.players[size_t(p)].human && c.state->isLocal[size_t(p)];
 }
 
 int32_t LocalPlayerGamePos(const NewMapGame& g, const VictoryContext& c) {
     if (c.mpProtocol != 3) return c.localGamePos;
     const int32_t pos = c.own->localPlayer;
-    if (pos >= 0 && pos < map::kPlayerCount && g.players[size_t(pos)].human) return pos;
-    for (int i = 7; i >= 0; --i)
-        if (g.players[size_t(i)].human) return i;
+    const model::Game m = Model(g);
+    if (m.IsPlayer(pos) && m.PlayerAt(pos).IsHuman()) return pos;
+    for (int32_t i = m.PlayerCount() - 1; i >= 0; --i)
+        if (m.PlayerAt(i).IsHuman()) return i;
     return 0;
 }
 
-// getNextHumanPlayer GOG 0x4f4ba0.
-std::optional<int32_t> NextHumanPlayer(const NewMapGame& g, int32_t start) {
+// getNextHumanPlayer GOG 0x4f4ba0 (the seats modulo the player count: 8 in a classic game).
+std::optional<int32_t> NextHumanPlayer(const model::Game& g, int32_t start) {
+    const int32_t count = g.PlayerCount();
     const int32_t original = start;
     int checked = 0;
-    start = (start + 1) % 8;
+    start = (start + 1) % count;
     for (;;) {
         if (start < 0) return std::nullopt;  // isDead[start] before the array
-        if (IsHuman(g, start) && !g.isDead[size_t(start)]) break;
-        start = (start + 1) % 8;
-        if (++checked >= map::kPlayerCount) return -1;
+        if (IsHuman(g, start) && !g.PlayerAt(start).IsDead()) break;
+        start = (start + 1) % count;
+        if (++checked >= count) return -1;
     }
     return start == original ? -1 : start;
 }
+std::optional<int32_t> NextHumanPlayer(const NewMapGame& g, int32_t start) { return NextHumanPlayer(Model(g), start); }
 
 // getTeamNames GOG 0x4f1460.
 bool TeamNames(NewMapGame& g, int32_t player, const VictoryContext& c, std::string& names) {
-    // Inlined here: game::getTeamMask (and getTeam).
-    uint32_t mask = 0;
-    if (player >= 0 && player < map::kPlayerCount)
-        for (int32_t i = 0; i < map::kPlayerCount; ++i)
-            if (Team(g.map.header, i) == Team(g.map.header, player)) mask |= 1u << i;
+    // Inlined here: game::getTeamMask (and getTeam): a player of the mask is on the player's team.
+    const model::Game m = Model(g);
+    const bool inGame = m.IsPlayer(player);
+    const int32_t team = inGame ? m.TeamOf(player) : 0;
+    auto inMask = [&](const model::Player p) { return inGame && p.Team() == team; };
     int count = 0;
-    for (int32_t i = 0; i < map::kPlayerCount; ++i)
-        if ((mask & (1u << i)) && !g.isDead[size_t(i)]) ++count;
+    for (const model::Player p : m.Players())
+        if (inMask(p) && !p.IsDead()) ++count;
     if (count == 1) {
         names = GetPlayerName(g, player, c);
         return false;
     }
     names.clear();
     int added = 0;
-    for (int32_t i = 0; i < map::kPlayerCount; ++i) {
-        if (!(mask & (1u << i)) || g.isDead[size_t(i)]) continue;
-        names += GetPlayerName(g, i, c);
+    for (const model::Player p : m.Players()) {
+        if (!inMask(p) || p.IsDead()) continue;
+        names += GetPlayerName(g, p.Index(), c);
         // The original compares with count - 2, so from three players on every separator but the first ones is
         // ", & " ("A, & B, & C").
         if (++added < count) names += count == 2 ? " & " : added < count - 2 ? ", " : ", & ";
@@ -980,10 +1037,11 @@ bool TeamNames(NewMapGame& g, int32_t player, const VictoryContext& c, std::stri
     return true;
 }
 
-bool OnSameTeam(const NewMapGame& g, int32_t a, int32_t b) {
+bool OnSameTeam(const model::Game& g, int32_t a, int32_t b) {
     if (a < 0 || b < 0) return false;
-    return Team(g.map.header, a) == Team(g.map.header, b);
+    return g.TeamOf(a) == g.TeamOf(b);
 }
+bool OnSameTeam(const NewMapGame& g, int32_t a, int32_t b) { return OnSameTeam(Model(g), a, b); }
 
 namespace {
 
@@ -1012,7 +1070,7 @@ std::string PlayerDataName(map::PlayerState& ps, const VictoryContext& c) {
     }
     if (colour) {
         const int8_t owner = ps.owner;
-        const std::string& s = owner >= 0 && owner < 8 ? c.playerColors[size_t(owner)] : c.emptyPlayerName;
+        const std::string& s = owner >= 0 && owner < kPlayerCount ? c.playerColors[size_t(owner)] : c.emptyPlayerName;
         const size_t n = std::min(s.size() + 1, ps.name.size());
         std::memcpy(name, s.c_str(), n);
     }
@@ -1022,7 +1080,7 @@ std::string PlayerDataName(map::PlayerState& ps, const VictoryContext& c) {
 
 // game::getPlayerName GOG 0x4ceb60: player 0 outside 0..7.
 std::string GetPlayerName(NewMapGame& g, int32_t p, const VictoryContext& c) {
-    if (p < 0 || p >= map::kPlayerCount) p = 0;
+    if (!Model(g).IsPlayer(p)) p = 0;
     return PlayerDataName(g.players[size_t(p)], c);
 }
 
@@ -1094,7 +1152,7 @@ int ClaimShipyardInPlay(NewMapGame& g, int32_t x, int32_t y, int32_t z, int32_t 
         const uint32_t point = (uint32_t(x) & 0x3ff) | (uint32_t(y) & 0x3ff) << 16 | (uint32_t(z) & 0xf) << 26;
         constexpr uint32_t kMask = 0x3c0f03ff;
         if (old >= 0) {
-            if (old >= map::kPlayerCount) return kNotReproduced;
+            if (!Model(g).IsPlayer(old)) return kNotReproduced;
             std::vector<uint32_t>& list = g.players[size_t(old)].shipyards;
             for (size_t i = 0; i < list.size(); ++i)
                 if (((list[i] ^ point) & kMask) == 0) {
@@ -1103,7 +1161,7 @@ int ClaimShipyardInPlay(NewMapGame& g, int32_t x, int32_t y, int32_t z, int32_t 
                 }
         }
         if (owner >= 0) {
-            if (owner >= map::kPlayerCount) return kNotReproduced;
+            if (!Model(g).IsPlayer(owner)) return kNotReproduced;
             if (!Reveal(g, x, y, z, owner, c)) return kNotReproduced;
             g.players[size_t(owner)].shipyards.push_back(point);
         }
@@ -1115,10 +1173,11 @@ int ClaimShipyardInPlay(NewMapGame& g, int32_t x, int32_t y, int32_t z, int32_t 
 }
 
 int PlayerDead(NewMapGame& g, int32_t player, VictoryContext& c) {
-    if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
+    const model::Game mg = Model(g);
+    if (!mg.IsPlayer(player)) return kNotReproduced;
     c.own->combatRetreated = false;
     c.own->combatSurrendered = false;
-    g.isDead[size_t(player)] = 1;
+    mg.PlayerAt(player).SetDead(true);
     map::MapBody& body = g.map.map.body;
     const int levels = body.underground + 1;
     for (int z = 0; z < levels; ++z)
@@ -1183,18 +1242,22 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
     // checkPlayerLoss: the solo seat taken over for the check.
     bool tookSeat = false;
     if (s.goSolo && local == s.soloPos) {
-        if (s.soloPos < 0 || s.soloPos >= map::kPlayerCount) return kNotReproduced;
+        if (!Model(g).IsPlayer(s.soloPos)) return kNotReproduced;
         if (!s.isLocal[size_t(s.soloPos)]) {
             g.players[size_t(s.soloPos)].human = 1;
             tookSeat = true;
             s.isLocal[size_t(s.soloPos)] = 1;
         }
     }
-    for (int i = 0; i < map::kPlayerCount; ++i) {
-        if (g.isDead[size_t(i)]) continue;
+    const model::Game mg = Model(g);
+    for (const model::Player pl : mg.Players()) {
+        const int i = pl.Index();
+        if (pl.IsDead()) continue;
+        // The counts as the port keeps them in playerData's record (townCount mirrors PlayerTowns::count).
         const map::PlayerState& p = g.players[size_t(i)];
         int8_t& countdown = s.deathCountDown[size_t(i)];
-        if (p.heroCount == 0 && p.townCount == 0) {
+        const LossStep step = PlayerLossStep(p.heroCount, p.townCount, countdown);
+        if (step == LossStep::Eliminated) {
             if (PlayerDead(g, i, c) != 0) return kNotReproduced;
             if (i == LocalPlayerGamePos(g, c)) {
                 s.goSolo = 0;
@@ -1206,15 +1269,15 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
                 if (!t) return kNotReproduced;
                 Dialog(c, Format(*t, GetPlayerName(g, i, c).c_str()), {1, -1, -1, 10, i, -1, -1, -1, 5000, -1, 0});
             }
-        } else if (p.townCount == 0) {
-            if (countdown == -1) {
+        } else if (step != LossStep::Alive) {
+            if (step == LossStep::CountdownStarts) {
                 if (IsLocalHuman(g, i, c) && i == local) {
                     const std::string* t = Text(c, 7);
                     if (!t) return kNotReproduced;
                     Dialog(c, Format(*t, GetPlayerName(g, i, c).c_str()), {1, -1, -1, 10, i, -1, 0, -1, 0, -1, 0});
                 }
-                countdown = 7;
-            } else if (countdown == 0) {
+                countdown = StepCountdown(step, countdown);
+            } else if (step == LossStep::CountdownExpired) {
                 if (PlayerDead(g, i, c) != 0) return kNotReproduced;
                 std::string text;
                 if (IsLocalHuman(g, i, c) && i == local) {
@@ -1230,24 +1293,14 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
                 Dialog(c, text, {1, -1, -1, 10, i, -1, 0, -1, 0, -1, 0});
             }
         } else {
-            countdown = -1;
+            countdown = StepCountdown(step, countdown);
         }
     }
     if (s.goSolo && local == s.soloPos && tookSeat) {
         g.players[size_t(s.soloPos)].human = 0;
         s.isLocal[size_t(s.soloPos)] = 0;
     }
-    // getEnemyCount.
-    int enemies = 0;
-    {
-        const int32_t pos = LocalPlayerGamePos(g, c);
-        uint8_t mask = 0;
-        if (pos >= 0 && pos < map::kPlayerCount)
-            for (int i = 0; i < 8; ++i)
-                if (Team(g.map.header, i) == Team(g.map.header, pos)) mask = uint8_t(mask | 1u << i);
-        for (int i = 0; i < 8; ++i)
-            if (!g.isDead[size_t(i)] && !(mask & (1u << i))) ++enemies;
-    }
+    const int32_t enemies = EnemyCount(mg, LocalPlayerGamePos(g, c));
     bool tookCurrent = false;
     if (s.goSolo && local == s.soloPos) {
         map::PlayerState* cur = CurrentPlayer(g, c);
@@ -1285,10 +1338,13 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
         if (!t) return kNotReproduced;
         EndDialog(c, *t);
     } else {
-        int i = 0;
-        for (; i < map::kPlayerCount; ++i)
-            if (!g.isDead[size_t(i)] && IsLocalHuman(g, i, c)) break;
-        if (i == map::kPlayerCount) {
+        bool localHuman = false;
+        for (const model::Player pl : mg.Players())
+            if (!pl.IsDead() && IsLocalHuman(g, pl.Index(), c)) {
+                localHuman = true;
+                break;
+            }
+        if (!localHuman) {
             s.gameOver = 1;
             s.defeatedAllPlayers = 0;
         }
@@ -1313,7 +1369,7 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
 std::optional<int16_t> BaseMapScore(const NewMapGame& g, const VictoryContext& c) {
     const int16_t turn = int16_t(int16_t(g.date.month * 4 + g.date.week - 5) * 7 + g.date.day);
     const int32_t pos = LocalPlayerGamePos(g, c);
-    if (pos < 0 || pos >= map::kPlayerCount) return std::nullopt;  // getLocalPlayer past the players
+    if (!Model(g).IsPlayer(pos)) return std::nullopt;  // getLocalPlayer past the players
     const int32_t towns = g.players[size_t(pos)].townCount + 5;
     if (towns == 0) return std::nullopt;
     const int32_t score = (c.state->grailOwner == pos ? 25 : 0) - (int32_t(turn) + 10) / towns +
@@ -1341,7 +1397,7 @@ int EndOfTurnChecks(NewMapGame& g, VictoryContext& c) {
     if (EndOfTurnVictoryChecks(g, c) != 0) return kNotReproduced;
     if (c.state->gameOver) return 0;
     const int32_t local = c.own->localPlayer;
-    if (local < 0 || local >= map::kPlayerCount) return kNotReproduced;
+    if (!Model(g).IsPlayer(local)) return kNotReproduced;
     if (c.state->deathCountDown[size_t(local)] > 0) --c.state->deathCountDown[size_t(local)];
     return 0;
 }
@@ -1364,7 +1420,7 @@ const TownState* ConditionTown(const NewMapGame& g, int32_t x, int32_t y, int32_
 }
 // town::isCastle: a fort, citadel or castle (hasBuilding(7..9, 0)).
 bool IsCastle(const TownState& t) {
-    return IsBuildingBuilt(t, 7, false) || IsBuildingBuilt(t, 8, false) || IsBuildingBuilt(t, 9, false);
+    return IsBuildingBuilt(t, kFort, false) || IsBuildingBuilt(t, kCitadel, false) || IsBuildingBuilt(t, kCastle, false);
 }
 const std::string* Row(const VictoryContext& c, size_t i) { return Text(c, i); }
 

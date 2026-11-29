@@ -6,6 +6,7 @@
 // window (TViewArmyWindow) is the host's.
 #include <array>
 
+#include "h3/content/ids.h"
 #include "h3/town/recruit.h"
 #include "h3/ui/screens/screen.h"
 #include "h3/ui/widgets.h"
@@ -70,5 +71,15 @@ int RunTownRecruit(ScreenWorld& world, const town::RecruitWorld& rw, int town, i
 // Inlined here: getMonsterCost GOG 0x54e7c0 (the creature's seven costs).
 void QuickViewRecruit(ScreenWorld& world, int creature, int count);
 
+// The ids recruit_window.cpp uses (its anonymous namespace pulls them in; the .cpp's line numbers are recorded by its
+// refusals, so they live here).
+namespace recruit_window_ids {
+using Cr = content::CreatureId;
+// getAlignment: on an RoE map the four base elementals (112..115) have no town.
+constexpr int kFirstElemental = content::Raw(Cr::AirElemental), kLastElemental = content::Raw(Cr::WaterElemental);
+constexpr int kFirstSiegeEngine = content::Raw(Cr::Catapult), kLastSiegeEngine = content::Raw(Cr::AmmoCart);
+constexpr int kGold = content::Raw(content::Resource::Gold);
+constexpr int kMapKindRoe = 0;  // NewMapGame::mapKind: 0 RoE, 1 AB, 2 SoD
+}  // namespace recruit_window_ids
 
 }  // namespace h3::ui::screens

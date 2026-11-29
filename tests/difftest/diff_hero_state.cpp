@@ -713,7 +713,11 @@ struct EconomyCase {
     std::vector<HeroState> heroes;
     std::vector<TownState> towns;
     std::vector<h3::map::Mine> mines;
-    h3::adv::EconomyContext ctx;
+    std::array<uint8_t, 8> isDead{};
+    std::array<int8_t, 8> handicap{};
+    int8_t difficulty = 0;
+    uint16_t day = 1;
+    h3::adv::EconomyContext ctx;  // the model facade over the records above
     std::vector<uint8_t> townBuf, mineBuf;
 };
 void BuildEconomy(std::mt19937& r, uint8_t* g, const HeroTables& t, EconomyCase& c,
@@ -797,20 +801,26 @@ void BuildEconomy(std::mt19937& r, uint8_t* g, const HeroTables& t, EconomyCase&
         std::memcpy(e + 0x9c, ps.resources.data(), 28);
         std::memcpy(e + 0x108, ps.income.data(), 28);
         e[0xe2] = ps.human;
-        c.ctx.isDead[size_t(p)] = uint8_t(r() % 5 == 0);
-        c.ctx.handicap[size_t(p)] = int8_t(r() % 3);
-        g[ec::kIsDead + size_t(p)] = c.ctx.isDead[size_t(p)];
-        g[ec::kHandicap + size_t(p)] = uint8_t(c.ctx.handicap[size_t(p)]);
+        c.isDead[size_t(p)] = uint8_t(r() % 5 == 0);
+        c.handicap[size_t(p)] = int8_t(r() % 3);
+        g[ec::kIsDead + size_t(p)] = c.isDead[size_t(p)];
+        g[ec::kHandicap + size_t(p)] = uint8_t(c.handicap[size_t(p)]);
     }
-    c.ctx.difficulty = int8_t(r() % 5);
-    c.ctx.day = uint16_t(1 + r() % 7);
-    g[hs::kDifficulty] = uint8_t(c.ctx.difficulty);
-    std::memcpy(g + ec::kDay, &c.ctx.day, 2);
-    c.ctx.players = &c.players;
-    c.ctx.playerTowns = &c.playerTowns;
-    c.ctx.towns = &c.towns;
-    c.ctx.heroes = &c.heroes;
-    c.ctx.mines = &c.mines;
+    c.difficulty = int8_t(r() % 5);
+    c.day = uint16_t(1 + r() % 7);
+    g[hs::kDifficulty] = uint8_t(c.difficulty);
+    std::memcpy(g + ec::kDay, &c.day, 2);
+    h3::model::ClassicStore store;
+    store.players = &c.players;
+    store.playerTowns = &c.playerTowns;
+    store.towns = &c.towns;
+    store.heroes = &c.heroes;
+    store.mines = &c.mines;
+    store.isDead = &c.isDead;
+    store.handicap = &c.handicap;
+    store.difficulty = &c.difficulty;
+    store.dayOfWeek = &c.day;
+    c.ctx.game = h3::model::Game::Classic(store);
     c.ctx.specialties = t.specialties;
     c.ctx.levels = levels;
 }
@@ -933,7 +943,7 @@ TEST(Diff_Economy_Production) {
             if (theirs != ours) d = "GoldIncome " + std::to_string(theirs) + "/" + std::to_string(ours);
         } else if (kind == 3) {
             const int i = int(r() % kHeroCount);
-            const std::optional<int32_t> ours = h3::adv::GeneratedGold(c.heroes[size_t(i)], c.ctx);
+            const std::optional<int32_t> ours = h3::adv::GeneratedGold(h3::model::Hero::Of(c.heroes[size_t(i)]), c.ctx);
             ++runs;
             if (!ours) {
                 ++skipped;

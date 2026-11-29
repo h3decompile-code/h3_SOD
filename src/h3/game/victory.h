@@ -40,7 +40,10 @@
 #include <vector>
 
 #include "h3/adv/ownership.h"
+#include "h3/game/creatures.h"
+#include "h3/game/game_ids.h"
 #include "h3/map/newmap.h"
+#include "h3/model/game.h"
 
 namespace h3::game {
 
@@ -73,8 +76,9 @@ struct EndGameState {
     uint8_t goSolo = 0;              // [0x691209] (0x691259)
     int32_t soloPos = 0;             // [0x69120c] (0x69125c)
     int32_t grailOwner = -1;         // g_grailOwner [0x69950c] (0x69955c): the player who built the grail (the score)
-    std::array<int8_t, 8> deathCountDown{};  // playerData +0x3d: the days left without a town (−1: none counting)
-    std::array<uint8_t, 8> isLocal{};        // playerData +0xe1 (isLocalHuman: +0xe2 and this)
+    // playerData +0x3d: the days left without a town (−1: none counting)
+    std::array<int8_t, kPlayerCount> deathCountDown{};
+    std::array<uint8_t, kPlayerCount> isLocal{};  // playerData +0xe1 (isLocalHuman: +0xe2 and this)
 };
 
 // normalDialog(text, type, x, y, iconType1, icon1, iconType2, icon2, iconType3, icon3, timeout, extra) 0x4f6570
@@ -108,10 +112,10 @@ struct VictoryContext {
     // g_currentPlayer's index when it is not own->localPlayer's record (the checks read its heroes, towns and
     // resources); -1: the local player's record.
     int32_t currentPlayer = -1;
-    int32_t lastCreatureType = 150;  // getArmyName's bound (displayVCWinLoss compares with 150)
+    int32_t lastCreatureType = kCreatureCount;  // getArmyName's bound (displayVCWinLoss compares with 150)
     const std::vector<std::string>* general = nullptr;  // genrltxt.txt (g_generalText [0x6a5d5c])
-    std::array<std::string, 8> playerColors;            // the colour names [0x6a7df8] (getPlayerName's default)
-    std::array<std::string, 7> resourceNames;           // g_resourceNames
+    std::array<std::string, kPlayerCount> playerColors;    // the colour names [0x6a7df8] (getPlayerName's default)
+    std::array<std::string, kResourceCount> resourceNames;  // g_resourceNames
     std::string emptyPlayerName;                        // [0x677d30]: a human player's name that is replaced
     std::string allMonstersText = "You have defeated all of the monsters plaguing this land!";  // [0x67f7b8]
     std::string survivedText = "You have managed to survive!";                                  // [0x67f798]
@@ -181,6 +185,30 @@ bool CheckForDefeatedTownLoss(map::NewMapGame& g, int32_t oldOwner, const TownSt
 // checkForTimeLimitExpired: "time expires" (2): (week + 4·month − 5)·7 + day past +0x9c: lost, the loser the local
 // player.
 bool CheckForTimeLimitExpired(map::NewMapGame& g, const VictoryContext& c);
+
+// --- the players on the model facade (h3/model/game.h): these rules run on both storages - a classic game through
+// model::GameOf (the functions on map::NewMapGame below delegate to them) and an extended one with more players than
+// eight. Their loops are bounded by the game's player count, never by 8. ---
+
+// game::isHuman: a player outside the game reads player 0.
+bool IsHuman(const model::Game& g, int32_t p);
+// game::isLastHuman: no human player after the position.
+bool IsLastHuman(const model::Game& g, int32_t gamePos);
+// getNextHumanPlayer: the seats after start, modulo the player count (see the classic overload).
+std::optional<int32_t> NextHumanPlayer(const model::Game& g, int32_t start);
+// game::onSameTeam (false for a negative player; the classic team bytes are read unbounded above, as the original's).
+bool OnSameTeam(const model::Game& g, int32_t a, int32_t b);
+// The inlined isHumanAlly loop: a player of this team is human (the team compared with each player's).
+bool TeamHasHuman(const model::Game& g, int32_t team);
+// getEnemyCount (checkEndGame's): the living players not on pos's team; every living player for pos outside the game.
+int32_t EnemyCount(const model::Game& g, int32_t pos);
+// checkPlayerLoss's step for one living player (checkEndGame): no heroes and no towns - eliminated; no towns - the
+// countdown starts at 7 (when it is -1), ends at 0 (eliminated) or goes on; a town - the countdown is reset to -1.
+// The caller applies it (playerDead, the dialogs, the countdown's new value: StepCountdown).
+enum class LossStep : int32_t { Alive, Eliminated, CountdownStarts, CountdownExpired, Counting };
+LossStep PlayerLossStep(int32_t heroCount, int32_t townCount, int8_t countdown);
+// The countdown after a step (Alive -1, CountdownStarts 7, otherwise unchanged).
+int8_t StepCountdown(LossStep step, int8_t countdown);
 
 // --- the players ---
 

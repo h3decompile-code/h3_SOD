@@ -4,11 +4,18 @@
 #include <string>
 #include <vector>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
 
 using game::kHeroCount;
+using HC = content::HeroClass;
+using content::Raw;
+
+constexpr int32_t kPrisonObject = Raw(content::ObjectType::Prison);
+constexpr int32_t kCatapult = Raw(content::ArtifactId::Catapult);
 
 bool Short(int r, uint32_t n) { return uint32_t(r) < n; }  // CMP EAX,n; JC: the unsigned check of the original
 
@@ -32,22 +39,26 @@ int32_t I32(const uint8_t* p) {
 }
 
 // The two hero classes of each town type (the jump table of getStartingHeroId).
-constexpr int32_t kTownClasses[9][2] = {{0, 1},   {3, 2},   {5, 4},   {6, 7},  {8, 9},
-                                        {10, 11}, {12, 13}, {14, 15}, {16, 17}};
+constexpr int32_t kTownClasses[game::kTownTypeCount][2] = {
+    {Raw(HC::Knight), Raw(HC::Cleric)},          {Raw(HC::Druid), Raw(HC::Ranger)},
+    {Raw(HC::Wizard), Raw(HC::Alchemist)},       {Raw(HC::Demoniac), Raw(HC::Heretic)},
+    {Raw(HC::DeathKnight), Raw(HC::Necromancer)}, {Raw(HC::Overlord), Raw(HC::Warlock)},
+    {Raw(HC::Barbarian), Raw(HC::BattleMage)},   {Raw(HC::Beastmaster), Raw(HC::Witch)},
+    {Raw(HC::Planeswalker), Raw(HC::Elementalist)}};
 
 }  // namespace
 
 int32_t StartingHeroId(const ScenarioState& s, const GameStart& g, int32_t townType, int32_t player, Random& rng) {
     int32_t class1 = 0, class2 = 1;
-    if (uint32_t(townType) <= 8) {  // JA: unsigned
+    if (uint32_t(townType) <= uint32_t(game::kTownTypeCount - 1)) {  // JA: unsigned
         class1 = kTownClasses[townType][0];
         class2 = kTownClasses[townType][1];
     }
     std::vector<int32_t> found;  // the original's stack array of 156
     for (int pass = 0; pass < 2 && found.empty(); ++pass)
         for (int i = 0; i < kHeroCount; ++i) {
-            if (s.heroOwner[size_t(i)] != 0xFF) continue;
-            if (uint32_t(player) >= 8) return -1;  // std::_Xran
+            if (s.heroOwner[size_t(i)] != kHeroOwnerNone) continue;
+            if (uint32_t(player) >= uint32_t(kPlayerCount)) return -1;  // std::_Xran
             if (!((uint32_t(s.heroMayBeHiredBy[size_t(i)]) >> player) & 1)) continue;
             const int32_t c = g.heroClasses[size_t(i)];
             if (pass == 0 && c != class1 && c != class2) continue;
@@ -79,17 +90,17 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
     uint8_t heroByte[4];
     std::memcpy(heroByte, &ctx.filePointer, 4);
     f.Read(heroByte, 1);
-    int32_t hero = heroByte[0];
+    int32_t hero = heroByte[kBottomByte];
     if (hero == 0xFF) hero = -1;
-    else if (version == kVersionRoE && hero == 0x80) hero = 0x92;  // Catherine
-    else if (version == kVersionRoE && hero == 0x81) hero = 0x9C;  // 156: past the heroes
+    else if (version == kVersionRoE && hero == kRoeByteCatherine) hero = kHeroCatherine;
+    else if (version == kVersionRoE && hero == kRoeByteGeneralKendal) hero = kHeroGeneralKendal;  // past the heroes
     const bool random = hero == -1;
 
     // The name: a 100-byte zeroed stack buffer, no length check; name[len] := 0. Up to 160 bytes the read only covers
     // locals that are not live yet (ENG: the padding buffer, an exception object, a string temporary; RUS has more room);
     // byte 160 is the saved NewfullMap pointer.
-    f.Read(&arg[3], 1);
-    uint8_t nameFlag = arg[3] != 0;  // [EBP-0xF], reused below as the skill level buffer
+    f.Read(&arg[kTopByte], 1);
+    uint8_t nameFlag = arg[kTopByte] != 0;  // [EBP-0xF], reused below as the skill level buffer
     const bool hasName = nameFlag != 0;
     uint8_t name[160];
     std::memset(name, 0, 100);
@@ -107,21 +118,21 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
     if (version == kVersionRoE || version == kVersionAB) {
         f.Read(arg, 4);
         exp = I32(arg);
-        arg[3] = exp != 0 && !(g.campaign && exp < 40);
+        arg[kTopByte] = exp != 0 && !(g.campaign && exp < 40);
     } else {
-        f.Read(&arg[3], 1);
-        arg[3] = arg[3] != 0;
-        if (arg[3]) {
+        f.Read(&arg[kTopByte], 1);
+        arg[kTopByte] = arg[kTopByte] != 0;
+        if (arg[kTopByte]) {
             uint8_t e[4] = {};  // uninitialized in the original before this read
             const int r = f.Read(e, 4);
             // A short read leaves (part of) the value undefined; in a campaign it decides the flag, which a later short
             // read can turn into a list count.
             if (Short(r, 4) && g.campaign) return kNotReproduced;
             exp = I32(e);
-            if (g.campaign && exp < 40) arg[3] = 0;
+            if (g.campaign && exp < 40) arg[kTopByte] = 0;
         }
     }
-    const bool customExp = arg[3] != 0;
+    const bool customExp = arg[kTopByte] != 0;
 
     // The hero index. Owners outside 0..7 index other fields of the game object and other globals (−1 is modelled for
     // heroMaybe only: prisons).
@@ -162,25 +173,25 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
         std::memcpy(p + 0x1C, &exp, 4);
     }
 
-    f.Read(&arg[3], 1);  // portrait (a random hero's only in a campaign)
-    if (arg[3]) {
-        f.Read(&arg[3], 1);
+    f.Read(&arg[kTopByte], 1);  // portrait (a random hero's only in a campaign)
+    if (arg[kTopByte]) {
+        f.Read(&arg[kTopByte], 1);
         if (!random || g.campaign) {
             p[0x20] = 1;
-            p[0x21] = arg[3];
+            p[0x21] = arg[kTopByte];
         }
     }
 
-    f.Read(&arg[3], 1);  // secondary skills: no limit of 8, ids at +0x28+i and levels at +0x30+i
-    if (arg[3]) {
+    f.Read(&arg[kTopByte], 1);  // secondary skills: no limit of 8, ids at +0x28+i and levels at +0x30+i
+    if (arg[kTopByte]) {
         p[0x22] = 1;
         f.Read(arg, 4);
         std::memcpy(p + 0x24, arg, 4);
         if (I32(arg) > 0) {
             int32_t i = 0;
             do {
-                f.Read(&arg[3], 1);
-                if (!Put(s, base + 0x28 + size_t(i), &arg[3], 1)) return kNotReproduced;
+                f.Read(&arg[kTopByte], 1);
+                if (!Put(s, base + 0x28 + size_t(i), &arg[kTopByte], 1)) return kNotReproduced;
                 f.Read(&nameFlag, 1);
                 if (!Put(s, base + 0x30 + size_t(i), &nameFlag, 1)) return kNotReproduced;
                 ++i;
@@ -188,15 +199,15 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
         }
     }
 
-    f.Read(&arg[3], 1);  // army (the version argument decides the type size)
-    if (arg[3]) {
+    f.Read(&arg[kTopByte], 1);  // army (the version argument decides the type size)
+    if (arg[kTopByte]) {
         p[0x38] = 1;
         uint8_t typeWord[2] = {}, countWord[2] = {};  // [EBP-0x10], [EBP-0x16]: uninitialized before the first read
-        for (size_t k = 0; k < 7; ++k) {
+        for (size_t k = 0; k < size_t(game::kArmySlotCount); ++k) {
             int32_t type;
             if (version == kVersionRoE) {
-                f.Read(&arg[3], 1);
-                type = int8_t(arg[3]);
+                f.Read(&arg[kTopByte], 1);
+                type = int8_t(arg[kTopByte]);
             } else {
                 f.Read(typeWord, 2);
                 type = int16_t(typeWord[0] | typeWord[1] << 8);
@@ -207,27 +218,28 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
         }
     }
 
-    f.Read(&ver[3], 1);  // formation
-    p[0x66] = ver[3] != 0;
+    f.Read(&ver[kTopByte], 1);  // formation
+    p[0x66] = ver[kTopByte] != 0;
 
-    f.Read(&ver[3], 1);  // artifacts: 19 slots with the map version SoD, otherwise 18; only the ids are written
-    if (ver[3]) {
+    f.Read(&ver[kTopByte], 1);  // artifacts: 19 slots with the map version SoD, otherwise 18; only the ids are written
+    if (ver[kTopByte]) {
         p[0x67] = 1;
         auto readArt = [&]() -> int32_t {
             if (version == kVersionRoE) {
-                f.Read(&ver[3], 1);
-                return int8_t(ver[3]);
+                f.Read(&ver[kTopByte], 1);
+                return int8_t(ver[kTopByte]);
             }
-            f.Read(&arg[2], 2);
-            return int16_t(arg[2] | arg[3] << 8);
+            f.Read(&arg[kHighWord], 2);
+            return int16_t(arg[kHighWord] | arg[kTopByte] << 8);
         };
-        const size_t slots = version == kVersionSoD ? 19 : 18;
+        // RoE / AB have no fifth misc slot (18).
+        const size_t slots = version == kVersionSoD ? game::kArtifactSlotCount : game::kArtifactSlotCount - 1;
         for (size_t k = 0; k < slots; ++k) {
             const int32_t id = readArt();
             std::memcpy(p + 0x68 + 8 * k, &id, 4);
         }
-        f.Read(&ver[2], 2);
-        p[0x300] = ver[2];  // the low byte of the backpack count
+        f.Read(&ver[kHighWord], 2);
+        p[0x300] = ver[kHighWord];  // the low byte of the backpack count
         if (p[0x300] != 0) {
             // 64 entries fit before +0x300; the 65th overwrites the count itself (re-read every iteration).
             int i = 0;
@@ -237,35 +249,35 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
                 ++i;
             } while (i < s.heroSetups[base + 0x300]);
         }
-        const int32_t catapult = 3, none = -1;  // slot 16
+        const int32_t catapult = kCatapult, none = -1;  // slot 16
         std::memcpy(p + 0xE8, &catapult, 4);
         std::memcpy(p + 0xEC, &none, 4);
     }
 
-    f.Read(&ver[3], 1);  // patrol radius
-    p[0x305] = ver[3];
+    f.Read(&ver[kTopByte], 1);  // patrol radius
+    p[0x305] = ver[kTopByte];
 
     // [EBP-0x24..-0x1C]: the spell buffer. Its bytes 4..7 become the high bits of the position words below; only the
     // spell reads define them (uninitialized otherwise — 0 here).
     uint8_t frame[12] = {};
     if (version != kVersionRoE) {
-        f.Read(&ver[3], 1);  // biography
-        if (ver[3]) {
+        f.Read(&ver[kTopByte], 1);  // biography
+        if (ver[kTopByte]) {
             p[0x306] = 1;
             std::string bio;
             if (!ReadLengthPrefixedString(f, bio)) return kNotReproduced;
             s.biographies[size_t(index)] = bio;
         }
 
-        f.Read(&ver[3], 1);  // gender: −1 keeps the default
-        if (int8_t(ver[3]) != -1) {
-            const int32_t gender = int8_t(ver[3]);
+        f.Read(&ver[kTopByte], 1);  // gender: −1 keeps the default
+        if (int8_t(ver[kTopByte]) != -1) {
+            const int32_t gender = int8_t(ver[kTopByte]);
             std::memcpy(p + 0x318, &gender, 4);
         }
 
         if (version == kVersionAB) {  // one spell: 0xFE — none given; 0xFF — an empty set (ENG only)
-            f.Read(&ver[3], 1);
-            const int32_t spell = int8_t(ver[3]);
+            f.Read(&ver[kTopByte], 1);
+            const int32_t spell = int8_t(ver[kTopByte]);
             if (spell != -2) {
                 p[0x31C] = 1;
                 std::memset(frame, 0, sizeof frame);
@@ -278,8 +290,8 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
                 }
             }
         } else {
-            f.Read(&ver[3], 1);  // spells: bits 0..69, the rest of the bitset is left alone
-            if (ver[3]) {
+            f.Read(&ver[kTopByte], 1);  // spells: bits 0..69, the rest of the bitset is left alone
+            if (ver[kTopByte]) {
                 p[0x31C] = 1;
                 f.Read(frame, 9);
                 for (int i = 0; i < game::kHeroSpellCount; ++i) {
@@ -288,12 +300,12 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
                     else p[0x320 + size_t(i >> 3)] &= uint8_t(~m);
                 }
             }
-            f.Read(&ver[3], 1);  // primary skills
-            if (ver[3]) {
+            f.Read(&ver[kTopByte], 1);  // primary skills
+            if (ver[kTopByte]) {
                 p[0x32C] = 1;
-                for (size_t k = 0; k < 4; ++k) {
-                    f.Read(&ver[3], 1);
-                    p[0x32D + k] = ver[3];
+                for (size_t k = 0; k < size_t(game::kPrimarySkillCount); ++k) {
+                    f.Read(&ver[kTopByte], 1);
+                    p[0x32D + k] = ver[kTopByte];
                 }
             }
         }
@@ -302,13 +314,13 @@ int ReadHeroObject(MapFile& f, MapObject& o, const ObjectTemplate& t, const Obje
     uint8_t pad[16];
     if (Short(f.Read(pad, 16), 16)) return -1;
 
-    s.heroOwner[size_t(index)] = t.type == 62 ? uint8_t(0x41) : owner;  // a prison's hero belongs to nobody yet
+    s.heroOwner[size_t(index)] = t.type == kPrisonObject ? uint8_t(kHeroOwnerPrison) : owner;  // a prison's hero belongs to nobody yet
     int32_t x, y;
     if (!FindTrigger(o, t, ctx, x, y)) return kNotReproduced;
     // +0x301: x in bits 0..9 of a word; +0x303: y in bits 0..9, z in bits 10..13. The other bits come from the stack.
     uint16_t wx = uint16_t(frame[4] | frame[5] << 8), wy = uint16_t(frame[6] | frame[7] << 8);
-    wx = uint16_t((wx & 0xFC00) | (x & 0x3FF));
-    wy = uint16_t((wy & 0xC000) | (y & 0x3FF) | (o.z & 0xF) << 10);
+    wx = uint16_t((wx & 0xFC00) | (x & kPointCoordMask));
+    wy = uint16_t((wy & 0xC000) | (y & kPointCoordMask) | (o.z & kPointZMask) << kPointCoordBits);
     std::memcpy(p + 0x301, &wx, 2);
     std::memcpy(p + 0x303, &wy, 2);
     return 0;

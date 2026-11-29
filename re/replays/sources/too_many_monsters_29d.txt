@@ -1,0 +1,6 @@
+h3replay 1
+# Source of too_many_monsters_29d.h3replay: a standard map with many monsters, four weeks and a day (a month change,
+# visible battles with round hashes).
+map Too Many Monsters.h3m
+newgame
+auto days=29

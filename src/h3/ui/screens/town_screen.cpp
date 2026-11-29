@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
-
+#include "h3/ui/normal_dialog.h"
 #include "h3/map/player_record.h"
 #include "h3/adv/ai_value.h"
 #include "h3/adv/economy.h"
@@ -33,25 +33,25 @@ namespace {
 
 #include "h3/ui/screens/town_screen_data.inc"
 
-// Building ids.
-constexpr int kMageGuild5 = 4, kTavern = 5, kDock = 6, kFort = 7, kCitadel = 8, kCastle = 9, kVillageHall = 10,
-              kTownHall = 11, kCityHall = 12, kCapitol = 13, kMarketplace = 14, kSilo = 15, kBlacksmith = 16,
-              kSpecial = 17, kHorde = 18, kHordeUpg = 19, kDockWithBoat = 20, kExtra0 = 21, kExtra1 = 22,
-              kExtra2 = 23, kHorde2 = 24, kHorde2Upg = 25, kGrail = 26, kExtra3 = 27, kExtra4 = 28, kExtra5 = 29,
-              kDwelling0 = 30, kDwellingUpg0 = 37, kDwelling6Upg = 43;
-// Town types.
-constexpr int kCastleTown = 0, kRampart = 1, kTower = 2, kInferno = 3, kNecropolis = 4, kDungeon = 5,
-              kStronghold = 6, kFortress = 7, kConflux = 8;
-// genrltxt.txt lines.
-constexpr int kTextHeroLimit = 19, kTextHeroNeedsArmy = 20, kTextTownScreen = 51, kTextBoatBlocked = 52,
-              kTextTownGateVisitor = 127, kTextDailyIncome = 256, kTextGarrisonNoRoom = 276, kTextGrowthPerWeek = 589,
-              kTextWeeklyGrowth = 590, kTextBasicGrowth = 591, kTextExternalDwellings = 592, kTextGrailPrompt = 0,
-              kTextMysticPondEmpty = 678, kTextMysticPondReward = 679;
+using namespace town_screen_ids;  // the building ids, town types and the other content ids (town_screen.h)
+// genrltxt.txt lines (homm3-decomp's GENERAL_TEXT_* where it names them).
+constexpr int kTextHeroLimit = 19, kTextHeroNeedsArmy = 20;
+constexpr int kTextTownScreen = 51, kTextBoatBlocked = 52;
+constexpr int kTextTownGateVisitor = 127;
+constexpr int kTextSpellbookCannotAfford = 214, kTextSpellbookPrompt = 215;
+constexpr int kTextDailyIncome = 256;
+constexpr int kTextVisitingHeroOnly = 274;  // "%s" with the artifact merchants' / freelancers' name
+constexpr int kTextGarrisonNoRoom = 276;
+constexpr int kTextGrowthPerWeek = 589, kTextWeeklyGrowth = 590, kTextBasicGrowth = 591, kTextExternalDwellings = 592;
+constexpr int kTextGrailPrompt = 598, kTextGrailNoFaith = 674;
+constexpr int kTextMysticPondEmpty = 678, kTextMysticPondReward = 679;
+constexpr int kTextYogRejectsMagic = 737;
 constexpr int kHelpAdventureWindow = 4;
 constexpr int kResourceHelp[8] = {19, 20, 21, 22, 23, 24, 18, 25};  // g_resourceHelpIndices 0x642e70
 constexpr int kStatusLimit = 0x50;  // m_statusText
-constexpr int kStatueOfLegion = 133;
 constexpr int kAdventureSet = 1;
+// The widget ids of the strips' cells, the growth bonuses and the resource display (case labels).
+constexpr int kGarSlot0 = TownScreenWindow::kGarrisonSelector0, kHeroSlot0 = TownScreenWindow::kHeroSelector0;
 
 using game::BuildingBit;
 
@@ -233,19 +233,19 @@ void Strip::Draw(int divideCreature) {
 // strip::drawIcons GOG 0x5a9db0 (drawNumber inlined: the count text and its status).
 void Strip::DrawIcons(bool update, int divideCreature) {
     DrawOwner(iconFrame);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         if (!group) {
             DrawMonster(i, 0);
             continue;
         }
         const int type = group->types[i];
         if (type != -1 && group->counts[i] > 0) {
-            DrawMonster(i, type + 2);
+            DrawMonster(i, type + kCreatureIconFrame0);
             world.G(std::to_string(group->counts[i]));
             Message m;
             m.id = kMsgWidget;
             m.codeX = kCmdSetText;
-            m.codeY = pos == 0 ? i + 108 : i + 133;
+            m.codeY = pos == 0 ? i + TownScreenWindow::kGarrisonCount0 : i + TownScreenWindow::kHeroCount0;
             m.text = world.gText.c_str();
             win->BroadcastMessage(m);
             m.codeX = kCmdSetStatus;
@@ -266,49 +266,49 @@ void Strip::DrawOwner(int frame) {
     const auto portrait = [&](int f) { return world.Portrait(f, true); };
     if (pos == 0) {
         if (iconFrame == -1) {
-            Send(*win, kCmdClearStatus, 100, kStDrawn);
-            Send(*win, kCmdClearStatus, 122, kStDrawn);
+            Send(*win, kCmdClearStatus, TownScreenWindow::kCrest, kStDrawn);
+            Send(*win, kCmdClearStatus, TownScreenWindow::kGarrisonPortrait, kStDrawn);
         } else if (icons == 0xa1) {
-            Send(*win, kCmdSetIconFrame, 100, frame);
-            Send(*win, kCmdSetStatus, 100, kStDrawn);
-            Send(*win, kCmdClearStatus, 122, kStDrawn);
+            Send(*win, kCmdSetIconFrame, TownScreenWindow::kCrest, frame);
+            Send(*win, kCmdSetStatus, TownScreenWindow::kCrest, kStDrawn);
+            Send(*win, kCmdClearStatus, TownScreenWindow::kGarrisonPortrait, kStDrawn);
         } else {
-            Send(*win, kCmdSetImage, 122, 0, portrait(frame));
-            Send(*win, kCmdSetStatus, 122, kStDrawn);
-            Send(*win, kCmdClearStatus, 100, kStDrawn);
+            Send(*win, kCmdSetImage, TownScreenWindow::kGarrisonPortrait, 0, portrait(frame));
+            Send(*win, kCmdSetStatus, TownScreenWindow::kGarrisonPortrait, kStDrawn);
+            Send(*win, kCmdClearStatus, TownScreenWindow::kCrest, kStDrawn);
         }
-        Send(*win, kCmdClearStatus, 123, kStDrawn);
+        Send(*win, kCmdClearStatus, TownScreenWindow::kGarrisonPortraitSelector, kStDrawn);
         return;
     }
     if (iconFrame == -1) {
-        Send(*win, kCmdClearStatus, 124, kStDrawn);
+        Send(*win, kCmdClearStatus, TownScreenWindow::kPortrait, kStDrawn);
     } else {
-        Send(*win, kCmdSetImage, 124, 0, portrait(frame));
-        Send(*win, kCmdSetStatus, 124, kStDrawn);
+        Send(*win, kCmdSetImage, TownScreenWindow::kPortrait, 0, portrait(frame));
+        Send(*win, kCmdSetStatus, TownScreenWindow::kPortrait, kStDrawn);
     }
-    Send(*win, kCmdClearStatus, 125, kStDrawn);
+    Send(*win, kCmdClearStatus, TownScreenWindow::kVisitingPortraitSelector, kStDrawn);
 }
 
 // strip::drawMonster GOG 0x5aa230.
 void Strip::DrawMonster(int i, int frame) {
-    const int icon = pos == 0 ? i + 101 : i + 126;
+    const int icon = pos == 0 ? i + TownScreenWindow::kGarrisonCreature0 : i + TownScreenWindow::kHeroCreature0;
     if (frame == 0) {
         Send(*win, kCmdClearStatus, icon, kStDrawn);
-        Send(*win, kCmdClearStatus, pos == 0 ? i + 108 : i + 133, kStDrawn);
+        Send(*win, kCmdClearStatus, pos == 0 ? i + TownScreenWindow::kGarrisonCount0 : i + TownScreenWindow::kHeroCount0, kStDrawn);
     } else {
         Send(*win, kCmdSetIconFrame, icon, frame);
         Send(*win, kCmdSetStatus, icon, kStDrawn);
     }
-    Send(*win, kCmdClearStatus, pos == 0 ? i + 115 : i + 140, kStDrawn);
+    Send(*win, kCmdClearStatus, pos == 0 ? i + TownScreenWindow::kGarrisonSelector0 : i + TownScreenWindow::kHeroSelector0, kStDrawn);
 }
 
 // strip::drawSelector (inlined into drawIcons in GOG).
 void Strip::DrawSelector(int i) {
     int id;
     if (pos == 0)
-        id = i == 0 ? 123 : i + 114;
+        id = i == 0 ? TownScreenWindow::kGarrisonPortraitSelector : i + (TownScreenWindow::kGarrisonSelector0 - 1);
     else
-        id = i == 0 ? 125 : i + 139;
+        id = i == 0 ? TownScreenWindow::kVisitingPortraitSelector : i + (TownScreenWindow::kHeroSelector0 - 1);
     Send(*win, kCmdSetStatus, id, kStDrawn);
 }
 
@@ -349,11 +349,11 @@ TownScreenWindow::TownScreenWindow(ScreenWorld& w, int currentTown)
                                                                       1, 0, 8));
     }
     for (int row = 0; row < 2; ++row) {
-        const int y0 = row == 0 ? 387 : 483, id0 = row == 0 ? 101 : 126;
-        for (int k = 0; k < 7; ++k) icon(305 + 62 * k, y0, 58, 64, id0 + k, "twcrport.def", 0);
-        for (int k = 0; k < 7; ++k)
+        const int y0 = row == 0 ? 387 : 483, id0 = row == 0 ? kGarrisonCreature0 : kHeroCreature0;
+        for (int k = 0; k < game::kArmySlotCount; ++k) icon(305 + 62 * k, y0, 58, 64, id0 + k, "twcrport.def", 0);
+        for (int k = 0; k < game::kArmySlotCount; ++k)
             Own(std::make_unique<TextWidget>(u, 305 + 62 * k, y0 + 49, 58, 20, "0", "Verd10B.fnt", 4, id0 + 7 + k, 2, 0, 8));
-        for (int k = 0; k < 7; ++k) icon(305 + 62 * k, y0, 58, 64, id0 + 14 + k, "twcrport.def", 1);
+        for (int k = 0; k < game::kArmySlotCount; ++k) icon(305 + 62 * k, y0, 58, 64, id0 + 14 + k, "twcrport.def", 1);
     }
     Own(std::make_unique<Button>(u, 744, 414, 48, 16, kUpArrow, "iam014.def", 0, 1, false, 0, 2));
     Own(std::make_unique<Button>(u, 744, 526, 48, 16, kDownArrow, "iam015.def", 0, 1, false, 0, 2));
@@ -429,10 +429,10 @@ void TownScreenWindow::BonusRightClick(int id) {
     IconWidget* w = growthBonusIcon[size_t(id)];
     NormalDialogArgs a;
     a.text = w->RclickText() ? w->RclickText() : "";
-    a.type = 4;
+    a.type = kMbPopup;
     a.x = w->x + w->width;
     a.y = w->y;
-    a.res1 = 0x15;
+    a.res1 = kResMonster;
     a.extra1 = creature;
     world.host->NormalDialog(a);
 }
@@ -444,19 +444,16 @@ void TownScreenWindow::SetBonusDisplay(game::TownState& t) {
     gw.creatures = world.heroTables->creatures;
     gw.townConstants = world.townConstants;
     gw.tables = world.heroTables;
-    gw.heroes = &world.game->heroes;
-    gw.towns = &world.game->towns;
-    gw.players = &world.game->players;
-    gw.playerTowns = &world.game->playerTowns;
+    gw.game = model::GameOf(*world.game);
     gw.body = &world.game->map.map.body;
     bonusCreatures.fill(-1);
     int count = 0;
     std::string helpText, rightText;
     const auto castleBonus = [&](int creature) { return adv::CastleGrowthBonus(t, creature, gw).value_or(0); };
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kDwellingLevelCount; ++i) {
         if (!Active(t, kDwelling0 + i)) continue;
         int slot = i;
-        if (Active(t, kDwellingUpg0 + i)) slot = i + 7;
+        if (Active(t, kDwellingUpg0 + i)) slot = i + kDwellingUpgradeStep;
         const int creature = game::kTownCreatures[t.type][slot];
         const int growth = CreatureOf(world, creature).grow;
         const std::optional<int16_t> rate = adv::GrowthRate(t, slot, gw);
@@ -494,11 +491,11 @@ void TownScreenWindow::SetBonusDisplay(game::TownState& t) {
                 if (*pieces > 0) {
                     int artifact = -1;
                     switch (i) {
-                    case 1: artifact = 0x76; break;
-                    case 2: artifact = 0x77; break;
-                    case 3: artifact = 0x78; break;
-                    case 4: artifact = 0x79; break;
-                    case 5: artifact = 0x7a; break;
+                    case 1: artifact = kLegsOfLegion; break;
+                    case 2: artifact = kLoinsOfLegion; break;
+                    case 3: artifact = kTorsoOfLegion; break;
+                    case 4: artifact = kArmsOfLegion; break;
+                    case 5: artifact = kHeadOfLegion; break;
                     }
                     if (artifact == -1) {
                         world.Refuse(__LINE__);  // akArtifactTraits[-1]
@@ -531,7 +528,7 @@ void TownScreenWindow::SetBonusDisplay(game::TownState& t) {
                 rightText += Vfmt("\n%s %+d", BuildingName(tx, t.type, kGrail), offsetToMon);
         }
         IconWidget* icon = growthBonusIcon[size_t(count)];
-        icon->SetIconFrame(creature + 2);
+        icon->SetIconFrame(creature + kCreatureIconFrame0);
         icon->SetHelpText(helpText.c_str(), rightText.c_str(), true);
         icon->SendMessage(kCmdSetStatus, kStDrawn);
         world.G(Vfmt("+%d", int(*rate)));
@@ -555,7 +552,7 @@ void TownScreenWindow::SetBonusDisplay(game::TownState& t) {
             helpText = Vfmt(world.General(kTextGrowthPerWeek), name);
             rightText = Vfmt(world.General(kTextWeeklyGrowth), name, 0);
             IconWidget* icon = growthBonusIcon[size_t(count)];
-            icon->SetIconFrame(t.portalCreature + 2);
+            icon->SetIconFrame(t.portalCreature + kCreatureIconFrame0);
             icon->SetHelpText(helpText.c_str(), rightText.c_str(), true);
             icon->SendMessage(kCmdSetStatus, kStDrawn);
             TextWidget* text = growthBonusText[size_t(count)];
@@ -590,13 +587,13 @@ std::string BuildingInfo(const ScreenWorld& world, const game::TownState& t, int
         if (building == kBlacksmith)
             buffer = cell(neutral, type + 19);
         else if (building == kSilo)
-            buffer = cell(special, type * 11 + 10);
+            buffer = cell(special, type * kSpecialTextRows + kSpecialTextSiloRow);
         else
             buffer = cell(neutral, building);
     } else if (building < kDwelling0) {
-        buffer = cell(special, type * 11 + building - 17);
+        buffer = cell(special, type * kSpecialTextRows + building - kSpecial);
         if (type == kRampart && extended && (building == kExtra0 || building == kSpecial)) {
-            if (building == kExtra0) buffer += "\n\n" + cell(special, 11 + 0);
+            if (building == kExtra0) buffer += "\n\n" + cell(special, kRampart * kSpecialTextRows + 0);
             buffer += "\n\n";
             if (t.mysticPondCount == 0)
                 buffer += world.General(kTextMysticPondEmpty);
@@ -605,7 +602,7 @@ std::string BuildingInfo(const ScreenWorld& world, const game::TownState& t, int
                                TextLine(tx, game::TextFileId::ResourceNames, t.mysticPondType));
         }
     } else {
-        return cell(tx.Table(game::TextTableId::Dwellings).b, type * 14 + building - 30);
+        return cell(tx.Table(game::TextTableId::Dwellings).b, type * kDwellingTextRows + building - kDwelling0);
     }
     if (includeTitle) return Vfmt("{%s}\n\n", BuildingName(tx, type, building)) + buffer;
     return buffer;
@@ -628,7 +625,7 @@ void TownManager::SetupExtraStuff() {
     map::NewMapGame& g = *world.game;
     game::TownState& t = Town();
     if (tw.buildAllBuildings) {
-        for (int i = 0; i < 44; ++i) {
+        for (int i = 0; i < game::kBuildingCount; ++i) {
             if (Active(t, i) || !(world.townConstants->allowed[t.type] & BuildingBit(i))) continue;
             if (!tw.services || adv::BuildBuilding(g, world.townToView, i, false, true, *tw.services->buy) != 0)
                 world.Refuse(__LINE__);
@@ -658,7 +655,7 @@ int TownManager::Open() {
     }
     ui.input->Flush();
     world.host->SetPointer(1, kAdventureSet);  // startMouseThread
-    std::array<uint8_t, 0x168> record{};
+    std::array<uint8_t, map::kPlayerRecordSize> record{};
     const bool hasRecord = world.host && world.host->PlayerRecord(world.localPlayer, record);
     const std::optional<int> index =
         FindTown(world.game->players[size_t(world.localPlayer)], world.game->playerTowns[size_t(world.localPlayer)],
@@ -736,7 +733,7 @@ void TownManager::SetupTown(bool fade) {
                                                     (std::string(kTownBackgroundPrefix[t.type]) + "Back.pcx").c_str(),
                                                     0x800);
         townObjectCount = 0;
-        for (int i = 0; i < 44; ++i) {
+        for (int i = 0; i < game::kBuildingCount; ++i) {
             const int obj = kTownBuildOrder[t.type][i];
             if (obj == -1) continue;
             auto o = std::make_unique<TownObject>(ui, t.type, obj, kTownBuildingSprites[t.type][obj]);
@@ -753,7 +750,7 @@ void TownManager::SetupTown(bool fade) {
         ui.wm->AddWindow(&win, 0, true);
     } else {
         townObjectCount = 0;
-        for (int i = 0; i < 44; ++i) {
+        for (int i = 0; i < game::kBuildingCount; ++i) {
             const int obj = kTownBuildOrder[t.type][i];
             if (obj == -1) continue;
             TownObject& o = *townObjects[size_t(townObjectCount)];
@@ -779,8 +776,8 @@ void TownManager::SetupTown(bool fade) {
     loadedTownType = t.type;
     destStrip = srcStrip = currStrip = nullptr;
     destIndex = srcIndex = currIndex = -2;
-    for (int slot = 0; slot < 7; ++slot) {
-        state.currentDwelling[size_t(slot)] = uint8_t(Active(t, kDwellingUpg0 + slot) ? slot + 7 : slot);
+    for (int slot = 0; slot < game::kDwellingLevelCount; ++slot) {
+        state.currentDwelling[size_t(slot)] = uint8_t(Active(t, kDwellingUpg0 + slot) ? slot + kDwellingUpgradeStep : slot);
         monPix[size_t(slot)] =
             ui.GetSprite(CreatureOf(world, game::kTownCreatures[t.type][state.currentDwelling[size_t(slot)]]).defName.c_str());
     }
@@ -966,7 +963,7 @@ void TownManager::SetHeroCommand() {
     };
     if (srcStrip == destStrip) {
         SetStatus(Vfmt(TownCommand(world, 4), name(srcStrip->pos ? t.visitingHero : t.garrisonHero).c_str()));
-        command = 4;
+        command = kDoViewHero;
         return;
     }
     const auto owner = [&](int hero) {
@@ -979,22 +976,22 @@ void TownManager::SetHeroCommand() {
     if (!srcStrip->pos) {
         if (t.visitingHero == -1) {
             SetStatus(Vfmt(TownCommand(world, 6), name(t.garrisonHero).c_str()));
-            command = 8;
+            command = kDoHeroFromGarrison;
             return;
         }
         if (owner(t.garrisonHero) == owner(t.visitingHero)) {
             SetStatus(Vfmt(TownCommand(world, 7), name(t.garrisonHero).c_str(), name(t.visitingHero).c_str()));
-            command = 9;
+            command = kDoSwapHeroes;
             return;
         }
     } else if (owner(t.visitingHero) == t.owner) {
         if (t.garrisonHero == -1) {
             SetStatus(Vfmt(TownCommand(world, 6), name(t.visitingHero).c_str()));
-            command = 7;
+            command = kDoHeroToGarrison;
             return;
         }
         SetStatus(Vfmt(TownCommand(world, 7), name(t.visitingHero).c_str(), name(t.garrisonHero).c_str()));
-        command = 9;
+        command = kDoSwapHeroes;
         return;
     }
     SetStatus(TownCommand(world, 9));
@@ -1008,7 +1005,7 @@ void TownManager::SetArmyCommand(bool splitEnabled) {
     }
     if (srcStrip == destStrip && srcIndex == destIndex) {
         SetStatus(Vfmt(TownCommand(world, 4), ArmyName(world, srcStrip->group->types[srcIndex], 2)));
-        command = 1;
+        command = kDoViewArmy;
         return;
     }
     const int selOwner = srcStrip->owner;
@@ -1025,7 +1022,7 @@ void TownManager::SetArmyCommand(bool splitEnabled) {
     if (anchor == sel && selOwner == destStrip->owner) {
         if (splitEnabled) {
             SetStatus(Vfmt(TownCommand(world, 0), ArmyName(world, sel, 1)));
-            command = 5;
+            command = kDoSplit;
             return;
         }
         if (restricted) {
@@ -1033,13 +1030,13 @@ void TownManager::SetArmyCommand(bool splitEnabled) {
             return;
         }
         SetStatus(Vfmt(TownCommand(world, 2), ArmyName(world, sel, 1)));
-        command = 2;
+        command = kDoMerge;
         return;
     }
     if (splitEnabled) {
         if (anchor == -1) {
             SetStatus(Vfmt(TownCommand(world, 3), ArmyName(world, sel, 1)));
-            command = 5;
+            command = kDoSplit;
             return;
         }
     } else if (anchor == -1) {
@@ -1048,7 +1045,7 @@ void TownManager::SetArmyCommand(bool splitEnabled) {
             return;
         }
         SetStatus(Vfmt(TownCommand(world, 6), ArmyName(world, sel, 2)));
-        command = 3;
+        command = kDoMoveOrSwap;
         return;
     }
     if (destStrip->owner != selOwner) {
@@ -1056,7 +1053,7 @@ void TownManager::SetArmyCommand(bool splitEnabled) {
         return;
     }
     SetStatus(Vfmt(TownCommand(world, 7), ArmyName(world, sel, 2), ArmyName(world, anchor, 2)));
-    command = 3;
+    command = kDoMoveOrSwap;
 }
 
 void TownManager::SelectArmy(Strip* from, int slot, bool isOwnerCell) {
@@ -1072,7 +1069,7 @@ void TownManager::SelectArmy(Strip* from, int slot, bool isOwnerCell) {
         SetStatus(Vfmt(TownCommand(world, from->pos ? 34 : 33), name));
     else
         SetStatus(Vfmt(TownCommand(world, from->pos ? 32 : 12), name));
-    command = 0;
+    command = kDoSelect;
 }
 
 void TownManager::ArmyCommand(Strip* which, int i, int shift) {
@@ -1108,13 +1105,13 @@ void TownManager::SetCommandAndText(Message& msg) {
     outlinedObjectId = inBand && code >= 0 && code <= kDwelling6Upg ? code : -1;  // playImmEffect("GuiPop", 1)
     command = -2;
     TownScreenWindow& win = *townWindow;
-    const auto hordeCreature = [&](const uint8_t (&table)[9][2], int index) {
+    const auto hordeCreature = [&](const uint8_t (&table)[game::kTownTypeCount][2], int index) {
         return game::kTownCreatures[t.type][table[t.type][index]];
     };
     switch (code) {
     case -1:
     case TownScreenWindow::kPanorama: SetStatus(""); break;
-    case 0: case 1: case 2: case 3: case 4: SetStatus(TownCommand(world, 14)); break;
+    case kMageGuild1: case kMageGuild2: case kMageGuild3: case kMageGuild4: case kMageGuild5: SetStatus(TownCommand(world, 14)); break;
     case kTavern: SetStatus(TownCommand(world, 16)); break;
     case kDock:
     case kDockWithBoat: SetStatus(TownCommand(world, 17)); break;
@@ -1152,12 +1149,12 @@ void TownManager::SetCommandAndText(Message& msg) {
                 command = -2;
             } else {
                 SetStatus(Vfmt(TownCommand(world, 12), game::HeroNameText(world.game->heroes[size_t(t.garrisonHero)]).c_str()));
-                command = 0;
+                command = kDoSelect;
             }
         }
         break;
-    case 115: case 116: case 117: case 118: case 119: case 120: case 121:
-        ArmyCommand(garrisonStrip.get(), code - 115, msg.qualifier & 3);
+    case kGarSlot0 + 0: case kGarSlot0 + 1: case kGarSlot0 + 2: case kGarSlot0 + 3: case kGarSlot0 + 4: case kGarSlot0 + 5: case kGarSlot0 + 6:
+        ArmyCommand(garrisonStrip.get(), code - kGarSlot0, msg.qualifier & kModShiftKeys);
         break;
     case TownScreenWindow::kPortrait:
     case TownScreenWindow::kVisitingPortraitSelector:
@@ -1171,11 +1168,11 @@ void TownManager::SetCommandAndText(Message& msg) {
             currStrip = heroStrip.get();
             currIndex = -1;
             SetStatus(Vfmt(TownCommand(world, 32), game::HeroNameText(world.game->heroes[size_t(t.visitingHero)]).c_str()));
-            command = 0;
+            command = kDoSelect;
         }
         break;
-    case 140: case 141: case 142: case 143: case 144: case 145: case 146:
-        ArmyCommand(heroStrip.get(), code - 140, msg.qualifier & 3);
+    case kHeroSlot0 + 0: case kHeroSlot0 + 1: case kHeroSlot0 + 2: case kHeroSlot0 + 3: case kHeroSlot0 + 4: case kHeroSlot0 + 5: case kHeroSlot0 + 6:
+        ArmyCommand(heroStrip.get(), code - kHeroSlot0, msg.qualifier & kModShiftKeys);
         break;
     case 50: SetStatus(TownCommand(world, 25)); break;
     case TownScreenWindow::kDivide:
@@ -1184,8 +1181,8 @@ void TownManager::SetCommandAndText(Message& msg) {
         else
             SetStatus(Vfmt(TownCommand(world, 0), ArmyName(world, srcStrip->group->types[srcIndex], 2)));
         break;
-    case 30: case 31: case 32: case 33: case 34: case 35: case 36:
-    case 37: case 38: case 39: case 40: case 41: case 42: case 43:
+    case kDwelling0 + 0: case kDwelling0 + 1: case kDwelling0 + 2: case kDwelling0 + 3: case kDwelling0 + 4: case kDwelling0 + 5: case kDwelling0 + 6:
+    case kDwellingUpg0 + 0: case kDwellingUpg0 + 1: case kDwellingUpg0 + 2: case kDwellingUpg0 + 3: case kDwellingUpg0 + 4: case kDwellingUpg0 + 5: case kDwellingUpg0 + 6:
         SetStatus(Vfmt(TownCommand(world, 21), ArmyName(world, game::kTownCreatures[t.type][code - kDwelling0], 2)));
         break;
     case TownScreenWindow::kTown0:
@@ -1199,7 +1196,7 @@ void TownManager::SetCommandAndText(Message& msg) {
         SetStatus(Vfmt(TownCommand(world, 4), world.game->towns[size_t(id)].name.c_str()));
         break;
     }
-    case 164: case 165: case 166: case 167: case 168: case 169: case 170: {
+    case kBonusIcon0 + 0: case kBonusIcon0 + 1: case kBonusIcon0 + 2: case kBonusIcon0 + 3: case kBonusIcon0 + 4: case kBonusIcon0 + 5: case kBonusIcon0 + 6: {
         const char* help = win.growthBonusIcon[size_t(code - TownScreenWindow::kBonus0)]->HelpText();
         SetStatus(help ? help : "");
         break;
@@ -1231,16 +1228,16 @@ void TownManager::SetCommandAndText(Message& msg) {
         }
         break;
     case TownScreenWindow::kIncome: SetStatus(world.General(kTextDailyIncome)); break;
-    case 172: case 173: case 174: case 175: case 176: case 177: case 178: {
+    case kBonusText0 + 0: case kBonusText0 + 1: case kBonusText0 + 2: case kBonusText0 + 3: case kBonusText0 + 4: case kBonusText0 + 5: case kBonusText0 + 6: {
         const char* help = win.growthBonusIcon[size_t(code - TownScreenWindow::kBonusText0)]->HelpText();
         SetStatus(help ? help : "");
         break;
     }
-    case 0x3e9: case 0x3ea: case 0x3eb: case 0x3ec: case 0x3ed: case 0x3ee: case 0x3ef: case 0x3f0:
-        SetStatus(HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - 0x3e9], false));
+    case kResText0 + 0: case kResText0 + 1: case kResText0 + 2: case kResText0 + 3: case kResText0 + 4: case kResText0 + 5: case kResText0 + 6: case kResText0 + 7:
+        SetStatus(HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - kResText0], false));
         break;
-    case 0x3f1: case 0x3f2: case 0x3f3: case 0x3f4: case 0x3f5: case 0x3f6: case 0x3f7:
-        SetStatus(HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - 0x3f1], false));
+    case kResBorder0 + 0: case kResBorder0 + 1: case kResBorder0 + 2: case kResBorder0 + 3: case kResBorder0 + 4: case kResBorder0 + 5: case kResBorder0 + 6:
+        SetStatus(HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - kResBorder0], false));
         break;
     case TownScreenWindow::kExit: SetStatus(TownCommand(world, 8)); break;
     default: SetStatus(""); break;
@@ -1252,8 +1249,8 @@ void TownManager::BuildingPopup(int building, bool rightClick) {
     const game::TownState& t = Town();
     NormalDialogArgs a;
     a.text = BuildingInfo(world, t, building, true, true);
-    a.type = rightClick ? 4 : 1;
-    a.res1 = t.type + 0x16;
+    a.type = rightClick ? kMbPopup : kMbOk;
+    a.res1 = t.type + kResBuilding0;
     a.extra1 = building;
     world.host->NormalDialog(a);
 }
@@ -1270,7 +1267,7 @@ void TownManager::DoCommand(int inCommand) {
     };
     const auto heroOf = [](const Strip* s) { return s->hero; };
     switch (inCommand) {
-    case 0:
+    case kDoSelect:
         if (!currStrip) return;
         srcStrip = currStrip;
         srcIndex = currIndex;
@@ -1283,7 +1280,7 @@ void TownManager::DoCommand(int inCommand) {
                                        srcStrip->owner == world.localPlayer && currIndex > -1 ? kCmdClearStatus : kCmdSetStatus,
                                        TownScreenWindow::kDivide, kStUpdate | kStDimmed);
         break;
-    case 1:
+    case kDoViewArmy:
         if (!destStrip) return;
         world.host->ViewArmyOf(*destStrip->group, destIndex, heroOf(destStrip), world.townToView, 0x77, 0x14,
                                !world.castleOpen && (destStrip->hero == -1 || town::NumArmies(*destStrip->group) > 1),
@@ -1292,25 +1289,25 @@ void TownManager::DoCommand(int inCommand) {
         resourceDisplay->Update(true, true);
         ResetStrips();
         break;
-    case 2:
+    case kDoMerge:
         if (!srcStrip || !destStrip) return;
         if (localHuman) {
             town::MergeStacks(*srcStrip->group, srcIndex, *destStrip->group, destIndex, destStrip == srcStrip);
             ResetStrips();
         }
         break;
-    case 3:
+    case kDoMoveOrSwap:
         if (localHuman) {
             town::SwapStacks(*srcStrip->group, srcIndex, *destStrip->group, destIndex);
             ResetStrips();
         }
         break;
-    case 4:
+    case kDoViewHero:
         world.host->HeroView(srcStrip->pos ? t.visitingHero : t.garrisonHero, 1, 0, false);
         world.Unknown();
         ResetStrips();
         break;
-    case 5:
+    case kDoSplit:
         if (localHuman) {
             divideStatus = 0;
             const bool garrisonHero = t.garrisonHero != -1;
@@ -1322,7 +1319,7 @@ void TownManager::DoCommand(int inCommand) {
             ResetStrips();
         }
         break;
-    case 7:
+    case kDoHeroToGarrison:
         if (localHuman) {
             bool refused = false;
             if (!own || town::MoveHeroToGarrison(g, world.townToView, true, *own, refused) != 0) {
@@ -1339,7 +1336,7 @@ void TownManager::DoCommand(int inCommand) {
             ResetStrips();
         }
         break;
-    case 8:
+    case kDoHeroFromGarrison:
         if (localHuman) {
             const map::PlayerState& p = g.players[size_t(t.owner)];
             const std::optional<town::ArmyRef> army = town::TownArmy(g, t);
@@ -1347,7 +1344,7 @@ void TownManager::DoCommand(int inCommand) {
                 world.Refuse(__LINE__);
                 return;
             }
-            if (p.heroCount >= 8) {
+            if (p.heroCount >= kHeroLimit) {
                 NormalDialogArgs a;
                 a.text = Vfmt(world.General(kTextHeroLimit), int(p.heroCount));
                 world.host->NormalDialog(a);
@@ -1366,7 +1363,7 @@ void TownManager::DoCommand(int inCommand) {
             ResetStrips();
         }
         break;
-    case 9:
+    case kDoSwapHeroes:
         if (localHuman) {
             if (!own || town::SwapTownHeroes(g, world.townToView, true, world.currentPlayer, *own) != 0) {
                 world.Refuse(__LINE__);
@@ -1422,17 +1419,17 @@ void TownManager::BuildObj(int buildingId) {
             return;
         }
         uint64_t mask = (t.built | BuildingBit(buildingId)) & ~tc.included[t.type * game::kBuildingCount + buildingId];
-        for (int slot = 0; slot < 4; ++slot) {
+        for (int slot = 0; slot < game::kHordeBuildingCount; ++slot) {
             int bonus, dwelling;
             HordeEntry(tc, t.type, slot, bonus, dwelling);
-            if (dwelling < 0 || kDwellingUpg0 + dwelling >= 64) {  // past g_bitNumber
+            if (dwelling < 0 || kDwellingUpg0 + dwelling >= game::kBuildingBitCount) {  // past g_bitNumber
                 world.Refuse(__LINE__);
                 return;
             }
             const int next = slot < 3 ? tc.hordeBuildings[slot + 1] : -1;
             if (buildingId == tc.hordeBuildings[slot]) {
                 mask &= ~BuildingBit(kDwelling0 + dwelling);
-                if (dwelling < 7 && (mask & BuildingBit(kDwellingUpg0 + dwelling))) {
+                if (dwelling < game::kDwellingLevelCount && (mask & BuildingBit(kDwellingUpg0 + dwelling))) {
                     if (next == -1) {
                         world.Crash(__LINE__);
                         return;
@@ -1512,7 +1509,7 @@ void TownManager::BuildObj(int buildingId) {
     outlinedObjectId = -1;
     objToBuild = -1;
     wm.BroadcastMessage(kMsgWidget, kCmdClearStatus, TownScreenWindow::kExit, kStUpdate | kStDimmed);
-    for (int q = 0; q < 7; ++q) state.currentDwelling[size_t(q)] = uint8_t(Active(t, kDwellingUpg0 + q) ? q + 7 : q);
+    for (int q = 0; q < game::kDwellingLevelCount; ++q) state.currentDwelling[size_t(q)] = uint8_t(Active(t, kDwellingUpg0 + q) ? q + kDwellingUpgradeStep : q);
     RedrawTownScreen();
 }
 
@@ -1529,18 +1526,18 @@ void TownManager::HandleHallClick() {
     game::TownState& t = Town();
     const int heroId = t.visitingHero != -1 ? t.visitingHero : t.garrisonHero;
     game::HeroState* h = heroId >= 0 ? &g.heroes[size_t(heroId)] : nullptr;
-    if (h && adv::HasArtifact(*h, 2) && !Built(t, kGrail) && world.LocalHuman(world.currentPlayer)) {
+    if (h && adv::HasArtifact(*h, kArtGrail) && !Built(t, kGrail) && world.LocalHuman(world.currentPlayer)) {
         if (game::IsLegalBuilding(t, kGrail)) {
             NormalDialogArgs a;
-            a.text = world.General(598);
-            a.type = 2;
+            a.text = world.General(kTextGrailPrompt);
+            a.type = kMbYesNo;
             world.host->NormalDialog(a);
-            if (world.ui->wm->dialogReturn == 0x7805) {
+            if (world.ui->wm->dialogReturn == kReturnAccept) {
                 if (!tw.services) {
                     world.Refuse(__LINE__);
                     return;
                 }
-                combat::RemoveArtifactById(*h, 2, *world.heroTables);
+                combat::RemoveArtifactById(*h, kArtGrail, *world.heroTables);
                 BuildObj(kGrail);
                 const std::optional<bool> won = town::GrailBuildingWin(*tw.services);
                 if (!won) {
@@ -1556,7 +1553,7 @@ void TownManager::HandleHallClick() {
             }
         } else if (!g.flag90) {
             NormalDialogArgs a;
-            a.text = world.General(674);
+            a.text = world.General(kTextGrailNoFaith);
             world.host->NormalDialog(a);
             g.flag90 = 1;
         }
@@ -1569,30 +1566,30 @@ void TownManager::DoMageGuild() {
     game::TownState& t = Town();
     const int heroId = t.visitingHero != -1 ? t.visitingHero : t.garrisonHero;
     game::HeroState* h = heroId >= 0 ? &g.heroes[size_t(heroId)] : nullptr;
-    if (h && !adv::HasArtifact(*h, 0) && world.LocalHuman(world.currentPlayer)) {
+    if (h && !adv::HasArtifact(*h, kArtSpellbook) && world.LocalHuman(world.currentPlayer)) {
         map::PlayerState& p = g.players[size_t(world.currentPlayer)];
         NormalDialogArgs a;
-        if (tw.services && tw.services->inCampaign && h->id == 45 && g.bigCampaignIndex == 14) {
-            a.text = world.General(737);
+        if (tw.services && tw.services->inCampaign && h->id == kNoMagicCampaignHero && g.bigCampaignIndex == kNoMagicCampaign) {
+            a.text = world.General(kTextYogRejectsMagic);
             world.host->NormalDialog(a);
             return;
         }
-        if (p.resources[6] < 500) {
-            a.text = world.General(214);
-            a.res1 = 8;
+        if (p.resources[kGold] < 500) {
+            a.text = world.General(kTextSpellbookCannotAfford);
+            a.res1 = kResArtifact;
             world.host->NormalDialog(a);
             return;
         }
-        a.text = world.General(215);
-        a.type = 2;
-        a.res1 = 8;
+        a.text = world.General(kTextSpellbookPrompt);
+        a.type = kMbYesNo;
+        a.res1 = kResArtifact;
         world.host->NormalDialog(a);
-        if (world.ui->wm->dialogReturn == 0x7806) return;
-        if (!tw.artifacts || map::GiveArtifactToHero(*h, {0, -1}, true, true, *tw.artifacts) != 0) {
+        if (world.ui->wm->dialogReturn == kReturnDecline) return;
+        if (!tw.artifacts || map::GiveArtifactToHero(*h, {kArtSpellbook, -1}, true, true, *tw.artifacts) != 0) {
             world.Refuse(__LINE__);
             return;
         }
-        p.resources[6] -= 500;
+        p.resources[kGold] -= 500;
     }
     RunMageGuild(world);
 }
@@ -1708,7 +1705,7 @@ void TownManager::DoMarket(int which) {
         // doArtifactMerchants GOG 0x5e9d20 / doFreelancersGuild(town) GOG 0x5e9ea0 without a visiting hero:
         // sprintf(g_text, genrltxt[274], g_specialBuildingNames[type][0 / 4]) (the building 17 / 21's name).
         NormalDialogArgs a;
-        a.text = Vfmt(world.General(274), BuildingName(world.db->texts, t.type, which == 1 ? kSpecial : kExtra0));
+        a.text = Vfmt(world.General(kTextVisitingHeroOnly), BuildingName(world.db->texts, t.type, which == 1 ? kSpecial : kExtra0));
         world.G(a.text);
         world.host->NormalDialog(a);
     }
@@ -1719,7 +1716,7 @@ void TownManager::DoDock() {
     game::TownState& t = Town();
     WindowManager& wm = *world.ui->wm;
     wm.BroadcastMessage(kMsgWidget, kCmdSetStatus, TownScreenWindow::kExit, kStUpdate | kStDimmed);
-    if (town::BoatsBuilt(g) < 0x40) {
+    if (town::BoatsBuilt(g) < kBoatLimit) {
         RunShipyard(world, t.type);
         resourceDisplay->Update(true, true);
         if (wm.dialogReturn == ShipWindow::kBuy) {
@@ -1735,8 +1732,8 @@ void TownManager::DoDock() {
             if (id != -1) {
                 BuildObj(kDockWithBoat);
                 map::PlayerState& p = g.players[size_t(world.localPlayer)];
-                p.resources[6] -= 1000;
-                p.resources[0] -= 10;
+                p.resources[kGold] -= 1000;
+                p.resources[kWood] -= 10;
                 resourceDisplay->Update(true, true);
             }
         }
@@ -1777,7 +1774,7 @@ int TownManager::Main(Message& msg) {
             return (world.townConstants->allowed[t.type] & uint64_t(bit)) != 0 || b == 0x37;
         };
         if (build == 100) {
-            for (build = 0; build < 44; ++build)
+            for (build = 0; build < game::kBuildingCount; ++build)
                 if (eligible(build)) BuildObj(build);
         } else if (eligible(build)) {
             BuildObj(build);
@@ -1795,8 +1792,8 @@ int TownManager::Main(Message& msg) {
             const int code = Hover(msg);
             outlinedObjectId = -1;  // every click drops the outline (0x5d34b0; homm3-decomp's source lacks it)
             switch (code) {
-            case 30: case 31: case 32: case 33: case 34: case 35: case 36:
-            case 37: case 38: case 39: case 40: case 41: case 42: case 43:
+            case kDwelling0 + 0: case kDwelling0 + 1: case kDwelling0 + 2: case kDwelling0 + 3: case kDwelling0 + 4: case kDwelling0 + 5: case kDwelling0 + 6:
+            case kDwellingUpg0 + 0: case kDwellingUpg0 + 1: case kDwellingUpg0 + 2: case kDwellingUpg0 + 3: case kDwellingUpg0 + 4: case kDwellingUpg0 + 5: case kDwellingUpg0 + 6:
                 if (rclick) {
                     world.host->QuickViewRecruit(game::kTownCreatures[t.type][code - kDwelling0], t.recruits[code - kDwelling0]);
                 } else {
@@ -1826,7 +1823,7 @@ int TownManager::Main(Message& msg) {
                 else
                     HandleHallClick();
                 break;
-            case 0: case 1: case 2: case 3: case 4:
+            case kMageGuild1: case kMageGuild2: case kMageGuild3: case kMageGuild4: case kMageGuild5:
                 if (rclick) {
                     BuildingPopup(code, true);
                 } else {
@@ -1886,7 +1883,7 @@ int TownManager::Main(Message& msg) {
                     NormalDialogArgs a;
                     a.text = BuildingInfo(world, t, kSilo, true, true);
                     if (a.text.find('%') != std::string::npos) world.Refuse(__LINE__);  // sprintf(text, info)
-                    a.res1 = t.type + 0x16;
+                    a.res1 = t.type + kResBuilding0;
                     a.extra1 = kSilo;
                     world.host->NormalDialog(a);
                 }
@@ -1993,23 +1990,23 @@ int TownManager::Main(Message& msg) {
                 }
                 break;
             }
-            case 164: case 165: case 166: case 167: case 168: case 169: case 170:
+            case kBonusIcon0 + 0: case kBonusIcon0 + 1: case kBonusIcon0 + 2: case kBonusIcon0 + 3: case kBonusIcon0 + 4: case kBonusIcon0 + 5: case kBonusIcon0 + 6:
                 if (rclick) win.BonusRightClick(code - TownScreenWindow::kBonus0);
                 break;
             case TownScreenWindow::kUpArrow:
             case TownScreenWindow::kDownArrow: {
                 NormalDialogArgs a;
                 a.text = HelpText(world.db->texts, kHelpAdventureWindow, code - 0x89, true);
-                a.type = rclick ? 4 : 1;
+                a.type = rclick ? kMbPopup : kMbOk;
                 world.host->NormalDialog(a);
                 break;
             }
-            case 0x3e9: case 0x3ea: case 0x3eb: case 0x3ec: case 0x3ed: case 0x3ee: case 0x3ef: case 0x3f0:
-            case 0x3f1: case 0x3f2: case 0x3f3: case 0x3f4: case 0x3f5: case 0x3f6: case 0x3f7: {
+            case kResText0 + 0: case kResText0 + 1: case kResText0 + 2: case kResText0 + 3: case kResText0 + 4: case kResText0 + 5: case kResText0 + 6: case kResText0 + 7:
+            case kResBorder0 + 0: case kResBorder0 + 1: case kResBorder0 + 2: case kResBorder0 + 3: case kResBorder0 + 4: case kResBorder0 + 5: case kResBorder0 + 6: {
                 NormalDialogArgs a;
                 a.text = HelpText(world.db->texts, kHelpAdventureWindow,
-                                  kResourceHelp[code >= 0x3f1 ? code - 0x3f1 : code - 0x3e9], true);
-                a.type = rclick ? 4 : 1;
+                                  kResourceHelp[code >= kResBorder0 ? code - kResBorder0 : code - kResText0], true);
+                a.type = rclick ? kMbPopup : kMbOk;
                 world.host->NormalDialog(a);
                 break;
             }
@@ -2030,14 +2027,14 @@ int TownManager::Main(Message& msg) {
                         BuildingPopup(kCastle, true);
                 }
                 break;
-            case 172: case 173: case 174: case 175: case 176: case 177: case 178:
+            case kBonusText0 + 0: case kBonusText0 + 1: case kBonusText0 + 2: case kBonusText0 + 3: case kBonusText0 + 4: case kBonusText0 + 5: case kBonusText0 + 6:
                 if (rclick) win.BonusRightClick(code - TownScreenWindow::kBonusText0);
                 break;
-            case 115: case 116: case 117: case 118: case 119: case 120: case 121:
+            case kGarSlot0 + 0: case kGarSlot0 + 1: case kGarSlot0 + 2: case kGarSlot0 + 3: case kGarSlot0 + 4: case kGarSlot0 + 5: case kGarSlot0 + 6:
             case TownScreenWindow::kGarrisonPortraitSelector:
             case TownScreenWindow::kPortrait:
             case TownScreenWindow::kVisitingPortraitSelector:
-            case 140: case 141: case 142: case 143: case 144: case 145: case 146:
+            case kHeroSlot0 + 0: case kHeroSlot0 + 1: case kHeroSlot0 + 2: case kHeroSlot0 + 3: case kHeroSlot0 + 4: case kHeroSlot0 + 5: case kHeroSlot0 + 6:
                 if (!rclick) {
                     DoCommand(command);
                     SetCommandAndText(msg);
@@ -2051,14 +2048,14 @@ int TownManager::Main(Message& msg) {
                     world.Unknown();
                 } else {
                     bool found = false;
-                    if (msg.codeY >= 115 && msg.codeY <= 121) {
+                    if (msg.codeY >= kGarSlot0 && msg.codeY <= kGarSlot0 + 6) {
                         currStrip = garrisonStrip.get();
-                        currIndex = msg.codeY - 115;
+                        currIndex = msg.codeY - kGarSlot0;
                         found = true;
                     }
-                    if (msg.codeY >= 140 && msg.codeY <= 146) {
+                    if (msg.codeY >= kHeroSlot0 && msg.codeY <= kHeroSlot0 + 6) {
                         currStrip = heroStrip.get();
-                        currIndex = msg.codeY - 140;
+                        currIndex = msg.codeY - kHeroSlot0;
                     } else if (!found) {
                         break;
                     }
@@ -2110,7 +2107,7 @@ int TownManager::Main(Message& msg) {
         const map::PlayerState& local = g.players[size_t(world.localPlayer)];
         switch (msg.codeX) {
         case 0x39:
-            if (t.visitingHero != -1 && t.garrisonHero != -1) DoCommand(9);
+            if (t.visitingHero != -1 && t.garrisonHero != -1) DoCommand(kDoSwapHeroes);
             break;
         case kKeyKp2:
             if (win.currentTownIndex < local.townCount - 1) {

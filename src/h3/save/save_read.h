@@ -47,7 +47,7 @@ struct LoadReadContext {
     bool rus = false;
     // Outputs.
     int32_t version = 0;                  // the header's version
-    std::array<uint32_t, 8> humanFlags{};  // the header's human flags (dwords, for [0x69fe00])
+    std::array<uint32_t, game::kPlayerCount> humanFlags{};  // the header's human flags (dwords, for [0x69fe00])
     int32_t questRandCalls = 0;           // rand() calls of type_quest's constructor (one per quest made)
 };
 

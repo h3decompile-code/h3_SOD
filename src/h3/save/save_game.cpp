@@ -2,7 +2,12 @@
 
 #include <cstring>
 
+#include "h3/game/spells.h"
+#include "h3/game/victory.h"
+#include "h3/map/player_record.h"
+#include "h3/save/save_ids.h"
 #include "h3/save/save_io.h"
+#include "h3/save/save_records.h"
 
 namespace h3::save {
 
@@ -10,10 +15,10 @@ using namespace io;
 
 QuestTail DefaultQuestTail(int32_t type) {
     QuestTail t;
-    if (type == 3) {  // type_defeat_hero_quest: +0x44 = −1, +0x48 = 0
+    if (type == quest_type::kDefeatHero) {  // type_defeat_hero_quest: +0x44 = −1, +0x48 = 0
         t.f44 = 0xFFFFFFFFu;
         t.f48 = 0;
-    } else if (type == 4) {  // type_monster_quest: +0x44 |= 0x3ff (the rest is heap), +0x48 = +0x4c = −1
+    } else if (type == quest_type::kDefeatMonster) {  // type_monster_quest: +0x44 |= 0x3ff (the rest is heap), +0x48 = +0x4c = −1
         t.f44 = 0x3FF;
         t.f48 = 0xFFFF;
         t.f4c = 0xFF;
@@ -36,10 +41,10 @@ int WriteString16(SaveFile& f, const std::string& s) {
     return len;
 }
 
-int SaveArmy(SaveFile& f, const int32_t types[7], const int32_t counts[7]) {
+int SaveArmy(SaveFile& f, const int32_t (&types)[game::kArmySlotCount], const int32_t (&counts)[game::kArmySlotCount]) {
     // ENG 0x44a6d0 (0x44af60).
-    if (Short(f.Write(types, 0x1c), 0x1c)) return -1;
-    return Short(f.Write(counts, 0x1c), 0x1c) ? -1 : 0;
+    if (Short(rec::WriteInts(f, types), 0x1c)) return -1;
+    return Short(rec::WriteInts(f, counts), 0x1c) ? -1 : 0;
 }
 
 int SaveArmy(SaveFile& f, const map::Army& a) { return SaveArmy(f, a.types, a.counts); }
@@ -116,17 +121,13 @@ int SaveHero(SaveFile& f, const game::HeroState& h) {
     Dword(f, h.flags);
     SaveArmy(f, h.armyTypes, h.armyCounts);
     f.Write(h.name, 0xd);
-    f.Write(h.secSkill, 0x1c);
-    f.Write(h.secSkillPosition, 0x1c);
-    f.Write(h.primarySkill, 4);
-    f.Write(h.learnedSpells, 0x46);
-    f.Write(h.availableSpells, 0x46);
-    uint8_t body[0x98];
-    std::memcpy(body, h.bodyArtifacts, sizeof body);
-    f.Write(body, 0x98);
-    uint8_t pack[0x200];
-    std::memcpy(pack, h.backpack, sizeof pack);
-    f.Write(pack, 0x200);
+    f.Write(h.secSkill, game::kSecondarySkillCount);
+    f.Write(h.secSkillPosition, game::kSecondarySkillCount);
+    f.Write(h.primarySkill, game::kPrimarySkillCount);
+    f.Write(h.learnedSpells, game::kHeroSpellCount);
+    f.Write(h.availableSpells, game::kHeroSpellCount);
+    rec::WriteArtifacts(f, h.bodyArtifacts, game::kArtifactSlotCount);  // 0x98 bytes
+    rec::WriteArtifacts(f, h.backpack, game::kBackpackSize);       // 0x200 bytes
     f.Write(h.blockedSlots, 0xf);
     Byte(f, h.isSleeping);
     const uint64_t towns = uint64_t(h.visitedTowns[0]) | uint64_t(h.visitedTowns[1]) << 32;
@@ -148,18 +149,18 @@ int SaveTown(SaveFile& f, const game::TownState& t) {
     if (Short(Byte(f, t.unk32), 1)) return -1;
     Dword(f, uint32_t(t.name.size()), 2);
     f.Write(Cstr(t.name), int32_t(t.name.size()));
-    if (Short(f.Write(t.recruits, 0x1c), 0x1c)) return -1;
-    f.Write(t.dwellingBonus, 0x38);
-    if (Short(f.Write(t.guildSpells, 5), 5)) return -1;
-    if (Short(f.Write(&t.built, 8), 8)) return -1;
-    if (Short(f.Write(&t.builtIncluded, 8), 8)) return -1;
-    if (Short(f.Write(&t.buildable, 8), 8)) return -1;
-    if (Short(f.Write(t.spells, 0x78), 0x78)) return -1;
+    if (Short(rec::WriteInts(f, t.recruits), 0x1c)) return -1;
+    rec::WriteInts(f, t.dwellingBonus);  // 0x38 bytes
+    if (Short(f.Write(t.guildSpells, game::kGuildLevelCount), game::kGuildLevelCount)) return -1;
+    if (Short(rec::WriteInts(f, &t.built, 1), 8)) return -1;
+    if (Short(rec::WriteInts(f, &t.builtIncluded, 1), 8)) return -1;
+    if (Short(rec::WriteInts(f, &t.buildable, 1), 8)) return -1;
+    if (Short(rec::WriteInts(f, &t.spells[0][0], sizeof t.spells / sizeof t.spells[0][0]), 0x78)) return -1;
     // bitset<70> packed into the first 9 of 70 zeroed bytes.
-    uint8_t excluded[0x46] = {};
-    for (int i = 0; i < 70; ++i)
+    uint8_t excluded[game::kHeroSpellCount] = {};
+    for (int i = 0; i < game::kHeroSpellCount; ++i)
         if ((t.excludedSpells[i >> 5] >> (i & 31)) & 1) excluded[i >> 3] = uint8_t(excluded[i >> 3] | (1 << (i & 7)));
-    if (Short(f.Write(excluded, 0x46), 0x46)) return -1;
+    if (Short(f.Write(excluded, game::kHeroSpellCount), game::kHeroSpellCount)) return -1;
     const uint8_t pond = uint8_t((((uint8_t(t.mysticPondType) & 7) << 3 | (uint8_t(t.mysticPondCount) & 7)) << 1) |
                                  t.manaVortex);
     if (Short(Byte(f, pond), 1)) return -1;
@@ -173,7 +174,7 @@ int SavePlayer(SaveFile& f, const PlayerRecord& p) {
     if (Short(Byte(f, r[0x00]), 1)) return -1;
     if (Short(Byte(f, r[0x01]), 1)) return -1;
     if (Short(Byte(f, r[0x04]), 1)) return -1;
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < map::kHeroListSize; ++i)
         if (Short(Byte(f, r[0x08 + 4 * i]), 1)) return -1;
     if (Short(Byte(f, r[0x28]), 1)) return -1;
     if (Short(Byte(f, r[0x2c]), 1)) return -1;
@@ -186,7 +187,7 @@ int SavePlayer(SaveFile& f, const PlayerRecord& p) {
     if (Short(Byte(f, r[0x3f]), 1)) return -1;
     for (int i = 0; i < 0x48; ++i)
         if (Short(Byte(f, r[0x40 + i]), 1)) return -1;
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < game::kResourceCount; ++i)
         if (Short(Dword(f, U32(r + 0x9c + 4 * i)), 4)) return -1;
     for (uint32_t off : {0xb8u, 0xbcu, 0xc0u, 0xc4u})
         if (Short(Dword(f, U32(r + off)), 4)) return -1;
@@ -203,42 +204,42 @@ void SaveVictoryCondition(SaveFile& f, const map::MapHeader& h, uint8_t type) {
     if (Short(Byte(f, h.U8(0x31)), 1)) return;
     if (Short(Byte(f, h.U8(0x32)), 1)) return;
     switch (int8_t(type)) {  // MOVSX, then an unsigned compare with 12: negative types write nothing
-    case 0: Byte(f, h.U8(0x34)); break;
-    case 1:
+    case game::kVictoryArtifact: Byte(f, h.U8(0x34)); break;
+    case game::kVictoryCreatures:
         Byte(f, h.U8(0x38));
         Dword(f, uint32_t(h.I32(0x3c)));
         break;
-    case 2:
+    case game::kVictoryResources:
         if (Short(Byte(f, h.U8(0x40)), 1)) return;
         Dword(f, uint32_t(h.I32(0x44)));
         break;
-    case 3:
+    case game::kVictoryUpgradeTown:
         Byte(f, h.U8(0x48));
         Byte(f, h.U8(0x4c));
         Byte(f, h.U8(0x50));
         if (Short(Byte(f, h.U8(0x54)), 1)) return;
         Byte(f, h.U8(0x55));
         break;
-    case 4:
-    case 6:
+    case game::kVictoryGrail:
+    case game::kVictoryCaptureTown:
         Byte(f, h.U8(0x48));
         Byte(f, h.U8(0x4c));
         Byte(f, h.U8(0x50));
         break;
-    case 5: Byte(f, h.U8(0x64)); break;
-    case 7:
+    case game::kVictoryDefeatHero: Byte(f, h.U8(0x64)); break;
+    case game::kVictoryDefeatMonster:
         Byte(f, h.U8(0x68));
         Byte(f, h.U8(0x6c));
         Byte(f, h.U8(0x70));
         break;
-    case 10:
+    case game::kVictoryTransportArtifact:
         Byte(f, h.U8(0x34));
         Byte(f, h.U8(0x48));
         Byte(f, h.U8(0x4c));
         Byte(f, h.U8(0x50));
         break;
-    case 12: Dword(f, uint32_t(h.I32(0x74))); break;
-    default: break;  // 8, 9, 11
+    case game::kVictorySurvive: Dword(f, uint32_t(h.I32(0x74))); break;
+    default: break;  // flag dwellings, flag mines, all monsters
     }
 }
 
@@ -258,7 +259,7 @@ int SaveMapHeader(SaveFile& f, const map::MapHeader& h) {
     if (r < 0) return -1;
     if (Short(Byte(f, h.U8(0x05)), 1)) return -1;
     Byte(f, h.U8(0x0b));
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < game::kPlayerCount; ++i) {
         const size_t s = map::kSlotOffset + map::kSlotSize * i;
         if (Short(Byte(f, h.U8(s + 0x00)), 1)) return -1;
         if (Short(Byte(f, h.U8(s + 0x01)), 1)) return -1;
@@ -285,17 +286,17 @@ int SaveMapHeader(SaveFile& f, const map::MapHeader& h) {
         }
     }
     if (Short(Byte(f, h.U8(0x30)), 1)) return -1;
-    if (h.U8(0x30) != 0xff) SaveVictoryCondition(f, h, h.U8(0x30));
+    if (h.U8(0x30) != uint8_t(game::kVictoryNone)) SaveVictoryCondition(f, h, h.U8(0x30));
     if (Short(Byte(f, h.U8(0x7c)), 1)) return -1;
-    if (h.U8(0x7c) != 0xff) {
+    if (h.U8(0x7c) != uint8_t(game::kLossNone)) {
         switch (int8_t(h.U8(0x7c))) {
-        case 0:
+        case game::kLossTown:
             Byte(f, h.U8(0x80));
             Byte(f, h.U8(0x84));
             Byte(f, h.U8(0x88));
             break;
-        case 1: Word(f, h.U16(0x98)); break;
-        case 2: Word(f, h.U16(0x9c)); break;
+        case game::kLossHero: Word(f, h.U16(0x98)); break;
+        case game::kLossTime: Word(f, h.U16(0x9c)); break;
         default: break;
         }
     }
@@ -325,7 +326,7 @@ int SaveSetupOptions(SaveFile& f, const std::array<uint8_t, 0x1cc>& o) {
     f.Write(r + 0x134, 0x64);
     f.Write(r + 0x198, 8);
     for (size_t i = 0x1a0; i < 0x1a4; ++i) Byte(f, r[i]);
-    for (size_t i = 0; i < 8; ++i) Byte(f, r[0x1a4 + 4 * i]);
+    for (size_t i = 0; i < game::kPlayerCount; ++i) Byte(f, r[0x1a4 + 4 * i]);
     return Short(f.Write(r + 0x1c4, 8), 8) ? -1 : 0;
 }
 
@@ -368,7 +369,7 @@ int SaveSavedGameHeader(SaveFile& f, const SaveGameState& s) {
     // "H3SVG" (game::save's strcpy into the zeroed first 8 bytes), "H3SVC" in a campaign (reset's).
     uint8_t magic[8] = {'H', '3', 'S', 'V', uint8_t(s.campaign ? 'C' : 'G'), 0, 0, 0};
     f.Write(magic, 8);
-    Dword(f, 0x2a);
+    Dword(f, kSaveVersionCurrent);
     Dword(f, uint32_t(s.mapKind));
     const int32_t stack = f.Write(s.headerStack.data(), 0x20);
     f.Undefined(0, 0x20);
@@ -389,9 +390,9 @@ int SaveSavedGameHeader(SaveFile& f, const SaveGameState& s) {
     f.Undefined(int32_t(n + 1), int32_t(0x15f - n - 1));
     Word(f, uint16_t(s.f1f454));
     Byte(f, uint8_t(s.f1f635));
-    f.Write(s.isDead.data(), 8);
-    uint32_t human[8];
-    for (size_t p = 0; p < 8; ++p) human[p] = s.players[p].raw[0xe2] != 0 ? 1u : 0u;
+    f.Write(s.isDead.data(), game::kPlayerCount);
+    uint32_t human[game::kPlayerCount];
+    for (size_t p = 0; p < game::kPlayerCount; ++p) human[p] = s.players[p].raw[0xe2] != 0 ? 1u : 0u;
     f.Write(human, 0x20);
     Dword(f, uint32_t(s.currentPlayer));
     return 0;
@@ -459,7 +460,7 @@ bool SaveGenerator(SaveFile& f, const map::Dwelling& d) {
     Byte(f, d.type);
     Byte(f, d.subtype);
     for (int32_t c : d.creatures) Byte(f, uint8_t(c));
-    f.Write(d.counts, 8);
+    rec::WriteInts(f, d.counts);  // 8 bytes
     Byte(f, d.x);
     Byte(f, d.y);
     Byte(f, d.z);
@@ -501,12 +502,31 @@ int SaveBoatPool(SaveFile& f, const std::vector<map::Boat>& boats, const std::ve
     return 0;
 }
 
+// One element of a saved vector as its file bytes: a dword (a packed position, an artifact id) or a 16-byte RAW
+// record (a university's four skills).
+void EncodeElement(uint32_t v, uint8_t* out) { ::h3::io::PutLe(out, v); }
+void EncodeElement(int32_t v, uint8_t* out) { ::h3::io::PutLe(out, v); }
+void EncodeElement(const std::array<uint8_t, 0x10>& v, uint8_t* out) { std::memcpy(out, v.data(), v.size()); }
+template <class T>
+constexpr int32_t kElementSize = int32_t(sizeof(T));
+template <>
+constexpr int32_t kElementSize<std::array<uint8_t, 0x10>> = 0x10;
+
 // saveVector 0x4d2ae0 (0x4d2520) (4-byte elements) and 0x4d2b40 (0x4d2580) (16-byte elements): the count as a word,
-// then begin (NULL for a vector without a buffer) with (short)count · size bytes.
-bool SaveVector(SaveFile& f, const void* data, size_t count, int32_t elem, bool hasBuffer) {
+// then begin (NULL for a vector without a buffer) with (short)count · size bytes. The elements are encoded field by
+// field; a negative byte count (more than 0x7fff elements) is passed on as the original's (kept as it was).
+template <class T>
+bool SaveVector(SaveFile& f, const std::vector<T>& v, bool hasBuffer) {
+    const size_t count = v.size();
     if (Short(Dword(f, uint32_t(count), 2), 2)) return false;
+    constexpr int32_t elem = kElementSize<T>;
     const int32_t n = int32_t(int16_t(count)) * elem;
-    const void* begin = count ? data : (hasBuffer ? &count : nullptr);
+    if (count && n > 0) {
+        std::vector<uint8_t> bytes(static_cast<size_t>(n));
+        for (int32_t i = 0; i < n / elem; ++i) EncodeElement(v[size_t(i)], bytes.data() + size_t(i) * elem);
+        return !Short(f.Write(bytes.data(), n), uint32_t(n));
+    }
+    const void* begin = count ? static_cast<const void*>(v.data()) : (hasBuffer ? &count : nullptr);
     return !Short(f.Write(begin, n), uint32_t(n));
 }
 
@@ -520,7 +540,7 @@ bool SaveCreatureBanks(SaveFile& f, const std::vector<CreatureBank>& banks) {
         f.Write(b.raw.data() + 0x38, 0x1c);
         f.Write(b.raw.data() + 0x54, 4);
         f.Write(b.raw.data() + 0x58, 1);
-        if (!SaveVector(f, b.list.data(), b.list.size(), 4, b.hasBuffer)) return false;
+        if (!SaveVector(f, b.list, b.hasBuffer)) return false;
     }
     return true;
 }
@@ -590,7 +610,8 @@ int SaveRecord(SaveFile& f, const EventRecord& e) {
         const int16_t n = int16_t(e.shroud.entries.size());
         for (int32_t i = 0; i < n; ++i) {
             const map::ShroudEntry& x = e.shroud.entries[size_t(i)];
-            const uint16_t v[4] = {x.x, x.yz, x.before, x.after};
+            uint8_t v[rec::kShroudEntrySize];
+            rec::EncodeShroudEntry(x, v);
             f.Write(v, 8);
         }
         return 1;
@@ -672,7 +693,7 @@ uint8_t ShroudRecordType() { return kRecordShroud; }
 
 EventRecord CreateEventRecord(uint8_t type) {
     using Creator = EventRecord (*)();
-    static const Creator kCreators[12] = {nullptr,
+    static const Creator kCreators[kRecordShroud + 1] = {nullptr,
                                           CreateMoveHeroRecord,
                                           CreateTeleportRecord,
                                           CreateClaimMineRecord,
@@ -684,7 +705,7 @@ EventRecord CreateEventRecord(uint8_t type) {
                                           CreateShowHeroRecord,
                                           CreatePlayerDeathRecord,
                                           CreateShroudRecord};
-    return type >= 1 && type <= 11 ? kCreators[type]() : EventRecord{};
+    return type >= kRecordMoveHero && type <= kRecordShroud ? kCreators[type]() : EventRecord{};
 }
 
 uint8_t EventRecordType(const EventRecord& e) {
@@ -706,9 +727,9 @@ int SaveGame(const SaveGameState& s, SaveFile& f) {
     if (r == kNotReproduced) return r;
     if (r < 0) return -1;
     Byte(f, s.g69955c);
-    f.Write(s.scenario.artifactBanned.data(), 0x90);
-    f.Write(s.randomArtifacts.data(), 0x90);
-    f.Write(s.scenario.bannedSkills.data(), 0x1c);
+    f.Write(s.scenario.artifactBanned.data(), game::kArtifactCount);
+    f.Write(s.randomArtifacts.data(), game::kArtifactCount);
+    f.Write(s.scenario.bannedSkills.data(), game::kSecondarySkillCount);
     r = SaveRumours(f, s);
     if (r == kNotReproduced) return r;
     if (r < 0) return -1;
@@ -716,8 +737,12 @@ int SaveGame(const SaveGameState& s, SaveFile& f) {
     const int8_t markets = int8_t(s.blackMarkets.size());
     if (Short(Byte(f, uint8_t(markets)), 1)) return -1;
     if (markets < 0) return kNotReproduced;  // a negative length
+    // The markets' RAW records (0x1c bytes each) copied one by one into the block.
+    std::vector<uint8_t> marketBytes(size_t(markets) * 0x1c);
+    for (int32_t i = 0; i < markets; ++i)
+        std::memcpy(marketBytes.data() + size_t(i) * 0x1c, s.blackMarkets[size_t(i)].data(), 0x1c);
     const void* begin = s.blackMarkets.empty() ? (s.extras.blackMarketsBuffer ? &markets : nullptr)
-                                               : static_cast<const void*>(s.blackMarkets.data());
+                                               : static_cast<const void*>(marketBytes.data());
     if (Short(f.Write(begin, markets * 0x1c), uint32_t(markets * 0x1c))) return -1;
     r = SaveFullMap(f, s.map, s.extras, s.mapInfo.Size(), s.mapInfo.U8(0x1c));
     if (r == kNotReproduced) return r;
@@ -742,7 +767,7 @@ int SaveGame(const SaveGameState& s, SaveFile& f) {
     if (s.heroes.size() != size_t(game::kHeroCount)) return kNotReproduced;
     for (const game::HeroState& h : s.heroes)
         if (SaveHero(f, h) < 0) return -1;
-    if (Short(f.Write(s.scenario.heroOwner.data(), 0x9c), 0x9c)) return -1;
+    if (Short(f.Write(s.scenario.heroOwner.data(), game::kHeroCount), game::kHeroCount)) return -1;
     for (int32_t v : s.scenario.heroMayBeHiredBy) Byte(f, uint8_t(v));
     if (Short(Byte(f, s.f1f4d4), 1)) return -1;
     if (Short(Byte(f, s.f1f634), 1)) return -1;
@@ -756,7 +781,7 @@ int SaveGame(const SaveGameState& s, SaveFile& f) {
     for (uint16_t d : {s.date.day, s.date.week, s.date.month})
         if (Short(Word(f, d), 2)) return -1;
     if (Short(f.Write(s.f1f644.data(), 0x20), 8)) return -1;  // the original checks 8 of the 32 bytes
-    if (Short(f.Write(s.artifactMerchant.data(), 0x1c), 0x1c)) return -1;
+    if (Short(rec::WriteInts(f, s.artifactMerchant), 0x1c)) return -1;
     if (Short(f.Write(s.visited.data(), 0x20), 0x20)) return -1;
     if (Short(f.Write(s.keymasters.data(), 8), 8)) return -1;
     if (Short(f.Write(s.cartographers.data(), 6), 6)) return -1;
@@ -767,15 +792,15 @@ int SaveGame(const SaveGameState& s, SaveFile& f) {
     if (vision > s.map.body.tileVision.size()) return kNotReproduced;
     if (Short(f.Write(s.map.body.tileVision.data(), int32_t(vision)), vision)) return -1;
     for (size_t i = 0; i < 8; ++i)
-        if (!SaveVector(f, s.monolithsTwoWay[i].data(), s.monolithsTwoWay[i].size(), 4, s.extras.monolithsTwoWayBuffer[i]))
+        if (!SaveVector(f, s.monolithsTwoWay[i], s.extras.monolithsTwoWayBuffer[i]))
             return -1;
     for (size_t i = 0; i < 8; ++i)
-        if (!SaveVector(f, s.monolithsOneWay[i].data(), s.monolithsOneWay[i].size(), 4, s.extras.monolithsOneWayBuffer[i]))
+        if (!SaveVector(f, s.monolithsOneWay[i], s.extras.monolithsOneWayBuffer[i]))
             return -1;
-    SaveVector(f, s.whirlpools.data(), s.whirlpools.size(), 4, s.extras.whirlpoolsBuffer);
-    SaveVector(f, s.gates.positions.data(), s.gates.positions.size(), 4, s.extras.gatePositionsBuffer);
-    SaveVector(f, s.gates.exits.data(), s.gates.exits.size(), 4, s.extras.gateExitsBuffer);
-    SaveVector(f, s.universities.data(), s.universities.size(), 0x10, s.extras.universitiesBuffer);
+    SaveVector(f, s.whirlpools, s.extras.whirlpoolsBuffer);
+    SaveVector(f, s.gates.positions, s.extras.gatePositionsBuffer);
+    SaveVector(f, s.gates.exits, s.extras.gateExitsBuffer);
+    SaveVector(f, s.universities, s.extras.universitiesBuffer);
     SaveCreatureBanks(f, s.creatureBanks);
     r = SaveRecords(f, s.records);
     if (r == kNotReproduced) return r;

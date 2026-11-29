@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "h3/adv/economy.h"
+#include "h3/content/ids.h"
 #include "h3/adv/new_week.h"
 #include "h3/game/hero_level.h"
 #include "h3/map/newmap.h"
@@ -18,9 +19,10 @@ namespace h3::adv {
 
 // Mysticism's spell points per day by skill level 0..3 (0x63e9c8 (0x63d9a8)).
 extern const std::array<int32_t, 4> kMysticismPoints;
-constexpr int kLookoutTower = 21;     // a Tower (2) with it sees 20 cells around itself
-constexpr int kCoverOfDarkness = 17;  // a Necropolis (4) with it hides 20 cells around itself every day
-constexpr int kWizardsWell = 0x8a;    // the hero's spell points are refilled every day
+constexpr int kLookoutTower = content::Raw(content::BuildingId::TowerLookoutTower);  // a Tower sees 20 cells around
+constexpr int kCoverOfDarkness = content::Raw(content::BuildingId::NecropolisVeilOfDarkness);  // a Necropolis hides 20
+                                                                                         // cells around every day
+constexpr int kWizardsWell = content::Raw(content::ArtifactId::WizardsWell);  // spell points refilled every day
 constexpr int kMageGuild1 = 0;        // a town with a mage guild refills its visiting and garrison heroes
 
 // game::resetVisibility(x, y, z, player, radius): the cells within radius + 0.5 keep only the bits of the player's team

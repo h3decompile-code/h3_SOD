@@ -42,9 +42,9 @@ public:
     TextWidget* rolloverText = nullptr;      // +0x60
     FuncButton* sacrificeButton = nullptr;   // +0x64
     FuncButton* allButton = nullptr;         // +0x68
-    std::array<std::array<IconWidget*, 7>, 2> armyWidget{};    // +0xb4
-    std::array<std::array<IconWidget*, 7>, 2> selectBorder{};  // +0xec
-    std::array<std::array<TextWidget*, 7>, 2> armyLabel{};     // +0x124
+    std::array<std::array<IconWidget*, game::kArmySlotCount>, 2> armyWidget{};    // +0xb4
+    std::array<std::array<IconWidget*, game::kArmySlotCount>, 2> selectBorder{};  // +0xec
+    std::array<std::array<TextWidget*, game::kArmySlotCount>, 2> armyLabel{};     // +0x124
 
 private:
     void CreateCreatureIcons(int iconX, int iconY, int columns, int rows, int group, int item, int& widgetId);

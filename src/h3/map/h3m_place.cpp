@@ -4,18 +4,25 @@
 #include <cstddef>
 #include <cstring>
 
+#include "h3/map/map_ids.h"
 #include "h3/res/def.h"
 
 namespace h3::map {
 
 namespace {
 
-constexpr int32_t kBoat = 8, kEvent = 26, kHero = 34, kGrail = 36, kRandomHero = 70, kShipyard = 87, kHole = 124,
-                  kHeroPlaceholder = 214;
+using O = content::ObjectType;
+using content::Raw;
+
+constexpr int32_t kBoat = Raw(O::Boat), kEvent = Raw(O::Event), kHero = Raw(O::Hero), kGrail = Raw(O::Grail),
+                  kRandomHero = Raw(O::RandomHero), kShipyard = Raw(O::Shipyard), kHole = Raw(O::Hole),
+                  kHeroPlaceholder = Raw(O::HeroPlaceholder);
 
 // bitset<48>::test(47 − (dy·8 + dx)) of a template mask: the cell dx columns left of and dy rows above the bottom right
 // corner (byte 5 − dy, bit 7 − dx of the file's mask). The callers pass dy·8 + dx in 0..47 only (Fits).
-bool MaskBit(uint64_t mask, int32_t dx, int32_t dy) { return (mask >> (47 - (dy * 8 + dx))) & 1; }
+bool MaskBit(uint64_t mask, int32_t dx, int32_t dy) {
+    return (mask >> (kTemplateMaskCells - 1 - (dy * kTemplateMaskWidth + dx))) & 1;
+}
 
 // The same for an ObjectDraw's tile byte: dy and dx are its high and low nibbles read as signed (SAR).
 bool TileBit(uint64_t mask, uint8_t tile) {
@@ -25,12 +32,21 @@ bool TileBit(uint64_t mask, uint8_t tile) {
 
 // Width and height (signed bytes) inside the 8×6 mask. With more, bitset<48>::test throws out_of_range (_Xran
 // 0x41b370) or the 48-byte height map overflows.
-bool Fits(const ObjectTemplate& t) { return int8_t(t.width) <= 8 && int8_t(t.height) <= 6; }
+bool Fits(const ObjectTemplate& t) {
+    return int8_t(t.width) <= kTemplateMaskWidth && int8_t(t.height) <= kTemplateMaskHeight;
+}
 
 // game::hasFlag 0x40fc00 (0x40fd00): the objects that can carry a player's flag (a byte table over types 17..98).
 bool Flaggable(int32_t type) {
     switch (type) {
-    case 17: case 20: case 33: case 42: case 53: case 77: case 87: case 98: return true;
+    case Raw(O::CreatureGenerator1):
+    case Raw(O::CreatureGenerator4):
+    case Raw(O::Garrison):
+    case Raw(O::Lighthouse):
+    case Raw(O::Mine):
+    case Raw(O::RandomTown):
+    case Raw(O::Shipyard):
+    case Raw(O::Town): return true;
     default: return false;
     }
 }
@@ -39,8 +55,8 @@ bool Flaggable(int32_t type) {
 // heights[dx·6 + dy]; all zero for a flat template. In every column the height starts at 1 at the bottom and grows by
 // one per row; a blocked cell above a passable one starts again at 1, and a passable cell whose right neighbour is
 // blocked takes the neighbour's height. (RUS has JBE where ENG has JLE in the "dy > 0" test: the same for dy ≥ 0.)
-void GenerateHeightMap(const ObjectTemplate& t, int8_t heights[48]) {
-    std::memset(heights, 0, 48);
+void GenerateHeightMap(const ObjectTemplate& t, int8_t heights[kTemplateMaskCells]) {
+    std::memset(heights, 0, kTemplateMaskCells);
     if (t.flat) return;
     const int32_t w = int8_t(t.width), h = int8_t(t.height);
     for (int32_t dx = 0; dx < w; ++dx) {
@@ -48,8 +64,8 @@ void GenerateHeightMap(const ObjectTemplate& t, int8_t heights[48]) {
         for (int32_t dy = 0; dy < h; ++dy) {
             if (dy > 0 && !MaskBit(t.passability, dx, dy) && MaskBit(t.passability, dx, dy - 1)) v = 1;
             if (dx > 0 && MaskBit(t.passability, dx, dy) && !MaskBit(t.passability, dx - 1, dy))
-                v = heights[(dx - 1) * 6 + dy];
-            heights[dx * 6 + dy] = int8_t(v);
+                v = heights[(dx - 1) * kTemplateMaskHeight + dy];
+            heights[dx * kTemplateMaskHeight + dy] = int8_t(v);
             ++v;
         }
     }
@@ -84,7 +100,7 @@ int DrawItem(MapCell& c, const ObjectDraw& d, const MapObjects& s, const PlaceCo
     const std::vector<ObjectTemplate>& templates = s.templates;
     const MapObject& o = s.objects[d.object];
     const ObjectTemplate& t = templates[o.templateIndex];
-    int8_t heights[48];
+    int8_t heights[kTemplateMaskCells];
     GenerateHeightMap(t, heights);
     MapBody& m = *ctx.body;
     size_t it = c.draws.size();
@@ -108,7 +124,7 @@ int DrawItem(MapCell& c, const ObjectDraw& d, const MapObjects& s, const PlaceCo
                     auto f = std::find_if(oc->draws.begin(), oc->draws.end(),
                                           [&](const ObjectDraw& e) { return e.object == prev.object; });
                     if (f == oc->draws.end()) return kNotReproduced;
-                    if (int8_t(f->layer) > heights[(o.x - x) * 6 + (o.y - y)]) {
+                    if (int8_t(f->layer) > heights[(o.x - x) * kTemplateMaskHeight + (o.y - y)]) {
                         higher = true;
                         break;
                     }
@@ -139,16 +155,16 @@ int CalcCellExtra(MapCell& c, uint8_t flag, MapObjects& s) {
     // With flag the cell's data goes back into the object it showed so far (index checked: signed ≥ 0, below the count).
     if (flag && int16_t(c.drawnObject) >= 0 && size_t(int16_t(c.drawnObject)) < s.objects.size())
         s.objects[size_t(int16_t(c.drawnObject))].setup = c.setup;
-    c.flags &= 0xFEFF;
+    c.flags &= kCellFlagsAll & ~kCellBlocked;
     c.drawnObject = 0xFFFF;
-    if (c.terrain == 9) c.flags |= 0x100;  // rock: blocked
+    if (c.terrain == kTerrainRock) c.flags |= kCellBlocked;
     c.objectType = 0;
-    c.flags = uint16_t((c.flags & 0xEFFF) | 0x40);  // no entrance; can dig (also on rock)
-    if ((c.flags & 0x200) && c.terrain != 8) c.objectType = 3;  // coast
-    // Animated (0x80, never cleared here): an object whose DEF's group 0 is active and has more than one frame.
+    c.flags = uint16_t((c.flags & (kCellFlagsAll & ~kCellEntrance)) | kCellCanDig);  // also on rock
+    if ((c.flags & kCellCoast) && c.terrain != kTerrainWater) c.objectType = kCoastObject;
+    // Animated (never cleared here): an object whose DEF's group 0 is active and has more than one frame.
     for (size_t k = c.draws.size(); k-- > 0;) {
         const res::Def& def = *s.templateDefs[s.objects[c.draws[k].object].templateIndex];
-        if (!def.groups.empty() && def.groups[0].active && def.groups[0].frames.size() > 1) c.flags |= 0x80;
+        if (!def.groups.empty() && def.groups[0].active && def.groups[0].frames.size() > 1) c.flags |= kCellAnimated;
     }
     // From the top of the drawing list down: an entrance, then a blocked cell of an object that can carry a flag, then
     // any blocked cell, then a hole.
@@ -159,7 +175,7 @@ int CalcCellExtra(MapCell& c, uint8_t flag, MapObjects& s) {
         if (TileBit(t.entrances, d.tile)) {
             // HD+ LoHook #1812 sits on the subtype write (0x505e15); the stand runs the exe without HD Mod.
             TakeObject(c, d, o, t, flag);
-            c.flags |= 0x1000;
+            c.flags |= kCellEntrance;
             return 0;
         }
     }
@@ -170,7 +186,7 @@ int CalcCellExtra(MapCell& c, uint8_t flag, MapObjects& s) {
             const ObjectTemplate& t = templates[o.templateIndex];
             if ((pass == 1 || Flaggable(t.type)) && !TileBit(t.passability, d.tile)) {
                 TakeObject(c, d, o, t, flag);
-                c.flags = uint16_t((c.flags & 0xFFBF) | 0x100);  // blocked, cannot dig
+                c.flags = uint16_t((c.flags & (kCellFlagsAll & ~kCellCanDig)) | kCellBlocked);  // cannot dig
                 return 0;
             }
         }
@@ -186,8 +202,10 @@ int CalcCellExtra(MapCell& c, uint8_t flag, MapObjects& s) {
     return 0;
 }
 
-int32_t Signed10(int32_t v) { return int32_t(uint32_t(v & 0x3FF) << 22) >> 22; }
-int32_t Signed4(int32_t v) { return int32_t(uint32_t(v & 0xF) << 28) >> 28; }
+int32_t Signed10(int32_t v) {
+    return int32_t(uint32_t(v & kPointCoordMask) << (32 - kPointCoordBits)) >> (32 - kPointCoordBits);
+}
+int32_t Signed4(int32_t v) { return int32_t(uint32_t(v & kPointZMask) << (32 - kPointZBits)) >> (32 - kPointZBits); }
 
 // Table 0x67faf8 (0x67eb00): {dx, dy} of the boat positions tried around a shipyard's entrance (i32 pairs read as
 // words).
@@ -231,7 +249,7 @@ int PlaceObject(uint32_t index, uint8_t flag, MapObjects& s, const PlaceContext&
     if (o.templateIndex >= s.templates.size()) return kNotReproduced;  // read past the template list
     const ObjectTemplate& t = s.templates[o.templateIndex];
     if (!Fits(t)) return kNotReproduced;
-    int8_t heights[48];
+    int8_t heights[kTemplateMaskCells];
     GenerateHeightMap(t, heights);
     MapBody& m = *ctx.body;
     const int32_t type = t.type;
@@ -245,14 +263,15 @@ int PlaceObject(uint32_t index, uint8_t flag, MapObjects& s, const PlaceContext&
                 if (!MaskBit(t.entrances, dx, dy)) continue;
                 MapCell* c = CellAt(m, cell);
                 if (!c) return kNotReproduced;
-                c->flags &= 0xEEFF;
+                c->flags &= kCellFlagsAll & ~(kCellEntrance | kCellBlocked);
                 c->objectType = kEvent;
                 c->setup = o.setup;
                 continue;
             }
             MapCell* c = CellAt(m, cell);
             if (!c) return kNotReproduced;
-            const ObjectDraw d{uint16_t(index), uint8_t((dy << 4) | (dx & 0xF)), uint8_t(heights[dx * 6 + dy])};
+            const ObjectDraw d{uint16_t(index), uint8_t((dy << 4) | (dx & 0xF)),
+                               uint8_t(heights[dx * kTemplateMaskHeight + dy])};
             if (DrawItem(*c, d, s, ctx) != 0) return kNotReproduced;
             if (CalculateCellExtra(*c, flag, s, ctx) != 0) return kNotReproduced;
         }
@@ -266,7 +285,7 @@ int InitializeShipyardBoatPositions(MapBody& m, int32_t mapWidth, int32_t mapHei
             for (int32_t x = 0; x < mapWidth; ++x) {
                 const MapCell* c = CellAt(m, (int64_t(z) * m.size + y) * m.size + x);
                 if (!c) return kNotReproduced;
-                if (!(c->flags & 0x1000) || c->objectType != kShipyard) continue;
+                if (!(c->flags & kCellEntrance) || c->objectType != kShipyard) continue;
                 // A type_point {x:10, y:10, z:4}; type_point::isValid 0x4b1090 (0x4b1160): x and y as signed 10-bit
                 // fields, 0 ≤ x < width, 0 ≤ y < height.
                 int32_t bx = 0, by = 0;
@@ -277,7 +296,8 @@ int InitializeShipyardBoatPositions(MapBody& m, int32_t mapWidth, int32_t mapHei
                     if (bx < 0 || bx >= mapWidth || by < 0 || by >= mapHeight) continue;
                     const MapCell* w = CellAt(m, (int64_t(Signed4(z)) * m.size + by) * m.size + bx);
                     if (!w) return kNotReproduced;
-                    if (w->terrain == 8 && !(w->flags & 0x100) && (!(w->flags & 0x1000) || w->objectType == kBoat)) {
+                    if (w->terrain == kTerrainWater && !(w->flags & kCellBlocked) &&
+                        (!(w->flags & kCellEntrance) || w->objectType == kBoat)) {
                         found = true;
                         break;
                     }

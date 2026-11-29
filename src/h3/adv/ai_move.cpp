@@ -7,6 +7,7 @@
 #include <cstring>
 #include <utility>
 
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/ai_turn.h"
 #include "h3/adv/garrison.h"
 #include "h3/adv/hero_magic.h"
@@ -23,7 +24,11 @@ using combat::AiArmy;
 using game::HeroState;
 using map::kNotReproduced;
 
-constexpr int32_t kTownObject = 0x62, kSanctuary = 0x50;
+constexpr int32_t kTownObject = Raw(content::ObjectType::Town), kSanctuary = Raw(content::ObjectType::Sanctuary);
+constexpr int32_t kWood = Raw(content::Resource::Wood), kGold = Raw(content::Resource::Gold);
+constexpr int32_t kWaterTerrain = Raw(content::Terrain::Water);
+constexpr int32_t kFly = Raw(content::SpellId::Fly), kWaterWalk = Raw(content::SpellId::WaterWalk);
+constexpr int32_t kMoverStateFields = 7;  // the endless-loop check's hero state: id, x, y, z, movement, mana, sleeping
 constexpr uint16_t kEntrance = 0x1000, kMonsterVision = 0x100;
 constexpr int32_t kHopeless = -500000000, kDanger = -1000000000, kVictoryValue = 5000000;
 constexpr size_t kShortLoop = 0x8000;  // the destination loops count with a short
@@ -183,7 +188,7 @@ bool HasBuilding(const game::TownState& t, int32_t b, bool includeUpgrades) {
 // armyGroup::getCreatureTotal GOG 0x44ada0: the counts of the slots with a creature (wrapping).
 int32_t CreatureTotal(const int32_t* types, const int32_t* counts) {
     int32_t total = 0;
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < kAiArmySlots; ++i)
         if (types[i] != -1) total = Add(total, counts[i]);
     return total;
 }
@@ -286,7 +291,7 @@ int AiMarkDangerZones(MoveWorld& w, int hero, std::vector<int32_t>& dangerZones)
             if (id < 0 || size_t(id) >= g.heroes.size()) return kNotReproduced;
             HeroState& enemy = g.heroes[size_t(id)];
             AiArmy army;
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < kAiArmySlots; ++i) {
                 army.types[size_t(i)] = enemy.armyTypes[i];
                 army.counts[size_t(i)] = enemy.armyCounts[i];
             }
@@ -299,7 +304,7 @@ int AiMarkDangerZones(MoveWorld& w, int hero, std::vector<int32_t>& dangerZones)
             const int32_t points = Add(*mobility, 300);
             SearchFlags flags;
             if (SeedPosition(*w.search, *w.dest->sw, id, MakePoint(enemy.x, enemy.y, enemy.z), MakePoint(-1, -1, -1),
-                             points, uint8_t((enemy.flags >> 18) & 1), 3, points, 0, flags) != 0)
+                             points, uint8_t((enemy.flags >> kHeroFlagInBoatShift) & 1), 3, points, 0, flags) != 0)
                 return kNotReproduced;
             const SearchArray& s = *w.search;
             for (size_t j = s.fresh.size(); j-- != 0;) {
@@ -397,7 +402,7 @@ std::optional<int32_t> AiChooseDestination(MoveWorld& w, int hero, int32_t maxDi
         local.y1 = y + 6 < m.H() ? y + 6 : m.H();
         SearchFlags flags;
         const int seeded = SeedPosition(local, sw, hero, pt.point, MakePoint(-1, -1, -1), 500,
-                                        uint8_t(cell->terrain == 8), 1, 59999, 0, flags);
+                                        uint8_t(cell->terrain == kWaterTerrain), 1, 59999, 0, flags);
         if (seeded != 0) {
             if (cannotEnter) cell->flags = uint16_t((cell->flags & ~kEntrance) | wasTrigger);
             return RefuseValue(w, "markStrategicMap");
@@ -540,7 +545,7 @@ int FlagShipyardCells(MoveWorld& w, int32_t player, bool mark, bool towns) {
 int MarkShipyards(MoveWorld& w, int32_t player) {
     map::NewMapGame& g = *w.dest->game;
     map::PlayerState& p = g.players[size_t(player)];
-    if (p.resources[0] < 10 || p.resources[6] < 1000) return 0;
+    if (p.resources[kWood] < 10 || p.resources[kGold] < 1000) return 0;
     if (!w.buy || !w.buy->own || !w.buy->costs) return kNotReproduced;
     const game::TownConstants& tc = *w.buy->own->townConstants;
     Map m{*w.dest->sw};
@@ -566,9 +571,9 @@ int MarkShipyards(MoveWorld& w, int32_t player) {
                 can = true;
                 std::optional<game::ResourceCost> cost = game::BuildCost(*t, kShipyard, *w.buy->costs, &tc);
                 if (!cost) return kNotReproduced;
-                cost->r[0] += 10;
-                cost->r[6] += 1000;
-                for (int k = 0; k < 7; ++k)
+                cost->r[kWood] += 10;
+                cost->r[kGold] += 1000;
+                for (int k = 0; k < kAiResourceCount; ++k)
                     if (p.resources[size_t(k)] < cost->r[k]) can = false;
             }
         }
@@ -652,12 +657,12 @@ int AiBuildShip(MoveWorld& w, int hero, int32_t x, int32_t y, int32_t z) {
         }
         if (!found) return 0;
     }
-    if (p.resources[0] < 10 || p.resources[6] < 1000) return 0;
+    if (p.resources[kWood] < 10 || p.resources[kGold] < 1000) return 0;
     int32_t id = -1;
     if (CreateBoat(g, x, y, z, owner, false, 1, *w.buy->own, id) != 0) return kNotReproduced;
     if (id == -1) return 0;
-    p.resources[6] -= 1000;
-    p.resources[0] -= 10;
+    p.resources[kGold] -= 1000;
+    p.resources[kWood] -= 10;
     if (w.playersChanged) w.playersChanged();
     return 0;
 }
@@ -934,9 +939,9 @@ int AiAttemptMove(MoveWorld& w, int hero, HeroDestination& bestPoint, int32_t& b
         bool ok = true;
         // SoD_SP's AICheats (LoHook 0x43020e): a fly step of a hero without Fly but with Water Walk is checked as a
         // water walk (Water Walk not cast yet) or ends the move (already cast).
-        const int flyStep = (flags & kCellFly) ? mod::AiCheatsFlyStep(IsFlying(h, *w.dest->tables), h.learnedSpells[6],
-                                                                      h.availableSpells[6], h.learnedSpells[7],
-                                                                      h.availableSpells[7], h.waterwalkPower)
+        const int flyStep = (flags & kCellFly) ? mod::AiCheatsFlyStep(IsFlying(h, *w.dest->tables), h.learnedSpells[kFly],
+                                                                      h.availableSpells[kFly], h.learnedSpells[kWaterWalk],
+                                                                      h.availableSpells[kWaterWalk], h.waterwalkPower)
                                                : 0;
         if (flyStep == 2) return 0;
         if ((flags & kCellFly) && flyStep == 0 &&
@@ -1198,7 +1203,7 @@ int MoveAllHeroes(MoveWorld& w, int32_t player, std::vector<int32_t>& dangerZone
     // The original loops while a hero keeps its movement: e.g. canSummonBoat answers yes (mana and a boat) but
     // summonBoat finds no free water beside the hero and spends nothing, so the same step is chosen again and again.
     // The same hero in the same state many times running is refused as that endless loop.
-    std::array<int32_t, 7> last{};
+    std::array<int32_t, kMoverStateFields> last{};
     int repeats = 0;
     for (;;) {
         uint8_t isLastHero = 0;
@@ -1206,7 +1211,7 @@ int MoveAllHeroes(MoveWorld& w, int32_t player, std::vector<int32_t>& dangerZone
         if (DetermineHeroToMove(w, player, isLastHero, hero) != 0) return kNotReproduced;
         if (hero < 0) break;
         const HeroState& mover = g.heroes[size_t(hero)];
-        const std::array<int32_t, 7> state{hero, mover.x, mover.y, mover.z, mover.movement, mover.spellPoints,
+        const std::array<int32_t, kMoverStateFields> state{hero, mover.x, mover.y, mover.z, mover.movement, mover.spellPoints,
                                            mover.isSleeping};
         repeats = state == last ? repeats + 1 : 0;
         last = state;

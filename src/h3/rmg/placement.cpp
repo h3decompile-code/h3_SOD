@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "h3/rmg/generator.h"
+#include "h3/rmg/rmg_ids.h"
 
 namespace h3::rmg {
 
@@ -11,9 +12,17 @@ int32_t RmgGuardValue(int32_t value, int32_t strength);  // connections.cpp
 
 namespace {
 
-constexpr int32_t kTerrainWater = 8;
-constexpr int32_t kObjArtifact = 5, kObjBorderGuard = 9, kObjMine = 53, kObjMonster = 54, kObjResource = 79,
-                  kObjSeer = 83, kObjTown = 98;
+using O = content::ObjectType;
+constexpr int32_t kTerrainWater = kRmgTerrainWater;
+constexpr int32_t kObjArtifact = content::Raw(O::Artifact), kObjBorderGuard = content::Raw(O::BorderGuard),
+                  kObjMine = content::Raw(O::Mine), kObjMonster = content::Raw(O::Monster),
+                  kObjResource = content::Raw(O::Resource), kObjSeer = content::Raw(O::SeerHut),
+                  kObjTown = content::Raw(O::Town);
+// A starting mine's squared distance from the town: never within 4 tiles; any site within 12 ranks as 12
+// (ERmgStartingMineDistance).
+constexpr int32_t kStartingMineMinimumDistance = 4 * 4, kStartingMineNearDistance = 12 * 12;
+// Below this many unused quest artifacts no more seer huts are offered (RMG_LOW_QUEST_ARTIFACT_COUNT).
+constexpr int32_t kLowQuestArtifactCount = 20;
 
 }  // namespace
 
@@ -23,10 +32,10 @@ void Generator::PlacePrimaryTown(Zone& zone) {
     const TemplateZone& slot = *zone.templateZone;
     const int32_t alignment = zone.alignment;
     const int32_t player = playerIndexMap[slot.playerIndex + 1];
-    if (slot.townPlacement[1] > 0 && TryPlacePrimaryTown(zone, alignment, player, true)) return;
-    if (slot.townPlacement[0] > 0 && TryPlacePrimaryTown(zone, alignment, player, false)) return;
-    if (slot.townPlacement[5] > 0 && TryPlacePrimaryTown(zone, alignment, -1, true)) return;
-    if (slot.townPlacement[4] > 0) TryPlacePrimaryTown(zone, alignment, -1, false);
+    if (slot.townPlacement[kPlayerCastles] > 0 && TryPlacePrimaryTown(zone, alignment, player, true)) return;
+    if (slot.townPlacement[kPlayerTowns] > 0 && TryPlacePrimaryTown(zone, alignment, player, false)) return;
+    if (slot.townPlacement[kNeutralCastles] > 0 && TryPlacePrimaryTown(zone, alignment, -1, true)) return;
+    if (slot.townPlacement[kNeutralTowns] > 0) TryPlacePrimaryTown(zone, alignment, -1, false);
 }
 
 void Generator::PlaceAdditionalTowns(Zone& zone) {
@@ -37,8 +46,9 @@ void Generator::PlaceAdditionalTowns(Zone& zone) {
     const struct {
         int32_t countSlot, player;
         bool fort;
-    } fixed[4] = {{1, player, true}, {0, player, false}, {5, -1, true}, {4, -1, false}};
-    for (int k = 0; k < 4; ++k) {
+    } fixed[kTownCategories] = {{kPlayerCastles, player, true}, {kPlayerTowns, player, false},
+                                {kNeutralCastles, -1, true}, {kNeutralTowns, -1, false}};
+    for (int k = 0; k < kTownCategories; ++k) {
         const int32_t count = slot.townPlacement[fixed[k].countSlot];
         if (count <= 0) continue;
         for (int32_t i = skipPrimary ? 1 : 0; i < count; ++i)
@@ -46,12 +56,14 @@ void Generator::PlaceAdditionalTowns(Zone& zone) {
         skipPrimary = false;
     }
     int32_t totalDensity = 0, product = 1;
-    const int32_t densities[4] = {slot.townPlacement[3], slot.townPlacement[2], slot.townPlacement[7],
-                                  slot.townPlacement[6]};
-    int32_t counts[4] = {slot.townPlacement[1], slot.townPlacement[0], slot.townPlacement[5], slot.townPlacement[4]};
-    int32_t steps[4] = {};
-    bool finished[4];
-    for (int c = 0; c < 4; ++c) {
+    const int32_t densities[kTownCategories] = {
+        slot.townPlacement[kPlayerCastleDensity], slot.townPlacement[kPlayerTownDensity],
+        slot.townPlacement[kNeutralCastleDensity], slot.townPlacement[kNeutralTownDensity]};
+    int32_t counts[kTownCategories] = {slot.townPlacement[kPlayerCastles], slot.townPlacement[kPlayerTowns],
+                                       slot.townPlacement[kNeutralCastles], slot.townPlacement[kNeutralTowns]};
+    int32_t steps[kTownCategories] = {};
+    bool finished[kTownCategories];
+    for (int c = 0; c < kTownCategories; ++c) {
         if (densities[c] <= 0) {
             finished[c] = true;
         } else {
@@ -62,14 +74,14 @@ void Generator::PlaceAdditionalTowns(Zone& zone) {
     }
     if (!totalDensity) return;
     const int32_t spacing = int32_t(std::sqrt(double(82944 / totalDensity)));
-    for (int c = 0; c < 4; ++c)
+    for (int c = 0; c < kTownCategories; ++c)
         if (densities[c] > 0) {
             steps[c] = product / densities[c];
             counts[c] *= steps[c];
         }
     while (true) {
         int32_t selected = -1, lowest = 0;
-        for (int c = 0; c < 4; ++c)
+        for (int c = 0; c < kTownCategories; ++c)
             if (!finished[c] && (selected == -1 || counts[c] < lowest)) lowest = counts[c], selected = c;
         if (selected == -1) break;
         counts[selected] += steps[selected];
@@ -82,19 +94,19 @@ bool Generator::TryPlaceAdditionalTown(Zone& zone, int32_t alignment, int32_t pl
     const TemplateZone& slot = *zone.templateZone;
     if ((player == -1 && !slot.neutralTownsMatchZone) || alignment == -1) {
         int32_t available = 0;
-        for (int t = 0; t < 9; ++t)
+        for (int t = 0; t < kRmgTownTypeCount; ++t)
             if (slot.allowedTowns[t]) ++available;
         alignment = -1;
         if (available) {
             int32_t selected = rng.Next() % available;
-            for (int t = 0; t < 9; ++t)
+            for (int t = 0; t < kRmgTownTypeCount; ++t)
                 if (slot.allowedTowns[t] && --selected < 0) {
                     alignment = t;
                     break;
                 }
         }
         if (alignment == -1) {
-            const int32_t townCount = mapVersion >= 1 ? 9 : 8;
+            const int32_t townCount = mapVersion >= kMapAb ? kRmgTownTypeCount : kRmgRoeTownTypeCount;
             alignment = rng.Next() % townCount;
         }
     }
@@ -189,7 +201,7 @@ int32_t Generator::ZoneGuardValue(const Zone& zone, int32_t value) const {
     int32_t strength = zone.templateZone->monsterStrength;
     if (!strength) return 0;
     strength += monsterStrength - 3;
-    if (strength > 5) strength = 5;
+    if (strength > kRmgStrongestGuardStrength) strength = kRmgStrongestGuardStrength;
     if (strength < 0) strength = 0;
     return RmgGuardValue(value, strength);
 }
@@ -215,8 +227,8 @@ bool Generator::PlaceMineSite(Object* object, Zone& zone, bool startingMine, int
             if (startingMine) {
                 const int32_t dy = position.y - target.y, dx = position.x - target.x;
                 int32_t distance = dx * dx + dy * dy;
-                if (distance > bestDistance || distance < 16) continue;
-                if (distance < 144) distance = 144;
+                if (distance > bestDistance || distance < kStartingMineMinimumDistance) continue;
+                if (distance < kStartingMineNearDistance) distance = kStartingMineNearDistance;
                 if (distance < bestDistance) {
                     bestDistance = distance;
                     bestObstacleFillCount = 0;
@@ -274,11 +286,11 @@ bool Generator::TryPlaceMine(Zone& zone, int32_t resource, bool startingMine, in
     }
     int32_t value;
     switch (resource) {
-    case 0:
-    case 2:
+    case kRmgWood:
+    case kRmgOre:
         value = 1500;
         break;
-    case 6:
+    case kRmgGold:
         value = 7000;
         break;
     default:
@@ -307,9 +319,9 @@ bool Generator::TryPlaceMine(Zone& zone, int32_t resource, bool startingMine, in
 
 void Generator::PlaceExtraMines(Zone& zone) {
     const TemplateZone& slot = *zone.templateZone;
-    bool exhausted[7];
+    bool exhausted[kRmgResourceCount];
     int32_t total = 0, product = 1;
-    for (int r = 0; r < 7; ++r) {
+    for (int r = 0; r < kRmgResourceCount; ++r) {
         const int32_t weight = slot.mineDensities[r];
         if (weight <= 0) {
             exhausted[r] = true;
@@ -321,15 +333,15 @@ void Generator::PlaceExtraMines(Zone& zone) {
     }
     if (!total) return;
     const int32_t spacing = int32_t(std::sqrt(double(82944 / total)));
-    int32_t increment[7] = {}, score[7] = {};
-    for (int r = 0; r < 7; ++r)
+    int32_t increment[kRmgResourceCount] = {}, score[kRmgResourceCount] = {};
+    for (int r = 0; r < kRmgResourceCount; ++r)
         if (slot.mineDensities[r] > 0) {
             increment[r] = product / slot.mineDensities[r];
             score[r] = slot.mineCounts[r] * increment[r];
         }
     while (true) {
         int32_t selected = -1, best = 0;
-        for (int r = 0; r < 7; ++r)
+        for (int r = 0; r < kRmgResourceCount; ++r)
             if (!exhausted[r] && (selected == -1 || score[r] < best)) best = score[r], selected = r;
         if (selected == -1) break;
         score[selected] += increment[selected];
@@ -341,8 +353,8 @@ void Generator::PlaceMines() {
     for (auto& zp : zones) {
         Zone& zone = *zp;
         const TemplateZone& slot = *zone.templateZone;
-        for (int32_t resource = 0; resource <= 6; ++resource) {
-            bool startingMine = (resource == 0 || resource == 2) &&
+        for (int32_t resource = 0; resource <= kRmgGold; ++resource) {
+            bool startingMine = (resource == kRmgWood || resource == kRmgOre) &&
                                 (slot.kind == kZoneHuman || slot.kind == kZoneComputer) && zone.hasPrimaryTown;
             for (int32_t mine = 0; mine < slot.mineCounts[resource]; ++mine) {
                 if (!TryPlaceMine(zone, resource, startingMine, 0)) break;
@@ -460,7 +472,7 @@ bool Generator::AddGuard(TreasureGroup& g, Object* guard) {
     for (Object* o : g.objects) {
         last = &Type(o);
         const MapPosition entrance{o->position.x - last->entranceX, o->position.y - last->entranceY, o->position.z};
-        uint32_t direction = Traits(last->type).exitTop ? 8 : 5;
+        uint32_t direction = Traits(last->type).exitTop ? kRmgDirectionCount : kRmgDirectionNorthWest;
         while (direction--) {
             const MapPosition p{entrance.x + kRmgDirections[direction][0], entrance.y + kRmgDirections[direction][1],
                                 entrance.z};
@@ -487,7 +499,7 @@ bool Generator::AddGuard(TreasureGroup& g, Object* guard) {
     guardPosition.x -= last->entranceX;
     guardPosition.y -= last->entranceY;
     const int32_t guardType = guardProperties->type->type;
-    for (int32_t d = 0; d < 8; ++d) {
+    for (int32_t d = 0; d < kRmgDirectionCount; ++d) {
         const Point p{kRmgDirections[d][0] + guardPosition.x, kRmgDirections[d][1] + guardPosition.y};
         MapCell& c = g.map.Item(p.x, p.y, 0);
         if (!c.IsPassable()) continue;
@@ -495,7 +507,7 @@ bool Generator::AddGuard(TreasureGroup& g, Object* guard) {
         c.SetPathClearance(true);
         int32_t fan;
         uint32_t count;
-        if (d & 1) fan = (d - 1) & 7, count = 3;
+        if (d & 1) fan = (d - 1) & kRmgDirectionMask, count = 3;
         else fan = d, count = 1;
         while (count--) {
             const Point n{kRmgDirections[fan][0] + p.x, kRmgDirections[fan][1] + p.y};
@@ -503,7 +515,7 @@ bool Generator::AddGuard(TreasureGroup& g, Object* guard) {
                 MapCell& next = g.map.Item(n.x, n.y, 0);
                 if (!next.obstacleFill && !next.pathClearance && next.IsPassable()) next.SetPathClearance(true);
             }
-            fan = (fan + 1) & 7;
+            fan = (fan + 1) & kRmgDirectionMask;
         }
     }
     g.guardPosition = guardPosition;
@@ -522,9 +534,9 @@ bool Generator::CanFitObject(TreasureGroup& g, Prototype* p, MapPosition positio
         return g.map.Item(kRmgDirections[d][0] + origin.x, kRmgDirections[d][1] + origin.y, 0);
     };
     if (!Traits(objectType).exitTop)
-        for (int32_t d = 5; d < 8; ++d)
+        for (int32_t d = kRmgDirectionNorthWest; d < kRmgDirectionCount; ++d)
             if (at(d).objectEntrance) return false;
-    for (int32_t d = 0; d < 5; ++d) {
+    for (int32_t d = 0; d < kRmgDirectionNorthWest; ++d) {
         const MapCell& c = at(d);
         if (c.objectEntrance) {
             if (c.objects.empty()) throw NotReproduced{"entrance without object"};
@@ -537,11 +549,11 @@ bool Generator::CanFitObject(TreasureGroup& g, Prototype* p, MapPosition positio
     } else {
         if (IsPlacementBlocked(g.map, p, position, -1, false)) return false;
         int32_t d;
-        for (d = 0; d < 8; ++d) {
+        for (d = 0; d < kRmgDirectionCount; ++d) {
             const MapCell& c = at(d);
             if (!c.objectEntrance && c.IsPassable() && !c.obstacleFill) break;
         }
-        if (d == 8) return false;
+        if (d == kRmgDirectionCount) return false;
     }
     return true;
 }
@@ -556,7 +568,7 @@ bool Generator::TryAddObject(TreasureGroup& g, Object* object) {
         const MapPosition entrance{existing->position.x - e.entranceX, existing->position.y - e.entranceY,
                                    existing->position.z};
         int32_t end, first;
-        if (Traits(e.type).exitTop) end = 8, first = 0;
+        if (Traits(e.type).exitTop) end = kRmgDirectionCount, first = 0;
         else end = 4, first = 1;
         for (int32_t d = end; d-- > first;) {
             const MapPosition position{entrance.x + kRmgDirections[d][0] + t.entranceX,
@@ -599,19 +611,19 @@ void Generator::TraceOutline(TreasureGroup& g) {
     if (p.x == g.map.width) return;
     --p.y;
     const Point start = p;
-    int32_t direction = 2;
+    int32_t direction = kRmgDirectionSouth;
     do {
         g.outline.push_back(p);
         int32_t attempts = 0;
         do {
-            direction = (direction - 2) & 7;
+            direction = (direction - kRmgCardinalStep) & kRmgDirectionMask;
             const Point n{p.x + kRmgDirections[direction][0], p.y + kRmgDirections[direction][1]};
             if (n.x < 0 || n.x >= g.map.width || n.y < 0 || n.y >= g.map.height) break;
             const MapCell& c = g.map.Item(n.x, n.y, 0);
             if (!c.objectEntrance && c.IsPassable() && c.pathClearance) break;
-        } while (++attempts < 4);
+        } while (++attempts < kRmgDirectionCount / kRmgCardinalStep);
         p.x += kRmgDirections[direction][0], p.y += kRmgDirections[direction][1];
-        direction = (direction - 4) & 7;
+        direction = (direction - kRmgHalfTurn) & kRmgDirectionMask;
     } while (start != p);
 }
 
@@ -735,7 +747,7 @@ bool Generator::CanPlaceTreasureGroup(TreasureGroup& group, MapPosition position
                 }
             }
     }
-    int32_t firstDirection = 0, lastDirection = 8;
+    int32_t firstDirection = 0, lastDirection = kRmgDirectionCount;
     const bool waterZone = zone.terrain == kTerrainWater;
     if (group.objects.empty()) throw NotReproduced{"empty group"};
     const Object* lastObject = group.objects.back();
@@ -802,9 +814,9 @@ void Generator::PlaceZoneTreasures(Zone& zone) {
     // objects are copied out; Diff_RmgGenerate compares the generated map byte for byte.
     const TemplateZone& slot = *zone.templateZone;
     TreasureGroup group;
-    bool finished[3];
+    bool finished[kRmgTreasureBands];
     int32_t density = 0, product = 1;
-    for (int band = 0; band < 3; ++band) {
+    for (int band = 0; band < kRmgTreasureBands; ++band) {
         if (slot.treasure[band].maximum >= 100 && slot.treasure[band].density > 0) {
             finished[band] = false;
             density += slot.treasure[band].density;
@@ -816,13 +828,13 @@ void Generator::PlaceZoneTreasures(Zone& zone) {
     if (density == 0) return;
     const int32_t spacing = zone.terrain == kTerrainWater ? int32_t(std::sqrt(double(1600 / density)))
                                                           : int32_t(std::sqrt(double(800 / density)));
-    int32_t count[3] = {0, 0, 0}, step[3] = {0, 0, 0};
-    for (int band = 0; band < 3; ++band)
+    int32_t count[kRmgTreasureBands] = {0, 0, 0}, step[kRmgTreasureBands] = {0, 0, 0};
+    for (int band = 0; band < kRmgTreasureBands; ++band)
         if (slot.treasure[band].maximum >= 100 && slot.treasure[band].density > 0)
             step[band] = product / slot.treasure[band].density;
     for (;;) {
         int32_t selected = -1, minimumCount = 0;
-        for (int band = 0; band < 3; ++band)
+        for (int band = 0; band < kRmgTreasureBands; ++band)
             if (!finished[band] && (selected == -1 || count[band] < minimumCount))
                 minimumCount = count[band], selected = band;
         if (selected == -1) break;
@@ -853,7 +865,7 @@ void Generator::PlaceZoneTreasures(Zone& zone) {
 
 int32_t Generator::SelectPrisonHero() {
     int32_t available = 0, hero;
-    const int32_t count = mapVersion >= 1 ? 145 : 128;
+    const int32_t count = mapVersion >= kMapAb ? 145 : 128;
     for (hero = count - 1; hero >= 0; --hero)
         if (!disabledHeroes[hero]) ++available;
     if (!available) return -1;
@@ -917,15 +929,15 @@ bool Generator::PlaceSeerHutForArtifact(Object* object) {
     Object* seerHut = object->seerHut;
     const std::vector<game::ArtifactInfo>& arts = *data.artifacts;
     auto eligible = [&](int32_t a) {
-        return !arts[size_t(a)].disabled && !usedQuestArtifacts[a] && (arts[size_t(a)].artClass & 2);
+        return !arts[size_t(a)].disabled && !usedQuestArtifacts[a] && (arts[size_t(a)].artClass & map::kArtClassTreasure);
     };
     int32_t available = 0, artifact;
-    for (artifact = 0; artifact < 144; ++artifact)
+    for (artifact = 0; artifact < kRmgArtifactCount; ++artifact)
         if (eligible(artifact)) ++available;
-    if (available < 20) questArtifactPoolLow = true;
+    if (available < kLowQuestArtifactCount) questArtifactPoolLow = true;
     if (!available) return false;
     int32_t selected = rng.Next() % available;
-    for (artifact = 0; artifact < 144; ++artifact)
+    for (artifact = 0; artifact < kRmgArtifactCount; ++artifact)
         if (eligible(artifact) && selected-- <= 0) break;
     seerHut->artifact = artifact;
     std::vector<Prototype*>& artifacts = prototypes[kObjArtifact];

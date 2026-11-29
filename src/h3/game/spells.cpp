@@ -75,20 +75,33 @@ bool LoadSpellTable(const res::ExeImage& exe, uint32_t tableVa, const res::TextT
             s.shortName = cell(1);
             s.level = num(2);
             s.school = 0;
-            if (flag(3)) s.school = 8;
-            if (flag(4)) s.school |= 4;
-            if (flag(5)) s.school |= 2;
-            if (flag(6)) s.school |= 1;
-            for (int j = 0; j < 4; ++j) s.cost[j] = num(7 + j);
+            if (flag(3)) s.school = kSpellSchoolEarth;
+            if (flag(4)) s.school |= kSpellSchoolWater;
+            if (flag(5)) s.school |= kSpellSchoolFire;
+            if (flag(6)) s.school |= kSpellSchoolAir;
+            for (int j = 0; j < kSpellMasteryCount; ++j) s.cost[j] = num(7 + j);
             s.power = num(11);
-            for (int j = 0; j < 4; ++j) s.effect[j] = num(12 + j);
-            for (int j = 0; j < 9; ++j) s.chance[j] = num(16 + j);
-            for (int j = 0; j < 4; ++j) s.aiValue[j] = num(25 + j);
-            for (int j = 0; j < 4; ++j) s.description[j] = cell(29 + j);
+            for (int j = 0; j < kSpellMasteryCount; ++j) s.effect[j] = num(12 + j);
+            for (int j = 0; j < kTownTypeCount; ++j) s.chance[j] = num(16 + j);
+            for (int j = 0; j < kSpellMasteryCount; ++j) s.aiValue[j] = num(25 + j);
+            for (int j = 0; j < kSpellMasteryCount; ++j) s.description[j] = cell(29 + j);
         }
     }
     return true;
 }
+
+namespace {
+using A = content::ArtifactId;
+using content::Raw;
+constexpr int kTomeOfFireMagic = Raw(A::TomeOfFireMagic), kTomeOfAirMagic = Raw(A::TomeOfAirMagic),
+              kTomeOfWaterMagic = Raw(A::TomeOfWaterMagic), kTomeOfEarthMagic = Raw(A::TomeOfEarthMagic),
+              kSeaCaptainsHat = Raw(A::SeaCaptainsHat), kSpellbindersHat = Raw(A::SpellbindersHat),
+              kArmageddonsBlade = Raw(A::ArmageddonsBlade), kTitansThunder = Raw(A::TitansThunder);
+constexpr size_t kSummonBoat = Raw(content::SpellId::SummonBoat), kScuttleBoat = Raw(content::SpellId::ScuttleBoat),
+                 kArmageddon = Raw(content::SpellId::Armageddon),
+                 kTitansLightningBolt = Raw(content::SpellId::TitansLightningBolt);
+constexpr int32_t kTopSpellLevel = 5;
+}  // namespace
 
 SpellSet ArtifactSpells(int artifact, const std::vector<SpellInfo>& spells) {
     SpellSet out;
@@ -97,23 +110,23 @@ SpellSet ArtifactSpells(int artifact, const std::vector<SpellInfo>& spells) {
             if (spells[size_t(s)].school & bit) out.set(size_t(s));
     };
     switch (artifact) {
-    case 86: bySchool(2); break;  // Tome of Fire Magic
-    case 87: bySchool(1); break;  // Tome of Air Magic
-    case 88: bySchool(4); break;  // Tome of Water Magic
-    case 89: bySchool(8); break;  // Tome of Earth Magic
-    case 123:                     // Sea Captain's Hat
-        out.set(0);
-        out.set(1);
+    case kTomeOfFireMagic: bySchool(kSpellSchoolFire); break;
+    case kTomeOfAirMagic: bySchool(kSpellSchoolAir); break;
+    case kTomeOfWaterMagic: bySchool(kSpellSchoolWater); break;
+    case kTomeOfEarthMagic: bySchool(kSpellSchoolEarth); break;
+    case kSeaCaptainsHat:
+        out.set(kSummonBoat);
+        out.set(kScuttleBoat);
         break;
-    case 124:  // Spellbinder's Hat
+    case kSpellbindersHat:
         for (int s = 0; s < kHeroSpellCount; ++s)
-            if (spells[size_t(s)].level == 5) out.set(size_t(s));
+            if (spells[size_t(s)].level == kTopSpellLevel) out.set(size_t(s));
         break;
-    case 128: out.set(26); break;  // Armageddon's Blade
-    case 135: out.set(57); break;  // Titan's Thunder
+    case kArmageddonsBlade: out.set(kArmageddon); break;
+    case kTitansThunder: out.set(kTitansLightningBolt); break;
     default: break;
     }
-    if (artifact != 135) out.reset(57);
+    if (artifact != kTitansThunder) out.reset(kTitansLightningBolt);
     return out;
 }
 

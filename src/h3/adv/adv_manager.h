@@ -72,11 +72,11 @@ struct AdvInputWorld {
     map::NewMapGame* game = nullptr;
     int32_t currentPlayer = 0;      // g_currentPlayer's index
     int32_t localPlayer = 0;        // game::getLocalPlayerGamePos (and getLocalPlayer's record)
-    std::array<uint8_t, 8> isLocal{};  // playerData +0xe1 (isLocalHuman: +0xe2 and this)
+    std::array<uint8_t, game::kPlayerCount> isLocal{};  // playerData +0xe1 (isLocalHuman: +0xe2 and this)
     int32_t mapWidth = 0, mapHeight = 0;  // g_mapWidth / g_mapHeight
     int32_t levels = 1;             // game::getNumMapLevels (the header's underground byte + 1)
     bool tutorial = false;          // game+0x1f69d
-    std::array<int8_t, 8> teams{};  // game+0x1f879: the players' teams (onSameTeam)
+    std::array<int8_t, game::kPlayerCount> teams{};  // game+0x1f879: the players' teams (onSameTeam)
     bool netMsgHandler = false;     // advManager +0x38 is set (network play)
     int32_t gameOver = 0;           // g_gameOver 0x6972b8
     bool turnExpired = false;       // g_turnDuration.isExpired()

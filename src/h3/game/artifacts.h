@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/content/ids.h"
 #include "h3/res/exe_image.h"
 #include "h3/res/text.h"
 
@@ -19,6 +20,7 @@ constexpr int kArtifactSlotCount = 19;      // bits: 0 head ... 8 feet, 9..12 mi
                                             // 17 spellbook, 18 misc 5
 constexpr int kArtifactPositionCount = 15;  // mask indices
 constexpr int kCombinationArtifactCount = 12;
+constexpr int kArtifactSetWords = (kArtifactCount + 31) / 32;  // 5: a bitset<144> of artifacts in u32 words
 
 // Allowed slot sets for each artifact position (bitset<19> in one u32; position 0 has no slot).
 extern const uint32_t kArtifactSlotMasks[kArtifactPositionCount];
@@ -26,7 +28,7 @@ extern const uint32_t kArtifactSlotMasks[kArtifactPositionCount];
 // Combination artifact: id and parts (bitset<144> in five u32).
 struct CombinationArtifact {
     int32_t id;
-    uint32_t parts[5];
+    uint32_t parts[kArtifactSetWords];
 };
 extern const CombinationArtifact kCombinationArtifacts[kCombinationArtifactCount];
 
@@ -36,6 +38,7 @@ struct ArtifactExeData {
     uint32_t disabledList = 0x63b98c;  // 3 x i32: disabled artifacts
     uint32_t spellList = 0x63b998;     // 9 x i32: artifacts with the "grants spells" flag
 };
+constexpr int kDisabledArtifactCount = 3, kSpellArtifactCount = 9;  // the lists' lengths
 
 // H3ArtifactSetup (0x20; +0x1e is padding).
 struct ArtifactInfo {

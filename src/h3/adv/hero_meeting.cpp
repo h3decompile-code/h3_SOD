@@ -9,14 +9,14 @@ constexpr int32_t kAngelicAlliance = 129;
 
 combat::AiArmy ArmyOf(const game::HeroState& h) {
     combat::AiArmy a;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         a.types[size_t(i)] = h.armyTypes[i];
         a.counts[size_t(i)] = h.armyCounts[i];
     }
     return a;
 }
 void SetArmy(game::HeroState& h, const combat::AiArmy& a) {
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         h.armyTypes[i] = a.types[size_t(i)];
         h.armyCounts[i] = a.counts[size_t(i)];
     }

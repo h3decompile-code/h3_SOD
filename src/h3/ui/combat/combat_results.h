@@ -20,8 +20,13 @@
 
 namespace h3::ui {
 
+// g_combatResult: the battle's outcome for the local side (the row of kCombatResultMusic).
+enum CombatResult : int32_t {
+    kResultWin = 0, kResultLose = 1, kResultDefendCastle = 2, kResultRetreat = 3, kResultSurrender = 4,
+    kResultLoseCastle = 5, kCombatResults = 6
+};
 // g_combatResultMusic: the MP3 of each g_combatResult.
-extern const char* const kCombatResultMusic[6];
+extern const char* const kCombatResultMusic[kCombatResults];
 
 struct CombatResultsInputs {
     const game::HeroState* attacker = nullptr;

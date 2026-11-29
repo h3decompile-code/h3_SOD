@@ -3,6 +3,7 @@
 #include <cmath>
 #include <optional>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/new_day.h"
 #include "h3/map/newmap_heroes.h"
 #include "h3/map/town_setup.h"
@@ -18,11 +19,23 @@ using game::HeroState;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr int kTower = 2, kInferno = 3, kCastle = 0, kDungeon = 5, kStronghold = 6, kFortress = 7;
-constexpr int kFort = 7, kCitadel = 8, kCastleBuilding = 9, kCapitolBuilding = 13, kBoatBuilt = 20, kLookout = 21;
-constexpr int kLibrary = 22, kGrail = 26, kSpecial21 = 21, kSpecial23 = 23, kCageOfWarlords = 17;
+using content::BuildingId;
+using content::Raw;
+using content::TownType;
+constexpr int kTower = Raw(TownType::Tower), kInferno = Raw(TownType::Inferno), kCastle = Raw(TownType::Castle),
+              kDungeon = Raw(TownType::Dungeon), kStronghold = Raw(TownType::Stronghold),
+              kFortress = Raw(TownType::Fortress);
+constexpr int kFort = Raw(BuildingId::Fort), kCitadel = Raw(BuildingId::Citadel), kCastleBuilding = Raw(BuildingId::Castle),
+              kCapitolBuilding = Raw(BuildingId::Capitol), kBoatBuilt = Raw(BuildingId::Ship),
+              kLookout = Raw(BuildingId::TowerLookoutTower);
+constexpr int kLibrary = Raw(BuildingId::TowerLibrary), kGrail = Raw(BuildingId::Grail),
+              kSpecial21 = Raw(BuildingId::Special21), kSpecial23 = Raw(BuildingId::Special23),
+              kCageOfWarlords = Raw(BuildingId::FortressCageOfWarlords);
+constexpr int kAttack = Raw(content::PrimarySkill::Attack), kDefense = Raw(content::PrimarySkill::Defense),
+              kSpellPower = Raw(content::PrimarySkill::SpellPower), kKnowledge = Raw(content::PrimarySkill::Knowledge);
 constexpr int kVictoryUpgradeTown = 3;
-constexpr uint32_t kStablesFlag = 0x2;
+constexpr uint32_t kStablesFlag = hero_flag::kStables;
+constexpr int32_t kTownSpecialBits = map::kTownListSize;  // hero::townSpecialGranted: bitset<48> by town number
 
 int32_t Ftol(double v) { return int32_t(int64_t(std::trunc(v))); }
 
@@ -41,7 +54,7 @@ game::OwnerTowns OwnerTownsOf(const map::NewMapGame& g, int32_t owner) {
 // hero::townSpecialGranted (+0x121, bitset<48>) by the town's number as a signed byte. nullopt: past 47 (throws).
 std::optional<bool> Visited(const HeroState& h, const TownState& t) {
     const int32_t n = int8_t(t.number);
-    if (uint32_t(n) >= 48) return std::nullopt;
+    if (uint32_t(n) >= kTownSpecialBits) return std::nullopt;
     return ((h.visitedTowns[n >> 5] >> (n & 31)) & 1) != 0;
 }
 void MarkVisited(HeroState& h, const TownState& t) {
@@ -64,15 +77,15 @@ std::optional<bool> CheckUpgradedTown(map::NewMapGame& g, const OwnershipContext
     if (t.owner == -1) return false;
     bool hall = false, fort = false;
     switch (int8_t(h.U8(0x54))) {
-    case 0: hall = Included(t, 11); break;
-    case 1: hall = Included(t, 12); break;
-    case 2: hall = Included(t, 13); break;
+    case 0: hall = Included(t, kTownHall); break;
+    case 1: hall = Included(t, kCityHall); break;
+    case 2: hall = Included(t, kCapitolBuilding); break;
     default: break;
     }
     switch (int8_t(h.U8(0x55))) {
-    case 0: fort = Included(t, 7); break;
-    case 1: fort = Included(t, 8); break;
-    case 2: fort = Included(t, 9); break;
+    case 0: fort = Included(t, kFort); break;
+    case 1: fort = Included(t, kCitadel); break;
+    case 2: fort = Included(t, kCastleBuilding); break;
     default: break;
     }
     if (!hall || !fort) return false;
@@ -89,7 +102,7 @@ std::optional<bool> CanBuy(const TownState& t, int32_t b, int32_t localPlayer, c
     if (!cost) return std::nullopt;
     if (localPlayer < 0 || localPlayer >= map::kPlayerCount) return std::nullopt;
     const map::PlayerState& p = g.players[size_t(localPlayer)];
-    for (int r = 0; r < 7; ++r)
+    for (int r = 0; r < game::kResourceCount; ++r)
         if (p.resources[size_t(r)] < cost->r[r]) return false;
     return true;
 }
@@ -130,14 +143,14 @@ int ApplySpecialBuildingEffect(map::NewMapGame& g, TownState& t, HeroState& h, T
     if (!due) return kNotReproduced;
     if (*due) {
         MarkVisited(h, t);
-        h.primarySkill[3] = mod::AddPrimary(h.primarySkill[3], 1);  // SoD_SP: 0x5bdea0
+        h.primarySkill[kKnowledge] = mod::AddPrimary(h.primarySkill[kKnowledge], 1);  // SoD_SP: 0x5bdea0
         message(h.owner, 582, 0x22, 1);
     }
     due = once(kInferno, kSpecial23);
     if (!due) return kNotReproduced;
     if (*due) {
         MarkVisited(h, t);
-        h.primarySkill[2] = mod::AddPrimary(h.primarySkill[2], 1);  // SoD_SP: 0x5bdf55
+        h.primarySkill[kSpellPower] = mod::AddPrimary(h.primarySkill[kSpellPower], 1);  // SoD_SP: 0x5bdf55
         message(h.owner, 583, 0x21, 1);
     }
     due = once(kDungeon, kSpecial23);
@@ -156,14 +169,14 @@ int ApplySpecialBuildingEffect(map::NewMapGame& g, TownState& t, HeroState& h, T
     if (*due) {
         message(h.owner, 585, 0x1f, 1);
         MarkVisited(h, t);
-        h.primarySkill[0] = mod::AddPrimary(h.primarySkill[0], 1);  // SoD_SP: 0x5be143
+        h.primarySkill[kAttack] = mod::AddPrimary(h.primarySkill[kAttack], 1);  // SoD_SP: 0x5be143
     }
     due = once(kFortress, kCageOfWarlords);
     if (!due) return kNotReproduced;
     if (*due) {
         message(h.owner, 586, 0x20, 1);
         MarkVisited(h, t);
-        h.primarySkill[1] = mod::AddPrimary(h.primarySkill[1], 1);  // SoD_SP: 0x5be224
+        h.primarySkill[kDefense] = mod::AddPrimary(h.primarySkill[kDefense], 1);  // SoD_SP: 0x5be224
     }
     return 0;
 }
@@ -264,9 +277,9 @@ int BuyBuilding(map::NewMapGame& g, int32_t town, int32_t b, TownBuyContext& c, 
         if (!c.tradeResources || c.tradeResources(t.owner, cost->r) != 0) return kNotReproduced;
         if (t.builtThisTurn) return 0;
     }
-    for (int r = 0; r < 7; ++r)
+    for (int r = 0; r < game::kResourceCount; ++r)
         if (p.resources[size_t(r)] < cost->r[r]) return 0;
-    for (int r = 0; r < 7; ++r) p.resources[size_t(r)] -= cost->r[r];
+    for (int r = 0; r < game::kResourceCount; ++r) p.resources[size_t(r)] -= cost->r[r];
     bought = true;
     return BuildBuilding(g, town, b, true, true, c);
 }

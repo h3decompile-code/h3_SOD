@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "h3/res/res_types.h"
+
 namespace h3::res {
 namespace {
 inline void St16(uint8_t* p, uint16_t v) { std::memcpy(p, &v, 2); }
@@ -9,7 +11,7 @@ inline bool IsBrace(uint8_t c) { return c == '{' || c == '}'; }
 }  // namespace
 
 Font::Font(const char* name, const FontSpec& spec, const uint8_t* bitmap, size_t bitmapSize)
-    : ResourceItem(name, 0x50), spec_(spec), bitmap_(bitmap, bitmap + bitmapSize) {}
+    : ResourceItem(name, res_type::kFont), spec_(spec), bitmap_(bitmap, bitmap + bitmapSize) {}
 
 std::unique_ptr<Font> Font::Parse(const char* name, const uint8_t* data, size_t len) {
     if (len < sizeof(FontSpec)) return nullptr;  // in the original - new with a negative size

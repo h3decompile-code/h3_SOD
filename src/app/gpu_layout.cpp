@@ -1,4 +1,5 @@
 #include "app/gpu_layout.h"
+#include "h3/content/text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -48,23 +49,27 @@ bool ApplyOutputOption(OutputSettings& s, const std::string& key, const std::str
     if (key == "mode") {
         if (v == "gdi" || v == "old") s.mode = OutputMode::kGdi;
         else if (v == "d3d11" || v == "gpu" || v == "new") s.mode = OutputMode::kD3D11;
-        else return error = "output mode '" + value + "' (gdi, d3d11)", false;
+        else
+            return error = h3::content::CoreText("settings.output.badMode", {{"value", value}}), false;
         return true;
     }
     if (key == "filter") {
         if (v == "nearest" || v == "point") s.filter = OutputFilter::kNearest;
         else if (v == "linear" || v == "bilinear" || v == "smooth") s.filter = OutputFilter::kLinear;
         else if (v == "sharp") s.filter = OutputFilter::kSharp;
-        else return error = "output filter '" + value + "' (nearest, linear, sharp)", false;
+        else
+            return error = h3::content::CoreText("settings.output.badFilter", {{"value", value}}), false;
         return true;
     }
     bool b = false;
-    if (!ParseBool(value, b)) return error = "output " + key + " '" + value + "' (1/0, on/off)", false;
+    if (!ParseBool(value, b))
+        return error = h3::content::CoreText("settings.output.badSwitch", {{"key", key}, {"value", value}}), false;
     if (key == "fullscreen") s.fullscreen = b;
     else if (key == "vsync") s.vsync = b;
     else if (key == "aspect") s.keepAspect = b;
     else if (key == "fps") s.fps = b;
-    else return error = "unknown output key " + key, false;
+    else
+        return error = h3::content::CoreText("settings.output.unknownKey", {{"key", key}}), false;
     return true;
 }
 
@@ -81,7 +86,8 @@ OutputSettings ResolveOutputSettings(const OutputArgs& ini, const OutputArgs& cm
             if (k.second->empty()) continue;
             std::string error;
             if (!ApplyOutputOption(s, k.first, *k.second, error))
-                warnings.push_back(std::string(a == &ini ? "h3_game.ini: " : "command line: ") + "bad " + error);
+                warnings.push_back(h3::content::CoreText(
+                    a == &ini ? "settings.badValue.ini" : "settings.badValue.commandLine", {{"error", error}}));
         }
     }
     return s;

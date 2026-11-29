@@ -2,12 +2,17 @@
 
 #include <cmath>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
 
-constexpr int32_t kBoat = 8, kHero = 34, kGrail = 36, kHole = 124;
-constexpr int32_t kWater = 8, kRock = 9;
+using O = content::ObjectType;
+using content::Raw;
+
+constexpr int32_t kBoat = Raw(O::Boat), kHero = Raw(O::Hero), kGrail = Raw(O::Grail), kHole = Raw(O::Hole);
+constexpr int32_t kWater = kTerrainWater, kRock = kTerrainRock;
 
 // (short)(word << 6) >> 6: the 10-bit signed coordinate in the low bits of a word.
 int32_t Signed10(uint32_t word) { return int16_t(uint16_t(word << 6)) >> 6; }
@@ -45,7 +50,7 @@ int MatchUndergroundGates(UndergroundGates& g) {
 }
 
 int IsDiggable(const MapCell& c, const DigContext& ctx) {
-    if (c.terrain == kWater || c.terrain == kRock || !(c.flags & 0x40)) return 0;
+    if (c.terrain == kWater || c.terrain == kRock || !(c.flags & kCellCanDig)) return 0;
     int32_t type = c.objectType;
     if (type == kHero) {
         const int32_t hero = int32_t(c.setup);
@@ -58,7 +63,7 @@ int IsDiggable(const MapCell& c, const DigContext& ctx) {
         const Boat& b = ctx.objects->boats[size_t(boat)];
         type = b.obscuring ? b.cellObjectType : 0;
     }
-    if (type == 3) {
+    if (type == kCoastObject) {
         for (const ObjectDraw& d : c.draws) {
             if (!ctx.objects || d.object >= ctx.objects->objects.size()) return kNotReproduced;
             const uint16_t t = ctx.objects->objects[d.object].templateIndex;

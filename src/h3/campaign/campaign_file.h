@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/map/h3m_header.h"
 #include "h3/map/h3m_io.h"
 
@@ -26,6 +27,7 @@ class ExeImage;
 namespace h3::campaign {
 
 constexpr int kCampaignMapCount = 21;       // g_campaignMapTraits
+constexpr int32_t kNoCampaign = kCampaignMapCount;  // the current campaign: none (SCampaign, g_game->m_campaign)
 constexpr int kCrossoverCreatures = 145;    // bitset<145>
 constexpr int kCrossoverArtifacts = 144;    // bitset<144>; files before version 6 hold 129 bits
 constexpr int kTownTypeCount = 9, kEventBuildingCount = 41;
@@ -67,10 +69,16 @@ struct Bonus {
     int32_t value = 0;
     int32_t amount = 0;
     int32_t town = 0;
-    std::array<int8_t, 4> skills{};  // the primary skill bonus
+    std::array<int8_t, game::kPrimarySkillCount> skills{};  // the primary skill bonus
 };
 
 // ECampaignStartOptionType: 0 none, 1 bonuses, 2 crossover heroes, 3 starting heroes.
+enum StartOptionType : int32_t {
+    kStartOptionNone = 0,
+    kStartOptionBonus = 1,
+    kStartOptionCrossover = 2,
+    kStartOptionHero = 3,
+};
 struct StartOption {
     StartOption();  // TCampaignStartHeroOption::TCampaignStartHeroOption GOG 0x4883d0 (the others are expanded)
     StartOption(const StartOption&) = default;
@@ -108,7 +116,7 @@ struct Scenario {
     std::optional<MapText> prologue, epilogue;
     bool retainXp = false, retainPrimary = false, retainSecondary = false, retainSpellbook = false,
          retainArtifacts = false;
-    std::array<int32_t, 8> crossoverHeroCount{};  // m_heroesStatus: the map header's default placeholders per player
+    std::array<int32_t, game::kPlayerCount> crossoverHeroCount{};  // m_heroesStatus: the map header's default placeholders per player
     std::vector<int32_t> placeholders;            // the map header's hero placeholders
     std::bitset<kCrossoverCreatures> crossoverCreatures;
     std::bitset<kCrossoverArtifacts> crossoverArtifacts;

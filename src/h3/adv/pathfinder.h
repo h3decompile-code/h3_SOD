@@ -12,7 +12,7 @@
 //    0x44c260 (0x44caf0), armyGroup::getCreatureTotal 0x44aa90 (0x44b320), type_obscuring_object::restoreCell
 //    0x4d7950 (0x4d7660) and obscureCell 0x4d7840 (0x4d7550), game::getTownId 0x4bb530 (0x4bb630),
 //    game::getUndergroundGateExit 0x4cdb00 (0x4cdc00).
-// Search types: 0 the movement arrows of the human player (H3AdventureManager::MovementCalculationsMouse 0x419400);
+// Search types (type_search_type, homm3-decomp findpath.h; kSearchNormal .. kSearchAiAlternate below): 0 the movement arrows of the human player (H3AdventureManager::MovementCalculationsMouse 0x419400);
 // 1 aiChooseDestination 0x42e0b0 (0x42df80); 2 the other heroes' reach in markDestinations 0x42f570 (0x42f440);
 // 3 aiMarkDangerZones 0x42de50 and type_town_threat_checker::checkTowns 0x4280e0; 4 and 5 the AI's own destination
 // search (findAllDestinations 0x42edd0 (0x42eca0) -> markDestinations: type 4 with the adventure spells when
@@ -33,12 +33,14 @@
 #include "h3/adv/ai_value.h"
 #include "h3/adv/visit_state.h"
 #include "h3/game/adventure_data.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/game/town_data.h"
 #include "h3/game/town_state.h"
 #include "h3/map/h3m_map.h"
 #include "h3/map/h3m_objects.h"
 #include "h3/map/h3m_quests.h"
+#include "h3/map/player_record.h"
 #include "h3/map/newmap_gates_grail.h"
 
 namespace h3::adv {
@@ -47,12 +49,23 @@ namespace h3::adv {
 // 4-bit field). The original builds most of them in stack slots, so bits 10..15 and 30..31 are often stack garbage;
 // every comparison masks them (kPointMask).
 constexpr uint32_t kPointMask = 0x3fff03ffu;
+constexpr uint32_t kPointXMask = 0x3ffu;        // bits 0..9: x
+constexpr uint32_t kPointYMask = 0x3ff0000u;    // bits 16..25: y
+constexpr uint32_t kPointZMask = 0x3c000000u;   // bits 26..29: z
+constexpr int kPointYShift = 16, kPointZShift = 26;
+constexpr int32_t kPointCoordBits = 0x3ff;      // a coordinate's 10-bit field
+constexpr int32_t kPointLevelBits = 0xf;        // the level's 4-bit field
+constexpr uint32_t kPointLevelOfHigh = kPointZMask >> kPointYShift;  // 0x3c00: z in the upper half-word
+// The "no point" the searches start from (x 0xff, y 0xff, z 0xf): no monster / no exit found.
+constexpr uint32_t kSearchNoPoint = 0x3cff00ffu;
+constexpr int32_t kSearchNoPointX = 0xff;
 inline int32_t PointX(uint32_t p) { return int32_t(int16_t(uint16_t(p << 6))) >> 6; }
 inline int32_t PointY(uint32_t p) { return int32_t(int16_t(uint16_t((p >> 16) << 6))) >> 6; }
 inline int32_t PointZ(uint32_t p) { return int32_t(int16_t(uint16_t((p >> 16) << 2))) >> 12; }
 inline bool SamePoint(uint32_t a, uint32_t b) { return ((a ^ b) & kPointMask) == 0; }
 inline uint32_t MakePoint(int32_t x, int32_t y, int32_t z) {
-    return uint32_t(x & 0x3ff) | uint32_t(y & 0x3ff) << 16 | uint32_t(z & 0xf) << 26;
+    return uint32_t(x & kPointCoordBits) | uint32_t(y & kPointCoordBits) << kPointYShift |
+           uint32_t(z & kPointLevelBits) << kPointZShift;
 }
 // advManager::getCell(type_point) GOG 0x412bd0: the cell index of a packed point - cell 0 when type_point::isValid
 // GOG 0x4b1330 refuses it (x or y outside 0..width-1 / 0..height-1; z is not tested), else (z·size + y)·size + x of
@@ -68,12 +81,19 @@ inline uint32_t MouseMapPoint(uint32_t radarOrigin, int32_t hoverX, int32_t hove
     return MakePoint(PointX(radarOrigin) + hoverX, PointY(radarOrigin) + hoverY, PointZ(radarOrigin));
 }
 
+// type_search_type: the search types described at the top of this file.
+constexpr int32_t kSearchNormal = 0, kSearchAiTreasure = 1, kSearchAiAllied = 2, kSearchAiEnemy = 3, kSearchAi = 4,
+                  kSearchAiAlternate = 5;
+
 // The eight directions (0x678150 (0x677170): {dx, dy, 16, 0} each): 0 up, then clockwise. Directions 0, 1, 7 lead
 // up, 3, 4, 5 down.
 struct Direction {
     int8_t dx, dy;
 };
-extern const std::array<Direction, 8> kDirections;
+constexpr int kDirectionCount = 8;
+constexpr uint32_t kUpDirections = 0x83;    // directions 0, 1, 7 (as bits 1 << direction)
+constexpr uint32_t kDownDirections = 0x38;  // directions 3, 4, 5
+extern const std::array<Direction, kDirectionCount> kDirections;
 // The native terrain of each town type, index town + 1 (0x6436a4 (0x64267c)): -1 for neutral creatures (town -1).
 extern const std::array<int32_t, 10> kTownNativeTerrain;
 
@@ -109,6 +129,7 @@ enum : uint32_t {
     kCellDirection = 0xF000, // bits 12..15: the direction it was reached in
     kCellDoorOffset = 0x3FF0000,  // bits 16..25: the Dimension Door offset (dx 5 bits, dy 5 bits)
 };
+constexpr int kCellGoesOnShift = 10, kCellParentStopsShift = 11, kCellDirectionShift = 12, kCellDoorOffsetShift = 16;
 
 // searchArray. The cell arrays hold two layers per level: layer 0 for records with kCellGoesOn, layer 1 for the rest;
 // index ((layer + 2·z)·height + y)·width + x with the search's global map size.
@@ -148,7 +169,7 @@ struct SearchAi {
     // aiGetValueOfArtifact 0x433aa0 (0x433970)({artifact, -1}, player): artifact quests of quest guards
     // (AiValueOfArtifactForPlayer, h3/adv/ai_artifact.h).
     ArtifactValue valueOfArtifact;
-    std::array<AiPlayer, 8> players{};      // resources, the AI's resource values, shipyards
+    std::array<AiPlayer, game::kPlayerCount> players{};  // resources, the AI's resource values, shipyards
     int32_t playerId = 0;                   // [0x69ccf4] (0x69bd18): the current player's number (summonable boats)
     GameDate date;                          // quest deadlines
     const std::vector<map::QuestGuard>* questGuards = nullptr;  // NewfullMap+0x70
@@ -177,18 +198,18 @@ struct SearchWorld {
     const game::HeroTables* tables = nullptr;       // getMobility, isWieldingArtifact, the creatures' towns
     const game::HeroWorld* heroWorld = nullptr;     // getMobility; mapKind (getNativeTerrain)
     int32_t mapWidth = 0, mapHeight = 0;            // globals 0x6783c8, 0x6783cc (0x6773e8, 0x6773ec)
-    std::array<int8_t, 8> teams{};                  // game+0x1f879: the team of each player
+    std::array<int8_t, game::kPlayerCount> teams{};  // game+0x1f879: the team of each player
     std::array<int8_t, game::kHeroCount> heroOwner{};  // game+0x4df18
-    std::array<uint8_t, 8> keymasters{};            // game+0x4e364: per keymaster colour, the players who visited
+    std::array<uint8_t, game::kPlayerCount> keymasters{};  // game+0x4e364: per keymaster colour, the players who visited
     const VisitState* visits = nullptr;             // what a keymaster colour past 7 reads (KeymasterByte); null: refused
     SearchFlags* advFlags = nullptr;                // the advManager's search flags; null: the caller's
     uint8_t playerBit = 0;                          // u8 0x69cd10 (0x69bd34): the bit of the current player
     struct Player {                                 // playerData (game+0x20ad0 + i·0x168)
         int8_t townCount = 0;                       // +0x3e
-        std::array<int8_t, 48> towns{};             // +0x40
+        std::array<int8_t, map::kTownListSize> towns{};  // +0x40
         uint8_t isHuman = 0;                        // +0xe2
     };
-    std::array<Player, 8> players{};
+    std::array<Player, game::kPlayerCount> players{};
     int32_t currentPlayer = 0;                      // [0x69ccfc] (0x69bd20) points at players[currentPlayer]
     // Type 3: the exits of the monoliths and whirlpools (randomizeEvents), the subterranean gates.
     std::array<std::vector<uint32_t>, 8> oneWayExits;  // game+0x4e6fc + 16·subtype: type 44 entrances

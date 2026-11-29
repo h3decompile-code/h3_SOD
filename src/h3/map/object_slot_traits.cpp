@@ -1,5 +1,7 @@
 #include "h3/map/object_slot_traits.h"
 
+#include "h3/content/ids.h"
+
 namespace h3::map {
 
 int SlotTraitsBitCount(uint32_t mask) {
@@ -24,7 +26,7 @@ void DestroySlotTraits(ObjectSlotTraits& traits) { traits.kind = ObjectSlotTrait
 std::optional<bool> TerrainSlotContains(int32_t terrainType, const ObjectTypeRecord& objectType) {
     if (objectType.group != 0) return false;
     const uint32_t t = uint32_t(terrainType);
-    if (t >= 10) return std::nullopt;  // std::_Xran GOG 0x404400: bitset::operator[]'s range check
+    if (t >= content::IdTraits<content::Terrain>::kOriginalCount) return std::nullopt;  // std::_Xran GOG 0x404400: bitset::operator[]'s range check
     if (!(objectType.editorTerrains & (1u << (t & 31)))) return false;
     return SlotTraitsBitCount(objectType.editorTerrains) <= 3;
 }

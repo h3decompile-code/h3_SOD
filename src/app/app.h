@@ -43,10 +43,16 @@
 namespace h3::combat {
 struct Battle;
 }
+namespace h3::mod {
+class ModRuntime;
+}
 
 namespace app {
 
 class Av;
+namespace control {
+class GameControl;
+}
 
 struct Options {
     std::string gameDir;
@@ -74,6 +80,12 @@ struct Options {
     // the intro that cannot be skipped): firstRun asks for that; otherwise a start is a later one (oldmain's intro,
     // skippable, unless the command line's /I0).
     bool firstRun = false;
+    // The control API's pipe (app/control, re/notes/mcp-control.md): --control NAME serves \\.\pipe\NAME. Empty: off.
+    std::string controlPipe;
+    // Third-party mods (app/mods.cpp, docs/mod-settings.md): the folder of the mod packages (--mods; default
+    // <game>\Mods) and how the Mods window fits long labels (--mod-labels cut|wrap; default cut, or H3_MODS_LABELS).
+    std::string modsDir;
+    std::string modLabels;
 };
 
 // objects.txt's records (TObjectTypeTable) and their image names.
@@ -210,6 +222,23 @@ public:
 
     // --- MenuHost ---
     uint32_t AvailableDiskSpace() override { return 0x7fffffff; }
+    // The main menu's Mods button (and the system options window's): the Mods window over the screen.
+    void OpenMods() override { OpenModsWindow(); }
+    // Third-party mods (app/mods.cpp): the packages of the mods folder loaded and validated (errors logged, a broken
+    // mod disabled), their texts added, h3_mod.ini read; the Mods window run modally and h3_mod.ini written after a
+    // change.
+    void LoadMods();
+    // The Mods window, callable from any screen (the main menu, the system options window, later the built-in
+    // settings window's Mods button: docs/mod-settings.md 14.2).
+    void OpenModsWindow();
+    // A mod's quick panel (14.1); OpenModPanelForKey: the panels whose hotkey is this key press (the adventure
+    // screen's keys come first: a chord the game uses opens nothing); true when one opened.
+    void OpenModPanel(int mod, int panel);
+    bool OpenModPanelForKey(int scanCode);
+    void FlushModLog();     // the mod runtime's lines into the log
+    void SyncModContext();  // the store's game context from gameReady
+    std::string modIniPath;
+    std::unique_ptr<h3::mod::ModRuntime> modRuntime;  // loads and unloads mods as their switches change
     // The menu's videos play through the playback host (app/av.h); without it, while the credits run, a
     // 15-frames-per-second tick stands for their video (creditsWait scrolls once per video frame and ends when the
     // video stops).
@@ -316,6 +345,8 @@ public:
     Platform platform;
     // The sound and video playback (app/av.h); null when off (App::Run keeps it only when it started).
     std::unique_ptr<Av> av;
+    // The control API (app/control/game_control.h) while h3_game runs with --control; null otherwise.
+    std::unique_ptr<control::GameControl> controlApi;
     StartupHost startupHost;
     GameData data;
     h3::ui::Ui ui;
@@ -392,6 +423,13 @@ public:
     // What the game loop is doing, for the logs and the two-instance test: "human <p>", "computer <p>",
     // "remote <p>" (another machine's human plays), "ready" (the wait for the players), "start" (the start events).
     std::string phase;
+    // phase changed (adventure.cpp sets it only through here) and onPhase told: the control API's turn events, which a
+    // computer turn that never pumps would otherwise hide.
+    void SetPhase(const std::string& p) {
+        phase = p;
+        if (onPhase) onPhase(phase);
+    }
+    std::function<void(const std::string&)> onPhase;
     // The battles the combat screen ran (the two-instance test compares both machines' outcomes).
     int battlesFought = 0, lastBattleWinner = -2;
     // A test aid (set while a local human's adventure screen runs): the hero teleported to a cell (as a spell's

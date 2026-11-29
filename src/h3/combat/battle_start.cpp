@@ -17,9 +17,50 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kCatapult = 0x91, kBallista = 0x92, kFirstAidTent = 0x93, kAmmoCart = 0x94;
+constexpr int32_t kCatapult = Raw(CreatureId::Catapult), kBallista = Raw(CreatureId::Ballista),
+                  kFirstAidTent = Raw(CreatureId::FirstAidTent), kAmmoCart = Raw(CreatureId::AmmoCart);
 constexpr uint32_t kInBoat = 0x40000;    // hero +0x105 bit 18
-constexpr int kTownTower = 2, kTownStronghold = 6, kTownFortress = 7;
+constexpr int kTownTower = Raw(TownType::Tower), kTownStronghold = Raw(TownType::Stronghold),
+              kTownFortress = Raw(TownType::Fortress);
+constexpr int32_t kPrimarySkillCap = 99;  // hero::getPrimarySkill caps a primary skill at 99
+// CombatContext::mapKind: 0 RoE, 1 AB, 2 SoD.
+constexpr int32_t kMapAB = 1, kMapSoD = 2;
+// The cell's flags (BattleSite::flags, the map cell's +0x0c).
+constexpr uint32_t kSiteBeach = 0x200, kSiteEntrance = 0x1000;
+// type_point: x in bits 0..9, y in bits 16..25, z in bits 26..29 (a signed 4-bit field).
+constexpr int kPointYShift = 16, kPointZShift = 26;
+// advManager::moreTreesNear: the kind of scenery around the battle site (BattleSite::trees).
+constexpr int32_t kTreesDeadVegetation = 0, kTreesMountains = 1, kTreesForest = 2;
+// The war machines' and towers' deployment hexes (left / right side); the towers stand off the field.
+constexpr int32_t kCatapultHex = 0x77;
+constexpr int32_t kBallistaHexLeft = 0x33, kBallistaHexRight = 0x43;
+constexpr int32_t kFirstAidTentHexLeft = 0x99, kFirstAidTentHexRight = 0xa9;
+constexpr int32_t kAmmoCartHexLeft = 0x12, kAmmoCartHexRight = 0x20;
+constexpr int32_t kKeepHex = 0xfe, kUpperTowerHex = 0xff, kLowerTowerHex = 0xfb;
+// generateMap: the hexes' screen geometry (pixels; an odd row is shifted half a hex left).
+constexpr int32_t kHexWidthPx = 44, kHexHalfWidthPx = 22, kRowHeightPx = 42;
+constexpr int32_t kHexLeftPx = 36, kHexCenterXPx = 58;  // column 0 of an even row
+constexpr int32_t kHexTopPx = 86, kHexBottomPx = 128, kHexFootBottomPx = 138;  // row 0
+// obstacleBits: bit 2 a wall or obstacle; the low 6 bits any obstacle.
+constexpr uint8_t kObstacleBlocked = 2;
+constexpr int32_t kObstacleBitsMask = 0x3f;
+constexpr int32_t kObstacleShapes = 91;      // s_obstacleInfo rows (TPickANumber(0, 90))
+constexpr int32_t kElevationOverlays = 34;   // s_elevationOverlay rows (TPickANumber(0, 33))
+constexpr int32_t kWallSections = 18;        // s_wallTraits[town][18], the battle's wall levels
+constexpr int32_t kBattleSounds = 8;         // battle01..08.wav
+constexpr int32_t kCombatMusic = 4;          // combat01..04 music
+constexpr int32_t kGateRow = 5;              // the row of the gate hexes (kGateHex / 17)
+constexpr int32_t kLargeObstacleChance = 40;  // percent: a large obstacle (elevation overlay) is placed
+// placeObstacle: the anchors TPickANumber draws (row 1 column 1 .. row 9 column 15), the last column a shape may
+// reach, and the columns its cells must stay inside.
+constexpr int32_t kObstacleFirstHex = 0x12, kObstacleLastHex = 0xa8;
+constexpr int32_t kObstacleLastColumn = 15, kObstacleMinColumn = 3, kObstacleMaxColumn = 13;
+// The wall sections (s_wallTraits columns): the walls a castle strengthens and the towers' covers.
+constexpr int32_t kSectionUpperWall = 6, kSectionMidUpperWall = 8, kSectionMidLowerWall = 10, kSectionLowerWall = 12;
+constexpr int32_t kSectionKeepCover = 15, kSectionLowerTowerCover = 16, kSectionUpperTowerCover = 17;
+constexpr int32_t kTownTypes = content::IdTraits<TownType>::kOriginalCount;      // 9: the siege tables' rows
+constexpr int32_t kHeroClasses = content::IdTraits<HeroClass>::kOriginalCount;   // 18
+constexpr int32_t kCreatureTypes = content::IdTraits<CreatureId>::kOriginalCount;  // 150
 
 // TPickANumber(low, high): pick() takes Range(0, left - 1) as the rank among the numbers not taken yet; low - 1 when
 // none is left.
@@ -47,13 +88,13 @@ bool InBoat(const game::HeroState* h) { return h && (h->flags & kInBoat); }
 
 // hero::getPrimarySkill(2): the spell power, 1..99.
 int32_t HeroPower(const game::HeroState& h) {
-    const int8_t v = h.primarySkill[2];
-    return v > 99 ? 99 : v < 1 ? 1 : v;
+    const int8_t v = h.primarySkill[Raw(PrimarySkill::SpellPower)];
+    return v > kPrimarySkillCap ? kPrimarySkillCap : v < 1 ? 1 : v;
 }
 // hero::getPrimarySkill(0 / 1): attack and defense, 0..99.
 int32_t HeroSkill(const game::HeroState& h, int k) {
     const int8_t v = h.primarySkill[k];
-    return v > 99 ? 99 : v < 1 ? 0 : v;
+    return v > kPrimarySkillCap ? kPrimarySkillCap : v < 1 ? 0 : v;
 }
 
 bool Built(uint64_t mask, int building) { return (mask >> building) & 1; }
@@ -116,10 +157,10 @@ bool LoadStartConstants(const res::ExeImage& exe, const StartExeData& d, StartCo
         !read(d.boatHexes, out.boatHexes, sizeof out.boatHexes) || !read(d.archers, out.archers, sizeof out.archers) ||
         !read(d.moatDamage, out.moatDamage, sizeof out.moatDamage) || !shape(d.landMine, out.landMine))
         return false;
-    out.obstacles.assign(91, {});
+    out.obstacles.assign(kObstacleShapes, {});
     for (size_t i = 0; i < out.obstacles.size(); ++i)
         if (!shape(d.obstacles + uint32_t(i) * 0x14, out.obstacles[i])) return false;
-    out.overlays.assign(34, {});
+    out.overlays.assign(kElevationOverlays, {});
     for (size_t i = 0; i < out.overlays.size(); ++i) {
         const uint8_t* p = exe.At(d.overlays + uint32_t(i) * 0x44, 0x44);
         if (!p) return false;
@@ -142,15 +183,26 @@ std::optional<int32_t> MoreTreesNear(const map::MapBody& m, int32_t width, int32
             const int64_t i = (int64_t(z) * m.size + py) * m.size + px;
             if (i < 0 || uint64_t(i) >= m.cells.size()) return std::nullopt;
             switch (m.cells[size_t(i)].objectType) {
-            case 0x72: case 0x73: case 0x87: case 0x89: case 0x9b: case 0x9f: case 0xa0: ++trees; break;
-            case 0x77: ++dead; break;
-            case 0x7b: case 0x85: case 0x86: case 0x88: case 0x9d: case 0x9e: ++mountains; break;
+            case Raw(ObjectType::Brush):
+            case Raw(ObjectType::Bush):
+            case Raw(ObjectType::OakTrees):
+            case Raw(ObjectType::PineTrees):
+            case Raw(ObjectType::Trees):
+            case Raw(ObjectType::WillowTrees):
+            case Raw(ObjectType::YuccaTrees): ++trees; break;
+            case Raw(ObjectType::DeadVegetation): ++dead; break;
+            case Raw(ObjectType::Hill):
+            case Raw(ObjectType::Mound):
+            case Raw(ObjectType::Mountain):
+            case Raw(ObjectType::Outcropping):
+            case Raw(ObjectType::VolcanicTent):
+            case Raw(ObjectType::Volcano): ++mountains; break;
             default: break;
             }
         }
-    if (trees < dead && mountains < dead) return 0;
-    if (trees < mountains && dead < mountains) return 1;
-    return 2;
+    if (trees < dead && mountains < dead) return int32_t(kTreesDeadVegetation);
+    if (trees < mountains && dead < mountains) return int32_t(kTreesMountains);
+    return int32_t(kTreesForest);
 }
 
 std::optional<BattleSite> SiteAt(const map::MapBody& m, const map::MapObjects& s,
@@ -166,7 +218,7 @@ std::optional<BattleSite> SiteAt(const map::MapBody& m, const map::MapObjects& s
     site.y = int16_t(y);
     site.z = int16_t(z);
     // getMapObject / getMapExtraInfo: a hero's cell reads what is under a visible hero, a boat's what it obscures.
-    if (cell.objectType == 0x22) {
+    if (cell.objectType == Raw(ObjectType::Hero)) {
         if (cell.setup >= heroes.size()) return std::nullopt;
         const game::HeroState& h = heroes[cell.setup];
         site.objectType = h.isVisible ? h.objectTypeUnder : 0;
@@ -201,6 +253,7 @@ constexpr uint32_t kGogWallTraits = 0x66d848;      // combatManager::s_wallTrait
 constexpr uint32_t kGogArcherTraits = 0x63cf88;    // combatManager::s_archerTraits[9], 0x20 each
 constexpr uint32_t kGogCreatureTraits = 0x6703b8;  // akCreatureTypeTraits[150], 0x74 each (+0x0c m_sprite_name)
 constexpr uint32_t kGogImageBase = 0x400000, kGogImageEnd = 0x6b6000;  // SizeOfImage: every page inside is mapped
+constexpr uint32_t kFirstMappedAddress = 0x10000, kKernelHalf = 0x80000000u;  // the null page's end; the kernel's half
 constexpr uint32_t kGogClassTraits = 0x67d868;     // akHeroClassTraits[18], 0x40 each (+0 m_townType)
 constexpr uint32_t kGogTerrainBackgrounds = 0x63d2f0;  // g_terrainCombatBackgrounds[10][3]
 constexpr uint32_t kGogHeroSprites = 0x63bd40;     // g_combatHeroSprites[9][2], 0x10 each (+0 m_defName)
@@ -233,12 +286,13 @@ const uint8_t* GogFixed(const res::ExeImage& exe, uint32_t va, size_t n) {
             if (off >= 4 && off + n <= 0x6c) return exe.At(va, n);
         }
     // akCreatureTypeTraits[0..149].m_sprite_name: the crtraits.txt parser rewrites the names and numbers, not it.
-    if (n == 4 && va >= kGogCreatureTraits && va < kGogCreatureTraits + 150 * 0x74 &&
+    if (n == 4 && va >= kGogCreatureTraits && va < kGogCreatureTraits + kCreatureTypes * 0x74 &&
         (va - kGogCreatureTraits) % 0x74 == 0x0c)
         return exe.At(va, n);
     // akHeroClassTraits[0..17].m_townType: the hctraits.txt parser sets the name, aggression and chances, not it
     // (herodefs.cpp:355).
-    if (n == 4 && va >= kGogClassTraits && va < kGogClassTraits + 18 * 0x40 && (va - kGogClassTraits) % 0x40 == 0)
+    if (n == 4 && va >= kGogClassTraits && va < kGogClassTraits + kHeroClasses * 0x40 &&
+        (va - kGogClassTraits) % 0x40 == 0)
         return exe.At(va, n);
     return nullptr;
 }
@@ -252,7 +306,7 @@ uint32_t GogU32(const uint8_t* p) {
 // A pointer the original reads through: below 0x10000 or from 0x80000000 it faults (the null page, the kernel's
 // half: the exe is not large address aware), inside the image it is mapped, elsewhere the process's layout decides.
 OorRead GogAddress(uint32_t p) {
-    if (p < 0x10000 || p >= 0x80000000u) return OorRead::Faults;
+    if (p < kFirstMappedAddress || p >= kKernelHalf) return OorRead::Faults;
     return p >= kGogImageBase && p < kGogImageEnd ? OorRead::Runs : OorRead::Unknown;
 }
 
@@ -294,15 +348,17 @@ bool LoadOorSiegeRows(const res::ExeImage& exe, StartConstants& out) {
     auto u32 = GogU32;
     auto name = GogAddress;
     out.oorExe = &exe;
-    if (!exe.AtReadOnly(kGogArcherTraits, 9 * 0x20) || !exe.At(kGogWallTraits, 9 * 18 * 0x24)) return false;
-    for (int32_t type = -128; type < 128; ++type) {
-        if (type >= 0 && type <= 8) continue;
-        OorSiegeRow& row = out.oorSiege[size_t(type + 128)];
-        const uint32_t walls = kGogWallTraits + uint32_t(type) * 18 * 0x24;
+    if (!exe.AtReadOnly(kGogArcherTraits, kTownTypes * 0x20) ||
+        !exe.At(kGogWallTraits, kTownTypes * kWallSections * 0x24))
+        return false;
+    for (int32_t type = -kSignedByteBias; type < kSignedByteBias; ++type) {
+        if (type >= 0 && type <= Raw(TownType::Conflux)) continue;
+        OorSiegeRow& row = out.oorSiege[size_t(type + kSignedByteBias)];
+        const uint32_t walls = kGogWallTraits + uint32_t(type) * kWallSections * 0x24;
         // loadIcons: the sections in order, each section's five names in order (a type outside 0..8 is not the
         // Stronghold the RoE moat rule skips); the first fault or unknown read ends it.
         row.icons = OorRead::Runs;
-        for (uint32_t w = 0; w < 18 && row.icons == OorRead::Runs; ++w)
+        for (uint32_t w = 0; w < kWallSections && row.icons == OorRead::Runs; ++w)
             for (uint32_t i = 0; i < 5; ++i) {
                 const uint8_t* p = fixed(walls + w * 0x24 + 8 + 4 * i, 4);
                 if (!p) {  // run-time memory (all the rows lie inside the image)
@@ -316,7 +372,7 @@ bool LoadOorSiegeRows(const res::ExeImage& exe, StartConstants& out) {
                 }
             }
         row.hitPointsKnown = true;
-        for (uint32_t w = 0; w < 18; ++w) {
+        for (uint32_t w = 0; w < kWallSections; ++w) {
             const uint8_t* p = fixed(walls + w * 0x24 + 0x20, 2);
             if (!p) {
                 row.hitPointsKnown = false;
@@ -330,7 +386,7 @@ bool LoadOorSiegeRows(const res::ExeImage& exe, StartConstants& out) {
         if (!a) return false;
         std::memcpy(row.archer, a, sizeof row.archer);
         const uint32_t spriteAt = kGogCreatureTraits + uint32_t(row.archer[0]) * 0x74 + 0x0c;
-        if (spriteAt < 0x10000 || spriteAt >= 0x80000000u) {
+        if (spriteAt < kFirstMappedAddress || spriteAt >= kKernelHalf) {
             row.archers = OorRead::Faults;
         } else if (const uint8_t* sp = fixed(spriteAt, 4)) {
             row.archers = name(u32(sp));
@@ -348,49 +404,51 @@ std::optional<bool> DetermineCombatTerrain(Battle& b, const BattleSite& site, co
     f.specialTerrain = -1;
     b.onBoats = 0;
     b.antiMagicGarrison = 0;
-    const bool entrance = (site.flags & 0x1000) != 0;
+    const bool entrance = (site.flags & kSiteEntrance) != 0;
     int32_t terrain;
     // The map point's z (a signed 4-bit field of type_point).
-    int32_t z = int32_t((b.mapPoint >> 26) & 0xf);
+    int32_t z = int32_t((b.mapPoint >> kPointZShift) & 0xf);
     if (z & 8) z -= 16;
     if (f.hasTown) {
         // town::getNativeTerrain: the table by the signed char type, unchecked (a hacked type reads the words around).
-        terrain = c.constants->townNativeTerrain[int8_t(f.townType) + 128];
-    } else if (InBoat(f.heroes[0]) || InBoat(f.heroes[1]) || (site.objectType == 0x55 && entrance) ||
-               (site.objectType == 0x18 && entrance)) {
-        terrain = 8;  // water: a battle on boats
+        terrain = c.constants->townNativeTerrain[int8_t(f.townType) + kSignedByteBias];
+    } else if (InBoat(f.heroes[0]) || InBoat(f.heroes[1]) ||
+               (site.objectType == Raw(ObjectType::Shipwreck) && entrance) ||
+               (site.objectType == Raw(ObjectType::DerelictShip) && entrance)) {
+        terrain = Raw(Terrain::Water);  // water: a battle on boats
         b.onBoats = 1;
     } else if (z > 0) {
-        terrain = 6;  // subterranean
-    } else if (site.objectType == 0x35 && entrance) {
+        terrain = Raw(Terrain::Subterranean);  // subterranean
+    } else if (site.objectType == Raw(ObjectType::Mine) && entrance) {
         if (!site.mines || site.extraInfo >= site.mines->size()) return std::nullopt;
         const MineInfo& mine = (*site.mines)[site.extraInfo];
-        if (mine.type == 6 || mine.type == 4 || mine.abandoned) {
-            terrain = 6;
-        } else if (site.flags & 0x200) {
-            f.specialTerrain = 0;
-            terrain = 1;  // a beach: sand
+        if (mine.type == Raw(content::Resource::Gold) || mine.type == Raw(content::Resource::Crystal) ||
+            mine.abandoned) {
+            terrain = Raw(Terrain::Subterranean);
+        } else if (site.flags & kSiteBeach) {
+            f.specialTerrain = kSpecialNone;
+            terrain = Raw(Terrain::Sand);  // a beach: sand
         } else {
             terrain = int8_t(site.terrain);
         }
-    } else if (site.flags & 0x200) {
-        f.specialTerrain = 0;
-        terrain = 1;
+    } else if (site.flags & kSiteBeach) {
+        f.specialTerrain = kSpecialNone;
+        terrain = Raw(Terrain::Sand);
     } else {
         terrain = int8_t(site.terrain);
     }
     f.landType = terrain;
-    switch (site.specialTerrain) {
-    case 0x15: f.specialTerrain = 2; break;   // cursed ground
-    case 0x21: b.antiMagicGarrison = site.objectIndex == 1; break;
-    case 0x2e: f.specialTerrain = 1; break;   // magic plains
-    case 0xde: f.specialTerrain = 5; break;   // clover field
-    case 0xe0: f.specialTerrain = 4; break;   // evil fog
-    case 0xe2: f.specialTerrain = 7; break;   // fiery fields
-    case 0xe3: f.specialTerrain = 3; break;   // holy ground
-    case 0xe4: f.specialTerrain = 6; break;   // lucid pools
-    case 0xe5: f.specialTerrain = 9; break;   // magic clouds
-    case 0xe7: f.specialTerrain = 8; break;   // rocklands
+    switch (FromRaw<ObjectType>(site.specialTerrain)) {
+    case ObjectType::CursedGround: f.specialTerrain = kSpecialCursedGround; break;
+    case ObjectType::Garrison: b.antiMagicGarrison = site.objectIndex == 1; break;  // subtype 1: anti-magic
+    case ObjectType::MagicPlains1: f.specialTerrain = kSpecialMagicPlains; break;
+    case ObjectType::CloverField: f.specialTerrain = kSpecialCloverField; break;
+    case ObjectType::EvilFog: f.specialTerrain = kSpecialEvilFog; break;
+    case ObjectType::FieryFields: f.specialTerrain = kSpecialFieryFields; break;
+    case ObjectType::HolyGrounds: f.specialTerrain = kSpecialHolyGround; break;
+    case ObjectType::LucidPools: f.specialTerrain = kSpecialLucidPools; break;
+    case ObjectType::MagicClouds: f.specialTerrain = kSpecialMagicClouds; break;
+    case ObjectType::Rocklands: f.specialTerrain = kSpecialRocklands; break;
     default: break;
     }
     return true;
@@ -400,15 +458,15 @@ std::optional<bool> DetermineCombatTerrain(Battle& b, const BattleSite& site, co
 int32_t BackgroundCode(Battle& b, const BattleSite& site) {
     const BattleField& f = b.field;
     int32_t code;
-    if (f.siege > 0) {
+    if (f.siege > kSiegeNone) {
         code = kSiegeBackground + int8_t(f.townType);
-    } else if (f.specialTerrain != -1 && f.specialTerrain != 0) {
+    } else if (f.specialTerrain != -1 && f.specialTerrain != kSpecialNone) {
         code = kMagicBackground + f.specialTerrain;
     } else if (InBoat(f.heroes[0]) && InBoat(f.heroes[1])) {
         code = kBoatBackground;
     } else if (b.onBoats) {
         code = kDeckBackground;
-    } else if (f.specialTerrain == 0) {
+    } else if (f.specialTerrain == kSpecialNone) {
         code = kBeachBackground;
     } else {
         code = f.landType * 3 + site.trees;
@@ -424,14 +482,14 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
     g.combatSeed = in.seed;
     g.lastSeed = uint32_t(in.x) * 0x1aed3u + uint32_t(in.y) * 0x28f79u + 0x13ea1u;  // sRand keeps its seed
     rng.Seed(g.lastSeed);
-    b.mapPoint = (uint32_t(uint16_t(in.site.x)) & 0x3ff) | ((uint32_t(uint16_t(in.site.y)) & 0x3ff) << 16) |
-                 ((uint32_t(uint16_t(in.site.z)) & 0xf) << 26);
+    b.mapPoint = (uint32_t(uint16_t(in.site.x)) & 0x3ff) | ((uint32_t(uint16_t(in.site.y)) & 0x3ff) << kPointYShift) |
+                 ((uint32_t(uint16_t(in.site.z)) & 0xf) << kPointZShift);
     b.autoRetreat = 1;
     BattleField& f = b.field;
     b.playerIds[0] = in.heroes[0] ? in.heroes[0]->owner : -1;
     f.heroes = {in.heroes[0], in.heroes[1]};
     b.playerIds[1] = in.rightPlayer;
-    for (size_t side = 0; side < 2; ++side) {
+    for (size_t side = 0; side < kSides; ++side) {
         b.hasArmyGroup[side] = true;
         b.armyGroupTypes[side] = in.groupTypes[side];
         b.armyGroupCounts[side] = in.groupCounts[side];
@@ -441,7 +499,7 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
             b.localHuman[side] = 0;
             b.angelicAlliance[side] = 0;
         } else {
-            if (p >= 8) return std::nullopt;
+            if (p >= map::kPlayerCount) return std::nullopt;
             b.notAi[side] = in.players[size_t(p)].human;
             b.localHuman[side] = in.players[size_t(p)].localHuman;
             // playerData::hasGivenArtifact GOG 0x4bacb0 (the Angelic Alliance): the caller's, in players[].
@@ -452,7 +510,7 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
         b.turnSinceLastEnchanter[side] = 30000;
     }
     if (!in.town) {
-        f.siege = 0;
+        f.siege = kSiegeNone;
         b.moatSecond = 0;
         f.hasMoat = 0;
         f.hasTown = false;
@@ -464,21 +522,21 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
         f.townBuilt2 = t.built2;
         f.townLegal = t.legal;
         // The fort (7), citadel (8) and castle (9) in the built mask, tested in that order.
-        const bool moat = !(t.type == kTownTower || (t.type == kTownStronghold && c.mapKind < 2));
-        if (Built(t.built, 7)) {
-            f.siege = 1;
+        const bool moat = !(t.type == kTownTower || (t.type == kTownStronghold && c.mapKind < kMapSoD));
+        if (Built(t.built, Raw(BuildingId::Fort))) {
+            f.siege = kSiegeFort;
             b.moatSecond = 0;
             f.hasMoat = 0;
-        } else if (Built(t.built, 8) || Built(t.built, 9)) {
-            f.siege = Built(t.built, 8) ? 2 : 3;
+        } else if (Built(t.built, Raw(BuildingId::Citadel)) || Built(t.built, Raw(BuildingId::Castle))) {
+            f.siege = Built(t.built, Raw(BuildingId::Citadel)) ? kSiegeCitadel : kSiegeCastle;
             f.hasMoat = moat;
             b.moatSecond = t.type == kTownFortress;
         } else {
-            f.siege = 0;
+            f.siege = kSiegeNone;
             b.moatSecond = 0;
             f.hasMoat = 0;
         }
-        f.siegeKind = 3;  // the drawbridge up
+        f.siegeKind = kDrawbridgeUp;  // the drawbridge up
     }
     if (!DetermineCombatTerrain(b, in.site, c)) return std::nullopt;
     b.surrounded = in.surrounded;
@@ -487,8 +545,8 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
     // pointers). Only a town's native terrain can be outside 0..9: a town type outside 0..8 without a fort reads the
     // .rdata words around the native terrain table (oor-close-siege), 78 of the 247 values none of the ten. The entry
     // address faults (the null page, the kernel's half) or is somewhere ours does not model: refused.
-    if (f.siege == 0 && f.specialTerrain == -1 && !(InBoat(f.heroes[0]) && InBoat(f.heroes[1])) && !b.onBoats &&
-        (f.landType < 0 || f.landType > 9)) {
+    if (f.siege == kSiegeNone && f.specialTerrain == -1 && !(InBoat(f.heroes[0]) && InBoat(f.heroes[1])) &&
+        !b.onBoats && (f.landType < Raw(Terrain::Dirt) || f.landType > Raw(Terrain::Rock))) {
         const uint32_t entry = kGogTerrainBackgrounds + uint32_t(f.landType) * 12 + uint32_t(in.site.trees) * 4;
         g.originalFaults = in.start && in.start->oorExe && GogAddress(entry) == OorRead::Faults;
         return std::nullopt;
@@ -499,9 +557,11 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
 // combatManager::initializeArchers 0x466c50.
 void InitializeArchers(Battle& b, const StartConstants& k) {
     for (TowerState& t : b.towers) t = TowerState{};
-    if (b.field.siege < 2) return;
+    if (b.field.siege < kSiegeCitadel) return;
     const int8_t type = int8_t(b.field.townType);
-    const int32_t* traits = type >= 0 && type <= 8 ? k.archers[type] : k.oorSiege[size_t(type + 128)].archer;
+    const int32_t* traits = type >= 0 && type <= Raw(TownType::Conflux)
+                                ? k.archers[type]
+                                : k.oorSiege[size_t(type + kSignedByteBias)].archer;
     auto set = [&](TowerState& t, int32_t x, int32_t y) {
         t.kind = traits[0];
         t.sprites = true;
@@ -512,7 +572,7 @@ void InitializeArchers(Battle& b, const StartConstants& k) {
         t.frame = 0;
     };
     set(b.towers[0], traits[1], traits[2]);
-    if (b.field.siege == 3) {
+    if (b.field.siege == kSiegeCastle) {
         set(b.towers[1], traits[3], traits[4]);
         set(b.towers[2], traits[5], traits[6]);
     }
@@ -520,15 +580,16 @@ void InitializeArchers(Battle& b, const StartConstants& k) {
 
 // combatManager::generateMap 0x4642d0.
 void GenerateMap(Battle& b) {
-    for (int32_t row = 0; row < 11; ++row)
+    for (int32_t row = 0; row < kHexRows; ++row)
         for (int32_t col = 0; col < kHexColumns; ++col) {
             const size_t i = size_t(row * kHexColumns + col);
-            const int16_t shift = (row & 1) ? -22 : 0;
-            b.squareX[i] = int16_t(col * 44 + shift + 58);
-            b.squareY[i] = int16_t(row * 42 + 128);
-            const int16_t left = int16_t(col * 44 + shift + 36);
-            b.squareRect[i] = {left, int16_t(row * 42 + 86), int16_t(left + 44), int16_t(row * 42 + 128),
-                               int16_t(row * 42 + 138)};
+            const int16_t shift = (row & 1) ? -kHexHalfWidthPx : 0;
+            b.squareX[i] = int16_t(col * kHexWidthPx + shift + kHexCenterXPx);
+            b.squareY[i] = int16_t(row * kRowHeightPx + kHexBottomPx);
+            const int16_t left = int16_t(col * kHexWidthPx + shift + kHexLeftPx);
+            b.squareRect[i] = {left, int16_t(row * kRowHeightPx + kHexTopPx), int16_t(left + kHexWidthPx),
+                               int16_t(row * kRowHeightPx + kHexBottomPx),
+                               int16_t(row * kRowHeightPx + kHexFootBottomPx)};
             b.field.obstacleBits[i] = 0;
             b.obstacleIndex[i] = -1;
             b.field.cellSide[i] = -1;
@@ -545,8 +606,8 @@ std::optional<bool> LoadArmies(Battle& b, bool surrounded, const StartInputs& in
     // not ported: army::loadResources GOG 0x43d9f0 — the stacks' sprites and sounds (the combat screen loads them).
     const StartConstants& k = *in.start;
     BattleField& f = b.field;
-    for (int32_t side = 0; side < 2; ++side) {
-        for (int32_t slot = 0; slot < 20; ++slot) {
+    for (int32_t side = 0; side < kSides; ++side) {
+        for (int32_t slot = 0; slot < kSideStacks; ++slot) {
             const StackRef r{int8_t(side), int8_t(slot)};
             BattleStack& s = b.At(r);
             s.count = 0;
@@ -564,14 +625,14 @@ std::optional<bool> LoadArmies(Battle& b, bool surrounded, const StartInputs& in
         int32_t layout = -1;  // armyGroup::getNumArmies - 1
         for (int32_t t : types) layout += t != -1;
         int32_t placed = 0;
-        for (int32_t i = 0; i < 7; ++i) {
+        for (int32_t i = 0; i < kHeroArmySlots; ++i) {
             if (types[size_t(i)] == -1) continue;
             int32_t hex;
             if (surrounded) {
                 hex = k.deploySurrounded[side][placed];
             } else {
                 const int32_t ordinal = grouped ? k.deployGrouped[layout][placed] : k.deploySpread[layout][placed];
-                if (ordinal < 0 || ordinal > 6) return std::nullopt;
+                if (ordinal < 0 || ordinal > kHeroArmySlots - 1) return std::nullopt;
                 hex = k.deployHexes[side][ordinal];
             }
             if (!Deploy(b, side, placed, types[size_t(i)], counts[size_t(i)], hero, hex, i, c)) return std::nullopt;
@@ -579,39 +640,43 @@ std::optional<bool> LoadArmies(Battle& b, bool surrounded, const StartInputs& in
         }
         if (hero && !surrounded) {
             const game::HeroTables& t = *c.tables;
-            if (f.siege > 0 && side == 0) {
-                if (!Deploy(b, 0, placed, kCatapult, 1, hero, 0x77, -1, c)) return std::nullopt;
+            if (f.siege > kSiegeNone && side == 0) {
+                if (!Deploy(b, 0, placed, kCatapult, 1, hero, kCatapultHex, -1, c)) return std::nullopt;
                 ++placed;
             }
-            if (game::WearsArtifact(*hero, 4, t) && (f.siege == 0 || side != 1)) {
-                if (!Deploy(b, side, placed, kBallista, 1, hero, side ? 0x43 : 0x33, -1, c)) return std::nullopt;
+            if (game::WearsArtifact(*hero, Raw(ArtifactId::Ballista), t) && (f.siege == kSiegeNone || side != 1)) {
+                if (!Deploy(b, side, placed, kBallista, 1, hero, side ? kBallistaHexRight : kBallistaHexLeft, -1, c))
+                    return std::nullopt;
                 ++placed;
             }
-            if (game::WearsArtifact(*hero, 6, t)) {
-                if (!Deploy(b, side, placed, kFirstAidTent, 1, hero, side ? 0xa9 : 0x99, -1, c)) return std::nullopt;
+            if (game::WearsArtifact(*hero, Raw(ArtifactId::FirstAidTent), t)) {
+                const int32_t tentHex = side ? kFirstAidTentHexRight : kFirstAidTentHexLeft;
+                if (!Deploy(b, side, placed, kFirstAidTent, 1, hero, tentHex, -1, c))
+                    return std::nullopt;
                 ++placed;
             }
-            if (game::WearsArtifact(*hero, 5, t)) {
-                if (!Deploy(b, side, placed, kAmmoCart, 1, hero, side ? 0x20 : 0x12, -1, c)) return std::nullopt;
+            if (game::WearsArtifact(*hero, Raw(ArtifactId::AmmoCart), t)) {
+                if (!Deploy(b, side, placed, kAmmoCart, 1, hero, side ? kAmmoCartHexRight : kAmmoCartHexLeft, -1, c))
+                    return std::nullopt;
                 ++placed;
             }
         }
-        if (side == 1 && f.siege > 1) {
+        if (side == 1 && f.siege > kSiegeFort) {
             // town::calcNumLevelArchers: 4 + the buildings both legal and built (the battle's town masks).
             game::TownState town;
             town.buildable = f.townLegal;
             town.built = f.townBuilt;
             int32_t archers = 0, archerLevel = 0;
             game::CalcNumLevelArchers(town, archers, archerLevel);
-            if (!Deploy(b, 1, placed, kArrowTower, archers, hero, 0xfe, -1, c)) return std::nullopt;
+            if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kKeepHex, -1, c)) return std::nullopt;
             b.towers[0].armySlot = placed;
             ++placed;
-            if (f.siege == 3) {
+            if (f.siege == kSiegeCastle) {
                 archers = (archers + 1) / 2;
-                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, 0xff, -1, c)) return std::nullopt;
+                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kUpperTowerHex, -1, c)) return std::nullopt;
                 b.towers[2].armySlot = placed;
                 ++placed;
-                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, 0xfb, -1, c)) return std::nullopt;
+                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kLowerTowerHex, -1, c)) return std::nullopt;
                 b.towers[1].armySlot = placed;
                 ++placed;
             }
@@ -631,33 +696,41 @@ std::optional<bool> InitNonVisualVars(Battle& b, const StartInputs& in, const Co
     b.castleAttackDone = 0;
     game::HeroState* defender = in.heroes[1];
     if (defender) {
-        b.originalAttack = HeroSkill(*defender, 0);
-        b.originalDefense = HeroSkill(*defender, 1);
+        b.originalAttack = HeroSkill(*defender, Raw(PrimarySkill::Attack));
+        b.originalDefense = HeroSkill(*defender, Raw(PrimarySkill::Defense));
         b.originalPower = HeroPower(*defender);
         b.originalMana = defender->spellPoints;
         if (f.hasTown) {
             auto add = [&](int k, int v) { defender->primarySkill[k] = int8_t(defender->primarySkill[k] + v); };
             // SoD_SP's FixPrimaryOverflow skips a bonus by the skill each hook tests (mod::SkipTownCombatBonus).
             const auto skip = [&](int k, int8_t from) { return mod::SkipTownCombatBonus(defender->primarySkill[k], from); };
-            switch (int8_t(f.townType)) {
-            case 2:
-                if (Built(f.townBuilt, 26)) defender->spellPoints = int16_t(defender->spellPoints + 150);
+            constexpr int kAttack = Raw(PrimarySkill::Attack), kDefense = Raw(PrimarySkill::Defense),
+                          kPower = Raw(PrimarySkill::SpellPower);
+            switch (FromRaw<TownType>(int8_t(f.townType))) {
+            case TownType::Tower:
+                if (Built(f.townBuilt, Raw(BuildingId::Grail)))
+                    defender->spellPoints = int16_t(defender->spellPoints + 150);
                 break;
-            case 3:
-                if (Built(f.townBuilt2, 21) && !skip(2, 126)) add(2, 2);  // SoD_SP: 0x463976
+            case TownType::Inferno:
+                if (Built(f.townBuilt2, Raw(BuildingId::Special21)) && !skip(kPower, 126))
+                    add(kPower, 2);  // SoD_SP: 0x463976
                 break;
-            case 5:
-                if (Built(f.townBuilt, 26) && !skip(2, 116)) add(2, 12);  // SoD_SP: 0x4639a4
+            case TownType::Dungeon:
+                if (Built(f.townBuilt, Raw(BuildingId::Grail)) && !skip(kPower, 116))
+                    add(kPower, 12);  // SoD_SP: 0x4639a4
                 break;
-            case 6:
-                if (Built(f.townBuilt, 26) && !skip(0, 108)) add(0, 20);  // SoD_SP: 0x4639d2
+            case TownType::Stronghold:
+                if (Built(f.townBuilt, Raw(BuildingId::Grail)) && !skip(kAttack, 108))
+                    add(kAttack, 20);  // SoD_SP: 0x4639d2
                 break;
-            case 7:
-                if (Built(f.townBuilt2, 21) && !skip(1, 126)) add(0, 2);  // SoD_SP: 0x4639fc
-                if (Built(f.townBuilt2, 22) && !skip(0, 126)) add(1, 2);  // SoD_SP: 0x463a2f
-                if (Built(f.townBuilt2, 26)) {  // SoD_SP: 0x463a64
-                    if (!skip(0, 117)) add(0, 10);
-                    if (!skip(1, 117)) add(1, 10);
+            case TownType::Fortress:
+                if (Built(f.townBuilt2, Raw(BuildingId::Special21)) && !skip(kDefense, 126))
+                    add(kAttack, 2);  // SoD_SP: 0x4639fc
+                if (Built(f.townBuilt2, Raw(BuildingId::Special22)) && !skip(kAttack, 126))
+                    add(kDefense, 2);  // SoD_SP: 0x463a2f
+                if (Built(f.townBuilt2, Raw(BuildingId::Grail))) {  // SoD_SP: 0x463a64
+                    if (!skip(kAttack, 117)) add(kAttack, 10);
+                    if (!skip(kDefense, 117)) add(kDefense, 10);
                 }
                 break;
             default: break;
@@ -697,7 +770,7 @@ std::optional<bool> InitNonVisualVars(Battle& b, const StartInputs& in, const Co
     GenerateMap(b);
     if (!LoadArmies(b, b.surrounded != 0, in, c)) return std::nullopt;
     // checkNativeTerrain (inlined).
-    for (size_t side = 0; side < 2; ++side) {
+    for (size_t side = 0; side < kSides; ++side) {
         b.onNativeTerrain[side] = 0;
         for (int32_t i = 0; i < b.stackCount[side]; ++i)
             if (b.stacks[side][size_t(i)].onNativeTerrain) {
@@ -717,32 +790,32 @@ namespace {
 std::optional<bool> PlaceRandomObstacle(Battle& b, const ObstacleShape& shape, int16_t id, const CombatContext& c,
                                         Random& rng) {
     const BattleField& f = b.field;
-    Picker picker(0x12, 0xa8);
+    Picker picker(kObstacleFirstHex, kObstacleLastHex);
     for (;;) {
         const int32_t hex = picker.Pick(rng);
-        if (hex < 0x12) return false;
-        const int32_t row = hex / 17, col = hex % 17;
-        if (row < shape.minRow || col == 0 || shape.width + col > 15) continue;
-        if (f.obstacleBits[size_t(hex)] & 0x3f) continue;
+        if (hex < kObstacleFirstHex) return false;
+        const int32_t row = hex / kHexColumns, col = hex % kHexColumns;
+        if (row < shape.minRow || col == 0 || shape.width + col > kObstacleLastColumn) continue;
+        if (f.obstacleBits[size_t(hex)] & kObstacleBitsMask) continue;
         bool overlap = false;
         for (int8_t off : shape.cells) {
             int32_t cell = off + hex;
-            if ((row & 1) && !((cell / 17) & 1)) --cell;
-            const int32_t cc = cell % 17;
-            if (cc < 3 || cc > 13) {
+            if ((row & 1) && !((cell / kHexColumns) & 1)) --cell;
+            const int32_t cc = cell % kHexColumns;
+            if (cc < kObstacleMinColumn || cc > kObstacleMaxColumn) {
                 overlap = true;
                 break;
             }
             if (cell < 0 || cell >= kHexCount) return std::nullopt;
-            if (f.obstacleBits[size_t(cell)] & 0x3f) {
+            if (f.obstacleBits[size_t(cell)] & kObstacleBitsMask) {
                 overlap = true;
                 break;
             }
         }
         if (overlap) continue;
-        if (c.mapKind < 2 && f.siege >= 2 && int8_t(f.townType) == kTownStronghold) {
+        if (c.mapKind < kMapSoD && f.siege >= kSiegeCitadel && int8_t(f.townType) == kTownStronghold) {
             int32_t wall = c.constants->wallColumns[row];
-            if (wall == 0x60) wall = 0x5d;
+            if (wall == kDrawbridgeHex) wall = 0x5d;
             if (wall - 2 <= shape.width + hex) continue;
         }
         if (!AddObstacle(b, shape.cells, uint8_t(hex), -1, 1, 0, 0, -1, hex, 2, id)) return std::nullopt;
@@ -754,7 +827,7 @@ std::optional<bool> PlaceRandomObstacle(Battle& b, const ObstacleShape& shape, i
 // hexes (up to 25, -1 ends) are blocked and counted, +0x53a0 keeps it.
 int32_t PlaceLargeObstacle(Battle& b, uint32_t terrainMask, uint32_t specialMask, const StartConstants& k,
                            Random& rng) {
-    Picker picker(0, 0x21);
+    Picker picker(0, kElevationOverlays - 1);
     int32_t id = picker.Pick(rng);
     for (;; id = picker.Pick(rng)) {
         if (id < 0) return 0;
@@ -764,63 +837,94 @@ int32_t PlaceLargeObstacle(Battle& b, uint32_t terrainMask, uint32_t specialMask
     int32_t count = 0;
     for (int16_t hex : k.overlays[size_t(id)].blocked) {
         if (hex == -1) break;
-        b.field.obstacleBits[size_t(hex)] |= 2;
+        b.field.obstacleBits[size_t(hex)] |= kObstacleBlocked;
         ++count;
     }
     b.largeObstacle = id;
     return count;
 }
 
+// SoD_SP's AnchorBug after setupAndLoadObstacles (HiHook 0x465e70, handler 0x10002f20): in single player each obstacle
+// of a listed shape loses the bit 0x01 on its anchor and puts it on one of its cells (mod::AnchorMoveOf). The handler
+// writes the cell unchecked: the shapes' minimum rows and widths keep it on the field for every anchor placeObstacle
+// draws (the Tower moat's land mines have no case).
+void AnchorBugMove(Battle& b) {
+    constexpr uint8_t kNotOrigin = 0xfe;  // all but obstacleBits 0x01
+    if (!mod::AnchorBugOn()) return;
+    for (const Battle::Obstacle& o : b.obstacles) {
+        mod::AnchorMove m;
+        if (!mod::AnchorMoveOf(o.shape, m)) continue;
+        const int32_t cell = mod::AnchorCell(o.anchor, m);
+        if (o.anchor >= kHexCount || cell < 0 || cell >= kHexCount) continue;  // not reached (see above)
+        b.field.obstacleBits[o.anchor] &= kNotOrigin;
+        b.field.obstacleBits[size_t(cell)] |= 1;
+        mod::NoteChange("AnchorBug");
+    }
+}
+
 }  // namespace
 
-// combatManager::setupAndLoadObstacles 0x466290.
+// combatManager::setupAndLoadObstacles 0x466290 (the original; SetupAndLoadObstacles adds SoD_SP's HiHook).
+std::optional<bool> SetupAndLoadObstaclesOriginal(Battle& b, const StartInputs& in, const CombatContext& c,
+                                                  Random& rng);
+
 std::optional<bool> SetupAndLoadObstacles(Battle& b, const StartInputs& in, const CombatContext& c, Random& rng) {
+    const std::optional<bool> r = SetupAndLoadObstaclesOriginal(b, in, c, rng);
+    if (r) AnchorBugMove(b);
+    return r;
+}
+
+// combatManager::setupAndLoadObstacles 0x466290.
+std::optional<bool> SetupAndLoadObstaclesOriginal(Battle& b, const StartInputs& in, const CombatContext& c,
+                                                  Random& rng) {
     const StartConstants& k = *in.start;
     BattleField& f = b.field;
     b.obstacleFrame = 0;
     b.largeObstacle = -1;
     if (b.surrounded) return true;
     const int8_t townType = int8_t(f.townType);
-    if (f.siege > 0) {
-        if (townType < 0 || townType > 8) {
+    if (f.siege > kSiegeNone) {
+        if (townType < 0 || townType > Raw(TownType::Conflux)) {
             // s_wallTraits[type] past its 9 rows: the static words OpenBattle's loadIcons check let through, else
             // run-time memory (not reproduced).
-            const OorSiegeRow& row = k.oorSiege[size_t(townType + 128)];
+            const OorSiegeRow& row = k.oorSiege[size_t(townType + kSignedByteBias)];
             if (!row.hitPointsKnown) return std::nullopt;
-            for (size_t w = 0; w < 18; ++w) b.wallLevel[w] = row.hitPoints[w];
+            for (size_t w = 0; w < kWallSections; ++w) b.wallLevel[w] = row.hitPoints[w];
         } else {
             if (!in.walls) return std::nullopt;
-            for (size_t w = 0; w < 18; ++w)
-                b.wallLevel[w] = (*in.walls)[size_t(townType) * 18 + w].hitPoints;
+            for (size_t w = 0; w < kWallSections; ++w)
+                b.wallLevel[w] = (*in.walls)[size_t(townType) * kWallSections + w].hitPoints;
         }
-        b.wallLevel[17] = 1;
-        b.wallLevel[16] = 1;
-        b.wallLevel[15] = 1;
+        b.wallLevel[kSectionUpperTowerCover] = 1;
+        b.wallLevel[kSectionLowerTowerCover] = 1;
+        b.wallLevel[kSectionKeepCover] = 1;
         b.wallFrame = b.wallLevel;
-        if (f.siege == 3) {
-            ++b.wallLevel[6];
-            ++b.wallLevel[8];
-            ++b.wallLevel[10];
-            ++b.wallLevel[12];
+        if (f.siege == kSiegeCastle) {
+            ++b.wallLevel[kSectionUpperWall];
+            ++b.wallLevel[kSectionMidUpperWall];
+            ++b.wallLevel[kSectionMidLowerWall];
+            ++b.wallLevel[kSectionLowerWall];
         }
-        for (int row = 0; row < 11; ++row) f.obstacleBits[c.constants->wallColumns[row]] |= 2;
-        if (f.siege > 1 && townType == kTownTower) {
+        for (int row = 0; row < kHexRows; ++row) f.obstacleBits[c.constants->wallColumns[row]] |= kObstacleBlocked;
+        if (f.siege > kSiegeFort && townType == kTownTower) {
             // A Tower's moat is a minefield: one mine per row but the gate's.
-            for (int row = 0; row < 11; ++row) {
-                if (row == 5) continue;
+            for (int row = 0; row < kHexRows; ++row) {
+                if (row == kGateRow) continue;
                 const int32_t hex = c.constants->moatA[row];
                 const game::HeroState* hero = f.heroes[1];
                 auto landMine = [&](int32_t power, int32_t level) -> std::optional<int32_t> {
                     //  combatManager::computeSpellDamage GOG 0x5a7890 (Land Mine, power, level) without a hero or
                     // target. m_effect[level] unchecked (game::SpellEffectAt).
-                    const std::optional<int32_t> effect = game::SpellEffectAt(*c.spells, 11, level);
+                    const std::optional<int32_t> effect = game::SpellEffectAt(*c.spells, Raw(SpellId::LandMine), level);
                     if (!effect) return std::nullopt;
-                    const game::SpellInfo& sp = (*c.spells)[11];
-                    return SpellDamageOnTarget(*effect + sp.power * power, 11, nullptr, nullptr, c);
+                    const game::SpellInfo& sp = (*c.spells)[Raw(SpellId::LandMine)];
+                    return SpellDamageOnTarget(*effect + sp.power * power, Raw(SpellId::LandMine), nullptr, nullptr, c);
                 };
-                auto heroLevel = [&]() { return adv::SpellExpertise(*hero, 11, f.specialTerrain, *c.tables); };
+                auto heroLevel = [&]() {
+                    return adv::SpellExpertise(*hero, Raw(SpellId::LandMine), f.specialTerrain, *c.tables);
+                };
                 int32_t damage;
-                if (c.mapKind < 2) {
+                if (c.mapKind < kMapSoD) {
                     std::optional<int32_t> d;
                     if (hero) {
                         const std::optional<int32_t> level = heroLevel();
@@ -845,23 +949,23 @@ std::optional<bool> SetupAndLoadObstacles(Battle& b, const StartInputs& in, cons
                     return std::nullopt;
             }
         }
-        if (c.mapKind > 1 || townType != kTownStronghold || f.siege < 2) return true;
+        if (c.mapKind > kMapAB || townType != kTownStronghold || f.siege < kSiegeCitadel) return true;
     }
-    if (f.landType == 8 && InBoat(f.heroes[0]) && InBoat(f.heroes[1])) {
-        for (int32_t hex : k.boatHexes) f.obstacleBits[size_t(hex)] |= 2;  // the two hulls
+    if (f.landType == Raw(Terrain::Water) && InBoat(f.heroes[0]) && InBoat(f.heroes[1])) {
+        for (int32_t hex : k.boatHexes) f.obstacleBits[size_t(hex)] |= kObstacleBlocked;  // the two hulls
         return true;
     }
-    const bool fortifiedStronghold = f.siege >= 2 && townType == kTownStronghold;
+    const bool fortifiedStronghold = f.siege >= kSiegeCitadel && townType == kTownStronghold;
     int32_t budget = fortifiedStronghold ? rng.Range(10, 16) : rng.Range(5, 12);
     uint32_t terrainMask = 0, specialMask = 0;
     if (f.specialTerrain != -1)
         specialMask = 1u << (f.specialTerrain & 31);
     else
         terrainMask = 1u << (f.landType & 31);
-    if (!fortifiedStronghold && rng.Range(1, 100) <= 40)
+    if (!fortifiedStronghold && rng.Range(1, kPercentMax) <= kLargeObstacleChance)
         budget -= PlaceLargeObstacle(b, terrainMask, specialMask, k, rng) / 2;
     int32_t placed = 0;
-    Picker picker(0, 90);
+    Picker picker(0, kObstacleShapes - 1);
     while (placed < budget) {
         int32_t id;
         for (;;) {
@@ -888,7 +992,8 @@ std::optional<bool> PlaceAllObstacles(Battle& b, const StartConstants& k, const 
         specialMask = 1u << (f.specialTerrain & 31);
     else
         terrainMask = 1u << (f.landType & 31);
-    Picker picker(0, 90);  // TPickANumber::TPickANumber GOG 0x50c6e0 (0, 90); Pick: TPickANumber::pick GOG 0x50c740
+    // TPickANumber::TPickANumber GOG 0x50c6e0 (0, 90); Pick: TPickANumber::pick GOG 0x50c740
+    Picker picker(0, kObstacleShapes - 1);
     for (;;) {
         int32_t id;
         for (;;) {
@@ -910,7 +1015,7 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
     if (!Runs(b)) return std::nullopt;
     const bool shown = Shown(b);
     g.mouseHexCleared = !shown;  // the option is restored only before the visible battle's fade in
-    if (shown) b.view->BattleOpening(rng.Range(1, 8) - 1);  // battle%02d.wav, the screen fades out
+    if (shown) b.view->BattleOpening(rng.Range(1, kBattleSounds) - 1);  // battle%02d.wav, the screen fades out
     // loadIcons: the heroes' animation frames; a town type outside 0..8 reads past the wall rows (OorSiegeRow), and
     // initializeArchers past the archer rows.
     b.heroFrameType = {};
@@ -920,21 +1025,22 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
         return std::nullopt;
     };
     const int8_t townType = int8_t(b.field.townType);
-    const bool oorTown = b.field.siege > 0 && (townType < 0 || townType > 8);
-    if (oorTown && in.start->oorSiege[size_t(townType + 128)].icons != OorRead::Runs)
-        return stop(in.start->oorSiege[size_t(townType + 128)].icons);
+    const bool oorTown = b.field.siege > kSiegeNone && (townType < 0 || townType > Raw(TownType::Conflux));
+    if (oorTown && in.start->oorSiege[size_t(townType + kSignedByteBias)].icons != OorRead::Runs)
+        return stop(in.start->oorSiege[size_t(townType + kSignedByteBias)].icons);
     // The heroes' pictures: a class outside 0..17 reads past the class rows (HeroSpriteRead). The 18 rows name towns
     // 0..8, whose pictures the archives hold.
     for (const game::HeroState* h : b.field.heroes) {
-        if (!h || (h->heroClass >= 0 && h->heroClass < 18)) continue;
+        if (!h || (h->heroClass >= 0 && h->heroClass < kHeroClasses)) continue;
         const int32_t sex = in.heroInfo && h->id >= 0 && size_t(h->id) < in.heroInfo->size()
                                 ? (*in.heroInfo)[size_t(h->id)].female
                                 : -1;
         const OorRead read = HeroSpriteRead(*in.start, h->heroClass, sex).read;
         if (read != OorRead::Runs) return stop(read);
     }
-    if (oorTown && b.field.siege >= 2 && in.start->oorSiege[size_t(townType + 128)].archers != OorRead::Runs)
-        return stop(in.start->oorSiege[size_t(townType + 128)].archers);
+    if (oorTown && b.field.siege >= kSiegeCitadel &&
+        in.start->oorSiege[size_t(townType + kSignedByteBias)].archers != OorRead::Runs)
+        return stop(in.start->oorSiege[size_t(townType + kSignedByteBias)].archers);
     InitializeArchers(b, *in.start);
     if (trace) trace->stage = 1;
     if (!InitNonVisualVars(b, in, c, g)) return std::nullopt;
@@ -944,8 +1050,8 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
     g.combatActive = b.combatCycleType;
     const game::HeroState* left = b.field.heroes[0];
     const game::HeroState* right = b.field.heroes[1];
-    const int32_t leftTactics = left ? left->secSkill[19] : 0;
-    const int32_t rightTactics = right ? right->secSkill[19] : 0;
+    const int32_t leftTactics = left ? left->secSkill[Raw(SecondarySkill::Tactics)] : 0;
+    const int32_t rightTactics = right ? right->secSkill[Raw(SecondarySkill::Tactics)] : 0;
     b.placementDepth = leftTactics - rightTactics;
     b.tacticsPhase = b.placementDepth != 0 && !b.surrounded;
     // A visible battle: the tactics side's hero (+0x54a4 set: a human's) places only with its tactics flag (+0x48 bit 1).
@@ -965,7 +1071,7 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
     b.waitPhase = 0;
     if (shown) {
         if (b.tacticsPhase) b.currentActiveSide = b.placementDepth <= 0;  // the placing side
-        b.view->BattleOpened(rng.Range(1, 4));  // the window, the first frame, combat%02d music
+        b.view->BattleOpened(rng.Range(1, kCombatMusic));  // the window, the first frame, combat%02d music
     }
     // resetCycleTimers reads the clock (timeGetTime): in a visible battle the time after the fade in.
     ResetCycleTimers(b, shown ? b.view->Time() : loop.now, rng);
@@ -980,7 +1086,7 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
         trace->deployed += b.stackCount[0] + b.stackCount[1];
         for (size_t i = obstaclesBefore; i < b.obstacles.size(); ++i)
             (b.obstacles[i].ownerSide == 1 ? trace->mines : trace->obstacles) += 1;
-        trace->boats = b.field.landType == 8 && InBoat(left) && InBoat(right) && !b.field.siege;
+        trace->boats = b.field.landType == Raw(Terrain::Water) && InBoat(left) && InBoat(right) && !b.field.siege;
         trace->stage = 4;
     }
     const std::optional<bool> next =

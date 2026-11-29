@@ -16,15 +16,27 @@
 
 namespace h3::adv {
 
+namespace {
+using content::CreatureId;
+// The RoE map's town-less upgraded elementals (LikeModifier).
+constexpr int32_t kIceElemental = content::Raw(CreatureId::IceElemental),
+                  kMagmaElemental = content::Raw(CreatureId::MagmaElemental),
+                  kStormElemental = content::Raw(CreatureId::StormElemental),
+                  kEnergyElemental = content::Raw(CreatureId::EnergyElemental);
+// A wandering monster's data (H3API H3MapMonster): count bits 0..11, then the disposition; bit 17 never flees, bit 31
+// a message / reward follows.
+constexpr uint32_t kMonsterCountMask = 0xfff, kMonsterNeverFlees = 0x20000;
+}  // namespace
+
 void NotifyMonsterDefeated(map::NewMapGame& g, uint32_t point, int32_t player) {
     for (map::Quest& q : g.map.map.objects.quests)
-        if (q.type == 4 && q.killer < 0 && SamePoint(q.target, point)) q.killer = player;
+        if (q.type == visit::kQuestDefeatMonster && q.killer < 0 && SamePoint(q.target, point)) q.killer = player;
 }
 
 void NotifyHeroDefeated(map::NewMapGame& g, int32_t heroId, int32_t player) {
     if (player < 0) return;
     for (map::Quest& q : g.map.map.objects.quests)
-        if (q.type == 3 && int32_t(q.target) == heroId) q.defeatedBy |= 1u << (uint32_t(player) & 31);
+        if (q.type == visit::kQuestDefeatHero && int32_t(q.target) == heroId) q.defeatedBy |= 1u << (uint32_t(player) & 31);
 }
 
 int WanderingMonster(VisitWorld& w, map::MapCell* cell, int32_t hero, uint32_t point, bool human) {
@@ -45,7 +57,7 @@ namespace {
 constexpr int32_t kMonsterJoin = 86, kMonstersInsulted = 87, kSellOutOne = 88, kSellOutPrefix = 89,
                   kSellOutMany = 90, kMonstersFlee = 91, kBackpackFull = 2;
 
-bool BaseElemental(int32_t t) { return t >= 0x70 && t <= 0x73; }
+bool BaseElemental(int32_t t) { return t >= kAirElemental && t <= kWaterElemental; }
 
 }  // namespace
 
@@ -93,12 +105,12 @@ int Visit::GuardsPrompt(const std::string& text, bool declineOnly) {
 // and the first creature's name or "creatures" (44) for several.
 std::string Visit::GuardsListPrompt(const map::Army& guards) {
     map::Army list;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         if (guards.types[i] == -1) continue;
         int slot = -1;
-        for (int k = 0; k < 7 && slot == -1; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
             if (list.types[k] == guards.types[i]) slot = k;
-        for (int k = 0; k < 7 && slot == -1; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
             if (list.types[k] == -1) slot = k;
         if (slot == -1) continue;
         list.types[slot] = guards.types[i];
@@ -126,9 +138,9 @@ std::string Visit::GuardsListPrompt(const map::Army& guards) {
 // count becomes 0 first). false: no slot.
 bool Visit::ArmyAdd(int32_t type, int32_t amount) {
     int slot = -1;
-    for (int k = 0; k < 7 && slot == -1; ++k)
+    for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
         if (h.armyTypes[k] == type) slot = k;
-    for (int k = 0; k < 7 && slot == -1; ++k)
+    for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
         if (h.armyTypes[k] == -1) slot = k;
     if (slot == -1) return false;
     h.armyTypes[slot] = type;
@@ -174,21 +186,24 @@ int32_t LikeModifier(const game::HeroState& h, int32_t creature, const game::Her
     const bool inTable = creature >= 0 && size_t(creature) < t.creatures->size();
     if (inTable && !(roe && visit::BaseElemental(creature)) && (*t.creatures)[size_t(creature)].town != -1) {
         like = game::CreatureUpgrade(creature, t);
-        if (like == -1 && !(roe && (creature == 0x7b || creature == 0x7f || creature == 0x7d || creature == 0x81))) {
+        if (like == -1 && !(roe && (creature == kIceElemental || creature == kStormElemental || creature == kMagmaElemental ||
+                                 creature == kEnergyElemental))) {
             // downgradedCreatureType GOG 0x47b220: the upgraded creature's base (the entry seven before it).
             const game::CreatureInfo& c = (*t.creatures)[size_t(creature)];
             const int32_t* table = t.constants->creatureUpgrades;
             int32_t index = c.level;
-            bool found = creature == table[c.town * 14 + index];
+            bool found = creature == table[c.town * game::kTownCreatureCount + index];
             if (!found) {
-                index = c.level + 7;
-                found = creature == table[c.town * 14 + index];
+                index = c.level + game::kDwellingLevelCount;
+                found = creature == table[c.town * game::kTownCreatureCount + index];
             }
-            like = found && index >= 7 ? table[c.town * 14 + index - 7] : -1;
+            like = found && index >= game::kDwellingLevelCount
+                       ? table[c.town * game::kTownCreatureCount + index - game::kDwellingLevelCount]
+                       : -1;
         }
     }
     int32_t kin = 0, army = 0;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         const int32_t n = h.armyCounts[k];
         if (n <= 0) continue;
         army = int32_t(uint32_t(army) + uint32_t(n));
@@ -209,14 +224,14 @@ int Visit::MonstersGiveReward() {
     if (index >= list.size()) return Refuse("monsters: a record past the list");
     const map::MonsterMessage& reward = list[index];
     if (reward.artifact != -1) {
-        if (game::BackpackArtifactCount(h, true) >= 64) {
+        if (game::BackpackArtifactCount(h, true) >= game::kBackpackSize) {
             if (human && Message(Event(kBackpackFull)) != 0) return kNotReproduced;
         } else {
             if (human && Dialog("", 1, 8, reward.artifact) == std::nullopt) return Refuse("a dialog without an answer");
             if (GiveArtifact(reward.artifact) != 0 || AiEquip() != 0) return kNotReproduced;
         }
     }
-    for (int r = 0; r < 7; ++r) {
+    for (int r = 0; r < game::kResourceCount; ++r) {
         const int32_t qty = reward.resources[r];
         if (qty == 0) continue;
         if (human && Dialog("", 1, r, qty) == std::nullopt) return Refuse("a dialog without an answer");
@@ -238,10 +253,10 @@ int Visit::MonsterWin() {
 // kill fade: no sample number drawn).
 int Visit::MonstersFight() {
     const int32_t type = int16_t(cell->objectSubtype);
-    int32_t number = int32_t(cell->setup & 0xfff);
+    int32_t number = int32_t(cell->setup & kMonsterCountMask);
     int winner = 0;
     if (CombatMonsterEvent(type, number, -1, 0, 0, -1, 0, 0, winner) != 0) return kNotReproduced;
-    cell->setup = (cell->setup & ~0xfffu) | (uint32_t(number) & 0xfff);
+    cell->setup = (cell->setup & ~kMonsterCountMask) | (uint32_t(number) & kMonsterCountMask);
     if (winner == 0) {
         if (MonstersGiveReward() != 0 || MonsterWin() != 0) return kNotReproduced;
     }
@@ -296,8 +311,8 @@ int Visit::MonstersJoin(bool wantToFight, bool& joined) {
 std::optional<bool> Visit::AiBribeMonsters(int32_t type, int32_t amount, int32_t cost) {
     combat::AiArmy a;
     int32_t left = int16_t(amount);
-    for (int i = 0; i < 7 && left > 0; ++i) {
-        const int32_t n = left / (7 - i);
+    for (int i = 0; i < game::kArmySlotCount && left > 0; ++i) {
+        const int32_t n = left / (game::kArmySlotCount - i);
         a.types[size_t(i)] = type;
         a.counts[size_t(i)] = n;
         left -= n;
@@ -306,7 +321,7 @@ std::optional<bool> Visit::AiBribeMonsters(int32_t type, int32_t amount, int32_t
     const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
     if (type < 0 || size_t(type) >= cr.size()) return std::nullopt;  // the army's AI value past the table: refused
     int32_t value = 0;
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < game::kArmySlotCount; ++i)
         if (a.types[size_t(i)] != -1)
             value = int32_t(uint32_t(value) + uint32_t(cr[size_t(type)].aiValue) * uint32_t(a.counts[size_t(i)]));
     const int32_t bribe = Ftol(double(value) - double(cost) * g.players[size_t(h.owner)].aiResourceValue[kGold]);
@@ -410,7 +425,7 @@ int Visit::WanderingMonster() {
         if (MonstersSellOut(wantToFight, joined) != 0) return kNotReproduced;
     }
     if (joined) return MonsterWin();
-    if (wantToFight || (data & 0x20000)) return MonstersFight();
+    if (wantToFight || (data & kMonsterNeverFlees)) return MonstersFight();
     return MonstersFlee();
 }
 

@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 
+#include "h3/content/ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/map/h3m_map.h"
 #include "h3/map/h3m_objects.h"
@@ -16,11 +17,13 @@ namespace h3::adv {
 // Movement cost per terrain (0..8, 9 rock: 0) and Pathfinding level (0..3), then the road rows 10..12 (dirt 75, gravel
 // 65, cobblestone 50): ENG 0x63e510, RUS 0x63d4f0. The original indexes it flat: level + 4·terrain.
 constexpr int kTerrainCostRows = 13;
-extern const std::array<int32_t, kTerrainCostRows * 4> kTerrainCost;
+constexpr int kCostLevels = content::IdTraits<content::SecondarySkillLevel>::kOriginalCount;  // 4: none .. expert
+extern const std::array<int32_t, kTerrainCostRows * kCostLevels> kTerrainCost;
 // The cost row of each road type 0..3 (0x63e5e0 (0x63d5c0)): 0, 10, 11, 12.
-extern const std::array<int32_t, 4> kRoadCostRow;
+constexpr int kRoadTypes = 4;  // none, dirt, gravel, cobblestone
+extern const std::array<int32_t, kRoadTypes> kRoadCostRow;
 // The flying / water-walking cost per spell level 0..3 (0x6778ac (0x6768cc)): 140, 140, 120, 100.
-extern const std::array<int32_t, 4> kSpellMoveCost;
+extern const std::array<int32_t, kCostLevels> kSpellMoveCost;
 // The diagonal factor √2 as a float (0x63e5f0 (0x63d5d0)).
 constexpr float kDiagonal = 1.41421354f;
 
@@ -57,8 +60,9 @@ std::optional<int32_t> CalcTerrainCost(const map::MapCell& c, uint32_t flags, in
 // aiExamineMap's statistics (globals 0x6818b0..0x6818d0 (0x6808b8..)): over the "can dig" (flag 0x40) non-rock cells,
 // the share of cells whose cost at Pathfinding level k is above 100 (counted while level k is still slow, so
 // rough[1] ≤ rough[0]), and the share of water cells. Doubles from x87 FILD/FDIV (0/0 gives NaN, as the original).
+constexpr int kRoughLevels = 3;  // Pathfinding none, basic, advanced
 struct AiTerrainStats {
-    std::array<double, 3> rough{};  // 0x6818b0
+    std::array<double, kRoughLevels> rough{};  // 0x6818b0
     double water = 0;               // 0x6818c8
 };
 

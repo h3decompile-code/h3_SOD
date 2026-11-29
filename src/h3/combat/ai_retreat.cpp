@@ -7,16 +7,30 @@
 #include "h3/combat/ai_values.h"
 #include "h3/combat/cast_spell.h"
 #include "h3/combat/siege.h"
+#include "h3/combat/spell_effects.h"
+#include "h3/combat/turn.h"
 
 namespace h3::combat {
 
 namespace {
 
-constexpr uint32_t kFlying = 1u << 1, kCatapultFlag = 1u << 5, kSummonedStack = 1u << 22, kDoneFlag = 1u << 26;
-constexpr int kShacklesOfWar = 0x7d, kStatesmansMedal = 0x42, kDiplomatsRing = 0x43, kAmbassadorsSash = 0x44;
-constexpr int kDiplomacySkill = 4;
-constexpr uint64_t kTavern = 1ull << 5, kSpecialBuilding = 1ull << 17;
-constexpr int kStronghold = 6;
+constexpr uint32_t kFlying = 1u << 1, kCatapultFlag = 1u << 5, kSummonedStack = kSummoned, kDoneFlag = kSkipsTurn;
+constexpr int kShacklesOfWar = Raw(ArtifactId::ShacklesOfWar), kStatesmansMedal = Raw(ArtifactId::StatesmansMedal),
+              kDiplomatsRing = Raw(ArtifactId::DiplomatsRing), kAmbassadorsSash = Raw(ArtifactId::AmbassadorsSash);
+constexpr int kDiplomacySkill = Raw(SecondarySkill::Diplomacy);
+constexpr uint64_t kTavern = 1ull << Raw(BuildingId::Tavern),
+                   kSpecialBuilding = 1ull << Raw(BuildingId::Special17);  // the Stronghold's Escape Tunnel
+constexpr int kStronghold = Raw(TownType::Stronghold);
+constexpr float kDiplomacyArtifactBonus = 0.1f;  // Statesman's Medal, Diplomat's Ring, Ambassador's Sash each
+constexpr float kMaxSurrenderDiscount = 0.9f;
+constexpr int32_t kRetreatSkipPercent = 50;       // difficulty 1: the computer considers retreat half the time
+constexpr int32_t kVictoryDefeatHero = 5;         // victoryType: defeat a hero
+constexpr int32_t kMinRetreatArtifactValue = 1000, kMinRetreatExperience = 2000;  // a hero worth saving
+constexpr int32_t kHeroHireCost = 2500;           // the gold kept back to hire the hero again
+constexpr double kUnmovedFactor = 1.2;            // a stack that has not acted this round
+constexpr double kTownDefenderFactor = 1.1;       // the defender in a town
+constexpr double kEnemyFactor = 1.1;              // the enemy side, rated higher
+constexpr int32_t kHardestDifficulty = 4;         // difficulty 0..4
 
 bool Wears(const game::HeroState* h, int artifact, const CombatContext& c) {
     return h && game::WearsArtifact(*h, artifact, *c.tables);
@@ -27,7 +41,7 @@ bool ValidSlot(int32_t side, int32_t index) { return side >= 0 && side <= 1 && i
 
 float FloatBits(uint32_t bits) {
     float f;
-    std::memcpy(&f, &bits, 4);
+    std::memcpy(&f, &bits, sizeof f);
     return f;
 }
 
@@ -36,8 +50,8 @@ float FloatBits(uint32_t bits) {
 std::optional<bool> FailedSiege(const Battle& b, const CombatContext& c) {
     const int32_t side = b.currentActiveSide;
     if (side < 0 || side > 1) return std::nullopt;
-    if (b.field.siege == 0) return false;
-    if (b.field.siegeKind != 3) return false;  // the drawbridge is not up
+    if (b.field.siege == kSiegeNone) return false;
+    if (b.field.siegeKind != kDrawbridgeUp) return false;  // the drawbridge is not up
     if (side == 1) return false;
     if (b.stackCount[size_t(side)] > kStacksPerSide || b.stackCount[size_t(1 - side)] > kStacksPerSide)
         return std::nullopt;
@@ -63,17 +77,17 @@ std::optional<bool> FailedSiege(const Battle& b, const CombatContext& c) {
 
 std::optional<double> SurrenderCostFactor(const game::HeroState& h, const CombatContext& c) {
     const int8_t skill = h.secSkill[kDiplomacySkill];
-    float factor = c.constants->diplomacy[skill + 128];
+    float factor = c.constants->diplomacy[skill + kSignedByteBias];
     if (skill > 0) {
         if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
         const game::HeroSpecialty& sp = (*c.tables->specialties)[size_t(h.id)];
-        if (sp.type == 0 && sp.bonusId == kDiplomacySkill)
-            factor = float((double(float(h.level)) * double(0.05f) + 1.0) * double(factor));
+        if (sp.type == Raw(SpecialtyType::Skill) && sp.bonusId == kDiplomacySkill)
+            factor = float((double(float(h.level)) * double(kLevelStep) + 1.0) * double(factor));
     }
-    if (Wears(&h, kStatesmansMedal, c)) factor = factor + 0.1f;
-    if (Wears(&h, kDiplomatsRing, c)) factor = factor + 0.1f;
-    if (Wears(&h, kAmbassadorsSash, c)) factor = factor + 0.1f;
-    if (factor > 0.9f) factor = 0.9f;
+    if (Wears(&h, kStatesmansMedal, c)) factor = factor + kDiplomacyArtifactBonus;
+    if (Wears(&h, kDiplomatsRing, c)) factor = factor + kDiplomacyArtifactBonus;
+    if (Wears(&h, kAmbassadorsSash, c)) factor = factor + kDiplomacyArtifactBonus;
+    if (factor > kMaxSurrenderDiscount) factor = kMaxSurrenderDiscount;
     return 1.0 - double(factor);  // left on the x87 stack, not rounded to a float
 }
 
@@ -81,12 +95,12 @@ std::optional<int32_t> SurrenderCost(const Battle& b, const CombatContext& c) {
     const int32_t side = b.currentActiveSide;
     if (side < 0 || side > 1) return std::nullopt;
     int32_t cost = 0;
-    for (int32_t slot = 0; slot < 20; ++slot) {
+    for (int32_t slot = 0; slot < kSideStacks; ++slot) {
         const BattleStack& s = b.stacks[size_t(side)][size_t(slot)];
         if (!Active(s) || (s.info.flags & kSummonedStack) || s.count <= s.foreverDead) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, s.type);  // the exe's row past the table (UI round 22)
         if (!row) return std::nullopt;
-        cost += (s.count - s.foreverDead) * row->cost[6];
+        cost += (s.count - s.foreverDead) * row->cost[Raw(content::Resource::Gold)];
     }
     const game::HeroState* hero = b.field.heroes[size_t(side)];
     if (!hero) return std::nullopt;  // a null read in the original
@@ -103,10 +117,10 @@ std::optional<bool> AiCheckRetreat(Battle& b, CombatSearch& s, const RetreatWorl
     if (!hero) return false;
     if (!b.notAi[size_t(side)]) {
         if (w.difficulty == 0) return false;
-        if (w.difficulty == 1 && rng.Range(1, 100) <= 50) return false;
+        if (w.difficulty == 1 && rng.Range(1, kPercentMax) <= kRetreatSkipPercent) return false;
     }
     if (Wears(b.field.heroes[0], kShacklesOfWar, c) || Wears(b.field.heroes[1], kShacklesOfWar, c)) return false;
-    if (w.victoryType == 5 && w.victoryHeroId == hero->id) return false;
+    if (w.victoryType == kVictoryDefeatHero && w.victoryHeroId == hero->id) return false;
     int32_t count = 0;
     bool besiegedTownOnly = false;
     if (w.towns.empty()) return false;
@@ -140,7 +154,7 @@ std::optional<bool> AiCheckRetreat(Battle& b, CombatSearch& s, const RetreatWorl
         if (!add(a)) return std::nullopt;
     for (const game::HeroArtifact& a : hero->backpack)
         if (!add(a)) return std::nullopt;
-    if (combatValue < 1000 && hero->experience < 2000) return false;
+    if (combatValue < kMinRetreatArtifactValue && hero->experience < kMinRetreatExperience) return false;
     const std::optional<int32_t> surrenderCost = SurrenderCost(b, c);
     if (!surrenderCost) return std::nullopt;
     if (!SimulateCombat(b, s, side, true, w.difficulty, k, c, rng)) return std::nullopt;
@@ -148,25 +162,25 @@ std::optional<bool> AiCheckRetreat(Battle& b, CombatSearch& s, const RetreatWorl
     bool alive = false;
     for (int32_t i = 0; i < b.stackCount[size_t(side)] && !alive; ++i) {
         const BattleStack& st = b.stacks[size_t(side)][size_t(i)];
-        if (st.info.flags & (kStackGone | kSiegeWeapon)) continue;
+        if (st.info.flags & (uint32_t(kStackGone) | kSiegeWeapon)) continue;
         if (StackHitPoints(st, true) > 0) alive = true;
     }
     if (!alive) return true;
-    if (w.gold < *surrenderCost + 2500) return false;
-    int32_t fightValues[2] = {};
-    for (int sd = 0; sd < 2; ++sd) {
+    if (w.gold < *surrenderCost + kHeroHireCost) return false;
+    int32_t fightValues[kSides] = {};
+    for (int sd = 0; sd < kSides; ++sd) {
         int32_t fightValue = 0;
-        for (int32_t i = 0; i < 20; ++i) {
+        for (int32_t i = 0; i < kSideStacks; ++i) {
             const BattleStack& st = b.stacks[size_t(sd)][size_t(i)];
             if (!Active(st)) continue;
             int32_t value = st.count * st.info.fightValue;
-            if (!(st.info.flags & kDoneFlag)) value = Ftol(double(value) * 1.2);
+            if (!(st.info.flags & kDoneFlag)) value = Ftol(double(value) * kUnmovedFactor);
             fightValue += value;
         }
         fightValues[sd] = fightValue;
-        if (b.field.hasTown && sd == 1) fightValues[1] = Ftol(double(fightValue) * 1.1);
+        if (b.field.hasTown && sd == 1) fightValues[1] = Ftol(double(fightValue) * kTownDefenderFactor);
     }
-    fightValues[1 - side] = Ftol(double(fightValues[1 - side]) * 1.1);
+    fightValues[1 - side] = Ftol(double(fightValues[1 - side]) * kEnemyFactor);
     float threshold = 0.16f;
     if (combatValue > 10000)
         threshold = 0.22f;
@@ -174,7 +188,7 @@ std::optional<bool> AiCheckRetreat(Battle& b, CombatSearch& s, const RetreatWorl
         threshold = 0.21f;
     else if (combatValue > 0)
         threshold = FloatBits(0x3e4ccccc);  // 0.16f + 0.04f in single precision, not 0.2f (0x3e4ccccd)
-    threshold = float(double(threshold) - double(4 - w.difficulty) * 0.015);
+    threshold = float(double(threshold) - double(kHardestDifficulty - w.difficulty) * 0.015);
     float experienceBonus = float(hero->experience / 200000);
     if (double(experienceBonus) > 0.03) experienceBonus = 0.03f;
     threshold = experienceBonus + threshold;

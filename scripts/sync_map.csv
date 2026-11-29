@@ -51,6 +51,16 @@ tools/scripts/ghidra/*.java,tools/scripts/ghidra
 
 # Documentation (docs/status.md and docs/handoff.md are internal; the public status is written here by hand)
 docs/findings.md,docs
+docs/coding-style.md,docs
+docs/glossary.md,docs
+docs/mod-settings/examples/**,docs/mod-settings/examples
+
+# Mod line: texts, replays the tests check, formatting rules (absent on main)
+lang/*.json,lang
+re/replays/*.h3replay,re/replays
+re/replays/sources/*.txt,re/replays/sources
+.clang-format,
+.clang-tidy,
 
 # Exclusions
 !**/*_report.txt,

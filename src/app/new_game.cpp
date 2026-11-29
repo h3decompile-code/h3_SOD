@@ -18,6 +18,7 @@
 #include "h3/save/save_game.h"
 #include "h3/ui/menu/lobby.h"
 #include "h3/save/save_read.h"
+#include "h3/content/text.h"
 
 namespace app {
 
@@ -144,8 +145,8 @@ bool App::NewMapWith(const std::string& path, const std::string& name, const std
     if (r != 0) {
         Log(std::string("newMap not reproduced: ") + (ctx.failedStep ? ctx.failedStep : "?") + " (" + full + ")");
         h3::ui::screens::NormalDialogArgs a;
-        a.text = "This map is not supported yet by the reimplementation (newMap: " +
-                 std::string(ctx.failedStep ? ctx.failedStep : "?") + ").";
+        a.text = h3::content::CoreGameText("newGame.mapNotSupported",
+                                           {{"step", ctx.failedStep ? ctx.failedStep : "?"}});
         RunNormalDialog(a);
         gameReady = false;
         return true;  // the file opened: the original's newMap returns 1
@@ -229,7 +230,7 @@ void App::LoadGame(const std::string& filename) {
     if (r != 0) {
         Log("loadGame failed (" + std::to_string(r) + "): " + lc.error);
         h3::ui::screens::NormalDialogArgs a;
-        a.text = "This saved game cannot be loaded by the reimplementation yet: " + lc.error;
+        a.text = h3::content::CoreGameText("newGame.saveNotSupported", {{"error", lc.error}});
         RunNormalDialog(a);
         return;
     }
@@ -250,8 +251,7 @@ void App::LoadGame(const std::string& filename) {
         Log("loadGame refused: the saved current player " + std::to_string(state.currentPlayer) +
             " is outside 0..7 (the open draws its frame of an eight-frame sprite: unknown memory)");
         h3::ui::screens::NormalDialogArgs a;
-        a.text = "This saved game cannot be loaded: its current player " + std::to_string(state.currentPlayer) +
-                 " is outside 0..7.";
+        a.text = h3::content::CoreGameText("newGame.savePlayerOutOfRange", {{"player", state.currentPlayer}});
         RunNormalDialog(a);
         return;
     }

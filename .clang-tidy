@@ -1,0 +1,59 @@
+# clang-tidy for the mod version (docs/coding-style.md). Run on new and refactored files only, never as a whole-code
+# gate yet: the ported code keeps the original's structure (C casts, magic numbers, raw layouts) until its module is
+# refactored (docs/architecture-plan.md, phase 5). clang-tidy 12 (VS 2019's VC\Tools\Llvm\bin) with
+# build\Release\compile_commands.json (CMAKE_EXPORT_COMPILE_COMMANDS is on).
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-branch-clone,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-reserved-identifier,
+  cert-err58-cpp,
+  clang-analyzer-core.*,
+  clang-analyzer-cplusplus.*,
+  misc-definitions-in-headers,
+  misc-redundant-expression,
+  misc-unused-using-decls,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  modernize-use-equals-default,
+  modernize-use-equals-delete,
+  modernize-make-unique,
+  performance-*,
+  -performance-no-int-to-ptr,
+  readability-identifier-naming,
+  readability-magic-numbers,
+  readability-misleading-indentation,
+  readability-redundant-control-flow,
+  readability-braces-around-statements,
+WarningsAsErrors: ''
+HeaderFilterRegex: 'src[/\\]h3[/\\]|src[/\\]app[/\\]'
+FormatStyle: file
+CheckOptions:
+  # Naming (docs/coding-style.md): types and functions CamelCase, constants and enumerators kCamelCase, variables and
+  # members camelBack, private members of classes with a trailing underscore, namespaces lower_case.
+  - { key: readability-identifier-naming.NamespaceCase,          value: lower_case }
+  - { key: readability-identifier-naming.ClassCase,              value: CamelCase }
+  - { key: readability-identifier-naming.StructCase,             value: CamelCase }
+  - { key: readability-identifier-naming.EnumCase,               value: CamelCase }
+  - { key: readability-identifier-naming.TypeAliasCase,          value: CamelCase }
+  - { key: readability-identifier-naming.TemplateParameterCase,  value: CamelCase }
+  - { key: readability-identifier-naming.FunctionCase,           value: CamelCase }
+  - { key: readability-identifier-naming.MethodCase,             value: CamelCase }
+  - { key: readability-identifier-naming.EnumConstantCase,       value: CamelCase }
+  - { key: readability-identifier-naming.EnumConstantPrefix,     value: k }
+  - { key: readability-identifier-naming.ConstexprVariableCase,  value: CamelCase }
+  - { key: readability-identifier-naming.ConstexprVariablePrefix, value: k }
+  - { key: readability-identifier-naming.GlobalConstantCase,     value: CamelCase }
+  - { key: readability-identifier-naming.GlobalConstantPrefix,   value: k }
+  - { key: readability-identifier-naming.VariableCase,           value: camelBack }
+  - { key: readability-identifier-naming.ParameterCase,          value: camelBack }
+  - { key: readability-identifier-naming.MemberCase,             value: camelBack }
+  - { key: readability-identifier-naming.PrivateMemberSuffix,    value: _ }
+  # Magic numbers: 0, 1, -1 and 2 are fine; everything else gets a name (docs/architecture-plan.md, section 4).
+  - { key: readability-magic-numbers.IgnoredIntegerValues,       value: '1;2' }
+  - { key: readability-magic-numbers.IgnorePowersOf2IntegerValues, value: false }
+  - { key: readability-braces-around-statements.ShortStatementLines, value: 2 }

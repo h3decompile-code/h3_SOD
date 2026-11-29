@@ -208,7 +208,7 @@ std::optional<bool> HeroIsMobile(const HeroState& h, HeroContextWorld& w) {
     const map::MapCell* cell = HeroCell(w, h);
     if (!cell) return std::nullopt;
     int32_t nomads = 0;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < game::kArmySlotCount; ++k)
         if (h.armyTypes[k] == kNomad) nomads += h.armyCounts[k];
     const bool boat = (h.flags & kBoatFlag) != 0;
     std::vector<HeroUnder> under(w.game->heroes.size());

@@ -1,4 +1,5 @@
 #include "h3/adv/ai_artifact.h"
+#include "h3/adv/ai_ids.h"
 #include "h3/map/player_record.h"
 
 #include <cmath>
@@ -21,11 +22,22 @@ using combat::CombatContext;
 using game::HeroArtifact;
 using game::HeroState;
 
-constexpr int32_t kSpellScroll = 1, kGrail = 2, kCatapult = 3, kBallista = 4, kAmmoCart = 5, kFirstAidTent = 6;
-constexpr int kWisdom = 7, kNecromancy = 12, kBallistics = 20;
-constexpr int32_t kSkeleton = 0x38, kWalkingDead = 0x3a, kWight = 0x3c, kLich = 0x40;
+using A = content::ArtifactId;
+using C = content::CreatureId;
+using S = content::SecondarySkill;
+
+constexpr int32_t kSpellScroll = Raw(A::SpellScroll), kGrail = Raw(A::Grail), kCatapult = Raw(A::Catapult),
+                  kBallista = Raw(A::Ballista), kAmmoCart = Raw(A::AmmoCart), kFirstAidTent = Raw(A::FirstAidTent);
+constexpr int kWisdom = Raw(S::Wisdom), kNecromancy = Raw(S::Necromancy), kArtillery = Raw(S::Artillery);
+constexpr int kBasic = Raw(content::SecondarySkillLevel::Basic), kAdvanced = Raw(content::SecondarySkillLevel::Advanced),
+              kExpert = Raw(content::SecondarySkillLevel::Expert);
+constexpr int32_t kSkeleton = Raw(C::Skeleton), kWalkingDead = Raw(C::WalkingDead), kWight = Raw(C::Wight),
+                  kLich = Raw(C::Lich);
 constexpr uint32_t kShooter = 0x4, kAlive = 0x10;
-constexpr int kDwelling0 = 30, kDwelling0Upgraded = 37, kCitadel = 8, kCastle = 9;
+constexpr int kDwelling0 = Raw(content::BuildingId::Dwelling1), kDwelling0Upgraded = Raw(content::BuildingId::Dwelling1Upgraded),
+              kCitadel = Raw(content::BuildingId::Citadel), kCastle = Raw(content::BuildingId::Castle);
+constexpr int kAttack = Raw(content::PrimarySkill::Attack);
+constexpr int kSpellPower = Raw(content::PrimarySkill::SpellPower);  // power and knowledge count as at least 1
 constexpr int32_t kVictoryBonus = 5000000;
 constexpr uint32_t kAlliedAlignments = 0xc7;  // getAngelicAllianceAlignments: Castle, Rampart, Tower, Stronghold, Fortress
 
@@ -38,9 +50,9 @@ int32_t Div(int32_t a, int32_t d) { return int32_t(int64_t(a) / d); }
 // hero::getPrimarySkill(skill): at most 99; at least 0 for attack and defense, 1 for power and knowledge.
 int32_t PrimarySkill(const HeroState& h, int skill) {
     const int8_t v = h.primarySkill[skill];
-    if (v > 99) return 99;
+    if (v > kAiPrimarySkillCap) return kAiPrimarySkillCap;
     if (v > 0) return v;
-    return skill >= 2 ? 1 : 0;
+    return skill >= kSpellPower ? 1 : 0;
 }
 
 const combat::CreatureStats* Creature(int32_t type, const CombatContext& c) {
@@ -67,7 +79,7 @@ bool HasBuilding(const combat::TownBuildings& t, const uint32_t* built, int buil
 
 // The player's record, nullptr for an owner outside 0..7.
 const combat::LuckMoraleWorld::Player* TownPlayer(const HeroState& h, const AiArtifactWorld& w) {
-    if (h.owner < 0 || h.owner >= 8) return nullptr;
+    if (h.owner < 0 || h.owner >= kAiPlayerCount) return nullptr;
     return &w.towns->players[size_t(h.owner)];
 }
 
@@ -81,10 +93,10 @@ std::optional<size_t> TownIndex(int8_t id, const AiArtifactWorld& w) {
 std::optional<int32_t> DwellingCreature(const combat::TownBuildings& t, int level, const AiArtifactWorld& w) {
     const combat::BuildingMasks& m = *w.towns->masks;
     int dwelling = level;
-    if (HasBuilding(t, t.built2, kDwelling0Upgraded + level, m)) dwelling += 7;
+    if (HasBuilding(t, t.built2, kDwelling0Upgraded + level, m)) dwelling += kAiDwellingLevels;
     const int8_t type = int8_t(t.type);
-    if (type < 0 || type > 8) return std::nullopt;
-    return w.c.tables->constants->creatureUpgrades[size_t(type) * 14 + size_t(dwelling)];
+    if (type < 0 || type > kAiLastTownType) return std::nullopt;
+    return w.c.tables->constants->creatureUpgrades[size_t(type) * kAiTownCreatureLevels + size_t(dwelling)];
 }
 
 // The base necromancy evaluator (expanded in both necromancy getValue bodies).
@@ -108,7 +120,7 @@ std::optional<int32_t> BaseNecromancy(int32_t bonus, const HeroState& h, bool eq
 template <class Keep>
 std::optional<int32_t> SlotValues(const int32_t* types, const int32_t* counts, const CombatContext& c, Keep keep) {
     int32_t total = 0;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         if (types[i] == -1) continue;
         const combat::CreatureStats* cr = Creature(types[i], c);
         if (!cr) return std::nullopt;
@@ -122,9 +134,9 @@ std::optional<int32_t> SlotValues(const int32_t* types, const int32_t* counts, c
 // The Angelic Alliance's allied creatures: not the Conflux elementals 0x70..0x73 on RoE maps, a town in the bitset
 // (a town past the bitset's nine throws: not reproduced).
 std::optional<bool> Allied(int32_t type, const combat::CreatureStats& cr, const CombatContext& c) {
-    if (c.mapKind == 0 && type >= 0x70 && type <= 0x73) return false;
+    if (c.mapKind == 0 && type >= kAiFirstElemental && type <= kAiLastElemental) return false;
     if (cr.town == -1) return false;
-    if (uint32_t(cr.town) >= 9) return std::nullopt;
+    if (uint32_t(cr.town) >= kAiTownTypeCount) return std::nullopt;
     return ((kAlliedAlignments >> cr.town) & 1) != 0;
 }
 
@@ -209,7 +221,7 @@ std::optional<int32_t> GrowthValue(const ArtifactEffect& e, const HeroState& h, 
 }
 
 std::optional<int32_t> AllianceValue(const HeroState& h, bool exact, const AiArtifactWorld& w) {
-    if (h.owner < 0 || h.owner >= 8) return std::nullopt;
+    if (h.owner < 0 || h.owner >= kAiPlayerCount) return std::nullopt;
     const AiArtifactWorld::Player& hp = w.players[size_t(h.owner)];
     const combat::LuckMoraleWorld::Player& tp = w.towns->players[size_t(h.owner)];
     auto allied = [&](int32_t type, const combat::CreatureStats& cr) { return Allied(type, cr, w.c); };
@@ -257,9 +269,9 @@ std::optional<int32_t> CloakValue(const HeroState& h, bool equipped, const AiArt
     if (skill == 0) return BaseNecromancy(30, h, equipped, w);
     int32_t creature;
     switch (skill) {
-    case 1: creature = kWalkingDead; break;
-    case 2: creature = kWight; break;
-    case 3: creature = kLich; break;
+    case kBasic: creature = kWalkingDead; break;
+    case kAdvanced: creature = kWight; break;
+    case kExpert: creature = kLich; break;
     default: return std::nullopt;  // the creature is the caller's `equipped` word
     }
     const combat::CreatureStats* cr = Creature(creature, w.c);
@@ -506,7 +518,7 @@ std::optional<int32_t> ArtifactEffectValue(const ArtifactEffect& e, const HeroSt
         return best;
     }
     case kEffectIncome: {
-        if (h.owner < 0 || h.owner >= 8 || e.b < 0 || e.b >= 7) return std::nullopt;
+        if (h.owner < 0 || h.owner >= kAiPlayerCount || e.b < 0 || e.b >= kAiResourceCount) return std::nullopt;
         return Ftol(double(e.a) * w.resourceValue[size_t(h.owner)][size_t(e.b)] * 3.0);
     }
     case kEffectCreatureGrowth:
@@ -561,10 +573,10 @@ std::optional<int32_t> AiValueOfArtifact(const HeroArtifact& a, const HeroState&
     case kCatapult:
         break;
     case kBallista: {
-        const int8_t attack = h.primarySkill[0];
-        const int32_t skill = (attack > 99 ? 99 : attack > 0 ? attack : 0) + 1;
+        const int8_t attack = h.primarySkill[kAttack];
+        const int32_t skill = (attack > kAiPrimarySkillCap ? kAiPrimarySkillCap : attack > 0 ? attack : 0) + 1;
         int32_t v = Ftol(std::sqrt(double(skill)) * 500.0);
-        v = Add(v, Div(Mul(v, h.secSkill[kBallistics]), 2));
+        v = Add(v, Div(Mul(v, h.secSkill[kArtillery]), 2));
         const std::optional<int32_t> army = HeroArmyAiValue(h, w.c);
         if (!army) return std::nullopt;
         const int16_t total = game::PrimarySkillTotal(h);
@@ -574,7 +586,7 @@ std::optional<int32_t> AiValueOfArtifact(const HeroArtifact& a, const HeroState&
         return int32_t(int64_t(Mul(armyValue, v)) / sum);
     }
     case kAmmoCart: {
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             if (h.armyTypes[i] == -1) continue;
             const combat::CreatureStats* cr = Creature(h.armyTypes[i], w.c);
             if (!cr) return std::nullopt;
@@ -586,7 +598,7 @@ std::optional<int32_t> AiValueOfArtifact(const HeroArtifact& a, const HeroState&
         const std::optional<double> factor = combat::FirstAidFactor(h, w.c);
         if (!factor) return std::nullopt;
         const int32_t firstAid = Ftol(*factor * double(25.0f));
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             if (h.armyTypes[i] == -1) continue;
             const combat::CreatureStats* cr = Creature(h.armyTypes[i], w.c);
             if (!cr) return std::nullopt;
@@ -666,7 +678,7 @@ std::optional<int32_t> AiEquipValue(const HeroArtifact& a, HeroState& h, bool ex
 
 std::optional<int32_t> AiValueOfArtifactForPlayer(const HeroArtifact& a, int32_t player, AiArtifactWorld& w) {
     if (a.id == -1) return 0;
-    if (player < 0 || player >= 8) return std::nullopt;
+    if (player < 0 || player >= kAiPlayerCount) return std::nullopt;
     const AiArtifactWorld::Player& p = w.players[size_t(player)];
     int32_t best = 10;
     for (int i = 0; i < p.heroCount; ++i) {

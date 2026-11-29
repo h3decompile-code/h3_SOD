@@ -126,6 +126,11 @@ inline int RunAll(const char* filter) {
             }
             if (!match) continue;
         }
+        // H3_SKIP=<name>|<name>...: these tests (whole names) are left out (e.g. the HD stand's own crashes).
+        if (const char* skip = std::getenv("H3_SKIP")) {
+            const std::string list = std::string("|") + skip + "|";
+            if (list.find(std::string("|") + c.name + "|") != std::string::npos) continue;
+        }
         Current() = Context{};
         Current().name = c.name;
         std::printf("[ RUN  ] %s\n", c.name);

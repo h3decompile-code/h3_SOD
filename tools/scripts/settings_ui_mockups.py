@@ -1,4 +1,5 @@
-"""Mock-ups of the mod version's settings UI (docs/settings-ui.md) as SVG files in docs/settings-ui/.
+"""Mock-ups of the mod version's settings UI (docs/settings-ui.md, and docs/mod-settings.md for third-party
+mods) as SVG files in docs/settings-ui/.
 
 No game art is used: frames, buttons, check boxes and textures are drawn in the game's colours. Every mock-up is at an
 exact screen size (800x600, the original's, or 1707x1067, an HD resolution). Cyan numbered markers are annotations,
@@ -249,11 +250,15 @@ def option_rows(s, x, y, w, rows, row_h, hover=None, marks=None):
             s.line(x + 4, yy + row_h - 4, x + w - 4, yy + row_h - 4, GOLD_DARK, 1)
             continue
         label, kind, value, changed = r[:4]
-        disabled = kind in ("lock", "dis")
+        extra = r[4] if len(r) > 4 else {}
+        disabled = kind in ("lock", "dis") or extra.get("disabled", False)
         if hover == i:
             s.rect(x, yy + 1, w, row_h - 2, "#5a3e18", GOLD, 1, 2, 'opacity="0.8"')
         if changed:
             diamond(s, x + 8, yy + row_h / 2)
+        if extra.get("mark") == "red":
+            s.add(f'<circle cx="{x + w - 140}" cy="{yy + row_h / 2}" r="5" fill="#e03020" stroke="#200" '
+                  f'stroke-width="1"/>')
         s.text(x + 18, yy + row_h / 2 + 5, T(label), 12, TEXT if not disabled else DIM)
         cy = yy + (row_h - 20) / 2
         if kind == "check":
@@ -267,30 +272,49 @@ def option_rows(s, x, y, w, rows, row_h, hover=None, marks=None):
         elif kind == "lock":
             padlock(s, x + w - 58, cy)
             s.text(x + w - 8, cy + 15, value, 12, GOLD, "end", SANS, "bold")
+        else:
+            mod_control(s, x, w, cy, kind, value, disabled)
 
 
 def settings_window(s, x, y, w, h, active, title, rows=None, scroll=(0.0, 1.0), hover=None, hint="", tabs_w=150,
-                    row_h=28, hint_panel=None, only_tab=None, player=RED_PLAYER):
+                    row_h=28, hint_panel=None, only_tab=None, player=RED_PLAYER, tabs=None, heading=None,
+                    head_right=None, preset=None, buttons=("Defaults", "Return")):
+    """tabs: None = the built-in ten; a None entry draws the divider before pinned mod tabs. heading replaces the
+    tab name above the list (a breadcrumb); preset = (label, value) draws a preset selector row above the list."""
     frame(s, x, y, w, h, player)
     s.text(x + w / 2, y + 36, T(title), 20, HEAD, "middle", SERIF, "bold")
     tx, ty = x + 16, y + 50
-    tabs = TABS if only_tab is None else [only_tab]
-    for i, t in enumerate(tabs):
+    tabs = (TABS if tabs is None else tabs) if only_tab is None else [only_tab]
+    yy = ty
+    for t in tabs:
+        if t is None:
+            s.line(tx + 12, yy + 3, tx + tabs_w - 12, yy + 3, GOLD, 2)
+            yy += 10
+            continue
         on = t == active
-        button(s, tx, ty + i * 32, tabs_w, 28, T(t), "on" if on else "normal", 13)
+        button(s, tx, yy, tabs_w, 28, T(t), "on" if on else "normal", 13)
         if on:
-            s.add(f'<path d="M{tx+tabs_w} {ty+i*32+6} L{tx+tabs_w+8} {ty+i*32+14} L{tx+tabs_w} {ty+i*32+22} Z" '
+            s.add(f'<path d="M{tx+tabs_w} {yy+6} L{tx+tabs_w+8} {yy+14} L{tx+tabs_w} {yy+22} Z" '
                   f'fill="{GOLD}"/>')
+        yy += 32
     px = tx + tabs_w + 12
     pw = w - (px - x) - 16 - (hint_panel[0] + 12 if hint_panel else 0)
     hint_y = y + h - 46
     if rows is not None:
-        s.text(px + 4, ty + 18, T(active), 16, HEAD, "start", SERIF, "bold")
+        s.text(px + 4, ty + 18, heading if heading is not None else T(active), 16, HEAD, "start", SERIF, "bold")
         changed = sum(1 for r in rows if r[0] != "head" and r[3])
-        s.text(px + pw - 4, ty + 17, T("{n} changed from the defaults").replace("{n}", str(changed)) if changed
-               else T("all at the defaults"), 11,
-               DIM, "end")
+        if head_right is not None:
+            s.text(px + pw - 4, ty + 17, head_right, 11, DIM, "end")
+        else:
+            s.text(px + pw - 4, ty + 17, T("{n} changed from the defaults").replace("{n}", str(changed)) if changed
+                   else T("all at the defaults"), 11,
+                   DIM, "end")
         list_y, list_h = ty + 28, hint_y - 64 - (ty + 28)
+        if preset is not None:
+            s.text(px + 4, list_y + 15, T(preset[0]), 12, HEAD, "start", SANS, "bold")
+            selector(s, px + 110, list_y + 1, 220, T(preset[1]))
+            list_y += 28
+            list_h -= 28
         visible = int(list_h // row_h)
         sunken(s, px, list_y, pw, visible * row_h + 4)
         first = int(round(scroll[0] * max(0, len(rows) - visible)))
@@ -300,8 +324,8 @@ def settings_window(s, x, y, w, h, active, title, rows=None, scroll=(0.0, 1.0), 
         if len(rows) > visible:
             scrollbar(s, px + pw - 19, list_y + 2, visible * row_h, scroll[0], visible / len(rows))
         by = hint_y - 56
-        button(s, px + pw - 216, by, 100, 48, T("Defaults"))
-        button(s, px + pw - 106, by, 100, 48, T("Return"))
+        button(s, px + pw - 216, by, 100, 48, T(buttons[0]))
+        button(s, px + pw - 106, by, 100, 48, T(buttons[1]))
         s.text(px + 4, by + 20, "◆ " + T("differs from the default"), 11, GOLD)
         s.text(px + 4, by + 38, T("Right-click an option: full hint"), 11, DIM)
     # the hint bar (the game's status bar)
@@ -495,7 +519,8 @@ def mock_options_hd(out):
 
 
 def lobby_screen(s, w, h, rules_rows, hover=None, scroll=0.0, begin_state="normal", req_ok=True, scale=1.0,
-                 details=None):
+                 details=None, source=None, preset_value="Custom (from your settings)",
+                 rules_text="Rules set by the map: 2 (locked)", mods=None):
     lobby_backdrop(s, w, h)
     lw = int(386 * scale)
     lh = h - 16
@@ -523,9 +548,10 @@ def lobby_screen(s, w, h, rules_rows, hover=None, scroll=0.0, begin_state="norma
     # the map requirements box (new)
     s.text(rx + rw / 2, 404, "Map requirements", 14, HEAD, "middle", SERIF, "bold")
     sunken(s, rx + 16, 412, rw - 32, 96)
-    s.text(rx + 26, 432, "Rules set by the map: 2 (locked)", 12, GOLD)
+    s.text(rx + 26, 432, rules_text, 12, GOLD)
     s.text(rx + 26, 452, "Required mods:", 12, TEXT)
-    mods = [("Paragon Objects 1.2", True), ("Paragon Balance 2.0", req_ok)]
+    if mods is None:
+        mods = [("Paragon Objects 1.2", True), ("Paragon Balance 2.0", req_ok)]
     for i, (m, ok) in enumerate(mods):
         s.text(rx + 40, 472 + i * 18, ("✔ " if ok else "✖ ") + m + ("" if ok else "  (you have 1.4)"), 12,
                "#80e080" if ok else "#ff6050")
@@ -533,11 +559,16 @@ def lobby_screen(s, w, h, rules_rows, hover=None, scroll=0.0, begin_state="norma
     button(s, rx + rw - 160, h - 76, 130, 48, "Back", "normal", 15)
     # left: the game rules page
     s.text(8 + lw / 2, 42, "Game Rules", 20, HEAD, "middle", SERIF, "bold")
-    s.text(24, 72, "Preset", 12, HEAD, "start", SANS, "bold")
-    selector(s, 80, 58, lw - 90, "Custom (from your settings)")
-    list_y = 88
+    py = 58
+    if source is not None:
+        s.text(24, 72, "Rules of", 12, HEAD, "start", SANS, "bold")
+        selector(s, 80, 58, lw - 90, source)
+        py = 84
+    s.text(24, py + 14, "Preset", 12, HEAD, "start", SANS, "bold")
+    selector(s, 80, py, lw - 90, preset_value)
+    list_y = py + 30
     row_h = 26
-    list_h = lh - 140
+    list_h = lh - 140 - (py - 58)
     visible = int(list_h // row_h)
     sunken(s, 20, list_y, lw - 24, visible * row_h + 4)
     first = int(round(scroll * max(0, len(rules_rows) - visible)))
@@ -712,13 +743,369 @@ def mock_options_interface_ru_800(out):
     LANG = {}
 
 
+# ---- third-party mods' settings (docs/mod-settings.md) --------------------------------------------------------------
+
+TABS_MODS = TABS[:9] + ["Mods", "Advanced", None, "Wider World"]
+
+
+def radio(s, x, y, on, disabled=False):
+    c = GOLD if not disabled else "#5a4a30"
+    s.add(f'<circle cx="{x+8}" cy="{y+10}" r="7" fill="#140c04" stroke="{c}" stroke-width="1.5"/>')
+    if on:
+        s.add(f'<circle cx="{x+8}" cy="{y+10}" r="3.5" fill="{GOLD_LIGHT if not disabled else DIM}"/>')
+
+
+def numfield(s, x, y, w, text, disabled=False):
+    """A number field: [-] value [+] (the step buttons) in the game's sunken box."""
+    c = GOLD if not disabled else "#5a4a30"
+    for bx, sign in ((x, "-"), (x + w - 20, "+")):
+        s.rect(bx, y, 20, 20, "url(#btn)" if not disabled else "#2c2218", c, 1)
+        s.text(bx + 10, y + 15, sign, 14, GOLD_LIGHT if not disabled else DIM, "middle", SANS, "bold")
+    s.rect(x + 22, y, w - 44, 20, "#140c04", c, 1)
+    s.text(x + w / 2, y + 15, text, 12, TEXT if not disabled else DIM, "middle")
+
+
+def keycap(s, x, y, w, text, disabled=False):
+    c = GOLD if not disabled else "#5a4a30"
+    s.rect(x, y, w, 20, "#2a1c0c", c, 1.5, 3)
+    s.line(x + 3, y + 17, x + w - 3, y + 17, GOLD_DARK, 2)
+    s.text(x + w / 2, y + 14, text, 12, GOLD_LIGHT if not disabled else DIM, "middle", SANS, "bold")
+
+
+def seg_slider(s, x, y, n, value, disabled=False):
+    for i in range(n):
+        on = i <= value
+        fill = ("#d8a840" if not disabled else "#5a4a30") if on else "#2a1c0c"
+        s.rect(x + i * 13, y, 11, 20, fill, GOLD_DARK, 1)
+
+
+def mod_control(s, x, w, cy, kind, value, disabled):
+    """The row controls the mod settings add (docs/mod-settings.md section 4)."""
+    c = GOLD if not disabled else "#5a4a30"
+    tc = TEXT if not disabled else DIM
+    right = x + w - 8
+    if kind == "radio":
+        items = [(T(lab), on) for lab, on in value]
+        widths = [len(lab) * 7 + 30 for lab, _ in items]
+        xx = right - sum(widths) + 8
+        for (lab, on), wd in zip(items, widths):
+            radio(s, xx, cy, on, disabled)
+            s.text(xx + 20, cy + 15, lab, 12, tc)
+            xx += wd
+    elif kind == "slidertext":
+        pos, txt = value
+        seg_slider(s, right - 192, cy, 10, pos, disabled)
+        s.text(right, cy + 15, T(txt), 12, tc, "end")
+    elif kind == "field":
+        numfield(s, right - 120, cy, 120, T(value), disabled)
+    elif kind == "color":
+        hexc, name = value
+        s.rect(right - 150, cy, 150, 20, "#140c04", c, 1)
+        s.rect(right - 146, cy + 3, 24, 14, hexc if not disabled else "#4a4038", "#000", 1)
+        s.text(right - 114, cy + 15, T(name), 12, tc)
+        s.text(right - 8, cy + 15, "...", 12, c, "end", SANS, "bold")
+    elif kind == "key":
+        keycap(s, right - 120, cy, 120, value, disabled)
+    elif kind in ("page", "set"):
+        bw = 190
+        s.rect(right - bw, cy, bw, 20, "#140c04", c, 1)
+        s.text(right - bw + 8, cy + 15, T(value), 12, tc)
+        if kind == "page":
+            s.add(f'<path d="M{right-14} {cy+4} L{right-5} {cy+10} L{right-14} {cy+16} Z" fill="{c}"/>')
+        else:
+            s.text(right - 6, cy + 15, "...", 12, c, "end", SANS, "bold")
+    elif kind == "file":
+        selector(s, right - 150, cy, 150, T(value), disabled)
+    elif kind == "action":
+        button(s, right - 150, cy - 1, 150, 22, T(value), "disabled" if disabled else "normal", 12)
+
+
+def crumbs(*parts):
+    return " › ".join(T(p) for p in parts)
+
+
+def mock_mods_tab_800(out):
+    s = Svg(800, 600)
+    adventure_backdrop(s, 800, 600)
+    x, y, w, h = 60, 30, 680, 540
+    px, pw = settings_window(s, x, y, w, h, "Mods", "Settings", rows=None, tabs=TABS_MODS,
+                             hint="Fair Armies: creature stats, faction growth and economy rules")
+    ty = y + 50
+    s.text(px + 4, ty + 18, "Mods", 16, HEAD, "start", SERIF, "bold")
+    s.text(px + pw - 4, ty + 17, "9 enabled mods with settings", 11, DIM, "end")
+    mods = [
+        ("Calm Music", "0.9", "Sound - all at the defaults", ""),
+        ("Fair Armies", "2.1.0", "Game rules + interface - 5 changed", "changed"),
+        ("Hero Notes", "2.0", "Interface only - 1 changed", "changed"),
+        ("Old Roads", "0.3", "Settings broken: mod.json line 41, default out of range", "broken"),
+        ("Quick Trade", "1.1", "Game rules - all at the defaults", ""),
+        ("Script Host (Lua)", "1.0", "System - changes apply after a restart", ""),
+        ("Tidy Panels", "1.0.0", "Interface only - 2 changed", "changed"),
+        ("Wider World", "3.0.0", "Game rules + interface - 9 changed - shown as a tab", "pinned"),
+        ("Zoom Map", "1.2", "Interface only", ""),
+    ]
+    list_y, row_h, visible = ty + 28, 40, 8
+    sunken(s, px, list_y, pw, visible * row_h + 4)
+    for i, (name, ver, line2, state) in enumerate(mods[:visible]):
+        yy = list_y + 2 + i * row_h
+        if i == 1:
+            s.rect(px + 2, yy + 1, pw - 26, row_h - 2, "#5a3e18", GOLD, 1, 2, 'opacity="0.8"')
+        broken = state == "broken"
+        if state in ("changed", "pinned"):
+            diamond(s, px + 10, yy + 13)
+        s.text(px + 20, yy + 17, name, 13, DIM if broken else HEAD, "start", SERIF, "bold")
+        s.text(px + 28 + len(name) * 8, yy + 17, ver, 11, DIM)
+        s.text(px + 20, yy + 33, line2, 11, "#ff6050" if broken else TEXT)
+        r = px + pw - 30
+        if state == "pinned":
+            s.text(r - 16, yy + 17, "tab", 10, GOLD, "end", SANS, "bold")
+        if not broken:
+            s.add(f'<path d="M{r-9} {yy+8} L{r} {yy+14} L{r-9} {yy+20} Z" fill="{GOLD}"/>')
+    scrollbar(s, px + pw - 19, list_y + 2, visible * row_h, 0.0, visible / len(mods))
+    by = y + h - 46 - 56
+    button(s, px + pw - 266, by, 150, 48, "Mod manager...")
+    button(s, px + pw - 106, by, 100, 48, "Return")
+    s.text(px + 4, by + 20, "◆ changed settings", 11, GOLD)
+    s.text(px + 4, by + 38, "Right-click: details", 11, DIM)
+    marker(s, 70, 382, 1)
+    marker(s, 70, 456, 2)
+    marker(s, 728, 170, 3)
+    marker(s, 728, 250, 4)
+    marker(s, px + pw - 272, by + 4, 5)
+    s.save(os.path.join(out, "mods-tab-800.svg"))
+
+
+TIDY_ROWS = [
+    ("head", "Resource bar"),
+    ("Show the daily income", "check", True, False),
+    ("Income style", "radio", [("Compact", True), ("Full", False)], False),
+    ("Extra panels", "set", "Income, Date, Week name", True),
+    ("head", "Hints and sounds"),
+    ("Hint delay", "slidertext", (2, "300 ms"), False),
+    ("Click volume", "slidertext", (7, "80%"), True),
+    ("Highlight colour", "color", ("#e8c86a", "Gold"), False),
+    ("head", "Keys"),
+    ("Hide the extra panels", "key", "Ctrl+M", True, {"mark": "red"}),
+]
+
+
+def mock_tidy_panels_800(out):
+    s = Svg(800, 600)
+    adventure_backdrop(s, 800, 600)
+    x, y, w, h = 60, 30, 680, 540
+    px, pw = settings_window(s, x, y, w, h, "Mods", "Settings", TIDY_ROWS, hover=9, tabs=TABS_MODS,
+                             heading=crumbs("Mods", "Tidy Panels"), head_right="1.0.0 - interface only",
+                             hint="")
+    # the key capture popup (modal)
+    fx, fy, fw, fh = 290, 386, 440, 150
+    frame(s, fx, fy, fw, fh)
+    s.text(fx + fw / 2, fy + 30, "Hide the extra panels", 15, HEAD, "middle", SERIF, "bold")
+    s.text(fx + fw / 2, fy + 50, "Press a key or a combination (Esc: cancel).", 12, TEXT, "middle")
+    s.text(fx + fw / 2, fy + 68, "Ctrl+M is used by Wider World: Show or hide the banner.", 12, GOLD, "middle")
+    s.text(fx + fw / 2, fy + 84, "Keep: use it for both (the later mod's key does nothing).", 11, DIM, "middle")
+    for i, lab in enumerate(("Keep", "Clear", "Cancel")):
+        button(s, fx + 60 + i * 110, fy + 98, 100, 36, lab, "normal", 13)
+    marker(s, px + 190, 92, 1)
+    marker(s, px + 300, 180, 2)
+    marker(s, px + 255, 208, 3)
+    marker(s, px + 250, 292, 4)
+    marker(s, fx - 4, fy + 14, 5)
+    s.save(os.path.join(out, "mod-tidy-panels-800.svg"))
+
+
+CASTLE = [
+    # name, att, def, dmg min, dmg max, hp, speed, growth, gold
+    ("Pikeman", 4, 5, 1, 3, 10, 4, 14, 60), ("Halberdier", 6, 5, 2, 3, 10, 5, 14, 75),
+    ("Archer", 6, 3, 2, 3, 10, 4, 9, 100), ("Marksman", 6, 3, 2, 3, 10, 6, 9, 150),
+    ("Griffin", 8, 8, 3, 6, 25, 6, 7, 200), ("Royal Griffin", 9, 9, 3, 6, 25, 9, 7, 240),
+    ("Swordsman", 10, 12, 6, 9, 35, 5, 4, 300), ("Crusader", 12, 12, 7, 10, 35, 6, 4, 400),
+    ("Monk", 12, 7, 10, 12, 30, 5, 3, 400), ("Zealot", 12, 10, 10, 12, 30, 7, 3, 450),
+    ("Cavalier", 15, 15, 15, 25, 100, 7, 2, 1000), ("Champion", 16, 16, 20, 25, 100, 9, 2, 1200),
+    ("Angel", 20, 20, 50, 50, 200, 12, 1, 3000), ("Archangel", 30, 30, 50, 50, 250, 18, 1, 5000),
+]
+# the "tournament" preset of examples/fair_armies: (row, column index from 1) -> value
+TOURNAMENT = {(0, 5): 12, (1, 5): 12, (3, 8): 140, (11, 6): 8, (13, 1): 28, (13, 2): 28}
+
+
+def mock_fair_armies_table_800(out):
+    s = Svg(800, 600)
+    adventure_backdrop(s, 800, 600)
+    x, y, w, h = 60, 30, 680, 540
+    px, pw = settings_window(s, x, y, w, h, "Mods", "Settings", rows=None, tabs=TABS_MODS,
+                             hint="Pikeman: hit points. The game's value is 10; click a cell to change it")
+    ty = y + 50
+    s.text(px + 4, ty + 18, crumbs("Mods", "Fair Armies", "Creature stats"), 16, HEAD, "start", SERIF, "bold")
+    s.text(px + pw - 4, ty + 17, "6 cells changed", 11, DIM, "end")
+    s.text(px + 4, ty + 43, "Faction", 12, HEAD, "start", SANS, "bold")
+    selector(s, px + 60, ty + 29, 160, "Castle")
+    s.text(px + pw - 4, ty + 43, "Preset: Tournament", 12, GOLD, "end")
+    cols = ["Att", "Def", "Dmg min", "Dmg max", "HP", "Spd", "Growth", "Gold"]
+    gx, gy, name_w, col_w, rh = px, ty + 56, 120, 43, 20
+    sunken(s, gx, gy, pw, 24 + len(CASTLE) * rh + 4)
+    s.text(gx + 8, gy + 16, "Creature", 10, HEAD, "start", SANS, "bold")
+    for j, c in enumerate(cols):
+        parts = c.split(" ")
+        for k, part in enumerate(parts):
+            s.text(gx + name_w + j * col_w + col_w / 2, gy + 16 - (len(parts) - 1 - k) * 10 + (len(parts) - 1) * 4,
+                   part, 10, HEAD, "middle", SANS, "bold")
+    s.line(gx + 4, gy + 22, gx + pw - 22, gy + 22, GOLD_DARK, 1)
+    for i, row in enumerate(CASTLE):
+        yy = gy + 24 + i * rh
+        if i % 2:
+            s.rect(gx + 2, yy, pw - 24, rh, "#ffffff", extra='opacity="0.04"')
+        s.text(gx + 8, yy + 14, row[0], 11, TEXT)
+        for j in range(8):
+            v = TOURNAMENT.get((i, j + 1), row[j + 1])
+            changed = (i, j + 1) in TOURNAMENT
+            cx = gx + name_w + j * col_w
+            if i == 0 and j == 4:
+                s.rect(cx + 2, yy + 1, col_w - 4, rh - 2, "#5a3e18", GOLD, 1.5, 2)
+            if changed:
+                diamond(s, cx + 6, yy + rh / 2)
+            s.text(cx + col_w / 2 + 3, yy + 14, str(v), 11, GOLD if changed else TEXT, "middle", SANS,
+                   "bold" if changed else "normal")
+    scrollbar(s, gx + pw - 19, gy + 2, 24 + len(CASTLE) * rh, 0.0, 1.0)
+    by = y + h - 46 - 56
+    button(s, px + pw - 216, by, 100, 48, "Reset table")
+    button(s, px + pw - 106, by, 100, 48, "Return")
+    s.text(px + 4, by + 20, "◆ differs from the game's value", 11, GOLD)
+    s.text(px + 4, by + 38, "Right-click a column: its hint", 11, DIM)
+    # the cell popup
+    fx, fy, fw, fh = 250, 196, 290, 196
+    frame(s, fx, fy, fw, fh)
+    s.text(fx + fw / 2, fy + 32, "Pikeman: hit points", 15, HEAD, "middle", SERIF, "bold")
+    numfield(s, fx + fw / 2 - 70, fy + 52, 140, "12")
+    s.text(fx + fw / 2, fy + 96, "Range 1 - 9999", 12, TEXT, "middle")
+    s.text(fx + fw / 2, fy + 114, "The game's value: 10", 12, GOLD, "middle")
+    button(s, fx + 36, fy + 130, 100, 44, "Default")
+    button(s, fx + fw - 136, fy + 130, 100, 44, "OK")
+    marker(s, px + 234, ty + 39, 1)
+    marker(s, gx + name_w + 7 * col_w - 4, gy + 24 + 3 * rh + 2, 2)
+    marker(s, fx - 4, fy + 14, 3)
+    marker(s, px + pw - 222, by + 4, 4)
+    s.save(os.path.join(out, "mod-fair-armies-table-800.svg"))
+
+
+def mock_lobby_mod_rules_800(out):
+    s = Svg(800, 600)
+    rows = [
+        ("head", "Creatures"),
+        ("Creature stats", "page", "6 cells changed", True),
+        ("Faction growth", "page", "as the game", False),
+        ("head", "Economy"),
+        ("Diplomacy: joining cost", "field", "150%", True),
+        ("Necromancy: skeletons", "lock", "500", True),
+        ("Neutral stacks grow", "check", False, True),
+        ("head", "Battle"),
+        ("Ballista", "radio", [("Original", False), ("Sturdy", True)], True),
+    ]
+    lobby_screen(s, 800, 600, rows, source="◆ Fair Armies 2.1", preset_value="Tournament",
+                 rules_text="Rules set by the map: 1 (locked)",
+                 mods=[("Fair Armies 2.1", True), ("Wider World 3.0", True)])
+    marker(s, 382, 68, 1)
+    marker(s, 382, 96, 2)
+    marker(s, 288, 260, 3)
+    marker(s, 150, 156, 4)
+    marker(s, 784, 400, 5)
+    s.save(os.path.join(out, "lobby-mod-rules-800.svg"))
+
+
+RU_MODS = {
+    "Mods": "Моды", "Wider World": "Широкий мир", "Preset": "Набор", "Recommended": "Рекомендуемый",
+    "Seasons": "Времена года", "Season length": "Длина сезона", "2 weeks": "2 недели",
+    "Off": "Выкл.", "Classic": "Классика", "Harsh": "Суровые",
+    "Winter terrains": "Зимние почвы", "Grass, Dirt, Swamp": "Трава, Земля, Болото",
+    "Winter movement penalty": "Штраф к ходу зимой", "Event calendar": "Календарь событий",
+    "Display": "Отображение", "Show the season banner": "Показывать знамя сезона", "Banner colour": "Цвет знамени",
+    "Blue": "Синий",
+}
+
+
+def mock_wider_world_seasons_ru_800(out):
+    global LANG
+    LANG = dict(RU)
+    LANG.update(RU_MODS)
+    rows = [
+        ("head", "Seasons"),
+        ("Seasons", "radio", [("Off", False), ("Classic", True), ("Harsh", False)], True),
+        ("Season length", "sel", "2 weeks", True),
+        ("Winter terrains", "set", "Grass, Dirt, Swamp", False),
+        ("Winter movement penalty", "slidertext", (3, "20%"), False, {"disabled": True}),
+        ("Event calendar", "file", "classic", False),
+        ("head", "Display"),
+        ("Show the season banner", "check", True, False),
+        ("Banner colour", "color", ("#36a0e0", "Blue"), False),
+    ]
+    s = Svg(800, 600)
+    adventure_backdrop(s, 800, 600)
+    x, y, w, h = 60, 30, 680, 540
+    px, pw = settings_window(s, x, y, w, h, "Wider World", "Settings", rows, hover=4, tabs=TABS_MODS,
+                             heading=crumbs("Wider World", "Seasons"), head_right="3.0.0 - правила и интерфейс",
+                             preset=("Preset", "Recommended"),
+                             hint="Штраф к ходу зимой: доступно, когда «Времена года» = «Суровые»")
+    popup(s, 66, 40, 360, "Штраф к ходу зимой", [
+        "Дополнительная стоимость передвижения по замёрзшей почве.", "",
+        "Недоступно: доступно, когда «Времена года» = «Суровые».",
+        "Сейчас действует: 0% (значение при отключении).",
+        "По умолчанию: 20%. Правило игры: выбирается в лобби и сохраняется с игрой."])
+    marker(s, px + 250, 92, 1)
+    marker(s, px + 250, 264, 2)
+    marker(s, 66, 50, 3)
+    marker(s, px + 296, 292, 4)
+    s.save(os.path.join(out, "mod-wider-world-seasons-ru-800.svg"))
+    LANG = {}
+
+
+def mock_wider_world_hd(out):
+    W, H = 1707, 1067
+    s = Svg(W, H)
+    adventure_backdrop(s, W, H)
+    w, h = 1120, 780
+    x, y = (W - 200 - w) // 2 + 40, (H - h) // 2 - 10
+    rows = [
+        ("Economy", "page", "2 changed", True),
+        ("Seasons", "page", "4 changed", True),
+        ("Interface", "page", "all at the defaults", False),
+        ("head", "Battles"),
+        ("Battle tactics", "sel", "Extended", True),
+        ("Flanking bonus", "slidertext", (3, "20%"), True),
+        ("Morale cap", "field", "+3", False),
+        ("Show flanking arrows", "check", True, False),
+        ("head", "Advanced"),
+        ("Show advanced options", "check", True, False),
+        ("adv.  Computer players plan for seasons", "check", True, False),
+        ("adv.  Write season events to the log", "check", False, False),
+    ]
+    settings_window(s, x, y, w, h, "Wider World", "Settings", rows, hover=5, tabs=TABS_MODS, tabs_w=190,
+                    row_h=30, heading="Wider World", head_right="3.0.0 - game rules + interface",
+                    preset=("Preset", "Recommended"),
+                    hint="Extra damage of an attack from the side or from behind",
+                    hint_panel=(320, "Flanking bonus", [
+                        "Extra damage of an attack from the side or from behind.", "",
+                        "!Default: 0% (off)",
+                        "!Your value: 20% (preset Recommended)", "",
+                        "Enabled because Battle tactics = Extended; reads 0% otherwise.", "",
+                        "Game rule: chosen in the lobby, saved with the game, the same for every player. "
+                        "Not locked by the current map.", "",
+                        "Mod: Wider World 3.0.0",
+                        "Id: wider_world.flankingBonus"]))
+    marker(s, x + 24, 559, 1)
+    px = x + 16 + 190 + 12
+    marker(s, px - 8, y + 50 + 56 + 18, 2)
+    marker(s, x + w - 170, y + 60, 3)
+    marker(s, px - 8, y + 50 + 56 + 2 + 9 * 30 + 15, 4)
+    s.save(os.path.join(out, "mod-wider-world-hd.svg"))
+
+
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "..", "..", "docs", "settings-ui")
     os.makedirs(out, exist_ok=True)
     for f in (mock_options_game_800, mock_options_interface_800, mock_options_hd, mock_rules_ingame_800,
               mock_lobby_800, mock_lobby_missing_800, mock_lobby_hd, mock_battle_options_800,
-              mock_battle_settings_800, mock_options_interface_ru_800):
+              mock_battle_settings_800, mock_options_interface_ru_800,
+              mock_mods_tab_800, mock_tidy_panels_800, mock_fair_armies_table_800, mock_lobby_mod_rules_800,
+              mock_wider_world_seasons_ru_800, mock_wider_world_hd):
         f(out)
     print("written to", os.path.abspath(out))
 

@@ -533,4 +533,10 @@ int SaveFromState(const GameState& st, save::SaveFile& f) {
     return save::SaveGame(s, f);
 }
 
+// The port's bookkeeping (no original function): the countdowns back into the saved game's records.
+void KeepDeathCountdowns(GameState& st, const game::EndGameState& es) {
+    for (size_t q = 0; q < es.deathCountDown.size() && q < st.rest.players.size(); ++q)
+        st.rest.players[q].raw[0x3d] = uint8_t(es.deathCountDown[q]);
+}
+
 }  // namespace h3::play

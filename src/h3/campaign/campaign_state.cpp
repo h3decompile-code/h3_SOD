@@ -10,6 +10,16 @@ namespace h3::campaign {
 
 namespace {
 
+using H = content::HeroId;
+constexpr int kPrimarySkillCap = 99;  // hero::getPrimarySkillTotal caps each skill at 99
+constexpr int kFirstMagicSkill = content::Raw(content::PrimarySkill::SpellPower);  // power, knowledge: at least 1
+constexpr int32_t kLastPlayer = game::kPlayerCount - 1;
+constexpr int32_t kLastCampaign = kCampaignMapCount - 1;
+// completeCurrentMap's scripted heroes: Xeron in campaign 7's scenario 6; Gem, Yog, Crag Hack and Gelu in campaign 18's
+// scenario 7 (taken into the crossover pool when they are not the human's).
+constexpr int32_t kXeron = content::Raw(H::Xeron), kGem = content::Raw(H::Gem), kYog = content::Raw(H::Yog),
+                  kCragHack = content::Raw(H::CragHack), kGelu = content::Raw(H::Gelu);
+
 int32_t I32(const HeroBytes& h, size_t off) {
     int32_t v;
     std::memcpy(&v, h.data() + off, 4);
@@ -22,12 +32,12 @@ int32_t HeroId(const HeroBytes& h) { return I32(h, 0x1a); }
 int32_t HeroPower(const HeroBytes& h) {
     // Inlined here: hero::getPrimarySkillTotal GOG 0x4e5960 on the record's bytes.
     int32_t primary = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < game::kPrimarySkillCount; ++i) {
         const int8_t v = int8_t(h[0x476 + size_t(i)]);
-        primary += v > 99 ? 99 : v > 0 ? v : (i >= 2 ? 1 : 0);
+        primary += v > kPrimarySkillCap ? kPrimarySkillCap : v > 0 ? v : (i >= kFirstMagicSkill ? 1 : 0);
     }
     int32_t skills = 0;
-    for (int i = 0; i < 28; ++i) skills += int8_t(h[0xc9 + size_t(i)]);
+    for (int i = 0; i < game::kSecondarySkillCount; ++i) skills += int8_t(h[0xc9 + size_t(i)]);
     return int32_t(int16_t(primary)) + skills;
 }
 
@@ -65,9 +75,9 @@ std::optional<int32_t> HeroOptionPlayer(const StartOption& o, int32_t which) {
 // The option's getPlayer(which) (vtable slot): nullopt for no option (a null object) or a choice outside its list.
 std::optional<int32_t> OptionPlayer(const StartOption& o, int32_t which) {
     switch (o.type) {
-    case 1: return BonusOptionPlayer(o);
-    case 2: return CrossoverOptionPlayer(o, which);
-    case 3: return HeroOptionPlayer(o, which);
+    case kStartOptionBonus: return BonusOptionPlayer(o);
+    case kStartOptionCrossover: return CrossoverOptionPlayer(o, which);
+    case kStartOptionHero: return HeroOptionPlayer(o, which);
     default: return std::nullopt;
     }
 }
@@ -80,9 +90,9 @@ int32_t HeroOptionCount(const StartOption& o) { return int32_t(o.heroes.size());
 
 int32_t OptionCount(const StartOption& o) {
     switch (o.type) {
-    case 1: return BonusOptionCount(o);
-    case 2: return CrossoverOptionCount(o);
-    case 3: return HeroOptionCount(o);
+    case kStartOptionBonus: return BonusOptionCount(o);
+    case kStartOptionCrossover: return CrossoverOptionCount(o);
+    case kStartOptionHero: return HeroOptionCount(o);
     default: return 0;
     }
 }
@@ -97,15 +107,15 @@ std::optional<int32_t> HeroOptionStartingHeroId(const StartOption& o, int32_t wh
 }
 
 std::optional<int32_t> OptionStartingHeroId(const StartOption& o, int32_t which) {
-    if (o.type == 3) return HeroOptionStartingHeroId(o, which);
-    if (o.type == 0) return std::nullopt;  // no option object
+    if (o.type == kStartOptionHero) return HeroOptionStartingHeroId(o, which);
+    if (o.type == kStartOptionNone) return std::nullopt;  // no option object
     return BaseOptionStartingHeroId();
 }
 
 // getCrossoverPoolIndex GOG 0x484f80 (scenario, which).
 std::optional<int32_t> CrossoverPoolIndex(const Scenario& sc, int32_t which, const CampaignState& s) {
     const StartOption& o = sc.options;
-    if (o.type == 2) {  // the crossover option: the pool of the scenario the choice names
+    if (o.type == kStartOptionCrossover) {  // the crossover option: the pool of the scenario the choice names
         if (which < 0 || size_t(which) >= o.crossovers.size()) return std::nullopt;
         const int32_t scenario = o.crossovers[size_t(which)].second;
         if (scenario < 0 || size_t(scenario) >= s.results.size()) return std::nullopt;
@@ -114,7 +124,7 @@ std::optional<int32_t> CrossoverPoolIndex(const Scenario& sc, int32_t which, con
     const std::optional<int32_t> player = OptionPlayer(o, which);
     if (!player) return std::nullopt;
     if (sc.crossoverArtifacts.count() > 0 || !sc.placeholders.empty()) return s.crossoverIndex;
-    if (*player < 0 || *player > 7) return std::nullopt;  // m_heroesStatus[player]
+    if (*player < 0 || *player > kLastPlayer) return std::nullopt;  // m_heroesStatus[player]
     return sc.crossoverHeroCount[size_t(*player)] > 0 ? int32_t(s.crossoverIndex) : -1;
 }
 
@@ -170,8 +180,8 @@ bool CampaignComplete(const CampaignState& s) {
 std::optional<bool> UsesCrossoverPool(const Scenario& sc, int32_t pool, const CampaignState& s) {
     if (!sc.HasMap()) return false;
     const StartOption& o = sc.options;
-    if (o.type == 0) return std::nullopt;  // no start option: a null object
-    if (o.type == 2) {
+    if (o.type == kStartOptionNone) return std::nullopt;  // no start option: a null object
+    if (o.type == kStartOptionCrossover) {
         for (int32_t c = 0; c < int32_t(o.crossovers.size()); ++c) {
             const std::optional<int32_t> p = CrossoverPoolIndex(sc, c, s);
             if (!p) return std::nullopt;
@@ -200,10 +210,10 @@ std::optional<bool> UsesCrossoverPool(const Scenario& sc, int32_t pool, const Ca
 std::optional<int32_t> MaxCrossoverHeroes(const Scenario& sc) {
     if (!sc.HasMap()) return 0;
     const StartOption& o = sc.options;
-    if (o.type == 0) return std::nullopt;
+    if (o.type == kStartOptionNone) return std::nullopt;
     auto heroCount = [&](int32_t which) -> std::optional<int32_t> {
         const std::optional<int32_t> p = OptionPlayer(o, which);
-        if (!p || *p < 0 || *p > 7) return std::nullopt;
+        if (!p || *p < 0 || *p > kLastPlayer) return std::nullopt;
         return sc.crossoverHeroCount[size_t(*p)];
     };
     const int32_t count = OptionCount(o);
@@ -237,9 +247,9 @@ std::optional<std::vector<uint8_t>> AvailableScenarios(const Campaign& c, Campai
 
 // TCampaignBrief::ScenarioStruct::markCrossoverHeroes GOG 0x487e10: wanted[placeholder] = true for each of the
 // scenario's hero placeholders. false: a placeholder outside the 156 entries (written past the array).
-bool MarkCrossoverHeroes(const Scenario& sc, std::array<bool, 156>& wanted) {
+bool MarkCrossoverHeroes(const Scenario& sc, std::array<bool, game::kHeroCount>& wanted) {
     for (int32_t id : sc.placeholders) {
-        if (id < 0 || id >= 156) return false;
+        if (id < 0 || id >= game::kHeroCount) return false;
         wanted[size_t(id)] = true;
     }
     return true;
@@ -247,7 +257,7 @@ bool MarkCrossoverHeroes(const Scenario& sc, std::array<bool, 156>& wanted) {
 
 bool PruneCrossoverHeroes(CampaignState& s, const Campaign& c) {
     // markRequiredCampaignHeroes: the placeholders of the scenarios not completed yet.
-    std::array<bool, 156> wanted{};
+    std::array<bool, game::kHeroCount> wanted{};
     for (size_t m = 0; m < c.scenarios.size(); ++m) {
         if (m >= s.results.size()) return false;
         if (s.results[m].completed) continue;
@@ -259,7 +269,7 @@ bool PruneCrossoverHeroes(CampaignState& s, const Campaign& c) {
         std::vector<HeroBytes> kept;
         for (size_t which = pooled.size(); which--;) {
             const int32_t id = HeroId(pooled[which]);
-            if (id < 0 || id >= 156) return false;
+            if (id < 0 || id >= game::kHeroCount) return false;
             if (wanted[size_t(id)]) {
                 kept.push_back(pooled[which]);
                 pooled.erase(pooled.begin() + ptrdiff_t(which));
@@ -285,8 +295,9 @@ bool PruneCrossoverHeroes(CampaignState& s, const Campaign& c) {
         std::vector<game::HeroArtifact>& artifacts = s.artifactPools[size_t(pool)];
         for (size_t rest = pooled.size(); rest--;) {
             const HeroBytes& h = pooled[rest];
-            for (size_t slot = 0; slot < 19 + 64; ++slot) {
-                const size_t off = slot < 19 ? 0x12d + slot * 8 : 0x1d4 + (slot - 19) * 8;
+            for (size_t slot = 0; slot < game::kArtifactSlotCount + game::kBackpackSize; ++slot) {
+                const size_t off = slot < game::kArtifactSlotCount ? 0x12d + slot * 8
+                                                                  : 0x1d4 + (slot - game::kArtifactSlotCount) * 8;
                 game::HeroArtifact a;
                 a.id = I32(h, off);
                 a.extra = I32(h, off + 4);
@@ -300,7 +311,7 @@ bool PruneCrossoverHeroes(CampaignState& s, const Campaign& c) {
 }
 
 bool CompleteCurrentMap(CampaignState& s, const Campaign& c, const CampaignGame& g, const ScoreConstants& k) {
-    if (!g.heroes || g.heroes->size() < 156) return false;
+    if (!g.heroes || g.heroes->size() < game::kHeroCount) return false;
     if (s.currentMap < 0 || size_t(s.currentMap) >= s.results.size()) return false;
     ScenarioResult& r = s.results[size_t(s.currentMap)];
     if (r.completed) return true;
@@ -339,11 +350,11 @@ bool CompleteCurrentMap(CampaignState& s, const Campaign& c, const CampaignGame&
                                             ? &s.heroPools[size_t(s.crossoverIndex)]
                                             : nullptr;
     int32_t pos = 0;
-    while (pos < 8 && !g.score.human[size_t(pos)]) ++pos;
-    if (pos == 8) return false;  // players[8] read past the array
+    while (pos < game::kPlayerCount && !g.score.human[size_t(pos)]) ++pos;
+    if (pos == game::kPlayerCount) return false;  // players[8] read past the array
     const CampaignGame::Player& p = g.players[size_t(pos)];
     auto hero = [&](int32_t id) -> const HeroBytes* {
-        return id >= 0 && id < 156 ? &(*g.heroes)[size_t(id)] : nullptr;
+        return id >= 0 && id < game::kHeroCount ? &(*g.heroes)[size_t(id)] : nullptr;
     };
     // Both lists up to their counts unchecked: a hacked count reads the record's next fields (player_record.h).
     for (int32_t i = 0; i < p.numHeroes; ++i) {
@@ -371,15 +382,15 @@ bool CompleteCurrentMap(CampaignState& s, const Campaign& c, const CampaignGame&
         crossover->push_back(h);
         return true;
     };
-    if (s.currentCampaign == 7 && s.currentMap == 6 && !addIfNotOurs(155)) return false;
+    if (s.currentCampaign == 7 && s.currentMap == 6 && !addIfNotOurs(kXeron)) return false;
     if (s.currentCampaign == 18 && s.currentMap == 7)
-        for (int32_t id : {27, 102, 148, 96})
+        for (int32_t id : {kGem, kCragHack, kGelu, kYog})
             if (!addIfNotOurs(id)) return false;
     // getCrossoverArtifacts(m_crossoverArrayIndex).clear(): outside the artifact pools it writes unknown memory.
     if (s.crossoverIndex < 0 || size_t(s.crossoverIndex) >= s.artifactPools.size()) return false;
     s.artifactPools[size_t(s.crossoverIndex)].clear();
     if (CampaignComplete(s)) {
-        if (s.currentCampaign < 0 || s.currentCampaign > 20) return false;
+        if (s.currentCampaign < 0 || s.currentCampaign > kLastCampaign) return false;
         s.completed[size_t(s.currentCampaign)] = 1;
         if (s.currentCampaign >= 7 && s.currentCampaign < 13 && !s.isCheater && CampaignScore(s.results) >= 350)
             s.secretActive = 1;

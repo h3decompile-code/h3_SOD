@@ -189,7 +189,7 @@ void SkeletonWindow::Update(int group, int index) {
     }
     const int count = a.counts[index];
     const char* name = ArmyName(world, type, count);
-    icon->SetIconFrame(type + 2);
+    icon->SetIconFrame(type + hero_screen_ids::kCreatureIconFrame0);
     std::string result = std::to_string(count);  // formatString("%d")
     label->SetText(result.c_str());
     SetVisible(icon, true);
@@ -221,7 +221,7 @@ void SkeletonWindow::UpdateButtons() {
     }
     sacrificeButton->Enable(i < 7);
     bool any = false;  // armyGroup::hasCreatures
-    for (int k = 0; k < 7; ++k) any = any || t.army.types[k] != -1;
+    for (int k = 0; k < game::kArmySlotCount; ++k) any = any || t.army.types[k] != -1;
     allButton->Enable(any);
 }
 

@@ -549,7 +549,8 @@ installed only with `<HD+> = 1` (HD+, wzx_HW and part of HD.TE; what the handler
   - **`<HD+.Settings>` installs nothing**: no field changes the dump; the handlers read the fields at run time.
     Three fields are mirrored in HD's shared variables (the dump's variable list): field 0 = `HD+.Option2`,
     field 6 = `HD+.TimerWaitOk`, field 11 = `HD+.PvP`; `HD+.ReplayableQB` (1) and `HD.UI.ReplayOwnTurn` follow
-    none of the single flips. Which handler reads which field is not known yet (next to-do below).
+    none of the single flips. Which handler reads which field: block A0b part 1 (`hd-plus-handlers.md`,
+    `re/patchmap/hd_plus_handlers.csv`): 26 injections read a field, all lobby / network / timer / replay code.
   - `<Misc.TournamentSaver> = 1` adds one HD.TE and one HD+ hook (not in the reference install's dump: the option is 0 there).
 - **By hand** (overrides with a `basis`):
   - wzx_HW's two one-byte patches (were kind unknown) are bytes of MSVC switch index tables: **0x4c1f8b** in
@@ -589,12 +590,15 @@ advManager::main, the hero screen), **H3.CombatAnimation**'s loadArmies hook (be
 hooks (fonts), ExchangeHeroesCastle's town-screen hook.
 
 Still open there:
-- SoD_SP behaviour without an option: the save chunk (game::save / load, the pools, NewSMapHeader, HeroExtra::reset),
-  map start (newMap, randomizeEvents, convertObject, processRandomObjects), cheat codes (checkAdvCheatCode,
-  checkCombatCheatCode), combat (nextArmy, getCommand, processNextAction, handleCastWallSpell), the town (createBuilding,
-  view, doTavern), slider keys: these are "SoD_SP loaded" behaviour our `Options::SodSp::loaded` must cover.
+- SoD_SP behaviour without an option: done by block A0a (`hd-sodsp-handlers.md`): each of the 154 gate rows has an
+  override with a `basis` (loaded only 97, the save format 19, the map maker's features 10, the settings dialog 9,
+  `[other] Development` 6, the FindMe state 5, options through helpers / the quick-spell panel 8); the save chunk
+  (extended format with header version 0x1f, and a fake global timed event) is documented there. SoD_SP's 100 direct
+  exe writes (`re/patchmap/sodsp_direct_writes.csv`, FixTurretBug's and FixCreaturesOverflow's stubs among them) are
+  not in this map yet: patcher_x86's dump does not see them.
 - Options in the catalogue with no injection of their own (read at run time by handlers or by HD's renderer; the
-  stand confirms none of them changes what is installed): FixTurretBug, FixCreaturesOverflow (naked stubs),
+  stand confirms none of them changes what is installed): FixTurretBug, FixCreaturesOverflow (naked stubs behind
+  SoD_SP's direct jumps, traced in `hd-sodsp-handlers.md`),
   BattleQueueText, `UI.QuickArmyManagementMode`, `UI.DarkTransitions`, `UI.ClipCursor`, `Graphics.SystemCursors`,
   `Graphics.Threads`, `Sys.CPU.ReduceUsage`, `UI.Battle.ShowAlwaysHeroInfo`, `HD.QuickCombat`; `HD.Misc.TournamentSaver`
   adds one HD.TE and one HD+ hook when on (0 in the reference install's settings, so not in the dump).

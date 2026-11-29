@@ -11,8 +11,8 @@ namespace {
 constexpr int kTextHeroRollover = 16, kTextAlreadyUpgraded = 314, kTextCannotAffordOne = 315, kTextAllUpgraded = 316,
               kTextCannotAffordAll = 317, kTextUpgrade = 319, kTextFree = 345, kTextNotAvailable = 346,
               kTextUpgradeAll = 433;
-constexpr int kHillFortObject = 35;  // g_quickViewText's entry
-constexpr int kDefaultSet = 0;
+constexpr int kHillFortObject = content::Raw(content::ObjectType::HillFort);  // g_quickViewText's entry
+constexpr int kDefaultSet = 0, kGold = content::Raw(content::Resource::Gold);
 // g_aszUpgradeIcons 0x63eb34, g_aszUpgradeAllIcons 0x63eb40 (by state: none, affordable, too expensive).
 const char* const kUpgradeIcons[3] = {"aphlf1y.def", "aphlf1g.def", "aphlf1r.def"};
 const char* const kUpgradeAllIcons[3] = {"aphlf4y.def", "aphlf4g.def", "aphlf4r.def"};
@@ -116,7 +116,7 @@ void HillFortWindow::Recalculate(bool drawDimmedButtons) {
                 if (free.size() >= 0x16) world.Refuse(__LINE__);
                 goldText[size_t(i)] = free.substr(0, kTextBuffer);
             } else {
-                goldText[size_t(i)] = std::to_string(s.cost[6]);
+                goldText[size_t(i)] = std::to_string(s.cost[kGold]);
                 if (s.resourceIndex != -1) resourceText[size_t(i)] = std::to_string(s.cost[size_t(s.resourceIndex)]);
                 if (goldText[size_t(i)].size() >= kTextBuffer)
                     goldText[size_t(i)] = goldText[size_t(i)].substr(0, kTextBuffer) + resourceText[size_t(i)];
@@ -127,7 +127,7 @@ void HillFortWindow::Recalculate(bool drawDimmedButtons) {
             if (goldText[size_t(i)].size() >= 0x32) world.Refuse(__LINE__);
         }
         if (s.type != -1 && s.count > 0) {
-            Send(*this, kCmdSetIconFrame, kPortrait0 + i, s.type + 2);
+            Send(*this, kCmdSetIconFrame, kPortrait0 + i, s.type + hero_screen_ids::kCreatureIconFrame0);
             Send(*this, kCmdSetText, kNum0 + i, 0, countText[size_t(i)].c_str());
             Send(*this, kCmdSetText, kGoldCost0 + i, 0, goldText[size_t(i)].c_str());
             if (s.resourceIndex == -1) {
@@ -194,7 +194,7 @@ void HillFortWindow::UpgradeAll() {
         world.host->NormalDialog(a);
         break;
     case 1:
-        for (int i = 0; i < 7; ++i) UpgradeSlot(i, false);
+        for (int i = 0; i < game::kArmySlotCount; ++i) UpgradeSlot(i, false);
         break;
     }
 }
@@ -210,8 +210,8 @@ void HillFortWindow::HandleClick(Message& msg) {
         world.host->NormalDialog(a);
         return;
     }
-    if (msg.codeY >= kNum0 && msg.codeY < kNum0 + 7) msg.codeY -= kNum0 - kPortrait0;
-    if (msg.codeY >= kPortrait0 && msg.codeY < kPortrait0 + 7) {
+    if (msg.codeY >= kNum0 && msg.codeY < kNum0 + game::kArmySlotCount) msg.codeY -= kNum0 - kPortrait0;
+    if (msg.codeY >= kPortrait0 && msg.codeY < kPortrait0 + game::kArmySlotCount) {
         const int creature = fort.slot[size_t(msg.codeY - kPortrait0)].type;
         if (creature == -1) return;
         world.host->ViewCreatureCentered(creature, 0x77, 0x20, !rightClick, rightClick);
@@ -241,7 +241,7 @@ int HillFortHandler(Message& msg) {
         } else if (msg.codeX == kEvDeselect) {
             if (msg.codeY == HillFortWindow::kOk) {
                 closeWindow = true;
-            } else if (msg.codeY >= HillFortWindow::kUpgrade0 && msg.codeY < HillFortWindow::kUpgrade0 + 7) {
+            } else if (msg.codeY >= HillFortWindow::kUpgrade0 && msg.codeY < HillFortWindow::kUpgrade0 + game::kArmySlotCount) {
                 win.UpgradeSlot(msg.codeY - HillFortWindow::kUpgrade0, true);
                 win.Update();
             } else if (msg.codeY == HillFortWindow::kUpgradeAll) {
@@ -269,9 +269,9 @@ int HillFortHandler(Message& msg) {
             text = w.G(Fmt(w.General(kTextHeroRollover), game::HeroNameText(h).c_str(), HeroClassName(w, h).c_str())).c_str();
         } else if (hoverId == HillFortWindow::kUpgradeAll) {
             text = w.General(kTextUpgradeAll);
-        } else if (hoverId >= HillFortWindow::kPortrait0 && hoverId < HillFortWindow::kPortrait0 + 7) {
+        } else if (hoverId >= HillFortWindow::kPortrait0 && hoverId < HillFortWindow::kPortrait0 + game::kArmySlotCount) {
             text = plural(hoverId - HillFortWindow::kPortrait0);
-        } else if (hoverId >= HillFortWindow::kUpgrade0 && hoverId < HillFortWindow::kUpgrade0 + 7) {
+        } else if (hoverId >= HillFortWindow::kUpgrade0 && hoverId < HillFortWindow::kUpgrade0 + game::kArmySlotCount) {
             text = w.G(Fmt(w.General(kTextUpgrade), plural(hoverId - HillFortWindow::kUpgrade0))).c_str();
         } else {
             w.host->SetPointer(0, kDefaultSet);

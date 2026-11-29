@@ -1,4 +1,5 @@
 #include "h3/adv/ai_creatures.h"
+#include "h3/adv/ai_ids.h"
 
 #include "h3/adv/ai_equip.h"
 #include "h3/adv/ai_value.h"
@@ -7,6 +8,7 @@
 #include "h3/combat/ai_order.h"
 #include "h3/core/crt.h"
 #include "h3/game/hero_skills.h"
+#include "h3/mod/options.h"
 
 namespace h3::adv {
 
@@ -17,7 +19,10 @@ using game::HeroState;
 
 constexpr uint32_t kShooter = 0x4, kNoMorale = 0x20000;
 constexpr uint32_t kAlliedAlignments = 0xc7;  // getAngelicAllianceAlignments: Castle, Rampart, Tower, Stronghold, Fortress
-constexpr int32_t kNecropolis = 4, kMinotaur = 0x4e, kMinotaurKing = 0x4f;
+constexpr int32_t kNecropolis = Raw(content::TownType::Necropolis), kMinotaur = Raw(content::CreatureId::Minotaur),
+                  kMinotaurKing = Raw(content::CreatureId::MinotaurKing);
+constexpr int32_t kDwellingCreatures = 4;                  // a map dwelling's creature types (Dwelling +0x00)
+constexpr int32_t kSwapStateFields = 4 * kAiArmySlots;     // the swap loop's state: both armies' types and counts
 int g_endlessSwaps = 0;  // EndlessSwapCount
 int g_swapThrows = 0;    // SwapThrowCount
 constexpr int kSwapLimit = 100000;  // doBestSwap rounds after which a loop that has not repeated a state is not decided
@@ -48,9 +53,9 @@ struct Swap {
     static bool AddTo(AiArmy& a, int32_t type, int32_t count, int32_t slot) {
         if (slot == -1) {
             slot = -1;
-            for (int k = 0; k < 7 && slot == -1; ++k)
+            for (int k = 0; k < kAiArmySlots && slot == -1; ++k)
                 if (a.types[size_t(k)] == type) slot = k;
-            for (int k = 0; k < 7 && slot == -1; ++k)
+            for (int k = 0; k < kAiArmySlots && slot == -1; ++k)
                 if (a.types[size_t(k)] == -1) slot = k;
             if (slot == -1) return false;
         }
@@ -65,7 +70,7 @@ struct Swap {
     }
     std::optional<int32_t> AiValue(const AiArmy& a) const {
         int32_t v = 0;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             if (a.types[size_t(i)] == -1) continue;
             const combat::CreatureStats* cr = Stat(a.types[size_t(i)]);
             if (!cr) return std::nullopt;
@@ -75,7 +80,7 @@ struct Swap {
     }
     // game::getAlignment: Conflux elementals have none on RoE maps.
     std::optional<int32_t> Alignment(int32_t type) const {
-        if (w.mapKind == 0 && type >= 0x70 && type <= 0x73) return -1;
+        if (w.mapKind == 0 && type >= kAiFirstElemental && type <= kAiLastElemental) return -1;
         const combat::CreatureStats* cr = Stat(type);
         if (!cr) return std::nullopt;
         return cr->town;
@@ -123,7 +128,7 @@ struct Swap {
         const bool replaceShooter = isShooter && shooters > 3;
         const bool preserveShooter = !isShooter && shooters == 1;
         int32_t weakest = -1, weakestValue = 0;
-        for (int slot = 0; slot < 7; ++slot) {
+        for (int slot = 0; slot < kAiArmySlots; ++slot) {
             const int32_t t = a.types[size_t(slot)];
             if (t == -1) continue;
             const combat::CreatureStats* cr = Stat(t);
@@ -157,7 +162,7 @@ struct Swap {
         if (!alignment || *alignment < -1 || *alignment > 8) return std::nullopt;
         if (s.alignments[size_t(*alignment + 1)] == 0 && NumArmies(a) > 0) {
             int32_t minimumMorale;
-            if (w.mapKind == 0 && type >= 0x70 && type <= 0x73)
+            if (w.mapKind == 0 && type >= kAiFirstElemental && type <= kAiLastElemental)
                 minimumMorale = 1;
             else
                 minimumMorale = traits->town == kNecropolis ? 2 : 1;
@@ -167,7 +172,7 @@ struct Swap {
             if (!morale) return std::nullopt;
             if (*morale + s.morale < minimumMorale) {
                 int32_t moraleArmyValue = 0;
-                for (int i = 0; i < 7; ++i) {
+                for (int i = 0; i < kAiArmySlots; ++i) {
                     const int32_t t = a.types[size_t(i)];
                     if (t == -1) continue;
                     const combat::CreatureStats* cr = Stat(t);
@@ -197,13 +202,13 @@ struct Swap {
             value = Add(value, Ftol(double(newMove) * v / double(oldMove) - v));
         }
         slot = -1;
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < kAiArmySlots; ++i)
             if (a.types[size_t(i)] == type) {
                 slot = int16_t(i);
                 return mustReplace ? -1 : value;
             }
         if (!badMorale && !mustReplace && (NumArmies(a) < 6 || !s.adjacent))
-            for (int i = 0; i < 7; ++i)
+            for (int i = 0; i < kAiArmySlots; ++i)
                 if (a.types[size_t(i)] == -1) {
                     slot = int16_t(i);
                     return value;
@@ -231,7 +236,7 @@ struct Swap {
             if (AiArmy* adj = s.adjacent; adj && !AddTo(*adj, oldType, oldAmount, -1)) {
                 int32_t weakestValue = -Mul(old->aiValue, oldAmount);
                 int32_t weakest = -1;
-                for (int k = 0; k < 7; ++k) {
+                for (int k = 0; k < kAiArmySlots; ++k) {
                     const combat::CreatureStats* t = Stat(adj->types[size_t(k)]);
                     if (!t) return false;
                     const int32_t v = -Mul(t->aiValue, adj->counts[size_t(k)]);
@@ -304,18 +309,18 @@ struct Swap {
     std::optional<int32_t> SwapLoop() {
         s.endless = false;
         int32_t total = 0;
-        std::vector<std::array<int32_t, 28>> seen;
+        std::vector<std::array<int32_t, kSwapStateFields>> seen;
         for (int iter = 0; iter < kSwapLimit; ++iter) {
             const std::optional<int32_t> v = DoBestSwap(NumArmies(*s.adjacent) > 1);
             if (!v) return std::nullopt;
             total = Add(total, *v);
             if (*v <= 0) return total;
-            std::array<int32_t, 28> state;
-            for (int k = 0; k < 7; ++k) {
+            std::array<int32_t, kSwapStateFields> state;
+            for (int k = 0; k < kAiArmySlots; ++k) {
                 state[size_t(k)] = s.army->types[size_t(k)];
-                state[size_t(7 + k)] = s.army->counts[size_t(k)];
-                state[size_t(14 + k)] = s.adjacent->types[size_t(k)];
-                state[size_t(21 + k)] = s.adjacent->counts[size_t(k)];
+                state[size_t(kAiArmySlots + k)] = s.army->counts[size_t(k)];
+                state[size_t(2 * kAiArmySlots + k)] = s.adjacent->types[size_t(k)];
+                state[size_t(3 * kAiArmySlots + k)] = s.adjacent->counts[size_t(k)];
             }
             if (std::find(seen.begin(), seen.end(), state) != seen.end()) {
                 s.endless = true;
@@ -327,12 +332,12 @@ struct Swap {
         return std::nullopt;
     }
     bool DumpExtraCreature() {
-        if (!s.adjacent || NumArmies(*s.adjacent) == 7 || NumArmies(*s.army) == 1) return true;
+        if (!s.adjacent || NumArmies(*s.adjacent) == kAiArmySlots || NumArmies(*s.army) == 1) return true;
         AiArmy& a = *s.army;
-        for (int slot = 0; slot < 7; ++slot) {
+        for (int slot = 0; slot < kAiArmySlots; ++slot) {
             const int32_t type = a.types[size_t(slot)];
             if (type == -1) continue;
-            if (NumArmies(*s.adjacent) == 7 || NumArmies(a) == 1) return true;
+            if (NumArmies(*s.adjacent) == kAiArmySlots || NumArmies(a) == 1) return true;
             const int32_t count = a.counts[size_t(slot)];
             Dismiss(a, slot);
             if (!GetAlignments()) return false;
@@ -352,7 +357,7 @@ struct Swap {
     // getMonsterCost GOG 0x54e7c0 and maxBuyableCreatures (inlined in doBestPurchase).
     int32_t MaxBuyable(const combat::CreatureStats& cr, int16_t available) const {
         int32_t number = available;
-        for (int r = 0; r < 7; ++r) {
+        for (int r = 0; r < kAiResourceCount; ++r) {
             const int32_t cost = cr.cost[r];
             if (cost <= 0) continue;
             const int32_t fund = (*s.funds)[size_t(r)];
@@ -381,7 +386,7 @@ struct Swap {
             int32_t value = *v;
             if (value <= 0) continue;
             if (s.subtractCostMode && !src.isFree) {
-                if (s.playerId < 0 || s.playerId > 7) return std::nullopt;
+                if (s.playerId < 0 || s.playerId > kAiLastPlayer) return std::nullopt;
                 AiPlayer p;
                 p.resourceValue = (*w.resourceValues)[size_t(s.playerId)];
                 int32_t costValue = Mul(AiResourceCost(p, cr->cost), number);
@@ -403,7 +408,7 @@ struct Swap {
             if (!src.isFree) {
                 const combat::CreatureStats* cr = Stat(src.type);
                 taken = MaxBuyable(*cr, src.number);
-                for (int r = 0; r < 7; ++r)
+                for (int r = 0; r < kAiResourceCount; ++r)
                     (*s.funds)[size_t(r)] = Sub((*s.funds)[size_t(r)], Mul(cr->cost[r], int16_t(taken)));
             }
             src.number = int16_t(src.number - int16_t(taken));
@@ -457,15 +462,16 @@ void AiConsolidateArmy(AiArmy& a) {
 bool AiArrangeArmy(AiArmy& a, const AiCreatureWorld& w) {
     struct Entry {  // type_creature_value
         int32_t type, value;
-        int16_t amount;
+        int32_t amount;  // a short (0x42d922, read back 0x42da39, 0x42dad9): CreatureCount16
     };
     const auto& table = *w.c->creatures;
     std::vector<Entry> values;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         const int32_t type = a.types[size_t(i)];
         if (type == -1) continue;
         if (type < 0 || size_t(type) >= table.size()) return false;
-        values.push_back({type, table[size_t(type)].speed, int16_t(a.counts[size_t(i)])});
+        values.push_back({type, table[size_t(type)].speed,
+                          mod::CreatureCount16(a.counts[size_t(i)], "FixCreaturesOverflow: aiArrangeArmy")});
         Swap::Dismiss(a, i);
     }
     combat::Vc6Sort(values, [](const Entry& x, const Entry& y) { return x.value < y.value; });
@@ -475,7 +481,7 @@ bool AiArrangeArmy(AiArmy& a, const AiCreatureWorld& w) {
         if (!(table[size_t(e.type)].flags & kShooter)) continue;
         Swap::AddTo(a, e.type, e.amount, slot);
         slot += 2;
-        if (slot >= 7) slot = 1;
+        if (slot >= kAiArmySlots) slot = 1;
     }
     int free = 0;
     for (const Entry& e : values) {
@@ -498,7 +504,7 @@ std::optional<int32_t> SplitArmy(AiArmy& a, int32_t index, int16_t limit, int16_
     if (pieces > a.counts[size_t(index)]) pieces = a.counts[size_t(index)];
     if (pieces <= 1) return 0;
     int32_t remaining = pieces;
-    for (int slot = 0; slot < 7; ++slot) {
+    for (int slot = 0; slot < kAiArmySlots; ++slot) {
         if (a.types[size_t(slot)] != -1) continue;
         const int32_t per = a.counts[size_t(index)] / remaining;
         Swap::AddTo(a, type, per, slot);  // armyGroup::add
@@ -511,7 +517,7 @@ std::optional<int32_t> SplitArmy(AiArmy& a, int32_t index, int16_t limit, int16_
 
 bool AiArrangeArmyForCombat(HeroState& hero, const HeroState* enemyHero, const AiArmy& enemy, const AiCreatureWorld& w) {
     AiArmy army;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         army.types[size_t(i)] = hero.armyTypes[i];
         army.counts[size_t(i)] = hero.armyCounts[i];
     }
@@ -523,13 +529,13 @@ bool AiArrangeArmyForCombat(HeroState& hero, const HeroState* enemyHero, const A
     AiConsolidateArmy(army);
     // Inlined here: splitArmies (homm3-decomp's static helper).
     [&] {
-        int32_t openSlots = 7 - Swap::NumArmies(army);  // Inlined here: armyGroup::getNumArmies GOG 0x44acc0
+        int32_t openSlots = kAiArmySlots - Swap::NumArmies(army);  // Inlined here: armyGroup::getNumArmies GOG 0x44acc0
         if (openSlots <= 0) return;
         int32_t enemyMaxValue = 0, enemyShooterCount = 0, enemyShooterValue = 0;
         // hero::getCombatValueModifier GOG 0x4e5400 of both heroes (a float ratio).
         float ratio = enemyHero ? CombatValueModifier(*enemyHero) : 1.0f;
         ratio /= CombatValueModifier(hero);
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < kAiArmySlots; ++k) {
             const int32_t type = enemy.types[size_t(k)];
             if (type == -1) continue;
             const combat::CreatureStats* cr = stat(type);
@@ -544,7 +550,7 @@ bool AiArrangeArmyForCombat(HeroState& hero, const HeroState* enemyHero, const A
             }
             if (value > enemyMaxValue) enemyMaxValue = value;
         }
-        for (int slot = 0; slot < 7; ++slot) {
+        for (int slot = 0; slot < kAiArmySlots; ++slot) {
             const int32_t type = army.types[size_t(slot)];
             if (type == -1) continue;
             const combat::CreatureStats* cr = stat(type);
@@ -589,7 +595,7 @@ bool AiArrangeArmyForCombat(HeroState& hero, const HeroState* enemyHero, const A
         const int32_t splitsNeeded = (enemyShooterCount - product / enemyShooterValue + 1) / 2 - walkerCount;
         if (splitsNeeded <= 0) return;
         if (splitsNeeded < openSlots) openSlots = splitsNeeded;
-        for (int slot = 0; slot < 7; ++slot) {
+        for (int slot = 0; slot < kAiArmySlots; ++slot) {
             const int32_t type = army.types[size_t(slot)];
             if (type == -1) continue;
             const combat::CreatureStats* cr = stat(type);
@@ -608,7 +614,7 @@ bool AiArrangeArmyForCombat(HeroState& hero, const HeroState* enemyHero, const A
         }
     }();
     if (ok) ok = AiArrangeArmy(army, w);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         hero.armyTypes[i] = army.types[size_t(i)];
         hero.armyCounts[i] = army.counts[size_t(i)];
     }
@@ -618,7 +624,7 @@ bool AiArrangeArmyForCombat(HeroState& hero, const HeroState* enemyHero, const A
 bool AiDoSwap(AiCreatureSwapper& swapper, HeroState& hero, AiArmy& source, const HeroState* secondHero,
               uint8_t angelicAlliance, const AiCreatureWorld& w, bool sourceIsArmy) {
     AiArmy army;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         army.types[size_t(i)] = hero.armyTypes[i];
         army.counts[size_t(i)] = hero.armyCounts[i];
     }
@@ -639,7 +645,7 @@ bool AiDoSwap(AiCreatureSwapper& swapper, HeroState& hero, AiArmy& source, const
     // Inlined here: the loop do {} while (doBestSwap(...) > 0) (Swap::SwapLoop; swapper.endless when it never ends).
     if (ok) ok = sw.SwapLoop().has_value();
     if (ok) ok = AiArrangeArmy(army, w);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         hero.armyTypes[i] = army.types[size_t(i)];
         hero.armyCounts[i] = army.counts[size_t(i)];
     }
@@ -649,7 +655,7 @@ bool AiDoSwap(AiCreatureSwapper& swapper, HeroState& hero, AiArmy& source, const
 std::optional<int32_t> AiSwapValue(AiCreatureSwapper& swapper, const HeroState& hero, const AiArmy& source,
                                    const HeroState* secondHero, uint8_t angelicAlliance, const AiCreatureWorld& w) {
     AiArmy localArmy, localSource = source;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         localArmy.types[size_t(i)] = hero.armyTypes[i];
         localArmy.counts[size_t(i)] = hero.armyCounts[i];
     }
@@ -673,7 +679,7 @@ std::optional<int32_t> AiSwapValue(AiCreatureSwapper& swapper, const HeroState& 
     return result;
 }
 
-void AiPurchaserForDwelling(AiCreatureSwapper& p, int32_t player, const int32_t types[4], const int16_t counts[4],
+void AiPurchaserForDwelling(AiCreatureSwapper& p, int32_t player, const int32_t types[kDwellingCreatures], const int16_t counts[kDwellingCreatures],
                             const AiCreatureWorld& w) {
     p.playerId = player;
     p.funds = nullptr;
@@ -688,7 +694,7 @@ void AiPurchaserForDwelling(AiCreatureSwapper& p, int32_t player, const int32_t 
     }
 }
 
-std::optional<bool> AiPurchaserForTown(AiCreatureSwapper& p, int32_t player, int32_t townType, const int16_t recruits[14],
+std::optional<bool> AiPurchaserForTown(AiCreatureSwapper& p, int32_t player, int32_t townType, const int16_t recruits[kAiTownCreatureLevels],
                                        const game::HeroConstants& constants) {
     p.funds = nullptr;
     p.playerId = player;
@@ -696,15 +702,15 @@ std::optional<bool> AiPurchaserForTown(AiCreatureSwapper& p, int32_t player, int
     p.creatures.clear();
     // g_dwellingType[type][d] is read for every dwelling but used only for a population above 0: a hacked save's town
     // type outside 0..8 with nothing to recruit needs no row (oor-close-hero); a row past the table is not modelled.
-    for (int d = 0; d < 14; ++d)
+    for (int d = 0; d < kAiTownCreatureLevels; ++d)
         if (recruits[d] > 0) {
-            if (townType < 0 || townType > 8) return std::nullopt;
-            p.creatures.push_back(MakeCreatureSource(constants.creatureUpgrades[townType * 14 + d], recruits[d], false));
+            if (townType < 0 || townType > kAiLastTownType) return std::nullopt;
+            p.creatures.push_back(MakeCreatureSource(constants.creatureUpgrades[townType * kAiTownCreatureLevels + d], recruits[d], false));
         }
     return true;
 }
 
-std::optional<bool> AiPurchaserForTown(AiCreatureSwapper& p, int32_t player, int32_t townType, int16_t recruits[14],
+std::optional<bool> AiPurchaserForTown(AiCreatureSwapper& p, int32_t player, int32_t townType, int16_t recruits[kAiTownCreatureLevels],
                                        const game::HeroConstants& constants) {
     const std::optional<bool> r =
         AiPurchaserForTown(p, player, townType, const_cast<const int16_t*>(recruits), constants);
@@ -724,10 +730,10 @@ void AiPurchaserForCreature(AiCreatureSwapper& p, int32_t player, int32_t type, 
 }
 
 std::optional<int32_t> AiPurchaseValue(AiCreatureSwapper& p, const AiArmy& army, int16_t morale, const AiArmy* adjacent,
-                                       const std::array<int32_t, 7>& funds, uint8_t angelicAlliance,
+                                       const std::array<int32_t, kAiResourceCount>& funds, uint8_t angelicAlliance,
                                        const AiCreatureWorld& w) {
     AiArmy localArmy = army, localAdjacent;
-    std::array<int32_t, 7> localFunds = funds;
+    std::array<int32_t, kAiResourceCount> localFunds = funds;
     p.army = &localArmy;
     p.morale = morale;
     p.funds = &localFunds;
@@ -759,7 +765,7 @@ std::optional<int32_t> AiPurchaseValue(AiCreatureSwapper& p, const AiArmy& army,
     return result;
 }
 
-bool AiDoPurchase(AiCreatureSwapper& p, AiArmy& army, int16_t morale, AiArmy* adjacent, std::array<int32_t, 7>& funds,
+bool AiDoPurchase(AiCreatureSwapper& p, AiArmy& army, int16_t morale, AiArmy* adjacent, std::array<int32_t, kAiResourceCount>& funds,
                   bool allowTrade, uint8_t angelicAlliance, const AiCreatureWorld& w) {
     p.army = &army;
     p.adjacent = adjacent;

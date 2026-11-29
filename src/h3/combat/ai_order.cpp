@@ -6,23 +6,26 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kFirstAidTent = 0x93, kAmmoCart = 0x94, kArrowTowerType = 0x95;
-constexpr int32_t kBlind = 62, kStone = 70;
-constexpr uint32_t kWaitingFlag = 1u << 25, kDoneFlag = 1u << 26;
+// Move order key bands: machines never move, blind / petrified stacks and those done this round go last.
+constexpr int32_t kMachineKey = 100000, kSpellboundKey = 10000, kDoneKeyOffset = 1000;
+constexpr int32_t kFirstAidTent = Raw(CreatureId::FirstAidTent), kAmmoCart = Raw(CreatureId::AmmoCart),
+                  kArrowTowerType = Raw(CreatureId::ArrowTower);
+constexpr int32_t kBlind = Raw(SpellId::Blind), kStone = Raw(SpellId::Stone);
+constexpr uint32_t kWaitingFlag = kWaiting, kDoneFlag = kSkipsTurn;
 
 }  // namespace
 
 int32_t MoveOrderKey(const Battle& b, const BattleStack& s) {
-    if (s.type == kFirstAidTent || s.type == kAmmoCart) return -100000;
-    if (s.spellDuration[kBlind] > 1 || s.spellDuration[kStone] > 1) return -10000;
-    if ((s.info.flags & kDoneFlag) || Incapacitated(s)) return StackSpeed(s) - 1000;
+    if (s.type == kFirstAidTent || s.type == kAmmoCart) return -kMachineKey;
+    if (s.spellDuration[kBlind] > 1 || s.spellDuration[kStone] > 1) return -kSpellboundKey;
+    if ((s.info.flags & kDoneFlag) || Incapacitated(s)) return StackSpeed(s) - kDoneKeyOffset;
     if ((s.info.flags & kWaitingFlag) || b.waitPhase) return -StackSpeed(s);
     return StackSpeed(s);
 }
 
 std::optional<std::vector<StackRef>> FindMoveOrder(Battle& b) {
     std::vector<StackRef> order;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         if (b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];

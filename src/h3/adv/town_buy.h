@@ -15,6 +15,7 @@
 #include "h3/adv/ownership.h"
 #include "h3/combat/auto_combat.h"
 #include "h3/combat/battle_end.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/town_build.h"
 #include "h3/map/h3m_random.h"
@@ -38,7 +39,7 @@ struct TownBuyContext {
     // tradePlayerResources(owner, cost, 1): type_AI_player::tradeResources GOG 0x42a470 of a computer owner
     // (h3/adv/ai_player.h).
     // 0 or kNotReproduced; unset: kNotReproduced when called.
-    std::function<int(int32_t owner, const int32_t cost[7])> tradeResources;
+    std::function<int(int32_t owner, const int32_t cost[game::kResourceCount])> tradeResources;
     // town::applySpecialBuildingEffect's messages: called where the original tests game::isLocalHuman(owner) (the
     // town's owner for the mana vortex, the hero's for the rest) and shows normalDialog(genrltxt[text], 1, -1, -1,
     // pictureType, pictureExtra, ...). The callee decides whether the owner is the local human. Unset: no message

@@ -9,10 +9,34 @@ namespace h3::game {
 
 namespace {
 
-constexpr int kWisdom = 7;
+using S = content::SecondarySkill;
+using content::Raw;
+constexpr int kPathfinding = Raw(S::Pathfinding), kArchery = Raw(S::Archery), kLogistics = Raw(S::Logistics),
+              kScouting = Raw(S::Scouting), kDiplomacy = Raw(S::Diplomacy), kNavigation = Raw(S::Navigation),
+              kLeadership = Raw(S::Leadership), kWisdom = Raw(S::Wisdom), kMysticism = Raw(S::Mysticism),
+              kLuck = Raw(S::Luck), kBallistics = Raw(S::Ballistics), kEagleEye = Raw(S::EagleEye),
+              kNecromancy = Raw(S::Necromancy), kEstates = Raw(S::Estates), kFireMagic = Raw(S::FireMagic),
+              kAirMagic = Raw(S::AirMagic), kWaterMagic = Raw(S::WaterMagic), kEarthMagic = Raw(S::EarthMagic),
+              kScholar = Raw(S::Scholar), kTactics = Raw(S::Tactics), kArtillery = Raw(S::Artillery),
+              kLearning = Raw(S::Learning), kOffense = Raw(S::Offense), kArmorer = Raw(S::Armorer),
+              kIntelligence = Raw(S::Intelligence), kSorcery = Raw(S::Sorcery), kResistance = Raw(S::Resistance),
+              kFirstAid = Raw(S::FirstAid);
+constexpr int kExpert = Raw(content::SecondarySkillLevel::Expert);
+constexpr int kAttack = Raw(content::PrimarySkill::Attack), kSpellPower = Raw(content::PrimarySkill::SpellPower),
+              kKnowledge = Raw(content::PrimarySkill::Knowledge);
+using HC = content::HeroClass;
+constexpr int32_t kCleric = Raw(HC::Cleric), kDruid = Raw(HC::Druid), kWizard = Raw(HC::Wizard),
+                  kHeretic = Raw(HC::Heretic), kNecromancer = Raw(HC::Necromancer), kWarlock = Raw(HC::Warlock),
+                  kBattleMage = Raw(HC::BattleMage), kWitch = Raw(HC::Witch);
+constexpr int kBarbarian = Raw(HC::Barbarian);
+constexpr int kBallista = Raw(content::ArtifactId::Ballista), kFirstAidTent = Raw(content::ArtifactId::FirstAidTent),
+              kCatapult = Raw(content::ArtifactId::Catapult), kSpeculum = Raw(content::ArtifactId::Speculum),
+              kSpyglass = Raw(content::ArtifactId::Spyglass);
+constexpr int32_t kSkillSpecialty = Raw(content::SpecialtyType::Skill);
+constexpr int kSolmyr = Raw(content::HeroId::Solmyr);
 constexpr int kMaxGrowthSteps = 100000;  // LevelForExperience / ExperienceForLevel: beyond this the result is nullopt
 
-bool IsSchool(int s) { return s >= 14 && s <= 17; }
+bool IsSchool(int s) { return s >= kFireMagic && s <= kEarthMagic; }
 
 const HeroClassInfo* ClassOf(const HeroState& h, const HeroTables& t) {
     if (h.heroClass < 0 || size_t(h.heroClass) >= t.classes->size()) return nullptr;
@@ -20,7 +44,7 @@ const HeroClassInfo* ClassOf(const HeroState& h, const HeroTables& t) {
 }
 
 bool CampaignHero45(const HeroState& h, const HeroLevelWorld& w) {
-    return w.world && w.world->campaign && w.world->bigCampaignIndex == 14 && h.id == 45;
+    return w.world && w.world->campaign && w.world->bigCampaignIndex == 14 && h.id == kSolmyr;
 }
 
 // The thresholds past level 12: the step from level 11 to 12 grown by 1.2 (FILD, FMUL double, _ftol) per level.
@@ -106,7 +130,7 @@ std::optional<CreatureInfo> CreatureInfoAt(const HeroTables& t, int32_t type) {
     c.nameSingular = str(5);
     c.namePlural = str(6);
     c.description = str(7);
-    for (int k = 0; k < 7; ++k) c.cost[k] = f[8 + k];
+    for (int k = 0; k < kResourceCount; ++k) c.cost[k] = f[8 + k];
     c.fightValue = f[15];
     c.aiValue = f[16];
     c.grow = f[17];
@@ -205,23 +229,23 @@ std::optional<int32_t> LevelForExperience(int32_t experience, const HeroLevelCon
 
 std::optional<int32_t> SkillValue(const HeroState& h, int skill, const HeroLevelWorld& w, bool complex) {
     const int8_t level = h.secSkill[skill];
-    if (level == 3) return 0;
-    if (level == 0 && h.secSkillCount == 8) return 0;
+    if (level == kExpert) return 0;
+    if (level == 0 && h.secSkillCount == kMaxSecondarySkills) return 0;
     int32_t e = 1000, shooters = 500;
     if (complex) {  // the army's AI value (and its shooters')
         const std::vector<CreatureInfo>& creatures = *w.tables->creatures;
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < kArmySlotCount; ++k) {
             const int32_t type = h.armyTypes[k];
             if (type == -1) continue;
             if (type < 0 || size_t(type) >= creatures.size()) return std::nullopt;
             const int32_t v = int32_t(uint32_t(creatures[size_t(type)].aiValue) * uint32_t(h.armyCounts[k]));
             e += v;
-            if (creatures[size_t(type)].flags & 4) shooters += v;
+            if (creatures[size_t(type)].flags & kCreatureShooterFlag) shooters += v;
         }
     }
     const HeroLevelConstants& c = *w.constants;
-    const int8_t power = h.primarySkill[2];
-    const int32_t powerSkill = Clamp99(power, 1), knowledgeSkill = Clamp99(h.primarySkill[3], 1);
+    const int8_t power = h.primarySkill[kSpellPower];
+    const int32_t powerSkill = Clamp99(power, 1), knowledgeSkill = Clamp99(h.primarySkill[kKnowledge], 1);
     const int32_t valueOfPower = int32_t(h.aiSpellPowerEffectiveness);       // hero::getValueOfPower
     const int32_t valueOfKnowledge = int32_t(h.aiKnowledgeEffectiveness);    // hero::getValueOfKnowledge
     auto power10 = [&]() { return power > 99 ? 990 : 10 * (power > 0 ? power : 1); };
@@ -230,66 +254,66 @@ std::optional<int32_t> SkillValue(const HeroState& h, int skill, const HeroLevel
         return w.schoolValue(h, skill);
     };
     switch (skill) {
-    case 0:  // Pathfinding: FILD, FMUL double [0x6818b0 + 8·level], FDIV double 4.0
+    case kPathfinding:  // FILD, FMUL double [0x6818b0 + 8·level], FDIV double 4.0
         if (level < 0 || level > 2) return std::nullopt;
         return Ftol(double(e) * w.terrain[level] / c.pathfindingDivisor);
-    case 1: return int32_t(uint32_t(c.archeryValue[level + 128]) * uint32_t(shooters)) / 100;
-    case 2: return e / 10;
-    case 4: return e / 100;
-    case 5: return Ftol(double(e) * w.terrain[3] / c.navigationDivisor);
-    case 6:
-    case 9:
-    case 19: return e / 50;
-    case 7:
+    case kArchery: return int32_t(uint32_t(c.archeryValue[level + 128]) * uint32_t(shooters)) / 100;
+    case kLogistics: return e / 10;
+    case kDiplomacy: return e / 100;
+    case kNavigation: return Ftol(double(e) * w.terrain[3] / c.navigationDivisor);
+    case kLeadership:
+    case kLuck:
+    case kTactics: return e / 50;
+    case kWisdom:
         if (complex) return int32_t(uint32_t(valueOfPower) * uint32_t(powerSkill)) / 2;
         return power > 99 ? 2475 : 25 * (power > 0 ? power : 1);
-    case 8: return complex ? valueOfKnowledge / 10 : 1;
-    case 10: return e / 8;
-    case 11:
+    case kMysticism: return complex ? valueOfKnowledge / 10 : 1;
+    case kBallistics: return e / 8;
+    case kEagleEye:
         if (h.secSkill[kWisdom] == 0) return 0;
         return complex ? valueOfPower / 5 : 2;
-    case 13:
+    case kEstates:
         if (complex) {  // the owner's AI value of gold
             if (h.owner < 0 || h.owner > 7) return std::nullopt;
             return Ftol(double(c.firstAidValue[level + 128]) * w.goldValue[size_t(h.owner)]);
         }
         return c.firstAidValue[level + 128];
-    case 14:
+    case kFireMagic:
         if (complex) return school();
         return h.secSkill[kWisdom] == 0 ? 0 : power10();
-    case 15:
+    case kAirMagic:
         if (complex) return school();
         return h.secSkill[kWisdom] == 0 ? 25 : power10();
-    case 16:
+    case kWaterMagic:
         if (complex) return school();
         return h.secSkill[kWisdom] == 0 ? 3 : power10();
-    case 17:
+    case kEarthMagic:
         if (complex) return school();
         return h.secSkill[kWisdom] == 0 ? 30 : power10();
-    case 18:
+    case kScholar:
         if (h.secSkill[kWisdom] == 0) return 0;
         if (complex) return int32_t(uint32_t(valueOfPower) * uint32_t(powerSkill)) / 10;
         return power > 99 ? 495 : 5 * (power > 0 ? power : 1);
-    case 20: {
-        if (complex && !WearsArtifact(h, 4, *w.tables)) return 0;  // the ballista
-        const int8_t attack = h.primarySkill[0];
+    case kArtillery: {
+        if (complex && !WearsArtifact(h, kBallista, *w.tables)) return 0;
+        const int8_t attack = h.primarySkill[kAttack];
         return attack > 99 ? 990 : (attack > 0 ? 10 * attack : 0);
     }
-    case 22:
-    case 23: return e * 7 / 100;
-    case 24:
+    case kOffense:
+    case kArmorer: return e * 7 / 100;
+    case kIntelligence:
         if (complex) return int32_t(uint32_t(valueOfKnowledge) * uint32_t(knowledgeSkill)) / 4;
         return 10 * knowledgeSkill;
-    case 25:
+    case kSorcery:
         if (complex) return int32_t(uint32_t(valueOfPower) * uint32_t(powerSkill)) / 20;
         return 2 * powerSkill;
-    case 26: return e / 40;
-    case 27:
-        if (complex && !WearsArtifact(h, 6, *w.tables)) return 0;  // the first aid tent
+    case kResistance: return e / 40;
+    case kFirstAid:
+        if (complex && !WearsArtifact(h, kFirstAidTent, *w.tables)) return 0;
         return 250;
-    case 3:
-    case 12:
-    case 21: return e / 20;
+    case kScouting:
+    case kNecromancy:
+    case kLearning: return e / 20;
     default: return 0;  // above 27 (JA)
     }
 }
@@ -315,7 +339,7 @@ std::optional<bool> WantsSkill(const HeroState& h, int skill, const HeroLevelWor
                 order[i - 1] = order[j];
                 order[j] = t;
             }
-    int32_t free = 8 - h.secSkillCount;
+    int32_t free = kMaxSecondarySkills - h.secSkillCount;
     for (int k = kSecondarySkillCount - 1; k >= 0; --k) {
         const int32_t s = order[k];
         if (h.secSkill[s] != 0) continue;
@@ -346,26 +370,27 @@ std::optional<int32_t> SkillAward(const HeroState& h, int minLevel, int maxLevel
     const HeroClassInfo* cls = ClassOf(h, *w.tables);
     if (!cls) return std::nullopt;
     const uint8_t* banned = CampaignHero45(h, w) ? w.constants->campaignBanned : w.bannedSkills;
-    if (h.secSkillCount >= 8) minLevel = 1;
+    if (h.secSkillCount >= kMaxSecondarySkills) minLevel = 1;
     if (minLevel >= maxLevel) return -1;
     const int32_t c = h.heroClass;
-    const bool might = c == 1 || c == 3 || c == 5 || c == 7 || c == 9 || c == 11 || c == 13 || c == 15;
-    const int32_t wisdomEvery = might ? 3 : 6, schoolEvery = might ? 3 : 4;
+    const bool magic = c == kCleric || c == kDruid || c == kWizard || c == kHeretic || c == kNecromancer ||
+                       c == kWarlock || c == kBattleMage || c == kWitch;
+    const int32_t wisdomEvery = magic ? 3 : 6, schoolEvery = magic ? 3 : 4;
     const int32_t level = h.level;
     auto allowed = [&](int s) { return h.secSkill[s] < maxLevel && h.secSkill[s] >= minLevel; };
     if (int32_t(h.unk90) + wisdomEvery <= level && allowed(kWisdom) && exclude != kWisdom && banned[kWisdom] == 0)
         return kWisdom;
     if (int32_t(h.unk3f) + schoolEvery <= level && !IsSchool(exclude)) {
         const int32_t* schools = w.constants->schools;
-        for (int k = 0; k < 4; ++k)
+        for (int k = 0; k < kMagicSchoolCount; ++k)
             if (schools[k] < 0 || schools[k] >= kSecondarySkillCount) return std::nullopt;
         auto weight = [&](int s) { return h.secSkill[s] > 0 ? 1 : int32_t(int8_t(cls->secondaryChance[s])); };
         int32_t sum = 0;
-        for (int k = 0; k < 4; ++k)
+        for (int k = 0; k < kMagicSchoolCount; ++k)
             if (allowed(schools[k]) && banned[schools[k]] == 0) sum += weight(schools[k]);
         if (sum > 0) {
             int32_t r = w.rng->Range(1, sum);
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < kMagicSchoolCount; ++k) {
                 const int s = schools[k];
                 if (!allowed(s) || banned[s] != 0) continue;
                 r -= weight(s);
@@ -408,8 +433,8 @@ bool CheckLevel(HeroState& h, HeroLevelWorld& w) {
             if (!cls) return false;
             const uint8_t* chances = h.level <= 9 ? cls->primaryLow : cls->primaryHigh;
             if (CampaignHero45(h, w)) {
-                if (w.tables->classes->size() <= 12) return false;
-                const HeroClassInfo& c12 = (*w.tables->classes)[12];
+                if (w.tables->classes->size() <= kBarbarian) return false;
+                const HeroClassInfo& c12 = (*w.tables->classes)[kBarbarian];
                 chances = h.level <= 9 ? c12.primaryLow : c12.primaryHigh;
                 r = w.rng->Range(1, int32_t(int8_t(chances[1])) + int8_t(chances[0]));
             }
@@ -418,16 +443,16 @@ bool CheckLevel(HeroState& h, HeroLevelWorld& w) {
                 do {
                     r -= int8_t(chances[k]);
                     ++k;
-                    if (k > 3) return false;  // reads past the four chances and writes past the primary skills
+                    if (k > kKnowledge) return false;  // reads past the four chances and writes past the primary skills
                 } while (r > int8_t(chances[k]));
             }
             h.primarySkill[k] = mod::LevelUpPrimary(h.primarySkill[k]);  // SoD_SP: 0x4dab67
-            std::optional<int32_t> first = SkillAward(h, 1, 3, -1, w);
-            if (first && *first == -1) first = SkillAward(h, 0, 3, -1, w);
+            std::optional<int32_t> first = SkillAward(h, 1, kExpert, -1, w);
+            if (first && *first == -1) first = SkillAward(h, 0, kExpert, -1, w);
             if (!first) return false;
             if (IsSchool(*first)) h.unk3f = h.level;
             std::optional<int32_t> second = SkillAward(h, 0, 1, *first, w);
-            if (second && *second == -1) second = SkillAward(h, 0, 3, *first, w);
+            if (second && *second == -1) second = SkillAward(h, 0, kExpert, *first, w);
             if (!second) return false;
             for (const int32_t s : {*first, *second}) {
                 if (s == kWisdom) h.unk90 = uint8_t(h.level);
@@ -491,16 +516,16 @@ std::optional<int32_t> GiveExperience(HeroState& h, int32_t amount, bool check, 
 }
 
 std::optional<int32_t> ScoutingRadius(const HeroState& h, const HeroTables& t, const HeroLevelConstants& c) {
-    const int8_t level = h.secSkill[3];
+    const int8_t level = h.secSkill[kScouting];
     int32_t radius = c.scouting[level + 128];
     if (level > 0) {
         if (h.id < 0 || size_t(h.id) >= t.specialties->size()) return std::nullopt;
         const HeroSpecialty& spec = (*t.specialties)[size_t(h.id)];
-        if (spec.type == 0 && spec.bonusId == 3)  // FILD/FSTP float level, FMUL 0.05f, FADD 1.0f, FMUL float radius
+        if (spec.type == kSkillSpecialty && spec.bonusId == kScouting)  // FILD/FSTP float level, FMUL 0.05f, FADD 1.0f, FMUL float radius
             radius = Ftol((double(float(h.level)) * double(kLogisticsPerLevel) + double(kOne)) * double(float(radius)));
     }
-    if (WearsArtifact(h, 52, t)) ++radius;  // Speculum
-    if (WearsArtifact(h, 53, t)) ++radius;  // Spyglass
+    if (WearsArtifact(h, kSpeculum, t)) ++radius;
+    if (WearsArtifact(h, kSpyglass, t)) ++radius;
     return radius;
 }
 
@@ -516,7 +541,7 @@ bool RemoveArtifact(HeroState& h, int slot, const HeroTables& t) {
         bool first = false;
         for (int part = 0; part < kArtifactCount; ++part) {
             if (!((combo.parts[part >> 5] >> (part & 31)) & 1)) continue;
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < kPrimarySkillCount; ++k)
                 h.primarySkill[k] = int8_t(uint8_t(h.primarySkill[k]) - uint8_t(c.artifactPrimary[part][k]));
             const ArtifactInfo& p = (*t.artifacts)[size_t(part)];
             if (!spells) spells = p.grantsSpells != 0;
@@ -527,14 +552,15 @@ bool RemoveArtifact(HeroState& h, int slot, const HeroTables& t) {
         }
     }
     h.bodyArtifacts[slot] = HeroArtifact{};
-    for (int k = 0; k < 4; ++k) h.primarySkill[k] = int8_t(uint8_t(h.primarySkill[k]) - uint8_t(c.artifactPrimary[id][k]));
+    for (int k = 0; k < kPrimarySkillCount; ++k)
+        h.primarySkill[k] = int8_t(uint8_t(h.primarySkill[k]) - uint8_t(c.artifactPrimary[id][k]));
     if (spells || info.grantsSpells) UpdateAvailableSpells(h, t);
     return true;
 }
 
 int AddToBackpack(HeroState& h, const HeroArtifact& art, int slot) {
     if (int8_t(h.backpackCount) >= kBackpackSize) return 0;
-    if (art.id >= 3 && art.id <= 6) return 0;  // war machines
+    if (art.id >= kCatapult && art.id <= kFirstAidTent) return 0;  // war machines
     if (slot < 0) {
         slot = 0;
         while (slot < kBackpackSize && h.backpack[slot].id != -1) ++slot;

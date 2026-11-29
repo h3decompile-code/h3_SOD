@@ -16,12 +16,12 @@ namespace h3::ui {
 using combat::Battle;
 using combat::BattleStack;
 using combat::StackRef;
+using combat::kSideStacks;
 
 namespace {
 
-constexpr int32_t kArrowTowerType = 149;
+constexpr int32_t kArrowTowerType = combat::kArrowTower, kHeroCastSequence = kHeroCast;
 constexpr uint32_t kRedColoring = 0x20000000, kGreyColoring = 0x40000000;
-constexpr int32_t kHeroCastSequence = 4;
 
 // g_magicArrowSprites GOG 0x6421ec / g_magicArrowAngles 0x642200, g_iceBoltSprites 0x642234 / g_iceBoltAngles
 // 0x642248, g_disruptingRaySprites 0x64225c / g_disruptingRayAngles 0x642260.
@@ -43,7 +43,7 @@ void MarkEffect(Battle& b, int32_t side, int32_t slot) {
     if (st.type == kArrowTowerType)
         combat::MarkTower(b, st);
     else
-        b.redraw[size_t(side * 20 + slot)] = 1;
+        b.redraw[size_t(side * kSideStacks + slot)] = 1;
 }
 
 bool Count(CombatScreen& s, const Battle& b, int side, int32_t& n) {
@@ -66,7 +66,7 @@ bool Frames(CombatScreen& s, int side, int slot, int32_t seq, int32_t& out) {
     return true;
 }
 
-bool Effected(const Battle& b, int side, int slot) { return b.massSpellTarget[size_t(side * 20 + slot)] != 0; }
+bool Effected(const Battle& b, int side, int slot) { return b.massSpellTarget[size_t(side * kSideStacks + slot)] != 0; }
 
 void Sample(CombatScreen& s, int side, int slot, int32_t id) {
     if (s.playSample) s.playSample(StackRef{int8_t(side), int8_t(slot)}, id);
@@ -138,9 +138,9 @@ bool MassSpellFrames(CombatScreen& s, Battle& b, int32_t effect, bool wince) {
     if (b.field.hidden) return true;
     const res::Def* pow = LoadSpellEffect(s, effect);
     int32_t frames = pow ? SpriteFrames(*pow, 0) : 0;
-    int32_t n[2];
+    int32_t n[combat::kSides];
     if (!Count(s, b, 0, n[0]) || !Count(s, b, 1, n[1])) return false;
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int32_t i = 0; i < n[side]; ++i) {
             BattleStack& st = b.stacks[size_t(side)][size_t(i)];
             const bool marked = Effected(b, side, i);
@@ -158,7 +158,7 @@ bool MassSpellFrames(CombatScreen& s, Battle& b, int32_t effect, bool wince) {
                 }
             }
         }
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int32_t i = 0; i < n[side]; ++i) {
             BattleStack& st = b.stacks[size_t(side)][size_t(i)];
             if (!wince || !Effected(b, side, i)) continue;
@@ -170,7 +170,7 @@ bool MassSpellFrames(CombatScreen& s, Battle& b, int32_t effect, bool wince) {
     // playImmEffect(g_spellEffectTraits[effect].m_immName, 1): an effect outside the table reads the exe past it.
     if (s.immersion && effect >= 0 && effect < 83) s.immersion(s.data.tables->spellEffects[size_t(effect)].name.c_str());
     for (int32_t frame = 0; frame < frames; ++frame) {
-        for (int side = 0; side < 2; ++side)
+        for (int side = 0; side < combat::kSides; ++side)
             for (int32_t i = 0; i < n[side]; ++i) {
                 BattleStack& st = b.stacks[size_t(side)][size_t(i)];
                 if (wince && Effected(b, side, i)) {
@@ -188,7 +188,7 @@ bool MassSpellFrames(CombatScreen& s, Battle& b, int32_t effect, bool wince) {
             }
         DrawFrame(s, b, true, false, false, 100, true, true);
     }
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int32_t i = 0; i < n[side]; ++i) stackfield::ShowPowEffect(b.stacks[size_t(side)][size_t(i)]) = 0;
     return true;
 }
@@ -223,9 +223,9 @@ bool ArmageddonFrames(CombatScreen& s, Battle& b, int32_t effect) {
     if (b.field.hidden) return true;
     const res::Def* pow = LoadSpellEffect(s, effect);
     int32_t maxFrames = pow ? SpriteFrames(*pow, 0) : 0;
-    int32_t n[2];
+    int32_t n[combat::kSides];
     if (!Count(s, b, 0, n[0]) || !Count(s, b, 1, n[1])) return false;
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int32_t i = 0; i < n[side]; ++i) {
             BattleStack& st = b.stacks[size_t(side)][size_t(i)];
             if (!Effected(b, side, i)) continue;
@@ -248,7 +248,7 @@ bool ArmageddonFrames(CombatScreen& s, Battle& b, int32_t effect) {
     }
     const int32_t xtiles = (tw + 799) / tw, ytiles = (th + 599) / th;
     for (int32_t frame = 0; frame < maxFrames; ++frame) {
-        for (int side = 0; side < 2; ++side)
+        for (int side = 0; side < combat::kSides; ++side)
             for (int32_t i = 0; i < n[side]; ++i) {
                 BattleStack& st = b.stacks[size_t(side)][size_t(i)];
                 if (!Effected(b, side, i)) continue;
@@ -317,9 +317,9 @@ bool SpellMissile(CombatScreen& s, Battle& b, int32_t kind, int32_t x, int32_t y
 void VanishStart(CombatScreen& s, Battle& b) {
     if (b.field.hidden) return;
     ResetLimitCreature(s, b);
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)] && i < combat::kStacksPerSide; ++i)
-            if (b.vanish[size_t(side * 20 + i)]) MarkEffect(b, side, i);
+            if (b.vanish[size_t(side * kSideStacks + i)]) MarkEffect(b, side, i);
     ComputeMaxExtent(s, b);
     s.vanishArea = {s.extent.minX, s.extent.minY, s.extent.Width(), s.extent.Height()};
 }
@@ -415,13 +415,13 @@ bool EarthquakeShake(CombatScreen& s, Battle& b) {
     return true;
 }
 
-bool EarthquakeBlast(CombatScreen& s, Battle& b, const std::array<int32_t, 8>& counts,
+bool EarthquakeBlast(CombatScreen& s, Battle& b, const std::array<int32_t, combat::kWallTargetCount>& counts,
                      const std::function<void(int32_t)>& damage) {
     // Inlined here: ResourceManager::GetSprite 0x55c7b0 / Dispose, CSprite::Draw 0x47bcf0, damageWall 0x465990 (the
     // callback), scrollTo (the fixed screen never scrolls), updateCombatArea; mouseManager::showPointer 0x50d5b0 after
     // it (the view's ShowPointer).
     if (b.field.hidden) {
-        for (int32_t i = 0; i < 8; ++i) damage(i);
+        for (int32_t i = 0; i < combat::kWallTargetCount; ++i) damage(i);
         return true;
     }
     Ui& ui = *s.ui;
@@ -435,7 +435,7 @@ bool EarthquakeBlast(CombatScreen& s, Battle& b, const std::array<int32_t, 8>& c
     for (int32_t frame = 0; frame < SpriteFrames(*blast, 0); ++frame) {
         const uint32_t until = ui.Time() + uint32_t(delay);
         DrawFrame(s, b, false, false, true, 0, false, false);
-        for (int32_t i = 0; i < 8; ++i) {
+        for (int32_t i = 0; i < combat::kWallTargetCount; ++i) {
             if (counts[size_t(i)] == 0) continue;
             const int32_t x = combat::kWallTargets[size_t(i)].hitX, y = combat::kWallTargets[size_t(i)].hitY;
             s.extent = CombatLimits{x - w / 2, y - h / 2, x - w / 2 + w - 1, y - h / 2 + h - 1};

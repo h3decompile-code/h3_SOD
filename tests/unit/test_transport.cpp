@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -66,6 +67,13 @@ uint32_t U32(const std::vector<uint8_t>& v, size_t at) {
     return x;
 }
 
+// A pointer field (pointer-sized: 4 bytes on x86, 8 on x64).
+const char* Ptr(const std::vector<uint8_t>& v, size_t at) {
+    const char* x = nullptr;
+    if (v.size() >= at + sizeof x) std::memcpy(&x, v.data() + at, sizeof x);
+    return x;
+}
+
 uint32_t NewPlayer(IDirectPlay4A* dp, const char* name) {
     char buf[32];
     std::strcpy(buf, name);
@@ -125,7 +133,9 @@ TEST(Transport_LocalSession) {
     CHECK_EQ(g.to, hp);
     CHECK_EQ(U32(g.data, 0), uint32_t(kDpSysCreatePlayerOrGroup));
     CHECK_EQ(U32(g.data, 8), gp);
-    CHECK(std::string(reinterpret_cast<const char*>(uintptr_t(U32(g.data, 32)))) == "Guest");
+    const char* guestName =
+        Ptr(g.data, offsetof(DpMsgCreatePlayerOrGroup, name) + offsetof(DpName, shortName));  // DPNAME's lpszShortNameA
+    CHECK(guestName && std::string(guestName) == "Guest");
 
     char hello[] = "hello";
     CHECK(guest->Send(gp, hp, 1, hello, 5) == kDpOk);

@@ -40,12 +40,12 @@ void SetWinText(const ScreenWorld& world, Window& w, int windowId) {
 namespace {
 using game::HeroArtifact;
 using game::HeroState;
-
-constexpr int kNone = -1, kSpellbook = 0, kSpellScroll = 1, kCatapult = 3, kBallista = 4, kAmmoCart = 5,
-              kFirstAidTent = 6;
+using namespace hero_screen_ids;  // Art, the flags and counts (hero_screen.h)
+constexpr int kNone = -1, kSpellbook = Raw(Art::Spellbook), kSpellScroll = Raw(Art::SpellScroll), kCatapult = Raw(Art::Catapult),
+              kBallista = Raw(Art::Ballista), kAmmoCart = Raw(Art::AmmoCart), kFirstAidTent = Raw(Art::FirstAidTent);
 constexpr int kSlotWarMachine4 = 16, kSlotSpellbook = 17;
-constexpr int kTactics = 19;
-constexpr int kTownObject = 98;
+constexpr int kTactics = Raw(content::SecondarySkill::Tactics);
+constexpr int kTownObject = Raw(content::ObjectType::Town);
 constexpr int kDialog = 1, kQuickDialog = 4, kStatDialogY = 28;
 constexpr int kAccept = 0x7805;
 // genrltxt.txt lines.
@@ -136,8 +136,8 @@ const char* SpecialtyShortText(const ScreenWorld& w, const HeroState& h) {
 std::string HeroBiography(const ScreenWorld& w, const HeroState& h, const HeroState& current) {
     if (h.customBio) return h.biography;
     const auto& bios = w.db->texts;
-    if (w.game->campaign && w.game->bigCampaignIndex != 20 && current.picture == 156)
-        return TextLine(bios, game::TextFileId::HeroBios, 156);
+    if (w.game->campaign && w.game->bigCampaignIndex != kKendalBioCampaign && current.picture == kGeneralKendal)
+        return TextLine(bios, game::TextFileId::HeroBios, kGeneralKendal);
     // strcmp(m_name, akHeroTraits[m_id].m_name): the record's name runs past its 13 bytes when it has no NUL.
     const std::string name = game::HeroNameText(h);
     if (std::strcmp(name.c_str(), (*w.heroTables->heroes)[size_t(h.id)].name.c_str()) == 0)
@@ -181,7 +181,7 @@ bool PutInBackpack(HeroState& h, const HeroArtifact& art, int slot) {
 
 HeroScreenWindow::HeroScreenWindow(ScreenWorld& w, HeroScreenState& s) : AdvPopup(w, 0x40, 7, 0x2a0, 0x24a, 0x12), state(s) {
     Ui& u = *w.ui;
-    const bool sod = w.game->mapKind >= 2;
+    const bool sod = w.game->mapKind >= kMapKindSod;
     auto text = [&](int x, int y, int wd, int h, const char* font, int color, int id, int justify) {
         Own(std::make_unique<TextWidget>(u, x, y, wd, h, nullptr, font, color, id, justify, 0, 8));
     };
@@ -207,9 +207,9 @@ HeroScreenWindow::HeroScreenWindow(ScreenWorld& w, HeroScreenState& s) : AdvPopu
     text(0xd3, 0xe8, 0x5a, 0x12, "smalfont.fnt", 1, 0x6d, 0);
     text(0x173, 0x1af, 0x42, 0x28, "smalfont.fnt", 1, 0x6e, 0);
     text(0x1ff, 0x1af, 0x42, 0x28, "smalfont.fnt", 1, 0x6f, 0);
-    for (int i = 0; i < 4; ++i) text(0x1f + 0x46 * i, 0x9e, 0x2c, 0x12, "smalfont.fnt", 1, 0x2e + i, 1);
+    for (int i = 0; i < game::kPrimarySkillCount; ++i) text(0x1f + 0x46 * i, 0x9e, 0x2c, 0x12, "smalfont.fnt", 1, 0x2e + i, 1);
     for (int i = 0; i < 7; ++i) icon(0xf + 0x42 * i, 0x1e5, 0x3a, 0x40, 0x36 + i, "twcrport.def", 0);
-    for (int i = 0; i < 7; ++i) text(0xf + 0x42 * i, 0x216, 0x3a, 0x12, "Verd10B.fnt", 1, 0x3d + i, 2);
+    for (int i = 0; i < game::kArmySlotCount; ++i) text(0xf + 0x42 * i, 0x216, 0x3a, 0x12, "Verd10B.fnt", 1, 0x3d + i, 2);
     static const int kPrimaryFrames[4] = {0, 1, 2, 5};
     for (int i = 0; i < 4; ++i) icon(0x20 + 0x46 * i, 0x6f, 0x2a, 0x2a, 0x32 + i, "pskil42.def", kPrimaryFrames[i]);
     for (int i = 0; i < 7; ++i) icon(0xf + 0x42 * i, 0x1e5, 0x3a, 0x40, 0x44 + i, "twcrport.def", 1);
@@ -285,7 +285,7 @@ int HeroScreenWindow::ExitDialog(Message& msg) {
 void HeroScreenWindow::UpdateHeroLocator(int which) {
     const map::PlayerState& p = world.game->players[size_t(world.localPlayer)];
     if (which >= p.heroCount) {
-        WidgetClearStatus(which + 0x82, kStActive);
+        WidgetClearStatus(which + kLocator0, kStActive);
         return;
     }
     const HeroState& shown = world.game->heroes[size_t(p.heroes[size_t(topHero + which)])];
@@ -303,7 +303,7 @@ void HeroScreenWindow::UpdateHeroLocator(int which) {
 
 void HeroScreenWindow::UpdateHeroLocators() {
     WidgetClearStatus(kLocatorFrame, kStActive | kStDrawn);
-    for (int i = 0; i < 8; ++i) UpdateHeroLocator(i);
+    for (int i = 0; i < kHeroLocatorCount; ++i) UpdateHeroLocator(i);
 }
 
 void HeroScreenWindow::UpdateArtifactSlot(int id, int artifact) {
@@ -326,7 +326,7 @@ void HeroScreenWindow::UpdateSlot(int slot) {
                 --i;
                 if (!(game::kArtifactSlotMasks[type] >> i & 1)) continue;
                 if (i == slot) {
-                    artifact = 0x91;
+                    artifact = kArtifactFrameLocked;
                     break;
                 }
                 if (h.bodyArtifacts[i].id == kNone && --remaining == 0) break;
@@ -341,11 +341,11 @@ void HeroScreenWindow::UpdateSlot(int slot) {
         highlight = ok.value_or(false);
     }
     if (highlight) {
-        UpdateArtifactSlot(slot + 0x15, artifact);
-        UpdateArtifactSlot(slot + 2, 0x90);
+        UpdateArtifactSlot(slot + kArtifactHighlight0, artifact);
+        UpdateArtifactSlot(slot + kArtifactSlot0, kArtifactFrameHighlight);
     } else {
-        UpdateArtifactSlot(slot + 0x15, kNone);
-        UpdateArtifactSlot(slot + 2, artifact);
+        UpdateArtifactSlot(slot + kArtifactHighlight0, kNone);
+        UpdateArtifactSlot(slot + kArtifactSlot0, artifact);
     }
 }
 
@@ -380,7 +380,7 @@ void HeroScreenWindow::UpdateStats() {
 
 void HeroScreenWindow::UpdateArmies() {
     const HeroState& h = Hero();
-    for (int slot = 0; slot < 7; ++slot) {
+    for (int slot = 0; slot < game::kArmySlotCount; ++slot) {
         if (h.armyTypes[slot] == -1) {
             BroadcastMessage(kMsgWidget, kCmdClearStatus, slot + kArmyIcon0, kStDrawn);
             BroadcastMessage(kMsgWidget, kCmdClearStatus, slot + kArmyCount0, kStDrawn);
@@ -441,7 +441,7 @@ void HeroScreenWindow::SetupHeroView() {
         WidgetClearStatus(kLocatorFrame, kStDrawn);
     else
         UpdateHeroLocators();
-    for (int i = 0; i < 7; ++i) BroadcastMessage(kMsgWidget, kCmdClearStatus, i + kArmySlot0, kStDrawn);
+    for (int i = 0; i < game::kArmySlotCount; ++i) BroadcastMessage(kMsgWidget, kCmdClearStatus, i + kArmySlot0, kStDrawn);
     if (!noDismiss && !world.castleOpen && (local.townCount || local.heroCount != 1)) {
         BroadcastMessage(kMsgWidget, kCmdSetStatus, kDismiss, kStActive | kStDrawn);
         BroadcastMessage(kMsgWidget, kCmdClearStatus, kDismiss, kStDimmedNoDraw);
@@ -463,7 +463,7 @@ void HeroScreenWindow::SetupHeroView() {
     else
         world.Refuse(__LINE__);  // g_heroSpecificAbilities[id]'s text past the table
     setText(0x70, std::to_string(h.experience));
-    if (h.unk48 & 1) {
+    if (h.unk48 & kTightFormation) {
         BroadcastMessage(kMsgWidget, kCmdSetStatus, kTight, kStHighlighted);
         BroadcastMessage(kMsgWidget, kCmdClearStatus, kLoose, kStHighlighted);
     } else {
@@ -473,7 +473,7 @@ void HeroScreenWindow::SetupHeroView() {
     if (h.secSkill[kTactics] > 0) {
         BroadcastMessage(kMsgWidget, kCmdSetStatus, kFormation, kStActive | kStDrawn);
         BroadcastMessage(kMsgWidget, kCmdClearStatus, kFormation, kStDimmedNoDraw);
-        BroadcastMessage(kMsgWidget, (h.unk48 & 2) ? kCmdSetStatus : kCmdClearStatus, kFormation, kStHighlighted);
+        BroadcastMessage(kMsgWidget, (h.unk48 & kTacticsFormation) ? kCmdSetStatus : kCmdClearStatus, kFormation, kStHighlighted);
     } else {
         BroadcastMessage(kMsgWidget, kCmdSetStatus, kFormation, kStDimmedNoDraw);
         BroadcastMessage(kMsgWidget, kCmdClearStatus, kFormation, kStHighlighted);
@@ -539,7 +539,7 @@ void HeroScreenWindow::UpdateStatusBar(const Message& msg) {
     const HeroState& h = Hero();
     const int id = msg.codeY;
     std::string t;
-    if (id >= kPrimary0 && id < kPrimary0 + 4) {
+    if (id >= kPrimary0 && id < kPrimary0 + game::kPrimarySkillCount) {
         t = Sprintf(HeroScreenText(world, 1), TextLine(world.db->texts, game::TextFileId::PrimaryStatNames, id - kPrimary0));
     } else if (id == kPortrait) {
         t = Sprintf(world.General(kTextHeroRollover), game::HeroNameText(h).c_str(),
@@ -550,7 +550,7 @@ void HeroScreenWindow::UpdateStatusBar(const Message& msg) {
     } else if (id == kLuck) {
         const int l = world.HeroLuck(h);
         t = HeroScreenText(world, l > 0 ? 6 : l == 0 ? 7 : 8);
-    } else if (id >= kArmySlot0 && id < kArmySlot0 + 7) {
+    } else if (id >= kArmySlot0 && id < kArmySlot0 + game::kArmySlotCount) {
         const int slot = id - kArmySlot0;
         const int sel = state.armySlot;
         if (sel == -1) {
@@ -568,9 +568,9 @@ void HeroScreenWindow::UpdateStatusBar(const Message& msg) {
         } else {
             t = Sprintf(HeroScreenText(world, 13), ArmyName(world, h.armyTypes[sel], 1), ArmyName(world, h.armyTypes[slot], 1));
         }
-    } else if (id >= kArtifactSlot0 && id < kArtifactSlot0 + 19) {
+    } else if (id >= kArtifactSlot0 && id < kArtifactSlot0 + game::kArtifactSlotCount) {
         t = ArtifactRollover(world, h.bodyArtifacts[id - kArtifactSlot0]);
-    } else if (id >= kBackpack0 && id < kBackpack0 + 5) {
+    } else if (id >= kBackpack0 && id < kBackpack0 + kVisibleBackpackSlots) {
         t = ArtifactRollover(world, h.backpack[id - kBackpack0]);
     } else if (id == 0x6b || id == 0x76 || id == 0x8b) {
         t = HeroScreenText(world, 27);
@@ -583,7 +583,7 @@ void HeroScreenWindow::UpdateStatusBar(const Message& msg) {
     } else if (id == kTight) {
         t = HeroScreenText(world, 24);
     } else if (id == kFormation) {
-        t = HeroScreenText(world, (h.unk48 & 2) ? 25 : 26);
+        t = HeroScreenText(world, (h.unk48 & kTacticsFormation) ? 25 : 26);
     } else if (id == kMixedArmy) {
         t = Sprintf(HeroScreenText(world, 20), world.General(kTextCreaturesPlural));
     } else if (id == kQuestLog) {
@@ -660,7 +660,7 @@ void HeroScreenWindow::HandleArtifactClick(int code, bool rightMouse) {
     if (state.dragged.id == kNone) {
         if (old.id == kNone) return;
         if (rightMouse) {
-            if (world.game->mapKind >= 2) {
+            if (world.game->mapKind >= kMapKindSod) {
                 const game::ArtifactInfo& info = (*t.artifacts)[size_t(old.id)];
                 if (info.comboIndex != -1) {
                     NormalDialogArgs a;
@@ -715,7 +715,7 @@ void HeroScreenWindow::HandleArtifactClick(int code, bool rightMouse) {
     if (!fits) world.Refuse(__LINE__);
     if (!fits.value_or(false)) return;
     auto offer = [&] {
-        if (world.game->mapKind < 2) return;
+        if (world.game->mapKind < kMapKindSod) return;
         uint32_t& bits = world.game->players[size_t(h.owner)].combinations;
         const int r = game::OfferCombinationAssembly(
             h, slot, bits,
@@ -845,17 +845,17 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
             DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             break;
         case kLoose:
-            h.unk48 &= ~1;
+            h.unk48 &= ~kTightFormation;
             SetupHeroView();
             DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             break;
         case kTight:
-            h.unk48 |= 1;
+            h.unk48 |= kTightFormation;
             SetupHeroView();
             DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             break;
         case kFormation:
-            h.unk48 ^= 2;
+            h.unk48 ^= kTacticsFormation;
             SetupHeroView();
             DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             break;
@@ -867,7 +867,7 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
     case kEvSelect:
     case kEvRightSelect: {
         const int id = msg.codeY;
-        if (id >= kPrimary0 && id < kPrimary0 + 4) {
+        if (id >= kPrimary0 && id < kPrimary0 + game::kPrimarySkillCount) {
             if (!dragging) ViewStat(id - kPrimary0, rightMouse);
         } else if (id == kPortrait) {
             if (!dragging) dialog(HeroBiography(world, h, h), type);
@@ -896,7 +896,7 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
                 if (!next) world.Refuse(__LINE__);
                 dialog(Sprintf(world.General(kTextExperienceDetails), int(h.level), next.value_or(0), h.experience), type);
             }
-        } else if (id >= kArmySlot0 && id < kArmySlot0 + 7) {
+        } else if (id >= kArmySlot0 && id < kArmySlot0 + game::kArmySlotCount) {
             const int slot = id - kArmySlot0;
             if (!rightMouse && state.armySlot == -1) {
                 if (h.armyTypes[slot] != -1) {
@@ -906,7 +906,7 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
             } else if ((rightMouse && h.armyTypes[slot] != -1) || (!rightMouse && state.armySlot == slot)) {
                 state.armyStripLive = 0;
                 int armies = 0;
-                for (int k = 0; k < 7; ++k) armies += h.armyTypes[k] != -1;
+                for (int k = 0; k < game::kArmySlotCount; ++k) armies += h.armyTypes[k] != -1;
                 world.host->ViewArmyOf({h.armyTypes, h.armyCounts}, slot, state.currentHero, -1, 0x77, 0x14,
                                        !world.castleOpen && armies > 1, rightMouse);
                 if (!rightMouse) state.armySlot = -1;
@@ -937,11 +937,11 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
                 ui.wm->lastHover = -1;
                 UpdateStatusBar(msg);
             }
-        } else if (id >= kArtifactSlot0 && id < kArtifactSlot0 + 19) {
+        } else if (id >= kArtifactSlot0 && id < kArtifactSlot0 + game::kArtifactSlotCount) {
             HandleArtifactClick(id, rightMouse);
-        } else if (id >= kBackpack0 && id < kBackpack0 + 5) {
+        } else if (id >= kBackpack0 && id < kBackpack0 + kVisibleBackpackSlots) {
             HandleBackpackClick(id, rightMouse);
-        } else if (id >= kLocator0 && id < kLocator0 + 8) {
+        } else if (id >= kLocator0 && id < kLocator0 + kHeroLocatorCount) {
             if (rightMouse) {
                 world.host->QuickHero(local.heroes[size_t(topHero + id - kLocator0)]);
                 break;

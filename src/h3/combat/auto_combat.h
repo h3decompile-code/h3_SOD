@@ -35,8 +35,8 @@ namespace h3::combat {
 
 // An army group (armyGroup, 0x38): the creature types and counts of its seven slots.
 struct AiArmy {
-    std::array<int32_t, 7> types{-1, -1, -1, -1, -1, -1, -1};
-    std::array<int32_t, 7> counts{};
+    std::array<int32_t, kHeroArmySlots> types{-1, -1, -1, -1, -1, -1, -1};
+    std::array<int32_t, kHeroArmySlots> counts{};
 };
 
 // The fortifications the estimate reads of the enemy's town (town +0x150: the fort 7, citadel 8 and castle 9 bits).
@@ -95,7 +95,7 @@ std::optional<bool> AiAutoCombat(game::HeroState* attackingHero, game::HeroState
 
 // The adventure-map inputs autoResolveCombat reads besides the battle.
 struct AutoResolveInputs {
-    std::array<game::HeroState*, 2> heroes{};  // the two heroes as mutable records (their mana)
+    std::array<game::HeroState*, kSides> heroes{};  // the two heroes as mutable records (their mana)
     std::optional<int32_t> cellSpecial;         // the combat cell's NewmapCell::getSpecialTerrain (nullopt: no cell)
     const AiTown* town = nullptr;               // the defending town (+0x53c8)
 };

@@ -5,11 +5,13 @@ namespace h3::rmg {
 namespace {
 
 enum Dir { N = 0, NE = 1, E = 2, SE = 3, S = 4, SW = 5, W = 6, NW = 7 };
+constexpr int kTileNeighbours = 8;  // the neighbours of a tile, N clockwise to NW
 constexpr int32_t kTerrainWater = 8, kTerrainRock = 9;
 
-const int32_t kReflected[2][2][8] = {{{N, NE, E, SE, S, SW, W, NW}, {S, SE, E, NE, N, NW, W, SW}},
+const int32_t kReflected[2][2][kTileNeighbours] = {{{N, NE, E, SE, S, SW, W, NW}, {S, SE, E, NE, N, NW, W, SW}},
                                      {{N, NW, W, SW, S, SE, E, NE}, {S, SW, W, NW, N, NE, E, SE}}};
-const bool kReflections[4][2] = {{false, false}, {false, true}, {true, false}, {true, true}};
+constexpr int kReflectionCount = 4;  // none, flip y, flip x, both
+const bool kReflections[kReflectionCount][2] = {{false, false}, {false, true}, {true, false}, {true, true}};
 
 int32_t SelectLinePattern(const bool* nb, const LinePatternTable& table, bool& flipX, bool& flipY) {
     if (nb[N] && nb[E] && nb[S] && nb[W]) {
@@ -33,7 +35,7 @@ int32_t SelectLinePattern(const bool* nb, const LinePatternTable& table, bool& f
         return pattern;
     }
     const bool cornerVariant = table.ranges[kLineSEVariant].count > 0;
-    for (int r = 0; r < 4; ++r) {
+    for (int r = 0; r < kReflectionCount; ++r) {
         const int32_t* o = kReflected[kReflections[r][0]][kReflections[r][1]];
         if (nb[o[E]] && nb[o[S]]) {
             flipX = kReflections[r][0];
@@ -102,10 +104,10 @@ int32_t LinePainter::NeighbourLineType(const TilePoint& p, uint32_t direction) {
 
 void LinePainter::Refresh(const TilePoint& p) {
     const int32_t oldType = LineType(p);
-    uint8_t available[8];
+    uint8_t available[kTileNeighbours];
     BuildTileNeighbourMask(int32_t(size_.x), int32_t(size_.y), int32_t(p.x), int32_t(p.y), available);
-    bool matches[8];
-    for (uint32_t d = 0; d < 8; ++d) matches[d] = available[d] ? NeighbourLineType(p, d) == oldType : false;
+    bool matches[kTileNeighbours];
+    for (uint32_t d = 0; d < kTileNeighbours; ++d) matches[d] = available[d] ? NeighbourLineType(p, d) == oldType : false;
     // getPatternTable ignores the type: one table per operation.
     bool flipX, flipY;
     const int32_t selected = SelectLinePattern(matches, patterns_, flipX, flipY);
@@ -156,11 +158,11 @@ void LinePainter::PaintPoint(const TilePoint& p) {
     if (oldType) ClearRectangle(p, {1, 1});
     map_->SetLineType(p, lineType_);
     Refresh(p);
-    uint8_t available[8];
+    uint8_t available[kTileNeighbours];
     BuildTileNeighbourMask(int32_t(size_.x), int32_t(size_.y), int32_t(p.x), int32_t(p.y), available);
-    bool matches[8];
-    for (uint32_t d = 0; d < 8; ++d) matches[d] = available[d] ? NeighbourLineType(p, d) == lineType_ : false;
-    for (uint32_t d = 0; d < 8; ++d)
+    bool matches[kTileNeighbours];
+    for (uint32_t d = 0; d < kTileNeighbours; ++d) matches[d] = available[d] ? NeighbourLineType(p, d) == lineType_ : false;
+    for (uint32_t d = 0; d < kTileNeighbours; ++d)
         if (matches[d]) Refresh(Step(p, d));
 }
 

@@ -9,6 +9,8 @@ const int32_t kTileDirections[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1},
 namespace {
 
 enum Dir { N = 0, NE = 1, E = 2, SE = 3, S = 4, SW = 5, W = 6, NW = 7 };
+constexpr int kTileNeighbours = 8;  // the neighbours of a tile, N clockwise to NW (kTileDirections)
+constexpr int32_t kPackedTerrainMask = 15, kPackedFrameMask = 127;  // Packed: terrain 4 bits, frame 7 bits
 enum Kind { kNoEdge = 0, kBlend = 1, kHard = 2 };
 enum Shape {
     kFill = 0, kNWBlend = 2, kWBlend = 3, kNBlend = 4, kSEBlend = 5, kNWDiagBlend = 6, kSEDiagBlend = 7, kNWHard = 8,
@@ -280,7 +282,7 @@ int32_t Clamp(int32_t minimum, int32_t value, int32_t maximum) {
 }  // namespace
 
 void BuildTileNeighbourMask(int32_t width, int32_t height, int32_t x, int32_t y, uint8_t* exists) {
-    std::fill(exists, exists + 8, uint8_t(1));
+    std::fill(exists, exists + kTileNeighbours, uint8_t(1));
     if (y == 0) exists[NE] = exists[NW] = exists[N] = 0;
     else if (y == height - 1) exists[SE] = exists[SW] = exists[S] = 0;
     if (x == 0) exists[SW] = exists[NW] = exists[W] = 0;
@@ -299,8 +301,8 @@ TerrainPainter::~TerrainPainter() { Finish(); }
 void TerrainPainter::InitializePackedCell(const TilePoint& p, size_t index) {
     Packed& c = cells_[index];
     const TerrainTile t = map_->GetTile(p);
-    c.terrain = uint8_t(t.terrain & 15);
-    c.frame = uint8_t(t.frame & 127);
+    c.terrain = uint8_t(t.terrain & kPackedTerrainMask);
+    c.frame = uint8_t(t.frame & kPackedFrameMask);
     c.flipX = t.flipX;
     c.flipY = t.flipY;
     c.initialized = true;
@@ -322,8 +324,8 @@ void TerrainPainter::SetTile(const TilePoint& p, const TerrainTile& tile) {
     map_->SetTile(p, tile);
     Packed& c = cells_[p.y * size_.x + p.x];
     c.initialized = true;
-    c.terrain = uint8_t(tile.terrain & 15);
-    c.frame = uint8_t(tile.frame & 127);
+    c.terrain = uint8_t(tile.terrain & kPackedTerrainMask);
+    c.frame = uint8_t(tile.frame & kPackedFrameMask);
     c.flipX = tile.flipX;
     c.flipY = tile.flipY;
 }
@@ -377,9 +379,9 @@ void TerrainPainter::PaintPoint(const TilePoint& p) {
         if (p.x > 0) check({p.x - 1, p.y}, false);
         if (p.x < size_.x - 1) check({p.x + 1, p.y}, false);
     } else {
-        uint8_t exists[8];
+        uint8_t exists[kTileNeighbours];
         BuildTileNeighbourMask(int32_t(size_.x), int32_t(size_.y), int32_t(p.x), int32_t(p.y), exists);
-        for (int d = 0; d < 8; ++d) {
+        for (int d = 0; d < kTileNeighbours; ++d) {
             if (!exists[d]) continue;
             const TilePoint q{uint32_t(int32_t(p.x) + kTileDirections[d][0]),
                               uint32_t(int32_t(p.y) + kTileDirections[d][1])};
@@ -441,7 +443,7 @@ void TerrainPainter::RepairTerrainPoint(const TilePoint& p) {
             PaintPoint(left);
     }
     if (TheRules().rule[paintTerrain_].allowsSeparated || !HasSeparatedNeighbours(p)) return;
-    bool matches[8];
+    bool matches[kTileNeighbours];
     BuildMatchingNeighbourMask(p, matches);
     struct Gap {
         uint32_t weight, start, length;
@@ -451,7 +453,7 @@ void TerrainPainter::RepairTerrainPoint(const TilePoint& p) {
     uint32_t direction = first;
     bool done = false;
     while (!done) {
-        direction = (direction + 1) % 8;
+        direction = (direction + 1) % kTileNeighbours;
         if (direction == first) break;
         if (!matches[direction]) {
             const uint32_t g = gapCount++;
@@ -459,7 +461,7 @@ void TerrainPainter::RepairTerrainPoint(const TilePoint& p) {
             do {
                 gaps[g].weight += (direction & 1) ? 1 : 2;
                 ++gaps[g].length;
-                direction = (direction + 1) % 8;
+                direction = (direction + 1) % kTileNeighbours;
                 if (direction == first) {
                     done = true;
                     break;
@@ -467,14 +469,14 @@ void TerrainPainter::RepairTerrainPoint(const TilePoint& p) {
             } while (!matches[direction]);
         }
     }
-    uint8_t exists[8];
+    uint8_t exists[kTileNeighbours];
     BuildTileNeighbourMask(int32_t(size_.x), int32_t(size_.y), int32_t(p.x), int32_t(p.y), exists);
     do {
         uint32_t smallest = 0, smallestWeight = gaps[0].weight;
         for (uint32_t g = 1; g < gapCount; ++g)
             if (gaps[g].weight < smallestWeight) smallest = g, smallestWeight = gaps[g].weight;
-        const uint32_t end = (gaps[smallest].start + gaps[smallest].length) % 8;
-        for (direction = gaps[smallest].start; direction != end; direction = (direction + 1) % 8)
+        const uint32_t end = (gaps[smallest].start + gaps[smallest].length) % kTileNeighbours;
+        for (direction = gaps[smallest].start; direction != end; direction = (direction + 1) % kTileNeighbours)
             if (exists[direction])
                 PaintPoint({uint32_t(int32_t(p.x) + kTileDirections[direction][0]),
                             uint32_t(int32_t(p.y) + kTileDirections[direction][1])});
@@ -509,24 +511,24 @@ void TerrainPainter::BuildMatchingNeighbourMask(const TilePoint& p, bool* m) {
 }
 
 bool TerrainPainter::HasSeparatedNeighbours(const TilePoint& p) {
-    bool m[8];
+    bool m[kTileNeighbours];
     BuildMatchingNeighbourMask(p, m);
     uint32_t first = 0;
     while (m[first]) {
-        first = (first + 1) % 8;
+        first = (first + 1) % kTileNeighbours;
         if (first == 0) return false;
     }
     uint32_t d = first;
     do {
-        d = (d + 1) % 8;
+        d = (d + 1) % kTileNeighbours;
         if (d == first) return false;
     } while (!m[d]);
     do {
-        d = (d + 1) % 8;
+        d = (d + 1) % kTileNeighbours;
         if (d == first) return false;
     } while (m[d]);
     while (!m[d]) {
-        d = (d + 1) % 8;
+        d = (d + 1) % kTileNeighbours;
         if (d == first) return false;
     }
     return true;
@@ -599,7 +601,7 @@ void TerrainPainter::PaintTransitions() {
     for (p.y = 0; p.y < h; ++p.y)
         for (p.x = 0; p.x < w; ++p.x) {
             if (edges[p.y * w + p.x] > 0) {
-                int32_t kinds[8];
+                int32_t kinds[kTileNeighbours];
                 BuildNeighbourKinds(p, kinds);
                 bool fx = false, fy = false;
                 int32_t transition = SelectTerrainTransition(kinds, fx, fy);

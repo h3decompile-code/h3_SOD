@@ -112,20 +112,19 @@ private:
 struct Patches {
     std::vector<std::unique_ptr<nmtest::CallPatch>> all;
     std::vector<std::unique_ptr<EntryPatch>> entries;
-    void Add(ref::Addr func, ref::Addr target, uint32_t from, uint32_t to, const void* thunk) {
-        all.push_back(std::make_unique<nmtest::CallPatch>(func, target, from, to, thunk));
-    }
-    void Entry(ref::Addr func, const void* thunk) { entries.push_back(std::make_unique<EntryPatch>(func, thunk)); }
-    // Undone last first: two patches of one function (a stand's own and AddScreenEntries') restore the original only
-    // in that order (destroyed first to last, the second put back the first's jump and left the image patched: the
-    // later Diff_SoundManager and Diff_MouseManager met a stubbed launchSample and hidePointer).
     Patches() = default;
     Patches(const Patches&) = delete;
     Patches& operator=(const Patches&) = delete;
+    // Undone last first: a function patched twice (a shared entry set plus a test's own) gets its original bytes back,
+    // not the first thunk's jump (std::vector destroys front to back).
     ~Patches() {
         while (!entries.empty()) entries.pop_back();
         while (!all.empty()) all.pop_back();
     }
+    void Add(ref::Addr func, ref::Addr target, uint32_t from, uint32_t to, const void* thunk) {
+        all.push_back(std::make_unique<nmtest::CallPatch>(func, target, from, to, thunk));
+    }
+    void Entry(ref::Addr func, const void* thunk) { entries.push_back(std::make_unique<EntryPatch>(func, thunk)); }
     bool Ok() const {
         for (size_t i = 0; i < all.size(); ++i)
             if (!all[i]->Ok()) {
@@ -432,10 +431,7 @@ struct Round {
         gw.creatures = &s.db.creatures;
         gw.townConstants = &s.townConsts;
         gw.tables = &s.tables;
-        gw.heroes = &game.heroes;
-        gw.towns = &game.towns;
-        gw.players = &game.players;
-        gw.playerTowns = &game.playerTowns;
+        gw.game = h3::model::GameOf(game);
         gw.body = &game.map.map.body;
         tc.ai = &ai;
         tc.world.game = &game;
@@ -707,10 +703,7 @@ struct EventStand {
         gw.creatures = &s.db.creatures;
         gw.townConstants = &s.townConsts;
         gw.tables = &s.tables;
-        gw.heroes = &gm.heroes;
-        gw.towns = &gm.towns;
-        gw.players = &gm.players;
-        gw.playerTowns = &gm.playerTowns;
+        gw.game = h3::model::GameOf(gm);
         gw.body = &body;
         w.growth = &gw;
         // The AI search's valuations: our ports.

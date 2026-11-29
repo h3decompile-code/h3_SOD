@@ -8,7 +8,7 @@ const char* const kMageGuildPictures[9] = {"TPMageCs.pcx", "TPMageRm.pcx", "TPMa
                                            "TPMageDn.pcx", "TPMageSt.pcx", "TPMageFr.pcx", "TPMageEl.pcx"};
 
 namespace {
-constexpr int kConflux = 8, kTower = 2, kLibrary = 22, kGrail = 26;
+using namespace mage_guild_ids;  // kConflux, kTower, kLibrary, kGrail (mage_guild.h)
 constexpr int kSlotEmpty = 1, kSlotAbsent = 999;
 constexpr int kTextAllSpellsFormat = 715, kTextExit = 594;
 // g_mageGuildBaseSpellCounts 0x6782a4.

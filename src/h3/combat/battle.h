@@ -28,7 +28,7 @@ namespace h3::combat {
 
 constexpr int kHexDirections = 6;
 constexpr int kDeadPerHex = 14;
-constexpr int32_t kArrowTower = 0x95;
+constexpr int32_t kArrowTower = Raw(CreatureId::ArrowTower);
 
 // A pointer to a stack of the combat manager: stacks[side][index]; side -1 is null, kBadSide a pointer outside
 // army[2][21] (a grid cell with an index past the array: not reproduced by the callers).
@@ -88,14 +88,15 @@ struct CombatOptions {
 // The combat manager parts the attack procedures read and write.
 struct Battle {
     BattleField field;  // heroes, terrain, grid occupancy (cellSide/cellIndex/cellSecondHex), obstacles, hidden
-    std::array<std::array<BattleStack, kStacksPerSide>, 2> stacks{};  // +0x54cc
-    std::array<std::array<StackLinks, kStacksPerSide>, 2> links{};
-    std::array<int32_t, 2> stackCount{};         // +0x54bc heroMonCount
+    std::array<std::array<BattleStack, kStacksPerSide>, kSides> stacks{};  // +0x54cc
+    std::array<std::array<StackLinks, kStacksPerSide>, kSides> links{};
+    std::array<int32_t, kSides> stackCount{};         // +0x54bc heroMonCount
     std::array<int16_t, kHexCount * kHexDirections> adjacency{};  // +0x13468: 6 neighbours per hex, -1 none
     std::array<int16_t, kHexCount> squareX{};    // squares[i] +0x00: the cell's screen x (rangeAttack turns by it)
     std::array<int16_t, kHexCount> squareY{};    // squares[i] +0x02: the cell's screen y (army::midY)
     std::array<DeadList, kHexCount> dead{};
-    std::array<uint8_t, 40> massSpellTarget{};   // +0x547c [2][20]: also the splash shots' "already hit" marks
+    // +0x547c [2][20]: also the splash shots' "already hit" marks.
+    std::array<uint8_t, kSides * kSideStacks> massSpellTarget{};
     // +0x107 m_curDrawGridShade: drawing state (setupGridForArmy leaves it alone in a quick combat), read as "cell -1"
     // (its attributes are the dword at +0x164) by shouldStayInCastle.
     std::array<uint8_t, kHexCount> gridShade{};
@@ -103,7 +104,7 @@ struct Battle {
     // +0x14000..+0x1402e: redrawCreatureFrame[2][20], heroAnimation[2], heroFlagAnimation[2], turretAnimation[3]
     // (one array: the stack indexes are not checked against 20).
     std::array<uint8_t, 0x2f> redraw{};
-    std::array<uint8_t, 40> vanish{};            // +0x13438 [2][20]: processDeath marks summoned stacks
+    std::array<uint8_t, kSides * kSideStacks> vanish{};  // +0x13438 [2][20]: processDeath marks summoned stacks
     uint8_t removeDeadCreatures = 0;             // +0x13460
     int32_t currentMonSide = 0, currentMonIndex = 0, currentActiveSide = 0;  // +0x132b8, +0x132bc, +0x132c0
     StackRef activeStack;                        // +0x132c8 (the selector)
@@ -131,26 +132,27 @@ struct Battle {
     std::array<int32_t, 18> wallLevel{}, wallFrame{};
     // Spell casting (cast_spell.h).
     uint8_t antiMagicGarrison = 0;               // +0x53c4
-    std::array<int32_t, 2> spellPower{};         // +0x53d4: the heroes' spell power
-    std::array<int32_t, 2> heroFrameType{}, heroFrameIndex{};  // +0x53e4, +0x53ec: the heroes' animation
-    std::array<int32_t, 2> spellsCast{};         // +0x54b4: the side's hero cast this round
-    std::array<std::set<int32_t>, 2> eagleEye;   // +0x545c: set<SpellID> per side, the spells Eagle Eye learned
+    std::array<int32_t, kSides> spellPower{};         // +0x53d4: the heroes' spell power
+    std::array<int32_t, kSides> heroFrameType{}, heroFrameIndex{};  // +0x53e4, +0x53ec: the heroes' animation
+    std::array<int32_t, kSides> spellsCast{};         // +0x54b4: the side's hero cast this round
+    std::array<std::set<int32_t>, kSides> eagleEye;   // +0x545c: set<SpellID> per side, the spells Eagle Eye learned
     // +0x54c4: armyGroup* per side — the army SpellCost looks at (types only; null: none).
-    std::array<bool, 2> hasArmyGroup{};
-    std::array<std::array<int32_t, 7>, 2> armyGroupTypes{};  // +0x13f60, +0x13fa8: the wall sections' strength and frame
+    std::array<bool, kSides> hasArmyGroup{};
+    // +0x13f60, +0x13fa8: the wall sections' strength and frame.
+    std::array<std::array<int32_t, kHeroArmySlots>, kSides> armyGroupTypes{};
     std::array<uint8_t, kHexCount> traversed{};  // +0x14031: the hexes a moving stack already crossed (movement.h)
     // The battle loop's flags (turn.h).
-    std::array<uint8_t, 2> notAi{};              // +0x54a4: the side is not played by the computer
-    std::array<uint8_t, 2> f132b0{}, f132b2{};   // +0x132b0, +0x132b2: per side; either set for the enemy wins
-    std::array<int32_t, 2> summonedElemental{};  // +0x132a8: the elemental type the side's hero summoned
-    std::array<uint8_t, 2> onNativeTerrain{};    // +0x1329c: the side fights on its native terrain (sees mines)
+    std::array<uint8_t, kSides> notAi{};              // +0x54a4: the side is not played by the computer
+    std::array<uint8_t, kSides> f132b0{}, f132b2{};   // +0x132b0, +0x132b2: per side; either set for the enemy wins
+    std::array<int32_t, kSides> summonedElemental{};  // +0x132a8: the elemental type the side's hero summoned
+    std::array<uint8_t, kSides> onNativeTerrain{};    // +0x1329c: the side fights on its native terrain (sees mines)
     // The turn's control (next_army.h).
     int32_t nextAction = 0;                      // +0x3c: the action the AI or the player chose (2 move, 3 defend,
                                                  // 6 move and attack, 8 wait, 10 cast)
     int32_t nextActionExtra = 0;                 // +0x40
     int32_t nextActionGridIndex = 0, nextActionGridIndex2 = 0;  // +0x44, +0x48
-    std::array<uint8_t, 2> artifactCast{};       // +0x54b0: the side's hero still casts its artifacts' spells
-    std::array<int32_t, 2> turnSinceLastEnchanter{};  // +0x132a0: rounds since the side's enchanters cast
+    std::array<uint8_t, kSides> artifactCast{};       // +0x54b0: the side's hero still casts its artifacts' spells
+    std::array<int32_t, kSides> turnSinceLastEnchanter{};  // +0x132a0: rounds since the side's enchanters cast
     int32_t thisNetHasControl = 0;               // +0x132b4
     int32_t lastCellIndex = 0, lastCommand = 0;  // +0x132d4, +0x132dc
     uint8_t tacticsPhase = 0;                    // +0x13d68
@@ -161,12 +163,13 @@ struct Battle {
     uint8_t anyActionTaken = 0;                  // +0x14030: a stack acted this round
     uint8_t castleAttackDone = 0;                // +0x132e4
     std::array<uint8_t, 4> reactionPlayed{};     // +0x53e0..+0x53e3: the heroes' reactions played this round
-    std::array<uint32_t, 2> heroFidgetTime{};    // +0x53fc: GameTime::get when resetCycleTimers ran
+    std::array<uint32_t, kSides> heroFidgetTime{};    // +0x53fc: GameTime::get when resetCycleTimers ran
     // The end of the battle (battle_end.h).
-    std::array<uint8_t, 2> localHuman{};         // +0x54a6: the side is the local human player
-    std::array<uint8_t, 2> angelicAlliance{};    // +0x54b2: the side's hero wears the Angelic Alliance (morale)
-    std::array<int32_t, 2> playerIds{};          // +0x54a8: the sides' players (-1 none)
-    std::array<std::array<int32_t, 7>, 2> armyGroupCounts{};  // the army groups' counts (armyGroup +0x1c)
+    std::array<uint8_t, kSides> localHuman{};         // +0x54a6: the side is the local human player
+    std::array<uint8_t, kSides> angelicAlliance{};    // +0x54b2: the side's hero wears the Angelic Alliance (morale)
+    std::array<int32_t, kSides> playerIds{};          // +0x54a8: the sides' players (-1 none)
+    // The army groups' counts (armyGroup +0x1c).
+    std::array<std::array<int32_t, kHeroArmySlots>, kSides> armyGroupCounts{};
     int32_t originalAttack = 0, originalDefense = 0, originalPower = 0, originalMana = 0;  // +0x13de8..+0x13df4
     int32_t raisedCount = 0, raisedType = 0;     // +0x13d4c, +0x13d50: necromancy
     int32_t battleOver = 0, winner = 0;          // +0x132f8, +0x13d48
@@ -182,7 +185,7 @@ struct Battle {
     int32_t combatCycleType = 0, combatFringe = 0;  // +0x539c, +0x5398
     std::array<uint8_t, 3> debugFlags{};         // +0x13d74..+0x13d76
     int32_t autoCombat = 0;                      // +0x132c4
-    std::array<int32_t, 2> heroFlagFrame{};      // +0x5414
+    std::array<int32_t, kSides> heroFlagFrame{};      // +0x5414
     // squares[i] +0x04..+0x0c: the hex's rectangle (left, top, right, bottom, bottom with the stack's foot room).
     std::array<std::array<int16_t, 5>, kHexCount> squareRect{};
     std::array<uint8_t, kHexCount> mouseShaded{};      // squares[i] +0x4c
@@ -191,7 +194,7 @@ struct Battle {
     int32_t lastMoveToIndex = 0;                 // +0x132d8: the hex the attack cursor's direction moves to
     int32_t combatCommand = 0;                   // +0x132e0: the command under the mouse (CombatCommand)
     // +0x133cc [2][12]: per attack angle the cursor frame (0 none) and the hex the attacker moves to (-1 none).
-    std::array<std::array<int32_t, 12>, 2> combatDirections{};
+    std::array<std::array<int32_t, 12>, kSides> combatDirections{};
     int32_t lastAttackCursor = 0;                // +0x1342c
     CombatOptions options;                       // not in the combat manager
     // A visible battle's screen (battle_view.h): set with field.hidden false, the logic draws through it.

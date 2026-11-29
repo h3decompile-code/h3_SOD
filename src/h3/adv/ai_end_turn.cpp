@@ -5,6 +5,7 @@
 #include <cmath>
 #include <vector>
 
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/ai_value.h"
 #include "h3/adv/economy.h"
 #include "h3/adv/ownership.h"
@@ -19,8 +20,28 @@ using game::BuildingBit;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr int kRampart = 1, kTower = 2, kNecropolis = 4, kStronghold = 6, kFortress = 7;
-constexpr int kNecromancerClass = 9;
+using B = content::BuildingId;
+
+constexpr int kRampart = Raw(content::TownType::Rampart), kTower = Raw(content::TownType::Tower),
+              kNecropolis = Raw(content::TownType::Necropolis), kStronghold = Raw(content::TownType::Stronghold),
+              kFortress = Raw(content::TownType::Fortress);
+constexpr int kNecromancerClass = Raw(content::HeroClass::Necromancer);
+constexpr int kGold = Raw(content::Resource::Gold);
+// town::built bits (BuildingId).
+constexpr int kFort = Raw(B::Fort), kCitadel = Raw(B::Citadel), kCastle = Raw(B::Castle);
+// kTownHall, kCityHall, kCapitol, kResourceSilo and kGrailBuilding come from economy.h.
+constexpr int kVillageHall = Raw(B::VillageHall), kMarketplace = Raw(B::Marketplace);
+constexpr int kHorde1 = Raw(B::Horde1), kHorde1Upgraded = Raw(B::Horde1Upgraded), kHorde2 = Raw(B::Horde2),
+              kHorde2Upgraded = Raw(B::Horde2Upgraded);
+constexpr int kDwelling1 = Raw(B::Dwelling1), kDwelling7 = Raw(B::Dwelling7);
+constexpr int kDwelling1Upgraded = Raw(B::Dwelling1Upgraded), kDwelling7Upgraded = Raw(B::Dwelling7Upgraded);
+constexpr int kRampartMysticPond = Raw(B::RampartMysticPond), kRampartDwarvenTreasury = Raw(B::RampartDwarvenTreasury);
+constexpr int kTowerLookoutTower = Raw(B::TowerLookoutTower);
+constexpr int kStrongholdEscapeTunnel = Raw(B::StrongholdEscapeTunnel);
+constexpr int kNecropolisVeilOfDarkness = Raw(B::NecropolisVeilOfDarkness);
+constexpr int kNecropolisNecromancyAmplifier = Raw(B::NecropolisNecromancyAmplifier);
+constexpr int kFortressGlyphsOfFear = Raw(B::FortressGlyphsOfFear), kFortressBloodObelisk = Raw(B::FortressBloodObelisk);
+constexpr int kLastTownCreature = kAiTownCreatureLevels - 1;  // g_dwellingType's last row (7..13 upgraded)
 constexpr int32_t kVictoryUpgradeTown = 3, kVictoryBonus = 5000000;
 
 int32_t Ftol(double v) { return int32_t(int64_t(std::trunc(v))); }
@@ -38,7 +59,7 @@ const TownState* ListTown(const map::NewMapGame& g, int8_t index) {
 
 // The town's creature of a dwelling level 0..13 (g_dwellingType). nullptr: a town type or creature past the tables.
 const game::CreatureInfo* DwellingCreature(const TownState& t, int level, const std::vector<game::CreatureInfo>& cr) {
-    if (t.type >= game::kTownTypeCount || level < 0 || level > 13) return nullptr;
+    if (t.type >= game::kTownTypeCount || level < 0 || level > kLastTownCreature) return nullptr;
     const int32_t c = game::kTownCreatures[t.type][level];
     if (c < 0 || size_t(c) >= cr.size()) return nullptr;
     return &cr[size_t(c)];
@@ -55,7 +76,7 @@ std::optional<int32_t> SumPlayerDwellings(const map::NewMapGame& g, int32_t play
         if (!slot) return std::nullopt;
         const TownState* t = ListTown(g, *slot);
         if (!t) return std::nullopt;
-        for (int d = 0; d < 14; ++d) {
+        for (int d = 0; d < kAiTownCreatureLevels; ++d) {
             const std::optional<int16_t> growth = GrowthRate(*t, d, *w.growth);
             if (!growth) return std::nullopt;
             if (*growth <= 0) continue;
@@ -81,8 +102,8 @@ struct Purchase {
     }
     // town::getCastleGrowthBonus(creature).
     static int32_t CastleGrowthBonus(const TownState& t, const game::CreatureInfo& cr) {
-        if (t.built & BuildingBit(9)) return cr.grow;
-        if (t.built & BuildingBit(8)) return cr.grow / 2;
+        if (t.built & BuildingBit(kCastle)) return cr.grow;
+        if (t.built & BuildingBit(kCitadel)) return cr.grow / 2;
         return 0;
     }
     // town::getHordeEffect(b) (game::TownHordeEffect): {creature, bonus} of horde slot k (18, 19, 24, 25), or none.
@@ -93,8 +114,8 @@ struct Purchase {
         game::HordeEffect(*w.townConstants, t.type, k, creature, bonus, dwelling);
         return true;
     }
-    static void AddCost(int32_t extra[7], const game::CreatureInfo& cr, int32_t times) {
-        for (int i = 0; i < 7; ++i) extra[i] = Add(extra[i], Mul(cr.cost[i], times));
+    static void AddCost(int32_t extra[kAiResourceCount], const game::CreatureInfo& cr, int32_t times) {
+        for (int i = 0; i < kAiResourceCount; ++i) extra[i] = Add(extra[i], Mul(cr.cost[i], times));
     }
     bool UpgradeVictoryHere(const TownState& t) const {
         const map::MapHeader& h = g.map.header;
@@ -102,12 +123,12 @@ struct Purchase {
     }
 
     // valueOfCastleUpgrade GOG 0x42b670 (town, extraCost).
-    std::optional<int32_t> CastleUpgrade(const TownState& t, int32_t extra[7]) const {
+    std::optional<int32_t> CastleUpgrade(const TownState& t, int32_t extra[kAiResourceCount]) const {
         int32_t value = 0;
-        if (UpgradeVictoryHere(t) && !(t.builtIncluded & BuildingBit(7 + int8_t(g.map.header.U8(0x55)))))
+        if (UpgradeVictoryHere(t) && !(t.builtIncluded & BuildingBit(kFort + int8_t(g.map.header.U8(0x55)))))
             value = kVictoryBonus;
         if (g.date.day >= 5)
-            for (int d = 0; d < 14; ++d) {
+            for (int d = 0; d < kAiTownCreatureLevels; ++d) {
                 const std::optional<int16_t> growth = GrowthRate(t, d, *w.growth);
                 if (!growth) return std::nullopt;
                 if (*growth <= 0) continue;
@@ -122,36 +143,36 @@ struct Purchase {
     int32_t Hall(const TownState& t, int b) const {
         if (t.unk03 > 0) return -1;
         int32_t value = 0;
-        if (UpgradeVictoryHere(t) && b >= int8_t(g.map.header.U8(0x54)) + 11) value = kVictoryBonus;
-        const double gold = g.players[size_t(t.owner)].aiResourceValue[6];
+        if (UpgradeVictoryHere(t) && b >= int8_t(g.map.header.U8(0x54)) + kTownHall) value = kVictoryBonus;
+        const double gold = g.players[size_t(t.owner)].aiResourceValue[kGold];
         switch (b) {
-        case 10:
-        case 11: return Ftol(gold * 3500.0 + double(value));
-        case 12: return Ftol(gold * 7000.0 + double(value));
-        case 13: return Ftol(gold * 14000.0 + double(value));
+        case kVillageHall:
+        case kTownHall: return Ftol(gold * 3500.0 + double(value));
+        case kCityHall: return Ftol(gold * 7000.0 + double(value));
+        case kCapitol: return Ftol(gold * 14000.0 + double(value));
         default: return value;
         }
     }
     // valueOfBuilding(town, b, prohibited, extraCost).
     std::optional<int32_t> Value(const TownState& t, int b, const ProhibitedCreatures& prohibited,
-                                 int32_t extra[7]) const {
+                                 int32_t extra[kAiResourceCount]) const {
         const map::PlayerState& p = g.players[size_t(t.owner)];
         switch (b) {
-        case 8:
-        case 9: return CastleUpgrade(t, extra);
-        case 10:
-        case 11:
-        case 12:
-        case 13: return Hall(t, b);
-        case 15: {  // valueOfSilo: 7 · aiResourceCost(player, the silo's income)
+        case kCitadel:
+        case kCastle: return CastleUpgrade(t, extra);
+        case kVillageHall:
+        case kTownHall:
+        case kCityHall:
+        case kCapitol: return Hall(t, b);
+        case kResourceSilo: {  // valueOfSilo: 7 · aiResourceCost(player, the silo's income)
             if (Threatened(t)) return -1;
             if (t.type >= game::kTownTypeCount) return std::nullopt;
             AiPlayer ap;
             ap.resourceValue = p.aiResourceValue;
             return Mul(AiResourceCost(ap, kSiloIncome[t.type].data()), 7);
         }
-        case 18:
-        case 24: {  // valueOfHorde
+        case kHorde1:
+        case kHorde2: {  // valueOfHorde
             if (Threatened(t)) return -1;
             int32_t creature = -1;
             int16_t bonus = 0;
@@ -163,8 +184,8 @@ struct Purchase {
             AddCost(extra, *cr, bonus);
             return Mul(cr->aiValue, bonus);
         }
-        case 19:
-        case 25: {  // valueOfHordeUpgrade
+        case kHorde1Upgraded:
+        case kHorde2Upgraded: {  // valueOfHordeUpgrade
             if (Threatened(t)) return -1;
             int32_t creature = -1;
             int16_t bonus = 0;
@@ -179,9 +200,9 @@ struct Purchase {
         }
         default: break;
         }
-        if (b >= 30 && b <= 36) {  // valueOfDwelling(town, b − 30)
+        if (b >= kDwelling1 && b <= kDwelling7) {  // valueOfDwelling(town, b − 30)
             if (Threatened(t)) return -1;
-            const int level = b - 30;
+            const int level = b - kDwelling1;
             const game::CreatureInfo* cr = DwellingCreature(t, level, creatures);
             if (!cr) return std::nullopt;
             if (prohibited[size_t(game::kTownCreatures[t.type][level])]) return -1;
@@ -190,11 +211,11 @@ struct Purchase {
             AddCost(extra, *cr, growth);
             return Mul(cr->aiValue, growth);
         }
-        if (b >= 37 && b <= 43) {  // valueOfDwellingUpgrade(town, b − 30)
+        if (b >= kDwelling1Upgraded && b <= kDwelling7Upgraded) {  // valueOfDwellingUpgrade(town, b − 30)
             if (Threatened(t)) return -1;
-            const int base = b - 37;
+            const int base = b - kDwelling1Upgraded;
             const game::CreatureInfo* low = DwellingCreature(t, base, creatures);
-            const game::CreatureInfo* up = DwellingCreature(t, base + 7, creatures);
+            const game::CreatureInfo* up = DwellingCreature(t, base + kAiDwellingLevels, creatures);
             if (!low || !up) return std::nullopt;
             int32_t amount = t.recruits[base];
             if (g.date.day >= 5) {
@@ -202,26 +223,26 @@ struct Purchase {
                 if (!growth) return std::nullopt;
                 amount = Add(amount, *growth);
             }
-            for (int i = 0; i < 7; ++i)
+            for (int i = 0; i < kAiResourceCount; ++i)
                 extra[i] = Add(extra[i], Mul(int32_t(uint32_t(up->cost[i]) - uint32_t(low->cost[i])), amount));
             return Mul(int32_t(uint32_t(up->aiValue) - uint32_t(low->aiValue)), amount);
         }
         switch (t.type) {
         case kRampart:
-            if (b == 22) {
-                if (g.date.day == 7) return Ftol(double(p.resources[6]) * p.aiResourceValue[6] / 10.0);
-            } else if (b == 17) {
+            if (b == kRampartDwarvenTreasury) {
+                if (g.date.day == 7) return Ftol(double(p.resources[kGold]) * p.aiResourceValue[kGold] / 10.0);
+            } else if (b == kRampartMysticPond) {
                 return Mul(p.aiAverageResourceValue, 2);
             }
             break;
         case kTower:
-            if (b == 21) return 100;
+            if (b == kTowerLookoutTower) return 100;
             break;
         case kStronghold:
-            if (b == 17 && Threatened(t) && t.garrisonHero >= 0) return 5000;
+            if (b == kStrongholdEscapeTunnel && Threatened(t) && t.garrisonHero >= 0) return 5000;
             break;
         case kNecropolis:
-            if (b == 21) {
+            if (b == kNecropolisNecromancyAmplifier) {
                 int32_t value = 0;
                 for (int k = 0; k < p.heroCount; ++k) {
                     // heroes[k] unchecked: a hacked count reads the record's next fields (map::PlayerHeroAt).
@@ -234,10 +255,10 @@ struct Purchase {
                 }
                 return value;
             }
-            if (b == 17) return 10;
+            if (b == kNecropolisVeilOfDarkness) return 10;
             break;
         case kFortress:
-            if ((b == 21 || b == 22) && Threatened(t)) {
+            if ((b == kFortressGlyphsOfFear || b == kFortressBloodObelisk) && Threatened(t)) {
                 // town::getArmy().getAIValue() / 20.
                 int32_t value = 0;
                 const int32_t* types = t.garrisonTypes;
@@ -247,7 +268,7 @@ struct Purchase {
                     types = g.heroes[size_t(t.garrisonHero)].armyTypes;
                     counts = g.heroes[size_t(t.garrisonHero)].armyCounts;
                 }
-                for (int i = 0; i < 7; ++i) {
+                for (int i = 0; i < kAiArmySlots; ++i) {
                     if (types[i] == -1) continue;
                     const game::CreatureInfo* cr = Creature(types[i]);
                     if (!cr) return std::nullopt;
@@ -264,11 +285,11 @@ struct Purchase {
 
     // getTotalValue(basicValue, cost): -1 when a resource short with no income cannot be traded for; else
     // basicValue · 1000 / the AI's value of the cost (each step truncated).
-    std::optional<int32_t> TotalValue(int32_t basic, const int32_t cost[7]) {
+    std::optional<int32_t> TotalValue(int32_t basic, const int32_t cost[kAiResourceCount]) {
         AiPlayerState& ai = (*c.ai)[size_t(player)];
         const map::PlayerState& p = g.players[size_t(player)];
         bool tradeNeeded = false;
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < kAiResourceCount; ++i)
             if (cost[i] > p.resources[size_t(i)] && p.income[size_t(i)] == 0) tradeNeeded = true;
         if (tradeNeeded) {
             const int v = CanTradeFor(c, player, cost);
@@ -276,7 +297,7 @@ struct Purchase {
             if (v == 0) return -1;
         }
         int32_t total = 0;
-        for (int i = 0; i < 7; ++i) total = Ftol(double(cost[i]) * ai.resourceValue[size_t(i)] + double(total));
+        for (int i = 0; i < kAiResourceCount; ++i) total = Ftol(double(cost[i]) * ai.resourceValue[size_t(i)] + double(total));
         if (total == 0) return std::nullopt;  // a division by zero
         return Mul(basic, 1000) / total;
     }
@@ -289,21 +310,21 @@ std::optional<ProhibitedCreatures> FillProhibited(const map::NewMapGame& g, int3
     if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
     const map::PlayerState& p = g.players[size_t(player)];
     const std::vector<game::CreatureInfo>& creatures = *w.creatures;
-    int32_t income[7];
-    for (int i = 0; i < 7; ++i) income[i] = Mul(p.income[size_t(i)], 7);
+    int32_t income[kAiResourceCount];
+    for (int i = 0; i < kAiResourceCount; ++i) income[i] = Mul(p.income[size_t(i)], 7);
     const map::PlayerTowns& pt = g.playerTowns[size_t(player)];
     for (int i = 0; i < pt.count; ++i) {
         const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, player, i);
         if (!slot) return std::nullopt;
         const TownState* t = ListTown(g, *slot);
         if (!t) return std::nullopt;
-        for (int d = 0; d < 14; ++d) {
+        for (int d = 0; d < kAiTownCreatureLevels; ++d) {
             const std::optional<int16_t> growth = GrowthRate(*t, d, *w.growth);
             if (!growth) return std::nullopt;
             if (*growth <= 0) continue;
             const game::CreatureInfo* cr = DwellingCreature(*t, d, creatures);
             if (!cr) return std::nullopt;
-            for (int r = 0; r < 7; ++r) income[r] = int32_t(uint32_t(income[r]) - uint32_t(Mul(cr->cost[r], *growth)));
+            for (int r = 0; r < kAiResourceCount; ++r) income[r] = int32_t(uint32_t(income[r]) - uint32_t(Mul(cr->cost[r], *growth)));
         }
     }
     const bool easy = g.difficulty == 0 && !IsHumanAlly(g, localPlayer);
@@ -354,10 +375,10 @@ int PurchaseBuilding(AiTurnContext& c, int32_t player, const ProhibitedCreatures
         const int32_t number = int8_t(t.number);
         if (number < 0 || size_t(number) >= g.towns.size()) return kNotReproduced;
         if (g.towns[size_t(number)].builtThisTurn) continue;  // game::townAlreadyBuiltOn
-        int32_t extra[game::kBuildingCount][7] = {};
+        int32_t extra[game::kBuildingCount][kAiResourceCount] = {};
         int32_t basic[game::kBuildingCount];
         for (int b = 0; b < game::kBuildingCount; ++b) {
-            if (!game::IsLegalBuilding(t, b) || (t.builtIncluded & BuildingBit(b)) || b == 26) {
+            if (!game::IsLegalBuilding(t, b) || (t.builtIncluded & BuildingBit(b)) || b == kGrailBuilding) {
                 basic[b] = -1;
                 continue;
             }
@@ -391,7 +412,7 @@ int PurchaseBuilding(AiTurnContext& c, int32_t player, const ProhibitedCreatures
                 if (!(seen & BuildingBit(k))) continue;
                 const std::optional<game::ResourceCost> cost = game::BuildCost(t, k, *c.world.costs, &tc);
                 if (!cost) return kNotReproduced;
-                for (int i = 0; i < 7; ++i) extra[b][i] = Add(extra[b][i], cost->r[i]);
+                for (int i = 0; i < kAiResourceCount; ++i) extra[b][i] = Add(extra[b][i], cost->r[i]);
             }
             const std::optional<int32_t> total = e.TotalValue(basic[b], extra[b]);
             if (!total) return Fail(c, "getTotalValue");
@@ -414,14 +435,14 @@ int PurchaseBuilding(AiTurnContext& c, int32_t player, const ProhibitedCreatures
     const int32_t number = int8_t(best.number);
     if (number < 0 || size_t(number) >= g.towns.size()) return kNotReproduced;
     if (g.towns[size_t(number)].builtThisTurn) return 0;
-    if (bestBuilding >= 10 && bestBuilding <= 15) {
+    if (bestBuilding >= kVillageHall && bestBuilding <= kResourceSilo) {
         const std::optional<bool> buy = CanBuy(best, bestBuilding, c.localPlayer, g, *c.buy);
         if (!buy) return kNotReproduced;
         if (!*buy) return 0;
     } else {
         const AiPlayerState& ai = (*c.ai)[size_t(player)];
         const map::PlayerState& p = g.players[size_t(player)];
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < kAiResourceCount; ++i)
             if (Add(ai.reservedFunds[size_t(i)], cost->r[i]) > p.resources[size_t(i)]) return 0;
     }
     bool bought = false;
@@ -438,14 +459,14 @@ int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient) {
     AiPlayerState& ai = (*c.ai)[size_t(player)];
     map::PlayerState& p = g.players[size_t(player)];
     map::PlayerState& to = g.players[size_t(recipient)];
-    int32_t surplus[7];
-    for (size_t r = 0; r < 7; ++r) {
+    int32_t surplus[kAiResourceCount];
+    for (size_t r = 0; r < size_t(kAiResourceCount); ++r) {
         surplus[r] = int32_t(uint32_t(ai.resourceSupply[r]) - uint32_t(ai.resourceDemand[r]));
         if (surplus[r] <= 0) continue;
         surplus[r] = std::min(surplus[r], int32_t(uint32_t(p.resources[r]) - uint32_t(to.resources[r])) / 2);
-        surplus[r] = std::min(surplus[r], r == 6 ? p.resources[r] - 10000 : p.resources[r] - 20);
+        surplus[r] = std::min(surplus[r], r == kGold ? p.resources[r] - 10000 : p.resources[r] - 20);
         surplus[r] = int32_t(uint32_t(surplus[r]) - uint32_t(ai.reservedFunds[r]));
-        if (surplus[r] < (r == 6 ? 1000 : 5)) surplus[r] = 0;
+        if (surplus[r] < (r == kGold ? 1000 : 5)) surplus[r] = 0;
         if (surplus[r] < Mul(to.resources[r], 5)) surplus[r] = 0;
         surplus[r] = std::max(surplus[r], 0);
     }
@@ -455,7 +476,7 @@ int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient) {
     if (!to.human) {
         AiPlayerState& other = (*c.ai)[size_t(recipient)];
         if (!CalculateDemand(other, c.world)) return Fail(c, "the recipient's calculateDemand");
-        for (size_t r = 0; r < 7; ++r) {
+        for (size_t r = 0; r < size_t(kAiResourceCount); ++r) {
             surplus[r] = std::min(surplus[r], int32_t(uint32_t(other.resourceDemand[r]) - uint32_t(other.resourceSupply[r])));
             if (surplus[r] > 0) {
                 to.resources[r] += surplus[r];
@@ -465,7 +486,7 @@ int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient) {
         return 0;
     }
     std::vector<std::pair<int32_t, int32_t>> given;
-    for (size_t r = 0; r < 7; ++r)
+    for (size_t r = 0; r < size_t(kAiResourceCount); ++r)
         if (surplus[r] > 0) {
             to.resources[r] += surplus[r];
             p.resources[r] -= surplus[r];
@@ -475,7 +496,7 @@ int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient) {
     if (c.giftDialog) {
         c.giftDialog(recipient, ai.team, given, false);
         std::vector<std::pair<int32_t, int32_t>> requested;
-        for (size_t r = 0; r < 7; ++r)
+        for (size_t r = 0; r < size_t(kAiResourceCount); ++r)
             if (surplus[r] < 0) requested.push_back({int32_t(r), 0});
         if (!requested.empty()) c.giftDialog(recipient, ai.team, requested, true);
     }
@@ -485,21 +506,10 @@ int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient) {
 int AiEndTurn(map::NewMapGame& g, int32_t player, EndTurnWorld& w) {
     if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     AiTurnContext& c = *w.turn;
-    EconomyContext ec;
-    ec.players = &g.players;
-    ec.playerTowns = &g.playerTowns;
-    ec.towns = &g.towns;
-    ec.heroes = &g.heroes;
-    ec.mines = &g.map.map.objects.mines;
-    ec.specialties = w.tables->specialties;
-    ec.levels = c.buy && c.buy->level ? c.buy->level->constants : nullptr;
-    ec.isDead = g.isDead;
-    ec.handicap = g.handicap;
-    ec.difficulty = g.difficulty;
-    ec.day = g.date.day;
+    EconomyContext ec = EconomyOf(g, w.tables->specialties, c.buy && c.buy->level ? c.buy->level->constants : nullptr);
     if (CalculateProduction(ec) != 0) return Fail(c, "calculateProduction");
     AiPlayerState& ai = (*c.ai)[size_t(player)];
-    for (size_t r = 0; r < 7; ++r) {
+    for (size_t r = 0; r < size_t(kAiResourceCount); ++r) {
         ai.reservedFunds[r] = int32_t(uint32_t(ai.reservedFunds[r]) - uint32_t(g.players[size_t(player)].income[r]));
         if (ai.reservedFunds[r] < 0) ai.reservedFunds[r] = 0;
     }
@@ -525,7 +535,7 @@ int AiEndTurn(map::NewMapGame& g, int32_t player, EndTurnWorld& w) {
         if (!slot) return kNotReproduced;
         const TownState* t = ListTown(g, *slot);
         if (!t) return Fail(c, "a town -1");
-        if (!(t->builtIncluded & BuildingBit(14))) continue;
+        if (!(t->builtIncluded & BuildingBit(kMarketplace))) continue;
         for (int32_t q = 0; q < map::kPlayerCount; ++q)
             if (ally(q) && !g.players[size_t(q)].human && MakeGift(c, player, q) != 0) return kNotReproduced;
         for (int32_t q = 0; q < map::kPlayerCount; ++q)

@@ -1,5 +1,5 @@
 #include "h3/ui/menu/lobby.h"
-
+#include "h3/ui/menu/lobby_ids.h"
 #include <cstdio>
 #include <cstring>
 
@@ -334,7 +334,7 @@ LobbyWindow::LobbyWindow(LobbyWorld& world, int gameMode)
     Own(std::make_unique<TextWidget>(u, 422, 288, 278, 18, general(kTextVictory), "smalfont.fnt", kPrimaryHighlight, 100, kVCenter, 0, 8));
     Own(std::make_unique<TextWidget>(u, 422, 344, 278, 18, general(kTextLoss), "smalfont.fnt", kPrimaryHighlight, 100, kVCenter, 0, 8));
     if (l.remoteOn && !saveMode)  // the chat's toggle (its text set by turnChatOn / turnChatOff)
-        chatToggle = Own(std::make_unique<TextButton>(u, 622, 81, 128, 20, 131, "gspbut2.def", "", "smalfont.fnt", 0, 1, false,
+        chatToggle = Own(std::make_unique<TextButton>(u, 622, 81, 128, 20, int(kLobbyChatToggle), "gspbut2.def", "", "smalfont.fnt", 0, 1, false,
                                                       15, 2, kWhite));
     Own(std::make_unique<IconWidget>(u, 714, 28, 29, 23, 189, "scnrmpsz.def", 0, 0, false, 0, IconWidget::kPlain));
     {
@@ -347,29 +347,29 @@ LobbyWindow::LobbyWindow(LobbyWorld& world, int gameMode)
             Hide(enemies);
         }
     }
-    for (int i = 0; i < 8; ++i) {
-        Hide(Own(std::make_unique<IconWidget>(u, 460 + i * 15, 405, 15, 20, 112 + i, "itgflags.def", 0, 0, false, 0, IconWidget::kPlain)));
-        Hide(Own(std::make_unique<IconWidget>(u, 640 + i * 15, 405, 15, 20, 120 + i, "itgflags.def", 0, 0, false, 0, IconWidget::kPlain)));
+    for (int i = 0; i < kNumPlayers; ++i) {
+        Hide(Own(std::make_unique<IconWidget>(u, 460 + i * 15, 405, 15, 20, kLobbyAllyFlagFirst + i, "itgflags.def", 0, 0, false, 0, IconWidget::kPlain)));
+        Hide(Own(std::make_unique<IconWidget>(u, 640 + i * 15, 405, 15, 20, kLobbyEnemyFlagFirst + i, "itgflags.def", 0, 0, false, 0, IconWidget::kPlain)));
     }
-    if (!saveMode && (!loadMode || IsMultiPlayer())) Own(std::make_unique<HotspotWidget>(u, 456, 402, 310, 25, 387));
+    if (!saveMode && (!loadMode || IsMultiPlayer())) Own(std::make_unique<HotspotWidget>(u, 456, 402, 310, 25, int(kLobbyTeamAlignment)));
     for (int i = 0; i < l.visibleRows; ++i)
-        Hide(Own(std::make_unique<TextWidget>(u, 57, 122 + i * 25, 314, 25, nullptr, "smalfont.fnt", kWhite, 142 + i, kCenter, 0, 8)));
+        Hide(Own(std::make_unique<TextWidget>(u, 57, 122 + i * 25, 314, 25, nullptr, "smalfont.fnt", kWhite, kLobbyFileRowFirst + i, kCenter, 0, 8)));
     if (saveMode) {
         Own(std::make_unique<BitmapBorder>(u, 3, 520 - y, 399, 65, 388, "gsstrip.pcx", 0x800));
         StrtokDot(l.newGameFileName);  // strtok(g_newGameFileName, ".") cuts the global itself
         saveGameEdit = Own(std::make_unique<SaveGameEdit>(u, *this, l.newGameFileName.c_str()));
     }
-    Own(std::make_unique<Button>(u, 161, 52, 44, 33, 137, "scsmbut.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 208, 52, 44, 33, 138, "scmdbut.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 255, 52, 44, 33, 139, "sclgbut.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 302, 52, 44, 33, 140, "scxlbut.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 349, 52, 44, 33, 141, "scalbut.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 26, 92, 31, 28, 190, "scbutt1.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 58, 92, 32, 28, 191, "scbutt2.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 91, 92, 32, 28, 192, "ScButCp.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 124, 92, 184, 33, 193, "scbutt3.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 309, 92, 32, 28, 194, "scbutt4.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 342, 92, 32, 28, 195, "scbutt5.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 161, 52, 44, 33, int(kLobbySizeFilterSmall), "scsmbut.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 208, 52, 44, 33, int(kLobbySizeFilterMedium), "scmdbut.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 255, 52, 44, 33, int(kLobbySizeFilterLarge), "sclgbut.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 302, 52, 44, 33, int(kLobbySizeFilterXLarge), "scxlbut.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 349, 52, 44, 33, int(kLobbySizeFilterAll), "scalbut.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 26, 92, 31, 28, int(kLobbySortPlayers), "scbutt1.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 58, 92, 32, 28, int(kLobbySortSize), "scbutt2.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 91, 92, 32, 28, int(kLobbySortVersion), "ScButCp.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 124, 92, 184, 33, int(kLobbySortName), "scbutt3.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 309, 92, 32, 28, int(kLobbySortVictory), "scbutt4.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 342, 92, 32, 28, int(kLobbySortLoss), "scbutt5.def", 0, 1, false, 0, 2));
     fileSlider = Own(std::make_unique<Slider>(u, 375, 92, 16, saveMode ? 428 : 480, 337, 10, &LobbyWindow::FileSliderMoved,
                                               Slider::kBlue, l.visibleRows, false));
     Hide(fileSlider);
@@ -383,29 +383,29 @@ LobbyWindow::LobbyWindow(LobbyWorld& world, int gameMode)
             const int y0 = 133 + i * 50;
             char name[256];
             std::snprintf(name, sizeof name, "AOFLGB%c.DEF", flagColors[i]);
-            Own(std::make_unique<Button>(u, 14 - x, y0 - y - 3, 42, 50, 263 + i, name, 0, 1, false, 0, 2));
-            Own(std::make_unique<TextWidget>(u, 62, y0 + 18, 46, 24, general(kTextHuman), "tiny.fnt", kWhite, 199 + i,
+            Own(std::make_unique<Button>(u, 14 - x, y0 - y - 3, 42, 50, kLobbyPlayerPosFirst + i, name, 0, 1, false, 0, 2));
+            Own(std::make_unique<TextWidget>(u, 62, y0 + 18, 46, 24, general(kTextHuman), "tiny.fnt", kWhite, kLobbyPlayerTypeFirst + i,
                                              kCenter | kVCenter, 0, 8));
             std::snprintf(name, sizeof name, "adopb2%c.def", colorLetters[i]);
             if (IsMultiPlayer())
-                Own(std::make_unique<TextButton>(u, 110, y0 + 18, 50, 24, 207 + i, name,
+                Own(std::make_unique<TextButton>(u, 110, y0 + 18, 50, 24, kLobbyHandicapFirst + i, name,
                                                  screens::ArrayText(lw.Screens().db->texts, kArrayHandicap, 0),  // g_handiText[0]
                                                  "tiny.fnt", 0, 1, false, 0, 2, kWhite));
             else
-                Own(std::make_unique<Button>(u, 110, y0 + 18, 50, 24, 207 + i, name, 0, 1, false, 0, 2));
-            Own(std::make_unique<Button>(u, 164, y0, 11, 24, 215 + i, "adoplfa.def", 0, 1, false, 0, 2));
-            Own(std::make_unique<Button>(u, 225, y0, 11, 24, 223 + i, "adoprta.def", 1, 0, false, 0, 2));
-            Own(std::make_unique<Button>(u, 240, y0, 11, 24, 231 + i, "adoplfa.def", 0, 1, false, 0, 2));
-            Own(std::make_unique<Button>(u, 301, y0, 11, 24, 239 + i, "adoprta.def", 1, 0, false, 0, 2));
-            Own(std::make_unique<Button>(u, 316, y0, 11, 24, 247 + i, "adoplfa.def", 0, 1, false, 0, 2));
-            Own(std::make_unique<Button>(u, 377, y0, 11, 24, 255 + i, "adoprta.def", 1, 0, false, 0, 2));
+                Own(std::make_unique<Button>(u, 110, y0 + 18, 50, 24, kLobbyHandicapFirst + i, name, 0, 1, false, 0, 2));
+            Own(std::make_unique<Button>(u, 164, y0, 11, 24, kLobbyTownPrevFirst + i, "adoplfa.def", 0, 1, false, 0, 2));
+            Own(std::make_unique<Button>(u, 225, y0, 11, 24, kLobbyTownNextFirst + i, "adoprta.def", 1, 0, false, 0, 2));
+            Own(std::make_unique<Button>(u, 240, y0, 11, 24, kLobbyHeroPrevFirst + i, "adoplfa.def", 0, 1, false, 0, 2));
+            Own(std::make_unique<Button>(u, 301, y0, 11, 24, kLobbyHeroNextFirst + i, "adoprta.def", 1, 0, false, 0, 2));
+            Own(std::make_unique<Button>(u, 316, y0, 11, 24, kLobbyBonusPrevFirst + i, "adoplfa.def", 0, 1, false, 0, 2));
+            Own(std::make_unique<Button>(u, 377, y0, 11, 24, kLobbyBonusNextFirst + i, "adoprta.def", 1, 0, false, 0, 2));
             Own(std::make_unique<TextWidget>(u, 62, y0 - 3, 97, 17, general(kTextDefaultPlayerName), "smalfont.fnt", kPrimary,
-                                             345 + i, kCenter, 0, 8));
-            Own(std::make_unique<HotspotWidget>(u, 252, y0 - 3, 48, 32, 362 + i));
-            Own(std::make_unique<HotspotWidget>(u, 176, y0 - 3, 48, 32, 370 + i));
-            Own(std::make_unique<HotspotWidget>(u, 328, y0 - 3, 48, 32, 378 + i));
+                                             kLobbyNameFirst + i, kCenter, 0, 8));
+            Own(std::make_unique<HotspotWidget>(u, 252, y0 - 3, 48, 32, kLobbyHeroDetailFirst + i));
+            Own(std::make_unique<HotspotWidget>(u, 176, y0 - 3, 48, 32, kLobbyTownDetailFirst + i));
+            Own(std::make_unique<HotspotWidget>(u, 328, y0 - 3, 48, 32, kLobbyBonusDetailFirst + i));
             if (!IsMultiPlayer()) {
-                TextEntry* edit = Own(std::make_unique<EnterNameEdit>(u, *this, 62, y0 - 3, 353 + i));
+                TextEntry* edit = Own(std::make_unique<EnterNameEdit>(u, *this, 62, y0 - 3, kLobbyNameEditFirst + i));
                 Hide(edit);
                 edit->SetAutoDraw(true);
             }
@@ -448,28 +448,28 @@ LobbyWindow::LobbyWindow(LobbyWorld& world, int gameMode)
     }
     if ((!loadMode && !saveMode) || (loadMode && IsMultiPlayer())) {
         CreateRandomMapOptionWidgets();
-        Own(std::make_unique<TextButton>(u, 414, 81, 200, 20, 128, "gspbutt.def",
+        Own(std::make_unique<TextButton>(u, 414, 81, 200, 20, int(kLobbyScenarioOptions), "gspbutt.def",
                                          general(loadMode ? kTextShowSavedGames : kTextShowScenarios), "smalfont.fnt", 0, 1,
                                          false, 31, 2, kWhite));
-        Own(std::make_unique<TextButton>(u, 414, 509, 200, 20, 129, "gspbutt.def", general(kTextShowAdvanced), "smalfont.fnt",
+        Own(std::make_unique<TextButton>(u, 414, 509, 200, 20, int(kLobbyAdvancedOptions), "gspbutt.def", general(kTextShowAdvanced), "smalfont.fnt",
                                          0, 1, false, 30, 2, kWhite));
         if (l.videoGameState == 1 || l.videoGameState == 3)
-            Own(std::make_unique<TextButton>(u, 414, 105, 200, 20, 130, "gspbutt.def", general(kTextRandomMapButton),
+            Own(std::make_unique<TextButton>(u, 414, 105, 200, 20, int(kLobbyRandomMapOptions), "gspbutt.def", general(kTextRandomMapButton),
                                              "smalfont.fnt", 0, 1, false, 19, 2, kWhite));
     }
-    Own(std::make_unique<Button>(u, 506, 456, 30, 46, 107, "gspbut3.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 538, 456, 30, 46, 108, "gspbut4.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 570, 456, 30, 46, 109, "gspbut5.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 602, 456, 30, 46, 110, "gspbut6.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 634, 456, 30, 46, 111, "gspbut7.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 506, 456, 30, 46, int(kLobbyDifficultyFirst), "gspbut3.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 538, 456, 30, 46, kLobbyDifficultyFirst + 1, "gspbut4.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 570, 456, 30, 46, kLobbyDifficultyFirst + 2, "gspbut5.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 602, 456, 30, 46, kLobbyDifficultyFirst + 3, "gspbut6.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 634, 456, 30, 46, int(kLobbyDifficultyLast), "gspbut7.def", 0, 1, false, 0, 2));
     {
         const char* beginName = loadMode ? "scnrlod.def" : saveMode ? "scnrsav.def" : "scnrbeg.def";
         const int key = loadMode ? 38 : saveMode ? 31 : 48;
-        Button* b = Own(std::make_unique<Button>(u, 414, 535, 166, 40, 186, beginName, 0, 1, false, key, 2));
+        Button* b = Own(std::make_unique<Button>(u, 414, 535, 166, 40, int(kLobbyBegin), beginName, 0, 1, false, key, 2));
         if (loadMode) b->SetHotkey(28);
         // A campaign's save after its scenario was won (saveGame(1)) has no Back: getCurrentScenario()->m_completed.
         if (!l.inCampaign || !l.campaignScenarioCompleted)
-            Own(std::make_unique<Button>(u, 584, 535, 166, 40, 188, "scnrback.def", 0, 1, false, 1, 2));
+            Own(std::make_unique<Button>(u, 584, 535, 166, 40, int(kLobbyBack), "scnrback.def", 0, 1, false, 1, 2));
     }
     for (Widget* wd : widgets) AddWidget(wd, -1);
 
@@ -519,7 +519,7 @@ LobbyWindow::LobbyWindow(LobbyWorld& world, int gameMode)
     UpdateMainWindow();
     if (l.remoteOn && !saveMode) {
         TurnChatOn(false);
-        if (!IsHost()) GetWidget(186)->Enable(false);
+        if (!IsHost()) GetWidget(kLobbyBegin)->Enable(false);
     }
     {
         const game::GameTexts& t = world.Screens().db->texts;
@@ -540,7 +540,7 @@ LobbyWindow::LobbyWindow(LobbyWorld& world, int gameMode)
         UpdateAllyEnemyFlags(false);
     }
     if (saveMode || loadMode)
-        for (int i = 107; i <= 111; ++i) GetWidget(i)->Enable(false);
+        for (int i = kLobbyDifficultyFirst; i <= kLobbyDifficultyLast; ++i) GetWidget(i)->Enable(false);
 }
 
 LobbyWindow::~LobbyWindow() {
@@ -671,12 +671,12 @@ void LobbyWindow::CreateRandomMapOptionWidgets() {
     Ui& u = ui;
     randomMapOptions = {72, 2, -1, -1, 0, -1, 3, -1};  // medium, two levels, any players, random water and monsters
     const auto general = [&](int line) { return lw.Screens().General(line); };
-    Own(std::make_unique<TextWidget>(u, 58, 82, 99, 31, general(kTextMapSize), "smalfont.fnt", kPrimary, 0x118, kCenter | kVCenter, 0, 8));
-    Own(std::make_unique<Button>(u, 161, 81, 44, 33, 0x119, "RanSizS.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 208, 81, 44, 33, 0x11a, "RanSizM.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 255, 81, 44, 33, 0x11b, "RanSizL.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 302, 81, 44, 33, 0x11c, "RanSizX.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 349, 81, 44, 33, 0x11d, "RanUndr.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<TextWidget>(u, 58, 82, 99, 31, general(kTextMapSize), "smalfont.fnt", kPrimary, int(kLobbyRmgSizeLabel), kCenter | kVCenter, 0, 8));
+    Own(std::make_unique<Button>(u, 161, 81, 44, 33, int(kLobbyRmgSizeSmall), "RanSizS.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 208, 81, 44, 33, int(kLobbyRmgSizeMedium), "RanSizM.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 255, 81, 44, 33, int(kLobbyRmgSizeLarge), "RanSizL.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 302, 81, 44, 33, int(kLobbyRmgSizeXLarge), "RanSizX.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 349, 81, 44, 33, int(kLobbyRmgTwoLevels), "RanUndr.def", 0, 1, false, 0, 2));
     struct Row {
         int textLine, textId, y;
         Button** buttons;
@@ -692,10 +692,10 @@ void LobbyWindow::CreateRandomMapOptionWidgets() {
                                           "RanNum5.def", "RanNum6.def", "RanRand.def"};
     static const int kH32[9] = {32, 32, 32, 32, 32, 32, 32, 32, 32};
     static const int kHB[9] = {32, 24, 24, 32, 32, 32, 32, 32, 32};
-    const Row rows[4] = {{kTextHumanOrComputer, 0x11e, 153, countA.data(), 9, kH32, kNum18},
-                         {kTextHumanOrComputerTeams, 0x128, 219, countB.data(), 9, kHB, kNum07},
-                         {kTextComputerOnly, 0x132, 285, countC.data(), 9, kH32, kNum07},
-                         {kTextComputerOnlyTeams, 0x13c, 351, countD.data(), 8, kH32, kNum06}};
+    const Row rows[4] = {{kTextHumanOrComputer, kLobbyRmgPlayersLabel, 153, countA.data(), 9, kH32, kNum18},
+                         {kTextHumanOrComputerTeams, kLobbyRmgTeamsLabel, 219, countB.data(), 9, kHB, kNum07},
+                         {kTextComputerOnly, kLobbyRmgComputersLabel, 285, countC.data(), 9, kH32, kNum07},
+                         {kTextComputerOnlyTeams, kLobbyRmgComputerTeamsLabel, 351, countD.data(), 8, kH32, kNum06}};
     for (const Row& r : rows) {
         Own(std::make_unique<TextWidget>(u, 71, r.y - 20, 250, 16, general(r.textLine), "smalfont.fnt", kPrimary, r.textId, 0, 0, 8));
         for (int i = 0; i < r.count; ++i) {
@@ -710,26 +710,26 @@ void LobbyWindow::CreateRandomMapOptionWidgets() {
             Own(std::unique_ptr<Button>(r.buttons[i]));
         }
     }
-    Own(std::make_unique<TextWidget>(u, 71, 398, 105, 16, general(kTextWater), "smalfont.fnt", kPrimary, 0x145, 0, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 71, 398, 105, 16, general(kTextWater), "smalfont.fnt", kPrimary, int(kLobbyRmgWaterLabel), 0, 0, 8));
     static const char* const kWater[4] = {"RanNone.def", "RanNorm.def", "RanIsld.def", "RanRand.def"};
     static const char* const kStrength[4] = {"RanWeak.def", "RanNorm.def", "RanStrg.def", "RanRand.def"};
     static const int kX4[4] = {70, 155, 240, 326};
     for (int i = 0; i < 4; ++i)
-        water[size_t(i)] = new Button(u, kX4[i], 419, i == 3 ? 55 : 83, 32, 0x146 + i, kWater[i], 0, 1, false, 0, 2);
+        water[size_t(i)] = new Button(u, kX4[i], 419, i == 3 ? 55 : 83, 32, kLobbyRmgWaterFirst + i, kWater[i], 0, 1, false, 0, 2);
     for (Button* b : water) {
         b->highlightedFrame = 2;
         b->disabledFrame = 1;
         Own(std::unique_ptr<Button>(b));
     }
-    Own(std::make_unique<TextWidget>(u, 71, 465, 105, 16, general(kTextMonsterStrength), "smalfont.fnt", kPrimary, 0x14a, 0, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 71, 465, 105, 16, general(kTextMonsterStrength), "smalfont.fnt", kPrimary, int(kLobbyRmgMonstersLabel), 0, 0, 8));
     for (int i = 0; i < 4; ++i)
-        strength[size_t(i)] = new Button(u, kX4[i], 485, i == 3 ? 55 : 83, 32, 0x14b + i, kStrength[i], 0, 1, false, 0, 2);
+        strength[size_t(i)] = new Button(u, kX4[i], 485, i == 3 ? 55 : 83, 32, kLobbyRmgMonstersFirst + i, kStrength[i], 0, 1, false, 0, 2);
     for (Button* b : strength) {
         b->highlightedFrame = 2;
         b->disabledFrame = 1;
         Own(std::unique_ptr<Button>(b));
     }
-    Own(std::make_unique<Button>(u, 57, 535, 337, 40, 0x14f, "RanShow.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<Button>(u, 57, 535, 337, 40, int(kLobbyRmgShowMaps), "RanShow.def", 0, 1, false, 0, 2));
 }
 
 void LobbyWindow::SetupNewGameMode() {
@@ -1373,21 +1373,21 @@ void LobbyWindow::UpdateAllyEnemyFlags(bool update) {
     };
     int allies = 0, enemies = 0;
     for (int i = 0; i < kNumPlayers; ++i) {
-        GetWidget(i + 120)->SendMessage(kCmdClearStatus, kCmdClearStatus);
-        GetWidget(i + 112)->SendMessage(kCmdClearStatus, kCmdClearStatus);
+        GetWidget(i + kLobbyEnemyFlagFirst)->SendMessage(kCmdClearStatus, kCmdClearStatus);
+        GetWidget(i + kLobbyAllyFlagFirst)->SendMessage(kCmdClearStatus, kCmdClearStatus);
         if (int8_t(lobby.setup[setup::kPlayerPos + size_t(i)]) < 0) continue;
         if (sameTeam(i, playerPos)) {
-            GetWidget(allies + 112)->SendMessage(kCmdSetStatus, kCmdClearStatus);
-            GetWidget(allies + 112)->SendMessage(kCmdSetIconFrame, i);
+            GetWidget(allies + kLobbyAllyFlagFirst)->SendMessage(kCmdSetStatus, kCmdClearStatus);
+            GetWidget(allies + kLobbyAllyFlagFirst)->SendMessage(kCmdSetIconFrame, i);
             ++allies;
         } else {
-            GetWidget(enemies + 120)->SendMessage(kCmdSetStatus, kCmdClearStatus);
-            GetWidget(enemies + 120)->SendMessage(kCmdSetIconFrame, i);
+            GetWidget(enemies + kLobbyEnemyFlagFirst)->SendMessage(kCmdSetStatus, kCmdClearStatus);
+            GetWidget(enemies + kLobbyEnemyFlagFirst)->SendMessage(kCmdSetIconFrame, i);
             ++enemies;
         }
     }
     if (update) {
-        DrawWindow(false, 112, 127);
+        DrawWindow(false, kLobbyAllyFlagFirst, kLobbyEnemyFlagFirst + kNumPlayers - 1);
         DrawWindow(false, 386, 386);
         ui.wm->UpdateScreen(456, 402, 290, 25);
     }
@@ -1459,7 +1459,7 @@ void LobbyWindow::SetCurrentMap(int map, bool update) {
         }
     }
     if (IsHost())
-        if (Widget* w = GetWidget(186)) {
+        if (Widget* w = GetWidget(kLobbyBegin)) {
             const int32_t v = lw.Game().map.header.Version();
             if (!loadMode && !saveMode && v != kSoD && v != kRoE && v != kAB)
                 w->Enable(false);
@@ -1478,8 +1478,8 @@ void LobbyWindow::SetCurrentMap(int map, bool update) {
             if (temp->status & kStActive) {
                 temp->Draw();
                 GetWidget(361)->Draw();
-                DrawWindow(false, 137, 141);
-                DrawWindow(false, 190, 195);
+                DrawWindow(false, kLobbySizeFilterSmall, kLobbySizeFilterAll);
+                DrawWindow(false, kLobbySortPlayers, kLobbySortLoss);
                 DrawWindow(false, fileSlider->id, fileSlider->id);
             }
         }
@@ -1489,7 +1489,7 @@ void LobbyWindow::SetCurrentMap(int map, bool update) {
         for (int i = 0; i < kNumPlayers; ++i) {
             LobbyPlayer& player = PlayerOrComputer(i);
             player.handicap = SetupI8(lobby.setup, setup::kHandicap + size_t(i));
-            if (Widget* w = GetWidget(207 + i)) {
+            if (Widget* w = GetWidget(kLobbyHandicapFirst + i)) {
                 if (player.handicap < 0 || player.handicap > 2) lw.Screens().Refuse(__LINE__);  // g_handiText[] past 2
                 const int16_t saved = w->status;
                 w->status |= kStActive;
@@ -1505,12 +1505,12 @@ void LobbyWindow::SetDifficultyHiLite() {
     select.id = kMsgWidget;
     select.codeX = kCmdClearStatus;
     select.extra = kStHighlighted;
-    for (int i = 107; i <= 111; ++i) {
+    for (int i = kLobbyDifficultyFirst; i <= kLobbyDifficultyLast; ++i) {
         select.codeY = i;
         GetWidget(i)->Main(select);
     }
     select.codeX = kCmdSetStatus;
-    select.codeY = 107 + SetupI8(lobby.setup, setup::kDifficulty);
+    select.codeY = kLobbyDifficultyFirst + SetupI8(lobby.setup, setup::kDifficulty);
     BroadcastMessage(select);
 }
 
@@ -1706,20 +1706,20 @@ void LobbyWindow::SetupAdvancedOptions() {
     for (int i = 0; i < kNumPlayers; ++i) {
         if (int8_t(lobby.setup[setup::kPlayerPos + size_t(i)]) < 0) continue;
         if (loadMode && lobby.playerDisabled[size_t(i)]) continue;
-        Widget* playerName = GetWidget(i + 199);
-        Widget* playerType = GetWidget(i + 207);
-        Widget* playerFlag = GetWidget(i + 345);
-        Widget* townButton = GetWidget(i + 263);
-        Widget* townLeft = GetWidget(i + 362);
-        Widget* townRight = GetWidget(i + 370);
-        Widget* heroButton = GetWidget(i + 378);
-        TextEntry* nameEdit = IsMultiPlayer() ? nullptr : static_cast<TextEntry*>(GetWidget(i + 353));
-        Widget* bonusLeft = GetWidget(i + 215);
-        Widget* bonusRight = GetWidget(i + 223);
+        Widget* playerName = GetWidget(i + kLobbyPlayerTypeFirst);
+        Widget* playerType = GetWidget(i + kLobbyHandicapFirst);
+        Widget* playerFlag = GetWidget(i + kLobbyNameFirst);
+        Widget* townButton = GetWidget(i + kLobbyPlayerPosFirst);
+        Widget* townLeft = GetWidget(i + kLobbyHeroDetailFirst);
+        Widget* townRight = GetWidget(i + kLobbyTownDetailFirst);
+        Widget* heroButton = GetWidget(i + kLobbyBonusDetailFirst);
+        TextEntry* nameEdit = IsMultiPlayer() ? nullptr : static_cast<TextEntry*>(GetWidget(i + kLobbyNameEditFirst));
+        Widget* bonusLeft = GetWidget(i + kLobbyTownPrevFirst);
+        Widget* bonusRight = GetWidget(i + kLobbyTownNextFirst);
         const int16_t y0 = int16_t(nextColor * 50);
         bonusLeft->y = bonusRight->y = int16_t(y0 + 133);
         townButton->y = int16_t(y0 - y + 130);
-        for (int base : {231, 247, 239, 255}) GetWidget(i + base)->y = int16_t(y0 + 133);
+        for (int base : {kLobbyHeroPrevFirst, kLobbyBonusPrevFirst, kLobbyHeroNextFirst, kLobbyBonusNextFirst}) GetWidget(i + base)->y = int16_t(y0 + 133);
         playerName->y = playerType->y = int16_t(y0 + 151);
         playerFlag->y = heroButton->y = townLeft->y = townRight->y = int16_t(y0 + 130);
         if (nameEdit) {
@@ -1923,11 +1923,11 @@ void LobbyWindow::DrawHeroAdvancedOption(int playerPos, bool update, int positio
     const game::GameTexts& texts = sw.db->texts;
     if (position == -1) position = CalcPosition(playerPos);
     const int y0 = position * 50;
-    GetWidget(playerPos + 263)->Draw();
+    GetWidget(playerPos + kLobbyPlayerPosFirst)->Draw();
     if (panels[size_t(playerPos)] && panels[0])
         DrawPcx8(panels[size_t(playerPos)]->pcx, 0, 0, panels[0]->pcx.width, panels[0]->pcx.height, ui.Screen(), 57, y0 + 128, true);
-    GetWidget(playerPos + 199)->Draw();
-    GetWidget(playerPos + 207)->Draw();
+    GetWidget(playerPos + kLobbyPlayerTypeFirst)->Draw();
+    GetWidget(playerPos + kLobbyHandicapFirst)->Draw();
     LobbyPlayer& p = PlayerOrComputer(playerPos);
     res::Font* tiny = tinyFont;
     if (loadMode) {
@@ -1967,8 +1967,8 @@ void LobbyWindow::DrawHeroAdvancedOption(int playerPos, bool update, int positio
             DrawString(ui, tiny, screens::ArrayText(texts, kArrayAgr, bonus), 316, y0 + 162, 71, 16, kWhite, 5);
     } else {
         const int town = GetDisplayTown(playerPos);
-        Widget* left = GetWidget(playerPos + 215);
-        Widget* rite = GetWidget(playerPos + 223);
+        Widget* left = GetWidget(playerPos + kLobbyTownPrevFirst);
+        Widget* rite = GetWidget(playerPos + kLobbyTownNextFirst);
         if (CanChooseTown(playerPos)) {
             left->Enable(true), rite->Enable(true), Show(left), Show(rite), left->Draw(), rite->Draw();
         } else {
@@ -1984,8 +1984,8 @@ void LobbyWindow::DrawHeroAdvancedOption(int playerPos, bool update, int positio
             DrawString(ui, tiny, screens::ArrayText(texts, kArrayTownTypes, town + 1), 164, y0 + 162, 71, 16, kWhite, 5);
         }
         const int face = GetDisplayFace(playerPos);
-        left = GetWidget(playerPos + 231);
-        rite = GetWidget(playerPos + 239);
+        left = GetWidget(playerPos + kLobbyHeroPrevFirst);
+        rite = GetWidget(playerPos + kLobbyHeroNextFirst);
         const bool canChooseHero = CanChooseHero(playerPos);
         if (canChooseHero) {
             left->Enable(true), rite->Enable(true), Show(left), Show(rite), left->Draw(), rite->Draw();
@@ -2011,8 +2011,8 @@ void LobbyWindow::DrawHeroAdvancedOption(int playerPos, bool update, int positio
             }
             DrawString(ui, tiny, name.c_str(), 240, y0 + 162, 71, 16, kWhite, 5);
         }
-        left = GetWidget(playerPos + 247);
-        rite = GetWidget(playerPos + 255);
+        left = GetWidget(playerPos + kLobbyBonusPrevFirst);
+        rite = GetWidget(playerPos + kLobbyBonusNextFirst);
         int bonus = p.startBonusIndex;
         int frame = 10;
         switch (bonus) {
@@ -2044,10 +2044,10 @@ void LobbyWindow::DrawHeroAdvancedOption(int playerPos, bool update, int positio
             left->Enable(false), rite->Enable(false), Hide(left), Hide(rite);
         }
     }
-    Widget* nameText = GetWidget(playerPos + 345);
+    Widget* nameText = GetWidget(playerPos + kLobbyNameFirst);
     Show(nameText);
     nameText->Draw();
-    if (!IsMultiPlayer()) GetWidget(playerPos + 353)->Draw();
+    if (!IsMultiPlayer()) GetWidget(playerPos + kLobbyNameEditFirst)->Draw();
     if (update) ui.wm->UpdateScreen(13, y0 + 127, 382, 54);
 }
 
@@ -2086,7 +2086,7 @@ void LobbyWindow::OnPlayerPosClick(int pos) {
 void LobbyWindow::UpdateNames() {
     for (int i = 0; i < kNumPlayers; ++i) {
         LobbyPlayer* player = GetPlayerInPos(i);
-        static_cast<TextWidget*>(GetWidget(i + 345))->SetText(player ? player->name : lw.Screens().General(kTextDefaultPlayerName));
+        static_cast<TextWidget*>(GetWidget(i + kLobbyNameFirst))->SetText(player ? player->name : lw.Screens().General(kTextDefaultPlayerName));
     }
 }
 
@@ -2150,7 +2150,7 @@ void LobbyWindow::ToggleRandomMapOptions() {
     TurnOffScenarioOptions();
     TurnOffAdvancedOptions();
     Show(GetWidget(103));
-    for (int id = 280; id <= 335; ++id) Show(GetWidget(id));
+    for (int id = kLobbyRmgSizeLabel; id <= kLobbyRmgShowMaps; ++id) Show(GetWidget(id));
     UpdateGameVars();
     inFilterOptions = true;
     if (!randomMapSelected) {
@@ -2162,51 +2162,51 @@ void LobbyWindow::ToggleRandomMapOptions() {
 void LobbyWindow::UpdateRandomMapOptionWidgets() {
     if (!inFilterOptions) return;
     const auto& o = randomMapOptions;
-    for (int i = 0x119; i <= 0x11c; ++i) WidgetClearStatus(i, kStHighlighted);
+    for (int i = kLobbyRmgSizeSmall; i <= kLobbyRmgSizeXLarge; ++i) WidgetClearStatus(i, kStHighlighted);
     switch (o[0]) {
-    case 36: WidgetSetStatus(0x119, kStHighlighted); break;
-    case 72: WidgetSetStatus(0x11a, kStHighlighted); break;
-    case 108: WidgetSetStatus(0x11b, kStHighlighted); break;
-    case 144: WidgetSetStatus(0x11c, kStHighlighted); break;
+    case kLobbyMapSmall: WidgetSetStatus(kLobbyRmgSizeSmall, kStHighlighted); break;
+    case kLobbyMapMedium: WidgetSetStatus(kLobbyRmgSizeMedium, kStHighlighted); break;
+    case kLobbyMapLarge: WidgetSetStatus(kLobbyRmgSizeLarge, kStHighlighted); break;
+    case kLobbyMapXLarge: WidgetSetStatus(kLobbyRmgSizeXLarge, kStHighlighted); break;
     default: break;
     }
     if (o[1] == 1)
-        WidgetClearStatus(0x11d, kStHighlighted);
+        WidgetClearStatus(kLobbyRmgTwoLevels, kStHighlighted);
     else
-        WidgetSetStatus(0x11d, kStHighlighted);
-    for (int i = 0x11f; i <= 0x127; ++i) WidgetClearStatus(i, kStHighlighted);
+        WidgetSetStatus(kLobbyRmgTwoLevels, kStHighlighted);
+    for (int i = kLobbyRmgPlayersFirst; i <= kLobbyRmgPlayersRandom; ++i) WidgetClearStatus(i, kStHighlighted);
     int lo = o[2], hi = o[2];
-    if (o[2] == -1) lo = 1, hi = 8;
-    WidgetSetStatus(o[2] == -1 ? 0x127 : o[2] + 0x11e, kStHighlighted);
+    if (o[2] == -1) lo = 1, hi = kNumPlayers;
+    WidgetSetStatus(o[2] == -1 ? kLobbyRmgPlayersRandom : o[2] + (kLobbyRmgPlayersFirst - 1), kStHighlighted);
     int i;
-    for (i = 0x129; i <= 0x131; ++i) WidgetClearStatus(i, kStHighlighted);
-    for (i = 0x12a; i < hi + 0x129; ++i) WidgetClearStatus(i, kStDimmedNoDraw);
-    for (; i <= 0x130; ++i) WidgetSetStatus(i, kStDimmedNoDraw);
+    for (i = kLobbyRmgTeamsFirst; i <= kLobbyRmgTeamsRandom; ++i) WidgetClearStatus(i, kStHighlighted);
+    for (i = kLobbyRmgTeamsFirst + 1; i < hi + kLobbyRmgTeamsFirst; ++i) WidgetClearStatus(i, kStDimmedNoDraw);
+    for (; i <= kLobbyRmgTeamsRandom - 1; ++i) WidgetSetStatus(i, kStDimmedNoDraw);
     if (o[3] == -1)
-        WidgetSetStatus(0x131, kStHighlighted);
+        WidgetSetStatus(kLobbyRmgTeamsRandom, kStHighlighted);
     else
-        WidgetSetStatus(std::min(hi, o[3]) + 0x129, kStHighlighted);
-    for (i = 0x133; i <= 0x13b; ++i) WidgetClearStatus(i, kStHighlighted);
-    for (i = 0x134; i <= 0x13b - lo; ++i) WidgetClearStatus(i, kStDimmedNoDraw);
-    for (; i <= 0x13a; ++i) WidgetSetStatus(i, kStDimmedNoDraw);
-    int n = std::min(8 - lo, o[4]);
+        WidgetSetStatus(std::min(hi, o[3]) + kLobbyRmgTeamsFirst, kStHighlighted);
+    for (i = kLobbyRmgComputersFirst; i <= kLobbyRmgComputersRandom; ++i) WidgetClearStatus(i, kStHighlighted);
+    for (i = kLobbyRmgComputersFirst + 1; i <= kLobbyRmgComputersRandom - lo; ++i) WidgetClearStatus(i, kStDimmedNoDraw);
+    for (; i <= kLobbyRmgComputersRandom - 1; ++i) WidgetSetStatus(i, kStDimmedNoDraw);
+    int n = std::min(kNumPlayers - lo, o[4]);
     if (o[4] == -1) {
-        n = 8 - lo;
-        WidgetSetStatus(0x13b, kStHighlighted);
+        n = kNumPlayers - lo;
+        WidgetSetStatus(kLobbyRmgComputersRandom, kStHighlighted);
     } else {
-        WidgetSetStatus(n + 0x133, kStHighlighted);
+        WidgetSetStatus(n + kLobbyRmgComputersFirst, kStHighlighted);
     }
-    for (i = 0x13d; i <= 0x144; ++i) WidgetClearStatus(i, kStHighlighted);
-    for (i = 0x13e; i < n + 0x13d; ++i) WidgetClearStatus(i, kStDimmedNoDraw);
-    for (; i <= 0x143; ++i) WidgetSetStatus(i, kStDimmedNoDraw);
+    for (i = kLobbyRmgComputerTeamsFirst; i <= kLobbyRmgComputerTeamsRandom; ++i) WidgetClearStatus(i, kStHighlighted);
+    for (i = kLobbyRmgComputerTeamsFirst + 1; i < n + kLobbyRmgComputerTeamsFirst; ++i) WidgetClearStatus(i, kStDimmedNoDraw);
+    for (; i <= kLobbyRmgComputerTeamsRandom - 1; ++i) WidgetSetStatus(i, kStDimmedNoDraw);
     if (o[5] == -1)
-        WidgetSetStatus(0x144, kStHighlighted);
+        WidgetSetStatus(kLobbyRmgComputerTeamsRandom, kStHighlighted);
     else
-        WidgetSetStatus(std::min(n, o[5]) + 0x13d, kStHighlighted);
-    for (i = 0x146; i <= 0x149; ++i) WidgetClearStatus(i, kStHighlighted);
-    WidgetSetStatus(o[6] == 3 ? 0x149 : o[6] + 0x146, kStHighlighted);
-    for (i = 0x14b; i <= 0x14e; ++i) WidgetClearStatus(i, kStHighlighted);
-    WidgetSetStatus(o[7] == -1 ? 0x14e : o[7] + 0x14b, kStHighlighted);
+        WidgetSetStatus(std::min(n, o[5]) + kLobbyRmgComputerTeamsFirst, kStHighlighted);
+    for (i = kLobbyRmgWaterFirst; i <= kLobbyRmgWaterRandom; ++i) WidgetClearStatus(i, kStHighlighted);
+    WidgetSetStatus(o[6] == 3 ? kLobbyRmgWaterRandom : o[6] + kLobbyRmgWaterFirst, kStHighlighted);
+    for (i = kLobbyRmgMonstersFirst; i <= kLobbyRmgMonstersRandom; ++i) WidgetClearStatus(i, kStHighlighted);
+    WidgetSetStatus(o[7] == -1 ? kLobbyRmgMonstersRandom : o[7] + kLobbyRmgMonstersFirst, kStHighlighted);
 }
 
 void LobbyWindow::RefreshRandomMapOptionWidgets() {
@@ -2276,7 +2276,7 @@ void LobbyWindow::RebuildRandomMapPlayerSetup() {
     MakeHeroFilter();
     if (IsHost()) {
         UpdateAllyEnemyFlags(true);
-        Widget* w = GetWidget(186);
+        Widget* w = GetWidget(kLobbyBegin);
         w->Enable(true);
         w->Draw();
     }
@@ -2411,7 +2411,7 @@ bool LobbyWindow::OnBeginGame() {
             return false;
         }
     }
-    if (Widget* b = GetWidget(186))
+    if (Widget* b = GetWidget(kLobbyBegin))
         if (b->status & kStDisabled) return false;
     if (selectionHeaders.empty() && !randomMapSelected) {
         Dialog(sw, sw.General(530));  // GENERAL_TEXT_NO_MAPS_TO_PLAY
@@ -2728,8 +2728,8 @@ void LobbyWindow::SetupScenarioOptions(bool randomMaps) {
     fileSlider->SetResolution(int(selectionHeaders.size()) - lobby.visibleRows + 1);
     fileSlider->Enable(IsHost());
     fileSlider->SetState(currentIndex);
-    for (int id = 137; id <= 141; ++id) ShowWidget(id);
-    for (int id = 190; id <= 195; ++id) ShowWidget(id);
+    for (int id = kLobbySizeFilterSmall; id <= kLobbySizeFilterAll; ++id) ShowWidget(id);
+    for (int id = kLobbySortPlayers; id <= kLobbySortLoss; ++id) ShowWidget(id);
     if (!scenarioOptionsStarted) {
         lw.host->MouseThread(true);
         DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
@@ -2799,7 +2799,7 @@ int LobbyWindow::WindowHandler(Message& msg) {
     if (loadMode && lobby.notifyNoSaved) {
         lobby.notifyNoSaved = false;
         Dialog(lw.Screens(), lw.Screens().General(kTextNoSavedGames));
-        GetWidget(186)->Enable(false);
+        GetWidget(kLobbyBegin)->Enable(false);
         DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
         Update();
     }
@@ -2885,19 +2885,19 @@ int LobbyWindow::WindowHandler(Message& msg) {
                 return 1;
             }
             if (id != lobby.lastHover) {
-                if (id >= 0x107 && id <= 0x10e) {
+                if (id >= kLobbyPlayerPosFirst && id <= kLobbyPlayerPosLast) {
                     if (lobby.lastHover != -1) {
                         GetWidget(lobby.lastHover)->SendMessage(kCmdClearStatus, kStHighlighted);
-                        DrawHeroAdvancedOption(lobby.lastHover - 0x107, true, -1);
+                        DrawHeroAdvancedOption(lobby.lastHover - kLobbyPlayerPosFirst, true, -1);
                     }
                     if (IsHost()) {
                         GetWidget(id)->SendMessage(kCmdSetStatus, kStHighlighted);
-                        DrawHeroAdvancedOption(id - 0x107, true, -1);
+                        DrawHeroAdvancedOption(id - kLobbyPlayerPosFirst, true, -1);
                     }
                     lobby.lastHover = id;
                 } else if (lobby.lastHover != -1) {
                     GetWidget(lobby.lastHover)->SendMessage(kCmdClearStatus, kStHighlighted);
-                    DrawHeroAdvancedOption(lobby.lastHover - 0x107, true, -1);
+                    DrawHeroAdvancedOption(lobby.lastHover - kLobbyPlayerPosFirst, true, -1);
                     lobby.lastHover = -1;
                 }
             }
@@ -2912,17 +2912,17 @@ void LobbyWindow::OnWidgetDeselect(Message& msg, bool& exitFlag, bool remoteClic
     const int id = msg.codeY;
     // The network host's clicks on the shared options go to every player (CClickMsg: the widget's id).
     if (lobby.remoteOn && !saveMode && IsHost()) {
-        const bool shared = (id >= 107 && id <= 111) || id == 128 || id == 129 || id == 130 || (id >= 207 && id <= 214) ||
-                            (id >= 287 && id <= 295) || (id >= 297 && id <= 305) || (id >= 306 && id <= 315) ||
-                            (id >= 317 && id <= 324) || (id >= 326 && id <= 329) || (id >= 331 && id <= 334) ||
-                            id == 335;
+        const bool shared = (id >= kLobbyDifficultyFirst && id <= kLobbyDifficultyLast) || id == kLobbyScenarioOptions || id == kLobbyAdvancedOptions || id == kLobbyRandomMapOptions || (id >= kLobbyHandicapFirst && id <= kLobbyHandicapLast) ||
+                            (id >= kLobbyRmgPlayersFirst && id <= kLobbyRmgPlayersRandom) || (id >= kLobbyRmgTeamsFirst && id <= kLobbyRmgTeamsRandom) || (id >= kLobbyRmgComputersLabel && id <= kLobbyRmgComputersRandom) ||
+                            (id >= kLobbyRmgComputerTeamsFirst && id <= kLobbyRmgComputerTeamsRandom) || (id >= kLobbyRmgWaterFirst && id <= kLobbyRmgWaterRandom) || (id >= kLobbyRmgMonstersFirst && id <= kLobbyRmgMonstersRandom) ||
+                            id == kLobbyRmgShowMaps;
         if (shared) {
             LobbyMsg m(kRsClick, 0x18);
             m.Put32(0x14, id);
             Transmit(m, kNetBroadcastDpid, false, true);
         }
     }
-    if (id == 188) {  // back
+    if (id == kLobbyBack) {
         msg.codeY = 0x7801;
         exitFlag = true;
         if (IsMultiPlayer() && !saveMode) {
@@ -2936,20 +2936,20 @@ void LobbyWindow::OnWidgetDeselect(Message& msg, bool& exitFlag, bool remoteClic
             }
         }
         if (saveMode) lobby.saveGameName.clear();
-    } else if (id == 186) {  // begin
+    } else if (id == kLobbyBegin) {
         if (saveMode) {
             exitFlag = SaveValid(saveGameEdit->text);
             if (exitFlag) lw.Screens().host->SetPointer(1, 1);  // mouseManager::setPointer(1, ADVENTURE_SET)
         } else {
             exitFlag = OnBeginGame();
         }
-    } else if (id == 129) {
+    } else if (id == kLobbyAdvancedOptions) {
         SetupAdvancedOptions();
         DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
         Update();
-    } else if (id >= 215 && id <= 230) {  // the town's previous / next
-        const bool next = id >= 223;
-        const int i = id - (next ? 223 : 215);
+    } else if (id >= kLobbyTownPrevFirst && id <= kLobbyTownNextLast) {  // the town's previous / next
+        const bool next = id >= kLobbyTownNextFirst;
+        const int i = id - (next ? kLobbyTownNextFirst : kLobbyTownPrevFirst);
         LobbyPlayer& p = PlayerOrComputer(i);
         p.heroIndex = -1;
         int town = GetDisplayTown(i);
@@ -2975,9 +2975,9 @@ void LobbyWindow::OnWidgetDeselect(Message& msg, bool& exitFlag, bool remoteClic
         m.Put32(0x18, town);
         Transmit(m, kNetBroadcastDpid, false, true);
         UpdateTown(i, p.townIndex);
-    } else if (id >= 231 && id <= 246) {  // the hero's previous / next
-        const bool next = id >= 239;
-        const int clickPos = id - (next ? 239 : 231);
+    } else if (id >= kLobbyHeroPrevFirst && id <= kLobbyHeroNextLast) {  // the hero's previous / next
+        const bool next = id >= kLobbyHeroNextFirst;
+        const int clickPos = id - (next ? kLobbyHeroNextFirst : kLobbyHeroPrevFirst);
         if (!IsHost()) {  // a network client asks the host (CRequestHeroFaceMsg)
             LobbyMsg m(kRsRequestHeroFace, 0x18);
             m.Put32(0x14, next ? 1 : -1);
@@ -2990,9 +2990,9 @@ void LobbyWindow::OnWidgetDeselect(Message& msg, bool& exitFlag, bool remoteClic
             Transmit(m, kNetBroadcastDpid, false, true);
             DrawHeroAdvancedOption(clickPos, true, -1);
         }
-    } else if (id >= 207 && id <= 214) {  // the handicap
+    } else if (id >= kLobbyHandicapFirst && id <= kLobbyHandicapLast) {  // the handicap
         if (lobby.remoteOn && !IsHost() && !remoteClick) return;
-        const int pos = id - 207;
+        const int pos = id - kLobbyHandicapFirst;
         LobbyPlayer& p = PlayerOrComputer(pos);
         p.handicap = int8_t((p.handicap + 1) % 3);
         if (Widget* w = GetWidget(id)) {
@@ -3002,12 +3002,12 @@ void LobbyWindow::OnWidgetDeselect(Message& msg, bool& exitFlag, bool remoteClic
             w->status = saved;
         }
         DrawHeroAdvancedOption(pos, true, -1);
-    } else if (id >= 263 && id <= 270) {
-        OnPlayerPosClick(id - 263);
+    } else if (id >= kLobbyPlayerPosFirst && id <= kLobbyPlayerPosLast) {
+        OnPlayerPosClick(id - kLobbyPlayerPosFirst);
         Update();
-    } else if (id >= 247 && id <= 262) {  // the bonus's previous / next
-        const bool next = id >= 255;
-        const int i = id - (next ? 255 : 247);
+    } else if (id >= kLobbyBonusPrevFirst && id <= kLobbyBonusNextLast) {  // the bonus's previous / next
+        const bool next = id >= kLobbyBonusNextFirst;
+        const int i = id - (next ? kLobbyBonusNextFirst : kLobbyBonusPrevFirst);
         LobbyPlayer& p = PlayerOrComputer(i);
         const bool noHero = p.heroIndex == -1 && !HasRandomHero(i) && !HasNonRandomHero(i);
         if (next) {
@@ -3026,24 +3026,24 @@ void LobbyWindow::OnWidgetDeselect(Message& msg, bool& exitFlag, bool remoteClic
             Transmit(m, kNetBroadcastDpid, false, true);
         }
         DrawHeroAdvancedOption(i, true, -1);
-    } else if (id >= 107 && id <= 111) {  // difficulty
-        lobby.setup[setup::kDifficulty] = uint8_t(id - 107);
-        lobby.lastDiff = id - 107;
+    } else if (id >= kLobbyDifficultyFirst && id <= kLobbyDifficultyLast) {
+        lobby.setup[setup::kDifficulty] = uint8_t(id - kLobbyDifficultyFirst);
+        lobby.lastDiff = id - kLobbyDifficultyFirst;
         SetDifficultyHiLite();
         SendSetupInfo(0);  // sent only with g_remoteOn
         DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
         Update();
-    } else if (id == 128) {
+    } else if (id == kLobbyScenarioOptions) {
         SetupScenarioOptions(false);
         DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
         Update();
-    } else if (id >= 190 && id <= 195) {
+    } else if (id >= kLobbySortPlayers && id <= kLobbySortLoss) {
         static const int kHow[6] = {3, 1, 2, 0, 4, 5};  // players, size, version, name, victory, loss
-        OnSortMaps(kHow[id - 190]);
-    } else if (id >= 142 && id <= 159) {
-        const unsigned map = unsigned(id - 142 + currentIndex);
+        OnSortMaps(kHow[id - kLobbySortPlayers]);
+    } else if (id >= kLobbyFileRowFirst && id <= kLobbyFileRowLast) {
+        const unsigned map = unsigned(id - kLobbyFileRowFirst + currentIndex);
         if (saveMode) {
-            textIndex = id - 142;
+            textIndex = id - kLobbyFileRowFirst;
             SetCurrentMap(textIndex + currentIndex, true);
         } else if (map < selectionHeaders.size()) {
             if (ui.ElapsedSince(clickTime) < 400) {
@@ -3053,53 +3053,53 @@ void LobbyWindow::OnWidgetDeselect(Message& msg, bool& exitFlag, bool remoteClic
                 if (selectionHeaders.size() > map && (!lobby.remoteOn || IsHost())) SetCurrentMap(int(map), true);
             }
         }
-    } else if (id >= 137 && id <= 141) {
-        static const int kSizes[5] = {36, 72, 108, 144, 0};
-        SetFilter(kSizes[id - 137]);
-    } else if (id == 130) {
+    } else if (id >= kLobbySizeFilterSmall && id <= kLobbySizeFilterAll) {
+        static const int kSizes[5] = {kLobbyMapSmall, kLobbyMapMedium, kLobbyMapLarge, kLobbyMapXLarge, 0};
+        SetFilter(kSizes[id - kLobbySizeFilterSmall]);
+    } else if (id == kLobbyRandomMapOptions) {
         ToggleRandomMapOptions();
         UpdateRandomMapOptionWidgets();
         DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
         Update();
-    } else if (id == 279) {
+    } else if (id == kLobbyGenerateRandomMap) {
         if (GenerateRandomMap(GetRandomMapName())) Dialog(lw.Screens(), lw.Screens().General(kTextRandomMapCreated));
-    } else if (id >= 281 && id <= 284) {
-        static const int kSizes[4] = {36, 72, 108, 144};
-        randomMapOptions[0] = kSizes[id - 281];
+    } else if (id >= kLobbyRmgSizeSmall && id <= kLobbyRmgSizeXLarge) {
+        static const int kSizes[4] = {kLobbyMapSmall, kLobbyMapMedium, kLobbyMapLarge, kLobbyMapXLarge};
+        randomMapOptions[0] = kSizes[id - kLobbyRmgSizeSmall];
         RefreshRandomMapOptionWidgets();
-    } else if (id == 285) {
+    } else if (id == kLobbyRmgTwoLevels) {
         randomMapOptions[1] = 3 - randomMapOptions[1];
         RefreshRandomMapOptionWidgets();
-    } else if (id >= 287 && id <= 295) {
-        randomMapOptions[2] = id == 295 ? -1 : id - 287 + 1;
+    } else if (id >= kLobbyRmgPlayersFirst && id <= kLobbyRmgPlayersRandom) {
+        randomMapOptions[2] = id == kLobbyRmgPlayersRandom ? -1 : id - kLobbyRmgPlayersFirst + 1;
         RefreshRandomMapOptionWidgets();
         RebuildRandomMapPlayerSetup();
-    } else if (id >= 297 && id <= 305) {
-        randomMapOptions[3] = id == 305 ? -1 : id - 297;
+    } else if (id >= kLobbyRmgTeamsFirst && id <= kLobbyRmgTeamsRandom) {
+        randomMapOptions[3] = id == kLobbyRmgTeamsRandom ? -1 : id - kLobbyRmgTeamsFirst;
         RefreshRandomMapOptionWidgets();
-        if (id != 305) RebuildRandomMapPlayerSetup();
-    } else if (id >= 306 && id <= 315) {
-        if (id == 306) {
-            // The teams' label is in the network's broadcast list only.
+        if (id != kLobbyRmgTeamsRandom) RebuildRandomMapPlayerSetup();
+    } else if (id >= kLobbyRmgComputersLabel && id <= kLobbyRmgComputersRandom) {
+        if (id == kLobbyRmgComputersLabel) {
+            // The computer-only row's label is in the network's broadcast list only.
         } else {
-            randomMapOptions[4] = id == 315 ? -1 : id - 307;
+            randomMapOptions[4] = id == kLobbyRmgComputersRandom ? -1 : id - kLobbyRmgComputersFirst;
             RefreshRandomMapOptionWidgets();
             RebuildRandomMapPlayerSetup();
         }
-    } else if (id >= 317 && id <= 324) {
-        randomMapOptions[5] = id == 324 ? -1 : id - 317;
+    } else if (id >= kLobbyRmgComputerTeamsFirst && id <= kLobbyRmgComputerTeamsRandom) {
+        randomMapOptions[5] = id == kLobbyRmgComputerTeamsRandom ? -1 : id - kLobbyRmgComputerTeamsFirst;
         RefreshRandomMapOptionWidgets();
-    } else if (id >= 326 && id <= 329) {
-        randomMapOptions[6] = id - 326;
+    } else if (id >= kLobbyRmgWaterFirst && id <= kLobbyRmgWaterRandom) {
+        randomMapOptions[6] = id - kLobbyRmgWaterFirst;
         RefreshRandomMapOptionWidgets();
-    } else if (id >= 331 && id <= 334) {
-        randomMapOptions[7] = id == 334 ? -1 : id - 331;
+    } else if (id >= kLobbyRmgMonstersFirst && id <= kLobbyRmgMonstersRandom) {
+        randomMapOptions[7] = id == kLobbyRmgMonstersRandom ? -1 : id - kLobbyRmgMonstersFirst;
         RefreshRandomMapOptionWidgets();
-    } else if (id == 335) {
+    } else if (id == kLobbyRmgShowMaps) {
         ToggleGeneratedMapList();
-    } else if (id >= 345 && id <= 352) {
-        OnNameClick(id - 345);
-    } else if (id == 131) {  // the chat's toggle
+    } else if (id >= kLobbyNameFirst && id <= kLobbyNameLast) {
+        OnNameClick(id - kLobbyNameFirst);
+    } else if (id == kLobbyChatToggle) {
         if (lobby.remoteOn && !receivingMaps) {
             if (chatShowing)
                 TurnChatOff(true);
@@ -3117,21 +3117,21 @@ void LobbyWindow::ShowWidget(int id) {
 }
 
 void LobbyWindow::UpdateMainWindow() {
-    ShowWidget(128);
-    ShowWidget(129);
-    if (lobby.videoGameState == 1 || lobby.videoGameState == 3) ShowWidget(130);  // g_gameContextFeatures[state].test(1)
-    for (int id = 107; id <= 111; ++id) ShowWidget(id);
-    ShowWidget(186);
-    if (selectionHeaders.empty() && loadMode) GetWidget(186)->Enable(false);
+    ShowWidget(kLobbyScenarioOptions);
+    ShowWidget(kLobbyAdvancedOptions);
+    if (lobby.videoGameState == 1 || lobby.videoGameState == 3) ShowWidget(kLobbyRandomMapOptions);  // g_gameContextFeatures[state].test(1)
+    for (int id = kLobbyDifficultyFirst; id <= kLobbyDifficultyLast; ++id) ShowWidget(id);
+    ShowWidget(kLobbyBegin);
+    if (selectionHeaders.empty() && loadMode) GetWidget(kLobbyBegin)->Enable(false);
 }
 
 void LobbyWindow::TurnOffScenarioOptions() {
     Hide(GetWidget(101));
     Hide(GetWidget(361));
-    for (int i = 0; i < lobby.visibleRows; ++i) Hide(GetWidget(i + 142));
+    for (int i = 0; i < lobby.visibleRows; ++i) Hide(GetWidget(i + kLobbyFileRowFirst));
     Hide(fileSlider);
-    for (int id = 137; id <= 141; ++id) Hide(GetWidget(id));
-    for (int id = 190; id <= 195; ++id) Hide(GetWidget(id));
+    for (int id = kLobbySizeFilterSmall; id <= kLobbySizeFilterAll; ++id) Hide(GetWidget(id));
+    for (int id = kLobbySortPlayers; id <= kLobbySortLoss; ++id) Hide(GetWidget(id));
     inScenarioOptions = false;
 }
 
@@ -3142,12 +3142,12 @@ void LobbyWindow::TurnOffAdvancedOptions() {
     Hide(GetWidget(102));
     Hide(durationSlider);
     for (int i = 0; i < kNumPlayers; ++i) {
-        Hide(GetWidget(i + 199));
-        Hide(GetWidget(i + 207));
-        Hide(GetWidget(i + 345));
-        Hide(GetWidget(i + 263));
-        if (!IsMultiPlayer()) Hide(GetWidget(i + 353));
-        for (int base : {215, 223, 231, 239, 247, 255, 362, 370, 378}) Hide(GetWidget(i + base));
+        Hide(GetWidget(i + kLobbyPlayerTypeFirst));
+        Hide(GetWidget(i + kLobbyHandicapFirst));
+        Hide(GetWidget(i + kLobbyNameFirst));
+        Hide(GetWidget(i + kLobbyPlayerPosFirst));
+        if (!IsMultiPlayer()) Hide(GetWidget(i + kLobbyNameEditFirst));
+        for (int base : {kLobbyTownPrevFirst, kLobbyTownNextFirst, kLobbyHeroPrevFirst, kLobbyHeroNextFirst, kLobbyBonusPrevFirst, kLobbyBonusNextFirst, kLobbyHeroDetailFirst, kLobbyTownDetailFirst, kLobbyBonusDetailFirst}) Hide(GetWidget(i + base));
     }
     Hide(GetWidget(339));
     Hide(GetWidget(340));
@@ -3161,7 +3161,7 @@ void LobbyWindow::TurnOffAdvancedOptions() {
 void LobbyWindow::HideRandomMapOptions() {
     if (saveMode || (loadMode && !IsMultiPlayer())) return;
     Hide(GetWidget(103));
-    for (int id = 280; id <= 335; ++id) Hide(GetWidget(id));
+    for (int id = kLobbyRmgSizeLabel; id <= kLobbyRmgShowMaps; ++id) Hide(GetWidget(id));
     inFilterOptions = false;
 }
 
@@ -3192,7 +3192,7 @@ int ResourceBonusLine(int townType, bool description) {
 }
 
 bool LobbyWindow::ProcessRightSelect(int id) {
-    if (id >= 142 && id <= 159) return true;  // the file rows
+    if (id >= kLobbyFileRowFirst && id <= kLobbyFileRowLast) return true;  // the file rows
     screens::ScreenWorld& sw = lw.Screens();
     const auto general = [&](int line) { return sw.General(line); };
     const bool gameMode = !saveMode && !loadMode;
@@ -3201,8 +3201,8 @@ bool LobbyWindow::ProcessRightSelect(int id) {
         DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
         Update();
     };
-    if (id >= 362 && id <= 369) {
-        const int pos = id - 362;
+    if (id >= kLobbyHeroDetailFirst && id <= kLobbyHeroDetailLast) {
+        const int pos = id - kLobbyHeroDetailFirst;
         if (loadMode) {
             // The saved game's starting hero: CHeroDlg when it has a portrait.
             const int heroId = SetupI32(lobby.setup, setup::kStartingHero + 4 * size_t(pos));
@@ -3281,8 +3281,8 @@ bool LobbyWindow::ProcessRightSelect(int id) {
         after();
         return true;
     }
-    if (id >= 370 && id <= 377) {
-        const int pos = id - 370;
+    if (id >= kLobbyTownDetailFirst && id <= kLobbyTownDetailLast) {
+        const int pos = id - kLobbyTownDetailFirst;
         const int townType = loadMode ? SetupI32(lobby.setup, setup::kAlignment + 4 * size_t(pos)) : GetDisplayTown(pos);
         if (townType == -1) {
             if (!randomTownBmp) {
@@ -3317,8 +3317,8 @@ bool LobbyWindow::ProcessRightSelect(int id) {
         after();
         return true;
     }
-    if (id >= 378 && id <= 385) {
-        const int pos = id - 378;
+    if (id >= kLobbyBonusDetailFirst && id <= kLobbyBonusDetailLast) {
+        const int pos = id - kLobbyBonusDetailFirst;
         int sprite = 9;
         const char* header = "";
         const char* bonusEx = "";
@@ -3370,7 +3370,7 @@ bool LobbyWindow::ProcessRightSelect(int id) {
         after();
         return true;
     }
-    if (id == 387) {
+    if (id == kLobbyTeamAlignment) {
         const map::MapHeader& h = lw.Game().map.header;
         // game::onSameTeam GOG 0x5296d0: the team bytes alone (the header's readers write each seat's own team when
         // the map has none; a header that no reader wrote - all zero - is one team).
@@ -3480,7 +3480,7 @@ EnterNameEdit::EnterNameEdit(Ui& u, LobbyWindow& l, int x0, int y0, int id0)
 
 int EnterNameEdit::OnEnter() {
     Hide(this);
-    lobby.OnNameChange(id - 353, text.c_str());
+    lobby.OnNameChange(id - kLobbyNameEditFirst, text.c_str());
     return 1;
 }
 
@@ -3499,7 +3499,7 @@ void LobbyWindow::OnNameClick(int pos) {
     SetFocus(-1);
     LobbyPlayer* player = GetThisPlayer();
     if (!player || player->playerPos != pos) return;
-    auto* edit = static_cast<TextWidget*>(GetWidget(pos + 353));
+    auto* edit = static_cast<TextWidget*>(GetWidget(pos + kLobbyNameEditFirst));
     const int colorPos = CalcPosition(pos);
     if (!edit) return;
     if (panels[size_t(pos)])
@@ -3507,7 +3507,7 @@ void LobbyWindow::OnNameClick(int pos) {
                  57, 128 + colorPos * 50, true);
     edit->SetText(player->name);
     Show(edit);
-    auto* name = static_cast<TextWidget*>(GetWidget(pos + 345));
+    auto* name = static_cast<TextWidget*>(GetWidget(pos + kLobbyNameFirst));
     Hide(name);
     name->SetText(player->name);
     SetFocus(pos + 353);
@@ -3523,7 +3523,7 @@ void LobbyWindow::OnNameChange(int pos, const char* name) {
     std::memcpy(player->name, name, std::min(std::strlen(name) + 1, sizeof player->name));  // strcpy
     lobby.networkDefaultName = name;
     lw.host->WritePrefs();
-    static_cast<TextWidget*>(GetWidget(pos + 345))->SetText(player->name);
+    static_cast<TextWidget*>(GetWidget(pos + kLobbyNameFirst))->SetText(player->name);
     DrawHeroAdvancedOption(pos, true, -1);
 }
 

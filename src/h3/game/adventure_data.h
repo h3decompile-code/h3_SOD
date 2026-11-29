@@ -5,29 +5,33 @@
 #include <string>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/res/exe_image.h"
 #include "h3/res/text.h"
 
 namespace h3::game {
 
 constexpr int kCreatureBankCount = 11;
+constexpr int kBankLevelCount = 4;      // CreatureBankSetup::states: crbanks.txt rows per bank
+constexpr int kBankGuardTypes = 5;      // guard types per bank in the exe's list
+constexpr int kBankArtifactSlots = 4;   // CreatureBankState::artifacts: by artifact class
 
 // Bank state (0x60; +0x5f is not written).
 struct CreatureBankState {
-    int32_t guardType[7] = {};    // +0x00 (armyGroup)
-    int32_t guardCount[7] = {};   // +0x1c
-    int32_t resources[7] = {};    // +0x38 <- atoi(cells 13..19)
+    int32_t guardType[kArmySlotCount] = {};   // +0x00 (armyGroup)
+    int32_t guardCount[kArmySlotCount] = {};  // +0x1c
+    int32_t resources[kResourceCount] = {};   // +0x38 <- atoi(cells 13..19)
     int32_t rewardType = 0;       // +0x54 reward creature from the exe; -1 if (char)atoi(cell 20) == 0
     uint8_t rewardCount = 0;      // +0x58 <- (char)atoi(cell 20)
     uint8_t chance = 0;           // +0x59 <- (char)atoi(cell 2) ("30%" -> 30)
     uint8_t upgradeChance = 0;    // +0x5a <- (char)atoi(cell 5)
-    uint8_t artifacts[4] = {};    // +0x5b..+0x5e <- (char)atoi(cells 22..25)
+    uint8_t artifacts[kBankArtifactSlots] = {};  // +0x5b..+0x5e <- (char)atoi(cells 22..25)
 };
 
 // H3CreatureBankSetup (0x190): VC6 std::string name + 4 states (levels).
 struct CreatureBankSetup {
     std::string name;  // cell 0 of the first level's row
-    CreatureBankState states[4];
+    CreatureBankState states[kBankLevelCount];
 };
 
 // Static exe lists: guard types — 5 x i32 per bank up to the first -1 (0x6702a0, RUS 0x66f2c0), reward creature —

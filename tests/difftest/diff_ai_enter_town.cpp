@@ -297,8 +297,18 @@ TEST(Diff_AiArrangeArmyForCombat) {
                     if (kind == 3) type = int32_t(r() % h3::game::kCreatureCount);         // every slot
                     h.armyTypes[k] = type;
                     const uint32_t big = r() % 6;
+#ifdef H3_HD_STAND
+                    // The HD stand: a huge stack one time in four near 32767 or 65535 (aiArrangeArmy's 16-bit amount,
+                    // SoD_SP's FixCreaturesOverflow), from the same draw; the GOG run keeps its stream.
+                    auto huge = [](uint32_t v) {
+                        if (v % 4) return int32_t(1 + (v >> 2) % 30000);
+                        return int32_t(((v >> 2) % 2 ? 32760 : 65528) + (v >> 3) % 16);
+                    };
+#else
+                    auto huge = [](uint32_t v) { return int32_t(1 + v % 30000); };
+#endif
                     h.armyCounts[k] = type == -1 ? 0
-                                      : big == 0  ? int32_t(1 + r() % 30000)
+                                      : big == 0  ? huge(r())
                                       : big == 1  ? int32_t(1 + r() % 4)
                                                   : int32_t(1 + r() % 60);
                 }

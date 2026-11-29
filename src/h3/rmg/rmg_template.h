@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "h3/res/text.h"
+#include "h3/rmg/rmg_ids.h"
 
 namespace h3::rmg {
 
@@ -50,17 +51,17 @@ struct TemplateZone {
     int32_t minimumPlayers = 0;       // +0x14
     int32_t maximumPlayers = 0;       // +0x18
     int32_t playerIndex = 0;          // +0x1c
-    int32_t townPlacement[8]{};       // +0x20: player towns, player castles, their densities, the same for neutrals
+    int32_t townPlacement[kTownPlacementCount]{};  // +0x20: player towns, player castles, their densities, the same for neutrals
     uint8_t neutralTownsMatchZone = 0;  // +0x40
-    uint8_t allowedTowns[9]{};          // +0x41
-    int32_t mineCounts[7]{};            // +0x4c
-    int32_t mineDensities[7]{};         // +0x68
+    uint8_t allowedTowns[kRmgTownTypeCount]{};       // +0x41
+    int32_t mineCounts[kRmgResourceCount]{};         // +0x4c
+    int32_t mineDensities[kRmgResourceCount]{};      // +0x68
     uint8_t useNativeTerrain = 0;       // +0x84
-    uint8_t allowedTerrain[8]{};        // +0x85
+    uint8_t allowedTerrain[kRmgLandTerrainCount]{};  // +0x85
     int32_t monsterStrength = 0;        // +0x90
     uint8_t guardsMatchZone = 0;        // +0x94
-    uint8_t allowedMonsters[10]{};      // +0x95
-    TreasureRange treasure[3];          // +0xa0
+    uint8_t allowedMonsters[kRmgMonsterAlignments]{};  // +0x95: neutral, then per town type
+    TreasureRange treasure[kRmgTreasureBands];       // +0xa0
     std::vector<ZoneConnection> connections;  // +0xc4
 };
 

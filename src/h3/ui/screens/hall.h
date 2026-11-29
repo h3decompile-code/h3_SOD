@@ -6,6 +6,8 @@
 #include <array>
 #include <cstdint>
 
+#include "h3/content/ids.h"
+#include "h3/game/game_ids.h"
 #include "h3/ui/screens/adv_popup.h"
 
 namespace h3::ui::screens {
@@ -16,7 +18,7 @@ struct TownManagerState {
     int lastHover = -1, lastQualifier = -1;
     uint64_t canBuy = 0, canBuild = 0;
     std::array<uint8_t, 18> buildOrder{};
-    std::array<uint8_t, 7> currentDwelling{};  // the fort's rows: the dwelling level shown (7.. the upgraded)
+    std::array<uint8_t, game::kDwellingLevelCount> currentDwelling{};  // the fort's rows: the dwelling level shown (7.. the upgraded)
 };
 
 class HallWindow : public AdvPopup {
@@ -37,5 +39,15 @@ void SetupCastle(ScreenWorld& world, TownManagerState& town, Window& window);
 // doHall's window part: THallWindow of the town's type, setupCastle, the popup's small resource bar, drawWindow,
 // updateScreen, doModal.
 void RunHall(ScreenWorld& world, TownManagerState& town);
+
+// The building ids hall.cpp uses (its anonymous namespace pulls them in; the .cpp's line numbers are recorded by its
+// refusals, so they live here).
+namespace hall_ids {
+using Bld = content::BuildingId;
+constexpr int kShipyard = content::Raw(Bld::Shipyard), kCapitol = content::Raw(Bld::Capitol),
+              kShip = content::Raw(Bld::Ship), kGrail = content::Raw(Bld::Grail), kDecor27 = content::Raw(Bld::Decor27),
+              kDecor28 = content::Raw(Bld::Decor28), kDecor29 = content::Raw(Bld::Decor29),
+              kLastBuilding = content::Raw(Bld::Dwelling7Upgraded);
+}  // namespace hall_ids
 
 }  // namespace h3::ui::screens

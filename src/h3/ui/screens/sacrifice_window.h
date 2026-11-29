@@ -125,7 +125,7 @@ public:
     std::vector<IconWidget*> slotBacks;         // +0xec
     std::vector<IconWidget*> slots;             // +0xfc
     std::vector<IconWidget*> backpack;          // +0x10c
-    std::array<CreatureOffering, 7> creatures;  // +0x11c
+    std::array<CreatureOffering, game::kArmySlotCount> creatures;  // +0x11c
     CreatureOffering current;                   // +0x1fc
     std::vector<Widget*> artifactWidgets, creatureWidgets;  // +0x21c, +0x22c
 };
@@ -135,5 +135,10 @@ void RunSacrifice(ScreenWorld& world, int hero, int curPlayer, SacrificeWindow::
 // The exit and "sacrifice creatures" buttons' callbacks (msg.window the window, codeX the button's event).
 int SacrificeExitClick(Message& msg);
 int SacrificeCreaturesClick(Message& msg);
+
+// The artifact classes sacrifice_window.cpp prices (ArtifactInfo::artClass bits; artraits.txt's class letter).
+namespace sacrifice_window_ids {
+constexpr int kClassTreasure = 2, kClassMinor = 4, kClassMajor = 8, kClassRelic = 16;
+}  // namespace sacrifice_window_ids
 
 }  // namespace h3::ui::screens

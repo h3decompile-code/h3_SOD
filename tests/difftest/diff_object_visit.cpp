@@ -2191,6 +2191,7 @@ void ObjectVisits(bool crafted, bool net = false) {
     int u18Scrolls = 0;  // uitest18
     OorCounts oorCounts;  // oor-close-advmap
     int cov22Treasures = 0, cov22Camps = 0, cov22Boxes = 0, cov22Landings = 0, cov22Pools = 0, cov22Piles = 0;  // cov22
+    int cov22WidePools = 0;  // block A4: whirlpools with a stack past 2^31 by count * fight value
     int cov22DrawHoles = 0;  // cov22: objects taken out of one of their cells' draw lists
     int cov25HiddenHeroes = 0, cov25Visits = 0;  // cov25: footprint cells naming a hero off the map
     int cov22Monsters = 0;  // cov22: monsters of a type past the table (a constant exe row)
@@ -2448,6 +2449,26 @@ void ObjectVisits(bool crafted, bool net = false) {
                                 if (k != slot) h.armyTypes[k] = -1, h.armyCounts[k] = 0;
                             h.armyCounts[slot] = int32_t(2 + c22m() % 60);
                             ++cov22Pools;
+#ifdef H3_HD_STAND
+                            // Block A4 on the HD stand (SoD_SP's FixCreaturesOverflow, doWhirlpool's 64-bit product):
+                            // one time in two a second stack whose count * fight value passes 2^31 (the original's
+                            // product wraps negative and that stack is halved; with the option the small one is). The
+                            // GOG run keeps its stream.
+                            if (c22m() % 2) {
+                                const int other = (slot + 1 + int(c22m() % 6)) % 7;
+                                const int32_t t = int32_t(c22m() % 118);
+                                const std::optional<int32_t> fv =
+                                    s.tables.creatures && size_t(t) < s.tables.creatures->size()
+                                        ? std::optional<int32_t>((*s.tables.creatures)[size_t(t)].fightValue)
+                                        : std::nullopt;
+                                if (fv && *fv > 0) {
+                                    const int64_t want = (int64_t(1) << 31) + int64_t(c22m() % (1u << 30));
+                                    h.armyTypes[other] = t;
+                                    h.armyCounts[other] = int32_t(std::min<int64_t>(INT32_MAX, want / *fv + 1));
+                                    ++cov22WidePools;
+                                }
+                            }
+#endif
                         }
                         // doWhirlpool acts for a human player's hero only (game::isHuman of the owner): made one for
                         // the visit.
@@ -3579,6 +3600,7 @@ void ObjectVisits(bool crafted, bool net = false) {
                     "%d draw lists without their object; %d monsters of a type past the table\n",
                     cov22Treasures, cov22Camps, cov22Boxes, cov22Landings, cov22Pools, cov22Piles, cov22DrawHoles,
                     cov22Monsters);
+    if (crafted) std::printf("  A4: %d whirlpools with a stack past 2^31 by count * fight value\n", cov22WidePools);
     if (crafted) std::printf("  cov25: %d footprint cells naming a hero off the map\n", cov25HiddenHeroes);
     if (crafted) std::printf("  uitest18: %d guarded custom spell scrolls met by a computer's hero\n", u18Scrolls);
     if (crafted)

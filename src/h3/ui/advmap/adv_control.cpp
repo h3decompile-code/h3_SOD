@@ -8,12 +8,14 @@
 
 namespace h3::ui::advmap {
 
-const int8_t kRouteArrowFrames[8][8] = {
+// The eight move directions (north, then clockwise).
+constexpr int kDirectionCount = 8;
+const int8_t kRouteArrowFrames[kDirectionCount][kDirectionCount] = {
     {8, 0, 0, 0, 8, 16, 16, 16},     {17, 9, 1, 1, 1, 9, 17, 17},    {18, 18, 10, 2, 2, 2, 10, 18},
     {19, 19, 19, 11, 3, 3, 3, 11},   {12, 20, 20, 20, 12, 4, 4, 4},  {5, 13, 21, 21, 21, 13, 5, 5},
     {6, 6, 14, 22, 22, 22, 14, 6},   {7, 7, 7, 15, 23, 23, 23, 15}};
 
-const int8_t kDirectionSteps[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+const int8_t kDirectionSteps[kDirectionCount][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
 
 namespace {
 
@@ -84,7 +86,7 @@ void ShowRoute(AdvMapView& v, const AdvMapWorld& w, const AdvControlWorld& c, co
         bool moveAvail = false;
         for (int i = int(path.size()) - 1; i >= 0; --i) {
             const int dir = path[size_t(i)];
-            if (dir < 0 || dir > 7) return void(++v.undefined);
+            if (dir < 0 || dir > kDirectionCount - 1) return void(++v.undefined);
             mobility -= host.terrainCost ? host.terrainCost(h, point, dir, mobility) : 0;
             point = Point::Make(point.x + kDirectionSteps[dir][0], point.y + kDirectionSteps[dir][1], point.z);
             const int64_t at = (int64_t(point.z) * w.mapHeight + point.y) * w.mapWidth + point.x;
@@ -94,7 +96,7 @@ void ShowRoute(AdvMapView& v, const AdvMapWorld& w, const AdvControlWorld& c, co
                 cell = 1;
             } else {
                 const int next = path[size_t(i - 1)];
-                if (next < 0 || next > 7) return void(++v.undefined);
+                if (next < 0 || next > kDirectionCount - 1) return void(++v.undefined);
                 cell = uint16_t(kRouteArrowFrames[next][dir] + 2);
             }
             if (mobility < 0)
@@ -186,7 +188,7 @@ void RedrawAdvScreen(AdvMapView& v, const AdvMapWorld& w, const AdvMapHost& host
     const int player = w.localPlayer;
     res::Pcx8Resource* bmp = w.res ? res::LoadPcx8(*w.res, "AdvMap.pcx") : nullptr;
     if (bmp) {
-        if (player < 0 || player > 7) return void(++v.undefined);
+        if (player < 0 || player > kPlayerCount - 1) return void(++v.undefined);
         std::memcpy(bmp->pcx.pal16.data() + 224, playerPalette.data() + player * 32, 32 * sizeof(uint16_t));
         DrawPcx8(bmp->pcx, 0, 0, bmp->pcx.width, bmp->pcx.height, *w.screen, 0, 0, false);
         w.res->cache->Release(bmp);
@@ -237,7 +239,7 @@ bool SetInitialMapOrigin(AdvMapView& v, const AdvMapWorld& w, const InitialOrigi
     const map::MapCell* cell = CellOfPoint(w, center);
     if (!cell) return false;
     s.lastTerrain = int8_t(cell->terrain);
-    if (s.lastTerrain < 0 || s.lastTerrain > 9 || !host.terrainMusic) return false;
+    if (s.lastTerrain < 0 || s.lastTerrain > kTerrainCount - 1 || !host.terrainMusic) return false;
     if (host.switchAmbientMusic) host.switchAmbientMusic(host.terrainMusic[s.lastTerrain]);
     if (host.setEnvironmentOrigin) host.setEnvironmentOrigin(center);
     s.seedingValid = 0;

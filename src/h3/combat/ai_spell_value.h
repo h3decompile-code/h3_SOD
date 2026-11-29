@@ -26,6 +26,14 @@ enum SpellValueClass : uint32_t {
     kSpellValueAnyDamage = 0x38000,
     kSpellValueClassMask = 0x1f8000,
 };
+// Other bits of the spell table's flags the AI reads (H3API's names in parentheses).
+enum SpellInfoFlag : uint32_t {
+    kSpellBattle = 0x1,           // castable in combat (battlefieldSpell)
+    kSpellTargetsStacks = 0x70,   // cast on stacks: singleTarget | singleShootingStack | expertMassVersion
+    kSpellDamage = 0x200,         // a damage spell (damageSpell)
+    kSpellCaliph = 0x800,         // one the master genie (caliph) casts (friendlyMass)
+    kSpellDefensive = 0x4000,     // shields, protections, Anti-Magic, Magic Mirror, Stone Skin, Counterstrike
+};
 
 // type_creature_value (12 bytes): a slot of the hero's army.
 struct CreatureValue {

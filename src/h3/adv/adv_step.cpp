@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/ai_move.h"
 #include "h3/adv/new_week.h"
 #include "h3/adv/pathfinder.h"
@@ -16,11 +17,20 @@ namespace {
 using game::HeroState;
 using map::kNotReproduced;
 
-constexpr uint32_t kBoatFlag = 0x40000;
-constexpr uint16_t kEntrance = 0x1000, kBlocked = 0x100, kMonsterVision = 0x100;
-constexpr int32_t kAngelWings = 0x48, kBootsOfLevitation = 0x5a, kNomad = 0x8e, kWater = 8;
-constexpr int32_t kAnchorPoint = 3, kBoat = 8, kEvent = 26, kGarrison = 33, kHero = 34, kShipwreck = 85,
-                  kSanctuary = 80, kTown = 98, kBorderGate = 212;
+using content::ObjectType;
+using content::Raw;
+constexpr uint32_t kBoatFlag = hero_flag::kInBoat;
+constexpr uint16_t kEntrance = cell_flag::kTrigger, kBlocked = cell_flag::kBlocked;
+constexpr uint16_t kMonsterVision = 0x100;  // the vision word's bit 8: a monster's zone of control
+constexpr int32_t kAngelWings = Raw(content::ArtifactId::AngelWings);
+constexpr int32_t kBootsOfLevitation = Raw(content::ArtifactId::BootsOfLevitation);
+constexpr int32_t kNomad = Raw(content::CreatureId::Nomad), kWater = kTerrainWater;
+constexpr int32_t kAnchorPoint = Raw(ObjectType::AnchorPoint), kBoat = Raw(ObjectType::Boat),
+                  kEvent = Raw(ObjectType::Event), kGarrison = Raw(ObjectType::Garrison), kHero = Raw(ObjectType::Hero),
+                  kShipwreck = Raw(ObjectType::Shipwreck), kSanctuary = Raw(ObjectType::Sanctuary),
+                  kTown = Raw(ObjectType::Town), kBorderGate = Raw(ObjectType::BorderGate);
+constexpr uint32_t kEventForComputer = 0x40000;  // a map event's data bit 18: computer players trigger it too
+constexpr int32_t kViewCentreX = 9, kViewCentreY = 8;  // the adventure view's centre cell from the radar origin
 
 int32_t Sx10(int32_t v) { return int32_t(uint32_t(v) << 22) >> 22; }
 
@@ -88,7 +98,7 @@ struct Step {
         const map::MapCell* cell = Cell(h.x, h.y, h.z);
         if (!cell) return false;
         if ((cell->terrain == kWater) == !(h.flags & kBoatFlag)) return false;
-        if (!(cell->flags & 0x40)) return false;
+        if (!(cell->flags & cell_flag::kPassable)) return false;
         if (cell->flags & kEntrance) {
             const game::ObjectTypeTraits* tr = Traits(cell->objectType);
             if (!tr) return false;
@@ -104,7 +114,7 @@ struct Step {
 
     int32_t NomadsOf(const HeroState& h) const {
         int32_t n = 0;
-        for (int k = 0; k < 7; ++k)
+        for (int k = 0; k < game::kArmySlotCount; ++k)
             if (h.armyTypes[k] == kNomad) n = int32_t(uint32_t(n) + uint32_t(h.armyCounts[k]));
         return n;
     }
@@ -177,12 +187,12 @@ struct Step {
             if (!tr) return std::nullopt;
             return tr->exitTop == 0;
         };
-        if (bit & 0x83) {
+        if (bit & kUpDirections) {
             const std::optional<bool> b = blockedFromNorth(*src);
             if (!b) return std::nullopt;
             if (*b) return false;
         }
-        if (bit & 0x38) {
+        if (bit & kDownDirections) {
             const std::optional<bool> b = blockedFromNorth(*dest);
             if (!b) return std::nullopt;
             if (*b) return false;
@@ -241,7 +251,7 @@ struct Step {
         r.show.position = point;
         r.show.oldPosition = MakePoint(h.x, h.y, h.z);
         r.show.unk18 = reset;
-        r.show.inBoat = uint8_t((h.flags >> 18) & 1);
+        r.show.inBoat = uint8_t((h.flags >> hero_flag::kInBoatShift) & 1);
         g.playRecords.push_back(r);
     }
     void RecordBoat(map::PlayRecord::Kind kind, int32_t index, uint8_t occupied, int32_t hero, uint32_t point) {
@@ -494,8 +504,8 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
                 // borderTentVisitFlags[subtype] unchecked: a colour past 7 (hacked maps) reads the next fields.
                 const int32_t colour = dest->objectSubtype;
                 std::optional<uint8_t> visited;
-                if (colour >= 0 && colour < 8) visited = c.sw->keymasters[size_t(colour)];
-                else if (colour >= 8 && c.sw->visits) visited = KeymasterByte(*c.sw->visits, colour);
+                if (colour >= 0 && colour < game::kPlayerCount) visited = c.sw->keymasters[size_t(colour)];
+                else if (colour >= game::kPlayerCount && c.sw->visits) visited = KeymasterByte(*c.sw->visits, colour);
                 if (!visited) return kNotReproduced;
                 if (!(*visited & c.sw->playerBit)) {
                     eventCell = s.StopOnTrigger(h, dest, standEnd, foughtBattle, *cost, *nextMin);
@@ -556,20 +566,21 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
         const uint32_t players = (dest->setup >> 10) & 0xff;
         const bool localHuman = s.IsLocalHuman(c.currentPlayer);
         hasEvent = (localHuman && (players & c.sw->playerBit)) ||
-                   (!localHuman && (dest->setup & 0x40000) && (players & c.sw->playerBit));
+                   (!localHuman && (dest->setup & kEventForComputer) && (players & c.sw->playerBit));
     }
     if (!computerMove && hasEvent) standEnd = true;
     if (standEnd) a.cursorFrameCount = 0;  // stopCursor(standEnd)
     a.cursorTurning = 0;
     {
         const map::MapCell* centre =
-            s.Cell(PointX(a.radarOrigin) + 9, PointY(a.radarOrigin) + 8, PointZ(a.radarOrigin));
+            s.Cell(PointX(a.radarOrigin) + kViewCentreX, PointY(a.radarOrigin) + kViewCentreY, PointZ(a.radarOrigin));
         if (!centre) return kNotReproduced;
         const int32_t ground = int8_t(centre->terrain);
         if (ground != a.lastTerrain) a.lastTerrain = ground;  // the ambient music and the walk sample: the screen
     }
     if (w.environmentOrigin)  // setEnvironmentOrigin(getMapCenter(), 0)
-        w.environmentOrigin(MakePoint(PointX(a.radarOrigin) + 9, PointY(a.radarOrigin) + 8, PointZ(a.radarOrigin)), 0);
+        w.environmentOrigin(MakePoint(PointX(a.radarOrigin) + kViewCentreX, PointY(a.radarOrigin) + kViewCentreY,
+                                     PointZ(a.radarOrigin)), 0);
     map::MapCell* returnCell = nullptr;
     map::MapCell* cell = s.Cell(triggerPoint);
     if (!cell) return kNotReproduced;
@@ -581,8 +592,9 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
             returnCell = cell;
         if (s.bad) return kNotReproduced;
         const bool human = g.players[size_t(c.currentPlayer)].human != 0;
-        switch (cell->objectType) {
-        case kGarrison: {
+        using T = ObjectType;
+        switch (content::FromRaw<T>(cell->objectType)) {
+        case T::Garrison: {
             if (s.AtTarget(h, triggerPoint) || !human) break;
             const int32_t gi = int32_t(cell->setup);
             if (gi < 0 || size_t(gi) >= g.map.map.objects.garrisons.size()) return kNotReproduced;
@@ -594,11 +606,12 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
                 returnCell = nullptr;
             break;
         }
-        case kBorderGate:
+        case T::BorderGate:
             if (!s.AtTarget(h, triggerPoint) && human) returnCell = nullptr;
             break;
-        case 0x74: case 0x76: case 0x77: case 0x78: case 0x7c: case 0x7e: case 0x80: case 0x83: case 0x85:
-        case 0x86: case 0x88: case 0x93: case 0x94: case 0x96: case 0x99: case 0x9b: case 0x9e:
+        case T::Cactus: case T::Crater: case T::DeadVegetation: case T::Flowers: case T::Hole: case T::Lake:
+        case T::LavaLake: case T::Mandrake: case T::Mound: case T::Mountain: case T::Outcropping: case T::Rock:
+        case T::SandDune: case T::Shrub: case T::Stump: case T::Trees: case T::Volcano:
             returnCell = nullptr;  // the decorations
             break;
         default:

@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "h3/map/h3m_objects.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::map {
 
@@ -15,7 +16,7 @@ std::optional<int8_t> ClassByte(const game::HeroClassInfo& c, int32_t offset) {
 }
 
 bool Hirable(const ScenarioState& sc, size_t i, int32_t player) {
-    if (sc.heroOwner[i] != 0xFF) return false;
+    if (sc.heroOwner[i] != kHeroOwnerNone) return false;
     return player == -1 || ((uint32_t(sc.heroMayBeHiredBy[i]) >> player) & 1);
 }
 }  // namespace
@@ -24,13 +25,13 @@ std::optional<int32_t> GetNewHeroId(int32_t player, int32_t excludeClass, bool p
                                     const std::vector<game::HeroState>& heroes, const ScenarioState& sc,
                                     const RecruitWorld& rw, const game::HeroTables& t, const game::HeroWorld& w,
                                     Random& rng) {
-    if (player < -1 || player > 7) return std::nullopt;
+    if (player < -1 || player > game::kPlayerCount - 1) return std::nullopt;
     // RUS has no player == −1 test before the bitset access: the first free hero throws there.
     if (player == -1 && w.rus)
         for (uint8_t owner : sc.heroOwner)
-            if (owner == 0xFF) return std::nullopt;
+            if (owner == kHeroOwnerNone) return std::nullopt;
     const int32_t town = player < 0 ? -1 : rw.townType[size_t(player)];
-    if (town < -1 || town > 8) return std::nullopt;
+    if (town < -1 || town > game::kTownTypeCount - 1) return std::nullopt;
     const std::vector<game::HeroClassInfo>& classes = *t.classes;
     if (classes.size() < size_t(kHeroClassCount)) return std::nullopt;
     // counts[18] lies right before weights[0] on the stack: a draw that runs off the classes reads weights[0].
@@ -48,9 +49,14 @@ std::optional<int32_t> GetNewHeroId(int32_t player, int32_t excludeClass, bool p
     if (total == 0) return -1;
     for (int c = 0; c < kHeroClassCount; ++c)
         if (counts[size_t(c)] == 0) weights[size_t(c)] = 0;
-    if (w.mapKind >= 2 && rw.resourceMode == 2 && town != 8 && counts[16] + counts[17] < total) {
-        if (forcedClass != 16) weights[16] = 0;
-        if (forcedClass != 17) weights[17] = 0;
+    // SoD in this resource mode: the Conflux classes only for a Conflux player (or as the forced class).
+    constexpr int kConflux = content::Raw(content::TownType::Conflux);
+    constexpr int kPlaneswalker = content::Raw(content::HeroClass::Planeswalker);
+    constexpr int kElementalist = content::Raw(content::HeroClass::Elementalist);
+    if (w.mapKind >= 2 && rw.resourceMode == 2 && town != kConflux &&
+        counts[kPlaneswalker] + counts[kElementalist] < total) {
+        if (forcedClass != kPlaneswalker) weights[kPlaneswalker] = 0;
+        if (forcedClass != kElementalist) weights[kElementalist] = 0;
     }
     if (excludeClass < kHeroClassCount) {
         if (excludeClass < 0) return std::nullopt;
@@ -88,7 +94,7 @@ std::optional<int32_t> GetNewHeroId(int32_t player, int32_t excludeClass, bool p
 
 int SetWeeklyRecruits(int32_t player, std::vector<game::HeroState>& heroes, ScenarioState& sc, RecruitWorld& rw,
                       const game::HeroTables& t, const game::HeroWorld& w, Random& rng) {
-    if (player < 0 || player > 7) return kNotReproduced;
+    if (player < 0 || player > game::kPlayerCount - 1) return kNotReproduced;
     std::array<int32_t, 2>& slots = rw.recruits[size_t(player)];
     for (int k = 0; k < 2; ++k) {
         if (slots[size_t(k)] >= 0) continue;
@@ -102,7 +108,7 @@ int SetWeeklyRecruits(int32_t player, std::vector<game::HeroState>& heroes, Scen
         if (rw.tutorial && rw.day <= 2) {
             const int32_t want = rw.day == 1 ? 1 : (k == 0 ? 6 : 7);
             id = 0;
-            while (id < game::kHeroCount && !(heroes[size_t(id)].heroClass == want && sc.heroOwner[size_t(id)] == 0xFF)) ++id;
+            while (id < game::kHeroCount && !(heroes[size_t(id)].heroClass == want && sc.heroOwner[size_t(id)] == kHeroOwnerNone)) ++id;
             // No free hero of the class: getNewHero gives 156, and "hero 156" is the game object's fields after the
             // heroes (game+0x4df18: heroAvailability, the hero pool masks, the artifact flags, ..., the sign, mine and
             // generator vectors). Its knowledge (+0x479) is a byte of the mine vector's end pointer (game+0x4e391), a
@@ -115,7 +121,7 @@ int SetWeeklyRecruits(int32_t player, std::vector<game::HeroState>& heroes, Scen
         }
         slots[size_t(k)] = id;
         if (id == -1) continue;
-        sc.heroOwner[size_t(id)] = 0x40;
+        sc.heroOwner[size_t(id)] = kHeroOwnerUnavailable;
         game::HeroState& h = heroes[size_t(id)];
         for (int b = game::kBackpackSize - 1; b >= 0; --b) {
             const game::HeroArtifact art = h.backpack[b];

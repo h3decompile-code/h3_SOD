@@ -1,0 +1,6 @@
+h3replay 1
+# Source of elbow_room_lost.h3replay: a small standard map played with end turns until the computers take the
+# human's town (day 14: two sieges, the lost game's end).
+map Elbow Room.h3m
+newgame
+auto days=29

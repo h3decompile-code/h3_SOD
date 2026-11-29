@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "tidy_panels",
+  "version": "1.0.0",
+  "author": "Example Author",
+  "defaultLanguage": "en",
+  "game": ">=1.0",
+  "network": "client-only",
+  "logic": "bin/tidy_panels.dll",
+
+  "settings": {
+    "version": 1,
+    "options": [
+      { "key": "showIncome", "type": "bool", "default": true, "scope": "ui" },
+      { "key": "incomeStyle", "type": "enum", "control": "radio", "scope": "ui",
+        "values": ["compact", "full"], "default": "compact",
+        "enabledIf": { "option": "showIncome", "eq": true } },
+      { "key": "extraPanels", "type": "set", "control": "checklist", "scope": "ui",
+        "values": ["income", "date", "armyStrength", "weekName"], "default": ["income", "date"],
+        "visibleIf": { "option": "showIncome", "eq": true } },
+      { "key": "panelFadeTime", "type": "int", "control": "slider", "scope": "ui",
+        "min": 0, "max": 500, "step": 50, "default": 150, "unit": "ms",
+        "visibleIf": { "option": "showIncome", "eq": true } },
+      { "key": "hintDelay", "type": "int", "control": "slider", "scope": "ui",
+        "min": 0, "max": 1000, "step": 100, "default": 300, "unit": "ms" },
+      { "key": "clickVolume", "type": "int", "control": "slider", "scope": "ui",
+        "min": 0, "max": 100, "step": 10, "default": 50, "unit": "percent" },
+      { "key": "highlightColour", "type": "color", "scope": "ui", "default": "H3Gold" },
+      { "key": "toggleKey", "type": "key", "scope": "ui", "default": "Ctrl+G" },
+      { "key": "drawBounds", "type": "bool", "scope": "ui", "default": false, "visibility": "hidden" }
+    ],
+    "layout": [
+      { "group": "resourceBar", "items": ["showIncome", "incomeStyle", "extraPanels", "panelFadeTime"] },
+      { "group": "hints", "items": ["hintDelay", "clickVolume", "highlightColour"] },
+      { "group": "keys", "items": ["toggleKey"] }
+    ]
+  }
+}

@@ -13,16 +13,36 @@
 #include "h3/combat/siege.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kArchangel = 0x0d, kPitLord = 0x33, kFaerieDragon = 0x86;
-constexpr int32_t kBallista = 0x92, kFirstAidTent = 0x93;
+constexpr int32_t kArchangel = Raw(CreatureId::Archangel), kPitLord = Raw(CreatureId::PitLord),
+                  kFaerieDragon = Raw(CreatureId::FaerieDragon);
+constexpr int32_t kBallista = Raw(CreatureId::Ballista), kFirstAidTent = Raw(CreatureId::FirstAidTent);
 constexpr uint32_t kFlyingFlag = 1u << 1, kCatapultFlag = 1u << 5;
-constexpr int kArtillerySkill = 20, kBallisticsSkill = 10, kFirstAidSkill = 27;
+constexpr int kArtillerySkill = Raw(SecondarySkill::Artillery), kBallisticsSkill = Raw(SecondarySkill::Ballistics),
+              kFirstAidSkill = Raw(SecondarySkill::FirstAid);
 constexpr int kAttackAngles = 12;
+// The actions the player's commands choose (BattleAction), as compile-time constants.
+constexpr int32_t kActionWalk = Raw(BattleAction::Walk), kActionDefend = Raw(BattleAction::Defend),
+                  kActionRetreat = Raw(BattleAction::Retreat), kActionSurrender = Raw(BattleAction::Surrender),
+                  kActionWalkAttack = Raw(BattleAction::WalkAttack), kActionShoot = Raw(BattleAction::Shoot),
+                  kActionWait = Raw(BattleAction::Wait), kActionCatapult = Raw(BattleAction::Catapult),
+                  kActionMonsterSpell = Raw(BattleAction::MonsterSpell),
+                  kActionFirstAidTent = Raw(BattleAction::FirstAidTent);
+constexpr int32_t kAnimStanding = 2;      // BattleStack::animation: the creature's standing group
+constexpr int32_t kNoLastCommand = -99;   // combatManager +lastCommand: none shown yet
+constexpr int32_t kLastPlayer = 7;        // players 0..7
+// The battlefield's screen geometry (getGridIndex): the grid starts at (14, 86); a hex is 44 pixels wide, a row 42
+// high (the hexes overlap by their slanted top 10 pixels); even rows are shifted right by half a hex.
+constexpr int32_t kGridLeft = 14, kGridTop = 86, kHexPixelWidth = 44, kHexHalfWidth = 22, kRowPixelHeight = 42,
+                  kHexSlantHeight = 10, kGridPixelWidth = 748, kGridPixelHeight = 472;
+constexpr int32_t kColumnOneLeft = 58;    // the left edge of column 1 (column 0 is hidden): kGridLeft + kHexPixelWidth
+constexpr int32_t kHexHalfHeight = 26;    // a hex's centre below its row's top
+constexpr double kTan60 = 1.73, kTan30 = 0.58;  // the slopes between the mouse's attack directions
 
 bool OnField(int32_t hex) { return hex >= 0 && hex < kHexCount; }
 bool InvisibleColumn(int32_t hex) { return hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1; }
@@ -106,8 +126,8 @@ bool CheckChangeSelector(Battle& b) {
     if (b.view && !b.view->UpdateGrid(false, true)) return false;
     b.activeStack = cur;
     BattleStack& s = b.At(cur);
-    if (!(s.info.flags & kStackGone) && s.animation != 2) {
-        s.animation = 2;
+    if (!(s.info.flags & kStackGone) && s.animation != kAnimStanding) {
+        s.animation = kAnimStanding;
         s.animationFrame = 0;
     }
     if (b.view) b.view->DrawFrame(true, false, false, 0, true, false);
@@ -117,7 +137,7 @@ bool CheckChangeSelector(Battle& b) {
 std::optional<bool> GetControl(Battle& b, CombatSearch& s, const RetreatWorld& w, const PathConstants& k,
                                const CombatContext& c, Random& rng) {
     b.lastCellIndex = -1;
-    b.lastCommand = -99;
+    b.lastCommand = kNoLastCommand;
     if (Shown(b)) b.view->ControlStart();
     if (!CheckChangeSelector(b)) return std::nullopt;
     const int32_t side = b.currentActiveSide;
@@ -149,25 +169,25 @@ int32_t GridIndex(int32_t x, int32_t y) {
     if (kRightHero.Contains(x, y)) return kHexDefenderHero;
     if (kMainBuilding.Contains(x, y)) return kHexKeep;
     if (kUpperTower.Contains(x, y)) return kHexUpperTower;
-    int32_t px = x - 14;
-    const int32_t py = y - 86;
-    int32_t row = py / 42;
-    if (!(row & 1)) px -= 22;
-    int32_t col = px / 44;
-    if (px < 0 || px >= 748 || py < 0 || py >= 472) return -1;
-    const int32_t depth = py % 42;
-    if (depth < 10) {
-        const int32_t across = px % 44;
-        if (depth < std::abs(across - 22) / 2) {
+    int32_t px = x - kGridLeft;
+    const int32_t py = y - kGridTop;
+    int32_t row = py / kRowPixelHeight;
+    if (!(row & 1)) px -= kHexHalfWidth;
+    int32_t col = px / kHexPixelWidth;
+    if (px < 0 || px >= kGridPixelWidth || py < 0 || py >= kGridPixelHeight) return -1;
+    const int32_t depth = py % kRowPixelHeight;
+    if (depth < kHexSlantHeight) {
+        const int32_t across = px % kHexPixelWidth;
+        if (depth < std::abs(across - kHexHalfWidth) / 2) {
             --row;
-            if (across < 22) {
+            if (across < kHexHalfWidth) {
                 if (!(row & 1)) --col;
             } else if (row & 1) {
                 ++col;
             }
         }
     }
-    if (row < 0 || row >= 11 || col < 0 || col >= kHexColumns) return -1;
+    if (row < 0 || row >= kHexRows || col < 0 || col >= kHexColumns) return -1;
     return row * kHexColumns + col;
 }
 
@@ -180,12 +200,12 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
         // m_cells[hex].hasArmy() (m_armySide >= 0; hexcells of 0x70 bytes from combatManager +0x1c4, the side at
         // +0x18) past the 187 cells, i.e. a byte of the stacks' array (army[2][21] at +0x54cc): stack [0][5]'s bytes
         // for these four (uitest8: ours refused).
-        if (hex < 0 || hex > 0xff) return std::nullopt;
+        if (hex < 0 || hex > kHexUpperTower) return std::nullopt;
         constexpr uint32_t kCellsOffset = 0x1c4, kCellSize = 0x70, kCellArmySide = 0x18;
         const uint32_t at = kCellsOffset + uint32_t(hex) * kCellSize + kCellArmySide;
         if (at < kStacksOffset) return std::nullopt;  // the combat manager's own fields: not modelled here
         const uint32_t flat = (at - kStacksOffset) / uint32_t(kBattleStackSize);
-        if (flat >= 2u * uint32_t(kStacksPerSide)) return std::nullopt;
+        if (flat >= uint32_t(kSides) * uint32_t(kStacksPerSide)) return std::nullopt;
         uint8_t bytes[kBattleStackSize] = {};
         StackToBytes(b.stacks[flat / uint32_t(kStacksPerSide)][flat % uint32_t(kStacksPerSide)], bytes);
         const int8_t armySide = int8_t(bytes[(at - kStacksOffset) % uint32_t(kBattleStackSize)]);
@@ -212,8 +232,8 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
         }
         return kCommandViewTowers;
     };
-    if (b.field.siege >= 3 && hex == kHexUpperTower) return tower(0);
-    if (b.field.siege >= 2 && hex == kHexKeep) return tower(7);
+    if (b.field.siege >= kSiegeCastle && hex == kHexUpperTower) return tower(kTargetUpperTower);
+    if (b.field.siege >= kSiegeCitadel && hex == kHexKeep) return tower(kTargetKeep);
     if (!OnField(hex) || InvisibleColumn(hex)) return kCommandNone;
     cur.targetSide = -1;
     cur.targetIndex = -1;
@@ -246,12 +266,30 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
                 return kCommandShootPenalty;
             return kCommandShoot;
         }
-        const std::optional<bool> path = ValidPath(b, s, self, hex, k);
+        // SoD_SP loaded: a First Aid Tent has no path to an enemy (HiHook on the call 0x476143, handler 0x10004db0
+        // returns false without calling it).
+        std::optional<bool> path;
+        if (cur.type == kFirstAidTent && mod::SodSpLoaded()) {
+            mod::NoteChange("SoD_SP loaded: getCommand tent path");
+            path = false;
+        } else {
+            path = ValidPath(b, s, self, hex, k);
+        }
         if (!path) return std::nullopt;
         if (*path) return cur.type == kBallista ? kCommandShoot : kCommandAttack;
         cur.targetSide = -1;
         cur.targetIndex = -1;
         return kCommandNone;
+    }
+    // SoD_SP loaded (LoHook 0x47617b, handler 0x1000d260): a stack of the side's own on the cell (a catapult's: the
+    // only one that comes here with a stack) is viewed.
+    if (mod::SodSpLoaded() && b.field.cellSide[size_t(hex)] >= 0) {
+        const StackRef t = CellStack(b, hex);
+        if (t.Bad()) return std::nullopt;
+        if (b.At(t).side == side) {
+            mod::NoteChange("SoD_SP loaded: getCommand own stack");
+            return kCommandViewArmy;
+        }
     }
     if ((cur.info.flags & kCatapultFlag) && b.field.siege > 0 && side == 0 && !b.tacticsPhase) {
         for (int32_t wall = 0; wall < kWallTargetCount; ++wall) {
@@ -276,7 +314,7 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
         if (b.availableLeft[size_t(hex)] || b.availableRight[size_t(hex)])
             return (cur.info.flags & kFlyingFlag) ? kCommandFly : kCommandWalk;
     }
-    if (hex == kWallTargets[6].targetHex && b.field.siege == 3) return kCommandViewTowers;
+    if (hex == kWallTargets[kTargetLowerTower].targetHex && b.field.siege == kSiegeCastle) return kCommandViewTowers;
     return kCommandNone;
 }
 
@@ -319,7 +357,7 @@ std::optional<bool> SetCombatDirections(Battle& b, CombatSearch& s, int32_t hex,
         std::optional<bool> first = usable(firstHex);
         if (!first) return std::nullopt;
         bool firstValid = *first;
-        int32_t group = (targetIndex + 3) % 6;
+        int32_t group = (targetIndex + 3) % kHexDirections;
         if (firstValid) {
             dirs[1][size_t(angle)] = firstHex;
             dirs[0][size_t(angle)] = group + 7;
@@ -359,7 +397,8 @@ std::optional<bool> SetCombatDirections(Battle& b, CombatSearch& s, int32_t hex,
         for (int32_t j = 0; j < kAttackAngles; ++j) {
             if (i == j) continue;
             int32_t distance = std::abs(i - j);
-            if (distance > 6) distance = 6 - distance;  // the original's wrap-around: negative
+            // The original's wrap-around: negative.
+            if (distance > kAttackAngles / 2) distance = kAttackAngles / 2 - distance;
             if (dirs[0][size_t(j)] && distance < closest) {
                 closest = distance;
                 dirs[0][size_t(i)] = dirs[0][size_t(j)];
@@ -377,10 +416,10 @@ std::optional<bool> CheckSetMouseDirection(Battle& b, int32_t x, int32_t y, int3
     if (!computer) return std::nullopt;
     if (*computer) return false;
     const int32_t row = hex / kHexColumns;
-    int32_t dx = x - (hex % kHexColumns - 1) * 44 - 58;
-    if (!(row & 1)) dx -= 22;
-    dx -= 22;
-    int32_t dy = y - 86 - row * 42 - 26;
+    int32_t dx = x - (hex % kHexColumns - 1) * kHexPixelWidth - kColumnOneLeft;
+    if (!(row & 1)) dx -= kHexHalfWidth;
+    dx -= kHexHalfWidth;
+    int32_t dy = y - kGridTop - row * kRowPixelHeight - kHexHalfHeight;
     int32_t direction = 0;
     if (dx < 0)
         direction = dy < 0 ? 9 : 6;
@@ -390,14 +429,14 @@ std::optional<bool> CheckSetMouseDirection(Battle& b, int32_t x, int32_t y, int3
     dy = std::abs(dy);
     const float slope = dy == 0 ? 100.0f : float(dx) / float(dy);
     if (direction == 0 || direction == 6) {
-        if (double(slope) > 1.73)
+        if (double(slope) > kTan60)
             direction += 2;
-        else if (double(slope) > 0.58)
+        else if (double(slope) > kTan30)
             ++direction;
     } else {
-        if (double(slope) < 0.58)
+        if (double(slope) < kTan30)
             direction += 2;
-        else if (double(slope) < 1.73)
+        else if (double(slope) < kTan60)
             ++direction;
     }
     b.lastMoveToIndex = b.combatDirections[1][size_t(direction)];
@@ -413,7 +452,7 @@ std::optional<bool> DoCommand(Battle& b, int32_t command) {
     case kCommandWalk:
     case kCommandFly:
         if (!OnField(b.lastCellIndex)) return std::nullopt;
-        b.nextAction = 2;
+        b.nextAction = kActionWalk;
         b.nextActionGridIndex = b.lastCellIndex;
         if ((cur.info.flags & kDoubleWide) && b.availableRight[size_t(b.lastCellIndex)])
             b.nextActionGridIndex = b.lastCellIndex - OffsetToFront(cur);
@@ -421,18 +460,18 @@ std::optional<bool> DoCommand(Battle& b, int32_t command) {
         break;
     case kCommandShoot:
     case kCommandShootPenalty:
-        b.nextAction = 7;
+        b.nextAction = kActionShoot;
         b.nextActionGridIndex = b.lastCellIndex;
         b.nextActionExtra = -1;
         break;
     case kCommandCreatureSpell:
-        b.nextAction = 10;
+        b.nextAction = kActionMonsterSpell;
         b.nextActionGridIndex = b.lastCellIndex;
         b.nextActionExtra = -1;
         break;
     case kCommandAttack:
         b.nextActionGridIndex = b.lastCellIndex;
-        b.nextAction = 6;
+        b.nextAction = kActionWalkAttack;
         b.nextActionExtra = b.lastMoveToIndex;
         break;
     case kCommandSpellBook:
@@ -446,12 +485,12 @@ std::optional<bool> DoCommand(Battle& b, int32_t command) {
         ResetMouse(b);  // viewArmy: a window
         break;
     case kCommandBombardWall:
-        b.nextAction = 9;
+        b.nextAction = kActionCatapult;
         b.nextActionGridIndex = b.lastCellIndex;
         b.nextActionExtra = -1;
         break;
     case kCommandFirstAid:
-        b.nextAction = 11;
+        b.nextAction = kActionFirstAidTent;
         b.nextActionGridIndex = b.lastCellIndex;
         b.nextActionExtra = -1;
         break;
@@ -471,7 +510,7 @@ std::optional<bool> ClickCell(Battle& b, CombatSearch& s, int32_t x, int32_t y, 
         if (b.combatCommand == kCommandAttack && !CheckSetMouseDirection(b, x, y, hex)) return std::nullopt;
     } else {
         b.lastCellIndex = hex;
-        b.lastCommand = -99;
+        b.lastCommand = kNoLastCommand;
         const std::optional<int32_t> command = GetCommand(b, s, hex, k, c);
         if (!command) return std::nullopt;
         b.combatCommand = *command;
@@ -489,12 +528,20 @@ std::optional<bool> ClickCell(Battle& b, CombatSearch& s, int32_t x, int32_t y, 
 namespace {
 
 enum : int32_t {
-    kQuicksand = 10, kLandMine = 11, kForceField = 12, kFireWall = 13, kEarthquake = 14, kChainLightning = 19,
-    kFrostRing = 20, kFireball = 21, kInferno = 22, kMeteorShower = 23, kDispel = 35, kSacrifice = 40,
-    kBerserkSpell = 59, kTeleport = 63, kRemoveObstacle = 64, kCloneSpell = 65, kSummonFire = 66, kSummonAir = 69,
+    kQuicksand = Raw(SpellId::QuickSand), kLandMine = Raw(SpellId::LandMine), kForceField = Raw(SpellId::ForceField),
+    kFireWall = Raw(SpellId::FireWall), kEarthquake = Raw(SpellId::Earthquake),
+    kChainLightning = Raw(SpellId::ChainLightning), kFrostRing = Raw(SpellId::FrostRing),
+    kFireball = Raw(SpellId::Fireball), kInferno = Raw(SpellId::Inferno), kMeteorShower = Raw(SpellId::MeteorShower),
+    kDispel = Raw(SpellId::Dispel), kSacrifice = Raw(SpellId::Sacrifice), kBerserkSpell = Raw(SpellId::Berserk),
+    kTeleport = Raw(SpellId::Teleport), kRemoveObstacle = Raw(SpellId::RemoveObstacle),
+    kCloneSpell = Raw(SpellId::Clone), kSummonFire = Raw(SpellId::FireElemental),
+    kSummonAir = Raw(SpellId::AirElemental),
 };
-constexpr int32_t kOrbOfInhibition = 0x7e, kRecantersCloak = 0x53;
-constexpr int32_t kCursedGround = 2;  // COMBAT_SPELL_RESTRICTION_NO_CREATURE_SPELLS
+constexpr int32_t kOrbOfInhibition = Raw(ArtifactId::OrbOfInhibition),
+                  kRecantersCloak = Raw(ArtifactId::RecantersCloak);
+constexpr int32_t kCursedGround = kSpecialCursedGround;  // COMBAT_SPELL_RESTRICTION_NO_CREATURE_SPELLS
+constexpr int32_t kCursedGroundMaxLevel = 1;    // cursed ground: only level 1 spells
+constexpr int32_t kRecantersCloakMaxLevel = 2;  // Recanter's Cloak: spells above level 2 cannot be cast
 // General texts of the spell book's and the cast's messages.
 enum : int32_t {
     kTextGarrisonNoMagic = 685, kTextAntiMagicArtifact = 684, kTextCursedGroundLevel = 748,
@@ -503,11 +550,18 @@ enum : int32_t {
 };
 // The spells initiateSpell aims at a stack or a hex through handleCastSpell (with validity first).
 bool AimedSpell(int32_t spell) {
-    switch (spell) {
-    case 15: case 16: case 17: case 18: case 19: case 24: case 25: case 26: case 27: case 28: case 29: case 30:
-    case 31: case 32: case 33: case 34: case 35: case 36: case 37: case 38: case 39: case 41: case 42: case 43:
-    case 44: case 45: case 46: case 47: case 48: case 49: case 50: case 51: case 52: case 53: case 54: case 55:
-    case 56: case 57: case 58: case 60: case 61: case 62:
+    switch (FromRaw<SpellId>(spell)) {
+    case SpellId::MagicArrow: case SpellId::IceBolt: case SpellId::LightningBolt: case SpellId::Implosion:
+    case SpellId::ChainLightning: case SpellId::DeathRipple: case SpellId::DestroyUndead: case SpellId::Armageddon:
+    case SpellId::Shield: case SpellId::AirShield: case SpellId::FireShield: case SpellId::ProtectionFromAir:
+    case SpellId::ProtectionFromFire: case SpellId::ProtectionFromWater: case SpellId::ProtectionFromEarth:
+    case SpellId::AntiMagic: case SpellId::Dispel: case SpellId::MagicMirror: case SpellId::Cure:
+    case SpellId::Resurrection: case SpellId::AnimateDead: case SpellId::Bless: case SpellId::Curse:
+    case SpellId::Bloodlust: case SpellId::Precision: case SpellId::Weakness: case SpellId::StoneSkin:
+    case SpellId::DisruptingRay: case SpellId::Prayer: case SpellId::Mirth: case SpellId::Sorrow: case SpellId::Fortune:
+    case SpellId::Misfortune: case SpellId::Haste: case SpellId::Slow: case SpellId::Slayer: case SpellId::Frenzy:
+    case SpellId::TitansLightningBolt: case SpellId::Counterstrike: case SpellId::Hypnotize:
+    case SpellId::Forgetfulness: case SpellId::Blind:
         return true;
     default:
         return false;
@@ -596,7 +650,7 @@ std::optional<int32_t> HandleCastSacrifice(const Battle& b, int32_t mastery, int
 // the area highlight (+0x4f1) cleared and the stack marked for a redraw when it was set. false: a redraw mark outside
 // the arrays.
 bool ClearAreaHighlights(Battle& b) {
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)] && i < kStacksPerSide; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if ((s.info.flags & kStackGone) || s.highlightContour == 0) continue;
@@ -618,7 +672,7 @@ std::optional<bool> SpellBookOpens(const Battle& b, DialogAnswers* log, const Co
         log->Tell(kTextGarrisonNoMagic);
         return false;
     }
-    for (int k = 0; k < 2; ++k)
+    for (int k = 0; k < kSides; ++k)
         if (Wearing(b.field.heroes[size_t(k)], kOrbOfInhibition, c)) {
             log->Tell(kTextAntiMagicArtifact);
             return false;
@@ -627,7 +681,7 @@ std::optional<bool> SpellBookOpens(const Battle& b, DialogAnswers* log, const Co
 }
 
 int32_t SpellBlockerHero(const Battle& b, bool recantersCloak, const CombatContext& c) {
-    for (int k = 0; k < 2; ++k)
+    for (int k = 0; k < kSides; ++k)
         if (Wearing(b.field.heroes[size_t(k)], recantersCloak ? kRecantersCloak : kOrbOfInhibition, c)) return k;
     return -1;
 }
@@ -639,12 +693,12 @@ std::optional<int32_t> ViewSpells(const Battle& b, int32_t chosen, DialogAnswers
     if (chosen == -1) return -1;  // the book closed
     if (chosen < 0 || size_t(chosen) >= c.spells->size()) return std::nullopt;
     const int32_t level = (*c.spells)[size_t(chosen)].level;
-    if (level > 1 && b.field.specialTerrain == kCursedGround) {
+    if (level > kCursedGroundMaxLevel && b.field.specialTerrain == kCursedGround) {
         log->Tell(kTextCursedGroundLevel);
         return -1;
     }
-    if (level > 2)
-        for (int k = 0; k < 2; ++k)
+    if (level > kRecantersCloakMaxLevel)
+        for (int k = 0; k < kSides; ++k)
             if (Wearing(b.field.heroes[size_t(k)], kRecantersCloak, c)) {
                 log->Tell(kTextArtifactBlocksLevel);
                 return -1;
@@ -778,7 +832,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
     }
     case kRemoveObstacle:
     case kCloneSpell: {
-        if (spell == kCloneSpell && b.stackCount[size_t(side)] >= 20) {
+        if (spell == kCloneSpell && b.stackCount[size_t(side)] >= kSideStacks) {
             log->Tell(kTextSummonLimit);
             return true;
         }
@@ -801,7 +855,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
         // combatManager::ableToSummonElemental GOG 0x5a93a0: fewer than 20 stacks, and no elemental summoned yet or the
         // same kind.
         const int32_t type = ElementalType(spell);
-        if (b.stackCount[size_t(side)] < 20 &&
+        if (b.stackCount[size_t(side)] < kSideStacks &&
             (b.summonedElemental[size_t(side)] == -1 || b.summonedElemental[size_t(side)] == type)) {
             order1();
         } else {
@@ -829,7 +883,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
     if (target->Null() || spell == kDispel) return true;
     const BattleStack& t = b.At(*target);
     if (t.side == side || (t.info.flags & kStackGone)) return true;
-    if (MagicMirrorChance(t, c) < rng.Range(1, 100)) return true;
+    if (MagicMirrorChance(t, c) < rng.Range(1, kPercentMax)) return true;
     // TPickANumber(0, count - 1): ranks among the numbers not drawn yet, until a stack not gone nor an arrow tower.
     const int32_t count = b.stackCount[size_t(side)];
     std::vector<uint8_t> drawn(size_t(count > 0 ? count : 0), 0);
@@ -876,7 +930,7 @@ std::optional<ButtonEffect> PressButton(Battle& b, int32_t button, ButtonInputs&
         b.autoCombat = !b.autoCombat;
         return b.autoCombat ? ButtonEffect::GetControl : ButtonEffect::None;
     case kButtonDefend:
-        b.nextAction = 3;
+        b.nextAction = kActionDefend;
         return ButtonEffect::None;
     case kButtonOptions:
         return ButtonEffect::None;  // combatSystemOptions: a window
@@ -890,7 +944,7 @@ std::optional<ButtonEffect> PressButton(Battle& b, int32_t button, ButtonInputs&
         if (!in.answers) return std::nullopt;
         const std::optional<bool> yes = in.answers->Ask(kTextRetreatPrompt);
         if (!yes) return std::nullopt;
-        if (*yes) b.nextAction = 4;
+        if (*yes) b.nextAction = kActionRetreat;
         ResetMouse(b);
         return ButtonEffect::None;
     }
@@ -905,11 +959,11 @@ std::optional<ButtonEffect> PressButton(Battle& b, int32_t button, ButtonInputs&
         if (!yes) return std::nullopt;
         if (*yes) {
             const int32_t player = b.playerIds[size_t(side)];
-            if (!in.gold || player < 0 || player > 7) return std::nullopt;
+            if (!in.gold || player < 0 || player > kLastPlayer) return std::nullopt;
             if ((*in.gold)[size_t(player)] < *in.surrenderCost) {
                 in.answers->Tell(kTextNotEnoughGold);
             } else {
-                b.nextAction = 5;
+                b.nextAction = kActionSurrender;
                 b.nextActionExtra = *in.surrenderCost;
             }
         }
@@ -918,7 +972,7 @@ std::optional<ButtonEffect> PressButton(Battle& b, int32_t button, ButtonInputs&
     }
     case kButtonWait:
     case kButtonPlacementWait:
-        b.nextAction = 8;
+        b.nextAction = kActionWait;
         return ButtonEffect::None;
     case kButtonEndPlacement:
         b.activeStack = StackRef{};

@@ -3,9 +3,20 @@
 #include <bitset>
 #include <cstring>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
+
+using content::Raw;
+
+constexpr int32_t kCatapult = Raw(content::ArtifactId::Catapult);
+// The first artifact a map of an older format does not have: AB added 127 (Vial of Dragon Blood) and 128
+// (Armageddon's Blade), SoD the combination artifacts from 129 (Angelic Alliance) on.
+constexpr int kFirstAbArtifact = Raw(content::ArtifactId::VialOfDragonBlood);
+constexpr int kFirstSodArtifact = Raw(content::ArtifactId::AngelicAlliance);
+constexpr int kSpellFlagFromArtifact = 13;  // SpellInfo::flags bit 13 (0x2000)
 
 using game::kArtifactCount;
 using game::kHeroCount;
@@ -39,14 +50,14 @@ private:
 }  // namespace
 
 bool ApplyMapHeaderAvailability(const MapHeader& h, ScenarioState& s) {
-    for (int i = 0; i < kHeroCount; ++i) s.heroOwner[size_t(i)] = h.HeroAllowed(i) ? 0xFF : 0x40;
+    for (int i = 0; i < kHeroCount; ++i) s.heroOwner[size_t(i)] = h.HeroAllowed(i) ? kHeroOwnerNone : kHeroOwnerUnavailable;
     for (const auto& kv : h.customHeroes) {
         if (kv.second.players == 0xFF) continue;
         if (kv.first < 0 || kv.first >= kHeroCount) return false;
         s.heroMayBeHiredBy[size_t(kv.first)] = kv.second.players;
     }
     const uint8_t type = h.VictoryType();
-    if (type == 0 || type == 10) {  // acquire / transport an artifact
+    if (type == kVictoryArtifact || type == kVictoryTransportArtifact) {
         const int32_t art = h.I32(0x34);
         if (art < 0 || art >= kArtifactCount) return false;
         s.artifactBanned[size_t(art)] = 1;
@@ -77,8 +88,8 @@ bool ReadMapHeroSetups(MapFile& f, ScenarioState& s, uint32_t filePointer) {
     for (int hero = 0; hero < kHeroCount; ++hero) {
         const size_t base = size_t(hero) * kHeroSetupSize;
         uint8_t* p = s.Setup(hero);
-        f.Read(&slot[3], 1);
-        if (!slot[3]) continue;
+        f.Read(&slot[kTopByte], 1);
+        if (!slot[kTopByte]) continue;
 
         if (!read(&hasExp, 1, 0)) return false;
         if (hasExp) {
@@ -108,7 +119,7 @@ bool ReadMapHeroSetups(MapFile& f, ScenarioState& s, uint32_t filePointer) {
         if (!read(&hasArts, 1, 6)) return false;
         if (hasArts) {
             p[0x67] = 1;
-            for (size_t k = 0; k < 19; ++k) {
+            for (size_t k = 0; k < size_t(game::kArtifactSlotCount); ++k) {
                 if (!read(&slotArt, 2, 7)) return false;
                 const int32_t id = int16_t(slotArt);
                 std::memcpy(p + 0x68 + 8 * k, &id, 4);
@@ -126,7 +137,7 @@ bool ReadMapHeroSetups(MapFile& f, ScenarioState& s, uint32_t filePointer) {
                     ++i;
                 } while (i < s.heroSetups[base + 0x300]);
             }
-            const int32_t catapult = 3, none = -1;  // slot 16
+            const int32_t catapult = kCatapult, none = -1;  // slot 16
             std::memcpy(p + 0xE8, &catapult, 4);
             std::memcpy(p + 0xEC, &none, 4);
         }
@@ -159,7 +170,7 @@ bool ReadMapHeroSetups(MapFile& f, ScenarioState& s, uint32_t filePointer) {
         if (!read(&hasPrimary, 1, 14)) return false;
         if (hasPrimary) {
             p[0x32C] = 1;
-            for (size_t k = 0; k < 4; ++k) {
+            for (size_t k = 0; k < size_t(game::kPrimarySkillCount); ++k) {
                 if (!read(&primary, 1, 15)) return false;
                 p[0x32D + k] = primary;
             }
@@ -181,22 +192,23 @@ ScenarioResult ReadScenario(MapFile& f, MapHeader& h, ScenarioState& s, const Sc
     if (!ApplyMapHeaderAvailability(h, s)) return ScenarioResult::Unsupported;
     s.mapWidth = s.mapHeight = h.Size();
     if (ctx.mapKind < 1)
-        for (int i = 128; i < kHeroCount; ++i) s.heroOwner[size_t(i)] = 0x40;
+        for (int i = kRoeHeroBits; i < kHeroCount; ++i) s.heroOwner[size_t(i)] = kHeroOwnerUnavailable;
 
     // §3.2 Banned artifacts.
     for (int i = 0; i < kArtifactCount; ++i) s.artifactBanned[size_t(i)] = arts[size_t(i)].disabled;
     if (ctx.mapKind < 2)
-        for (int i = ctx.mapKind >= 1 ? 0x81 : 0x7F; i < kArtifactCount; ++i) s.artifactBanned[size_t(i)] = 1;
+        for (int i = ctx.mapKind >= 1 ? kFirstSodArtifact : kFirstAbArtifact; i < kArtifactCount; ++i)
+            s.artifactBanned[size_t(i)] = 1;
     const int32_t version = h.Version();
     if (version != kVersionRoE) {
-        uint8_t buf[18] = {};  // [EBP-0x70]: stale stack bytes in the original after a short read
+        uint8_t buf[(kArtifactCount + 7) / 8] = {};  // 18, [EBP-0x70]: stale stack bytes in the original after a short read
         std::bitset<kArtifactCount> bits;
         if (version == kVersionAB) {
             for (int i = 0; i < kArtifactCount; ++i) bits[size_t(i)] = arts[size_t(i)].comboIndex != -1;
-            f.Read(buf, 17);
-            for (int i = 0; i < 129; ++i) bits[size_t(i)] = Bit(buf, i);
+            f.Read(buf, (kFirstSodArtifact + 7) / 8);
+            for (int i = 0; i < kFirstSodArtifact; ++i) bits[size_t(i)] = Bit(buf, i);
         } else {
-            f.Read(buf, 18);
+            f.Read(buf, (kArtifactCount + 7) / 8);
             for (int i = 0; i < kArtifactCount; ++i) bits[size_t(i)] = Bit(buf, i);
         }
         for (int i = 0; i < kArtifactCount; ++i)
@@ -204,7 +216,7 @@ ScenarioResult ReadScenario(MapFile& f, MapHeader& h, ScenarioState& s, const Sc
     }
 
     // §3.3 Spells and skills.
-    auto fromArtifact = [&](int sp) { return ((spells[size_t(sp)].flags >> 13) & 1) != 0; };  // 0x2000
+    auto fromArtifact = [&](int sp) { return ((spells[size_t(sp)].flags >> kSpellFlagFromArtifact) & 1) != 0; };
     if (version == kVersionRoE || version == kVersionAB) {
         for (int sp = 0; sp < kHeroSpellCount; ++sp) s.disabledSpells[size_t(sp)] = fromArtifact(sp) ? 1 : 0;
         s.bannedSkills.fill(0);

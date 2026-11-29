@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/ai_value.h"
 #include "h3/adv/new_day.h"
 #include "h3/combat/attack.h"
@@ -13,8 +14,12 @@ namespace h3::adv {
 
 namespace {
 
-constexpr int32_t kArchangel = 13, kBlackKnight = 66;
-constexpr int32_t kSpellbook = 0, kBallista = 4, kAmmoCart = 5, kFirstAidTent = 6;  // artifacts
+constexpr int32_t kArchangel = content::Raw(content::CreatureId::Archangel);
+constexpr int32_t kBlackKnight = content::Raw(content::CreatureId::BlackKnight);
+constexpr int32_t kSpellbook = content::Raw(content::ArtifactId::Spellbook), kBallista = content::Raw(content::ArtifactId::Ballista),
+                  kAmmoCart = content::Raw(content::ArtifactId::AmmoCart),
+                  kFirstAidTent = content::Raw(content::ArtifactId::FirstAidTent);  // artifacts
+constexpr size_t kGoldIndex = content::Raw(content::Resource::Gold);
 constexpr size_t kSpellbookSlot = 17;
 constexpr int kSpellCount = 70;
 constexpr uint32_t kLuckCheat = 0x00400000, kMoraleCheat = 0x00800000, kSpeedCheat = 0x01000000;
@@ -64,13 +69,13 @@ int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused)
     bool cheatUsed = false;
     if (is("ajpgevavgl") && hero) {  // nwctrinity
         cheatUsed = true;
-        for (int slot = 0; slot < 7; ++slot)
+        for (int slot = 0; slot < game::kArmySlotCount; ++slot)
             if (hero->armyTypes[slot] == -1)
                 game::ArmyGroupAdd(hero->armyTypes, hero->armyCounts, kArchangel, 5, slot);  // armyGroup::add GOG 0x44ace0
         bottom();
     } else if (is("ajpntragf") && hero) {  // nwcagents
         cheatUsed = true;
-        for (int slot = 0; slot < 7; ++slot)
+        for (int slot = 0; slot < game::kArmySlotCount; ++slot)
             if (hero->armyTypes[slot] == -1) game::ArmyGroupAdd(hero->armyTypes, hero->armyCounts, kBlackKnight, 10, slot);
         bottom();
     } else if (is("ajpybgfbsthaf") && hero) {  // nwclotsofguns
@@ -95,7 +100,7 @@ int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused)
             capped = int32_t(uint32_t(hero->experience) + uint32_t(increment)) > *cap;
         }
         if (!game::GiveExperience(*hero, increment, true, *w.level)) return Refuse(refused, "checkAdvCheatCode: giveExperience");
-        if (capped && hero->owner >= 0 && hero->owner < 8 && w.level->localHuman[size_t(hero->owner)]) {
+        if (capped && hero->owner >= 0 && hero->owner < game::kPlayerCount && w.level->localHuman[size_t(hero->owner)]) {
             const std::string& f = w.general && kTextExperienceLimit < w.general->size() ? (*w.general)[kTextExperienceLimit]
                                                                                        : std::string();
             char buf[1024];
@@ -145,7 +150,7 @@ int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused)
         redraw();
     } else if (is("ajpgurpbafgehpg")) {  // nwctheconstruct
         cheatUsed = true;
-        for (size_t r = 0; r < player.resources.size(); ++r) player.resources[r] += r == 6 ? 100000 : 100;
+        for (size_t r = 0; r < player.resources.size(); ++r) player.resources[r] += r == kGoldIndex ? 100000 : 100;
         if (w.updateResourceDisplay) w.updateResourceDisplay();
     } else if (is("ajpoyhrcvyy")) {  // nwcbluepill
         cheatUsed = true;

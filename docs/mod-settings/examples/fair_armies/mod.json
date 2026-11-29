@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "id": "fair_armies",
+  "version": "2.1.0",
+  "author": "Example Author",
+  "defaultLanguage": "en",
+  "game": ">=1.0",
+  "network": "all",
+  "dependencies": [],
+
+  "settings": {
+    "version": 2,
+    "options": [
+      { "key": "creatureStats", "type": "table", "scope": "rule", "lockable": true,
+        "rows": { "domain": "creature", "filter": { "native": true, "neutral": true, "warMachines": false },
+                  "groupBy": "faction" },
+        "columns": [
+          { "key": "attack",    "type": "int", "min": 0, "max": 99,    "default": { "content": "attack" },    "bind": "creature.attack" },
+          { "key": "defense",   "type": "int", "min": 0, "max": 99,    "default": { "content": "defense" },   "bind": "creature.defense" },
+          { "key": "damageMin", "type": "int", "min": 1, "max": 999,   "default": { "content": "damageMin" }, "bind": "creature.damageMin" },
+          { "key": "damageMax", "type": "int", "min": 1, "max": 999,   "default": { "content": "damageMax" }, "bind": "creature.damageMax" },
+          { "key": "hitPoints", "type": "int", "min": 1, "max": 9999,  "default": { "content": "hitPoints" }, "bind": "creature.hitPoints" },
+          { "key": "speed",     "type": "int", "min": 1, "max": 30,    "default": { "content": "speed" },     "bind": "creature.speed" },
+          { "key": "growth",    "type": "int", "min": 0, "max": 99,    "default": { "content": "growth" },    "bind": "creature.growth" },
+          { "key": "costGold",  "type": "int", "min": 0, "max": 99999, "step": 5, "default": { "content": "cost.gold" }, "bind": "creature.cost.gold" }
+        ],
+        "check": [ { "id": "damage", "column": "damageMin", "le": { "column": "damageMax" } } ] },
+
+      { "key": "factionGrowth", "type": "table", "scope": "rule",
+        "rows": { "domain": "faction", "filter": { "playable": true } },
+        "columns": [
+          { "key": "growthPercent", "type": "int", "unit": "percent", "min": 50, "max": 200, "step": 5, "default": 100 },
+          { "key": "dwellingCostPercent", "type": "int", "unit": "percent", "min": 50, "max": 200, "step": 5, "default": 100 }
+        ] },
+
+      { "key": "diplomacyCostPercent", "type": "int", "control": "field", "unit": "percent", "scope": "rule",
+        "min": 50, "max": 300, "step": 10, "default": 100 },
+      { "key": "necromancyCap", "type": "int", "control": "field", "scope": "rule",
+        "min": 0, "max": 10000, "step": 50, "default": 0, "zeroLabel": true },
+      { "key": "neutralGrowth", "type": "bool", "scope": "rule", "default": true, "midGame": true },
+      { "key": "ballista", "type": "enum", "control": "radio", "scope": "rule",
+        "values": ["original", "sturdy"], "default": "original", "sinceVersion": 2, "absentValue": "original" },
+
+      { "key": "markChanged", "type": "bool", "scope": "ui", "default": true },
+      { "key": "markColour", "type": "color", "scope": "ui", "default": "H3Orange",
+        "enabledIf": { "option": "markChanged", "eq": true } }
+    ],
+
+    "layout": [
+      { "group": "creatures", "items": [
+        { "page": "creatureStats", "items": ["creatureStats"] },
+        { "page": "factionGrowth", "items": ["factionGrowth"] } ] },
+      { "group": "economy", "items": ["diplomacyCostPercent", "necromancyCap", "neutralGrowth"] },
+      { "group": "battle", "items": ["ballista"] },
+      { "group": "display", "items": ["markChanged", "markColour"] }
+    ],
+
+    "presets": [
+      { "id": "tournament", "values": {
+        "diplomacyCostPercent": 150, "necromancyCap": 500, "neutralGrowth": false, "ballista": "sturdy",
+        "creatureStats": { "rows": {
+          "0":  { "hitPoints": 12 },
+          "1":  { "hitPoints": 12 },
+          "3":  { "costGold": 140 },
+          "11": { "speed": 8 },
+          "13": { "attack": 28, "defense": 28 } } } } },
+      { "id": "light", "values": { "diplomacyCostPercent": 120 } }
+    ],
+
+    "migrations": [
+      { "from": 1, "to": 2,
+        "rename": { "diplomacyCost": "diplomacyCostPercent" },
+        "multiply": { "diplomacyCostPercent": 10 },
+        "drop": ["oldBallistaFix"] }
+    ]
+  }
+}

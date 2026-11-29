@@ -22,7 +22,7 @@ namespace h3::save {
 struct LoadContext {
     // Inputs.
     // The players' human flags (playersInfo +0xE2) before the load: game::load does not touch them.
-    std::array<uint8_t, 8> previousHuman{};
+    std::array<uint8_t, game::kPlayerCount> previousHuman{};
     int32_t g69959c = 0;      // [0x69959c] (0x6985c4): when 0, the viewing player follows the current player
     int32_t viewPlayer = 0;   // [0x6977dc] (0x6967fc) before the load
     const std::vector<game::ObjectTypeTraits>* objectTypes = nullptr;  // exitTop (setupAdjacentMons)
@@ -38,7 +38,7 @@ struct LoadContext {
     int32_t version = 0;    // the save's version
     LoadReadContext read;   // the reading's (rand() calls)
     // The saved human flags go to the global [0x69fe00] (0x69ee1c) instead (8 dwords).
-    std::array<uint32_t, 8> humanFlags{};
+    std::array<uint32_t, game::kPlayerCount> humanFlags{};
     int32_t mapWidth = 0, mapHeight = 0;    // [0x6783c8], [0x6783cc]: the map size (mapInfo +0x18)
     uint8_t currentPlayerMask = 0;          // [0x69cd10] (0x69bd34): 1 << currentPlayer
     uint8_t viewPlayerMask = 0;             // [0x69cd08] (0x69bd2c): 1 << viewPlayer
@@ -46,7 +46,7 @@ struct LoadContext {
     // The active player [0x69ccfc] (0x69bd20) is players + currentPlayer (no range check).
     // game::setupShipyards: per player (playerData +0x8c), the packed positions (x:10, y:10 at 16, z:4 at 26; the
     // other bits are stack garbage, 0 here) of the shipyard entrances it owns, levels, rows, columns.
-    std::array<std::vector<uint32_t>, 8> shipyards;
+    std::array<std::vector<uint32_t>, game::kPlayerCount> shipyards;
     adv::AiTerrainStats terrain;            // aiExamineMap
     std::string error;                      // why the load failed
 };

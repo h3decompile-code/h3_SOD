@@ -38,9 +38,9 @@ constexpr int kAdventureHelpBlock = 4;
 constexpr int kTextAlreadyBuilt = 224, kTextHall = 593;
 
 const char* HallInfo(const ScreenWorld& w, int line) { return TextLine(w.db->texts, game::TextFileId::HallInfo, line); }
-
+using namespace hall_ids;  // the building ids (hall.h)
 // The buildings whose slots answer hovers and clicks (the handler's case lists: not 20, 26, 27, 28, 29).
-bool HallBuilding(int b) { return b >= 0 && b <= 43 && b != 20 && b != 26 && b != 27 && b != 28 && b != 29; }
+bool HallBuilding(int b) { return b >= 0 && b <= kLastBuilding && b != kShip && b != kGrail && b != kDecor27 && b != kDecor28 && b != kDecor29; }
 }  // namespace
 
 HallWindow::HallWindow(ScreenWorld& w, TownManagerState& t, int which) : AdvPopup(w, 0, 0, 800, 600, 0), town(t) {
@@ -131,13 +131,13 @@ int HallWindow::WindowHandler(Message& msg) {
                     world.G(Format1(HallInfo(world, 4), BuildingName(world.db->texts, t.type, building)));
                 } else if (!(town.canBuild & bit)) {
                     bool done = false;
-                    if (building == 13) {
+                    if (building == kCapitol) {
                         const std::optional<bool> capitol = town::HasCapitol(*world.game, t.owner);
                         if (!capitol) world.Refuse(__LINE__);
                         if (capitol.value_or(false)) world.G(HallInfo(world, 0)), done = true;
-                    } else if (building == 6) {
+                    } else if (building == kShipyard) {
                         // town::canBuildDock GOG 0x5bf4e0: the town has a boat site.
-                        if (t.boatX == 0xff) world.G(HallInfo(world, 1)), done = true;
+                        if (t.boatX == game::kNoDock) world.G(HallInfo(world, 1)), done = true;
                     }
                     if (!done) {
                         const std::optional<bool> ever = town::CanEverBuild(t, building, *world.game, *world.townConstants);

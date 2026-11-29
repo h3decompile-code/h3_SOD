@@ -3,15 +3,25 @@
 // 0x532520..).
 #include "h3/rmg/generator.h"
 #include "h3/rmg/line_painter.h"
+#include "h3/rmg/rmg_ids.h"
 
 namespace h3::rmg {
 
 namespace {
 
-constexpr int32_t kTerrainSnow = 3, kTerrainWater = 8, kTerrainRock = 9;
-constexpr int32_t kObjLithOneWayEntrance = 43, kObjLithOneWayExit = 44, kObjLithTwoWay = 45, kObjMine = 53,
-                  kObjUndergroundGate = 103, kObjWaterWheel = 109, kObjLake = 126, kObjMountain = 134,
-                  kObjRiverDelta = 143;
+using O = content::ObjectType;
+constexpr int32_t kTerrainSnow = kRmgTerrainSnow, kTerrainWater = kRmgTerrainWater, kTerrainRock = kRmgTerrainRock;
+constexpr int32_t kObjLithOneWayEntrance = content::Raw(O::MonolithOneWayEntrance),
+                  kObjLithOneWayExit = content::Raw(O::MonolithOneWayExit),
+                  kObjLithTwoWay = content::Raw(O::MonolithTwoWay), kObjMine = content::Raw(O::Mine),
+                  kObjUndergroundGate = content::Raw(O::SubterraneanGate), kObjWaterWheel = content::Raw(O::WaterWheel),
+                  kObjLake = content::Raw(O::Lake), kObjMountain = content::Raw(O::Mountain),
+                  kObjRiverDelta = content::Raw(O::RiverDelta);
+constexpr int32_t kGemsMine = content::Raw(content::Resource::Gems);  // a mine's subtype is its resource
+// The river-layer line types the generator paints (ERmgRiverType).
+constexpr int32_t kRiverClear = 1, kRiverIcy = 2;
+constexpr int32_t kCardinalCount = kRmgDirectionCount / kRmgCardinalStep;  // 4: E, S, W, N
+constexpr uint8_t kCardinalMask = (1 << kCardinalCount) - 1;  // MapCell::blockedDirections: a bit per cardinal
 
 // type_road_map over one level (setTile 0x532360, setLineType 0x5323d0, getTile 0x532410, getLineType 0x532480,
 // getTerrain 0x5324b0, getSize 0x532790).
@@ -106,12 +116,12 @@ void Generator::BuildRoadCostMap(MapPosition position) {
         const MapCell& c = Item(position);
         const int32_t positionCost = c.cost;
         const bool currentHasRoad = c.roadType != 0;
-        int32_t direction = 8;
+        int32_t direction = kRmgDirectionCount;
         if (c.objectEntrance) {
             if (c.objects.empty()) throw NotReproduced{"entrance without object"};
             const map::ObjectTypeRecord& t = Type(c.objects[0]);
             const game::ObjectTypeTraits& traits = Traits(t.type);
-            if (!traits.exitTop && !traits.canBeRemoved) direction = 5;
+            if (!traits.exitTop && !traits.canBeRemoved) direction = kRmgDirectionNorthWest;
             auto viaMonoliths = [&](const std::vector<Object*>& monoliths) {
                 for (Object* destination : monoliths) {
                     if (Type(destination).subtype != t.subtype) continue;
@@ -222,7 +232,7 @@ void Generator::CreateRiverToJoin(MapPosition source) {
     MapCell* c = &Item(source);
     c->SetMovement(0, -1, -1, -1);
     const bool sourceIsSnow = c->terrain == kTerrainSnow;
-    const int32_t riverType = sourceIsSnow ? 2 : 1;
+    const int32_t riverType = sourceIsSnow ? kRiverIcy : kRiverClear;
     MapPosition position, next;
     while (!open.empty()) {
         position = open.back();
@@ -230,7 +240,7 @@ void Generator::CreateRiverToJoin(MapPosition source) {
         open.pop_back();
         c = &Item(position);
         const int32_t positionCost = c->cost;
-        for (int32_t d = 0; d < 8; d += 2) {
+        for (int32_t d = 0; d < kRmgDirectionCount; d += kRmgCardinalStep) {
             next = Step(position, d);
             if (next.x < 0 || next.x >= width || next.y < 0 || next.y >= height) continue;
             c = &Item(next);
@@ -260,14 +270,15 @@ void Generator::CreateRiverToJoin(MapPosition source) {
 
 void Generator::MarkRiverCoastTarget(MapPosition position, int32_t direction) {
     auto inside = [&](const MapPosition& p) { return !(p.x < 0 || p.x > width || p.y < 0 || p.y >= height); };
-    MapPosition point = Step(position, (direction + 2) & 7);
-    const int32_t sx = kRmgDirections[(direction - 2) & 7][0], sy = kRmgDirections[(direction - 2) & 7][1];
+    MapPosition point = Step(position, (direction + kRmgCardinalStep) & kRmgDirectionMask);
+    const int32_t sx = kRmgDirections[(direction - kRmgCardinalStep) & kRmgDirectionMask][0],
+                  sy = kRmgDirections[(direction - kRmgCardinalStep) & kRmgDirectionMask][1];
     for (int32_t i = 0; i < 3; ++i) {
         if (!inside(point)) return;
         if (Item(point).terrain != kTerrainWater) return;
         point.x += sx, point.y += sy;
     }
-    point = Step(position, (direction + 1) & 7);
+    point = Step(position, (direction + 1) & kRmgDirectionMask);
     for (int32_t i = 0; i < 3; ++i) {
         if (!inside(point)) return;
         const MapCell& c = Item(point);
@@ -282,7 +293,8 @@ void Generator::MarkRiverCoastTarget(MapPosition position, int32_t direction) {
         if (c->terrain == kTerrainWater || c->objectEntrance) return;
         point = Step(point, direction);
     }
-    c->blockedDirections = uint8_t((c->blockedDirections | (1 << (((direction - 4) >> 1) & 3))) & 15);
+    const int32_t opposite = ((direction - kRmgHalfTurn) >> 1) & (kCardinalCount - 1);
+    c->blockedDirections = uint8_t((c->blockedDirections | (1 << opposite)) & kCardinalMask);
     c->riverOutletTarget = true;
 }
 
@@ -292,7 +304,7 @@ void Generator::MarkRiverOutletTargets() {
         for (p.y = 0; p.y < height; ++p.y)
             for (p.x = 0; p.x < width; ++p.x)
                 if (Item(p).terrain == kTerrainWater)
-                    for (int32_t d = 0; d < 8; d += 2) MarkRiverCoastTarget(p, d);
+                    for (int32_t d = 0; d < kRmgDirectionCount; d += kRmgCardinalStep) MarkRiverCoastTarget(p, d);
     for (p.z = 0; p.z < levels; ++p.z) {
         for (p.y = 0; p.y < height; ++p.y) {
             Item(0, p.y, p.z).riverOutletTarget = true;
@@ -315,7 +327,7 @@ void Generator::CreateRiverToOutlet(MapPosition source) {
     MapCell* c = &Item(source);
     c->SetMovement(0, -1, -1, -1);
     const bool sourceIsSnow = c->terrain == kTerrainSnow;
-    const int32_t riverType = sourceIsSnow ? 2 : 1;
+    const int32_t riverType = sourceIsSnow ? kRiverIcy : kRiverClear;
     --source.y;
     open.push_back(source);
     costs.push_back(0);
@@ -333,7 +345,7 @@ void Generator::CreateRiverToOutlet(MapPosition source) {
         open.pop_back();
         c = &Item(position);
         const int32_t positionCost = c->cost;
-        for (direction = 0; direction < 8; direction += 2) {
+        for (direction = 0; direction < kRmgDirectionCount; direction += kRmgCardinalStep) {
             next = Step(position, direction);
             if (next.x < 0 || next.x >= width || next.y < 0 || next.y >= height) continue;
             c = &Item(next);
@@ -343,7 +355,7 @@ void Generator::CreateRiverToOutlet(MapPosition source) {
             int32_t nextCost = positionCost + (rng.Next() & 31) + 1;
             if (c->roadType) nextCost += 30;
             if (nextCost >= c->cost) continue;
-            const int32_t opposite = ((direction - 4) >> 1) & 3;
+            const int32_t opposite = ((direction - kRmgHalfTurn) >> 1) & (kCardinalCount - 1);
             if (c->blockedDirections & (1 << opposite)) continue;
             c->SetMovement(nextCost, position.x, position.y, position.z);
             InsertWorkItem(open, costs, next, nextCost);
@@ -359,7 +371,7 @@ void Generator::CreateRiverToOutlet(MapPosition source) {
     RiverView view(*this, next.z);
     LinePainter painter(&view, RiverPatterns(), riverType, Tile(next), rng);
     if (c->blockedDirections) {
-        for (direction = 0; direction < 4; ++direction)
+        for (direction = 0; direction < kCardinalCount; ++direction)
             if (c->blockedDirections & (1 << direction)) break;
         static const int32_t kDeltaOffsets[4][2] = {{4, 1}, {1, 4}, {-2, 1}, {1, -2}};  // 0x69ce28
         static const int32_t kLandDeltaIndex[4] = {2, 0, 3, 1};                         // 0x6409a0
@@ -373,7 +385,7 @@ void Generator::CreateRiverToOutlet(MapPosition source) {
         if (index == deltas.size()) return;
         Object* delta = NewObject(deltas[index]);
         AddObject(delta, {next.x + kDeltaOffsets[direction][0], next.y + kDeltaOffsets[direction][1], next.z});
-        next = Step(next, direction * 2);
+        next = Step(next, direction * kRmgCardinalStep);
         painter.DrawTo(Tile(next));
         c = &Item(next);
         c->riverOutletTarget = true;
@@ -391,7 +403,7 @@ void Generator::CreateRiverToOutlet(MapPosition source) {
 void Generator::MarkRiverJoinTargets() {
     for (Object* o : objects) {
         const map::ObjectTypeRecord& t = Type(o);
-        if (t.type == kObjMountain || t.type == kObjLake || (t.type == kObjMine && t.subtype == 5)) {
+        if (t.type == kObjMountain || t.type == kObjLake || (t.type == kObjMine && t.subtype == kGemsMine)) {
             MapPosition p = o->position;
             int32_t ox, oy;
             if (t.hasEntrance) ox = t.entranceX, oy = t.entranceY;

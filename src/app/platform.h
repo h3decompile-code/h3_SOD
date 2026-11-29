@@ -83,6 +83,12 @@ public:
     // The F1/F4 condition of the keyboard handler (the window manager is open, the chat line has no focus).
     std::function<bool()> windowManagerOpen;
     std::vector<ScriptStep> script;
+    // The control API's input (app/control): a step queued after the script's, run the same way.
+    void QueueInput(const ScriptStep& s) { script.push_back(s); }
+    size_t ScriptPending() const { return script.size() - scriptAt_; }
+    // Called at the end of every Pump, before the quit check (the control API's safe point: between messages). Unset
+    // unless h3_game runs with --control.
+    std::function<void()> onPump;
     std::function<void(const std::string&)> log;
     bool quit = false;
     // appWndProc's WM_CLOSE (the close box, Alt+F4): asked once the pending messages are dispatched (the original asks
@@ -119,7 +125,7 @@ public:
     const std::vector<uint16_t>& Frame() const { return frame_; }
 
 private:
-    static long __stdcall WndProc(void* hwnd, unsigned msg, unsigned wp, long lp);
+    static intptr_t __stdcall WndProc(void* hwnd, unsigned msg, uintptr_t wp, intptr_t lp);  // WNDPROC
     class MenuCalls : public h3::ui::MenuApi {
     public:
         explicit MenuCalls(Platform& p) : p_(p) {}
@@ -138,7 +144,7 @@ private:
     MenuCalls menus_{*this};
     std::vector<unsigned> commands_;  // WM_COMMAND's wParams not run yet
     bool closePending_ = false;  // a WM_CLOSE not asked yet
-    long Handle(unsigned msg, unsigned wp, long lp);
+    intptr_t Handle(unsigned msg, uintptr_t wp, intptr_t lp);
     void RunScript();
     void Show();  // frame_ from primary_ with the pointer (and the frame counter) to the output
     void Paint();

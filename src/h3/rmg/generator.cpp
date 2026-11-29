@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "h3/rmg/generator.h"
+#include "h3/rmg/rmg_ids.h"
 
 #include "h3/res/gzip_writer.h"
 
@@ -12,21 +13,35 @@ namespace h3::rmg {
 
 namespace {
 
-constexpr int32_t kTerrainWater = 8;
+constexpr int32_t kTerrainWater = kRmgTerrainWater;
+constexpr int32_t kPlayerIndexMapSize = kRmgPlayerCount + 1;  // Generator::playerIndexMap: +1-based template players
+// The two prototypes every generated map lists first.
+constexpr int32_t kObjRandomMonster = content::Raw(content::ObjectType::RandomMonster);
+constexpr int32_t kObjHole = content::Raw(content::ObjectType::Hole);
+// A seer hut's quest and reward kinds as the .h3m stores them.
+constexpr int32_t kQuestArtifacts = 5;
+constexpr int32_t kRewardExperience = 1, kRewardResource = 5, kRewardCreatures = 10;
+// The artifacts a map's banned list always holds (besides the combination artifacts): the SoD's unique pair.
+constexpr size_t kArtVialOfDragonBlood = content::Raw(content::ArtifactId::VialOfDragonBlood);
+constexpr size_t kArtArmageddonsBlade = content::Raw(content::ArtifactId::ArmageddonsBlade);
+constexpr int32_t kWitchHutSkills =  // RMG_WITCH_HUT_ALLOWED_SKILLS
+    0xffff & ~((1 << content::Raw(content::SecondarySkill::Navigation)) |
+               (1 << content::Raw(content::SecondarySkill::Necromancy)));
+constexpr size_t kAbArtifactCount = content::Raw(content::ArtifactId::AngelicAlliance);  // an AB map's 129 artifacts
 
 const char* const kWaterNames[3] = {"None", "normal", "islands"};
-const char* const kPlayerNames[8] = {"red", "blue", "tan", "green", "orange", "purple", "teal", "pink"};
-const char* const kTownNames[9] = {"castle",     "rampart", "tower",      "inferno", "necropolis",
+const char* const kPlayerNames[kRmgPlayerCount] = {"red", "blue", "tan", "green", "orange", "purple", "teal", "pink"};
+const char* const kTownNames[kRmgTownTypeCount] = {"castle",     "rampart", "tower",      "inferno", "necropolis",
                                    "dungeon",    "stronghold", "fortress", "conflux"};
 
 // assignRmgTeams 0x54ab40.
 void AssignTeams(int32_t teamCount, int32_t playerCount, int32_t firstTeam, const uint8_t* players, int8_t* teams,
                  Random& rng) {
-    int32_t perTeam[8] = {};
+    int32_t perTeam[kRmgPlayerCount] = {};
     int32_t team;
-    if (teamCount > 8) throw NotReproduced{"team count"};
+    if (teamCount > kRmgPlayerCount) throw NotReproduced{"team count"};
     for (team = 0; team < teamCount; ++team) perTeam[team] = playerCount / teamCount + (playerCount % teamCount > team);
-    for (int32_t player = 0; player < 8; ++player) {
+    for (int32_t player = 0; player < kRmgPlayerCount; ++player) {
         if (!players[player]) continue;
         int32_t nonempty = 0;
         for (team = 0; team < teamCount; ++team)
@@ -35,7 +50,7 @@ void AssignTeams(int32_t teamCount, int32_t playerCount, int32_t firstTeam, cons
         for (team = 0; team < teamCount; ++team)
             if (perTeam[team] > 0 && --selected < 0) break;
         teams[player] = int8_t(firstTeam + team);
-        if (team >= 8) throw NotReproduced{"team index"};
+        if (team >= kRmgPlayerCount) throw NotReproduced{"team index"};
         --perTeam[team];
     }
 }
@@ -62,29 +77,29 @@ size_t Generator::MapPlayers(size_t selected) {
         }
     }
     std::fill(std::begin(playerIndexMap), std::end(playerIndexMap), -1);
-    int32_t players[8], count = 0;
-    for (int32_t p = 0; p < 8; ++p)
+    int32_t players[kRmgPlayerCount], count = 0;
+    for (int32_t p = 0; p < kRmgPlayerCount; ++p)
         if (fixedHumanPlayers[p]) players[count++] = p;
-    for (int32_t p = 0; p < 8; ++p)
+    for (int32_t p = 0; p < kRmgPlayerCount; ++p)
         if (!fixedHumanPlayers[p]) players[count++] = p;
     std::memcpy(frame, players, sizeof players);
     auto setMap = [&](int32_t index, int32_t player) {
-        if (index < 9) playerIndexMap[index] = player;
+        if (index < kPlayerIndexMapSize) playerIndexMap[index] = player;
         else if (index > 16) throw NotReproduced{"player map"};  // 9..16 are m_opaque0f04, never read
     };
     int32_t slot = 0, player;
     for (player = 0; player < humanPlayerCount; ++player) {
-        while (slot < 8 && !byteAt(0x20 + slot)) ++slot;
+        while (slot < kRmgPlayerCount && !byteAt(0x20 + slot)) ++slot;
         byteAt(0x28 + slot) = 0;
-        if (player >= 8) throw NotReproduced{"player map"};
+        if (player >= kRmgPlayerCount) throw NotReproduced{"player map"};
         int32_t id;
         std::memcpy(&id, frame + 4 * player, 4);
         setMap(++slot, id);
     }
     slot = 0;
     for (; player < humanPlayerCount + computerPlayerCount; ++player) {
-        while (slot < 8 && !byteAt(0x28 + slot)) ++slot;
-        if (player >= 8) throw NotReproduced{"player map"};
+        while (slot < kRmgPlayerCount && !byteAt(0x28 + slot)) ++slot;
+        if (player >= kRmgPlayerCount) throw NotReproduced{"player map"};
         int32_t id;
         std::memcpy(&id, frame + 4 * player, 4);
         setMap(++slot, id);
@@ -191,24 +206,24 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
     if (mapVersion == kMapRoe) description += ", original map";
     else if (mapVersion == kMapAb) description += ", first expansion map";
     else description += ", second expansion map";
-    for (int32_t p = 0; p < 8; ++p) {
+    for (int32_t p = 0; p < kRmgPlayerCount; ++p) {
         if (fixedHumanPlayers[p]) description += std::string(", ") + kPlayerNames[p] + " is human";
         if (townChoices[p] != -1)
             description += std::string(", ") + kPlayerNames[p] + " town choice is " + kTownNames[p];
     }
     w.String(description);
     w.U8(1);
-    if (mapVersion >= 1) w.U8(0);
-    uint8_t canBeHuman[8] = {}, canBeComputer[8] = {};
-    int32_t legalAlignments[8] = {};
-    MapPosition mainTowns[8] = {};
+    if (mapVersion >= kMapAb) w.U8(0);
+    uint8_t canBeHuman[kRmgPlayerCount] = {}, canBeComputer[kRmgPlayerCount] = {};
+    int32_t legalAlignments[kRmgPlayerCount] = {};
+    MapPosition mainTowns[kRmgPlayerCount] = {};
     int32_t generatedHumanTowns = 0;
     for (auto& zp : zones) {
         const Zone& zone = *zp;
         const TemplateZone& tz = *zone.templateZone;
         int32_t player = tz.playerIndex;
         if (player < 0) continue;
-        if (player >= 8) throw NotReproduced{"template player index"};
+        if (player >= kRmgPlayerCount) throw NotReproduced{"template player index"};
         player = playerIndexMap[player + 1];
         if (player < 0 || !zone.hasPrimaryTown) continue;
         if (tz.kind == kZoneHuman && !canBeHuman[player]) {
@@ -223,7 +238,7 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
         legalAlignments[player] |= int32_t(1u << (uint32_t(zone.alignment) & 31));
     }
     generatedHumanTowns -= humanPlayerCount;
-    int32_t reverse = 7;
+    int32_t reverse = kRmgPlayerCount - 1;
     do {
         if (canBeHuman[reverse] && !fixedHumanPlayers[reverse] && generatedHumanTowns > 0) {
             canBeComputer[reverse] = 1;
@@ -232,12 +247,12 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
         }
     } while (reverse-- != 0);
     computerPlayerCount = humanPlayerCount = 0;
-    for (int32_t p = 0; p < 8; ++p) {
+    for (int32_t p = 0; p < kRmgPlayerCount; ++p) {
         w.U8(canBeHuman[p]);
         w.U8(canBeHuman[p] || canBeComputer[p]);
         w.U8(0);
-        if (mapVersion >= 2) w.U8(0);
-        if (mapVersion >= 1) w.U16(legalAlignments[p]);
+        if (mapVersion >= kMapSod) w.U8(0);
+        if (mapVersion >= kMapAb) w.U16(legalAlignments[p]);
         else w.U8(legalAlignments[p]);
         w.U8(0);
         if (!canBeHuman[p] && !canBeComputer[p]) {
@@ -246,12 +261,12 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
             if (canBeHuman[p]) ++humanPlayerCount;
             else ++computerPlayerCount;
             w.U8(1);
-            if (mapVersion >= 1) w.U8(1), w.U8(-1);
+            if (mapVersion >= kMapAb) w.U8(1), w.U8(-1);
             w.U8(mainTowns[p].x), w.U8(mainTowns[p].y), w.U8(mainTowns[p].z);
         }
         w.U8(0);
         w.U8(-1);
-        if (mapVersion >= 1) w.U8(0), w.U32(0);
+        if (mapVersion >= kMapAb) w.U8(0), w.U32(0);
     }
     w.U8(-1);
     w.U8(-1);
@@ -261,7 +276,7 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
     if (humanTeamCount >= humanPlayerCount && computerTeamCount >= computerPlayerCount) {
         w.U8(0);
     } else {
-        int8_t teams[8] = {};
+        int8_t teams[kRmgPlayerCount] = {};
         humanTeamCount = std::max(humanTeamCount, 1);
         computerTeamCount = std::max(computerTeamCount, 1);
         humanTeamCount = std::min(humanTeamCount, humanPlayerCount);
@@ -269,30 +284,30 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
         AssignTeams(humanTeamCount, humanPlayerCount, 0, canBeHuman, teams, rng);
         AssignTeams(computerTeamCount, computerPlayerCount, humanTeamCount, canBeComputer, teams, rng);
         w.U8(humanTeamCount + computerTeamCount);
-        w.Bytes(teams, 8);
+        w.Bytes(teams, kRmgPlayerCount);
     }
     {
-        std::vector<bool> heroes(mapVersion >= 1 ? 156 : 128);
+        std::vector<bool> heroes(mapVersion >= kMapAb ? kRmgHeroCount : kRmgRoeHeroCount);
         for (size_t h = 0; h < heroes.size(); ++h) heroes[h] = !disabledHeroes[h];
         w.Bits(heroes);
     }
-    if (mapVersion >= 1) w.U32(0);
-    if (mapVersion >= 2) w.U8(0);
+    if (mapVersion >= kMapAb) w.U32(0);
+    if (mapVersion >= kMapSod) w.U8(0);
     w.Zeros(31);
-    std::vector<bool> disabledArtifacts(144);
-    for (size_t a = 0; a < 144; ++a) disabledArtifacts[a] = (*data.artifacts)[a].comboIndex != -1;
-    disabledArtifacts[128] = true;
-    disabledArtifacts[127] = true;
-    if (mapVersion >= 2) {
+    std::vector<bool> disabledArtifacts(kRmgArtifactCount);
+    for (size_t a = 0; a < kRmgArtifactCount; ++a) disabledArtifacts[a] = (*data.artifacts)[a].comboIndex != -1;
+    disabledArtifacts[kArtArmageddonsBlade] = true;
+    disabledArtifacts[kArtVialOfDragonBlood] = true;
+    if (mapVersion >= kMapSod) {
         w.Bits(disabledArtifacts);
-    } else if (mapVersion >= 1) {
-        disabledArtifacts.resize(129);
+    } else if (mapVersion >= kMapAb) {
+        disabledArtifacts.resize(kAbArtifactCount);
         w.Bits(disabledArtifacts);
     }
-    if (mapVersion >= 2) {
-        w.Bits(std::vector<bool>(70));
-        w.Bits(std::vector<bool>(28));
-        w.Zeros(156);
+    if (mapVersion >= kMapSod) {
+        w.Bits(std::vector<bool>(kRmgHeroSpellCount));
+        w.Bits(std::vector<bool>(kRmgSecondarySkillCount));
+        w.Zeros(kRmgHeroCount);
     }
 }
 
@@ -300,18 +315,18 @@ void Generator::WritePrototype(std::vector<uint8_t>& out, const map::ObjectTypeR
     Writer w{out};
     w.String(map::ObjectImageName(*data.images, t.image));
     for (int mask = 0; mask < 2; ++mask) {
-        uint8_t bytes[6] = {};
+        uint8_t bytes[kRmgFootprintHeight] = {};  // a bit per cell, 8 cells a row
         int32_t bit = 0;
-        for (uint32_t y = 6; y--;)
-            for (int32_t x = 7; x >= 0; --x) {
+        for (uint32_t y = kRmgFootprintHeight; y--;)
+            for (int32_t x = kRmgFootprintWidth - 1; x >= 0; --x) {
                 if (mask ? IsTriggerCell(t, uint32_t(x), y) : IsPassableCell(t, uint32_t(x), y))
                     bytes[bit / 8] |= uint8_t(1 << (bit % 8));
                 ++bit;
             }
-        w.Bytes(bytes, 6);
+        w.Bytes(bytes, kRmgFootprintHeight);
     }
-    w.U16(int32_t(t.terrains & 0x3ff));
-    w.U16(int32_t(t.editorTerrains & 0x3ff));
+    w.U16(int32_t(t.terrains & kRmgTerrainMask));
+    w.U16(int32_t(t.editorTerrains & kRmgTerrainMask));
     w.U32(t.type);
     w.U32(t.subtype);
     w.U8(t.group);
@@ -330,7 +345,7 @@ void Generator::WriteObjectBase(Writer& w, const Object& o) {
 // artifact, flags or never-flee, two reserved bytes.
 void Generator::WriteMonster(Writer& w, const Object& o) {
     WriteObjectBase(w, o);
-    if (mapVersion >= 1) w.U32(o.objectId);
+    if (mapVersion >= kMapAb) w.U32(o.objectId);
     w.U16(o.count);
     w.U8(o.disposition);
     w.U8(0), w.U8(0), w.U8(0);
@@ -341,14 +356,14 @@ void Generator::WriteMonster(Writer& w, const Object& o) {
 // spells (AB: obligatory too), no events, the alignment (SoD: -1), three reserved bytes.
 void Generator::WriteTown(Writer& w, const Object& o) {
     WriteObjectBase(w, o);
-    if (mapVersion >= 1) w.U32(o.objectId);
+    if (mapVersion >= kMapAb) w.U32(o.objectId);
     w.U8(o.player);
     w.U8(0), w.U8(0), w.U8(0), w.U8(0);
     w.U8(o.hasFort);
-    if (mapVersion >= 1) w.Zeros(9);
+    if (mapVersion >= kMapAb) w.Zeros(9);
     w.Zeros(9);
     w.U32(0);
-    if (mapVersion >= 2) w.U8(-1);
+    if (mapVersion >= kMapSod) w.U8(-1);
     w.Zeros(3);
 }
 
@@ -390,7 +405,7 @@ void Generator::WriteBlackBox(Writer& w, const Object& o) {
         w.U8(0);
     } else {
         w.U8(1);
-        if (mapVersion >= 1) w.U16(o.creatureType);
+        if (mapVersion >= kMapAb) w.U16(o.creatureType);
         else w.U8(o.creatureType);
         w.U16(o.creatureCount);
     }
@@ -402,20 +417,20 @@ void Generator::WriteBlackBox(Writer& w, const Object& o) {
 // then one reward: experience, else creatures, else the resource; two reserved bytes.
 void Generator::WriteSeerHut(Writer& w, const Object& o) {
     WriteObjectBase(w, o);
-    if (mapVersion >= 1) {
-        w.U8(5), w.U8(1), w.U16(o.artifact), w.U32(-1), w.U32(0), w.U32(0), w.U32(0);
+    if (mapVersion >= kMapAb) {
+        w.U8(kQuestArtifacts), w.U8(1), w.U16(o.artifact), w.U32(-1), w.U32(0), w.U32(0), w.U32(0);
     } else {
         w.U8(o.artifact);
     }
     if (o.experience > 0) {
-        w.U8(1), w.U32(o.experience);
+        w.U8(kRewardExperience), w.U32(o.experience);
     } else if (o.creatureType != -1) {
-        w.U8(10);
-        if (mapVersion >= 1) w.U16(o.creatureType);
+        w.U8(kRewardCreatures);
+        if (mapVersion >= kMapAb) w.U16(o.creatureType);
         else w.U8(o.creatureType);
         w.U16(o.creatureCount);
     } else {
-        w.U8(5), w.U8(o.resourceType), w.U32(o.resourceCount);
+        w.U8(kRewardResource), w.U8(o.resourceType), w.U32(o.resourceCount);
     }
     w.U16(0);
 }
@@ -425,11 +440,11 @@ void Generator::WriteSeerHut(Writer& w, const Object& o) {
 // (AB), 16 reserved bytes.
 void Generator::WriteHero(Writer& w, const Object& o) {
     WriteObjectBase(w, o);
-    if (mapVersion >= 1) w.U32(o.objectId);
+    if (mapVersion >= kMapAb) w.U32(o.objectId);
     w.U8(-1);
     w.U8(o.heroIndex);
     w.U8(0);
-    if (mapVersion >= 2) {
+    if (mapVersion >= kMapSod) {
         w.U8(o.experience != 0);
         if (o.experience != 0) w.U32(o.experience);
     } else {
@@ -437,9 +452,9 @@ void Generator::WriteHero(Writer& w, const Object& o) {
     }
     w.U8(0), w.U8(0), w.U8(0), w.U8(0), w.U8(0);
     w.U8(-1);
-    if (mapVersion >= 1) {
+    if (mapVersion >= kMapAb) {
         w.U8(0), w.U8(-1);
-        if (mapVersion >= 2) w.U8(0), w.U8(0);
+        if (mapVersion >= kMapSod) w.U8(0), w.U8(0);
         else w.U8(-2);
     }
     w.Zeros(16);
@@ -463,10 +478,10 @@ void Generator::WriteSpellScroll(Writer& w, const Object& o) {
     w.U8(0), w.U8(o.spell), w.U16(0), w.U8(0);
 }
 
-// The witch hut's write: the allowed skills (AB: every skill but Leadership and Necromancy).
+// The witch hut's write: the allowed skills (AB: the first 16 skills but Navigation and Necromancy, 0xefdf).
 void Generator::WriteWitchHut(Writer& w, const Object& o) {
     WriteObjectBase(w, o);
-    if (mapVersion >= 1) w.U32(0xefdf);
+    if (mapVersion >= kMapAb) w.U32(kWitchHutSkills);
 }
 
 // The object's write (a virtual call).
@@ -495,13 +510,13 @@ void Generator::WriteObject(std::vector<uint8_t>& out, const Object& o) {
 void Generator::WriteCell(Writer& w, const MapCell& c) {
     w.U8(c.terrain), w.U8(c.frame), w.U8(c.riverType), w.U8(c.riverFrame), w.U8(c.roadType), w.U8(c.roadFrame);
     int32_t flags = 0;
-    if (c.flipX) flags |= 1;
-    if (c.flipY) flags |= 2;
-    if (c.riverFlipX) flags |= 4;
-    if (c.riverFlipY) flags |= 8;
-    if (c.roadFlipX) flags |= 16;
-    if (c.roadFlipY) flags |= 32;
-    if (c.coastal) flags |= 64;
+    if (c.flipX) flags |= kRmgTileTerrainFlipX;
+    if (c.flipY) flags |= kRmgTileTerrainFlipY;
+    if (c.riverFlipX) flags |= kRmgTileRiverFlipX;
+    if (c.riverFlipY) flags |= kRmgTileRiverFlipY;
+    if (c.roadFlipX) flags |= kRmgTileRoadFlipX;
+    if (c.roadFlipY) flags |= kRmgTileRoadFlipY;
+    if (c.coastal) flags |= kRmgTileCoastal;
     w.U8(flags);
 }
 
@@ -515,9 +530,9 @@ bool Generator::WriteMap(std::vector<uint8_t>& out) {
         for (Prototype* p : list)
             if (int32_t(p->refCount) > 0) p->prototypeIndex = prototypeCount++;
     w.U32(prototypeCount);
-    if (prototypes[71].empty() || prototypes[124].empty()) throw NotReproduced{"reserved prototypes"};
-    WritePrototype(out, *prototypes[71][0]->type);
-    WritePrototype(out, *prototypes[124][0]->type);
+    if (prototypes[kObjRandomMonster].empty() || prototypes[kObjHole].empty()) throw NotReproduced{"reserved prototypes"};
+    WritePrototype(out, *prototypes[kObjRandomMonster][0]->type);
+    WritePrototype(out, *prototypes[kObjHole][0]->type);
     for (auto& list : prototypes)
         for (Prototype* p : list)
             if (int32_t(p->refCount) > 0) WritePrototype(out, *p->type);
@@ -539,7 +554,7 @@ GenerateResult GenerateToFile(GeneratorRequest& request, const GeneratorData& da
     if (request.humanPlayers + request.computerPlayers < 2) request.humanPlayers = 1, request.computerPlayers = 1;
     Generator generator(data, request, strength, seed, rng, progress);
     generator.checkpoint = checkpoint;
-    for (int32_t seat = 0; seat < 8; ++seat) {
+    for (int32_t seat = 0; seat < kRmgPlayerCount; ++seat) {
         if (request.humanSeats[seat]) generator.fixedHumanPlayers[seat] = 1;
         generator.townChoices[seat] = request.townChoices[seat];
     }

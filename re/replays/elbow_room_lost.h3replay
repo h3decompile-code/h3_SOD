@@ -1,0 +1,65 @@
+h3replay 1
+# Source of elbow_room_lost.h3replay: a small standard map played with end turns until the computers take the
+# human's town (day 14: two sieges, the lost game's end).
+map Elbow Room.h3m sha256=18ea088f2fc4b58ffe5fed9bde8904f36d8e2d34f07e8501e04609115e149700
+exe sha256=47544156309af1c0f6f670a6fea21cc0f13fd610cc6fafd00608dbe78c6f35c1
+in click 620 70
+in click 650 70
+in click 495 553
+hash turn d=1 p=0 08ab174a2864dcf3
+in key 0x1c
+in key 0x12
+in key 0x1c
+hash turn d=2 p=0 474b89c821c6c4e0
+in key 0x12
+in key 0x1c
+hash turn d=3 p=0 f580e2f9674e5e4d
+in key 0x12
+in key 0x1c
+hash turn d=4 p=0 3c806f4cfbc3d033
+in key 0x12
+in key 0x1c
+hash turn d=5 p=0 f9a8fc858c6529af
+in key 0x12
+in key 0x1c
+hash turn d=6 p=0 acb4e3816c65144e
+in key 0x12
+in key 0x1c
+hash turn d=7 p=0 a49c37c00948a39d
+in key 0x12
+in key 0x1c
+hash turn d=8 p=0 0b6b4106f09c3bac
+in key 0x1c
+in key 0x12
+in key 0x1c
+hash turn d=9 p=0 ba02083951480743
+in key 0x12
+in key 0x1c
+hash turn d=10 p=0 cc2efc1838e91ee2
+in key 0x12
+in key 0x1c
+hash turn d=11 p=0 9066fc63310cee7c
+in key 0x12
+in key 0x1c
+hash turn d=12 p=0 c91ce786decf6317
+in key 0x12
+in key 0x1c
+hash turn d=13 p=0 13699f62112d4693
+in key 0x12
+in key 0x1c
+hash turn d=14 p=0 0c6457e2350536fe
+in key 0x12
+in key 0x1c
+hash turn d=14 p=7 a0ed9d14c11c7210
+hash battle n=1 r=0 f1a8237bf8cf2025
+in key 0x1e
+in key 0x1e
+in key 0x1e
+in idle 3
+hash battle n=1 r=1 cccfdd952d382b05
+in idle 5
+in key 0x1c
+in key 0x1c
+in key 0x1c
+in click 351 413
+end game over (day 14) (Run returned 0)

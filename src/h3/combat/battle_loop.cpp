@@ -16,16 +16,31 @@
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
 #include "h3/game/hero_level.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kArchangel = 0x0d, kMasterGenie = 0x25, kPitLord = 0x33, kHarpy = 0x48, kHarpyHag = 0x49;
-constexpr int32_t kOgreMage = 0x5b, kIceElemental = 0x7b, kMagmaElemental = 0x7d, kStormElemental = 0x7f;
-constexpr int32_t kEnergyElemental = 0x81, kFaerieDragon = 0x86;
-constexpr int32_t kBallista = 0x92, kFirstAidTent = 0x93;
-constexpr int kShacklesOfWar = 0x7d, kFirstAidSkill = 27, kBallisticsSkill = 10;
+constexpr int32_t kArchangel = Raw(CreatureId::Archangel), kMasterGenie = Raw(CreatureId::MasterGenie),
+                  kPitLord = Raw(CreatureId::PitLord), kHarpy = Raw(CreatureId::Harpy),
+                  kHarpyHag = Raw(CreatureId::HarpyHag);
+constexpr int32_t kOgreMage = Raw(CreatureId::OgreMage), kIceElemental = Raw(CreatureId::IceElemental),
+                  kMagmaElemental = Raw(CreatureId::MagmaElemental), kStormElemental = Raw(CreatureId::StormElemental);
+constexpr int32_t kEnergyElemental = Raw(CreatureId::EnergyElemental), kFaerieDragon = Raw(CreatureId::FaerieDragon);
+constexpr int32_t kBallista = Raw(CreatureId::Ballista), kFirstAidTent = Raw(CreatureId::FirstAidTent);
+constexpr int kShacklesOfWar = Raw(ArtifactId::ShacklesOfWar), kFirstAidSkill = Raw(SecondarySkill::FirstAid),
+              kBallisticsSkill = Raw(SecondarySkill::Ballistics);
+constexpr int32_t kStanding = 2;        // cs_standing: the animation resetCyclingCreatures sets
+constexpr int32_t kAutoResolveRound = 30;  // checkWin: a quick combat past this round is auto-resolved
+constexpr uint8_t kObstacleBlocked = 2;    // obstacleBits: a wall or obstacle
+constexpr int32_t kHalfHexPx = 22;         // army::midX: a two-hex stack's middle is half a hex off its position
+constexpr uint32_t kCaliphSpellFlag = 0x800;  // SpellInfo::flags: a spell the Master Genie may cast
+constexpr int32_t kEffectDelay = 100;      // spellEffect's delay
+constexpr int32_t kPlayers = content::IdTraits<content::PlayerColor>::kOriginalCount;  // 8
+// The arrow towers' hexes (off the field) and the wall sections that hold them.
+constexpr int32_t kLowerTowerHex = 0xfb, kKeepHex = 0xfe, kUpperTowerHex = 0xff;
+constexpr int32_t kSectionUpperTower = 5, kSectionLowerTower = 13, kSectionKeep = 14;
 constexpr int32_t kTextShacklesRetreat = 341, kTextShacklesSurrender = 342;
 constexpr int32_t kTextDefendOne = 121, kTextDefendMany = 122, kTextWaitOne = 137, kTextWaitMany = 138;
 constexpr int32_t kFidget = 1;      // cs_fidget: the animation (+0x3c) resetCyclingCreatures looks for
@@ -50,7 +65,7 @@ int32_t FidgetFrequency(const BattleStack& s) {
 // and the frame is redrawn limited to the marks.
 bool ResetCyclingCreatures(Battle& b) {
     int cycling = 0;
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             const BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if (!(s.info.flags & kStackGone) && s.animation == kFidget) {
@@ -61,11 +76,11 @@ bool ResetCyclingCreatures(Battle& b) {
     if (!cycling) return true;
     BattleView& v = *b.view;
     v.ComputeMaxExtent();
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if (s.info.flags & kStackGone) continue;
-            s.animation = 2;
+            s.animation = kStanding;
             s.animationFrame = 0;
             s.lastAnimationTime = v.Time();
         }
@@ -92,7 +107,7 @@ bool WallStanding(const Battle& b, int32_t target) {
 // checkWin's test: in a quick combat after round 30 the battle is auto-resolved first (autoResolveCombat, again at
 // every check), then combatIsOver.
 std::optional<bool> CheckWin(Battle& b, LoopInputs& in, const CombatContext& c, Random& rng) {
-    if (b.turnNumber > 30) {
+    if (b.turnNumber > kAutoResolveRound) {
         AutoResolveInputs ar;
         ar.heroes = in.heroes;
         ar.cellSpecial = in.cellSpecial;
@@ -109,7 +124,7 @@ std::optional<bool> CheckWin(Battle& b, LoopInputs& in, const CombatContext& c, 
 
 void ResetCycleTimers(Battle& b, uint32_t now, Random& rng) {
     b.heroFidgetTime = {now, now};
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)] && i < kStacksPerSide; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             const int32_t f = FidgetFrequency(s);
@@ -118,12 +133,12 @@ void ResetCycleTimers(Battle& b, uint32_t now, Random& rng) {
 }
 
 bool CombatIsOver(const Battle& b) {
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         if (b.f132b2[size_t(side)] || b.f132b0[size_t(side)]) return true;
         bool any = false;
-        for (int i = 0; i < 20 && !any; ++i) {
+        for (int i = 0; i < kSideStacks && !any; ++i) {
             const BattleStack& s = b.stacks[size_t(side)][size_t(i)];
-            any = s.type != -1 && !(s.info.flags & (kStackGone | kSiegeWeapon));
+            any = s.type != -1 && !(s.info.flags & (uint32_t(kStackGone) | kSiegeWeapon));
         }
         if (!any) return true;
     }
@@ -161,12 +176,12 @@ bool ResetBattleRound(Battle& b, const CombatContext& c, Random& rng, LoopTrace*
     b.vanish.fill(0);
     b.removeDeadCreatures = 0;
     b.castleAttackDone = 0;
-    for (int side = 0; side < 2; ++side) {
-        b.heroReaction[size_t(side)] = b.heroReaction[size_t(2 + side)] = 0;
-        b.reactionPlayed[size_t(side)] = b.reactionPlayed[size_t(2 + side)] = 0;
+    for (int side = 0; side < kSides; ++side) {
+        b.heroReaction[size_t(side)] = b.heroReaction[size_t(kSides + side)] = 0;
+        b.reactionPlayed[size_t(side)] = b.reactionPlayed[size_t(kSides + side)] = 0;
         b.spellsCast[size_t(side)] = 0;
         ++b.turnSinceLastEnchanter[size_t(side)];
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < kSideStacks; ++i) {
             const StackRef r{int8_t(side), int8_t(i)};
             if (b.At(r).type != -1 && !ResetRound(b, r, c, rng)) return false;
         }
@@ -178,7 +193,8 @@ bool ResetBattleRound(Battle& b, const CombatContext& c, Random& rng, LoopTrace*
         if (--o.duration == 0) {
             if (!RemoveObstacle(b, int32_t(i))) return false;
             // A visible battle: the obstacle's dispel effect at its hex (spellEffect(effect, hex, 100, 0)).
-            if (o.dispelEffect != -1 && Shown(b) && !b.view->SpellEffectAtHex(o.dispelEffect, o.anchor, 100, false))
+            if (o.dispelEffect != -1 && Shown(b) &&
+                !b.view->SpellEffectAtHex(o.dispelEffect, o.anchor, kEffectDelay, false))
                 return false;
         }
     }
@@ -191,7 +207,7 @@ bool ResetBattleRound(Battle& b, const CombatContext& c, Random& rng, LoopTrace*
 
 std::optional<bool> UpdateArmyLuckAndMorale(Battle& b, const LoopInputs& in, const CombatContext& c) {
     if ((b.hasArmyGroup[0] || b.hasArmyGroup[1]) && !in.luckWorld) return std::nullopt;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         if (b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
@@ -218,14 +234,14 @@ std::optional<bool> UpdateArmyLuckAndMorale(Battle& b, const LoopInputs& in, con
 
 std::optional<double> FirstAidFactor(const game::HeroState& h, const CombatContext& c) {
     const int8_t skill = h.secSkill[kFirstAidSkill];
-    float f = c.constants->firstAid[size_t(int(skill) + 128)];
+    float f = c.constants->firstAid[size_t(int(skill) + kSignedByteBias)];
     if (skill > 0) {
         if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
         const game::HeroSpecialty& sp = (*c.tables->specialties)[size_t(h.id)];
-        if (sp.type == 0 && sp.bonusId == kFirstAidSkill)
-            f = float((double(float(h.level)) * double(0.05f) + 1.0) * double(f));
+        if (sp.type == Raw(SpecialtyType::Skill) && sp.bonusId == kFirstAidSkill)
+            f = float((double(float(h.level)) * double(kLevelStep) + kOneD) * double(f));
     }
-    return double(f) + 1.0;
+    return double(f) + kOneD;
 }
 
 std::optional<bool> AttackHex(Battle& b, StackRef self, int32_t hex, bool restoreFacing, const CombatContext& c,
@@ -275,7 +291,7 @@ std::optional<std::vector<StackRef>> BerserkTargets(Battle& b, CombatSearch& s, 
     if (!*shoots && !SeedCombatPosition(b, s, self, -1, 0x7f, false, -1, k, c)) return std::nullopt;
     std::vector<StackRef> armies;
     int32_t closest = 0;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         if (b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             const StackRef t{int8_t(side), int8_t(i)};
@@ -304,14 +320,14 @@ std::optional<bool> GoBerserk(Battle& b, CombatSearch& s, StackRef self, int32_t
     const std::optional<std::vector<StackRef>> targets = BerserkTargets(b, s, self, k, c);
     if (!targets) return std::nullopt;
     if (targets->empty()) {
-        b.nextAction = 12;
+        b.nextAction = Raw(BattleAction::Nothing);
         return true;
     }
     const StackRef t = (*targets)[size_t(rng.Range(0, int32_t(targets->size()) - 1))];
     const std::optional<bool> shoots = CanShoot(b, self, StackRef{}, c);
     if (!shoots) return std::nullopt;
     if (*shoots) {
-        b.nextAction = 7;
+        b.nextAction = Raw(BattleAction::Shoot);
         b.nextActionGridIndex = b.At(t).position;
         const int32_t side = b.At(self).side;
         if (b.At(t).side == side) {
@@ -325,7 +341,7 @@ std::optional<bool> GoBerserk(Battle& b, CombatSearch& s, StackRef self, int32_t
 
 namespace {
 
-constexpr int32_t kDemon = 0x30;
+constexpr int32_t kDemon = Raw(CreatureId::Demon);
 
 // combatManager::findDemonicResurrectionTarget(side, hex) GOG 0x5a3e40: on a cell without obstacle bit 1 and without
 // a stack, the corpses from the last back: the side's living creature whose other half (a double-wide corpse: the cell
@@ -333,7 +349,7 @@ constexpr int32_t kDemon = 0x30;
 std::optional<StackRef> DemonicTarget(const Battle& b, int32_t side, int32_t hex) {
     if (!OnField(hex)) return StackRef{};
     const BattleField& f = b.field;
-    if (f.obstacleBits[size_t(hex)] & 2) return StackRef{};
+    if (f.obstacleBits[size_t(hex)] & kObstacleBlocked) return StackRef{};
     if (f.cellSide[size_t(hex)] >= 0) return StackRef{};
     const DeadList& d = b.dead[size_t(hex)];
     if (d.count > kDeadPerHex) return std::nullopt;
@@ -342,7 +358,9 @@ std::optional<StackRef> DemonicTarget(const Battle& b, int32_t side, int32_t hex
         if (d.index[i] < 0 || d.index[i] >= kStacksPerSide) return std::nullopt;
         const StackRef r{d.side[i], d.index[i]};
         if (!(b.At(r).info.flags & kAlive)) continue;
-        auto blocked = [&](int32_t h) { return !OnField(h) || f.cellSide[size_t(h)] >= 0 || (f.obstacleBits[size_t(h)] & 2); };
+        auto blocked = [&](int32_t h) {
+            return !OnField(h) || f.cellSide[size_t(h)] >= 0 || (f.obstacleBits[size_t(h)] & kObstacleBlocked);
+        };
         if (d.second[i] == 0) {
             if (!OnField(hex + 1)) return std::nullopt;
             if (blocked(hex + 1)) continue;
@@ -416,7 +434,7 @@ std::optional<bool> CreatureCastSpell(Battle& b, StackRef self, int32_t hex, Loo
         if (!OnField(hex) || !OnField(s.position)) return std::nullopt;  // m_cells[] read unchecked
         const int32_t targetX = b.squareX[size_t(hex)], targetY = b.squareY[size_t(hex)];
         int32_t myX = b.squareX[size_t(s.position)];
-        if (s.info.flags & kDoubleWide) myX += s.orientation != 0 ? 22 : -22;
+        if (s.info.flags & kDoubleWide) myX += s.orientation != 0 ? kHalfHexPx : -kHalfHexPx;
         const int32_t height = int32_t(s.resources[2]);
         const int32_t myY = b.squareY[size_t(s.position)] - height / 2;
         const bool shouldTurn = targetX > myX && s.orientation == 0;
@@ -449,7 +467,7 @@ std::optional<bool> CreatureCastBody(Battle& b, StackRef self, int32_t hex, Loop
     case kArchangel: {  // army::castResurrect (inlined)
         const int32_t side = ControllingSide(s);
         if (side < 0 || side > 1) return std::nullopt;
-        const std::optional<StackRef> t = ResurrectionTarget(b, 38, side, hex, 1, c);
+        const std::optional<StackRef> t = ResurrectionTarget(b, Raw(SpellId::Resurrection), side, hex, 1, c);
         if (!t) return std::nullopt;
         if (t->Null()) return true;
         const int32_t sample = Shown(b) ? b.view->PlaySound("Resurect.wav") : 0;
@@ -463,16 +481,17 @@ std::optional<bool> CreatureCastBody(Battle& b, StackRef self, int32_t hex, Loop
         if (t.Bad()) return std::nullopt;
         if (t.Null()) return true;
         int count = 0;
-        for (int32_t sp = 10; sp < 70; ++sp) {
-            if (!((*c.spells)[size_t(sp)].flags & 0x800)) continue;
+        // The combat spells: Quicksand .. the last one before the creature abilities (Stone gaze).
+        for (int32_t sp = Raw(SpellId::QuickSand); sp < Raw(SpellId::Stone); ++sp) {
+            if (!((*c.spells)[size_t(sp)].flags & kCaliphSpellFlag)) continue;
             const std::optional<bool> useful = CreatureSpellUseful(b, sp, t, c);
             if (!useful) return std::nullopt;
             count += *useful;
         }
         if (count == 0) return true;
         int pick = rng.Range(1, count);
-        for (int32_t sp = 10; sp < 70; ++sp) {
-            if (!((*c.spells)[size_t(sp)].flags & 0x800)) continue;
+        for (int32_t sp = Raw(SpellId::QuickSand); sp < Raw(SpellId::Stone); ++sp) {
+            if (!((*c.spells)[size_t(sp)].flags & kCaliphSpellFlag)) continue;
             const std::optional<bool> useful = CreatureSpellUseful(b, sp, t, c);
             if (!useful) return std::nullopt;
             if (*useful && --pick == 0) return cast(sp, 6);
@@ -487,11 +506,11 @@ std::optional<bool> CreatureCastBody(Battle& b, StackRef self, int32_t hex, Loop
         if (t->Null()) return true;
         return DemonicResurrection(b, self, *t, c);
     }
-    case kOgreMage: return cast(43, 6);
-    case kIceElemental: return cast(32, 6);
-    case kMagmaElemental: return cast(33, 6);
-    case kStormElemental: return cast(30, 6);
-    case kEnergyElemental: return cast(31, 6);
+    case kOgreMage: return cast(Raw(SpellId::Bloodlust), 6);
+    case kIceElemental: return cast(Raw(SpellId::ProtectionFromWater), 6);
+    case kMagmaElemental: return cast(Raw(SpellId::ProtectionFromEarth), 6);
+    case kStormElemental: return cast(Raw(SpellId::ProtectionFromAir), 6);
+    case kEnergyElemental: return cast(Raw(SpellId::ProtectionFromFire), 6);
     case kFaerieDragon:
         if (!OnField(hex)) return true;
         return cast(s.faerieDragonSpell, s.count * 5);
@@ -513,12 +532,15 @@ std::optional<int32_t> ChooseBallistaTarget(Battle& b, CombatSearch& s, int32_t 
             const StackRef r{int8_t(targetGroup), int8_t(i)};
             const BattleStack& a = b.At(r);
             if (a.info.flags & kStackGone) continue;
-            const int32_t damage = Ftol(double(averageDamage) * DefenderDamageReduction(a, true, c));
+            // A product as in keepAttack (HD's regenerated exe divides, ENG 0x41e39e / 0x41e4da: FixTurretBug).
+            const int32_t damage =
+                Ftol(mod::TowerReducedDamage(double(averageDamage), DefenderDamageReduction(a, true, c)));
             const std::optional<int32_t> loss =
                 LossCombatValue(b, r, p->lowestAttack, p->lowestDefense, true, damage, killsOnly, c);
             if (!loss) return false;
             int32_t value = *loss;
-            const bool cannotAttack = Incapacitated(a) || a.type == 0x93 || a.type == 0x94;
+            const bool cannotAttack =
+                Incapacitated(a) || a.type == Raw(CreatureId::FirstAidTent) || a.type == Raw(CreatureId::AmmoCart);
             int32_t time = 6;
             if (!cannotAttack && a.aiTarget) {
                 const std::optional<int32_t> t = AiTargetTimeAt(b, r, StackSpeed(a), c);
@@ -568,12 +590,12 @@ std::optional<bool> CheckGetAiMove(Battle& b, LoopInputs& in, const CombatContex
         if (proceed) {
             if (b.field.heroes[size_t(1 - side)] && b.field.heroes[size_t(side)]) {
                 int32_t combatValue = 0;
-                for (int32_t slot = 0; slot < 20; ++slot) {
+                for (int32_t slot = 0; slot < kSideStacks; ++slot) {
                     const BattleStack& s = b.stacks[size_t(side)][size_t(slot)];
                     if (s.type < 0 || s.count <= 0) continue;
                     const std::optional<CreatureStats> row = CreatureStatsAt(c, s.type);  // the exe's row past the table (UI round 22)
                     if (!row) return std::nullopt;
-                    combatValue += row->cost[6] * s.count;
+                    combatValue += row->cost[Raw(content::Resource::Gold)] * s.count;
                 }
                 const std::optional<int32_t> cost = SurrenderCost(b, c);
                 if (!cost) return std::nullopt;
@@ -581,20 +603,20 @@ std::optional<bool> CheckGetAiMove(Battle& b, LoopInputs& in, const CombatContex
                 // The offer to buy the army free: only the human is asked (the computer never surrenders).
                 if (human && (!b.field.hasTown || side == 0)) {
                     const int32_t player = b.playerIds[size_t(side)];
-                    if (!in.gold || player > 7) return std::nullopt;
+                    if (!in.gold || player > kPlayers - 1) return std::nullopt;
                     if ((*in.gold)[size_t(player)] >= *cost + 2500 && combatValue > *cost + 2500) {
                         if (!in.answers) return std::nullopt;
                         const std::optional<bool> yes = in.answers->Ask(kTextSaveArmyPrompt);
                         if (!yes) return std::nullopt;
                         if (*yes) {
-                            b.nextAction = 5;
+                            b.nextAction = Raw(BattleAction::Surrender);
                             b.nextActionExtra = *cost;
                             return true;
                         }
                     }
                 }
             }
-            b.nextAction = 4;
+            b.nextAction = Raw(BattleAction::Retreat);
             return true;
         }
     }
@@ -623,13 +645,13 @@ std::optional<bool> ProcessFirstAid(Battle& b, StackRef tent, const CombatContex
         // The visible part (GOG 0x478c5c..): Regener.wav, the log's line (GENERAL_TEXT_FIRST_AID_HEAL_FORMAT 415: the
         // tent's name, the target's, the hit points healed), the regeneration effect (79) over the target, the sample
         // waited for.
-        constexpr int32_t kTextFirstAid = 415, kEffectRegeneration = 79;
+        constexpr int32_t kTextFirstAid = 415, kEffectRegeneration = Raw(MagicAnimation::Regenerate);
         BattleView& v = *b.view;
         const int32_t sample = v.PlaySound("Regener.wav");
         v.Message(FormatGameText(v.GeneralText(kTextFirstAid).c_str(), v.StackName(tent, -1).c_str(),
                                  v.StackName(t, -1).c_str(), healed),
                   true, false);
-        if (!v.SpellEffect(kEffectRegeneration, t, 100, false)) return std::nullopt;
+        if (!v.SpellEffect(kEffectRegeneration, t, kEffectDelay, false)) return std::nullopt;
         v.WaitSound(sample);
     }
     return true;
@@ -716,8 +738,8 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         ResetCycleTimers(b, Shown(b) ? b.view->Time() : in.now, rng);
         if (trace) ++trace->cycleTimers;
     };
-    switch (b.nextAction) {
-    case 1:
+    switch (FromRaw<BattleAction>(b.nextAction)) {
+    case BattleAction::CastSpell:
         b.anyActionTaken = 1;
         if (!ResetCyclingCreatures(b)) return std::nullopt;
         if (!CastSpell(b, b.nextActionExtra, b.nextActionGridIndex, Caster::Hero, b.nextActionGridIndex2, 0, 3,
@@ -726,7 +748,7 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         if (b.At(cur).count < 1) next = true;
         timers();
         break;
-    case 2: {
+    case BattleAction::Walk: {
         b.anyActionTaken = 1;
         if (!ResetCyclingCreatures(b)) return std::nullopt;
         if (!SimpleMove(b, *in.search, cur, b.nextActionGridIndex, true, c, *in.path, rng)) return std::nullopt;
@@ -740,13 +762,13 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         timers();
         break;
     }
-    case 3: {
+    case BattleAction::Defend: {
         BattleStack& s = b.At(cur);
         if (!(s.info.flags & (kSkipsTurn | kDefending))) {
             s.info.flags |= kSkipsTurn;
             if (!b.tacticsPhase && !(s.info.flags & kSiegeWeapon)) {
                 s.info.flags |= kDefending;
-                const int32_t bonus = s.info.defence * 20 / 100;
+                const int32_t bonus = s.info.defence * 20 / kPercentMax;
                 s.unk4dc = uint32_t(bonus > 0 ? bonus : 1);
                 if (Shown(b)) {  // the log: "<the stack> defend(s) (+N defense)"
                     BattleView& v = *b.view;
@@ -763,21 +785,23 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         next = true;
         break;
     }
-    case 4:
-    case 5:
+    case BattleAction::Retreat:
+    case BattleAction::Surrender:
         if (Wears(b.field.heroes[0], kShacklesOfWar, c) || Wears(b.field.heroes[1], kShacklesOfWar, c)) {
             // The Shackles of War forbid it: a message naming the side's hero (GENERAL_TEXT 341 retreat, 342
             // surrender); no action is taken and the stack acts again.
             if (!in.answers || !b.field.heroes[size_t(b.currentActiveSide)]) return std::nullopt;  // m_name of no hero
-            in.answers->Tell(b.nextAction == 4 ? kTextShacklesRetreat : kTextShacklesSurrender);
+            in.answers->Tell(b.nextAction == Raw(BattleAction::Retreat) ? kTextShacklesRetreat
+                                                                        : kTextShacklesSurrender);
             break;
         }
         b.anyActionTaken = 1;
-        if (b.nextAction == 5) {
+        if (b.nextAction == Raw(BattleAction::Surrender)) {
             // Surrender: the gold changes hands between the sides' players (game +0x20ad0, 0x168 each).
             const int32_t side = b.currentActiveSide;
             const int32_t from = b.playerIds[size_t(side)], to = b.playerIds[size_t(1 - side)];
-            if (!in.gold || from < 0 || from > 7 || to < 0 || to > 7) return std::nullopt;  // a player outside the array
+            if (!in.gold || from < 0 || from > kPlayers - 1 || to < 0 || to > kPlayers - 1)
+                return std::nullopt;  // a player outside the array
             (*in.gold)[size_t(from)] -= b.nextActionExtra;
             (*in.gold)[size_t(to)] += b.nextActionExtra;
             b.f132b2[size_t(side)] = 1;
@@ -786,7 +810,7 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         }
         timers();
         break;
-    case 6: {
+    case BattleAction::WalkAttack: {
         b.anyActionTaken = 1;
         const std::optional<LoopStep> r = ProcessMoveThenAttack(b, cur, in, c, rng);
         if (!r) return std::nullopt;
@@ -795,7 +819,7 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         next = true;
         break;
     }
-    case 7: {
+    case BattleAction::Shoot: {
         b.anyActionTaken = 1;
         if (!ResetCyclingCreatures(b)) return std::nullopt;
         if (!AttackHex(b, cur, b.nextActionGridIndex, true, c, rng)) return std::nullopt;
@@ -811,7 +835,7 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         timers();
         break;
     }
-    case 8:
+    case BattleAction::Wait:
         b.At(cur).info.flags |= kWaiting;
         if (!b.tacticsPhase && Shown(b)) {  // the log: "<the stack> wait(s)"
             BattleView& v = *b.view;
@@ -822,7 +846,7 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         if (!ObstacleAttacksHere(b, cur, in, c, rng)) return std::nullopt;
         next = true;
         break;
-    case 9:
+    case BattleAction::Catapult:
         if (!ResetCyclingCreatures(b)) return std::nullopt;
         b.anyActionTaken = 1;
         if (!AttackWall(b, cur, b.nextActionGridIndex, *in.ballistics, c.constants->wallColumns, rng))
@@ -832,7 +856,7 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         next = true;
         timers();
         break;
-    case 10:
+    case BattleAction::MonsterSpell:
         b.anyActionTaken = 1;
         if (!ResetCyclingCreatures(b)) return std::nullopt;
         if (!CreatureCastSpell(b, cur, b.nextActionGridIndex, in, c, rng)) return std::nullopt;
@@ -841,11 +865,11 @@ std::optional<LoopStep> NextActionBody(Battle& b, bool automaticTurn, LoopInputs
         next = true;
         timers();
         break;
-    case 11:
+    case BattleAction::FirstAidTent:
         if (!ProcessFirstAid(b, cur, c, rng)) return std::nullopt;
         next = true;
         break;
-    case 12:
+    case BattleAction::Nothing:
         b.At(cur).info.flags |= kSkipsTurn;
         next = true;
         break;
@@ -884,13 +908,13 @@ std::optional<bool> AutomateFirstAidTent(Battle& b, StackRef cur, const CombatCo
     int32_t best = -1, bestDamage = 0;
     for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
         const BattleStack& t = b.stacks[size_t(side)][size_t(i)];
-        if (t.info.flags & (kSiegeWeapon | kStackGone)) continue;
+        if (t.info.flags & (uint32_t(kSiegeWeapon) | kStackGone)) continue;
         if (t.healthLost == 0 || t.healthLost < bestDamage) continue;
         best = i;
         bestDamage = t.healthLost;
     }
     if (best < 0) {
-        b.nextAction = 3;
+        b.nextAction = Raw(BattleAction::Defend);
         return true;
     }
     const std::optional<bool> computer = IsComputerAction(b);
@@ -901,7 +925,7 @@ std::optional<bool> AutomateFirstAidTent(Battle& b, StackRef cur, const CombatCo
         if (hero->secSkill[kFirstAidSkill] > 0) return false;
     }
     (void)c;
-    b.nextAction = 11;
+    b.nextAction = Raw(BattleAction::FirstAidTent);
     b.nextActionGridIndex = b.stacks[size_t(side)][size_t(best)].position;
     b.nextActionExtra = -1;
     return true;
@@ -917,15 +941,15 @@ std::optional<bool> ChooseArrowTowerAction(Battle& b, StackRef cur, LoopInputs& 
     town.built = b.field.townBuilt;
     int32_t archers = 0, archerLevel = 0;
     game::CalcNumLevelArchers(town, archers, archerLevel);
-    if (b.At(cur).position != 0xfe) archers = (archers + 1) / 2;
+    if (b.At(cur).position != kKeepHex) archers = (archers + 1) / 2;
     const std::optional<int32_t> target =
         ChooseBallistaTarget(b, *in.search, 0, archers * 6 / 2, in.retreat->difficulty, *in.path, c);
     if (!target) return std::nullopt;
     if (*target < 0) {
-        b.nextAction = 12;
+        b.nextAction = Raw(BattleAction::Nothing);
         return true;
     }
-    b.nextAction = 7;
+    b.nextAction = Raw(BattleAction::Shoot);
     b.nextActionGridIndex = b.stacks[0][size_t(*target)].position;
     return true;
 }
@@ -933,19 +957,19 @@ std::optional<bool> ChooseArrowTowerAction(Battle& b, StackRef cur, LoopInputs& 
 // The arrow tower's turn (automateTower, inlined in main): a fallen tower is gone (12); a human's tower in a visible
 // battle is the player's (false); otherwise it chooses its target (chooseArrowTowerAction). nullopt: not reproduced.
 std::optional<bool> AutomateTower(Battle& b, StackRef cur, LoopInputs& in, const CombatContext& c) {
-    if (b.field.siege < 2) return false;
+    if (b.field.siege < kSiegeCitadel) return false;
     BattleStack& s = b.At(cur);
     if (s.type != kArrowTower) return false;
     int32_t wall;
     switch (s.position) {
-    case 0xfb: wall = 13; break;
-    case 0xfe: wall = 14; break;
-    case 0xff: wall = 5; break;
+    case kLowerTowerHex: wall = kSectionLowerTower; break;
+    case kKeepHex: wall = kSectionKeep; break;
+    case kUpperTowerHex: wall = kSectionUpperTower; break;
     default: return std::nullopt;  // the wall index is left uninitialised
     }
     if (b.wallLevel[size_t(wall)] == 0) {
         s.info.flags |= kStackGone;
-        b.nextAction = 12;
+        b.nextAction = Raw(BattleAction::Nothing);
         return true;
     }
     // isComputerAction GOG 0x474bf0 (true in a hidden battle): in a visible battle a human's tower (its hero has
@@ -965,20 +989,20 @@ std::optional<bool> AutomateCatapult(Battle& b, StackRef cur, Random& rng) {
     const BattleStack& s = b.At(cur);
     if (s.type != kCatapult) return false;
     auto issue = [&](int32_t target) {
-        b.nextAction = 9;
+        b.nextAction = Raw(BattleAction::Catapult);
         b.nextActionGridIndex = kWallTargets[size_t(target)].targetHex;
         b.nextActionExtra = -1;
         return true;
     };
-    if (b.field.siege == 0) {
-        b.nextAction = 12;
+    if (b.field.siege == kSiegeNone) {
+        b.nextAction = Raw(BattleAction::Nothing);
         return true;
     }
     int32_t target = 0;
     for (; target < kWallTargetCount; ++target)
         if (*ValidWallTarget(b, target)) break;
     if (target == kWallTargetCount) {
-        b.nextAction = 12;
+        b.nextAction = Raw(BattleAction::Nothing);
         return true;
     }
     const game::HeroState* hero = Controller(s, b.field);
@@ -988,8 +1012,8 @@ std::optional<bool> AutomateCatapult(Battle& b, StackRef cur, Random& rng) {
     const std::optional<bool> computer = IsComputerAction(b);
     if (!computer) return std::nullopt;
     if (!*computer && skill > 0) return false;
-    if (skill > 0 && *ValidWallTarget(b, 3)) return issue(3);
-    static const int32_t kWalls[4] = {1, 2, 4, 5};
+    if (skill > 0 && *ValidWallTarget(b, kTargetGate)) return issue(kTargetGate);
+    static const int32_t kWalls[4] = {kTargetUpperWall, kTargetMidUpperWall, kTargetMidLowerWall, kTargetLowerWall};
     int32_t count = 0;
     for (int32_t w : kWalls) count += WallStanding(b, w);
     if (count > 0 && (skill == 0 || count == 4)) {
@@ -1009,7 +1033,7 @@ std::optional<bool> AutomateCatapult(Battle& b, StackRef cur, Random& rng) {
         if (index == 4) return std::nullopt;  // past the table
         return issue(kWalls[index]);
     }
-    static const int32_t kTowers[4] = {3, 7, 0, 6};
+    static const int32_t kTowers[4] = {kTargetGate, kTargetKeep, kTargetUpperTower, kTargetLowerTower};
     for (int32_t t : kTowers)
         if (*ValidWallTarget(b, t)) return issue(t);
     for (target = 0; target < kWallTargetCount; ++target)

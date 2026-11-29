@@ -31,7 +31,7 @@ struct CombatManagerWorld {
     const combat::CombatContext* context = nullptr;
     Random* rng = nullptr;
     const game::GameDatabase* db = nullptr;
-    std::array<int32_t, 8>* gold = nullptr;  // the players' gold (the surrender)
+    std::array<int32_t, kPlayerColors>* gold = nullptr;  // the players' gold (the surrender)
     // Before the logic acts for a side: the retreat world of that side (aiCheckRetreat's gold, towns, player).
     std::function<void(int32_t side)> prepareSide;
     // normalDialog(text, type) (1 a message, 2 a question): the window manager's dialog return.

@@ -4,6 +4,11 @@
 #include <cstring>
 
 #include "h3/game/hero_level.h"
+#include "h3/game/spells.h"
+#include "h3/game/victory.h"
+#include "h3/map/player_record.h"
+#include "h3/save/save_ids.h"
+#include "h3/save/save_records.h"
 
 namespace h3::save {
 
@@ -23,7 +28,7 @@ public:
     }
     // game::load mode and the save's version.
     bool load = false;
-    int32_t version = 0x2a;
+    int32_t version = kSaveVersionCurrent;
     LoadReadContext* ctx = nullptr;
     bool undefined = false;
     bool streamError = false;  // the data ends in a stream error (not at the end of the stream)
@@ -68,14 +73,36 @@ public:
         return v;
     }
     uint16_t U16() {
-        uint16_t v;
-        Get(&v, 2);
-        return v;
+        uint8_t b[2];
+        Get(b, 2);
+        return ::h3::io::GetLe<uint16_t>(b);
     }
     uint32_t U32() {
-        uint32_t v;
-        Get(&v, 4);
-        return v;
+        uint8_t b[4];
+        Get(b, 4);
+        return ::h3::io::GetLe<uint32_t>(b);
+    }
+    // An integral array read as one block (n · sizeof(T) bytes) and decoded field by field; a short read leaves
+    // zeros, as Get does.
+    template <class T>
+    void Ints(T* a, size_t n) {
+        std::vector<uint8_t> b(n * sizeof(T));
+        Get(b.data(), b.size());
+        rec::DecodeInts(b.data(), a, n);
+    }
+    template <class T, size_t N>
+    void Ints(T (&a)[N]) {
+        Ints(a, N);
+    }
+    template <class T, size_t N>
+    void Ints(std::array<T, N>& a) {
+        Ints(a.data(), N);
+    }
+    // H3Artifact entries (8 bytes each) read as one block.
+    void Artifacts(game::HeroArtifact* a, size_t n) {
+        std::vector<uint8_t> b(n * rec::kArtifactSize);
+        Get(b.data(), b.size());
+        rec::DecodeArtifacts(b.data(), n, a);
     }
     int8_t I8() { return int8_t(U8()); }
     int16_t I16() { return int16_t(U16()); }
@@ -138,13 +165,13 @@ private:
     std::string error_;
 };
 
-void Put32(uint8_t* p, uint32_t v) { std::memcpy(p, &v, 4); }
-void Put16(uint8_t* p, uint16_t v) { std::memcpy(p, &v, 2); }
+void Put32(uint8_t* p, uint32_t v) { ::h3::io::PutLe(p, v); }
+void Put16(uint8_t* p, uint16_t v) { ::h3::io::PutLe(p, v); }
 
 // armyGroup::load GOG 0x44aa40: seven types, then seven counts.
-void ReadArmy(Reader& r, int32_t types[7], int32_t counts[7]) {
-    r.Get(types, 0x1c);
-    r.Get(counts, 0x1c);
+void ReadArmy(Reader& r, int32_t (&types)[game::kArmySlotCount], int32_t (&counts)[game::kArmySlotCount]) {
+    r.Ints(types);
+    r.Ints(counts);
 }
 void ReadArmy(Reader& r, map::Army& a) { ReadArmy(r, a.types, a.counts); }
 
@@ -158,8 +185,8 @@ int32_t ByteId(Reader& r) {
 // NewSMapHeader::load: ByteId, and below version 25 the heroes 0x80 and 0x81 become 0x92 and 0x9c.
 int32_t HeroId(Reader& r) {
     const int32_t id = ByteId(r);
-    if (r.version < 25 && id == 0x80) return 0x92;
-    if (r.version < 25 && id == 0x81) return 0x9c;
+    if (r.version < 25 && id == kLegacyHeroCatherine) return kHeroCatherine;
+    if (r.version < 25 && id == kLegacyHeroGeneralKendal) return kHeroGeneralKendal;
     return id;
 }
 
@@ -249,18 +276,18 @@ void ReadHero(Reader& r, game::HeroState& h) {
     h.flags = r.U32();
     ReadArmy(r, h.armyTypes, h.armyCounts);
     r.Get(h.name, 0xd);
-    r.Get(h.secSkill, 0x1c);
-    r.Get(h.secSkillPosition, 0x1c);
-    r.Get(h.primarySkill, 4);
-    r.Get(h.learnedSpells, 0x46);
-    r.Get(h.availableSpells, 0x46);
+    r.Get(h.secSkill, game::kSecondarySkillCount);
+    r.Get(h.secSkillPosition, game::kSecondarySkillCount);
+    r.Get(h.primarySkill, game::kPrimarySkillCount);
+    r.Get(h.learnedSpells, game::kHeroSpellCount);
+    r.Get(h.availableSpells, game::kHeroSpellCount);
     if (r.version <= 30) {
-        r.Get(h.bodyArtifacts, 18 * sizeof(game::HeroArtifact));
+        r.Artifacts(h.bodyArtifacts, 18);
         h.bodyArtifacts[18] = {-1, -1};
     } else {
-        r.Get(h.bodyArtifacts, 0x98);
+        r.Artifacts(h.bodyArtifacts, game::kArtifactSlotCount);
     }
-    r.Get(h.backpack, 0x200);
+    r.Artifacts(h.backpack, game::kBackpackSize);
     if (r.version >= 32) r.Get(h.blockedSlots, 0xf);
     h.isSleeping = r.Bool(r.U8());
     uint8_t towns[6];
@@ -299,17 +326,17 @@ void ReadTown(Reader& r, game::TownState& t) {
         if (std::strlen(t.name.c_str()) == 13) r.Undefined("a 13-byte town name without a NUL");
     }
     if (r.load) t.name.resize(std::strlen(t.name.c_str()));
-    r.Get(t.recruits, 0x1c);
-    r.Get(t.dwellingBonus, 0x38);
-    r.Get(t.guildSpells, 5);
-    r.Get(&t.built, 8);
-    r.Get(&t.builtIncluded, 8);
-    r.Get(&t.buildable, 8);
-    r.Get(t.spells, 0x78);
-    uint8_t excluded[0x46];
-    r.Get(excluded, 0x46);
+    r.Ints(t.recruits);
+    r.Ints(t.dwellingBonus);
+    r.Get(t.guildSpells, game::kGuildLevelCount);
+    r.Ints(&t.built, 1);
+    r.Ints(&t.builtIncluded, 1);
+    r.Ints(&t.buildable, 1);
+    r.Ints(&t.spells[0][0], sizeof t.spells / sizeof t.spells[0][0]);
+    uint8_t excluded[game::kHeroSpellCount];
+    r.Get(excluded, game::kHeroSpellCount);
     // town::load takes the 70 bits from the first 9 bytes; the rest is ignored.
-    for (int i = 9; i < 0x46; ++i) r.Strict(excluded[i] != 0, "a non-zero byte after a town's spell bits");
+    for (int i = 9; i < game::kHeroSpellCount; ++i) r.Strict(excluded[i] != 0, "a non-zero byte after a town's spell bits");
     const uint64_t lo = Bits(excluded, 64);
     t.excludedSpells[0] = uint32_t(lo);
     t.excludedSpells[1] = uint32_t(lo >> 32);
@@ -330,7 +357,7 @@ void ReadPlayer(Reader& r, PlayerRecord& p) {
     q[0x01] = r.U8();
     // The hero ids (+0x04, the 8 heroes, the 2 tavern heroes) are dwords.
     Put32(q + 0x04, uint32_t(HeroId(r)));
-    for (int i = 0; i < 8; ++i) Put32(q + 0x08 + 4 * i, uint32_t(HeroId(r)));
+    for (int i = 0; i < map::kHeroListSize; ++i) Put32(q + 0x08 + 4 * i, uint32_t(HeroId(r)));
     Put32(q + 0x28, uint32_t(HeroId(r)));
     Put32(q + 0x2c, uint32_t(HeroId(r)));
     q[0x30] = r.U8();
@@ -341,7 +368,7 @@ void ReadPlayer(Reader& r, PlayerRecord& p) {
     q[0x3e] = r.U8();
     q[0x3f] = r.U8();
     for (int i = 0; i < 0x48; ++i) q[0x40 + i] = r.U8();
-    for (int i = 0; i < 7; ++i) Put32(q + 0x9c + 4 * i, r.U32());
+    for (int i = 0; i < game::kResourceCount; ++i) Put32(q + 0x9c + 4 * i, r.U32());
     for (uint32_t off : {0xb8u, 0xbcu, 0xc0u, 0xc4u}) Put32(q + off, r.U32());
     q[0x88] = r.Bool(r.U8());
     if (r.version >= 37) {
@@ -359,41 +386,41 @@ void ReadVictory(Reader& r, map::MapHeader& h, uint8_t type) {
         // The parser keeps the bytes the writer writes.
         auto b = [&](size_t off) { h.SetU8(off, r.U8()); };
         switch (int8_t(type)) {
-        case 0: b(0x34); break;
-        case 1:
+        case game::kVictoryArtifact: b(0x34); break;
+        case game::kVictoryCreatures:
             b(0x38);
             h.SetI32(0x3c, r.I32());
             break;
-        case 2:
+        case game::kVictoryResources:
             b(0x40);
             h.SetI32(0x44, r.I32());
             break;
-        case 3:
+        case game::kVictoryUpgradeTown:
             b(0x48);
             b(0x4c);
             b(0x50);
             b(0x54);
             b(0x55);
             break;
-        case 4:
-        case 6:
+        case game::kVictoryGrail:
+        case game::kVictoryCaptureTown:
             b(0x48);
             b(0x4c);
             b(0x50);
             break;
-        case 5: b(0x64); break;
-        case 7:
+        case game::kVictoryDefeatHero: b(0x64); break;
+        case game::kVictoryDefeatMonster:
             b(0x68);
             b(0x6c);
             b(0x70);
             break;
-        case 10:
+        case game::kVictoryTransportArtifact:
             b(0x34);
             b(0x48);
             b(0x4c);
             b(0x50);
             break;
-        case 12: h.SetI32(0x74, r.I32()); break;
+        case game::kVictorySurvive: h.SetI32(0x74, r.I32()); break;
         default: break;
         }
         return;
@@ -406,29 +433,29 @@ void ReadVictory(Reader& r, map::MapHeader& h, uint8_t type) {
         }
     };
     switch (int8_t(type)) {
-    case 0: u8(0x34); break;
-    case 1:
+    case game::kVictoryArtifact: u8(0x34); break;
+    case game::kVictoryCreatures:
         u8(0x38);
         h.SetI32(0x3c, r.I32());
         break;
-    case 2:
+    case game::kVictoryResources:
         h.SetI32(0x40, r.I8());
         h.SetI32(0x44, r.I32());
         break;
-    case 3:
+    case game::kVictoryUpgradeTown:
         xyz(0x48, false);
         h.SetU8(0x54, r.U8());
         h.SetU8(0x55, r.U8());
         break;
-    case 4: xyz(0x48, true); break;
-    case 5: h.SetI32(0x64, HeroId(r)); break;
-    case 6: xyz(0x48, false); break;
-    case 7: xyz(0x68, false); break;
-    case 10:
+    case game::kVictoryGrail: xyz(0x48, true); break;
+    case game::kVictoryDefeatHero: h.SetI32(0x64, HeroId(r)); break;
+    case game::kVictoryCaptureTown: xyz(0x48, false); break;
+    case game::kVictoryDefeatMonster: xyz(0x68, false); break;
+    case game::kVictoryTransportArtifact:
         u8(0x34);
         xyz(0x48, false);
         break;
-    case 12: h.SetI32(0x74, r.I32()); break;
+    case game::kVictorySurvive: h.SetI32(0x74, r.I32()); break;
     default: break;
     }
 }
@@ -437,7 +464,7 @@ void ReadVictory(Reader& r, map::MapHeader& h, uint8_t type) {
 // instead of its id; the id is a word (with the version-25 remap).
 void ReadLoss(Reader& r, map::MapHeader& h, uint8_t type) {
     switch (int8_t(type)) {
-    case 0:
+    case game::kLossTown:
         if (r.load) {
             for (size_t k = 0; k < 3; ++k) h.SetI32(0x80 + 4 * k, r.U8());
         } else {
@@ -446,21 +473,21 @@ void ReadLoss(Reader& r, map::MapHeader& h, uint8_t type) {
             h.SetU8(0x88, r.U8());
         }
         break;
-    case 1:
+    case game::kLossHero:
         if (r.version == 16) {
             for (size_t k = 0; k < 3; ++k) h.SetI32(0x8c + 4 * k, r.U8());
             // The id (+0x98, which game::save writes) stays what the header's stack copy held.
             if (r.load) r.Undefined("the loss hero's id of version 16 (stack garbage)");
         } else if (r.load) {
             int32_t id = r.I16();
-            if (r.version < 25 && id == 0x80) id = 0x92;
-            if (r.version < 25 && id == 0x81) id = 0x9c;
+            if (r.version < 25 && id == kLegacyHeroCatherine) id = kHeroCatherine;
+            if (r.version < 25 && id == kLegacyHeroGeneralKendal) id = kHeroGeneralKendal;
             h.SetI32(0x98, id);
         } else {
             h.SetU16(0x98, r.U16());
         }
         break;
-    case 2: h.SetU16(0x9c, r.U16()); break;
+    case game::kLossTime: h.SetU16(0x9c, r.U16()); break;
     default: break;
     }
 }
@@ -484,7 +511,7 @@ void ReadMapHeader(Reader& r, map::MapHeader& h) {
         h.SetU8(0x07, 0);
         h.SetU8(0x08, 0);
     }
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < game::kPlayerCount; ++i) {
         const size_t s = map::kSlotOffset + map::kSlotSize * i;
         h.SetU8(s + 0x00, r.Bool(r.U8()));
         h.SetU8(s + 0x01, r.Bool(r.U8()));
@@ -542,18 +569,18 @@ void ReadMapHeader(Reader& r, map::MapHeader& h) {
         h.SetU8(0x78, 0);
         h.SetU8(0x79, 0xff);
     }
-    if (h.U8(0x30) != 0xff) ReadVictory(r, h, h.U8(0x30));
+    if (h.U8(0x30) != uint8_t(game::kVictoryNone)) ReadVictory(r, h, h.U8(0x30));
     h.SetU8(0x7c, r.U8());
     if (r.load) {
         h.SetU8(0x9e, 0);
         h.SetU8(0x9f, 0xff);
     }
-    if (h.U8(0x7c) != 0xff) ReadLoss(r, h, h.U8(0x7c));
+    if (h.U8(0x7c) != uint8_t(game::kLossNone)) ReadLoss(r, h, h.U8(0x7c));
     h.SetU8(0x0c, r.U8());
     if (h.U8(0x0c) != 0) {
         r.Get(h.raw.data() + 0x0d, 8);
     } else if (r.load) {
-        for (uint8_t i = 0; i < 8; ++i) h.SetU8(0x0d + i, i);
+        for (uint8_t i = 0; i < game::kPlayerCount; ++i) h.SetU8(0x0d + i, i);
     }
     h.customHeroes.clear();
     if (r.version < 30) return;
@@ -590,7 +617,7 @@ void ReadSetupOptions(Reader& r, std::array<uint8_t, 0x1cc>& o) {
     q[0x1a1] = r.Bool(r.U8());
     q[0x1a2] = r.U8();
     q[0x1a3] = r.U8();
-    for (size_t i = 0; i < 8; ++i) Put32(q + 0x1a4 + 4 * i, uint32_t(HeroId(r)));
+    for (size_t i = 0; i < game::kPlayerCount; ++i) Put32(q + 0x1a4 + 4 * i, uint32_t(HeroId(r)));
     r.Get(q + 0x1c4, 8);
 }
 
@@ -649,16 +676,8 @@ constexpr size_t kLegacyCampaignSize = 0x66a9, kLegacyHeroSize = 0x462;
 constexpr int32_t kLegacyScenarioIndices[28] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
                                                 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
-int32_t LegacyI32(const uint8_t* p) {
-    int32_t v;
-    std::memcpy(&v, p, 4);
-    return v;
-}
-int16_t LegacyI16(const uint8_t* p) {
-    int16_t v;
-    std::memcpy(&v, p, 2);
-    return v;
-}
+int32_t LegacyI32(const uint8_t* p) { return ::h3::io::GetLe<int32_t>(p); }
+int16_t LegacyI16(const uint8_t* p) { return ::h3::io::GetLe<int16_t>(p); }
 
 // The old hero at `o` into a copy of the stack hero: id, owner, name (strcpy), class, portrait, the word at +0x3f,
 // experience, level, level seed, the byte at +0x90, army, secondary skills and their count; then equipArtifact of the
@@ -681,7 +700,7 @@ bool ConvertLegacyHero(Reader& r, const uint8_t* o, game::HeroState& h, const ga
     h.level = LegacyI16(o + 0x51);
     h.levelSeed = o[0x8b];
     h.unk90 = o[0x8c];
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         h.armyTypes[i] = LegacyI32(o + 0x8d + 4 * i);
         h.armyCounts[i] = LegacyI32(o + 0xa9 + 4 * i);
     }
@@ -691,7 +710,8 @@ bool ConvertLegacyHero(Reader& r, const uint8_t* o, game::HeroState& h, const ga
     for (int slot = 0; slot < game::kArtifactSlotCount; ++slot) {
         const game::HeroArtifact a{LegacyI32(o + 0x129 + 8 * slot), LegacyI32(o + 0x12d + 8 * slot)};
         if (a.id == -1) continue;
-        if (a.id < 0 || a.id >= game::kArtifactCount || (a.id == 1 && (a.extra < 0 || a.extra >= 70))) {
+        if (a.id < 0 || a.id >= game::kArtifactCount ||
+            (a.id == content::Raw(content::ArtifactId::SpellScroll) && (a.extra < 0 || a.extra >= game::kHeroSpellCount))) {
             r.Undefined("a legacy crossover hero's artifact past the tables");
             return false;
         }
@@ -706,7 +726,7 @@ bool ConvertLegacyHero(Reader& r, const uint8_t* o, game::HeroState& h, const ga
     }
     for (int i = 0; i < game::kHeroSpellCount; ++i)
         if (o[0x3ba + size_t(i)]) game::AddSpell(h, i);
-    for (int k = 0; k < 4; ++k) h.primarySkill[k] = int8_t(o[0x446 + size_t(k)]);
+    for (int k = 0; k < game::kPrimarySkillCount; ++k) h.primarySkill[k] = int8_t(o[0x446 + size_t(k)]);
     return true;
 }
 
@@ -783,15 +803,15 @@ void ReadHeader(Reader& r, SaveGameState& s) {
     if (!r.Ok()) return;
     r.version = version;
     if (r.ctx) r.ctx->version = version;
-    r.Strict(version != 0x2a, "a header version other than 0x2a");
-    if (version > 42) return r.Fail("a version above 42");
+    r.Strict(version != kSaveVersionCurrent, "a header version other than 0x2a");
+    if (version > kSaveVersionCurrent) return r.Fail("a version above 42");
     if (version >= 40) {
         s.mapKind = r.I32();
     } else {
         if (version < 25 && (version < 16 || version > 18)) return r.Fail("a version the game does not take");
-        s.mapKind = version <= 18 ? 0 : version <= 30 ? 1 : 2;
+        s.mapKind = version <= 18 ? kSaveMapKindRoe : version <= 30 ? kSaveMapKindAb : kSaveMapKindSod;
     }
-    if (r.load && s.mapKind == 1 && r.ctx && r.ctx->forcedBinkLow) return r.Fail("an AB game in the forced Bink mode");
+    if (r.load && s.mapKind == kSaveMapKindAb && r.ctx && r.ctx->forcedBinkLow) return r.Fail("an AB game in the forced Bink mode");
     r.Get(s.headerStack.data(), 0x20);
     ReadMapHeader(r, s.mapInfo);
     ReadSetupOptions(r, s.setupOptions);
@@ -817,8 +837,8 @@ void ReadHeader(Reader& r, SaveGameState& s) {
     s.saveName.assign(reinterpret_cast<const char*>(s.nameBuffer.data()), n);
     s.f1f454 = r.I16();
     s.f1f635 = r.I8();
-    r.Get(s.isDead.data(), 8);
-    for (size_t p = 0; p < 8; ++p) {
+    r.Get(s.isDead.data(), game::kPlayerCount);
+    for (size_t p = 0; p < game::kPlayerCount; ++p) {
         const uint32_t human = r.U32();
         r.Strict(human > 1, "a human flag other than 0 or 1");
         if (r.ctx) r.ctx->humanFlags[p] = human;
@@ -840,8 +860,9 @@ void SetField(uint32_t& d, int pos, int width, uint32_t value) {
 void UpgradeCell(map::MapCell& c) {
     const uint32_t old = c.setup;
     uint32_t& d = c.setup;
+    using content::ObjectType;
     switch (c.objectType) {
-    case 5:  // ARTIFACT: guard 8 → 9 bits, the quantity 15 → 14 bits
+    case content::Raw(ObjectType::Artifact):  // guard 8 → 9 bits, the quantity 15 → 14 bits
         SetField(d, 31, 1, Field(old, 31, 1, false));
         if (!Field(d, 31, 1, false)) {
             SetField(d, 4, 9, Field(old, 4, 8, true));
@@ -849,12 +870,12 @@ void UpgradeCell(map::MapCell& c) {
             SetField(d, 17, 14, Field(old, 16, 15, false));
         }
         break;
-    case 22:  // DEAD_GUY: the artifact 7 → 10 bits
+    case content::Raw(ObjectType::Corpse):  // DEAD_GUY: the artifact 7 → 10 bits
         SetField(d, 6, 10, Field(old, 6, 7, false));
         SetField(d, 16, 1, Field(old, 13, 1, false));
         SetField(d, 0, 5, Field(old, 0, 5, false));
         break;
-    case 54:  // MONSTER: the index 12 → 8 bits, then 4 unused bits
+    case content::Raw(ObjectType::Monster):  // the index 12 → 8 bits, then 4 unused bits
         SetField(d, 0, 12, Field(old, 0, 12, false));
         SetField(d, 12, 5, Field(old, 12, 5, true));
         SetField(d, 17, 1, Field(old, 17, 1, false));
@@ -863,17 +884,17 @@ void UpgradeCell(map::MapCell& c) {
         SetField(d, 27, 4, 0);
         SetField(d, 31, 1, Field(old, 31, 1, false));
         break;
-    case 63:  // PYRAMID
+    case content::Raw(ObjectType::Pyramid):
         SetField(d, 0, 1, Field(old, 0, 1, false));
         SetField(d, 5, 8, Field(old, 4, 8, false));
         SetField(d, 13, 8, Field(old, 12, 8, true));
         break;
-    case 101:  // TREASURE_CHEST: the artifact 8 → 10 bits
+    case content::Raw(ObjectType::TreasureChest):  // the artifact 8 → 10 bits
         SetField(d, 0, 10, Field(old, 0, 8, true));
         SetField(d, 10, 1, Field(old, 8, 1, false));
         SetField(d, 11, 4, Field(old, 9, 4, false));
         break;
-    case 105:  // WAGON: the artifact 8 → 10 bits
+    case content::Raw(ObjectType::Wagon):  // the artifact 8 → 10 bits
         SetField(d, 15, 10, Field(old, 15, 8, true));
         SetField(d, 13, 1, Field(old, 13, 1, false));
         SetField(d, 14, 1, Field(old, 14, 1, false));
@@ -881,7 +902,7 @@ void UpgradeCell(map::MapCell& c) {
         SetField(d, 0, 5, Field(old, 0, 5, false));
         SetField(d, 5, 8, Field(old, 5, 8, false));
         break;
-    case 108:  // WARRIOR_TOMB: the artifact 8 → 10 bits
+    case content::Raw(ObjectType::WarriorsTomb):  // the artifact 8 → 10 bits
         SetField(d, 0, 1, Field(old, 0, 1, false));
         SetField(d, 5, 8, Field(old, 5, 8, false));
         SetField(d, 13, 10, Field(old, 13, 8, true));
@@ -950,7 +971,7 @@ void LoadExperienceQuest(Reader& r, map::Quest& q) {
 
 // type_skill_quest::load GOG 0x56de60: the four primary skills (bytes).
 void LoadSkillQuest(Reader& r, map::Quest& q) {
-    r.Get(q.primary.data(), 4);
+    r.Get(q.primary.data(), game::kPrimarySkillCount);
     LoadQuestBase(r, q);
 }
 
@@ -990,7 +1011,7 @@ void LoadCreatureQuest(Reader& r, map::Quest& q) {
 
 // type_resource_quest::load GOG 0x571b80: the seven amounts (dwords).
 void LoadResourceQuest(Reader& r, map::Quest& q) {
-    r.Get(q.resources.data(), 0x1c);
+    r.Ints(q.resources);
     LoadQuestBase(r, q);
 }
 
@@ -1011,7 +1032,7 @@ void LoadBelongToPlayerQuest(Reader& r, map::Quest& q) {
 int32_t ReadQuestOf(Reader& r, map::MapObjects& s, SaveExtras& x, uint8_t seerHut) {
     const uint8_t type = r.U8();
     if (type == 0) return -1;
-    if (type > 9) {
+    if (type > quest_type::kLast) {
         r.Strict(true, "a quest type above 9");
         return -1;
     }
@@ -1021,14 +1042,14 @@ int32_t ReadQuestOf(Reader& r, map::MapObjects& s, SaveExtras& x, uint8_t seerHu
     q.seerHut = seerHut;
     QuestTail t = DefaultQuestTail(type);
     switch (type) {
-    case 1: LoadExperienceQuest(r, q); break;
-    case 2: LoadSkillQuest(r, q); break;
-    case 3: LoadDefeatHeroQuest(r, q, t); break;
-    case 4: LoadMonsterQuest(r, q, t); break;
-    case 5: LoadArtifactQuest(r, q); break;
-    case 6: LoadCreatureQuest(r, q); break;
-    case 7: LoadResourceQuest(r, q); break;
-    case 8: LoadBeHeroQuest(r, q); break;
+    case quest_type::kExperience: LoadExperienceQuest(r, q); break;
+    case quest_type::kPrimarySkills: LoadSkillQuest(r, q); break;
+    case quest_type::kDefeatHero: LoadDefeatHeroQuest(r, q, t); break;
+    case quest_type::kDefeatMonster: LoadMonsterQuest(r, q, t); break;
+    case quest_type::kArtifacts: LoadArtifactQuest(r, q); break;
+    case quest_type::kCreatures: LoadCreatureQuest(r, q); break;
+    case quest_type::kResources: LoadResourceQuest(r, q); break;
+    case quest_type::kBeHero: LoadBeHeroQuest(r, q); break;
     default: LoadBelongToPlayerQuest(r, q); break;
     }
     s.quests.push_back(q);
@@ -1057,7 +1078,7 @@ void ReadLegacySeerHut(Reader& r, SaveGameState& s, map::SeerHut& h, uint8_t& by
     }
     if (r.ctx) ++r.ctx->questRandCalls;
     map::Quest q;
-    q.type = 5;
+    q.type = quest_type::kArtifacts;
     q.seerHut = 1;
     q.textVariant = row;
     q.artifacts.push_back(artifact);
@@ -1068,7 +1089,7 @@ void ReadLegacySeerHut(Reader& r, SaveGameState& s, map::SeerHut& h, uint8_t& by
     if (map::SetQuestDefaultText(q, *r.ctx->questTexts) != 0) return r.Undefined("a legacy seer hut's quest text");
     map::MapObjects& o = s.map.objects;
     o.quests.push_back(q);
-    s.extras.questTails.push_back(DefaultQuestTail(5));
+    s.extras.questTails.push_back(DefaultQuestTail(quest_type::kArtifacts));
     h.quest = int32_t(o.quests.size() - 1);
 }
 
@@ -1131,18 +1152,18 @@ bool LoadBlackBox(Reader& r, map::BlackBox& b) {
     // Inlined here: armyGroup::initialize GOG 0x44ab00, then the stacks; a negative count reads none, more than 7 write
     // past the army.
     const int8_t stacks = r.I8();
-    if (stacks > 7) {
+    if (stacks > game::kArmySlotCount) {
         r.Strict(true, "more than 7 stacks");
         if (r.load) {
             r.Undefined("more than 7 stacks");
             return false;
         }
     }
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         b.creatures.types[i] = -1;
         b.creatures.counts[i] = 0;
     }
-    for (int i = 0; i < stacks && i < 7; ++i) {
+    for (int i = 0; i < stacks && i < game::kArmySlotCount; ++i) {
         b.creatures.types[i] = r.version < 25 ? r.I8() : r.I16();
         b.creatures.counts[i] = r.I16();
         r.Strict(b.creatures.types[i] == -1, "an empty stack among the first ones");
@@ -1240,7 +1261,7 @@ bool LoadQuestGuardList(Reader& r, map::MapObjects& o, SaveExtras& x) {
 template <class E>
 void ReadTimedEvent(Reader& r, E& e, bool checked) {
     e.text = checked ? r.Str16Checked() : r.Str16();
-    r.Get(e.resources, 0x1c);
+    r.Ints(e.resources);
     e.players = r.U8();
     e.humans = r.version >= 42 ? r.Bool(r.U8()) : 1;
     e.computers = r.U8();
@@ -1266,8 +1287,8 @@ bool LoadTownEventList(Reader& r, map::MapObjects& o) {
     for (map::TownEvent& e : o.townEvents) {
         ReadTimedEvent(r, e.event, false);
         e.town = r.U8();
-        r.Get(&e.buildings, 8);
-        r.Get(e.creatures, 0xe);
+        r.Ints(&e.buildings, 1);
+        r.Ints(e.creatures);
     }
     return true;
 }
@@ -1344,7 +1365,7 @@ void ReadPoints(Reader& r, std::vector<uint32_t>& v) {
         return;
     }
     v.resize(size_t(n));
-    if (n) r.Get(v.data(), size_t(n) * 4);
+    if (n) r.Ints(v.data(), size_t(n));
 }
 
 // A record's pointer to a hero (getHero) or a boat (getBoat): the model keeps the identifier at the pointer. The id
@@ -1594,7 +1615,7 @@ bool LoadMinePool(Reader& r, SaveGameState& s) {
             ReadArmy(r, e.guards);
         } else {
             // Inlined here: armyGroup::initialize GOG 0x44ab00, then armyGroup::add GOG 0x44ace0(type, amount, −1) of one signed byte pair.
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < game::kArmySlotCount; ++i) {
                 e.guards.types[i] = -1;
                 e.guards.counts[i] = 0;
             }
@@ -1690,14 +1711,14 @@ void ReadGame(Reader& r, SaveGameState& s) {
     const int32_t v = r.version;
     s.g69955c = v >= 41 ? r.U8() : 0xff;
     if (v >= 34) {
-        r.Get(s.scenario.artifactBanned.data(), 0x90);
-        r.Get(s.randomArtifacts.data(), 0x90);
+        r.Get(s.scenario.artifactBanned.data(), game::kArtifactCount);
+        r.Get(s.randomArtifacts.data(), game::kArtifactCount);
     } else if (v >= 25) {
         r.Get(s.scenario.artifactBanned.data(), 0x81);
         r.Get(s.randomArtifacts.data(), 0x81);
     }
     if (v >= 29)
-        r.Get(s.scenario.bannedSkills.data(), 0x1c);
+        r.Get(s.scenario.bannedSkills.data(), game::kSecondarySkillCount);
     else
         s.scenario.bannedSkills.fill(0);
     if (!LoadRumours(r, s)) return;
@@ -1723,7 +1744,7 @@ void ReadGame(Reader& r, SaveGameState& s) {
         d.type = r.U8();
         d.subtype = r.U8();
         for (int32_t& c : d.creatures) c = ByteId(r);
-        r.Get(d.counts, 8);
+        r.Ints(d.counts);
         d.x = r.U8();
         d.y = r.U8();
         d.z = r.U8();
@@ -1740,17 +1761,17 @@ void ReadGame(Reader& r, SaveGameState& s) {
     if (!r.Ok()) return;
     // loadHeroPool: 128 heroes below version 25 (the rest keep their values).
     if (s.heroes.size() < size_t(game::kHeroCount)) s.heroes.resize(game::kHeroCount);
-    const size_t heroes = v < 25 ? 128 : size_t(game::kHeroCount);
+    const size_t heroes = v < 25 ? kLegacyHeroPoolSize : size_t(game::kHeroCount);
     for (size_t i = 0; i < heroes; ++i) ReadHero(r, s.heroes[i]);
     if (v < 31) {
         uint8_t legacy[8];
         r.Get(legacy, 8);
     }
     if (v >= 25) {
-        r.Get(s.scenario.heroOwner.data(), 0x9c);
+        r.Get(s.scenario.heroOwner.data(), game::kHeroCount);
     } else {
-        r.Get(s.scenario.heroOwner.data(), 0x80);
-        std::fill(s.scenario.heroOwner.begin() + 0x80, s.scenario.heroOwner.end(), uint8_t(0x40));
+        r.Get(s.scenario.heroOwner.data(), kLegacyHeroPoolSize);
+        std::fill(s.scenario.heroOwner.begin() + kLegacyHeroPoolSize, s.scenario.heroOwner.end(), uint8_t(0x40));
     }
     if (v >= 31)
         for (int32_t& e : s.scenario.heroMayBeHiredBy) e = r.U8();
@@ -1769,7 +1790,7 @@ void ReadGame(Reader& r, SaveGameState& s) {
     s.date.week = r.U16();
     s.date.month = r.U16();
     r.Get(s.f1f644.data(), 0x20);
-    r.Get(s.artifactMerchant.data(), 0x1c);
+    r.Ints(s.artifactMerchant);
     r.Get(s.visited.data(), 0x20);
     r.Get(s.keymasters.data(), 8);
     r.Get(s.cartographers.data(), 6);

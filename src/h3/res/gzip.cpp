@@ -10,6 +10,12 @@ namespace h3::res {
 
 namespace {
 constexpr size_t kBufSize = 16384;  // Z_BUFSIZE
+// The gzip header's flag byte (gzio.c).
+constexpr int kHeadCrc = 0x02;     // HEAD_CRC: a header CRC16 follows
+constexpr int kExtraField = 0x04;  // EXTRA_FIELD
+constexpr int kOrigName = 0x08;    // ORIG_NAME: a zero-terminated file name
+constexpr int kComment = 0x10;     // COMMENT: a zero-terminated comment
+constexpr int kReserved = 0xE0;    // RESERVED: must be zero
 }  // namespace
 
 GzReader::~GzReader() {
@@ -88,21 +94,21 @@ void GzReader::CheckHeader() {
     }
     const int method = GetByte();
     const int flags = GetByte();
-    if (method != zlib::kDeflated || (flags & 0xE0) != 0) {
+    if (method != zlib::kDeflated || (flags & kReserved) != 0) {
         zErr_ = zlib::kDataError;
         return;
     }
     for (int len = 0; len < 6; len++) (void)GetByte();  // time, xflags and OS code
-    if (flags & 0x04) {  // EXTRA_FIELD; len is garbage at EOF, but the loop then quits
+    if (flags & kExtraField) {  // len is garbage at EOF, but the loop then quits
         unsigned len = unsigned(GetByte());
         len += unsigned(GetByte()) << 8;
         while (len-- != 0 && GetByte() != -1) {}
     }
-    if (flags & 0x08)  // ORIG_NAME
+    if (flags & kOrigName)
         while ((c = GetByte()) != 0 && c != -1) {}
-    if (flags & 0x10)  // COMMENT
+    if (flags & kComment)
         while ((c = GetByte()) != 0 && c != -1) {}
-    if (flags & 0x02)  // HEAD_CRC
+    if (flags & kHeadCrc)
         for (int len = 0; len < 2; len++) (void)GetByte();
     zErr_ = zEof_ ? zlib::kDataError : zlib::kOk;
 }

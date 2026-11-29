@@ -34,8 +34,8 @@ public:
     // screen.
     static void CalcDimensions(const char* text, const res::Font& font, int& x, int& y, int& w, int& h);
     // calcDimensions as a virtual (slot 12): setup calls it through the vtable (CAnimatedDlg, CGameTransferDlg).
-    virtual void CalcDims(const char* text, res::Font& font, int& x, int& y, int& w, int& h) {
-        CalcDimensions(text, font, x, y, w, h);
+    virtual void CalcDims(const char* text, res::Font& font, int& outX, int& outY, int& w, int& h) {
+        CalcDimensions(text, font, outX, outY, w, h);
     }
     TextWidget* textWidget = nullptr;
 };

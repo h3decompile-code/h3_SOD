@@ -14,6 +14,8 @@ bool ReadI32(const res::ExeImage& exe, uint32_t va, int32_t& v) {
     if (p) std::memcpy(&v, p, 4);
     return p != nullptr;
 }
+constexpr int kNagaBank = 5;  // the creature bank index of the Naga Bank
+constexpr int kSulfur = content::Raw(content::Resource::Sulfur), kGems = content::Raw(content::Resource::Gems);
 }  // namespace
 
 bool LoadCreatureBankTable(const res::ExeImage& exe, const CreatureBankExeData& data, const res::TextTable& crbanks,
@@ -21,23 +23,23 @@ bool LoadCreatureBankTable(const res::ExeImage& exe, const CreatureBankExeData& 
     if (crbanks.Rows() < 46) return false;
     std::vector<CreatureBankSetup> t(kCreatureBankCount);
     for (int b = 0; b < kCreatureBankCount; ++b) {
-        int32_t guards[5], reward;
-        for (int k = 0; k < 5; ++k)
+        int32_t guards[kBankGuardTypes], reward;
+        for (int k = 0; k < kBankGuardTypes; ++k)
             if (!ReadI32(exe, data.guardTypes + uint32_t(20 * b + 4 * k), guards[k])) return false;
         if (!ReadI32(exe, data.rewardTypes + uint32_t(4 * b), reward)) return false;
         const size_t first = size_t(2 + 4 * b);
         if (crbanks.Columns(first) < 26) return false;
         t[b].name = crbanks.Cell(first, 0);
-        for (int l = 0; l < 4; ++l) {
+        for (int l = 0; l < kBankLevelCount; ++l) {
             const size_t row = first + size_t(l);
             if (crbanks.Columns(row) < 26) return false;
             auto num = [&](size_t col) { return Atoi(crbanks.Cell(row, col)); };
             CreatureBankState& s = t[b].states[l];
-            for (int k = 0; k < 7; ++k) {  // armyGroup::initialize 0x44a7d0
+            for (int k = 0; k < kArmySlotCount; ++k) {  // armyGroup::initialize 0x44a7d0
                 s.guardType[k] = -1;
                 s.guardCount[k] = 0;
             }
-            for (int k = 0; k < 5 && guards[k] != -1; ++k) s.guardType[k] = guards[k];
+            for (int k = 0; k < kBankGuardTypes && guards[k] != -1; ++k) s.guardType[k] = guards[k];
             s.rewardType = reward;
             s.chance = uint8_t(num(2));
             s.guardCount[0] = num(3);
@@ -46,19 +48,19 @@ bool LoadCreatureBankTable(const res::ExeImage& exe, const CreatureBankExeData& 
                 s.guardCount[1 + j] = num(6 + 2 * size_t(j));
                 if (s.guardCount[1 + j] == 0) s.guardType[1 + j] = -1;
             }
-            for (int k = 0; k < 7; ++k) s.resources[k] = num(13 + size_t(k));
+            for (int k = 0; k < kResourceCount; ++k) s.resources[k] = num(13 + size_t(k));
             s.rewardCount = uint8_t(num(20));
             if (s.rewardCount == 0) s.rewardType = -1;
-            for (int k = 0; k < 4; ++k) s.artifacts[k] = uint8_t(num(22 + size_t(k)));
+            for (int k = 0; k < kBankArtifactSlots; ++k) s.artifacts[k] = uint8_t(num(22 + size_t(k)));
         }
     }
     // SoD_SP's NagaBank (HiHook 0x47a460, handler 0x10016f90 with 0x10016ea0, after the table is read): the Naga
     // Bank's (bank 5) gems of each level become sulfur (the game's crbanks.txt already gives sulfur: no change there).
-    if (mod::SodSp(&mod::Options::SodSp::nagaBank) && t.size() > 5)
-        for (CreatureBankState& s : t[5].states)
-            if (s.resources[5] != 0) {
-                s.resources[3] = s.resources[5];
-                s.resources[5] = 0;
+    if (mod::SodSp(&mod::Options::SodSp::nagaBank) && t.size() > kNagaBank)
+        for (CreatureBankState& s : t[kNagaBank].states)
+            if (s.resources[kGems] != 0) {
+                s.resources[kSulfur] = s.resources[kGems];
+                s.resources[kGems] = 0;
                 mod::NoteChange("NagaBank");
             }
     out = std::move(t);

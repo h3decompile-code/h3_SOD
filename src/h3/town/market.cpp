@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "h3/adv/ai_player.h"
+#include "h3/game/game_ids.h"
 #include "h3/mod/options.h"
 
 namespace h3::town {
@@ -12,7 +13,14 @@ namespace {
 
 using map::kNotReproduced;
 
-constexpr int kMarketplaceBuilding = 14;
+constexpr int kMarketplaceBuilding = content::Raw(content::BuildingId::Marketplace);
+constexpr int32_t kGoldResource = content::Raw(content::Resource::Gold);
+constexpr int kMaxMarketCount = kMarketEfficiencyRows - 1;   // the efficiency index: markets owned, at most 10 (the tables' last row)
+constexpr int kFixedMarketCount = 5;  // a trading post, the Freelancer's Guild on the map, a black market trade as 5
+constexpr int kWornSlotsShown = 18;   // the sell window's worn slots 0..17; 18..: the backpack
+constexpr int kFirstWarMachineSlot = 13, kSpellbookSlot = 17;  // worn slots 13..16 war machines, 17 the spellbook
+constexpr int kBackpackSlotsShown = 5;  // the sell window's backpack strip
+constexpr int kMerchantSlots = 7;       // the artifact merchant's / a black market's artifacts
 
 // _ftol: the 64-bit truncation's low dword (0 for what is out of the 64-bit range: inf, nan).
 int32_t Ftol(double v) {
@@ -30,7 +38,7 @@ game::HeroState* Hero(const MarketWorld& w, int32_t id) {
     return &w.game->heroes[size_t(id)];
 }
 
-bool ValidResource(int32_t r) { return r >= 0 && r < 7; }
+bool ValidResource(int32_t r) { return r >= 0 && r < game::kResourceCount; }
 
 void ClearSelection(Market& m, int32_t leftDenominated) {
     m.leftDenominated = leftDenominated;
@@ -41,9 +49,9 @@ void ClearSelection(Market& m, int32_t leftDenominated) {
 // The artifact a sell-artifact slot shows: 0..17 worn, 18..: backpack[slot - 18] (without the window's start).
 const game::HeroArtifact* SlotArtifact(const game::HeroState& h, int32_t slot) {
     if (slot < 0) return nullptr;
-    if (slot < 18) return &h.bodyArtifacts[slot];
-    if (slot - 18 >= game::kBackpackSize) return nullptr;
-    return &h.backpack[slot - 18];
+    if (slot < kWornSlotsShown) return &h.bodyArtifacts[slot];
+    if (slot - kWornSlotsShown >= game::kBackpackSize) return nullptr;
+    return &h.backpack[slot - kWornSlotsShown];
 }
 
 std::optional<int32_t> ArtifactCost(const MarketWorld& w, int32_t artifact) {
@@ -55,7 +63,7 @@ std::optional<int32_t> ArtifactCost(const MarketWorld& w, int32_t artifact) {
 // TSellArtifactWindow::computeTradeRatios GOG 0x5ecdc0 (slot, resource) (and the arrows' inlined copy).
 int SellArtifactRates(Market& m, const MarketWorld& w) {
     const game::HeroState* h = Hero(w, m.hero);
-    if (!h || !ValidResource(m.left) || m.count < 0 || m.count > 10) return kNotReproduced;
+    if (!h || !ValidResource(m.left) || m.count < 0 || m.count > kMaxMarketCount) return kNotReproduced;
     const game::HeroArtifact* a = SlotArtifact(*h, m.selected);
     if (!a) return kNotReproduced;
     const std::optional<int32_t> cost = ArtifactCost(w, a->id);
@@ -72,10 +80,10 @@ int SellArtifactRates(Market& m, const MarketWorld& w) {
 
 }  // namespace
 
-const std::array<int32_t, 7> kArtifactMarketValues = {125, 250, 125, 250, 250, 250, 1};
-const std::array<float, 11> kArtifactPurchaseEfficiency = {0.0f,  0.2f, 0.25f, 0.3f,  0.35f, 0.4f,
+const std::array<int32_t, game::kResourceCount> kArtifactMarketValues = {125, 250, 125, 250, 250, 250, 1};
+const std::array<float, kMarketEfficiencyRows> kArtifactPurchaseEfficiency = {0.0f,  0.2f, 0.25f, 0.3f,  0.35f, 0.4f,
                                                            0.45f, 0.5f, 0.55f, 0.6f,  0.6f};
-const std::array<float, 11> kCreatureSaleEfficiency = {0.0f,  0.3f, 0.45f, 0.5f, 0.65f, 0.7f,
+const std::array<float, kMarketEfficiencyRows> kCreatureSaleEfficiency = {0.0f,  0.3f, 0.45f, 0.5f, 0.65f, 0.7f,
                                                        0.85f, 0.9f, 1.0f,  1.0f, 1.0f};
 
 std::optional<int32_t> CountMarkets(const MarketWorld& w) {
@@ -91,7 +99,7 @@ std::optional<int32_t> CountMarkets(const MarketWorld& w) {
         if (id < 0 || size_t(id) >= g.towns.size()) return std::nullopt;
         if (g.towns[size_t(id)].builtIncluded & game::BuildingBit(kMarketplaceBuilding)) ++count;
     }
-    return count > 10 ? 10 : count;
+    return count > kMaxMarketCount ? int32_t(kMaxMarketCount) : count;
 }
 
 std::optional<bool> OpenMarketplace(Market& m, const MarketWorld& w, const game::TownState& town) {
@@ -106,7 +114,7 @@ std::optional<bool> OpenMarketplace(Market& m, const MarketWorld& w, const game:
 }
 
 void OpenTradingPost(Market& m, const MarketWorld& w) {
-    m.count = 5;
+    m.count = kFixedMarketCount;
     m.artifacts = w.game->merchant.data();
     m.window = kTradeWindow;
     m.source = kTradingPost;
@@ -137,7 +145,7 @@ std::optional<bool> OpenFreelancersGuild(Market& m, const MarketWorld& w, const 
 }
 
 void OpenFreelancersGuild(Market& m, const MarketWorld& w, int32_t hero) {
-    m.count = 5;
+    m.count = kFixedMarketCount;
     m.hero = hero;
     m.artifacts = w.game->merchant.data();
     m.window = kSellCreatureWindow;
@@ -147,7 +155,7 @@ void OpenFreelancersGuild(Market& m, const MarketWorld& w, int32_t hero) {
 void OpenBlackMarket(Market& m, const MarketWorld&, int32_t hero, int32_t* artifacts) {
     m.hero = hero;
     m.artifacts = artifacts;
-    m.count = 5;
+    m.count = kFixedMarketCount;
     m.window = kBuyWindow;
     m.source = kBlackMarket;
 }
@@ -180,7 +188,7 @@ namespace {
 
 int TradeRates(Market& m, const MarketWorld& w) {
     const map::PlayerState* p = Current(w);
-    if (!p || !ValidResource(m.selected) || !ValidResource(m.left) || m.count < 0 || m.count > 10)
+    if (!p || !ValidResource(m.selected) || !ValidResource(m.left) || m.count < 0 || m.count > kMaxMarketCount)
         return kNotReproduced;
     const float leftValue = float(float(adv::kMarketValues[size_t(m.selected)]) *
                                   adv::kTradingPostEfficiency[size_t(m.count)]);
@@ -264,7 +272,7 @@ void GiveMaximum(Market& m) { m.rightAmount = m.maxTradeUnits; }
 int GiveExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
     map::PlayerState* p = Current(w);
-    if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= 7) return kNotReproduced;
+    if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= kGiveRecipientSlots) return kNotReproduced;
     const int32_t to = m.recipients[size_t(m.left)];
     if (to < 0 || to >= map::kPlayerCount) return kNotReproduced;
     p->resources[size_t(m.selected)] -= m.rightAmount;
@@ -279,7 +287,7 @@ namespace {
 
 int BuyRates(Market& m, const MarketWorld& w) {
     const map::PlayerState* p = Current(w);
-    if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= 7 || !m.artifacts || m.count < 0 || m.count > 10)
+    if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= kMerchantSlots || !m.artifacts || m.count < 0 || m.count > kMaxMarketCount)
         return kNotReproduced;
     m.ratioInverted = 0;
     const float leftValue = float(float(kArtifactMarketValues[size_t(m.selected)]) *
@@ -317,7 +325,7 @@ int BuySelectArtifact(Market& m, const MarketWorld& w, int32_t slot) {
 int BuyExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
     map::PlayerState* p = Current(w);
-    if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= 7 || !m.artifacts) return kNotReproduced;
+    if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= kMerchantSlots || !m.artifacts) return kNotReproduced;
     if (m.ratioInverted) {
         p->resources[size_t(m.left)] += m.giveQuantity * m.rightAmount;
     } else {
@@ -334,7 +342,7 @@ int BuyExecute(Market& m, const MarketWorld& w) {
 // --- selling artifacts ---
 
 std::optional<bool> SellArtifactSelectSlot(Market& m, const MarketWorld& w, int32_t slot) {
-    if (slot >= 13 && slot <= 17) return false;  // "this item cannot be traded"
+    if (slot >= kFirstWarMachineSlot && slot <= kSpellbookSlot) return false;  // "this item cannot be traded"
     if (slot == m.selected) return true;
     m.selected = slot;
     if (m.left != -1) {
@@ -357,7 +365,7 @@ int SellArtifactArrow(Market& m, const MarketWorld& w, bool right) {
     const game::HeroState* h = Hero(w, m.hero);
     if (!h) return kNotReproduced;
     const int32_t n = int8_t(h->backpackCount);
-    if (n > 5) m.backpackStart = uint8_t(right ? (m.backpackStart + 1) % n : (m.backpackStart + n - 1) % n);
+    if (n > kBackpackSlotsShown) m.backpackStart = uint8_t(right ? (m.backpackStart + 1) % n : (m.backpackStart + n - 1) % n);
     // The inlined computation, whatever is selected.
     if (SellArtifactRates(m, w) != 0) return kNotReproduced;
     m.rightAmount = 1;
@@ -374,12 +382,12 @@ int SellArtifactExecute(Market& m, const MarketWorld& w) {
         p->resources[size_t(m.left)] += m.giveQuantity * m.rightAmount;
         p->resources[size_t(m.left)] =  // SoD_SP: 0x5ee360
             mod::FixSoldResource(before, p->resources[size_t(m.left)], w.currentPlayer, w.localGamePos);
-        if (m.selected < 18) {
+        if (m.selected < kWornSlotsShown) {
             map::RemoveArtifact(*h, m.selected, *w.tables);
         } else {
             const int32_t n = int8_t(h->backpackCount);
             if (n <= 0) return kNotReproduced;
-            game::RemoveBackpackArtifact(*h, int16_t((m.backpackStart + m.selected - 18) % n));
+            game::RemoveBackpackArtifact(*h, int16_t((m.backpackStart + m.selected - kWornSlotsShown) % n));
         }
     }
     ClearSelection(m, 1);
@@ -392,15 +400,15 @@ namespace {
 
 int SellCreatureRates(Market& m, const MarketWorld& w) {
     const game::HeroState* h = Hero(w, m.hero);
-    if (!h || m.selected < 0 || m.selected >= 7 || !ValidResource(m.left) || m.count < 0 || m.count > 10)
+    if (!h || m.selected < 0 || m.selected >= game::kArmySlotCount || !ValidResource(m.left) || m.count < 0 || m.count > kMaxMarketCount)
         return kNotReproduced;
     const int32_t type = h->armyTypes[m.selected];
     const std::vector<game::CreatureInfo>& c = *w.tables->creatures;
     if (type < 0 || size_t(type) >= c.size()) return kNotReproduced;
-    const float denominator = float(float(c[size_t(type)].cost[6]) * kCreatureSaleEfficiency[size_t(m.count)]);
+    const float denominator = float(float(c[size_t(type)].cost[kGoldResource]) * kCreatureSaleEfficiency[size_t(m.count)]);
     const float ratio = float(float(adv::kMarketValues[size_t(m.left)]) / denominator);
     int32_t armies = 0;
-    for (int k = 0; k < 7; ++k) armies += h->armyTypes[k] != -1;
+    for (int k = 0; k < game::kArmySlotCount; ++k) armies += h->armyTypes[k] != -1;
     const int32_t troops = h->armyCounts[m.selected];
     if (ratio >= 1.0f) {
         m.ratioInverted = 0;
@@ -440,7 +448,7 @@ int SellCreatureExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
     map::PlayerState* p = Current(w);
     game::HeroState* h = Hero(w, m.hero);
-    if (!p || !h || m.selected < 0 || m.selected >= 7 || !ValidResource(m.left)) return kNotReproduced;
+    if (!p || !h || m.selected < 0 || m.selected >= game::kArmySlotCount || !ValidResource(m.left)) return kNotReproduced;
     if (m.ratioInverted) {
         p->resources[size_t(m.left)] += m.giveQuantity * m.rightAmount;
         h->armyCounts[m.selected] -= m.rightAmount;

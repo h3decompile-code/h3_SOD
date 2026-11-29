@@ -23,7 +23,7 @@ bool LoadSecondarySkillTable(const res::TextTable& sstraits, std::vector<Seconda
         if (sstraits.Columns(row) < 4) return false;
         SecondarySkillText& s = out[i];
         s.name = sstraits.Cell(row, 0);
-        for (int k = 0; k < 3; ++k) s.description[k] = sstraits.Cell(row, 1 + k);
+        for (int k = 0; k < kSkillMasteryCount; ++k) s.description[k] = sstraits.Cell(row, 1 + k);
     }
     return true;
 }
@@ -37,11 +37,11 @@ bool LoadHeroTable(const res::ExeImage& exe, uint32_t tableVa, const res::TextTa
         h.female = int32_t(U32(e, 0x00));
         h.race = int32_t(U32(e, 0x04));
         h.heroClass = int32_t(U32(e, 0x08));
-        for (int k = 0; k < 2; ++k)
+        for (int k = 0; k < kHeroStartingSkills; ++k)
             for (int j = 0; j < 2; ++j) h.skill[k][j] = int32_t(U32(e, 0x0c + 8 * k + 4 * j));
         h.hasSpellbook = e[0x1c];
         h.startingSpell = int32_t(U32(e, 0x20));
-        for (int k = 0; k < 3; ++k) h.armyType[k] = int32_t(U32(e, 0x24 + 4 * k));
+        for (int k = 0; k < kHeroStartingStacks; ++k) h.armyType[k] = int32_t(U32(e, 0x24 + 4 * k));
         h.smallPortrait = exe.CString(U32(e, 0x30));
         h.largePortrait = exe.CString(U32(e, 0x34));
         h.roe = e[0x38];
@@ -57,7 +57,7 @@ bool LoadHeroTable(const res::ExeImage& exe, uint32_t tableVa, const res::TextTa
         auto num = [&](size_t col) { return Atoi(hotraits.Cell(row, col)); };
         HeroInfo& h = out[i];
         h.name = hotraits.Cell(row, 0);
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < kHeroStartingStacks; ++k) {
             h.armyLow[k] = num(1 + 3 * k);
             h.armyHigh[k] = num(2 + 3 * k);
         }
@@ -93,13 +93,13 @@ bool LoadHeroClassTable(const res::ExeImage& exe, uint32_t tableVa, const res::T
         HeroClassInfo& c = out[i];
         c.name = hctraits.Cell(row, 0);
         c.aggression = float(Atof(hctraits.Cell(row, 1)));  // FSTP m32: round double -> float to nearest
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < kPrimarySkillCount; ++k) {
             c.primaryStart[k] = byte(2 + k);
             c.primaryLow[k] = byte(6 + k);
             c.primaryHigh[k] = byte(10 + k);
         }
-        for (int k = 0; k < 28; ++k) c.secondaryChance[k] = byte(14 + k);
-        for (int k = 0; k < 9; ++k) c.tavernChance[k] = byte(42 + k);
+        for (int k = 0; k < kSecondarySkillCount; ++k) c.secondaryChance[k] = byte(14 + k);
+        for (int k = 0; k < kTownTypeCount; ++k) c.tavernChance[k] = byte(42 + k);
     }
     return true;
 }
@@ -152,7 +152,7 @@ bool ExtendSpecialtiesPastTable(const res::ExeImage& exe, uint32_t specialtyVa, 
         if (rec >= first + size) break;
         const HeroInfo& h = heroes[size_t(i)];
         put(rec + 0x40, 0, false);  // the name: a pointer into the loaded HOTRAITS.TXT
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < kHeroStartingStacks; ++k) {
             put(rec + 0x44 + 8 * uint32_t(k), uint32_t(h.armyLow[k]), true);
             put(rec + 0x48 + 8 * uint32_t(k), uint32_t(h.armyHigh[k]), true);
         }

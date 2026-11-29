@@ -13,6 +13,7 @@
 #include <optional>
 #include <vector>
 
+#include "h3/combat/combat_ids.h"
 #include "h3/game/creatures.h"
 #include "h3/game/hero_state.h"
 #include "h3/game/spells.h"
@@ -25,6 +26,10 @@ constexpr int kSpellSlots = 81;       // spells 0..80 (creature abilities includ
 constexpr int kHexCount = 187;        // 17 x 11 battlefield cells
 constexpr int kHexColumns = 17;
 constexpr int kStacksPerSide = 21;
+constexpr int kStackResources = 11;     // army +0x164: def, shooting def, +0x16c, then the 8 sounds
+constexpr int kFirstSoundResource = 3;  // resources[3..10] are the sounds
+// army::init / resetRound: the retaliations per round of griffins and royal griffins (others 1).
+constexpr int32_t kGriffinRetaliations = 2, kRoyalGriffinRetaliations = 5000;
 constexpr uint32_t kCombatManagerSize = 0x140ec;
 constexpr uint32_t kStacksOffset = 0x54cc;  // combatManager -> army[2][21]
 
@@ -47,33 +52,31 @@ enum CreatureFlag : uint32_t {
     kDragon = 1u << 31,
 };
 
-// Spells whose duration (army +0x198 + 4 * spell) the damage code tests.
-enum SpellId : int32_t {
-    kSpellShield = 27,
-    kSpellAirShield = 28,
-    kSpellFireShield = 29,
-    kSpellProtectAir = 30,
-    kSpellProtectFire = 31,
-    kSpellProtectWater = 32,
-    kSpellProtectEarth = 33,
-    kSpellBless = 41,
-    kSpellCurse = 42,
-    kSpellBloodlust = 43,
-    kSpellPrecision = 44,
-    kSpellMirth = 49,
-    kSpellSorrow = 50,
-    kSpellFortune = 51,
-    kSpellMisfortune = 52,
-    kSpellSlayer = 55,
-    kSpellFrenzy = 56,
-    kSpellCounterstrike = 58,
-    kSpellBerserk = 59,
-    kSpellHypnotize = 60,
-    kSpellForgetfulness = 61,
-    kSpellBlind = 62,
-    kSpellStoneGaze = 70,
-    kSpellParalyze = 74,
-};
+// Spells whose duration (army +0x198 + 4 * spell) the damage code tests: indices into spellDuration / spellLevel.
+constexpr int32_t kSpellShield = Raw(SpellId::Shield);  // 27
+constexpr int32_t kSpellAirShield = Raw(SpellId::AirShield);  // 28
+constexpr int32_t kSpellFireShield = Raw(SpellId::FireShield);  // 29
+constexpr int32_t kSpellProtectAir = Raw(SpellId::ProtectionFromAir);  // 30
+constexpr int32_t kSpellProtectFire = Raw(SpellId::ProtectionFromFire);  // 31
+constexpr int32_t kSpellProtectWater = Raw(SpellId::ProtectionFromWater);  // 32
+constexpr int32_t kSpellProtectEarth = Raw(SpellId::ProtectionFromEarth);  // 33
+constexpr int32_t kSpellBless = Raw(SpellId::Bless);  // 41
+constexpr int32_t kSpellCurse = Raw(SpellId::Curse);  // 42
+constexpr int32_t kSpellBloodlust = Raw(SpellId::Bloodlust);  // 43
+constexpr int32_t kSpellPrecision = Raw(SpellId::Precision);  // 44
+constexpr int32_t kSpellMirth = Raw(SpellId::Mirth);  // 49
+constexpr int32_t kSpellSorrow = Raw(SpellId::Sorrow);  // 50
+constexpr int32_t kSpellFortune = Raw(SpellId::Fortune);  // 51
+constexpr int32_t kSpellMisfortune = Raw(SpellId::Misfortune);  // 52
+constexpr int32_t kSpellSlayer = Raw(SpellId::Slayer);  // 55
+constexpr int32_t kSpellFrenzy = Raw(SpellId::Frenzy);  // 56
+constexpr int32_t kSpellCounterstrike = Raw(SpellId::Counterstrike);  // 58
+constexpr int32_t kSpellBerserk = Raw(SpellId::Berserk);  // 59
+constexpr int32_t kSpellHypnotize = Raw(SpellId::Hypnotize);  // 60
+constexpr int32_t kSpellForgetfulness = Raw(SpellId::Forgetfulness);  // 61
+constexpr int32_t kSpellBlind = Raw(SpellId::Blind);  // 62
+constexpr int32_t kSpellStoneGaze = Raw(SpellId::Stone);  // 70
+constexpr int32_t kSpellParalyze = Raw(SpellId::Paralyze);  // 74
 
 // H3CreatureInformation (0x74) in the image's layout: army::initialize copies the trait table entry verbatim into the
 // stack (army +0x74). The text fields are pointers in the original; here they are opaque handles that are copied only.
@@ -146,7 +149,7 @@ struct BattleStack {
     uint8_t unk108[4] = {};          // +0x108
     int32_t unk10c = 0;              // +0x10c
     uint8_t creatureAnimation[0x54] = {};  // +0x110 (H3MonsterAnimation)
-    uint32_t resources[11] = {};     // +0x164: def, shooting def, +0x16c, 8 sounds (opaque handles)
+    uint32_t resources[kStackResources] = {};  // +0x164: def, shooting def, +0x16c, 8 sounds (opaque handles)
     int32_t expectedMoveOrder = 0;   // +0x190: the AI's turn order (findMoveOrder: count - rank)
     int32_t activeSpellCount = 0;    // +0x194
     int32_t spellDuration[kSpellSlots] = {};  // +0x198
@@ -186,6 +189,9 @@ struct BattleStack {
     std::vector<int32_t> spellQueue;  // +0x420: deque<int> of the active spells, front first
 };
 
+// The stack's creature type is the content id (type keeps the record's raw int; any value, out of range included).
+inline bool IsCreature(const BattleStack& s, CreatureId id) { return s.type == Raw(id); }
+
 struct StackField {
     const char* name;
     uint32_t offset, size;
@@ -204,7 +210,7 @@ int32_t Ftol(double v);
 
 // The combat manager parts the stack and damage functions read.
 struct BattleField {
-    std::array<const game::HeroState*, 2> heroes{};  // +0x53cc
+    std::array<const game::HeroState*, kSides> heroes{};  // +0x53cc
     int32_t landType = 0;        // +0x5394: the battlefield terrain
     int32_t siegeKind = 0;       // +0x53a4: compared with 3 only (hexes 94..96 then count as moat / block sight)
     uint8_t hasMoat = 0;         // +0x53a8 (read as a byte)
@@ -216,7 +222,7 @@ struct BattleField {
     uint64_t townBuilt2 = 0;     // the town's second built mask (+0x158; town::hasBuilding(b, true))
     // Not in the combat manager: the magic ground under each hero on the adventure map (hero::getSpecialTerrain; -1
     // off the map), which hero::getSpellLevel(spell) reads.
-    std::array<int32_t, 2> heroMapTerrain{-1, -1};
+    std::array<int32_t, kSides> heroMapTerrain{-1, -1};
     std::array<uint8_t, kHexCount> obstacleBits{};  // squares[i] +0x10 (bit 2: wall or obstacle)
     // The grid cells army::init writes: squares[i] +0x18 side, +0x19 index, +0x1a second-hex flag.
     std::array<int8_t, kHexCount> cellSide{}, cellIndex{}, cellSecondHex{};
@@ -229,8 +235,8 @@ struct BattleField {
 struct HiddenBattleInput {
     uint8_t tutorial = 0;        // game +0x1f69d
     int32_t network = 0;         // [0x69959c] (0x6985c4)
-    uint8_t notAi[2] = {};       // combatManager +0x54a4
-    int32_t playerFlag[2] = {};  // game players[heroOwner[k]] +0xe4 (heroOwner: combatManager +0x54a8)
+    uint8_t notAi[kSides] = {};       // combatManager +0x54a4
+    int32_t playerFlag[kSides] = {};  // game players[heroOwner[k]] +0xe4 (heroOwner: combatManager +0x54a8)
     int32_t quickCombat = 0;     // [0x6987cc] (0x6977ec)
 };
 bool IsHiddenBattle(const HiddenBattleInput& in);
@@ -280,7 +286,7 @@ struct CombatConstants {
     // town::getNativeTerrain GOG 0x5c1440 by the town's signed char m_type, [type + 128]: a hacked town type outside
     // 0..8 reads the .rdata words around the table (oor-close-siege).
     int32_t townNativeTerrain[256] = {};
-    uint8_t wallColumns[11] = {}, moatA[11] = {}, moatB[11] = {};
+    uint8_t wallColumns[kHexRows] = {}, moatA[kHexRows] = {}, moatB[kHexRows] = {};
     // shouldStayInCastle's walls: g_castleWallGateTargets (6, 8, 9, 10, 12) index the 8-row s_wallTargets past its
     // end; each gives a blocked row (-1: none) and the wall column table read at that row (past its 11 entries too).
     std::array<int32_t, 5> gateTargets{}, gateBlockedHex{};
@@ -293,8 +299,8 @@ struct CombatConstants {
 // t[mastery] as the original's unchecked int32 index reads it: masteries -128..127 read the exe window; further out
 // the original reads memory the window does not hold (nullopt). A hero's school level is 0..127.
 inline std::optional<int32_t> MasteryAt(const int32_t (&t)[256], int32_t mastery) {
-    if (mastery < -128 || mastery > 127) return std::nullopt;
-    return t[mastery + 128];
+    if (mastery < INT8_MIN || mastery > INT8_MAX) return std::nullopt;
+    return t[mastery + kSignedByteBias];
 }
 bool LoadCombatConstants(const res::ExeImage& exe, const CombatExeData& data, CombatConstants& out);
 
@@ -361,7 +367,7 @@ std::optional<int32_t> CombatSpeedBonus(const game::HeroState& h, const CombatCo
 std::optional<int32_t> HitPointBonus(const game::HeroState& h, int32_t creature, const CombatContext& c);
 // hero::applyCreatureStatBonuses(creature, info): primary attack/defense (clamped 0..99), the Vial of Dragon Blood
 // (+5 to dragons), the creature specialties (by level: ceil(base * 0.05 * (level / (creature level + 1))) for attack
-// and defense, +1 speed; static: attack/defense/damage, Gelu +1 speed), the dragon specialty, speed artifacts and
+// and defense, +1 speed; static: attack/defense/damage, Xeron +1 speed), the dragon specialty, speed artifacts and
 // specialty, hit point artifacts and the Elixir of Life. nullopt (not reproduced): a creature-level specialty for a
 // creature of level -1 (division by zero).
 std::optional<bool> ApplyCreatureStatBonuses(const game::HeroState& h, int32_t creature, CreatureStats& info,

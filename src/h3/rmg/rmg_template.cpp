@@ -3,10 +3,32 @@
 #include <algorithm>
 
 #include "h3/core/crt.h"
+#include "h3/rmg/rmg_ids.h"
 
 namespace h3::rmg {
 
 namespace {
+
+// rmg.txt columns (homm3-decomp's ERmgTemplateColumn). A template's first row holds its name and size range; any row
+// may also hold one zone and one connection.
+constexpr int kColName = 0, kColMinimumSize = 1, kColMaximumSize = 2;
+constexpr int kColZoneIndex = 3, kColKindHuman = 4, kColKindComputer = 5, kColKindTreasure = 6, kColKindJunction = 7,
+              kColSize = 8;
+constexpr int kColMinimumHumanPlayers = 9, kColMaximumHumanPlayers = 10, kColMinimumPlayers = 11,
+              kColMaximumPlayers = 12;
+constexpr int kColPlayerIndex = 13, kColTownPlacement = 14 /* 8 columns */, kColNeutralTownsMatchZone = 22;
+constexpr int kColAllowedTowns = 23;                     // one per town type
+constexpr int kColMineCounts = 32, kColMineDensities = 39;  // one per resource
+constexpr int kColUseNativeTerrain = 46, kColAllowedTerrain = 47;  // one per land terrain
+constexpr int kColMonsterStrength = 55, kColGuardsMatchZone = 56, kColAllowedMonsters = 57;  // neutral, then per town
+constexpr int kColTreasureMinimum = 67, kColTreasureMaximum = 68, kColTreasureDensity = 69, kTreasureColumns = 3,
+              kColLastTreasureDensity = 75;
+constexpr int kColConnectionFirstZone = 76, kColConnectionSecondZone = 77, kColConnectionValue = 78,
+              kColConnectionUnguarded = 79, kColConnectionBorderGuard = 80, kColConnectionMinimumHumanPlayers = 81,
+              kColConnectionMaximumHumanPlayers = 82, kColConnectionMinimumPlayers = 83,
+              kColConnectionMaximumPlayers = 84;
+// TemplateZone::monsterStrength from the strength column: none, weak, average, strong.
+constexpr int32_t kZoneMonstersNone = 0, kZoneMonstersWeak = 2, kZoneMonstersAverage = 3, kZoneMonstersStrong = 4;
 
 // A row's cell; past the row's end the original reads beyond its vector (rmg.txt has no such rows): "" here.
 const char* Cell(const res::TextTable& sheet, size_t row, size_t col) {
@@ -26,57 +48,58 @@ void ReadZones(const res::TextTable& sheet, Template& t, size_t firstRow, size_t
                int32_t computers, int32_t mapVersion) {
     for (size_t row = firstRow; row < endRow; ++row) {
         const size_t cells = sheet.Columns(row);
-        if (!(cells >= 3 && IsSet(Cell(sheet, row, 3)) && cells > 75)) continue;
+        if (!(cells >= 3 && IsSet(Cell(sheet, row, kColZoneIndex)) && cells > kColLastTreasureDensity)) continue;
         auto v = [&](size_t col) { return Cell(sheet, row, col); };
         auto zone = std::make_unique<TemplateZone>();
         TemplateZone& z = *zone;
-        z.zoneIndex = Atoi(v(3));
+        z.zoneIndex = Atoi(v(kColZoneIndex));
         z.kind = kZoneTreasure;
-        if (IsSet(v(4))) z.kind = kZoneHuman;
-        if (IsSet(v(5))) z.kind = kZoneComputer;
-        if (IsSet(v(6))) z.kind = kZoneTreasure;
-        if (IsSet(v(7))) z.kind = kZoneJunction;
-        z.size = Atoi(v(8));
-        z.minimumHumanPlayers = Atoi(v(9));
-        z.maximumHumanPlayers = Atoi(v(10));
-        z.minimumPlayers = Atoi(v(11));
-        z.maximumPlayers = Atoi(v(12));
+        if (IsSet(v(kColKindHuman))) z.kind = kZoneHuman;
+        if (IsSet(v(kColKindComputer))) z.kind = kZoneComputer;
+        if (IsSet(v(kColKindTreasure))) z.kind = kZoneTreasure;
+        if (IsSet(v(kColKindJunction))) z.kind = kZoneJunction;
+        z.size = Atoi(v(kColSize));
+        z.minimumHumanPlayers = Atoi(v(kColMinimumHumanPlayers));
+        z.maximumHumanPlayers = Atoi(v(kColMaximumHumanPlayers));
+        z.minimumPlayers = Atoi(v(kColMinimumPlayers));
+        z.maximumPlayers = Atoi(v(kColMaximumPlayers));
         if (z.minimumHumanPlayers > humans || z.maximumHumanPlayers < humans || z.minimumPlayers > humans + computers ||
             z.maximumPlayers < humans + computers)
             continue;
-        z.playerIndex = Atoi(v(13)) - 1;
-        for (int i = 0; i < 8; ++i) z.townPlacement[i] = Atoi(v(14 + i));
-        z.neutralTownsMatchZone = IsSet(v(22)) ? 1 : 0;
+        z.playerIndex = Atoi(v(kColPlayerIndex)) - 1;
+        for (int i = 0; i < kTownPlacementCount; ++i) z.townPlacement[i] = Atoi(v(kColTownPlacement + i));
+        z.neutralTownsMatchZone = IsSet(v(kColNeutralTownsMatchZone)) ? 1 : 0;
         int townCount;
         if (mapVersion >= kMapAb) {
-            townCount = 9;
+            townCount = kRmgTownTypeCount;
         } else {
-            townCount = 8;
-            z.allowedTowns[8] = 0;
+            townCount = kRmgRoeTownTypeCount;
+            z.allowedTowns[kRmgRoeTownTypeCount] = 0;  // Conflux
         }
-        while (townCount--) z.allowedTowns[townCount] = IsSet(v(23 + townCount)) ? 1 : 0;
-        for (int i = 0; i < 7; ++i) z.mineCounts[i] = Atoi(v(32 + i));
-        for (int i = 0; i < 7; ++i) z.mineDensities[i] = Atoi(v(39 + i));
-        z.useNativeTerrain = IsSet(v(46));
+        while (townCount--) z.allowedTowns[townCount] = IsSet(v(kColAllowedTowns + townCount)) ? 1 : 0;
+        for (int i = 0; i < kRmgResourceCount; ++i) z.mineCounts[i] = Atoi(v(kColMineCounts + i));
+        for (int i = 0; i < kRmgResourceCount; ++i) z.mineDensities[i] = Atoi(v(kColMineDensities + i));
+        z.useNativeTerrain = IsSet(v(kColUseNativeTerrain));
         bool anyTerrain = false;
-        for (int i = 0; i < 8; ++i) {
-            z.allowedTerrain[i] = IsSet(v(47 + i));
+        for (int i = 0; i < kRmgLandTerrainCount; ++i) {
+            z.allowedTerrain[i] = IsSet(v(kColAllowedTerrain + i));
             if (z.allowedTerrain[i]) anyTerrain = true;
         }
         if (!anyTerrain) z.allowedTerrain[0] = 1;
-        switch (ToLower(v(55)[0])) {
-        case 'n': z.monsterStrength = 0; break;
-        case 'w': z.monsterStrength = 2; break;
-        case 's': z.monsterStrength = 4; break;
-        default: z.monsterStrength = 3; break;
+        switch (ToLower(v(kColMonsterStrength)[0])) {
+        case 'n': z.monsterStrength = kZoneMonstersNone; break;
+        case 'w': z.monsterStrength = kZoneMonstersWeak; break;
+        case 's': z.monsterStrength = kZoneMonstersStrong; break;
+        default: z.monsterStrength = kZoneMonstersAverage; break;
         }
-        z.guardsMatchZone = IsSet(v(56));
-        for (int i = 0; i < 10; ++i) z.allowedMonsters[i] = IsSet(v(57 + i));
+        z.guardsMatchZone = IsSet(v(kColGuardsMatchZone));
+        for (int i = 0; i < kRmgMonsterAlignments; ++i) z.allowedMonsters[i] = IsSet(v(kColAllowedMonsters + i));
+        // As the original: index 8 is the Fortress's monsters (neutral is index 0, Conflux 9).
         if (mapVersion < kMapAb) z.allowedMonsters[8] = 0;
-        for (int i = 0; i < 3; ++i) {
-            z.treasure[i].minimum = Atoi(v(67 + 3 * i));
-            z.treasure[i].maximum = Atoi(v(68 + 3 * i));
-            z.treasure[i].density = Atoi(v(69 + 3 * i));
+        for (int i = 0; i < kRmgTreasureBands; ++i) {
+            z.treasure[i].minimum = Atoi(v(kColTreasureMinimum + kTreasureColumns * i));
+            z.treasure[i].maximum = Atoi(v(kColTreasureMaximum + kTreasureColumns * i));
+            z.treasure[i].density = Atoi(v(kColTreasureDensity + kTreasureColumns * i));
         }
         t.zones.push_back(std::move(zone));
     }
@@ -85,21 +108,22 @@ void ReadZones(const res::TextTable& sheet, Template& t, size_t firstRow, size_t
 void ReadConnections(const res::TextTable& sheet, Template& t, size_t firstRow, size_t endRow, int32_t humans,
                      int32_t computers) {
     for (size_t row = firstRow; row < endRow; ++row) {
-        if (sheet.Columns(row) <= 84) continue;
+        if (sheet.Columns(row) <= kColConnectionMaximumPlayers) continue;
         auto v = [&](size_t col) { return sheet.Cell(row, col); };
-        if (!v(76)[0] || v(76)[0] == ' ' || !v(77)[0]) continue;
-        TemplateZone* first = t.FindZone(Atoi(v(76)));
-        TemplateZone* second = t.FindZone(Atoi(v(77)));
+        if (!v(kColConnectionFirstZone)[0] || v(kColConnectionFirstZone)[0] == ' ' || !v(kColConnectionSecondZone)[0])
+            continue;
+        TemplateZone* first = t.FindZone(Atoi(v(kColConnectionFirstZone)));
+        TemplateZone* second = t.FindZone(Atoi(v(kColConnectionSecondZone)));
         if (!first || !second) continue;
         ZoneConnection c;
         c.destination = second;
-        c.value = Atoi(v(78));
-        c.unguarded = v(79)[0] && v(79)[0] != ' ';
-        c.placeBorderObjects = v(80)[0] && v(80)[0] != ' ';
-        c.minimumHumanPlayers = Atoi(v(81));
-        c.maximumHumanPlayers = Atoi(v(82));
-        c.minimumPlayers = Atoi(v(83));
-        c.maximumPlayers = Atoi(v(84));
+        c.value = Atoi(v(kColConnectionValue));
+        c.unguarded = v(kColConnectionUnguarded)[0] && v(kColConnectionUnguarded)[0] != ' ';
+        c.placeBorderObjects = v(kColConnectionBorderGuard)[0] && v(kColConnectionBorderGuard)[0] != ' ';
+        c.minimumHumanPlayers = Atoi(v(kColConnectionMinimumHumanPlayers));
+        c.maximumHumanPlayers = Atoi(v(kColConnectionMaximumHumanPlayers));
+        c.minimumPlayers = Atoi(v(kColConnectionMinimumPlayers));
+        c.maximumPlayers = Atoi(v(kColConnectionMaximumPlayers));
         c.connected = 0;
         if (c.minimumHumanPlayers <= humans && c.maximumHumanPlayers >= humans &&
             c.minimumPlayers <= humans + computers && c.maximumPlayers >= humans + computers) {
@@ -137,16 +161,16 @@ std::vector<std::unique_ptr<Template>> LoadTemplates(const res::TextTable& sheet
     std::vector<std::unique_ptr<Template>> out;
     int32_t mapSize = request.width * request.height * request.levels / 1296;
     if (request.waterContent == kWaterIslands) mapSize = std::max(mapSize / 2, 1);
-    size_t row = 3;
+    size_t row = kRmgFirstDataRow;
     while (row < sheet.Rows()) {
         if (sheet.Columns(row) < 2) {
             ++row;
             continue;
         }
         auto t = std::make_unique<Template>();
-        t->minimumSize = Atoi(Cell(sheet, row, 1));
-        t->maximumSize = Atoi(Cell(sheet, row, 2));
-        t->name = sheet.Cell(row, 0);
+        t->minimumSize = Atoi(Cell(sheet, row, kColMinimumSize));
+        t->maximumSize = Atoi(Cell(sheet, row, kColMaximumSize));
+        t->name = sheet.Cell(row, kColName);
         const size_t firstRow = row++;
         while (row < sheet.Rows() && (!sheet.Cell(row, 0)[0] || sheet.Cell(row, 0)[0] == ' ')) ++row;
         bool accepted = mapSize >= t->minimumSize && mapSize <= t->maximumSize;

@@ -4,6 +4,7 @@
 
 #include "h3/rmg/terrain_painter.h"
 #include "h3/rmg/zones.h"
+#include "h3/rmg/rmg_ids.h"
 
 namespace h3::rmg {
 
@@ -12,11 +13,11 @@ namespace {
 constexpr int32_t kTerrainWater = 8;
 
 // g_rmgDirectionCosines / Sines (zones.cpp has the same tables).
-const double kCosines[32] = {1.0,     0.9807,  0.9239,  0.8315,  0.7071,  0.5556,  0.3827,  0.1951,
+const double kCosines[kRmgRadialDirectionCount] = {1.0,     0.9807,  0.9239,  0.8315,  0.7071,  0.5556,  0.3827,  0.1951,
                              0.0,     -0.1951, -0.3827, -0.5556, -0.7071, -0.8315, -0.9239, -0.9807,
                              -1.0,    -0.9807, -0.9239, -0.8315, -0.7071, -0.5556, -0.3827, -0.1951,
                              0.0,     0.1951,  0.3827,  0.5556,  0.7071,  0.8315,  0.9239,  0.9807};
-const double kSines[32] = {0.0,     0.1951,  0.3827,  0.5556,  0.7071,  0.8315,  0.9239,  0.9807,
+const double kSines[kRmgRadialDirectionCount] = {0.0,     0.1951,  0.3827,  0.5556,  0.7071,  0.8315,  0.9239,  0.9807,
                            1.0,     0.9807,  0.9239,  0.8315,  0.7071,  0.5556,  0.3827,  0.1951,
                            0.0,     -0.1951, -0.3827, -0.5556, -0.7071, -0.8315, -0.9239, -0.9807,
                            -1.0,    -0.9807, -0.9239, -0.8315, -0.7071, -0.5556, -0.3827, -0.1951};
@@ -370,7 +371,7 @@ struct Builder {
                 const int32_t radius = current->scaledSize;
                 testSlot.size = radius;
                 MapPosition position = current->levelPosition;
-                for (int d = 0; d < 32; d += 4) {
+                for (int d = 0; d < kRmgRadialDirectionCount; d += kRmgRadialDirectionCount / kRmgDirectionCount) {
                     const double dx = radius * kCosines[d];
                     position.x = int32_t(current->levelPosition.x + dx * 2);
                     const double dy = radius * kSines[d];
@@ -479,7 +480,7 @@ struct Painter {
         while (!pending.empty()) {
             const MapPosition p = pending.back();
             pending.pop_back();
-            for (int d = 0; d < 8; d += 2) {
+            for (int d = 0; d < kRmgDirectionCount; d += kRmgCardinalStep) {
                 const MapPosition n{p.x + kRmgDirections[d][0], p.y + kRmgDirections[d][1], p.z};
                 if (n.x < 0 || n.x >= l.width || n.y < 0 || n.y >= l.height) continue;
                 MapCell& c = l.Item(n.x, n.y, n.z);
@@ -555,7 +556,7 @@ struct Painter {
 
 }  // namespace
 
-const int32_t kRmgDirections[8][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
+const int32_t kRmgDirections[kRmgDirectionCount][2] = {{1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}};
 
 void BuildZoneBoundaries(ZoneLayout& layout, Template& t, int32_t level, Random& rng) {
     Builder{layout, t, rng}.Build(level);

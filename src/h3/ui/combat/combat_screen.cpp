@@ -10,6 +10,7 @@
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
 #include "h3/game/hero_level.h"
+#include "h3/mod/options.h"
 #include "h3/res/hsv.h"
 #include "h3/ui/sprite.h"
 #include "h3/ui/widgets.h"
@@ -23,16 +24,16 @@ using combat::kHexCount;
 
 namespace {
 
-constexpr int32_t kRowStride = 17, kLastColumn = 16, kGateRow = 5;
-constexpr int32_t kDrawbridgeDown = 1, kDrawbridgeUp = 3;
+constexpr int32_t kRowStride = combat::kHexColumns, kLastColumn = combat::kHexColumns - 1, kGateRow = 5;
+constexpr int32_t kDrawbridgeDown = combat::kDrawbridgeDown, kDrawbridgeUp = combat::kDrawbridgeUp;
 constexpr int32_t kWallHexWidth = 44, kArcherXBias = 196, kArcherYBias = 267;
-constexpr int32_t kWalk = 0, kFidget = 1, kWait = 2;  // the creature sprites' sequences
-constexpr uint32_t kDoubleWide = 0x1, kFlying = 0x2, kShooting = 0x4, kSiegeWeapon = 0x40, kImmobilized = 0x200000,
-                   kClone = 0x800000, kRedColoring = 0x20000000, kGreyColoring = 0x40000000;
+constexpr int32_t kWalk = combat::kSeqWalk, kFidget = combat::kSeqFidget, kWait = combat::kSeqWait;  // sequences
+constexpr uint32_t kFlying = 0x2, kImmobilized = 0x200000, kRedColoring = 0x20000000, kGreyColoring = 0x40000000;
+using content::CreatureId;
 constexpr uint8_t kCellBlocked = 0x02, kCellObstacleOrigin = 0x01;
-constexpr int32_t kStoneGaze = 70;  // the petrified spell slot (army +0x198 + 4 * 70)
-constexpr int32_t kArrowTowerType = 149;
-constexpr int8_t kTownStronghold = 6;
+constexpr int32_t kStoneGaze = combat::kSpellStoneGaze;  // the petrified spell slot (army +0x198 + 4 * 70)
+constexpr int32_t kArrowTowerType = Raw(CreatureId::ArrowTower);
+constexpr int8_t kTownStronghold = int8_t(Raw(content::TownType::Stronghold));
 
 bool ValidHex(int32_t hex) { return hex >= 0 && hex < kHexCount; }
 bool InvisibleColumn(int32_t hex) {
@@ -196,7 +197,9 @@ int DrawObject(CombatScreen& s, const res::Pcx8Resource* image, int x, int y) {
     return 1;
 }
 
-int DrawObstacle(CombatScreen& s, const Battle& b, int32_t hex) {
+// drawObstacle GOG 0x495730 and its copies inlined in drawFrame; dx, dy: SoD_SP's AnchorBug shift of drawFrame's
+// copies (DrawObstacleAt).
+int DrawObstacle(CombatScreen& s, const Battle& b, int32_t hex, int32_t dx = 0, int32_t dy = 0) {
     const int32_t index = b.obstacleIndex[size_t(hex)];
     if (index < 0 || size_t(index) >= b.obstacles.size() || size_t(index) >= s.obstacleSprites.size() ||
         !s.obstacleSprites[size_t(index)]) {
@@ -215,7 +218,8 @@ int DrawObstacle(CombatScreen& s, const Battle& b, int32_t hex) {
         Refuse(s);
         return 0;
     }
-    return DrawSpriteObject(s, sprite, b.obstacleFrame % frames, CellUlx(b, hex), CellUly(b, hex) - yOffset, false);
+    return DrawSpriteObject(s, sprite, b.obstacleFrame % frames, CellUlx(b, hex) - dx, CellUly(b, hex) - yOffset + dy,
+                            false);
 }
 
 // drawFrame's visibility test of a hidden obstacle (a mine, quicksand): its owner's local human sees it, a side that is
@@ -240,7 +244,17 @@ void DrawObstacleAt(CombatScreen& s, const Battle& b, int32_t hex, bool underlay
         return;
     }
     if ((s.data.tables->shapes[size_t(o.shape)].underlay != 0) != underlay) return;
-    if (ObstacleShown(b, o)) DrawObstacle(s, b, hex);
+    if (!ObstacleShown(b, o)) return;
+    // SoD_SP's AnchorBug (LoHooks 0x4941fe in the underlay pass, 0x494523 in the main one; handler 0x100031d0): in
+    // single player an obstacle of a listed shape drawn from a cell with the bits 0x01 and 0x02 (the cell
+    // AnchorBugMove gave the bit 0x01) is drawn at the anchor's place.
+    mod::AnchorMove m;
+    if (mod::AnchorBugOn() && (b.field.obstacleBits[size_t(hex)] & kCellBlocked) && mod::AnchorMoveOf(o.shape, m)) {
+        mod::NoteChange("AnchorBug: drawFrame");
+        DrawObstacle(s, b, hex, m.dx, m.dy);
+        return;
+    }
+    DrawObstacle(s, b, hex);
 }
 
 int DrawMoatOverlay(CombatScreen& s, const Battle& b, int32_t index) {
@@ -280,7 +294,7 @@ int DrawMoatOverlay(CombatScreen& s, const Battle& b, int32_t index) {
 // The x where an archer's sprite is drawn (drawWallAt and computeMaxExtent).
 int32_t ArcherX(const CombatScreen& s, const combat::TowerState& a, const res::Def& sprite) {
     const bool wide = a.kind >= 0 && size_t(a.kind) < s.data.db->creatures.size() &&
-                      (s.data.db->creatures[size_t(a.kind)].flags & kDoubleWide);
+                      (s.data.db->creatures[size_t(a.kind)].flags & combat::kDoubleWide);
     int32_t x;
     if (!a.orientation) {
         x = a.x - int32_t(sprite.width) + kArcherXBias;
@@ -375,7 +389,7 @@ void DrawOccupant(CombatScreen& s, Battle& b, int32_t index, int32_t priority, b
     const auto& t = *s.data.tables;
     if (index == t.moat[size_t(row)] || (b.moatSecond && index == t.innerMoat[size_t(row)]))
         DrawMoatOverlay(s, b, index);
-    if (occupant.info.flags & kDoubleWide) {
+    if (occupant.info.flags & combat::kDoubleWide) {
         const int32_t front = index + (occupant.orientation ? 1 : -1);
         if (front == t.moat[size_t(row)] || (b.moatSecond && front == t.innerMoat[size_t(row)]))
             DrawMoatOverlay(s, b, front);
@@ -459,7 +473,7 @@ bool LoadCombatScreenTables(const res::ExeImage& exe, const CombatScreenExeData&
     if (d.victorTiffIfd)
         if (const uint8_t* p = exe.At(d.victorTiffIfd, kVictorTiffIfdSize))
             out.victorTiffIfdBytes.assign(p, p + kVictorTiffIfdSize);
-    for (int t = 0; t < 9; ++t)
+    for (int t = 0; t < kCombatTowns; ++t)
         for (int sex = 0; sex < 2; ++sex) {
             const uint32_t e = d.heroSprites + 0x20 * t + 0x10 * sex;
             out.heroSprites[size_t(t)][size_t(sex)] = str(e);
@@ -474,11 +488,11 @@ bool LoadCombatScreenTables(const res::ExeImage& exe, const CombatScreenExeData&
         s.sprite = str(va + 0x10);
         return true;
     };
-    for (int i = 0; i < 91; ++i)
+    for (int i = 0; i < kShapeQuicksand; ++i)
         if (!shape(d.obstacles + 0x14 * uint32_t(i), out.shapes[size_t(i)])) return false;
     // s_quicksandInfo 0x63cee8, s_landMineInfo 0x63cf00, s_wallObstacleInfo[5] 0x63cf18 (0x14 each).
-    for (int i = 0; i < 7; ++i)
-        if (!shape(ShapeAddress(d, kShapeQuicksand + i), out.shapes[size_t(91 + i)])) return false;
+    for (int i = 0; i < kShapeCount - kShapeQuicksand; ++i)
+        if (!shape(ShapeAddress(d, kShapeQuicksand + i), out.shapes[size_t(kShapeQuicksand + i)])) return false;
     for (int i = 0; i < 34; ++i) {
         const uint8_t* p = exe.At(d.overlays + 0x44 * uint32_t(i), 0x44);
         if (!p) return false;
@@ -489,25 +503,25 @@ bool LoadCombatScreenTables(const res::ExeImage& exe, const CombatScreenExeData&
     const uint8_t* moat = exe.At(d.moat, 0x17);
     const uint8_t* speed = exe.At(d.speedMod, 12);
     if (!moat || !speed) return false;
-    std::memcpy(out.moat.data(), moat, 11);
-    std::memcpy(out.innerMoat.data(), moat + 0xc, 11);
+    std::memcpy(out.moat.data(), moat, combat::kHexRows);
+    std::memcpy(out.innerMoat.data(), moat + 0xc, combat::kHexRows);
     std::memcpy(out.speedMod.data(), speed, 12);
-    for (int i = 0; i < 83; ++i) {
+    for (int i = 0; i < kMagicAnimations; ++i) {
         const uint8_t* p = exe.At(d.spellEffects + 0xc * uint32_t(i), 0xc);
         if (!p) return false;
         out.spellEffects[size_t(i)].sprite = str(d.spellEffects + 0xc * uint32_t(i));
         out.spellEffects[size_t(i)].name = str(d.spellEffects + 0xc * uint32_t(i) + 4);
         std::memcpy(&out.spellEffects[size_t(i)].flags, p + 8, 4);
     }
-    for (int t = 0; t < 9; ++t) {
+    for (int t = 0; t < kCombatTowns; ++t) {
         const uint8_t* p = exe.At(d.archers + 0x20 * uint32_t(t), 0x20);
         if (!p) return false;
         std::memcpy(&out.archerTypes[size_t(t)], p, 4);
         out.archerMissiles[size_t(t)] = str(d.archers + 0x20 * uint32_t(t) + 0x1c);
         out.siegeNames[size_t(t)] = str(d.siegeNames + 4 * uint32_t(t));
     }
-    for (int i = 0; i < 10; ++i) out.magicNames[size_t(i)] = str(d.magicNames + 4 * uint32_t(i));
-    for (int i = 0; i < 30; ++i) out.terrainNames[size_t(i)] = str(d.terrainNames + 4 * uint32_t(i));
+    for (int i = 0; i < kMagicBackgrounds; ++i) out.magicNames[size_t(i)] = str(d.magicNames + 4 * uint32_t(i));
+    for (int i = 0; i < kTerrainBackgrounds; ++i) out.terrainNames[size_t(i)] = str(d.terrainNames + 4 * uint32_t(i));
     return true;
 }
 
@@ -516,14 +530,14 @@ namespace {
 // The background's file name by the code getBackgroundName chose (h3/combat/battle_start.h).
 std::string BackgroundFile(const CombatScreen& s, int32_t code) {
     const auto& t = *s.data.tables;
-    if (code >= combat::kSiegeBackground && code < combat::kSiegeBackground + 9)
+    if (code >= combat::kSiegeBackground && code < combat::kSiegeBackground + kCombatTowns)
         return t.siegeNames[size_t(code - combat::kSiegeBackground)];
-    if (code >= combat::kMagicBackground && code < combat::kMagicBackground + 10)
+    if (code >= combat::kMagicBackground && code < combat::kMagicBackground + kMagicBackgrounds)
         return t.magicNames[size_t(code - combat::kMagicBackground)];
     if (code == combat::kBoatBackground) return "CmBkBoat.pcx";
     if (code == combat::kDeckBackground) return "CmBkDeck.pcx";
     if (code == combat::kBeachBackground) return "CmBkBch.pcx";
-    if (code >= 0 && code < 30) return t.terrainNames[size_t(code)];
+    if (code >= 0 && code < kTerrainBackgrounds) return t.terrainNames[size_t(code)];
     return std::string();
 }
 
@@ -608,25 +622,25 @@ void LoadStackResources(CombatScreen& s, Battle& b, StackRef r) {
     res::Def*& missile = s.missileSprites[size_t(r.side)][size_t(r.index)];
     missile = nullptr;
     st.resources[1] = 0;
-    if (st.info.flags & kShooting) {
+    if (st.info.flags & combat::kShooter) {
         const char* name = nullptr;
-        switch (type) {
-        case 2: case 3: name = "plcbowx.def"; break;
-        case 8: case 9: name = "cprzeax.def"; break;
-        case 18: case 19: case 137: name = "pelfx.def"; break;
-        case 29: name = "cprgre.def"; break;
-        case 138: name = "Phalf.def"; break;
-        case 44: case 45: name = "cprgogx.def"; break;
-        case 64: case 65: name = "PLICH.def"; break;
-        case 76: case 77: name = "pmedusx.def"; break;
-        case 88: case 89: name = "porchx.def"; break;
-        case 94: case 95: name = "PCYCLBX.def"; break;
-        case 100: case 101: name = "pplizax.def"; break;
-        case 146: name = "SMBalx.def"; break;
-        case 145: name = "SMCatx.def"; break;
-        case 34: case 35: case 74: case 75: case 136: name = "pmagex.def"; break;
-        case 123: name = "PiceE.def"; break;
-        case 41: case 127: name = "cprgtix.def"; break;
+        switch (content::FromRaw<CreatureId>(type)) {
+        case CreatureId::Archer: case CreatureId::Marksman: name = "plcbowx.def"; break;
+        case CreatureId::Monk: case CreatureId::Zealot: name = "cprzeax.def"; break;
+        case CreatureId::WoodElf: case CreatureId::GrandElf: case CreatureId::Sharpshooter: name = "pelfx.def"; break;
+        case CreatureId::MasterGremlin: name = "cprgre.def"; break;
+        case CreatureId::Halfling: name = "Phalf.def"; break;
+        case CreatureId::Gog: case CreatureId::Magog: name = "cprgogx.def"; break;
+        case CreatureId::Lich: case CreatureId::PowerLich: name = "PLICH.def"; break;
+        case CreatureId::Medusa: case CreatureId::MedusaQueen: name = "pmedusx.def"; break;
+        case CreatureId::Orc: case CreatureId::OrcChieftain: name = "porchx.def"; break;
+        case CreatureId::Cyclops: case CreatureId::CyclopsKing: name = "PCYCLBX.def"; break;
+        case CreatureId::Lizardman: case CreatureId::LizardWarrior: name = "pplizax.def"; break;
+        case CreatureId::Ballista: name = "SMBalx.def"; break; case CreatureId::Catapult: name = "SMCatx.def"; break;
+        case CreatureId::Mage: case CreatureId::ArchMage: case CreatureId::Beholder: case CreatureId::EvilEye:
+        case CreatureId::Enchanter: name = "pmagex.def"; break;
+        case CreatureId::IceElemental: name = "PiceE.def"; break;
+        case CreatureId::Titan: case CreatureId::StormElemental: name = "cprgtix.def"; break;
         default: break;
         }
         if (!name) {  // missileName uninitialised in the original
@@ -639,12 +653,12 @@ void LoadStackResources(CombatScreen& s, Battle& b, StackRef r) {
 }
 
 void LoadArcherSprites(CombatScreen& s, const Battle& b) {
-    for (size_t q = 0; q < 3; ++q) {
+    for (size_t q = 0; q < kArrowTowers; ++q) {
         s.archerSprites[q] = s.archerMissiles[q] = nullptr;
         const combat::TowerState& a = b.towers[q];
         if (!a.sprites) continue;
         const int8_t town = int8_t(b.field.townType);
-        if (town < 0 || town >= 9 || a.kind < 0 || size_t(a.kind) >= s.data.db->creatures.size()) {
+        if (town < 0 || town >= kCombatTowns || a.kind < 0 || size_t(a.kind) >= s.data.db->creatures.size()) {
             Refuse(s);
             continue;
         }
@@ -678,7 +692,7 @@ std::optional<int32_t> CombatHeroTown(const CombatScreen& s, const game::HeroSta
         if (r.read != combat::OorRead::Runs) return std::nullopt;
         town = r.town;
     }
-    if (town < 0 || town >= 9) return std::nullopt;
+    if (town < 0 || town >= kCombatTowns) return std::nullopt;
     return town;
 }
 
@@ -706,7 +720,7 @@ void OpenCombatScreen(CombatScreen& s, Battle& b) {
             }
         }
     }
-    for (size_t side = 0; side < 2; ++side) {
+    for (size_t side = 0; side < combat::kSides; ++side) {
         b.heroFrameType[side] = 0;
         b.heroFrameIndex[side] = 0;
         s.heroSprites[side] = s.flagSprites[side] = nullptr;
@@ -729,7 +743,7 @@ void OpenCombatScreen(CombatScreen& s, Battle& b) {
     // without it (their archers have the sprites). A group slot of type 149 (a hex-edited army) is loaded like any
     // other: row 149's DEF name is "", GetSprite gives 0 and GetFrame faults in the original - refused here
     // (oor-recheck-combat, Diff_OorCombat_TowerSlot).
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int i = 0; i < b.stackCount[size_t(side)] && i < combat::kStacksPerSide; ++i) {
             const BattleStack& x = b.stacks[size_t(side)][size_t(i)];
             if (x.type == kArrowTowerType && (x.position < 0 || x.position >= combat::kHexCount)) continue;
@@ -751,13 +765,13 @@ void CloseCombatScreen(CombatScreen& s, Battle& b) {
         for (auto& p : row) ReleaseAs(ui, p);
     for (auto& p : s.obstacleSprites) ReleaseAs(ui, p);
     s.obstacleSprites.clear();
-    for (size_t side = 0; side < 2; ++side) {
+    for (size_t side = 0; side < combat::kSides; ++side) {
         ReleaseAs(ui, s.heroSprites[side]);
         ReleaseAs(ui, s.flagSprites[side]);
         for (auto& p : s.stackSprites[side]) ReleaseAs(ui, p);
         for (auto& p : s.missileSprites[side]) ReleaseAs(ui, p);
     }
-    for (size_t q = 0; q < 3; ++q) {
+    for (size_t q = 0; q < kArrowTowers; ++q) {
         ReleaseAs(ui, s.archerSprites[q]);
         ReleaseAs(ui, s.archerMissiles[q]);
     }
@@ -771,10 +785,10 @@ void CloseCombatScreen(CombatScreen& s, Battle& b) {
 }
 
 void ResetLimitCreature(CombatScreen& s, Battle& b) {
-    std::fill(b.redraw.begin(), b.redraw.begin() + 40, uint8_t(0));  // m_creatureEffect
-    b.redraw[40] = b.redraw[41] = 0;                                  // m_heroEffect
-    b.redraw[42] = b.redraw[43] = 0;                                  // m_flagEffect
-    b.redraw[44] = b.redraw[45] = b.redraw[46] = 0;                   // m_archerEffect
+    std::fill(b.redraw.begin(), b.redraw.begin() + kRedrawHero, uint8_t(0));  // m_creatureEffect
+    b.redraw[kRedrawHero] = b.redraw[kRedrawHero + 1] = 0;                    // m_heroEffect
+    b.redraw[kRedrawFlag] = b.redraw[kRedrawFlag + 1] = 0;                    // m_flagEffect
+    b.redraw[kRedrawArcher] = b.redraw[kRedrawArcher + 1] = b.redraw[kRedrawArcher + 2] = 0;  // m_archerEffect
     s.extent = kNullLimits;
 }
 
@@ -788,7 +802,7 @@ void UpdateCombatArea(CombatScreen& s, const Battle& b, const CombatLimits& l) {
 
 int32_t StackMidX(const Battle& b, const BattleStack& st) {
     int32_t x = b.squareX[size_t(st.position)];
-    if (st.info.flags & kDoubleWide) x += st.orientation ? 22 : -22;
+    if (st.info.flags & combat::kDoubleWide) x += st.orientation ? 22 : -22;
     return x;
 }
 int32_t StackTopY(const Battle& b, const BattleStack& st) {
@@ -867,7 +881,7 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
         } else if (st.spellDuration[kStoneGaze] > 0) {
             res::Gray16(icon->pal16, fmt);
             restore = true;
-        } else if (flags & kClone) {
+        } else if (flags & combat::kClone) {
             res::HsvAdjust a;
             a.hueTarget = 0.67f;
             a.hueMix = 1.0f;
@@ -883,7 +897,7 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
     }
     const int32_t frameType = stackfield::FrameType(st);
     if (s.computeExtentOnly ||
-        (!(flags & kImmobilized) && !(flags & kSiegeWeapon) && !stackfield::IsMoving(st) &&
+        (!(flags & kImmobilized) && !(flags & combat::kSiegeWeapon) && !stackfield::IsMoving(st) &&
          (frameType == kWait || frameType == kFidget))) {
         int32_t step = 1, xoff, yoff;
         if (st.orientation == 0) {
@@ -893,7 +907,7 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
             xoff = 0x16;
             yoff = -0xf;
         }
-        if (flags & kDoubleWide) {
+        if (flags & combat::kDoubleWide) {
             xoff += 0x2c;
             ++step;
         }
@@ -942,18 +956,18 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
             return;
         }
         if (s.powFrameIndex < SpriteFrames(*s.powSprite, 0)) {
-            if (s.powSpellEffect < 0 || s.powSpellEffect >= 83) {
+            if (s.powSpellEffect < 0 || s.powSpellEffect >= kMagicAnimations) {
                 Refuse(s);
                 return;
             }
             const uint32_t effectFlags = s.data.tables->spellEffects[size_t(s.powSpellEffect)].flags;
             const int32_t w = int32_t(s.powSprite->width), h = int32_t(s.powSprite->height);
             int32_t powX = 0, powY = 0;
-            switch (effectFlags & 0xf) {
-            case 0: powX = StackMidX(b, st) - w / 2; powY = StackBottomY(b, st) - h; break;
-            case 1: powX = StackMidX(b, st) - w / 2; powY = StackMidY(b, st) - h / 2; break;
-            case 2: powX = StackMidX(b, st) - w / 2; powY = StackTopY(b, st) - h; break;
-            case 3:
+            switch (effectFlags & kEffectPlacementMask) {
+            case kPlaceBottom: powX = StackMidX(b, st) - w / 2; powY = StackBottomY(b, st) - h; break;
+            case kPlaceMiddle: powX = StackMidX(b, st) - w / 2; powY = StackMidY(b, st) - h / 2; break;
+            case kPlaceTop: powX = StackMidX(b, st) - w / 2; powY = StackTopY(b, st) - h; break;
+            case kPlaceFront:
                 powX = StackFrontX(s, b, st);
                 if (st.orientation == 0) powX -= w;
                 powY = StackMidY(b, st) - h / 2;
@@ -984,7 +998,7 @@ std::optional<bool> SetupGridForArmy(CombatScreen& s, Battle& b, StackRef r, com
     for (int32_t i = 0; i < kHexCount; ++i) {
         if (i == me.position) {
             b.gridShade[size_t(i)] = 1;
-        } else if ((me.info.flags & kDoubleWide) && i == me.position + (me.orientation ? 1 : -1)) {
+        } else if ((me.info.flags & combat::kDoubleWide) && i == me.position + (me.orientation ? 1 : -1)) {
             b.gridShade[size_t(i)] = 1;
         } else if (b.availableLeft[size_t(i)] || b.availableRight[size_t(i)]) {
             if (CellHasArmy(b, i)) {
@@ -1205,7 +1219,7 @@ void DrawFrame(CombatScreen& s, Battle& b, bool update, bool limitCreatureEffect
     }
     const bool fortified = b.field.siege > 0;
     // The underlay obstacles first (row by row, columns 1..15).
-    for (int32_t row = 0; row < 11; ++row)
+    for (int32_t row = 0; row < combat::kHexRows; ++row)
         for (int32_t column = 1; column < kLastColumn; ++column)
             DrawObstacleAt(s, b, row * kRowStride + column, true);
     if (fortified) {
@@ -1214,7 +1228,7 @@ void DrawFrame(CombatScreen& s, Battle& b, bool update, bool limitCreatureEffect
         else
             Refuse(s);
     }
-    for (size_t side = 0; side < 2; ++side) {
+    for (size_t side = 0; side < combat::kSides; ++side) {
         if (!b.field.heroes[side]) continue;
         if (s.flagSprites[side])
             DrawCombatHero(s, *s.flagSprites[side], 0, b.heroFlagFrame[side], side ? 755 : 29, 20, &s.flagLimits[side],
@@ -1228,7 +1242,7 @@ void DrawFrame(CombatScreen& s, Battle& b, bool update, bool limitCreatureEffect
             Refuse(s);
     }
     if (fortified) DrawWallAt(s, b, 255, 1);
-    for (int32_t row = 0; row < 11; ++row) {
+    for (int32_t row = 0; row < combat::kHexRows; ++row) {
         if (fortified && row == kGateRow && b.field.siegeKind != kDrawbridgeUp) {
             const int32_t state = b.field.siegeKind;
             const game::WallSection* t = WallTraits(s, b, kWallDoor);
@@ -1296,9 +1310,9 @@ void DrawFrame(CombatScreen& s, Battle& b, bool update, bool limitCreatureEffect
 }
 
 void ComputeMaxExtent(CombatScreen& s, Battle& b) {
-    for (int side = 0; side < 2; ++side)
-        for (int slot = 0; slot < 20; ++slot) {
-            if (!b.redraw[size_t(side * 20 + slot)]) continue;
+    for (int side = 0; side < combat::kSides; ++side)
+        for (int slot = 0; slot < combat::kSideStacks; ++slot) {
+            if (!b.redraw[size_t(side * combat::kSideStacks + slot)]) continue;
             const BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
             if (!ValidHex(st.position)) {
                 Refuse(s);
@@ -1311,8 +1325,8 @@ void ComputeMaxExtent(CombatScreen& s, Battle& b) {
             s.computeExtentOnly = 0;
             s.saveBiggestExtent = 0;
         }
-    for (size_t side = 0; side < 2; ++side) {
-        if (!b.redraw[40 + side] && !b.redraw[42 + side]) continue;
+    for (size_t side = 0; side < combat::kSides; ++side) {
+        if (!b.redraw[kRedrawHero + side] && !b.redraw[kRedrawFlag + side]) continue;
         if (s.heroSprites[side])
             ComputeExtent(s, *s.heroSprites[side], b.heroFrameType[side], b.heroFrameIndex[side], side ? 693 : -43, -19,
                           &s.heroLimits[side], side != 0, true);
@@ -1336,8 +1350,8 @@ void ComputeMaxExtent(CombatScreen& s, Battle& b) {
         ComputeExtent(s, *sprite, 0, b.obstacleFrame % SpriteFrames(*sprite, 0), CellUlx(b, o.anchor),
                       CellUly(b, o.anchor) - yOffset, nullptr, false, true);
     }
-    for (size_t q = 0; q < 3; ++q) {
-        if (!b.redraw[44 + q] || !s.archerSprites[q]) continue;
+    for (size_t q = 0; q < kArrowTowers; ++q) {
+        if (!b.redraw[kRedrawArcher + q] || !s.archerSprites[q]) continue;
         s.saveBiggestExtent = 1;
         s.computeExtentOnly = 1;
         const combat::TowerState& a = b.towers[q];
@@ -1360,7 +1374,7 @@ void MarkCreatureEffect(Battle& b, int32_t side, int32_t slot) {
     if (st.type == kArrowTowerType)
         combat::MarkTower(b, st);
     else
-        b.redraw[size_t(side * 20 + slot)] = 1;
+        b.redraw[size_t(side * combat::kSideStacks + slot)] = 1;
 }
 
 // GameTime::nextFrameTime: the next frame after this one, interval later or now when late.
@@ -1390,12 +1404,12 @@ static int32_t SafeRandom(const CombatScreen& s, Random& rng, int32_t lo, int32_
 bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
     Ui& ui = *s.ui;
     ResetLimitCreature(s, b);
-    for (size_t side = 0; side < 2; ++side)
+    for (size_t side = 0; side < combat::kSides; ++side)
         if (s.flagSprites[side] && b.field.heroes[side]) {
             const int32_t frames = SpriteFrames(*s.flagSprites[side], 0);
             if (frames == 0) return false;  // a division by zero
             b.heroFlagFrame[side] = (b.heroFlagFrame[side] + 1) % frames;
-            b.redraw[42 + side] = 1;
+            b.redraw[kRedrawFlag + side] = 1;
         }
     int32_t selectorSide = -1, selectorIndex = -1;
     if (!b.activeStack.Null()) {
@@ -1410,10 +1424,10 @@ bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
         highlighterIndex = b.field.cellIndex[size_t(b.creatureAtMousePos)];
     }
     bool cycling = false;
-    uint8_t cycle[2][20] = {};
-    for (int32_t side = 0; side < 2; ++side)
+    uint8_t cycle[combat::kSides][combat::kSideStacks] = {};
+    for (int32_t side = 0; side < combat::kSides; ++side)
         for (int32_t slot = 0; slot < b.stackCount[size_t(side)]; ++slot) {
-            if (slot >= 20) return false;
+            if (slot >= combat::kSideStacks) return false;
             BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
             const res::Def* icon = s.stackSprites[size_t(side)][size_t(slot)];
             if (!(st.info.flags & kImmobilized) && !combat::Incapacitated(st) && st.type != kArrowTowerType) {
@@ -1444,50 +1458,50 @@ bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
     }
     // The heroes: an animation playing goes on; an idle hero plays its reaction (doh / yeah, once a round, when the
     // current side's player is a local human) or fidgets after 4.5 seconds.
-    int32_t nextType[2] = {-1, -1};
-    for (size_t side = 0; side < 2; ++side) {
+    int32_t nextType[combat::kSides] = {-1, -1};
+    for (size_t side = 0; side < combat::kSides; ++side) {
         const res::Def* hero = s.heroSprites[side];
         if (!hero) continue;
         const int32_t type = b.heroFrameType[side];
         uint8_t& playDoh = b.heroReaction[side];
-        uint8_t& playYeah = b.heroReaction[2 + side];
+        uint8_t& playYeah = b.heroReaction[combat::kSides + side];
         uint8_t& dohPlayed = b.reactionPlayed[side];
-        uint8_t& yeahPlayed = b.reactionPlayed[2 + side];
+        uint8_t& yeahPlayed = b.reactionPlayed[combat::kSides + side];
         auto localPlayer = [&]() {
             const int32_t current = b.currentActiveSide;
             const int32_t player = current == 0 || current == 1 ? b.playerIds[size_t(current)] : -1;
-            return player >= 0 && player < 8 && s.localHumanPlayers[size_t(player)] != 0;
+            return player >= 0 && player < kPlayerColors && s.localHumanPlayers[size_t(player)] != 0;
         };
-        if (type == 2 || type == 3 || type == 1) {
-            b.redraw[40 + side] = 1;
-        } else if (type == 0 && !dohPlayed && playDoh) {
+        if (type == kHeroDoh || type == kHeroYeah || type == kHeroFidget) {
+            b.redraw[kRedrawHero + side] = 1;
+        } else if (type == kHeroIdle && !dohPlayed && playDoh) {
             const bool local = localPlayer();
             playYeah = playDoh = 0;
             if (local) {
                 dohPlayed = 1;
-                if (SpriteFrames(*hero, 2) > 0) {
-                    nextType[side] = 2;
-                    b.redraw[40 + side] = 1;
+                if (SpriteFrames(*hero, kHeroDoh) > 0) {
+                    nextType[side] = kHeroDoh;
+                    b.redraw[kRedrawHero + side] = 1;
                 }
             }
-        } else if (type == 0 && !yeahPlayed && playYeah) {
+        } else if (type == kHeroIdle && !yeahPlayed && playYeah) {
             const bool local = localPlayer();
             playYeah = playDoh = 0;
             if (local) {
                 yeahPlayed = 1;
-                if (SpriteFrames(*hero, 3) > 0) {
-                    b.redraw[40 + side] = 1;
-                    nextType[side] = 3;
+                if (SpriteFrames(*hero, kHeroYeah) > 0) {
+                    b.redraw[kRedrawHero + side] = 1;
+                    nextType[side] = kHeroYeah;
                 }
             }
-        } else if (type == 0 && int32_t(ui.Time() - b.heroFidgetTime[side]) > 4500) {
-            b.redraw[40 + side] = 1;
-            nextType[side] = 1;
+        } else if (type == kHeroIdle && int32_t(ui.Time() - b.heroFidgetTime[side]) > kHeroFidgetDelay) {
+            b.redraw[kRedrawHero + side] = 1;
+            nextType[side] = kHeroFidget;
         }
     }
     ComputeMaxExtent(s, b);
     if (cycling) {
-        for (int32_t side = 0; side < 2; ++side)
+        for (int32_t side = 0; side < combat::kSides; ++side)
             for (int32_t slot = 0; slot < b.stackCount[size_t(side)]; ++slot) {
                 if (!cycle[side][slot]) continue;
                 BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
@@ -1511,8 +1525,8 @@ bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
                 }
             }
     }
-    for (size_t side = 0; side < 2; ++side) {
-        if (!b.redraw[40 + side]) continue;
+    for (size_t side = 0; side < combat::kSides; ++side) {
+        if (!b.redraw[kRedrawHero + side]) continue;
         if (nextType[side] != -1) {
             b.heroFrameType[side] = nextType[side];
             b.heroFrameIndex[side] = 0;
@@ -1520,7 +1534,7 @@ bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
             if (!s.heroSprites[side]) return false;
             ++b.heroFrameIndex[side];
             if (b.heroFrameIndex[side] >= SpriteFrames(*s.heroSprites[side], b.heroFrameType[side])) {
-                b.heroFrameType[side] = 0;
+                b.heroFrameType[side] = kHeroIdle;
                 b.heroFrameIndex[side] = 0;
                 b.heroFidgetTime[side] = ui.Time();
             }
@@ -1633,7 +1647,7 @@ res::Def* LoadSpellEffect(CombatScreen& s, int32_t effect) {
             s.ui->Dispose(p);
         }
         if (effect != -1) {
-            if (effect < 0 || effect >= 83) {
+            if (effect < 0 || effect >= kMagicAnimations) {
                 Refuse(s);
                 s.powSprite = nullptr;
             } else {
@@ -1648,10 +1662,10 @@ res::Def* LoadSpellEffect(CombatScreen& s, int32_t effect) {
 }
 
 bool SpellEffectOnStack(CombatScreen& s, Battle& b, int32_t effect, StackRef target, int32_t delay, bool wince) {
-    if (b.field.hidden || effect < 0 || effect >= 83) return true;
+    if (b.field.hidden || effect < 0 || effect >= kMagicAnimations) return true;
     if (s.data.tables->spellEffects[size_t(effect)].sprite.empty()) return true;
     BattleStack& st = b.At(target);
-    if (stackfield::FrameType(st) == 3) wince = false;
+    if (stackfield::FrameType(st) == combat::kSeqWince) wince = false;
     if (LoadSpellEffect(s, effect)) stackfield::ShowPowEffect(st) = 1;
     const res::Def* pow = s.powSprite;
     const res::Def* icon = s.stackSprites[size_t(target.side)][size_t(target.index)];
@@ -1659,14 +1673,14 @@ bool SpellEffectOnStack(CombatScreen& s, Battle& b, int32_t effect, StackRef tar
     const int32_t powFrames = SpriteFrames(*pow, 0);
     int32_t frame = 0;
     if (wince) {
-        stackfield::FrameType(st) = 3;
-        while (frame < SpriteFrames(*icon, 3)) {
+        stackfield::FrameType(st) = combat::kSeqWince;
+        while (frame < SpriteFrames(*icon, combat::kSeqWince)) {
             stackfield::FrameIndex(st) = frame;
             s.powFrameIndex = frame < powFrames ? frame : powFrames;
             DrawFrame(s, b, true, false, false, 100, true, true);
             ++frame;
         }
-        stackfield::FrameType(st) = 2;
+        stackfield::FrameType(st) = kWait;
         stackfield::FrameIndex(st) = 0;
         if (frame >= powFrames) DrawFrame(s, b, true, false, false, 0, true, false);
     }
@@ -1682,17 +1696,17 @@ bool SpellEffectOnStack(CombatScreen& s, Battle& b, int32_t effect, StackRef tar
 }
 
 bool SpellEffectOnHex(CombatScreen& s, Battle& b, int32_t effect, int32_t hex, int32_t delay, bool leaveLastFrame) {
-    if (b.field.hidden || effect < 0 || effect >= 83) return true;
+    if (b.field.hidden || effect < 0 || effect >= kMagicAnimations) return true;
     const CombatScreenTables::SpellEffect& traits = s.data.tables->spellEffects[size_t(effect)];
     if (traits.sprite.empty()) return true;
     const res::Def* pow = LoadSpellEffect(s, effect);
     if (!pow || !ValidHex(hex)) return false;
     const int32_t w = int32_t(pow->width), h = int32_t(pow->height);
     int32_t x, y;
-    switch (traits.flags & 0xf) {
-    case 0: x = b.squareX[size_t(hex)] - w / 2; y = CellUly(b, hex) - h + 52; break;
-    case 1: x = b.squareX[size_t(hex)] - w / 2; y = b.squareY[size_t(hex)] - h / 2 - 37; break;
-    case 4: x = CellUlx(b, hex); y = CellUly(b, hex) - h + 52; break;
+    switch (traits.flags & kEffectPlacementMask) {
+    case kPlaceBottom: x = b.squareX[size_t(hex)] - w / 2; y = CellUly(b, hex) - h + 52; break;
+    case kPlaceMiddle: x = b.squareX[size_t(hex)] - w / 2; y = b.squareY[size_t(hex)] - h / 2 - 37; break;
+    case kPlaceCell: x = CellUlx(b, hex); y = CellUly(b, hex) - h + 52; break;
     // Any other placement (Firestorm 0xf, Death Cloud 0x10f, the bolts' 2, Magic Resistance's 3): the original's
     // switch has no arm for it and both coordinates are the leaveLastFrame argument's dword (GOG 0x496b3d: mov ebx /
     // edi, [ebp+14h]); its callers push 0 or 1 - the effect drawn at (0, 0) or (1, 1) (uitest14; it was refused).
@@ -1772,11 +1786,11 @@ static bool SetInsideAreaEffect(CombatScreen& s, Battle& b, int32_t side, int32_
 
 std::optional<bool> MarkAreaHighlights(CombatScreen& s, Battle& b, int32_t spell, int32_t mastery, int32_t hex,
                                        const combat::CombatContext& c) {
-    constexpr int32_t kFrostRing = 20, kInferno = 22, kBerserk = 59;
+    constexpr int32_t kFrostRing = Raw(content::SpellId::FrostRing), kInferno = Raw(content::SpellId::Inferno);
     static const int32_t kBerserkRadius[4] = {0, 0, 1, 2};  // g_berserkRadius by mastery
     if (!combat::MarkSpellArea(b, spell, hex, mastery, c)) return std::nullopt;
     bool changed = false;
-    for (int32_t side = 0; side < 2; ++side)
+    for (int32_t side = 0; side < combat::kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             if (i >= combat::kStacksPerSide) return std::nullopt;
             BattleStack& st = b.stacks[size_t(side)][size_t(i)];
@@ -1785,13 +1799,13 @@ std::optional<bool> MarkAreaHighlights(CombatScreen& s, Battle& b, int32_t spell
                 combat::ValidSpellTarget(b, spell, b.currentActiveSide, StackRef{int8_t(side), int8_t(i)}, true, c, 0);
             if (!valid) return std::nullopt;
             if (!*valid) continue;
-            const size_t at = size_t(side) * 20 + size_t(i);  // m_effected[2][20]
+            const size_t at = size_t(side) * combat::kSideStacks + size_t(i);  // m_effected[2][20]
             if (at >= b.massSpellTarget.size()) return std::nullopt;
             if (SetInsideAreaEffect(s, b, side, i, b.massSpellTarget[at])) changed = true;
         }
     if (s.prefs.showMouseHex) {
         std::vector<int32_t> hexes;
-        if (spell == kBerserk) {
+        if (spell == combat::kSpellBerserk) {
             // combatManager::markBerserkAreaEffect GOG 0x5a4430 (hexes): the cells within the radius, on the field.
             if (mastery < 0 || mastery > 3) return std::nullopt;  // g_berserkRadius past its table
             const std::optional<std::vector<int32_t>> area = combat::AreaHexes(hex, kBerserkRadius[mastery], true);

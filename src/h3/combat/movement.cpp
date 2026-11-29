@@ -11,7 +11,15 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kSpellLandMine = 0xb, kSpellFireWall = 0xd;
+constexpr int32_t kSpellLandMine = Raw(SpellId::LandMine), kSpellFireWall = Raw(SpellId::FireWall);
+// The obstacle bits of a cell (BattleField::obstacleBits; cast_spell.cpp names them too).
+constexpr int32_t kCellObstacleOrigin = 0x01, kCellQuicksand = 0x04, kCellLandMine = 0x08, kCellFireWall = 0x10;
+constexpr int32_t kCellObstacleMask = 0x3f;  // the anchor, blocked and the magic obstacles
+// A dead list's square bytes +0x20..+0x4b (RemoveCorpse): side[14], index[14], second[14], availableLeft,
+// availableRight.
+constexpr int32_t kDeadIndexAt = kDeadPerHex, kDeadSecondAt = 2 * kDeadPerHex, kDeadLeftAt = 3 * kDeadPerHex,
+                  kDeadRightAt = 3 * kDeadPerHex + 1, kDeadBytes = 3 * kDeadPerHex + 2;
+constexpr int32_t kRebirthShare = 5;  // a fifth of the phoenixes rise (the remainder by a 1-in-5 roll each)
 
 bool OnField(int32_t hex) { return hex >= 0 && hex < kHexCount; }
 bool ValidRef(StackRef r) { return r.side >= 0 && r.side <= 1 && r.index >= 0 && r.index < kStacksPerSide; }
@@ -57,7 +65,7 @@ bool RemoveFromGrid(Battle& b, StackRef self) {
 }
 
 bool ShouldLowerDoor(const Battle& b, const BattleStack& s, int32_t hex) {
-    if (ControllingSide(s) != 1 || b.field.siege == 0 || b.field.siegeKind != 3) return false;
+    if (ControllingSide(s) != 1 || b.field.siege == kSiegeNone || b.field.siegeKind != kDrawbridgeUp) return false;
     auto gate = [](int32_t h) { return h == kGateOuter || h == kGateInner || h == kGateFront; };
     if (gate(hex)) return true;
     return (s.info.flags & kDoubleWide) && gate(hex + TailOffset(s));
@@ -70,19 +78,19 @@ bool LowerDoor(Battle& b) {
         return true;
     }
     if (!b.field.hidden) return false;
-    b.field.siegeKind = 1;
+    b.field.siegeKind = kDrawbridgeDown;
     return true;
 }
 
 bool TestRaiseDoor(Battle& b) {
     if (!b.field.hidden && !Shown(b)) return false;
-    if (!b.field.hasTown || b.field.siegeKind != 1) return true;
+    if (!b.field.hasTown || b.field.siegeKind != kDrawbridgeDown) return true;
     if (!GateFree(b, kGateOuter) || !GateFree(b, kGateInner)) return true;
     if (b.field.townType == kFortress && !GateFree(b, kGateFront)) return true;
     if (Shown(b))
         b.view->DoorFrames(false, &b.field.siegeKind);  // raiseDoor
     else
-        b.field.siegeKind = 3;
+        b.field.siegeKind = kDrawbridgeUp;
     return true;
 }
 
@@ -128,7 +136,7 @@ bool Walk(Battle& b, StackRef self, int32_t dir, bool last, bool initial) {
     if (shown && initial && !b.view->SetupAnimation(self)) return false;
     {
         const BattleStack& s = b.At(self);
-        if (dir < 6 && ((s.orientation == 0) != (dir > 2)) && !TurnShown(b, self, initial)) return false;
+        if (dir < kHexDirections && ((s.orientation == 0) != (dir > 2)) && !TurnShown(b, self, initial)) return false;
     }
     BattleStack& s = b.At(self);
     const std::optional<int32_t> next = RelativeHex(s, b, s.position, dir);
@@ -174,36 +182,36 @@ bool RemoveCorpse(Battle& b, int32_t hex, int32_t side, int32_t index) {
     if (!OnField(hex)) return false;
     DeadList& d = b.dead[size_t(hex)];
     // The square's bytes +0x20..+0x4b: side[14], index[14], second[14], availableLeft, availableRight.
-    uint8_t buf[44];
-    std::memcpy(buf, d.side, 14);
-    std::memcpy(buf + 14, d.index, 14);
-    std::memcpy(buf + 28, d.second, 14);
-    buf[42] = b.availableLeft[size_t(hex)];
-    buf[43] = b.availableRight[size_t(hex)];
+    uint8_t buf[kDeadBytes];
+    std::memcpy(buf, d.side, kDeadPerHex);
+    std::memcpy(buf + kDeadIndexAt, d.index, kDeadPerHex);
+    std::memcpy(buf + kDeadSecondAt, d.second, kDeadPerHex);
+    buf[kDeadLeftAt] = b.availableLeft[size_t(hex)];
+    buf[kDeadRightAt] = b.availableRight[size_t(hex)];
     const int32_t count = d.count;
     int32_t i = 0;
     for (; i < count; ++i) {
-        if (i + 14 >= 44) return false;
-        if (int8_t(buf[i]) == side && int8_t(buf[14 + i]) == index) break;
+        if (i + kDeadIndexAt >= kDeadBytes) return false;
+        if (int8_t(buf[i]) == side && int8_t(buf[kDeadIndexAt + i]) == index) break;
     }
     if (i < count) {
         do {
-            if (29 + i >= 44) return false;
+            if (kDeadSecondAt + 1 + i >= kDeadBytes) return false;
             buf[i] = buf[i + 1];
-            buf[14 + i] = buf[15 + i];
-            buf[28 + i] = buf[29 + i];
+            buf[kDeadIndexAt + i] = buf[kDeadIndexAt + 1 + i];
+            buf[kDeadSecondAt + i] = buf[kDeadSecondAt + 1 + i];
             ++i;
         } while (i < count);
     }
-    if (i < 0 || 14 + i >= 44) return false;
+    if (i < 0 || kDeadIndexAt + i >= kDeadBytes) return false;
     buf[i] = 0xff;
-    buf[14 + i] = 0xff;
+    buf[kDeadIndexAt + i] = 0xff;
     d.count = count - 1;
-    std::memcpy(d.side, buf, 14);
-    std::memcpy(d.index, buf + 14, 14);
-    std::memcpy(d.second, buf + 28, 14);
-    b.availableLeft[size_t(hex)] = buf[42];
-    b.availableRight[size_t(hex)] = buf[43];
+    std::memcpy(d.side, buf, kDeadPerHex);
+    std::memcpy(d.index, buf + kDeadIndexAt, kDeadPerHex);
+    std::memcpy(d.second, buf + kDeadSecondAt, kDeadPerHex);
+    b.availableLeft[size_t(hex)] = buf[kDeadLeftAt];
+    b.availableRight[size_t(hex)] = buf[kDeadRightAt];
     return true;
 }
 
@@ -242,8 +250,8 @@ bool ResurrectTarget(Battle& b, StackRef self, int32_t hitPoints, bool temporary
 }
 
 bool CheckRebirth(Battle& b, Random& rng) {
-    constexpr int32_t kPhoenix = 0x83;
-    for (int side = 0; side < 2; ++side)
+    constexpr int32_t kPhoenix = Raw(CreatureId::Phoenix);
+    for (int side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             if (i >= kStacksPerSide) return false;
             BattleStack& t = b.stacks[size_t(side)][size_t(i)];
@@ -255,9 +263,9 @@ bool CheckRebirth(Battle& b, Random& rng) {
             const int32_t start = t.startCount;
             --t.info.spellCharges;
             if (start < 0) return false;  // a negative remainder: the loop runs 2^32 times
-            int32_t n = start / 5;
-            for (int32_t k = start % 5; k != 0; --k)
-                if (rng.Next() % 5 == 0) ++n;
+            int32_t n = start / kRebirthShare;
+            for (int32_t k = start % kRebirthShare; k != 0; --k)
+                if (rng.Next() % kRebirthShare == 0) ++n;
             if (n == 0) continue;
             t.info.flags |= kSkipsTurn;
             if (Shown(b)) b.view->LaunchSound(b.view->SpellSound(kSpellResurrection));
@@ -275,12 +283,12 @@ bool RemoveObstacle(Battle& b, int32_t index) {
         int32_t h = int32_t(off) + anchor;
         if (((anchor / kHexColumns) & 1) && !((h / kHexColumns) & 1)) --h;
         if (!OnField(h)) return false;
-        b.field.obstacleBits[size_t(h)] &= 0xc0;
+        b.field.obstacleBits[size_t(h)] &= uint8_t(~kCellObstacleMask);
         b.obstacleIndex[size_t(h)] = -1;
     }
     if (!OnField(anchor)) return false;
     b.obstacleIndex[size_t(anchor)] = -1;
-    b.field.obstacleBits[size_t(anchor)] &= 0xfe;
+    b.field.obstacleBits[size_t(anchor)] &= uint8_t(~kCellObstacleOrigin);
     o.present = false;
     return true;
 }
@@ -323,7 +331,7 @@ bool Hurt(Battle& b, StackRef self, int32_t damage, const CombatContext& c, Rand
 std::optional<bool> ObstacleSpell(Battle& b, int32_t hex, StackRef self, bool mine, bool walking,
                                   const CombatContext& c, Random& rng) {
     if (b.At(self).count == 0) return false;
-    if (!(b.field.obstacleBits[size_t(hex)] & (mine ? 8 : 0x10))) return false;
+    if (!(b.field.obstacleBits[size_t(hex)] & (mine ? kCellLandMine : kCellFireWall))) return false;
     const int32_t idx = b.obstacleIndex[size_t(hex)];
     if (idx < 0 || size_t(idx) >= b.obstacles.size()) return std::nullopt;
     const Battle::Obstacle& ob = b.obstacles[size_t(idx)];
@@ -429,7 +437,7 @@ std::optional<bool> WalkTo(Battle& b, CombatSearch& s, StackRef self, int32_t de
     auto stops = [&](int32_t hex) -> std::optional<bool> {
         if (!OnField(hex)) return std::nullopt;
         if (s.moat[size_t(hex)]) return true;
-        if (b.field.obstacleBits[size_t(hex)] & 4) {
+        if (b.field.obstacleBits[size_t(hex)] & kCellQuicksand) {
             const int32_t o = b.obstacleIndex[size_t(hex)];
             if (o < 0 || size_t(o) >= b.obstacles.size()) return std::nullopt;
             b.obstacles[size_t(o)].triggered = 1;
@@ -440,14 +448,14 @@ std::optional<bool> WalkTo(Battle& b, CombatSearch& s, StackRef self, int32_t de
     for (; i >= last; --i) {
         const int32_t pathHex = s.path[size_t(i)];
         if (!OnField(pathHex)) return std::nullopt;
-        const int32_t dir = int32_t((s.cells[size_t(pathHex)].flags >> 12) & 0xf);
+        const int32_t dir = int32_t((s.cells[size_t(pathHex)].flags >> kCombatCellDirShift) & kCombatCellDirMask);
         BattleStack& a = b.At(self);
         const std::optional<int32_t> next = RelativeHex(a, b, a.position, dir);
         if (!next) return std::nullopt;
         if (ShouldLowerDoor(b, a, *next)) {
             if (!first) {
                 if (!EndWalk(b, self)) return std::nullopt;
-                b.At(self).animation = 2;
+                b.At(self).animation = kSeqWait;
                 b.At(self).animationFrame = 0;
                 if (shown) b.view->DrawFrame(true, false, false, 0, true, false);
             }
@@ -482,7 +490,7 @@ std::optional<bool> WalkTo(Battle& b, CombatSearch& s, StackRef self, int32_t de
     if (b.At(self).count > 0) {
         if (b.At(self).orientation != orientation && turnBack && !TurnShown(b, self, true)) return std::nullopt;
         if (!AddAura(b, self)) return std::nullopt;
-        b.At(self).animation = 2;
+        b.At(self).animation = kSeqWait;
         b.At(self).animationFrame = 0;
     }
     b.At(self).skipCountDraw = 0;
@@ -544,7 +552,7 @@ bool Fly(Battle& b, StackRef self, int32_t hex) {
     if ((!b.field.hidden && !shown) || !ValidRef(self)) return false;
     BattleStack& a = b.At(self);
     if (ShouldLowerDoor(b, a, hex)) {
-        a.animation = 2;
+        a.animation = kSeqWait;
         a.animationFrame = 0;
         if (shown) b.view->DrawFrame(true, false, false, 0, true, false);
         LowerDoor(b);
@@ -625,7 +633,7 @@ std::optional<bool> SimpleMove(Battle& b, CombatSearch& s, StackRef self, int32_
     std::optional<bool> r = false;
     const BattleStack& a = b.At(self);
     constexpr uint32_t kFlyer = 1u << 1;
-    if (!(a.info.flags & kFlyer) && a.type != 0x36 && a.type != 0x37) {
+    if (!(a.info.flags & kFlyer) && !IsCreature(a, CreatureId::Devil) && !IsCreature(a, CreatureId::ArchDevil)) {
         r = WalkTo(b, s, self, hex, turnBack, c, k, rng);
     } else {
         b.At(self).destination = hex;

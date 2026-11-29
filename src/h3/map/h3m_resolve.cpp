@@ -3,8 +3,16 @@
 #include "h3/game/adventure_data.h"
 #include "h3/game/town_data.h"
 #include "h3/map/h3m_towns.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::map {
+
+namespace {
+constexpr int32_t kGenerator1 = content::Raw(content::ObjectType::CreatureGenerator1);
+constexpr int32_t kGenerator4 = content::Raw(content::ObjectType::CreatureGenerator4);
+constexpr int32_t kGolemFactory = 1;  // CreatureGenerator4's subtype of the golem factory (homm3-decomp)
+constexpr int32_t kStoneGolem = content::Raw(content::CreatureId::StoneGolem);
+}  // namespace
 
 int SetObjectType(MapObject& o, int32_t type, int32_t subtype, int32_t terrain, MapObjects& s, ObjectLibrary& library,
                   res::ResourceContext& rc) {
@@ -16,7 +24,8 @@ int SetObjectType(MapObject& o, int32_t type, int32_t subtype, int32_t terrain, 
         --j;
         if (list[j].subtype != subtype) continue;
         if (terrain == -1) break;
-        if (uint32_t(terrain) >= 10) return kNotReproduced;  // std::bitset<10>::test throws
+        if (uint32_t(terrain) >= uint32_t(content::IdTraits<content::Terrain>::kOriginalCount))
+            return kNotReproduced;  // std::bitset<10>::test throws
         if ((list[j].terrains >> terrain) & 1) break;
     }
     ObjectTemplate& t = list[j];
@@ -43,29 +52,29 @@ int ResolveRandomDwellings(MapObjects& s, ObjectLibrary& library, res::ResourceC
             faction = PickAlignment(uint32_t(int32_t(int16_t(rd.factions))), false, *ctx.rng);
         }
         const int32_t level = ctx.rng->Range(int8_t(rd.minLevel), int8_t(rd.maxLevel));
-        const int32_t cell = faction * 14 + level;  // flat, as the original indexes the table
-        if (cell < 0 || cell >= game::kTownTypeCount * 14) return kNotReproduced;
-        const int32_t creature = game::kTownCreatures[cell / 14][cell % 14];
+        const int32_t cell = faction * game::kTownCreatureCount + level;  // flat, as the original indexes the table
+        if (cell < 0 || cell >= game::kTownTypeCount * game::kTownCreatureCount) return kNotReproduced;
+        const int32_t creature = game::kTownCreatures[cell / game::kTownCreatureCount][cell % game::kTownCreatureCount];
         MapObject& o = s.objects[rd.object];
         Dwelling d;
-        if (creature == 32) {
-            if (SetObjectType(o, 20, 1, -1, s, library, rc) != 0) return kNotReproduced;
-            d.type = 20;
-            d.subtype = 1;
+        if (creature == kStoneGolem) {
+            if (SetObjectType(o, kGenerator4, kGolemFactory, -1, s, library, rc) != 0) return kNotReproduced;
+            d.type = kGenerator4;
+            d.subtype = kGolemFactory;
         } else {
             int32_t k = game::kDwellingSubtypeCount - 1;
             while (k >= 0 && game::kDwellingCreatures[k] != creature) --k;
             if (k < 0) continue;  // no dwelling of that creature: the object stays as it is
-            if (SetObjectType(o, 17, k, -1, s, library, rc) != 0) return kNotReproduced;
-            d.type = 17;
+            if (SetObjectType(o, kGenerator1, k, -1, s, library, rc) != 0) return kNotReproduced;
+            d.type = kGenerator1;
             d.subtype = uint8_t(k);
         }
         // Move right past the bottom-row cells (counted from the right) that are passable and not entrances.
         const ObjectTemplate& t = s.templates[o.templateIndex];
         int k = 0;
         for (; k < int8_t(t.width); ++k) {
-            if (k >= 0x30) return kNotReproduced;  // std::bitset<48>::test throws
-            const int bit = 0x2F - k;
+            if (k >= kTemplateMaskCells) return kNotReproduced;  // std::bitset<48>::test throws
+            const int bit = kTemplateMaskCells - 1 - k;
             if (!((t.passability >> bit) & 1) || ((t.entrances >> bit) & 1)) break;
         }
         o.x = uint8_t(o.x + k);

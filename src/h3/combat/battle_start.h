@@ -85,8 +85,8 @@ struct OorSiegeRow {
     int32_t archer[8] = {};              // s_archerTraits[type] (always .rdata): creature, x / y pairs, missile name
 };
 struct StartConstants {
-    int32_t deployHexes[2][7] = {}, deploySurrounded[2][7] = {};
-    int32_t deploySpread[7][7] = {}, deployGrouped[7][7] = {};
+    int32_t deployHexes[kSides][kHeroArmySlots] = {}, deploySurrounded[kSides][kHeroArmySlots] = {};
+    int32_t deploySpread[kHeroArmySlots][kHeroArmySlots] = {}, deployGrouped[kHeroArmySlots][kHeroArmySlots] = {};
     std::vector<ObstacleShape> obstacles;     // 91
     std::vector<ElevationOverlay> overlays;   // 34
     ObstacleShape landMine;
@@ -161,9 +161,10 @@ struct StartTown {
 
 // setupCombat's arguments and what the start reads besides the battle.
 struct StartInputs {
-    std::array<game::HeroState*, 2> heroes{};  // the left (attacker) and right (defender) hero, mutable: a town's
-                                               // bonuses go to the defender
-    std::array<std::array<int32_t, 7>, 2> groupTypes{}, groupCounts{};  // the two army groups (+0x54c4)
+    // The left (attacker) and right (defender) hero, mutable: a town's bonuses go to the defender.
+    std::array<game::HeroState*, kSides> heroes{};
+    // The two army groups (+0x54c4).
+    std::array<std::array<int32_t, kHeroArmySlots>, kSides> groupTypes{}, groupCounts{};
     int32_t rightPlayer = -1;
     const StartTown* town = nullptr;           // the right side's town (null: none)
     BattleSite site;

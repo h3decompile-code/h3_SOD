@@ -1,5 +1,6 @@
 #include "h3/map/h3m_town_events.h"
 
+#include "h3/game/game_ids.h"
 #include "h3/map/h3m_header.h"
 
 namespace h3::map {
@@ -12,9 +13,9 @@ int ReadTownTimedEvent(MapFile& f, TownTimedEvent& e, int32_t version, bool* com
     if (undefined) return kNotReproduced;
     ReadString(f, e.text, &undefined);
     if (undefined) return kNotReproduced;
-    int r = f.Read(e.resources, 0x1C);
+    int r = f.Read(e.resources, game::kResourceCount * int(sizeof(int32_t)));
     if (r < 0) return kNotReproduced;
-    if (r < 0x1C) return -1;
+    if (r < game::kResourceCount * int(sizeof(int32_t))) return -1;
     r = f.Read(&e.players, 1);
     if (r < 0) return kNotReproduced;
     if (r < 1) return -1;

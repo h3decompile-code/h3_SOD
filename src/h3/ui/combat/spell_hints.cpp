@@ -16,11 +16,19 @@ using combat::Battle;
 using combat::BattleStack;
 using combat::CombatContext;
 using combat::StackRef;
+using content::CreatureId;
+using content::SpellId;
 
 enum : int32_t {
-    kForceField = 12, kFireWall = 13, kFrostRing = 20, kFireball = 21, kInferno = 22, kMeteorShower = 23,
-    kAntiMagic = 34, kResurrection = 38, kAnimateDead = 39, kSacrifice = 40, kTeleport = 63, kRemoveObstacle = 64,
+    kForceField = Raw(SpellId::ForceField), kFireWall = Raw(SpellId::FireWall), kFrostRing = Raw(SpellId::FrostRing),
+    kFireball = Raw(SpellId::Fireball), kInferno = Raw(SpellId::Inferno), kMeteorShower = Raw(SpellId::MeteorShower),
+    kAntiMagic = Raw(SpellId::AntiMagic), kResurrection = Raw(SpellId::Resurrection),
+    kAnimateDead = Raw(SpellId::AnimateDead), kSacrifice = Raw(SpellId::Sacrifice), kTeleport = Raw(SpellId::Teleport),
+    kRemoveObstacle = Raw(SpellId::RemoveObstacle),
 };
+// SpellInfo::flags: the spell targets a stack (always single, mass at advanced, mass at expert: ESpellTargetFlags).
+constexpr int32_t kTargetSingle = 0x10, kTargetMassAtAdvanced = 0x20, kTargetMassAtExpert = 0x40;
+constexpr int32_t kPlural = 2;  // a count that names a creature in the plural (getArmyName)
 enum : int32_t {
     kTextTeleportHere = 26, kTextCastSpell = 27, kTextCastSpellOn = 28, kTextProtects = 171, kTextHostileOnly = 172,
     kTextFriendlyOnly = 178, kTextNoEffect = 180, kTextImmune = 181, kTextNoRoom = 182, kTextResurrectTarget = 549,
@@ -50,7 +58,7 @@ std::optional<std::string> FailureReason(const Battle& b, int32_t spell, const c
                                          const SpellHintTexts& t, const CombatContext& c) {
     if (spell < 0 || size_t(spell) >= c.spells->size()) return std::nullopt;  // akSpellTraits unchecked
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
-    if (!(sp.flags & 0x70)) {
+    if (!(sp.flags & (kTargetSingle | kTargetMassAtAdvanced | kTargetMassAtExpert))) {
         if (spell == kFireWall || spell == kForceField) return Format(kFormatString, t.general(kTextNoRoom), sp.name.c_str());
         return std::string(msg);
     }
@@ -71,8 +79,8 @@ std::optional<std::string> FailureReason(const Battle& b, int32_t spell, const c
     if (!chance) return std::nullopt;
     if (*chance <= 0.0f) {
         if (spell == kResurrection || spell == kAnimateDead || spell == kSacrifice)
-            return Format(kFormatString, t.general(kTextNoEffect), sp.name.c_str(), Name(t, target, 2));
-        return Format(kFormatString, t.general(kTextImmune), Name(t, target, 2), sp.name.c_str());
+            return Format(kFormatString, t.general(kTextNoEffect), sp.name.c_str(), Name(t, target, kPlural));
+        return Format(kFormatString, t.general(kTextImmune), Name(t, target, kPlural), sp.name.c_str());
     }
     return std::string(msg);
 }
@@ -136,9 +144,11 @@ std::optional<std::string> SpellTargetMessage(const Battle& b, int32_t spell, in
 
 CreatureSpellErrorResult CreatureSpellError(const Battle& b, StackRef cur, const SpellHintTexts& t,
                                             const CombatContext& c) {
-    constexpr int32_t kArchangel = 0x0d, kPitLord = 0x33, kOgreMage = 0x5b, kDemon = 0x30;
-    constexpr int32_t kBloodlust = 43, kOrbOfInhibition = 0x7e;
-    constexpr int32_t kNoCreatureSpells = 2;     // m_magicTerrain: cursed ground
+    constexpr int32_t kArchangel = Raw(CreatureId::Archangel), kPitLord = Raw(CreatureId::PitLord),
+                      kOgreMage = Raw(CreatureId::OgreMage), kDemon = Raw(CreatureId::Demon);
+    constexpr int32_t kBloodlust = Raw(SpellId::Bloodlust);
+    constexpr int32_t kOrbOfInhibition = Raw(content::ArtifactId::OrbOfInhibition);
+    constexpr int32_t kNoCreatureSpells = combat::kSpecialCursedGround;  // m_magicTerrain: cursed ground
     constexpr uint8_t kBlocked = 0x02;           // hexcell::blocked
     constexpr uint32_t kImmobilized = 0x200000;  // creatureImmobilized
     enum : int32_t {
@@ -201,15 +211,16 @@ CreatureSpellErrorResult CreatureSpellError(const Battle& b, StackRef cur, const
         const std::optional<float> chance = combat::SpellWorkChanceOf(kBloodlust, target.type, nullptr, nullptr, c);
         if (!chance) return refused();
         if (*chance > 0.0f) return out;
-        return shown(Format(kGText, t.general(kTextImmune), Name(t, target, 2), (*c.spells)[kBloodlust].name.c_str()));
+        return shown(Format(kGText, t.general(kTextImmune), Name(t, target, kPlural),
+                            (*c.spells)[kBloodlust].name.c_str()));
     }
     if (caster.type == kPitLord) {
-        if (!alive) return shown(Format(kGText, t.general(kTextLivingCorpsesOnly), t.armyName(kDemon, 2)));
+        if (!alive) return shown(Format(kGText, t.general(kTextLivingCorpsesOnly), t.armyName(kDemon, kPlural)));
         const std::optional<int32_t> size = combat::GetResurrectionSize(caster, target, c);
         if (!size) return refused();
         if (*size > 0) return out;
         return shown(Format(kGText, t.general(target.count == 1 ? kTextCorpseTooSmallOne : kTextCorpseTooSmallMany),
-                            Name(t, target), t.armyName(kDemon, 2)));
+                            Name(t, target), t.armyName(kDemon, kPlural)));
     }
     // The archangel.
     if (target.startCount <= target.count) return out;

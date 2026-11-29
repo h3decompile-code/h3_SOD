@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "h3/combat/combat_ids.h"
+
 namespace h3 {
 class Random;
 }
@@ -174,7 +176,7 @@ public:
     // times, a frame), the blasts over the walls hit (damage(i) of each such wall at the blast's impact frame), the
     // pointer shown again.
     virtual bool EarthquakeShake() { return true; }
-    virtual bool EarthquakeBlast(const std::array<int32_t, 8>& counts, const std::function<void(int32_t)>& damage) {
+    virtual bool EarthquakeBlast(const std::array<int32_t, 8>& /*counts*/, const std::function<void(int32_t)>& damage) {
         for (int32_t i = 0; i < 8; ++i) damage(i);
         return true;
     }
@@ -257,9 +259,11 @@ constexpr int32_t kBoltGreen = 0x12e, kBoltWhite = 0x130, kBoltChainLightning = 
 enum SpellMissileKind : int32_t { kMissileMagicArrow = 0, kMissileIceBolt = 1, kMissileDisruptingRay = 2 };
 
 // Spell effects (TSpellEffectID) the logic names.
-constexpr int32_t kEffectGoodMorale = 20, kEffectBadMorale = 30;
-constexpr int32_t kEffectFireShield = 11, kEffectFortune = 18, kEffectLightningDust = 49, kEffectLandMineExplosion = 57,
-                  kEffectDeathBlow = 73;
+constexpr int32_t kEffectGoodMorale = Raw(MagicAnimation::Mirth), kEffectBadMorale = Raw(MagicAnimation::Sorrow);
+constexpr int32_t kEffectFireShield = Raw(MagicAnimation::FireShield), kEffectFortune = Raw(MagicAnimation::Fortune),
+                  kEffectLightningDust = Raw(MagicAnimation::LightningDust),
+                  kEffectLandMineExplosion = Raw(MagicAnimation::LandMineExplosion),
+                  kEffectDeathBlow = Raw(MagicAnimation::DeathBlow);
 
 // sprintf over one of the game's format strings (the original's g_text-sized buffer).
 inline std::string FormatGameText(const char* format, ...) {

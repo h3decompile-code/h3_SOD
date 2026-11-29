@@ -16,20 +16,20 @@
 #include "h3/ui/screens/thieves_guild.h"
 
 namespace h3::ui::screens {
-
+using namespace hero_screen_ids;  // Bld, kCreatureIconFrame0 (hero_screen.h)
 namespace {
 // g_skillLoc 0x640688: the primary skills' values in the hero window.
 constexpr int kSkillLoc[4][2] = {{74, 62}, {101, 62}, {129, 62}, {157, 62}};
 // g_armyPos 0x682378 (the hero window) and g_quickTownArmyPositions 0x6823b8 (the town window): the same places.
 constexpr int kArmyPos[7][2] = {{45, 84}, {81, 84}, {117, 84}, {27, 132}, {63, 132}, {99, 132}, {135, 132}};
 constexpr int kDisguiseAdvanced = 2, kDisguiseExpert = 3;
-constexpr int kFortId = 7, kCitadelId = 8, kCastleId = 9, kTownHallId = 11, kCityHallId = 12, kCapitolId = 13;
-constexpr int kSiloId = 15;
+constexpr int kMonsterCountMask = 0xfff, kMonsterNeverFlees = 0x20000;  // a monster cell's setup (H3MapitemMonster)
+constexpr int kFortId = Raw(Bld::Fort), kCitadelId = Raw(Bld::Citadel), kCastleId = Raw(Bld::Castle),
+              kTownHallId = Raw(Bld::TownHall), kCityHallId = Raw(Bld::CityHall), kCapitolId = Raw(Bld::Capitol),
+              kSiloId = Raw(Bld::ResourceSilo), kGold = Raw(content::Resource::Gold);
 constexpr int kTextQuickJoin = 244, kTextQuickJoinCost = 245, kTextQuickFlee = 246, kTextQuickAttack = 247;
 constexpr int kArrayArmySizes = 14;  // Arraytxt block: gArmySizeNames
-constexpr int kScreenW = 800, kScreenH = 600;
-constexpr int kWhite = 4;  // font::WHITE
-
+constexpr int kScreenW = 800, kScreenH = 600, kWhite = 4;  // kWhite: font::WHITE
 bool Built(const game::TownState& t, int id, bool included) {
     return ((included ? t.builtIncluded : t.built) >> id) & 1;
 }
@@ -113,13 +113,13 @@ QuickHeroWindow::QuickHeroWindow(const QuickViewWorld& qw, const game::HeroState
         Own(std::make_unique<IconWidget>(ui, 14, 103, 22, 12, kLuck, "ilck22.def", luck + 3, 0, false, 0, 0x10));
     }
     int armies = 0;  // armyGroup::getNumArmies
-    for (int slot = 0; slot < 7; ++slot) armies += hero.armyTypes[slot] != -1 ? 1 : 0;
+    for (int slot = 0; slot < game::kArmySlotCount; ++slot) armies += hero.armyTypes[slot] != -1 ? 1 : 0;
     if (viewLevel >= kViewSome && armies > 0) {
         int disguise = -1;
         const int level = hero.disguisePower;  // m_disguiseLevel
         if (level != -1 && level <= kDisguiseAdvanced) {
             // The slot ordinal is compared with -1 (always unequal), not the creature: an empty slot takes part too.
-            for (int slot = 0; slot < 7; ++slot) {
+            for (int slot = 0; slot < game::kArmySlotCount; ++slot) {
                 const int creature = hero.armyTypes[slot];
                 if (disguise == -1 || AiValue(qw, creature) > AiValue(qw, disguise)) disguise = creature;
             }
@@ -134,12 +134,12 @@ QuickHeroWindow::QuickHeroWindow(const QuickViewWorld& qw, const game::HeroState
             }
         }
         int id = kArmy1, display = 0;
-        for (int slot = 0; slot < 7; ++slot) {
+        for (int slot = 0; slot < game::kArmySlotCount; ++slot) {
             int creature = hero.armyTypes[slot];
             if (creature == -1) continue;
             if (disguise != -1) creature = disguise;
             Own(std::make_unique<IconWidget>(ui, kArmyPos[display][0], kArmyPos[display][1], 32, 32, id++, "cprsmall.def",
-                                             creature + 2, 0, false, 0, 0x10));
+                                             creature + kCreatureIconFrame0, 0, false, 0, 0x10));
             const int count = level >= kDisguiseAdvanced ? 0 : hero.armyCounts[slot];
             const std::string text = viewLevel >= kViewAll ? CountText(count) : std::string(ArmySizeName(w, count, 0));
             Own(std::make_unique<TextWidget>(ui, kArmyPos[display][0], kArmyPos[display][1] + 34, 32, 11, text.c_str(),
@@ -258,18 +258,18 @@ QuickTownWindow::~QuickTownWindow() { DeleteWidgets(); }
 
 // TQuickTownWindow::initializeArmyDisplay GOG 0x530990: the sizes' texts take ids only at the army-sizes level (the
 // numbers of the full view have id -1).
-void QuickTownWindow::InitializeArmyDisplay(const int32_t types[7], const int32_t counts[7], int viewLevel) {
+void QuickTownWindow::InitializeArmyDisplay(const int32_t types[game::kArmySlotCount], const int32_t counts[game::kArmySlotCount], int viewLevel) {
     // armyGroup::getNumArmies 0x44acc0 inlined; iconWidget 0x4ea720, textWidget 0x5bc280, push_back 0x54d120 and the
     // ostrstream (ios_base 0x4515c0) are ours.
     int armies = 0;
-    for (int slot = 0; slot < 7; ++slot) armies += types[slot] != -1 ? 1 : 0;
+    for (int slot = 0; slot < game::kArmySlotCount; ++slot) armies += types[slot] != -1 ? 1 : 0;
     if (armies <= 0 || viewLevel < kViewArmyTypes) return;
     int id = kArmy1, display = 0;
-    for (int slot = 0; slot < 7; ++slot) {
+    for (int slot = 0; slot < game::kArmySlotCount; ++slot) {
         const int creature = types[slot];
         if (creature == -1) continue;
         Own(std::make_unique<IconWidget>(ui, kArmyPos[display][0], kArmyPos[display][1], 32, 32, id++, "cprsmall.def",
-                                         creature + 2, 0, false, 0, 0x10));
+                                         creature + kCreatureIconFrame0, 0, false, 0, 0x10));
         if (viewLevel >= kViewArmySizes) {
             const int count = counts[slot];
             if (viewLevel >= kViewAll) {
@@ -300,7 +300,7 @@ QuickCreatureWindow::QuickCreatureWindow(const QuickViewWorld& qw, int viewLevel
     // push_back 0x404140, 0x54d120: ours. The destructor 0x52fd20 is DialogBox's (TDialogBox::~TDialogBox 0x48fe90).
     const ScreenWorld& w = *qw.screens;
     widgets.reserve(widgets.size() + 3);
-    AddWidget(Own(std::make_unique<IconWidget>(ui, 99, 26, 58, 64, 1000, "TwCrPort.def", creature + 2, 0, false, 0, 0x10)),
+    AddWidget(Own(std::make_unique<IconWidget>(ui, 99, 26, 58, 64, 1000, "TwCrPort.def", creature + kCreatureIconFrame0, 0, false, 0, 0x10)),
               -1);
     char text[512];
     if (viewLevel == kViewAll) {
@@ -336,7 +336,7 @@ QuickCreatureWindow::QuickCreatureWindow(const QuickViewWorld& qw, int viewLevel
 std::optional<int> IdentifyLevel(const QuickViewWorld& w, uint32_t point) {
     const map::NewMapGame& g = *w.screens->game;
     int result = -1;
-    if (w.curWatchPlayer < 0 || w.curWatchPlayer >= 8) return std::nullopt;
+    if (w.curWatchPlayer < 0 || w.curWatchPlayer >= game::kPlayerCount) return std::nullopt;
     const map::PlayerState& player = g.players[size_t(w.curWatchPlayer)];
     for (int i = 0; i < player.heroCount; ++i) {
         // m_heroes[i] unchecked: a hacked count reads the record's next fields (map::PlayerHeroAt).
@@ -390,7 +390,7 @@ std::optional<int> GarrisonQuickViewLevel(const QuickViewWorld& w, const map::Ga
 std::optional<MonsterView> MonsterQuickViewChoice(const QuickViewWorld& w, const map::MapCell& cell, int cellx, int celly) {
     const ScreenWorld& sw = *w.screens;
     const map::NewMapGame& g = *sw.game;
-    const int count = int(cell.setup & 0xfff);
+    const int count = int(cell.setup & kMonsterCountMask);
     const int type = cell.objectSubtype;
     MonsterView v;
     const int32_t heroId = g.players[size_t(sw.localPlayer)].currentHero;
@@ -415,13 +415,13 @@ std::optional<MonsterView> MonsterQuickViewChoice(const QuickViewWorld& w, const
         mood = QuickCreatureWindow::kJoin;
     else if (disposition <= like + 2 * diplomacy + 1)
         mood = QuickCreatureWindow::kJoinPrice;
-    else if ((cell.setup & 0x20000) || disposition == force + diplomacy + like)
+    else if ((cell.setup & kMonsterNeverFlees) || disposition == force + diplomacy + like)
         mood = QuickCreatureWindow::kAttack;
     else
         mood = QuickCreatureWindow::kFlee;
     v.viewLevel = QuickCreatureWindow::kViewAll;
     v.disposition = mood;
-    v.cost = int32_t(uint32_t(creatures[size_t(type)].cost[6]) * uint32_t(count));
+    v.cost = int32_t(uint32_t(creatures[size_t(type)].cost[kGold]) * uint32_t(count));
     return v;
 }
 
@@ -455,7 +455,7 @@ bool HeroQuickView(const QuickViewWorld& w, int heroId, int x, int y, bool shado
 std::optional<std::string> TownDebugText(const QuickViewWorld& w, const game::TownState& town) {
     map::NewMapGame& g = *w.screens->game;
     const ScreenWorld& sw = *w.screens;
-    if (town.owner < 0 || town.owner >= 8) return std::nullopt;
+    if (town.owner < 0 || town.owner >= game::kPlayerCount) return std::nullopt;
     auto pair = [](int32_t n, const char* name) {
         char buf[64];
         std::snprintf(buf, sizeof buf, "%i ", n);
@@ -495,18 +495,7 @@ std::optional<std::string> TownDebugText(const QuickViewWorld& w, const game::To
     msg += "\n\nIncome:\n";
     first = true;
     // game::calculateProduction GOG 0x4b8af0: every living player's income.
-    adv::EconomyContext ec;
-    ec.players = &g.players;
-    ec.playerTowns = &g.playerTowns;
-    ec.towns = &g.towns;
-    ec.heroes = &g.heroes;
-    ec.mines = &g.map.map.objects.mines;
-    ec.specialties = sw.heroTables->specialties;
-    ec.isDead = g.isDead;
-    ec.handicap = g.handicap;
-    ec.difficulty = g.difficulty;
-    ec.day = g.date.day;
-    ec.levels = sw.levelConstants;
+    adv::EconomyContext ec = adv::EconomyOf(g, sw.heroTables->specialties, sw.levelConstants);
     if (adv::CalculateProduction(ec) == map::kNotReproduced) return std::nullopt;
     for (int i = 0; i < 7; ++i) {
         if (owner.income[size_t(i)] <= 0) continue;
@@ -565,7 +554,7 @@ bool MonsterQuickView(const QuickViewWorld& w, const map::MapCell& cell, int cel
     // quickWindowWait 0x530d30 (all through MonsterQuickViewChoice and the window).
     const std::optional<MonsterView> v = MonsterQuickViewChoice(w, cell, cellx, celly);
     if (!v) return false;
-    QuickCreatureWindow window(w, v->viewLevel, cell.objectSubtype, int(cell.setup & 0xfff), v->disposition, v->cost);
+    QuickCreatureWindow window(w, v->viewLevel, cell.objectSubtype, int(cell.setup & kMonsterCountMask), v->disposition, v->cost);
     window.x = Limit(window.width / 2, cellx * 32, kScreenW - 1 - window.width / 2) - window.width / 2;
     window.y = Limit(window.height / 2, celly * 32, kScreenH - 1 - window.height / 2) - window.height / 2;
     window.ui.wm->DoQuickView(&window);

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "h3/game/creatures.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/heroes.h"
 #include "h3/map/newmap.h"
 #include "h3/town/recruit.h"
@@ -36,7 +37,7 @@ std::optional<int32_t> UpgradedCreature(int32_t type, int32_t mapKind, const std
 
 // getUpgradeCost GOG 0x54e750 (creature, upgrade, amount): each resource the upgrade costs more than the creature,
 // times amount. nullopt: a type outside the table.
-std::optional<std::array<int32_t, 7>> UpgradeCost(int32_t creature, int32_t upgrade, int32_t amount,
+std::optional<std::array<int32_t, game::kResourceCount>> UpgradeCost(int32_t creature, int32_t upgrade, int32_t amount,
                                                   const std::vector<game::CreatureInfo>& creatures);
 
 // The upgrade game::viewArmy offers for the slot's creature: with a town whose type is the creature's (RoE elementals
@@ -66,7 +67,7 @@ int ViewArmyResult(ArmyRef group, int32_t slot, int32_t upgrade, int32_t dialogR
 // resource it needs) and the state (0 nothing to upgrade, 1 affordable, 2 too expensive; an empty slot keeps the old
 // one); the total and the upgrade-all state.
 struct HillFortSlot {
-    std::array<int32_t, 7> cost{};  // +0x20
+    std::array<int32_t, game::kResourceCount> cost{};  // +0x20
     int32_t resourceIndex = -1;     // +0x3c
     int32_t type = -1;              // +0x40
     int32_t count = 0;              // +0x44
@@ -74,11 +75,11 @@ struct HillFortSlot {
     int32_t state = 0;              // +0x4c
 };
 struct HillFort {
-    std::array<HillFortSlot, 7> slot{};  // +0x4c, 0x50 each
-    std::array<int32_t, 7> totalCost{};  // +0x27c
+    std::array<HillFortSlot, game::kArmySlotCount> slot{};  // +0x4c, 0x50 each
+    std::array<int32_t, game::kResourceCount> totalCost{};  // +0x27c
     int32_t allState = 0;                // +0x298
 };
-extern const std::array<float, 7> kUpgradeCostFactor;
+extern const std::array<float, game::kDwellingLevelCount> kUpgradeCostFactor;  // per creature level
 
 // THillFortWindow::recalculate for the hero and the payer (g_currentPlayer). 0 or kNotReproduced (a creature outside
 // the tables).

@@ -206,20 +206,20 @@ void NetSession::DPlayErrorDesc(char* out) {
     else std::strcpy(out, "Initialization failed!");
 }
 void NetSession::MessageBeep() {}
-uint32_t NetSession::CreateTcpipConnection(const char* address, const char* name) {
+h3::net::NetConnection NetSession::CreateTcpipConnection(const char* address, const char* name) {
     if (!dplay) return 0;
-    return uint32_t(uintptr_t(dplay->CreateTcpipConnection(const_cast<char*>(address), const_cast<char*>(name), nullptr)));
+    return h3::net::NetConnection(dplay->CreateTcpipConnection(const_cast<char*>(address), const_cast<char*>(name), nullptr));
 }
-uint32_t NetSession::CreateIpxConnection(const char* name) {
+h3::net::NetConnection NetSession::CreateIpxConnection(const char* name) {
     // IPX: our transport has no IPX provider; the session is TCP on this network.
     return CreateTcpipConnection("", name);
 }
-uint32_t NetSession::CreateModemConnection(const char*, const char*) { return Unserved("modem connection"), 0u; }
-uint32_t NetSession::CreateSerialConnection(const char*, uint32_t) { return Unserved("serial connection"), 0u; }
-bool NetSession::DPlayInitConnection(uint32_t c) {
-    return dplay && c && dplay->InitConnection(reinterpret_cast<DPlayConnection*>(uintptr_t(c)));
+h3::net::NetConnection NetSession::CreateModemConnection(const char*, const char*) { return Unserved("modem connection"), 0u; }
+h3::net::NetConnection NetSession::CreateSerialConnection(const char*, uintptr_t) { return Unserved("serial connection"), 0u; }
+bool NetSession::DPlayInitConnection(h3::net::NetConnection c) {
+    return dplay && c && dplay->InitConnection(reinterpret_cast<DPlayConnection*>(c));
 }
-void NetSession::DeleteConnection(uint32_t c) { delete reinterpret_cast<DPlayConnection*>(uintptr_t(c)); }
+void NetSession::DeleteConnection(h3::net::NetConnection c) { delete reinterpret_cast<DPlayConnection*>(c); }
 bool NetSession::RegOpenKey(const char*) { return true; }  // never registered with the system's DirectPlay
 bool NetSession::TestLobbied() { return dplay && dplay->TestLobbied(); }
 void NetSession::RegisterApp(const char*, const char*, const char*, const char*) {}

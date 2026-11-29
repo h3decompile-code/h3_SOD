@@ -3,7 +3,8 @@
 #include <cmath>
 #include <cstring>
 
-#include "h3/mod/options.h"
+#include "h3/adv/adv_ids.h"
+
 
 namespace h3::adv {
 
@@ -11,7 +12,9 @@ const std::array<int32_t, 4> kMysticismPoints = {1, 2, 3, 4};
 
 namespace {
 constexpr float kLevelFactor = 0.05f;  // 0x63eae4 (0x63dac4)
-constexpr uint32_t kShipyardType = 0x57;
+constexpr uint32_t kShipyardType = content::Raw(content::ObjectType::Shipyard);
+constexpr int32_t kTower = content::Raw(content::TownType::Tower);
+constexpr int32_t kNecropolis = content::Raw(content::TownType::Necropolis);
 
 bool Has(uint64_t mask, int bit) { return (mask >> bit) & 1; }
 int32_t Ftol(double v) { return int32_t(int64_t(std::trunc(v))); }
@@ -35,9 +38,9 @@ std::optional<int32_t> MaxSpellPoints(const game::HeroState& h, const game::Hero
 
 bool ResetVisibility(int32_t x, int32_t y, int32_t z, int32_t player, int32_t radius, map::TownWorld& w) {
     uint16_t mask = 0x100;
-    if (player >= 0 && player < 8) {
+    if (player >= 0 && player < game::kPlayerCount) {
         const int8_t team = int8_t(w.header->U8(0x0d + size_t(player)));
-        for (int i = 0; i < 8; ++i)
+        for (int i = 0; i < game::kPlayerCount; ++i)
             if (int8_t(w.header->U8(0x0d + size_t(i))) == team) mask = uint16_t(mask | (1u << i));
     }
     const double limit = double(radius) + w.constants->visionMargin;
@@ -85,7 +88,7 @@ bool ResetVisibility(int32_t x, int32_t y, int32_t z, int32_t player, int32_t ra
 std::optional<bool> GrowCoverOfDarkness(map::TownWorld& w) {
     bool any = false;
     for (const game::TownState& t : *w.towns) {
-        if (t.type != 4 || !Has(t.built, kCoverOfDarkness)) continue;
+        if (t.type != kNecropolis || !Has(t.built, kCoverOfDarkness)) continue;
         if (!ResetVisibility(t.x, t.y, t.z, t.owner, 20, w)) return std::nullopt;
         any = true;
     }
@@ -101,10 +104,10 @@ int ResetAllPlayerVisibility(map::NewMapGame& g, map::TownWorld& w, const game::
         if (!map::SetVisibility(h.x, h.y, h.z, h.owner, *radius, false, w)) return map::kNotReproduced;
     }
     for (const game::TownState& town : g.towns) {
-        const int32_t radius = town.type == 2 && Has(town.built, kLookoutTower) ? 20 : 5;
+        const int32_t radius = town.type == kTower && Has(town.built, kLookoutTower) ? 20 : 5;
         if (uint8_t(town.owner) == 0xFF) continue;
         if (!map::SetVisibility(town.x, town.y, town.z, town.owner, radius, false, w)) return map::kNotReproduced;
-        if (g.date.day == 1 && g.date.week == 1 && g.date.month == 1 && town.type == 2 &&
+        if (g.date.day == 1 && g.date.week == 1 && g.date.month == 1 && town.type == kTower &&
             Has(town.built, kGrailBuilding)) {
             if (!map::SetVisibility(w.mapWidth / 2, w.mapHeight / 2, 0, town.owner, w.mapWidth, false, w))
                 return map::kNotReproduced;
@@ -131,7 +134,7 @@ int ResetAllPlayerVisibility(map::NewMapGame& g, map::TownWorld& w, const game::
                 const size_t i = (size_t(body.size) * size_t(z) + size_t(y)) * size_t(body.size) + size_t(x);
                 if (i >= body.cells.size()) return map::kNotReproduced;
                 const map::MapCell& c = body.cells[i];
-                if (!((c.flags >> 8) & 0x10) || uint32_t(c.objectType) != kShipyardType) continue;
+                if (!((c.flags >> 8) & (cell_flag::kTrigger >> 8)) || uint32_t(c.objectType) != kShipyardType) continue;
                 const uint8_t owner = uint8_t(c.setup);
                 if (owner == 0xFF) continue;
                 if (!map::SetVisibility(x, y, z, int8_t(owner), 3, false, w)) return map::kNotReproduced;
@@ -239,36 +242,21 @@ int PerDay(map::NewMapGame& g, NewDayContext& c) {
             }
         }
     }
-    EconomyContext ec;
-    ec.players = &g.players;
-    ec.playerTowns = &g.playerTowns;
-    ec.towns = &g.towns;
-    ec.heroes = &g.heroes;
-    ec.mines = &g.map.map.objects.mines;
-    ec.specialties = t.specialties;
-    ec.levels = c.levelConstants;
-    ec.isDead = g.isDead;
-    ec.handicap = g.handicap;
-    ec.difficulty = g.difficulty;
-    ec.day = g.date.day;
+    EconomyContext ec = EconomyOf(g, t.specialties, c.levelConstants);
     if (CalculateProduction(ec) != 0) return map::kNotReproduced;
-    for (int p = 0; p < map::kPlayerCount; ++p)
-        if (!g.isDead[size_t(p)])
-            for (int k = 0; k < 7; ++k)
-                g.players[size_t(p)].resources[size_t(k)] =  // SoD_SP: 0x4c7ead
-                    mod::AddIncome(g.players[size_t(p)].resources[size_t(k)], g.players[size_t(p)].income[size_t(k)]);
+    AddIncomeToResources(ec.game);
     // Inlined here: VictoryConditionStruct::checkForTotalResources GOG 0x5f1c80 (mapInfo +0x30: type 2, +0x32 also for
     // computers, +0x40 resource, +0x44 amount; met: +0x78 = 1, +0x79 = the player). The original reads the local
     // player (g_netLocalGamePos: isDead, isHumanAlly, the winner) and g_currentPlayer's resources; during perDay both
     // are c.currentPlayer (NextPlayer sets it to the player count, as g_netLocalGamePos stands then).
     if (h.U8(0x30) == 2 && c.activePlayer) {
         const int32_t cur = c.currentPlayer;
-        if (cur < 0 || cur > 7) return map::kNotReproduced;
+        if (cur < 0 || cur > kLastPlayer) return map::kNotReproduced;
         if (!g.isDead[size_t(cur)]) {
             const int32_t team = int8_t(h.U8(0x0d + size_t(cur)));
             if (IsHumanTeam(team, h, g.players) || h.U8(0x32) != 0) {
                 const int32_t type = h.I32(0x40);
-                if (type < 0 || type > 6) return map::kNotReproduced;
+                if (type < 0 || type > kLastResource) return map::kNotReproduced;
                 if (h.I32(0x44) <= g.players[size_t(cur)].resources[size_t(type)]) {
                     g.map.header.SetU8(0x79, uint8_t(cur));
                     g.map.header.SetU8(0x78, 1);

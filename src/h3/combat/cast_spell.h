@@ -115,11 +115,11 @@ bool AddObstacle(Battle& b, const std::vector<int8_t>& shape, uint8_t anchor, in
 bool ShowSpellMessageOf(Battle& b, Caster caster, int32_t spell, StackRef target, const CombatContext& c);
 // combatManager::showMassSpell GOG 0x5a67c0 (b.massSpellTarget marks the stacks): the frames in a visible battle, the
 // deaths of marked stacks without creatures, the vanish and the rebirth (the tests). false: not reproduced.
-bool ShowMassSpellOf(Battle& b, int32_t effect, bool wince, std::array<game::HeroState*, 2> heroes,
+bool ShowMassSpellOf(Battle& b, int32_t effect, bool wince, std::array<game::HeroState*, kSides> heroes,
                      const CombatContext& c, Random& rng);
 
 std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster caster, int32_t secondHex, int32_t level,
-                              int32_t power, std::array<game::HeroState*, 2> heroes, const CombatContext& c,
+                              int32_t power, std::array<game::HeroState*, kSides> heroes, const CombatContext& c,
                               Random& rng);
 
 }  // namespace h3::combat

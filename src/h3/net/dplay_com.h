@@ -3,6 +3,7 @@
 // SDK's layouts and method order, x86 stdcall). The network layer (h3/net/dplay) calls the system's DirectPlay
 // through these - the same ABI as the original's calls - or any object with the same layout (the diff tests' fakes,
 // or our own transport). GOG addresses of the exe's GUID constants are in the comments.
+#include <cstddef>
 #include <cstdint>
 
 #include <guiddef.h>
@@ -43,6 +44,36 @@ struct DpChat {  // DPCHAT
     uint32_t size, flags;
     char* message;
 };
+
+// The system messages DirectPlay hands out (dplay.h's DPMSG_* structures). Their pointer fields follow the pointer
+// size, so the offsets differ on x64; the x86 layouts (asserted below) are the original's.
+struct DpMsgChat {  // DPMSG_CHAT
+    uint32_t type, flags, fromPlayer, toPlayer;
+    DpChat* chat;
+};
+struct DpMsgCreatePlayerOrGroup {  // DPMSG_CREATEPLAYERORGROUP
+    uint32_t type, playerType, dpid, currentPlayers;
+    void* data;
+    uint32_t dataSize;
+    DpName name;
+    uint32_t parent, flags;
+};
+struct DpMsgDestroyPlayerOrGroup {  // DPMSG_DESTROYPLAYERORGROUP
+    uint32_t type, playerType, dpid;
+    void* localData;
+    uint32_t localDataSize;
+    void* remoteData;
+    uint32_t remoteDataSize;
+    DpName name;
+    uint32_t parent, flags;
+};
+static_assert(sizeof(void*) != 4 || (sizeof(DpChat) == 12 && sizeof(DpMsgChat) == 20), "DPMSG_CHAT");
+static_assert(sizeof(void*) != 4 ||
+                  (sizeof(DpMsgCreatePlayerOrGroup) == 0x30 && offsetof(DpMsgCreatePlayerOrGroup, name) == 24),
+              "DPMSG_CREATEPLAYERORGROUP");
+static_assert(sizeof(void*) != 4 ||
+                  (sizeof(DpMsgDestroyPlayerOrGroup) == 0x34 && offsetof(DpMsgDestroyPlayerOrGroup, name) == 28),
+              "DPMSG_DESTROYPLAYERORGROUP");
 
 struct DpCaps {  // DPCAPS (0x28 bytes)
     uint32_t size, flags, maxBufferSize, maxQueueSize, maxPlayers, hundredBaud, latency, maxLocalPlayers,

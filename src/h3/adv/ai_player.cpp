@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "h3/adv/ai_event.h"
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/combat/ai_order.h"
 #include "h3/game/town_build.h"
@@ -14,7 +15,7 @@ namespace h3::adv {
 
 const std::array<float, 11> kTradingPostEfficiency = {0.0f,  0.1f, 0.15f, 0.2f,  0.25f, 0.3f,
                                                       0.35f, 0.4f, 0.45f, 0.5f,  0.5f};
-const std::array<int32_t, 7> kMarketValues = {250, 500, 250, 500, 500, 500, 1};
+const std::array<int32_t, kAiResourceCount> kMarketValues = {250, 500, 250, 500, 500, 500, 1};
 
 namespace {
 
@@ -22,8 +23,14 @@ using game::BuildingBit;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr int32_t kEyeOfTheMagi = 27;
-constexpr int kShipyard = 6, kCapitol = 13, kBlacksmith = 16, kDwelling2 = 32, kMarketplace = 14;
+using B = content::BuildingId;
+
+constexpr int32_t kEyeOfTheMagi = Raw(content::ObjectType::EyeOfMagi);
+constexpr int kShipyard = Raw(B::Shipyard), kCapitol = Raw(B::Capitol), kBlacksmith = Raw(B::Blacksmith),
+              kDwelling3 = Raw(B::Dwelling3), kMarketplace = Raw(B::Marketplace);
+constexpr int32_t kCastleTown = Raw(content::TownType::Castle);
+constexpr int32_t kWood = Raw(content::Resource::Wood);
+constexpr uint8_t kNoBoatPosition = 0xff;  // town +0x08 boatX: the town has no shipyard dock
 constexpr double kOne = 1.0;  // 0x63ac50
 
 int32_t Ftol(double v) { return int32_t(int64_t(std::trunc(v))); }
@@ -50,11 +57,11 @@ std::optional<uint64_t> BuildableMask(const TownState& t, const map::NewMapGame&
     uint64_t mask = 0;
     for (int b = 0; b < game::kBuildingCount; ++b) {
         uint64_t requirements = c.requirements[type][b];
-        if (g.tutorial && b == kDwelling2 && type == 0) requirements &= ~BuildingBit(kBlacksmith);
+        if (g.tutorial && b == kDwelling3 && type == kCastleTown) requirements &= ~BuildingBit(kBlacksmith);
         if (!(active & BuildingBit(b)) && (active & requirements) == requirements) mask |= BuildingBit(b);
     }
     mask &= t.buildable;
-    if (t.boatX == 0xff) mask &= ~BuildingBit(kShipyard);
+    if (t.boatX == kNoBoatPosition) mask &= ~BuildingBit(kShipyard);
     const int owner = t.owner;
     if (owner < 0 || owner >= map::kPlayerCount) return std::nullopt;
     const map::PlayerTowns& pt = g.playerTowns[size_t(owner)];
@@ -97,14 +104,14 @@ bool CalculateReserve(AiPlayerState& ai, const AiPlayerWorld& w) {
             list.push_back(cv);
         }
         combat::Vc6Sort(list, [](const CreatureValue& a, const CreatureValue& b) { return a.value < b.value; });
-        std::array<int32_t, 7> total{};
+        std::array<int32_t, kAiResourceCount> total{};
         const uint32_t size = uint32_t(list.size());
         for (int16_t k = int16_t(size - 1); k >= 0 && uint32_t(k) >= size - 2; --k) {
             const CreatureValue& cv = list[size_t(k)];
-            for (size_t r = 0; r < 7; ++r)
+            for (size_t r = 0; r < kAiResourceCount; ++r)
                 total[r] = int32_t(uint32_t(total[r]) + uint32_t(creatures[size_t(cv.type)].cost[r]) * uint32_t(cv.amount));
         }
-        for (size_t r = 0; r < 7; ++r)
+        for (size_t r = 0; r < kAiResourceCount; ++r)
             if (total[r] > ai.reservedFunds[r]) ai.reservedFunds[r] = total[r];
     }
     return true;
@@ -124,7 +131,7 @@ bool CalculateDemand(AiPlayerState& ai, const AiPlayerWorld& w) {
     };
     ai.resourceSupply.fill(0);
     ai.resourceDemand.fill(0);
-    for (size_t r = 0; r < 7; ++r)
+    for (size_t r = 0; r < kAiResourceCount; ++r)
         ai.resourceSupply[r] = int32_t(uint32_t(player.resources[r]) + 2u * uint32_t(player.income[r]));
     for (int i = 0; i < pt.count; ++i) {
         const TownState* t = town(i);
@@ -135,7 +142,7 @@ bool CalculateDemand(AiPlayerState& ai, const AiPlayerWorld& w) {
             if (!(*mask & BuildingBit(b))) continue;
             const std::optional<game::ResourceCost> cost = game::BuildCost(*t, b, *w.costs, w.townConstants);
             if (!cost) return false;
-            for (size_t r = 0; r < 7; ++r)
+            for (size_t r = 0; r < kAiResourceCount; ++r)
                 if (ai.resourceDemand[r] < cost->r[r]) ai.resourceDemand[r] = cost->r[r];
         }
     }
@@ -163,7 +170,7 @@ bool CalculateDemand(AiPlayerState& ai, const AiPlayerWorld& w) {
     combat::Vc6Sort(list, [](const CreatureValue& a, const CreatureValue& b) { return a.value > b.value; });
     for (size_t k = 0; k < 3 && k < list.size(); ++k) {
         const CreatureValue& cv = list[k];
-        for (size_t r = 0; r < 7; ++r)
+        for (size_t r = 0; r < kAiResourceCount; ++r)
             ai.resourceDemand[r] = int32_t(uint32_t(ai.resourceDemand[r]) +
                                            uint32_t(creatures[size_t(cv.type)].cost[r]) * uint32_t(int32_t(cv.amount)));
     }
@@ -175,7 +182,7 @@ bool CalculateDemand(AiPlayerState& ai, const AiPlayerWorld& w) {
     }
     markets = markets < 1 ? 1 : markets > 10 ? 10 : markets;
     const double efficiency = double(kTradingPostEfficiency[size_t(markets)]);
-    for (size_t r = 0; r < 7; ++r) {
+    for (size_t r = 0; r < kAiResourceCount; ++r) {
         const int32_t demand = ai.resourceDemand[r], supply = ai.resourceSupply[r];
         double total;
         if (demand == 0) {
@@ -210,7 +217,7 @@ std::optional<int32_t> FindMagusHutValue(int32_t player, bool exploreMode, const
                 const int64_t index = (int64_t(z) * body.size + y) * body.size + x;
                 if (index < 0 || uint64_t(index) >= body.cells.size()) return std::nullopt;
                 const map::MapCell& c = body.cells[size_t(index)];
-                if (c.objectType != kEyeOfTheMagi || !(c.flags & 0x1000)) continue;
+                if (c.objectType != kEyeOfTheMagi || !(c.flags & kCellFlagTrigger)) continue;
                 const std::optional<int32_t> v = AiValueOfObservatory(MakePoint(x, y, z), player, 10, body, width, height);
                 if (!v) return std::nullopt;
                 value += uint32_t(*v);
@@ -250,10 +257,10 @@ struct Trade {
     }
 
     // checkTradeSupply(cost, number, supply, tradeQty).
-    bool CheckSupply(const int32_t cost[7], int32_t number, int32_t supply[7], std::vector<int32_t>& qty) const {
+    bool CheckSupply(const int32_t cost[kAiResourceCount], int32_t number, int32_t supply[kAiResourceCount], std::vector<int32_t>& qty) const {
         bool tradeNeeded = false, supplyAvailable = false;
         qty.push_back(number);
-        for (size_t r = 0; r < 7; ++r) {
+        for (size_t r = 0; r < kAiResourceCount; ++r) {
             supply[r] = int32_t(uint32_t(p.resources[r]) - uint32_t(cost[r]) * uint32_t(number));
             if (supply[r] < 0 && cost[r] > 0) {
                 tradeNeeded = true;
@@ -277,9 +284,9 @@ struct Trade {
     }
 
     // canTradeResources(cost, supply, tradeQty).
-    std::optional<bool> CanTrade(const int32_t cost[7], int32_t supply[7], const std::vector<int32_t>& qty) const {
+    std::optional<bool> CanTrade(const int32_t cost[kAiResourceCount], int32_t supply[kAiResourceCount], const std::vector<int32_t>& qty) const {
         int32_t markets = 0;
-        const bool canBuildMarket = supply[0] >= 0 && p.income[0] > 0;
+        const bool canBuildMarket = supply[kWood] >= 0 && p.income[kWood] > 0;
         for (int i = 0; i < TownCount(); ++i) {
             const TownState* t = PlayerTown(i);
             if (!t) return std::nullopt;
@@ -296,7 +303,7 @@ struct Trade {
         const double efficiency = double(kTradingPostEfficiency[size_t(markets)]);
         int32_t marketValue = 0;
         std::vector<int32_t> baseCost(qty.size(), 0), unitCost(qty.size(), 0);
-        for (size_t r = 0; r < 7; ++r) {
+        for (size_t r = 0; r < kAiResourceCount; ++r) {
             if (supply[r] > 0) {
                 const int32_t v = int32_t(uint32_t(kMarketValues[r]) * uint32_t(supply[r]));
                 marketValue = Ftol(double(v) * efficiency + double(marketValue));
@@ -323,7 +330,7 @@ struct Trade {
             if (n >= qty[size_t(j + 1)]) n = qty[size_t(j + 1)] - 1;
         }
         const int32_t remaining = qty.back() - n;
-        for (size_t k = 0; k < 7; ++k)
+        for (size_t k = 0; k < kAiResourceCount; ++k)
             if (supply[k] < 0) {
                 supply[k] = int32_t(uint32_t(supply[k]) + uint32_t(cost[k]) * uint32_t(remaining));
                 if (supply[k] > 0) supply[k] = 0;
@@ -332,9 +339,9 @@ struct Trade {
     }
 
     // buildMarkets(supply): 0 / 1 (a marketplace bought), or kNotReproduced.
-    int BuildMarkets(const int32_t supply[7]) {
+    int BuildMarkets(const int32_t supply[kAiResourceCount]) {
         int built = 0;
-        if (supply[0] < 0 || p.income[0] <= 0) return 0;
+        if (supply[kWood] < 0 || p.income[kWood] <= 0) return 0;
         // The loop buys marketplaces: an unknown town slot is refused before the first.
         if (!map::PlayerTownsReadable(player, TownCount())) return kNotReproduced;
         for (int i = 0; i < TownCount(); ++i) {
@@ -355,7 +362,7 @@ struct Trade {
     }
 
     // doResourceTrade(supply).
-    bool DoTrade(int32_t supply[7]) {
+    bool DoTrade(int32_t supply[kAiResourceCount]) {
         int32_t markets = 0;
         for (int i = 0; i < TownCount(); ++i) {
             const TownState* t = PlayerTown(i);
@@ -394,12 +401,12 @@ struct Trade {
 
 }  // namespace
 
-int TradeResources(AiTurnContext& c, int32_t player, const int32_t cost[7], int32_t number) {
+int TradeResources(AiTurnContext& c, int32_t player, const int32_t cost[kAiResourceCount], int32_t number) {
     if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     if (c.depth >= 16) return kNotReproduced;
     Trade t(c, player);
     std::vector<int32_t> qty;
-    int32_t supply[7];
+    int32_t supply[kAiResourceCount];
     if (!t.CheckSupply(cost, number, supply, qty)) return 0;
     std::optional<bool> can = t.CanTrade(cost, supply, qty);
     if (!can) return kNotReproduced;
@@ -418,11 +425,11 @@ int TradeResources(AiTurnContext& c, int32_t player, const int32_t cost[7], int3
     return t.DoTrade(supply) ? 0 : kNotReproduced;
 }
 
-int CanTradeFor(AiTurnContext& c, int32_t player, const int32_t cost[7]) {
+int CanTradeFor(AiTurnContext& c, int32_t player, const int32_t cost[kAiResourceCount]) {
     if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     Trade t(c, player);
     std::vector<int32_t> qty;
-    int32_t supply[7];
+    int32_t supply[kAiResourceCount];
     if (!t.CheckSupply(cost, 1, supply, qty)) return 0;
     const std::optional<bool> can = t.CanTrade(cost, supply, qty);
     if (!can) return kNotReproduced;

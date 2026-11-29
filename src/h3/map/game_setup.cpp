@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
@@ -15,7 +17,7 @@ void ResetHeroSetup(ScenarioState& s, int hero) {
     e[0x00] = 0xff;
     Put32(e + 0x04, arg);
     Put32(e + 0x08, 0);
-    Put32(e + 0x301, arg | 0x3fff03ffu);
+    Put32(e + 0x301, arg | kPointAllBits);
     e[0x305] = 0xff;
     for (const uint32_t off : {0x0cu, 0x1au, 0x20u, 0x22u, 0x38u, 0x66u, 0x67u, 0x306u}) e[off] = 0;
     // biography = std::string() (operator= with an empty temporary: _Grow(0, true)).
@@ -50,7 +52,7 @@ void SetupOrigData(ScenarioState& s, std::vector<game::HeroState>& heroes, OrigD
     std::memset(d.unk1f644, 0, sizeof d.unk1f644);
     d.obeliskCount = 0;
     d.advManager20c = 0;
-    s.heroOwner.fill(0xff);
+    s.heroOwner.fill(kHeroOwnerNone);
     s.heroMayBeHiredBy.fill(0xff);
     for (int i = 0; i < game::kHeroCount; ++i) {
         ResetHeroSetup(s, i);

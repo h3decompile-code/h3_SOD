@@ -17,9 +17,11 @@
 #include "difftest/h3m_load_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#include "h3/game/hero_skills.h"
 #include "h3/game/texts.h"
 #include "h3/game/town_state.h"
 #include "h3/map/town_setup.h"
+#include "h3/mod/options.h"
 #include "h3/res/gzip.h"
 #include "test.h"
 
@@ -1008,4 +1010,48 @@ TEST(Diff_TownState_OnMapTowns) {
                 "owned, %zu custom names), %zu shroud records\n",
                 compared, withTowns, notLoaded, notReproduced, towns, randomTowns, owned, customNames, records);
     CHECK_EQ(bad, 0);
+}
+
+// armyGroup::swap (the town's and the hero screens' army strips) with counts near 32767 and 65535 and random ones: the
+// moved count passes through 16 bits (SoD_SP's FixCreaturesOverflow off, the original; its other state is
+// HdSodSp_FixCreaturesOverflow_Swap on the HD stand). No game data needed.
+TEST(Diff_ArmyGroupSwap_Counts) {
+    constexpr ref::Addr kArmySwap = {0x44aa30, 0x44b2c0};  // thiscall armyGroup::swap(srcIndex, dest*, destIndex)
+    h3::mod::Current() = h3::mod::Options{};
+    std::mt19937 r(0x44ad60);
+    auto count = [&]() -> int32_t {
+        switch (r() % 6) {
+        case 0: return int32_t(32760 + r() % 16);
+        case 1: return int32_t(65528 + r() % 16);
+        case 2: return int32_t(r());
+        case 3: return -int32_t(r() % 70000);
+        default: return int32_t(r() % 200000);
+        }
+    };
+    int differ = 0, narrowed = 0;
+    const int cases = test::Cases(20000);
+    for (int i = 0; i < cases && differ < 5; ++i) {
+        int32_t theirs[2][14], ours[2][14];  // armyGroup: types[7], counts[7]
+        for (int a = 0; a < 2; ++a)
+            for (int k = 0; k < 7; ++k) {
+                theirs[a][k] = int32_t(r() % 5) - 1;
+                theirs[a][7 + k] = count();
+            }
+        std::memcpy(ours, theirs, sizeof ours);
+        const bool same = r() % 4 == 0;
+        const int src = int(r() % 7), dest = int(r() % 7);
+        narrowed += int16_t(theirs[0][7 + src]) != theirs[0][7 + src];
+        int32_t* d = same ? theirs[0] : theirs[1];
+        ref::CallThis<void>(kArmySwap, static_cast<void*>(theirs[0]), src, static_cast<void*>(d), dest);
+        int32_t* od = same ? ours[0] : ours[1];
+        h3::game::ArmyGroupSwap(ours[0], ours[0] + 7, src, od, od + 7, dest);
+        if (std::memcmp(theirs, ours, sizeof ours) != 0) {
+            ++differ;
+            std::printf("    case %d: %d -> %d%s: theirs %d / %d, ours %d / %d\n", i, src, dest, same ? " (one army)" : "",
+                        theirs[0][7 + src], d[7 + dest], ours[0][7 + src], od[7 + dest]);
+        }
+    }
+    std::printf("    %d cases, %d moved counts outside 16 bits\n", cases, narrowed);
+    CHECK_EQ(differ, 0);
+    CHECK(narrowed > 0);
 }

@@ -4,6 +4,7 @@
 #include "h3/combat/cast_spell.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/game/hero_level.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
@@ -13,12 +14,23 @@ bool ValidSlot(int32_t side, int32_t index) {
     return side >= 0 && side <= 1 && index >= 0 && index < kStacksPerSide;
 }
 
-int32_t ClampMorale(int32_t m) { return m < -3 ? -3 : m > 3 ? 3 : m; }
+constexpr int32_t kMoraleLuckLimit = 3;  // h3::Clamp: morale in -3..3
+constexpr int32_t kGoodMoraleDie = 24;   // good morale: morale in 24
+constexpr int32_t kBadMoraleDie = 12;    // bad morale: -morale in 12
+constexpr int32_t kAiMoraleReprieve = 4;  // a computer side's stack shrugs off bad morale 1 time in 4
+constexpr int32_t kFearDie = 10;          // azure dragon fear: 1 in 10
+constexpr int32_t kRegeneration = 50;     // the hit points a regenerating stack's top creature gets back
+constexpr int32_t kEffectDelay = 100;     // BattleView::SpellEffect's delay
+constexpr int32_t kTextGoodMorale = 34, kTextBadMorale = 35;  // GENERAL_TEXT_GOOD / BAD_MORALE_FORMAT
+
+int32_t ClampMorale(int32_t m) {
+    return m < -kMoraleLuckLimit ? -kMoraleLuckLimit : m > kMoraleLuckLimit ? kMoraleLuckLimit : m;
+}
 
 // isWinner's "alive" test of one stack.
 bool Present(const BattleStack& s, bool summonedCount) {
     if (s.type == -1) return false;
-    if (summonedCount && (s.info.flags & (1u << 22))) return false;
+    if (summonedCount && (s.info.flags & kSummoned)) return false;
     return !(s.info.flags & kSiegeWeapon) && !(s.info.flags & kStackGone);
 }
 
@@ -47,11 +59,11 @@ bool ActsBefore(const Battle& b, const BattleStack& a, const BattleStack& c) {
 std::optional<bool> IsWinner(const Battle& b, int32_t side) {
     if (side < 0 || side > 1) return std::nullopt;
     bool any = false;
-    for (int32_t i = 0; i < 20 && !any; ++i) any = Present(b.stacks[size_t(side)][size_t(i)], true);
+    for (int32_t i = 0; i < kSideStacks && !any; ++i) any = Present(b.stacks[size_t(side)][size_t(i)], true);
     if (!any) return false;
     const size_t enemy = size_t(1 - side);
     if (b.f132b2[enemy] || b.f132b0[enemy]) return true;
-    for (int32_t i = 0; i < 20; ++i)
+    for (int32_t i = 0; i < kSideStacks; ++i)
         if (Present(b.stacks[enemy][size_t(i)], false)) return false;
     return true;
 }
@@ -63,7 +75,7 @@ bool CheckGoodMorale(Battle& b, int32_t side, int32_t index, Random& rng) {
     if (b.tacticsPhase) return true;
     if (s.info.flags & (kDefending | kGoodMorale)) return true;
     if (s.count == 0) return true;
-    if (rng.Range(1, 24) > ClampMorale(s.morale)) return true;
+    if (rng.Range(1, kGoodMoraleDie) > ClampMorale(s.morale)) return true;
     s.info.flags = (s.info.flags & ~kSkipsTurn) | kGoodMorale;
     if (Shown(b)) {
         // The visible part: GoodMrle.wav, the good morale effect (20) over the stack, the log's line
@@ -71,8 +83,8 @@ bool CheckGoodMorale(Battle& b, int32_t side, int32_t index, Random& rng) {
         BattleView& v = *b.view;
         const StackRef r{int8_t(side), int8_t(index)};
         const int32_t sample = v.PlaySound("GoodMrle.wav");
-        if (!v.SpellEffect(kEffectGoodMorale, r, 100, false)) return false;
-        v.Message(FormatGameText(v.GeneralText(34).c_str(), v.StackName(r, -1).c_str()), true, false);
+        if (!v.SpellEffect(kEffectGoodMorale, r, kEffectDelay, false)) return false;
+        v.Message(FormatGameText(v.GeneralText(kTextGoodMorale).c_str(), v.StackName(r, -1).c_str()), true, false);
         v.WaitSound(sample);
         if (!v.UpdateGrid(false, true)) return false;
         v.DrawFrame(true, false, false, 0, true, false);
@@ -84,8 +96,8 @@ std::optional<bool> CheckBadMorale(Battle& b, int32_t side, int32_t index, Rando
     if (side < 0 || index < 0) return false;
     if (!Runs(b) || !ValidSlot(side, index)) return std::nullopt;
     BattleStack& s = b.stacks[size_t(side)][size_t(index)];
-    if (rng.Range(1, 12) > -ClampMorale(s.morale)) return false;
-    if (!b.notAi[size_t(side)] && rng.Range(1, 4) == 1) return false;
+    if (rng.Range(1, kBadMoraleDie) > -ClampMorale(s.morale)) return false;
+    if (!b.notAi[size_t(side)] && rng.Range(1, kAiMoraleReprieve) == 1) return false;
     s.info.flags |= kSkipsTurn;
     if (Shown(b)) {
         // BadMrle.wav, the log's line (GENERAL_TEXT_BAD_MORALE_FORMAT 35), the bad morale effect (30, the stack
@@ -93,8 +105,8 @@ std::optional<bool> CheckBadMorale(Battle& b, int32_t side, int32_t index, Rando
         BattleView& v = *b.view;
         const StackRef r{int8_t(side), int8_t(index)};
         const int32_t sample = v.PlaySound("BadMrle.wav");
-        v.Message(FormatGameText(v.GeneralText(35).c_str(), v.StackName(r, -1).c_str()), true, false);
-        if (!v.SpellEffect(kEffectBadMorale, r, 100, true)) return std::nullopt;
+        v.Message(FormatGameText(v.GeneralText(kTextBadMorale).c_str(), v.StackName(r, -1).c_str()), true, false);
+        if (!v.SpellEffect(kEffectBadMorale, r, kEffectDelay, true)) return std::nullopt;
         v.WaitSound(sample);
     }
     return true;
@@ -115,19 +127,19 @@ std::optional<bool> AzureDragonFear(Battle& b, StackRef self, Random& rng) {
         if (e.type == kAzureDragon) dragons += e.count;
     }
     if (dragons == 0) return false;
-    if (rng.Next() % 10 > 0) return false;
+    if (rng.Next() % kFearDie > 0) return false;
     s.info.flags |= kSkipsTurn;
     if (Shown(b)) {
         // The visible part (GOG 0x464e9d..): Fear.wav, the log's line (GENERAL_TEXT_COMBAT_FEAR_FORMAT 729 with
         // getArmyName(azure dragon, their count) and the stack's name), the fear effect (15) over the stack wincing,
         // the sample waited for.
-        constexpr int32_t kTextFear = 729, kEffectFear = 15;
+        constexpr int32_t kTextFear = 729, kEffectFear = Raw(MagicAnimation::Fear);
         BattleView& v = *b.view;
         const int32_t sample = v.PlaySound("Fear.wav");
         v.Message(FormatGameText(v.GeneralText(kTextFear).c_str(), v.TypeName(kAzureDragon, dragons).c_str(),
                                  v.StackName(self, -1).c_str()),
                   true, false);
-        if (!v.SpellEffect(kEffectFear, self, 100, true)) return std::nullopt;
+        if (!v.SpellEffect(kEffectFear, self, kEffectDelay, true)) return std::nullopt;
         v.WaitSound(sample);
     }
     return true;
@@ -143,7 +155,8 @@ bool NewTurn(Battle& b, StackRef self, const CombatContext& c) {
         s.info.flags &= ~kDefending;
     }
     if (b.tacticsPhase) return true;
-    if (s.healthLost > 0) {
+    // SoD_SP loaded: no regeneration in the wait phase (LoHook 0x446bcd, mod::WaitPhaseNewTurn).
+    if (s.healthLost > 0 && !(b.waitPhase && mod::WaitPhaseNewTurn())) {
         bool regenerates = s.type == kWight || s.type == kWraith || s.type == kTroll;
         if (!regenerates) {
             const std::optional<CreatureStats> row = CreatureStatsAt(c, s.type);  // the exe's row past the table (UI round 22)
@@ -155,16 +168,17 @@ bool NewTurn(Battle& b, StackRef self, const CombatContext& c) {
             }
         }
         if (regenerates) {
-            s.healthLost -= s.healthLost > 50 ? 50 : s.healthLost;
+            s.healthLost -= s.healthLost > kRegeneration ? kRegeneration : s.healthLost;
             // A visible battle: Regener.wav, the log line (GENERAL_TEXT_REGENERATION_ONE / MANY_FORMAT with the
             // stack's name), the regeneration effect over the stack (spellEffect(79, this, 100, 0)), the sample
             // waited for.
             if (Shown(b)) {
-                constexpr int32_t kTextRegenerationOne = 371, kTextRegenerationMany = 372, kEffectRegeneration = 79;
+                constexpr int32_t kTextRegenerationOne = 371, kTextRegenerationMany = 372,
+                                  kEffectRegeneration = Raw(MagicAnimation::Regenerate);
                 const int32_t sample = b.view->PlaySound("Regener.wav");
                 const std::string text = b.view->GeneralText(s.count == 1 ? kTextRegenerationOne : kTextRegenerationMany);
                 b.view->Message(FormatGameText(text.c_str(), b.view->StackName(self, -1).c_str()), true, false);
-                if (!b.view->SpellEffect(kEffectRegeneration, self, 100, false)) return false;
+                if (!b.view->SpellEffect(kEffectRegeneration, self, kEffectDelay, false)) return false;
                 b.view->WaitSound(sample);
             }
         }
@@ -185,8 +199,8 @@ bool ResetRound(Battle& b, StackRef self, const CombatContext& c, Random& rng) {
     s.info.flags &= ~(kGoodMorale | kWaiting | kSkipsTurn);
     s.isDone = 0;
     s.retaliations = 1;
-    if (s.type == kGriffin) s.retaliations = 2;
-    if (s.type == kRoyalGriffin) s.retaliations = 5000;
+    if (s.type == kGriffin) s.retaliations = kGriffinRetaliations;
+    if (s.type == kRoyalGriffin) s.retaliations = kRoyalGriffinRetaliations;
     if (s.spellDuration[kSpellCounterstrike] != 0) s.retaliations += s.counterstrike;
     if (s.info.flags & kSiegeWeapon) s.retaliations = 0;
     if (b.tacticsPhase) return true;
@@ -213,7 +227,7 @@ bool ResetRound(Battle& b, StackRef self, const CombatContext& c, Random& rng) {
                 sample = b.view->PlaySound("Poison.wav");
                 if (!ShowSpellMessageOf(b, Caster::Creature, kSpellPoison, self, c)) return false;
             }
-            constexpr int32_t kEffectPoison = 0x43;  // eSpellEffectPoison
+            constexpr int32_t kEffectPoison = Raw(MagicAnimation::Poison);  // eSpellEffectPoison
             if (!AfterHit(b, c, rng, kEffectPoison, true)) return false;  // powEffect(eSpellEffectPoison, 1)
             if (Shown(b)) b.view->WaitSound(sample);
         }

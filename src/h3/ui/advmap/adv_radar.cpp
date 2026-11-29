@@ -8,13 +8,20 @@ namespace h3::ui::advmap {
 
 namespace {
 
+using content::ObjectType;
+
 constexpr int kSmall = 36, kMedium = 72, kLarge = 108, kExtraLarge = 144;
 
 // The impassable decorations drawn in the terrain's colour 9.
 bool DarkDecoration(int32_t type) {
     switch (type) {
-    case 116: case 118: case 119: case 121: case 123: case 126: case 128: case 131: case 133: case 134: case 135:
-    case 137: case 148: case 149: case 152: case 153: case 154: case 155: case 158: case 159: case 160:
+    case Raw(ObjectType::Cactus): case Raw(ObjectType::Crater): case Raw(ObjectType::DeadVegetation):
+    case Raw(ObjectType::FrozenLake): case Raw(ObjectType::Hill): case Raw(ObjectType::Lake):
+    case Raw(ObjectType::LavaLake): case Raw(ObjectType::Mandrake): case Raw(ObjectType::Mound):
+    case Raw(ObjectType::Mountain): case Raw(ObjectType::OakTrees): case Raw(ObjectType::PineTrees):
+    case Raw(ObjectType::SandDune): case Raw(ObjectType::SandPit): case Raw(ObjectType::Stalagmite):
+    case Raw(ObjectType::Stump): case Raw(ObjectType::TarPit): case Raw(ObjectType::Trees):
+    case Raw(ObjectType::Volcano): case Raw(ObjectType::WillowTrees): case Raw(ObjectType::YuccaTrees):
         return true;
     default:
         return false;
@@ -36,21 +43,21 @@ bool OwnedColor(AdvMapView& v, const AdvMapWorld& w, const map::MapCell& cell, i
         if (i < 0 || size_t(i) >= w.game->towns.size()) return ++v.undefined, false;
         owner = w.game->towns[size_t(i)].owner;
         break;
-    case 42:
-    case 53:
+    case kObjectLighthouse:
+    case kObjectMine:
         if (i < 0 || size_t(i) >= o.mines.size()) return ++v.undefined, false;
         owner = int8_t(o.mines[size_t(i)].owner);
         break;
-    case 17:
-    case 20:
+    case kObjectGenerator1:
+    case kObjectGenerator4:
         if (i < 0 || size_t(i) >= o.dwellings.size()) return ++v.undefined, false;
         owner = int8_t(o.dwellings[size_t(i)].owner);
         break;
-    case 33:
+    case kObjectGarrison:
         if (i < 0 || size_t(i) >= o.garrisons.size()) return ++v.undefined, false;
         owner = int8_t(o.garrisons[size_t(i)].owner);
         break;
-    case 87:
+    case kObjectShipyard:
         owner = int8_t(uint8_t(extra));  // the shipyard's packed owner byte
         break;
     }
@@ -132,7 +139,7 @@ void UpdateRadar(AdvMapView& v, const AdvMapWorld& w, Point origin, bool updateF
             if (!cell) return void(++v.undefined);
             bool revealed = !w.completeDrawAllCells && (vis & MapExtra(w, x, y, z)) && x >= 0 && y >= 0 &&
                             x < w.mapWidth && y < w.mapHeight;
-            if (viewMines && cell->objectType == 53) revealed = true;
+            if (viewMines && cell->objectType == kObjectMine) revealed = true;
             if (viewHeroes && cell->objectType == kObjectHero) revealed = true;
             uint16_t colour = 0;
             if ((viewTowns && cell->objectType == kObjectTown) || revealed) {
@@ -154,8 +161,9 @@ void UpdateRadar(AdvMapView& v, const AdvMapWorld& w, Point origin, bool updateF
                     if (!CellMapObject(w, *cell, type)) return void(++v.undefined);
                     if (DarkDecoration(type)) {
                         if (!(cell->flags & kCellPassable)) colour = ground.pal16[9];
-                    } else if (type == kObjectTown || type == 42 || type == 53 || type == 17 || type == 20 ||
-                               type == 33 || type == 87) {
+                    } else if (type == kObjectTown || type == kObjectLighthouse || type == kObjectMine ||
+                               type == kObjectGenerator1 || type == kObjectGenerator4 || type == kObjectGarrison ||
+                               type == kObjectShipyard) {
                         if (!OwnedColor(v, w, *cell, type, colour)) return;
                     }
                 }

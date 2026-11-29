@@ -1,0 +1,48 @@
+{
+  "mod.name": "Fair Armies",
+  "mod.description": "Creature stats, faction growth and a few economy rules, tunable per game. Defaults are the game's own values.",
+
+  "group.creatures": "Creatures",
+  "group.economy": "Economy",
+  "group.battle": "Battle",
+  "group.display": "Display",
+  "page.creatureStats": "Creature stats",
+  "page.factionGrowth": "Faction growth",
+
+  "preset.tournament": "Tournament",
+  "preset.light": "Light",
+
+  "option.creatureStats.label": "Creature stats",
+  "option.creatureStats.hint": "Attack, defense, damage, hit points, speed, weekly growth and gold cost of every creature. Empty cells keep the game's value.",
+  "option.creatureStats.column.attack": "Att",
+  "option.creatureStats.column.defense": "Def",
+  "option.creatureStats.column.damageMin": "Dmg min",
+  "option.creatureStats.column.damageMax": "Dmg max",
+  "option.creatureStats.column.hitPoints": "HP",
+  "option.creatureStats.column.speed": "Spd",
+  "option.creatureStats.column.growth": "Growth",
+  "option.creatureStats.column.costGold": "Gold",
+  "option.creatureStats.check.damage": "Minimum damage must not exceed maximum damage ({creature}).",
+
+  "option.factionGrowth.label": "Faction growth",
+  "option.factionGrowth.hint": "Weekly growth and dwelling cost of each faction, in percent of the game's values.",
+  "option.factionGrowth.column.growthPercent": "Growth",
+  "option.factionGrowth.column.dwellingCostPercent": "Dwelling cost",
+
+  "option.diplomacyCostPercent.label": "Diplomacy: joining cost",
+  "option.diplomacyCostPercent.hint": "Gold that creatures ask to join the hero, in percent of the game's price.",
+  "option.necromancyCap.label": "Necromancy: skeletons per battle",
+  "option.necromancyCap.hint": "At most this many skeletons are raised after one battle.",
+  "option.necromancyCap.zero": "No limit",
+  "option.neutralGrowth.label": "Neutral stacks grow",
+  "option.neutralGrowth.hint": "Wandering monsters grow every week, as in the game. Off: they keep their size.",
+  "option.ballista.label": "Ballista",
+  "option.ballista.hint": "Sturdy: the ballista has twice the hit points.",
+  "option.ballista.value.original": "Original",
+  "option.ballista.value.sturdy": "Sturdy",
+
+  "option.markChanged.label": "Mark changed stats",
+  "option.markChanged.hint": "Creature windows show stats changed by this mod in a different colour.",
+  "option.markColour.label": "Mark colour",
+  "option.markColour.hint": "The colour of the changed stats."
+}

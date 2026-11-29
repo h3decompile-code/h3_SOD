@@ -2,7 +2,9 @@
 #include <cstring>
 
 #include "h3/save/save_game.h"
+#include "h3/save/save_ids.h"
 #include "h3/save/save_io.h"
+#include "h3/save/save_records.h"
 
 namespace h3::save {
 
@@ -159,7 +161,7 @@ void SaveExperienceQuest(SaveFile& f, const map::Quest& q) {
 
 // type_skill_quest::save GOG 0x56dec0: the four primary skills.
 void SaveSkillQuest(SaveFile& f, const map::Quest& q) {
-    f.Write(q.primary.data(), 4);
+    f.Write(q.primary.data(), game::kPrimarySkillCount);
     SaveQuestBase(f, q);
 }
 
@@ -197,7 +199,7 @@ void SaveCreatureQuest(SaveFile& f, const map::Quest& q) {
 
 // type_resource_quest::save GOG 0x571be0: the seven amounts.
 void SaveResourceQuest(SaveFile& f, const map::Quest& q) {
-    f.Write(q.resources.data(), 0x1c);
+    rec::WriteInts(f, q.resources);  // 0x1c bytes
     SaveQuestBase(f, q);
 }
 
@@ -210,14 +212,14 @@ void SaveBelongToPlayerQuest(SaveFile& f, const map::Quest& q) {
 // The quests' save (vtable +0x34; void): the class's own fields, then type_quest::save's part.
 void SaveQuest(SaveFile& f, const map::Quest& q, const QuestTail& t) {
     switch (q.type) {
-    case 1: case 8: SaveExperienceQuest(f, q); break;
-    case 2: SaveSkillQuest(f, q); break;
-    case 3: SaveDefeatHeroQuest(f, q, t); break;
-    case 4: SaveMonsterQuest(f, q, t); break;
-    case 5: SaveArtifactQuest(f, q); break;
-    case 6: SaveCreatureQuest(f, q); break;
-    case 7: SaveResourceQuest(f, q); break;
-    case 9: SaveBelongToPlayerQuest(f, q); break;
+    case quest_type::kExperience: case quest_type::kBeHero: SaveExperienceQuest(f, q); break;
+    case quest_type::kPrimarySkills: SaveSkillQuest(f, q); break;
+    case quest_type::kDefeatHero: SaveDefeatHeroQuest(f, q, t); break;
+    case quest_type::kDefeatMonster: SaveMonsterQuest(f, q, t); break;
+    case quest_type::kArtifacts: SaveArtifactQuest(f, q); break;
+    case quest_type::kCreatures: SaveCreatureQuest(f, q); break;
+    case quest_type::kResources: SaveResourceQuest(f, q); break;
+    case quest_type::kBePlayer: SaveBelongToPlayerQuest(f, q); break;
     default: SaveQuestBase(f, q); break;
     }
 }
@@ -231,7 +233,7 @@ int SaveQuestOf(SaveFile& f, int32_t quest, const map::MapObjects& s, const Save
     }
     if (size_t(quest) >= s.quests.size()) return kNotReproduced;
     const map::Quest& q = s.quests[size_t(quest)];
-    if (q.type == 6 && q.creatureCounts.size() < q.creatureTypes.size()) return kNotReproduced;  // reads past +0x40
+    if (q.type == quest_type::kCreatures && q.creatureCounts.size() < q.creatureTypes.size()) return kNotReproduced;  // reads past +0x40
     Byte(f, uint8_t(map::QuestType(q)));
     SaveQuest(f, q, size_t(quest) < x.questTails.size() ? x.questTails[size_t(quest)] : DefaultQuestTail(q.type));
     return 0;
@@ -242,7 +244,7 @@ template <class E>
 int SaveTimedEvent(SaveFile& f, const E& e) {
     const int r = WriteString16(f, e.text);
     if (r < 0) return Fail(r);
-    if (Short(f.Write(e.resources, 0x1c), 0x1c)) return -1;
+    if (Short(rec::WriteInts(f, e.resources), 0x1c)) return -1;
     if (Short(Byte(f, e.players), 1)) return -1;
     Byte(f, e.humans);
     if (Short(Byte(f, e.computers), 1)) return -1;
@@ -282,10 +284,8 @@ int SaveFullMap(SaveFile& f, const map::FullMap& m, const SaveExtras& x, int32_t
     for (size_t i = 0; i < s.seerHuts.size(); ++i) {  // TSeerHut::save; the result is not checked
         const map::SeerHut& h = s.seerHuts[i];
         if (SaveQuestOf(f, h.quest, s, x) == kNotReproduced) return kNotReproduced;
-        uint8_t reward[0xc];
-        std::memcpy(reward, &h.rewardType, 4);
-        std::memcpy(reward + 4, &h.reward, 4);
-        std::memcpy(reward + 8, &h.reward2, 4);
+        uint8_t reward[rec::kSeerHutRewardSize];
+        rec::EncodeSeerHutReward(h, reward);
         f.Write(reward, 0xc);
         Byte(f, i < x.seerHutByte12.size() ? x.seerHutByte12[i] : 0);
         Byte(f, h.visited);
@@ -307,8 +307,8 @@ int SaveFullMap(SaveFile& f, const map::FullMap& m, const SaveExtras& x, int32_t
     for (const map::TownEvent& e : s.townEvents) {
         if (SaveTimedEvent(f, e.event) == kNotReproduced) return kNotReproduced;
         if (Short(Byte(f, e.town), 1)) return -1;
-        if (Short(f.Write(&e.buildings, 8), 8)) return -1;
-        if (Short(f.Write(e.creatures, 0xe), 0xe)) return -1;
+        if (Short(rec::WriteInts(f, &e.buildings, 1), 8)) return -1;
+        if (Short(rec::WriteInts(f, e.creatures), 0xe)) return -1;
     }
     return 0;
 }

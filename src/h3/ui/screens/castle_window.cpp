@@ -12,7 +12,7 @@
 namespace h3::ui::screens {
 
 namespace {
-constexpr int kDungeon = 5, kPortal = 22, kDwelling0 = 30, kFort = 7, kCitadel = 8, kCastle = 9;
+using namespace castle_window_ids;  // the town type and building ids (castle_window.h)
 // genrltxt.txt lines.
 constexpr int kTextRecruit = 17, kTextAttack = 191, kTextDefense = 192, kTextSpeed = 194, kTextGrowth = 195,
               kTextDamage = 200, kTextAvailable = 218, kTextHealth = 389;
@@ -67,10 +67,7 @@ adv::GrowthWorld GrowthOf(const ScreenWorld& w) {
     g.creatures = w.heroTables->creatures;
     g.townConstants = w.townConstants;
     g.tables = w.heroTables;
-    g.heroes = &w.game->heroes;
-    g.towns = &w.game->towns;
-    g.players = &w.game->players;
-    g.playerTowns = &w.game->playerTowns;
+    g.game = model::GameOf(*w.game);
     g.body = &w.game->map.map.body;
     return g;
 }
@@ -104,14 +101,14 @@ CastleWindow::CastleWindow(ScreenWorld& w, TownManagerState& t, const town::Recr
     else
         castleType = kCastle;
     Own(std::make_unique<TextWidget>(u, 0, 0, 800, 30, BuildingName(tx, tw.type, castleType), "bigfont.fnt", 1, 0, 1, 0, 8));
-    const int rows = use8 ? 8 : 7;
+    const int rows = use8 ? kPortalRow + 1 : kPortalRow;
     auto bitmaps = [&](Column c, int y0, int wd, int h, const char* first, const char* eighth) {
         for (int k = 0; k < rows; ++k)
-            Own(std::make_unique<BitmapBorder>(u, c.X(k, use8), RowY(k, y0), wd, h, -1, k == 7 ? eighth : first, 0x800));
+            Own(std::make_unique<BitmapBorder>(u, c.X(k, use8), RowY(k, y0), wd, h, -1, k == kPortalRow ? eighth : first, 0x800));
     };
     auto texts = [&](Column c, int y0, int wd, int h, int id0, uint32_t justify, const char* text, const char* eighth) {
         for (int k = 0; k < rows; ++k)
-            Own(std::make_unique<TextWidget>(u, c.X(k, use8), RowY(k, y0), wd, h, k == 7 ? eighth : text, "smalfont.fnt",
+            Own(std::make_unique<TextWidget>(u, c.X(k, use8), RowY(k, y0), wd, h, k == kPortalRow ? eighth : text, "smalfont.fnt",
                                              1, id0 + k, justify, 0, 8));
     };
     bitmaps({271, 665, 467}, 25, 23, 121, "TPCaInfo.pcx", "TPCaInfo.pcx");
@@ -121,7 +118,7 @@ CastleWindow::CastleWindow(ScreenWorld& w, TownManagerState& t, const town::Recr
         // g_townCastleDefNames[getAlignment(type) + 1] unchecked (GOG 0x5d8f41..0x5d8f56): a town past -1..8 reads the
         // pointers after the table (the original faults there for rows 151..181 and -2..-8: uitest18). Not reproduced.
         const std::optional<int> town = Alignment(w, tw.portalCreature);
-        if (!town || *town < -1 || *town > 8)
+        if (!town || *town < -1 || *town > kLastTownType)
             w.Refuse(__LINE__);
         else
             portalBackground = kCastleBackgrounds[*town + 1];
@@ -132,10 +129,10 @@ CastleWindow::CastleWindow(ScreenWorld& w, TownManagerState& t, const town::Recr
     const Column icons{14, 408, 210};
     for (int k = 0; k < rows; ++k)
         Own(std::make_unique<IconWidget>(u, icons.X(k, use8), RowY(k, 43), 150, 70, kIcon0 + k, kBuildingPictures[tw.type],
-                                         k == 7 ? kPortal : 0, 0, false, 0, 0x10));
+                                         k == kPortalRow ? kPortal : 0, 0, false, 0, 0x10));
     const Column sprite{169, 563, 365};
     for (int k = 0; k < rows; ++k) {
-        const int type = k == 7 ? tw.portalCreature : game::kTownCreatures[tw.type][town.currentDwelling[size_t(k)]];
+        const int type = k == kPortalRow ? tw.portalCreature : game::kTownCreatures[tw.type][town.currentDwelling[size_t(k)]];
         // The row's DEF name unchecked (a portal type outside 0..150: the exe's data there, CreatureAt).
         const std::optional<game::CreatureInfo> c = CreatureAt(w, type);
         if (!c || c->defName.empty()) {
@@ -153,8 +150,8 @@ CastleWindow::CastleWindow(ScreenWorld& w, TownManagerState& t, const town::Recr
             sprites[size_t(k)] = nullptr;
         }
     }
-    if (use8 && sprites[7]) Own(std::unique_ptr<IconWidget>(sprites[7]));
-    for (int k = 0; k < 7; ++k)
+    if (use8 && sprites[kPortalRow]) Own(std::unique_ptr<IconWidget>(sprites[kPortalRow]));
+    for (int k = 0; k < game::kDwellingLevelCount; ++k)
         if (sprites[size_t(k)]) Own(std::unique_ptr<IconWidget>(sprites[size_t(k)]));
     texts({14, 408, 210}, 24, 150, 20, kCreatureName0, 1, nullptr, nullptr);
     const Column frames{10, 404, 206};
@@ -184,19 +181,19 @@ void CastleWindow::SetRolloverText(const Message& msg) {
     const int code = msg.codeY;
     const game::GameTexts& tx = world.db->texts;
     std::string text;
-    if (code > 0x38 && code < 0x69) {
-        text = TextLine(tx, game::TextFileId::CastleInfo, (code - 0x39) / 8);
-    } else if (code >= 0x11 && code <= 0x17) {
+    if (code > kLabel0 - 1 && code < kDamage0) {
+        text = TextLine(tx, game::TextFileId::CastleInfo, (code - kLabel0) / 8);
+    } else if (code >= kRow0 && code <= kRow0 + 6) {
         const game::TownState& t = world.Town();
-        const int dwelling = town.currentDwelling[size_t(code - 0x11)];
+        const int dwelling = town.currentDwelling[size_t(code - kRow0)];
         if (game::IsBuildingBuilt(t, kDwelling0 + dwelling, true))
             text = std::string(world.General(kTextRecruit)) + " " +
                    ArmyName(world, game::kTownCreatures[t.type][dwelling], 2);
-    } else if (code <= 0x3f7) {
-        if (code >= 0x3f1)
-            text = HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - 0x3f1], false);
-        else if (code >= 0x3e9 && code <= 0x3f0)
-            text = HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - 0x3e9], false);
+    } else if (code <= kResourceBorder0 + 6) {
+        if (code >= kResourceBorder0)
+            text = HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - kResourceBorder0], false);
+        else if (code >= kResourceText0 && code <= kResourceText0 + 7)
+            text = HelpText(tx, kHelpAdventureWindow, kResourceHelp[code - kResourceText0], false);
     } else if (code == kExit) {
         text = Fmt(TextLine(tx, game::TextFileId::CastleInfo, 6), BuildingName(tx, world.Town().type, castleType));
     }
@@ -226,9 +223,9 @@ int CastleWindow::WindowHandler(Message& msg) {
             if (code >= kRow0 && code < kRow0 + 8) row = code - kRow0;
             for (int l = 0; l < 6; ++l)
                 if (code >= kLabel0 + 8 * l && code < kLabel0 + 8 * l + 8) row = code - kLabel0 - 8 * l;
-            if (row >= 0 && row < 7) {
+            if (row >= 0 && row < game::kDwellingLevelCount) {
                 Recruit(row);
-            } else if (row == 7) {
+            } else if (row == kPortalRow) {
                 bool none = false;
                 std::optional<town::RecruitUnit> unit = town::PortalRecruit(rw, world.townToView, none);
                 if (!unit) {
@@ -263,9 +260,9 @@ int CastleWindow::WindowHandler(Message& msg) {
     const long elapsed = static_cast<long>(ui.Time() - ui.timers[0]);
     if (elapsed >= 0) {
         ui.timers[0] += uint32_t(elapsed > 100 ? elapsed : 100);
-        for (int k = 0; k < 7; ++k)
+        for (int k = 0; k < game::kDwellingLevelCount; ++k)
             if (sprites[size_t(k)]) sprites[size_t(k)]->NextRandomFrame(*ui.rng);
-        if (use8 && sprites[7]) sprites[7]->NextRandomFrame(*ui.rng);
+        if (use8 && sprites[kPortalRow]) sprites[kPortalRow]->NextRandomFrame(*ui.rng);
         DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
     }
     return 1;
@@ -276,8 +273,8 @@ void SetupWell(ScreenWorld& world, TownManagerState& town, CastleWindow& w) {
     const game::GameTexts& tx = world.db->texts;
     world.castleOpen = 1;
     w.BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, world.localPlayer);
-    for (int i = 0; i < 7; ++i) {
-        town.currentDwelling[size_t(i)] = uint8_t(game::IsBuildingBuilt(t, kDwelling0 + 7 + i, true) ? i + 7 : i);
+    for (int i = 0; i < game::kDwellingLevelCount; ++i) {
+        town.currentDwelling[size_t(i)] = uint8_t(game::IsBuildingBuilt(t, kDwelling0 + kDwellingUpgradeStep + i, true) ? i + kDwellingUpgradeStep : i);
         w.BroadcastMessage(kMsgWidget, kCmdSetIconFrame, i + 1, kDwelling0 + town.currentDwelling[size_t(i)]);
     }
     auto built = [&](int i) { return (t.builtIncluded & game::BuildingBit(kDwelling0 + town.currentDwelling[size_t(i)])) != 0; };
@@ -285,7 +282,7 @@ void SetupWell(ScreenWorld& world, TownManagerState& town, CastleWindow& w) {
         const game::CreatureInfo* c = Creature(world, type);
         return c ? c->namePlural : std::string();
     };
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kDwellingLevelCount; ++i) {
         const int d = town.currentDwelling[size_t(i)];
         SetText(world, w, CastleWindow::kName0 + i, Fmt(BuildingName(tx, t.type, kDwelling0 + d)));
         if (built(i))
@@ -312,7 +309,7 @@ void SetupWell(ScreenWorld& world, TownManagerState& town, CastleWindow& w) {
         SetText(world, w, CastleWindow::kSpeed0 + row, std::to_string(c->speed));
     };
     const adv::GrowthWorld gw = GrowthOf(world);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kDwellingLevelCount; ++i) {
         const int d = town.currentDwelling[size_t(i)];
         stats(i, game::kTownCreatures[t.type][d]);
         if (built(i)) {
@@ -324,7 +321,7 @@ void SetupWell(ScreenWorld& world, TownManagerState& town, CastleWindow& w) {
             SetText(world, w, CastleWindow::kGrowth0 + i, std::to_string(*growth));
         }
     }
-    if (w.use8) stats(7, t.portalCreature);
+    if (w.use8) stats(kPortalRow, t.portalCreature);
 }
 
 void RunCastle(ScreenWorld& world, TownManagerState& town, const town::RecruitWorld& rw) {

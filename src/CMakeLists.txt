@@ -15,6 +15,7 @@ add_library(h3core STATIC
     h3/adv/pathfinder.cpp
     h3/adv/puzzle.cpp
     h3/adv/economy.cpp
+    h3/model/game.cpp
     h3/adv/new_day.cpp
     h3/adv/new_week.cpp
     h3/adv/adv_events.cpp
@@ -94,6 +95,9 @@ add_library(h3core STATIC
     h3/core/crt.cpp
     h3/core/random.cpp
     h3/core/text.cpp
+    h3/content/content_db.cpp
+    h3/content/ids_names.cpp
+    h3/content/text.cpp
     h3/game/adventure_data.cpp
     h3/game/artifacts.cpp
     h3/game/command_line.cpp
@@ -106,6 +110,12 @@ add_library(h3core STATIC
     h3/game/hero_skills.cpp
     h3/game/hero_state.cpp
     h3/mod/sodsp_movement.cpp
+    h3/mod/mod_json.cpp
+    h3/mod/mod_keys.cpp
+    h3/mod/mod_manifest.cpp
+    h3/mod/mod_ini.cpp
+    h3/mod/mod_store.cpp
+    h3/mod/mod_capi.cpp
     h3/game/heroes.cpp
     h3/game/prefs.cpp
     h3/game/spells.cpp
@@ -183,6 +193,7 @@ add_library(h3core STATIC
     h3/save/save_game.cpp
     h3/save/save_map.cpp
     h3/save/save_read.cpp
+    h3/save/save_records.cpp
 )
 target_include_directories(h3core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Our DirectPlay transport (h3/net/transport) speaks TCP through Winsock.
@@ -202,6 +213,10 @@ target_sources(h3core PRIVATE
     h3/ui/window.cpp
     h3/ui/menubar.cpp
     h3/ui/mouse_thread.cpp
+    h3/ui/mods/mods_widgets.cpp
+    h3/ui/mods/mods_popups.cpp
+    h3/ui/mods/mods_window.cpp
+    h3/ui/mods/quick_panel.cpp
 )
 
 # The adventure map view (terrain, objects, heroes, shroud, radar; src/h3/ui/advmap).
@@ -290,6 +305,21 @@ target_sources(h3core PRIVATE
 # hosts of the ported subsystems and oldmain's loop. Windows only.
 # h3app: everything but main (the end-to-end test links it and runs the game headless in its own process).
 if(WIN32)
+    # The control API (docs/architecture-plan.md 3.7, re/notes/mcp-control.md): JSON, the method table and dispatcher,
+    # the screenshot files, the MCP protocol core and the named pipe. h3app serves it (--control), h3_mcp publishes it
+    # as an MCP server, h3_unit tests it.
+    add_library(h3control STATIC
+        app/control/json.cpp
+        app/control/api.cpp
+        app/control/image_file.cpp
+        app/control/mcp.cpp
+        app/control/pipe.cpp
+    )
+    target_include_directories(h3control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    add_executable(h3_mcp
+        app/control/mcp_main.cpp
+    )
+    target_link_libraries(h3_mcp PRIVATE h3control)
     add_library(h3app STATIC
         app/app.cpp
         app/app_menu.cpp
@@ -307,23 +337,38 @@ if(WIN32)
         app/av.cpp
         app/av_dlls.cpp
         app/win_wrappers.cpp
+        app/control/game_control.cpp
+        app/texts.cpp
+        app/mods.cpp
     )
-    target_link_libraries(h3app PUBLIC h3core winmm version)
+    target_link_libraries(h3app PUBLIC h3core h3control winmm version)
     target_include_directories(h3app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     add_executable(h3_game
         app/main.cpp
     )
     target_link_libraries(h3_game PRIVATE h3app)
+    # The mod version's texts (h3/content/text.h): lang\ goes next to h3_game.exe.
+    add_custom_command(TARGET h3_game POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/lang $<TARGET_FILE_DIR:h3_game>/lang)
     target_include_directories(h3_game PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     # A portable build (to give away) keeps no path of the build machine: the game is found next to h3_game.exe.
     option(H3_GAME_PORTABLE "h3_game without the build machine's game and reference exe paths" OFF)
     if(H3_GAME_PORTABLE)
         target_compile_definitions(h3_game PRIVATE H3_GAME_PORTABLE=1)
     else()
+        # The language files of the source tree, when none lie next to the exe (app/texts.h).
+        target_compile_definitions(h3app PRIVATE H3_SOURCE_LANG_DIR="${CMAKE_SOURCE_DIR}/lang")
         target_compile_definitions(h3_game PRIVATE H3_ORIGINAL_DIR="${H3_ORIGINAL_DIR}"
             H3_GOG_EXE="${CMAKE_SOURCE_DIR}/Reference/GOG_Complete/Heroes3_GOG_Complete.exe")
     endif()
 endif()
+# Strict files (docs/coding-style.md): new and refactored files compile with warnings as errors; the list grows file
+# by file until it covers the code.
+include(${CMAKE_CURRENT_SOURCE_DIR}/strict_sources.cmake)
+if(MSVC AND H3_STRICT_SOURCES)
+    set_source_files_properties(${H3_STRICT_SOURCES} PROPERTIES COMPILE_OPTIONS /WX)
+endif()
+
 if(WIN32 AND MSVC)
     # A map file: a crash's module offset names the function.
     target_link_options(h3_game PRIVATE "/MAP:$<TARGET_FILE_DIR:h3_game>/h3_game.map")

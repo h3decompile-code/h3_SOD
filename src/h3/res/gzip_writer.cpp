@@ -6,6 +6,13 @@
 
 namespace h3::res {
 
+namespace {
+// The .gz header gz_open writes (gzio.c gz_magic, zutil.h OS_CODE of WIN32).
+constexpr int kGzMagic0 = 0x1f;
+constexpr int kGzMagic1 = 0x8b;
+constexpr int kOsCode = 0x0b;
+}  // namespace
+
 GzWriter::~GzWriter() {
     if (open_) Close();
 }
@@ -65,9 +72,9 @@ bool GzWriter::OpenImpl(const char* path, const char* mode) {
             return false;
         }
         // A very simple .gz header: magic, Z_DEFLATED, flags 0, time 0, xflags 0, OS_CODE.
-        std::fprintf(file_, "%c%c%c%c%c%c%c%c%c%c", 0x1f, 0x8b, zlib::kDeflated, 0, 0, 0, 0, 0, 0, 0x0b);
+        std::fprintf(file_, "%c%c%c%c%c%c%c%c%c%c", kGzMagic0, kGzMagic1, zlib::kDeflated, 0, 0, 0, 0, 0, 0, kOsCode);
     } else {
-        const uint8_t header[10] = {0x1f, 0x8b, zlib::kDeflated, 0, 0, 0, 0, 0, 0, 0x0b};
+        const uint8_t header[10] = {kGzMagic0, kGzMagic1, zlib::kDeflated, 0, 0, 0, 0, 0, 0, kOsCode};
         mem_.insert(mem_.end(), header, header + sizeof(header));
     }
     open_ = true;

@@ -23,23 +23,42 @@ namespace h3::combat {
 
 // Spells the attack abilities cast (beyond battle_stack.h's list).
 enum AbilitySpell : int32_t {
-    kSpellLightningBolt = 0x11,
-    kSpellAntiMagic = 0x22,
-    kSpellDispel = 0x23,
-    kSpellResurrection = 0x26,
-    kSpellAnimateDead = 0x27,
-    kSpellSacrifice = 0x28,
-    kSpellClone = 0x41,
-    kSpellCurseAbility = 0x2a,
-    kSpellWeakness = 0x2d,
-    kSpellHaste = 0x35,
-    kSpellSlow = 0x36,
-    kSpellBinding = 0x48,
-    kSpellDisease = 0x49,
-    kSpellPoison = 0x47,
-    kSpellAging = 0x4b,
-    kSpellDispelBeneficial = 0x4e,
-    kSpellAcid = 0x50,
+    kSpellLightningBolt = Raw(SpellId::LightningBolt),
+    kSpellAntiMagic = Raw(SpellId::AntiMagic),
+    kSpellDispel = Raw(SpellId::Dispel),
+    kSpellResurrection = Raw(SpellId::Resurrection),
+    kSpellAnimateDead = Raw(SpellId::AnimateDead),
+    kSpellSacrifice = Raw(SpellId::Sacrifice),
+    kSpellClone = Raw(SpellId::Clone),
+    kSpellCurseAbility = Raw(SpellId::Curse),
+    kSpellWeakness = Raw(SpellId::Weakness),
+    kSpellHaste = Raw(SpellId::Haste),
+    kSpellSlow = Raw(SpellId::Slow),
+    kSpellBinding = Raw(SpellId::Bind),
+    kSpellDisease = Raw(SpellId::Disease),
+    kSpellPoison = Raw(SpellId::Poison),
+    kSpellAging = Raw(SpellId::Aging),
+    kSpellDispelBeneficial = Raw(SpellId::DragonflyDispel),
+    kSpellAcid = Raw(SpellId::AcidBreath),
+};
+
+// SpellInfo::flags (H3Spell +0x0c, H3API's bit names) the battle code tests.
+enum SpellTrait : uint32_t {
+    kSpellTraitTimeScale = 0x4,                // lasts rounds: the hero's duration bonus is added to the power
+    kSpellTraitCreatureAbility = 0x8,          // a creature's ability: anti-magic does not cancel or block it
+    kSpellTraitSingleTarget = 0x10,            // aimed at one stack at any mastery
+    kSpellTraitSingleBelowAdvanced = 0x20,     // one stack below advanced, mass from advanced
+    kSpellTraitSingleBelowExpert = 0x40,       // one stack below expert, mass at expert
+    kSpellTraitRemoveObstacle = 0x100,         // aimed at an obstacle
+    kSpellTraitMind = 0x400,                   // a mind spell
+    kSpellTraitNotSiegeWeapons = 0x1000,       // does not work on siege weapons
+    kSpellTraitMassDamage = 0x20000,           // Death Ripple, Destroy Undead, Armageddon (H3API: AI mass damage)
+};
+
+// army::cancelSpellType's kinds.
+enum CancelSpellKind : int32_t {
+    kCancelBerserk = 1,    // Berserk
+    kCancelDisabling = 2,  // Blind, Stone gaze, Paralyze
 };
 
 // Creature flags the spell rules test (beyond battle_stack.h's list).
@@ -59,7 +78,7 @@ constexpr double kHasteAnimation = 0.65;      // 0x63b8e0 (0x63a8c0)
 constexpr double kSlowAnimation = 1.5;        // 0x63b8d8 (0x63a8b8)
 constexpr float kChanceScale = 100.0f;        // 0x63ac68 (0x639c48)
 constexpr float kAuraFactor = 0.8f;           // 0x63b8ac (0x63a88c): unicorn aura (also kAncientBehemothFactor)
-constexpr float kDwarfResistance = 0.8f;      // immediate 0x3f4ccccd (dwarves 0x10, 0x85)
+constexpr float kDwarfResistance = 0.8f;      // immediate 0x3f4ccccd (dwarves 0x10, crystal dragons 0x85)
 constexpr float kBattleDwarfResistance = 0.6f;  // immediate 0x3f19999a (battle dwarves 0x11)
 
 // One step of poison (setSpellInfluence 0x47, army::resetRound): the hit point factor drops by 0.1 down to 0.5 (an

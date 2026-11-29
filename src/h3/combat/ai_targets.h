@@ -12,11 +12,18 @@
 
 namespace h3::combat {
 
+// CombatPathCell::flags bits 26..31: the flight steps (a walker's reached cell has 0 there).
+constexpr uint32_t kCellFlightStepsShift = 26;
+// A stack slot's bit in a 32-bit slot mask (aiPossibleTargets, enemyCanAttack): 1 << (sideIndex & 31).
+constexpr uint32_t kBitIndexMask = 31;
+// A movement limit above any stack's speed (seedCombatPosition's limit for a stack that may go anywhere).
+constexpr int32_t kNoReachLimit = 0x7f;
+
 // army +0x538 in the model: the target's flat index (side * 21 + slot) + 1, 0 for none (the image keeps army*).
 inline uint32_t EncodeAiTarget(StackRef r) { return uint32_t(r.side * kStacksPerSide + r.index + 1); }
 // The stack an encoded target names; null for 0 or a value past both sides.
 inline StackRef DecodeAiTarget(uint32_t v) {
-    if (v == 0 || v > uint32_t(2 * kStacksPerSide)) return StackRef{};
+    if (v == 0 || v > uint32_t(kSides * kStacksPerSide)) return StackRef{};
     return StackRef{int8_t((v - 1) / kStacksPerSide), int8_t((v - 1) % kStacksPerSide)};
 }
 

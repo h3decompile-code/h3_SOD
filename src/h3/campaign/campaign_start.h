@@ -40,6 +40,6 @@ int GiveCrossoverArtifacts(map::NewMapGame& g, const Scenario& sc, const Campaig
 
 // SCampaign::applyBriefingChoice(option): the choice kept, the assigned heroes cleared; campaign 0 map 2 sets player
 // 2's town type to Inferno, campaign 4 map 2 to Inferno (choice 0) or Dungeon (choice 1). townTypes: game +0x1f6b0.
-void ApplyBriefingChoice(CampaignState& s, int32_t option, std::array<int32_t, 8>& townTypes);
+void ApplyBriefingChoice(CampaignState& s, int32_t option, std::array<int32_t, game::kPlayerCount>& townTypes);
 
 }  // namespace h3::campaign

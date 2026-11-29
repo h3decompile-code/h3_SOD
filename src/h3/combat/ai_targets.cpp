@@ -6,8 +6,12 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kBallista = 0x92, kCatapultType = 0x91, kArrowTowerType = 0x95;
-constexpr int32_t kBind = 72, kStone = 70, kBlind = 62, kHypnotize = 60, kBerserkSpell = 59;
+constexpr int32_t kBallista = Raw(CreatureId::Ballista), kCatapultType = Raw(CreatureId::Catapult),
+                  kArrowTowerType = Raw(CreatureId::ArrowTower);
+constexpr int32_t kBind = Raw(SpellId::Bind), kStone = Raw(SpellId::Stone), kBlind = Raw(SpellId::Blind),
+                  kHypnotize = Raw(SpellId::Hypnotize), kBerserkSpell = Raw(SpellId::Berserk);
+constexpr int32_t kPlacementReach = 1000;       // tactics placement: every cell of the zone is in reach
+constexpr int32_t kDefenderPlacementColumn = kHexColumns - 2;  // the defender's zone starts here at depth 0
 
 bool OnGridCell(int32_t h) { return h >= 0 && h < kHexCount; }
 
@@ -22,7 +26,7 @@ std::optional<bool> ConsiderAttack(Battle& b, StackRef self, StackRef enemy, int
         turns = (distance + speed - 1) / speed;
         if (turns < 1) turns = 1;
     }
-    if (turns == 1) s.aiPossibleTargets |= 1u << (uint32_t(b.At(enemy).sideIndex) & 31);
+    if (turns == 1) s.aiPossibleTargets |= 1u << (uint32_t(b.At(enemy).sideIndex) & kBitIndexMask);
     if (s.aiTarget) {
         const std::optional<int32_t> current = AiTargetTime(b, self, c);
         if (!current) return std::nullopt;
@@ -36,8 +40,8 @@ std::optional<bool> ConsiderAttack(Battle& b, StackRef self, StackRef enemy, int
 }
 
 bool OutsidePlacement(const Battle& b, int32_t side, int32_t hex) {
-    if (side == 0) return hex % 17 > b.placementDepth * 2 + 1;
-    return hex % 17 < b.placementDepth * 2 + 15;
+    if (side == 0) return hex % kHexColumns > b.placementDepth * 2 + 1;
+    return hex % kHexColumns < b.placementDepth * 2 + kDefenderPlacementColumn;
 }
 
 std::optional<bool> SeedCombatPosition(Battle& b, CombatSearch& s, StackRef self, int32_t side, int32_t limit,
@@ -45,8 +49,8 @@ std::optional<bool> SeedCombatPosition(Battle& b, CombatSearch& s, StackRef self
                                        const CombatContext& c) {
     const BattleStack& a = b.At(self);
     if (placement) {
-        baseSpeed = 1000;
-        limit = 1000;
+        baseSpeed = kPlacementReach;
+        limit = kPlacementReach;
     } else {
         if (baseSpeed < 0) baseSpeed = StackSpeed(a);
         if (a.spellDuration[kBind] != 0) limit = 0;
@@ -54,12 +58,14 @@ std::optional<bool> SeedCombatPosition(Battle& b, CombatSearch& s, StackRef self
     if (!FindCombatPath(b, s, self, side, -1, placement, limit, baseSpeed, k)) return std::nullopt;
     for (int32_t i = 0; i < kHexCount; ++i) {
         const CombatPathCell& cell = s.cells[size_t(i)];
-        if (!(cell.flags & kCombatCellReached) || int32_t(cell.cost) > baseSpeed || (cell.flags >> 26) != 0) continue;
+        if (!(cell.flags & kCombatCellReached) || int32_t(cell.cost) > baseSpeed ||
+            (cell.flags >> kCellFlightStepsShift) != 0)
+            continue;
         if (placement && OutsidePlacement(b, side, i)) continue;
         b.availableLeft[size_t(i)] = 1;
         if ((a.info.flags & kDoubleWide) && !(a.info.flags & kSiegeWeapon)) {
             const int32_t second = i + (a.orientation ? 1 : -1);
-            if (second % 17 != 0 && second % 17 != 16) {
+            if (second % kHexColumns != 0 && second % kHexColumns != kHexColumns - 1) {
                 if (placement && OutsidePlacement(b, side, second)) {
                     b.availableLeft[size_t(i)] = 0;
                 } else {
@@ -114,7 +120,8 @@ std::optional<bool> FindAiTargets(Battle& b, CombatSearch& s, int32_t side, Stac
         if (*shooter && meleeOnly) continue;
         if (!*shooter) {
             const std::optional<bool> seeded =
-                SeedCombatPosition(b, s, us, side, meleeOnly ? StackSpeed(ours) : 0x7f, b.tacticsPhase != 0, -1, k, c);
+                SeedCombatPosition(b, s, us, side, meleeOnly ? StackSpeed(ours) : kNoReachLimit, b.tacticsPhase != 0,
+                                   -1, k, c);
             if (!seeded) return std::nullopt;
         }
         for (int32_t j = 0; j < b.stackCount[size_t(enemySide)]; ++j) {

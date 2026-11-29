@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/map/game_setup.h"
 #include "h3/map/h3m_header.h"
 #include "h3/map/h3m_io.h"
@@ -82,8 +83,8 @@ struct SavedRowHeader {
     std::array<uint8_t, 0x15f> nameBuffer{};
     int16_t f1f454 = 0;
     int8_t f1f635 = 0;
-    std::array<uint8_t, 8> isDead{};
-    std::array<uint32_t, 8> human{};
+    std::array<uint8_t, game::kPlayerCount> isDead{};
+    std::array<uint32_t, game::kPlayerCount> human{};
     int32_t currentPlayer = 0;
 };
 struct SelectionHeader {
@@ -111,10 +112,10 @@ struct SelectionHeader {
     int32_t gameVersion = 0;                    // +0x70c
     bool campaignGame = false;                  // +0xbe0
     int32_t campaign = 0;                       // +0xbe8: the campaign's index
-    std::array<uint8_t, 8> deadPlayer{};        // m_deadPlayer
-    std::array<int32_t, 8> humanPlayer{};       // m_humanPlayer
+    std::array<uint8_t, game::kPlayerCount> deadPlayer{};        // m_deadPlayer
+    std::array<int32_t, game::kPlayerCount> humanPlayer{};       // m_humanPlayer
     // +0x4d0 m_wasHuman: the constructor never writes it (the stack's in the image); a network row carries it.
-    std::array<int32_t, 8> wasHuman{};
+    std::array<int32_t, game::kPlayerCount> wasHuman{};
     // The whole SavedGameHeader (+0x700) of a saved game's row, as the network row serializes it (the load mode's
     // rows and the rows received); null: the constructor's (SavedGameHeader::SavedGameHeader GOG 0x4bc0e0).
     std::shared_ptr<const SavedRowHeader> saved;
@@ -149,7 +150,7 @@ public:
     virtual void UnloadProgressBar() {}
     // game::newMap(path, name, playerHeroFaces, gameVersion) 0x4c0520: the new game is made from the setup (the map's
     // load belongs to h3/map; the lobby's part ends with this call). false: the file did not open.
-    virtual bool NewMap(const std::string& path, const std::string& name, const std::array<int32_t, 8>& heroFaces,
+    virtual bool NewMap(const std::string& path, const std::string& name, const std::array<int32_t, game::kPlayerCount>& heroFaces,
                         int gameVersion) = 0;
     // The decompressed bytes of a saved game (TGzFile over games\name); false when it does not open. *errorAt: where
     // gzread fails (SIZE_MAX: the data simply ends).
@@ -186,7 +187,7 @@ struct LobbyPlayer {
 // The lobby's part of the game and of the session's globals.
 struct LobbyGame {
     SetupOptions setup = InitialGameSetup();  // game +0x1f6a0
-    std::array<uint8_t, 8> playerDisabled{};  // game +0x1f636 (the save's dead players)
+    std::array<uint8_t, game::kPlayerCount> playerDisabled{};  // game +0x1f636 (the save's dead players)
     int lastDiff = 1;                         // g_lastDiff 0x683454
     std::string mapFileName = "Arrogance.h3m";   // g_mapFileName 0x683238 (260)
     std::string newGameFileName = "NEWGAME.gm1";  // g_newGameFileName 0x68333c (260)
@@ -207,8 +208,8 @@ struct LobbyGame {
     std::unique_ptr<HotSeatMan> hotSeatMan;
     int videoGameState = 3;                   // g_videoGameState: the game's edition (3: SoD)
     std::string networkDefaultName;           // g_config.m_networkDefaultName (the player's name)
-    std::array<int32_t, 8> newMapStartingBonus{};    // 0x69fbf8
-    std::array<int32_t, 8> startingHeroOverrides{};  // 0x69fb24
+    std::array<int32_t, game::kPlayerCount> newMapStartingBonus{};    // 0x69fbf8
+    std::array<int32_t, game::kPlayerCount> startingHeroOverrides{};  // 0x69fb24
     int otherHover = -1, lastHover = -1;      // 0x68346c, 0x683470
     // What beginNewGame leaves for the game: the players' seats and the first player.
     int localGamePos = 0;          // g_localGamePos 0x699554
@@ -222,7 +223,7 @@ struct LobbyGame {
     std::string mapName;           // g_mapName 0x6993e0 (256)
     // The game's map header may hold the random setup's uninitialized bytes (set once the random setup was applied).
     bool headerUndefined = false;
-    std::array<int32_t, 8> wasHuman{};  // g_wasHuman 0x69fda4: the loaded save's human players
+    std::array<int32_t, game::kPlayerCount> wasHuman{};  // g_wasHuman 0x69fda4: the loaded save's human players
     // What the last setupOrigData left (map::ApplyOrigData wrote the shared model's part; the game's host applies the
     // rest when the game begins: play::ApplyOrigData).
     map::OrigData origData;
@@ -241,7 +242,7 @@ struct LobbyWorld {
     const game::HeroTables* heroTables = nullptr;  // setupOrigData's hero::initialize
     // playerData's bytes the shared model does not hold (play::GameState::rest.players' records): playerData::init
     // sets the death countdown and the flags there. Null: not kept.
-    std::array<std::array<uint8_t, 0x168>*, 8> playerRecords{};
+    std::array<std::array<uint8_t, 0x168>*, game::kPlayerCount> playerRecords{};
     // The network lobby (g_remoteOn): the session and the chat (g_chatMan with its host). Null outside a network game.
     LobbyNetHost* net = nullptr;
     advmap::ChatManager* chat = nullptr;
@@ -329,9 +330,9 @@ public:
 struct SaveHeaderBackup {
     map::MapHeader header;
     SetupOptions setup{};
-    std::array<map::PlayerState, 8> players{};
+    std::array<map::PlayerState, game::kPlayerCount> players{};
     std::vector<uint8_t> heroOwner;
-    std::array<uint8_t, 8> playerDisabled{};
+    std::array<uint8_t, game::kPlayerCount> playerDisabled{};
     int netLocalGamePos = 0;
 };
 
@@ -469,8 +470,8 @@ public:
     res::Def* townPix = nullptr;      // +0x78
     res::Def* resource = nullptr;     // +0x7c
     res::Def* heroSpecificAbility = nullptr;  // +0x80
-    std::array<res::Pcx8Resource*, 8> flags{};   // +0x88
-    std::array<res::Pcx8Resource*, 8> panels{};  // +0xa8
+    std::array<res::Pcx8Resource*, game::kPlayerCount> flags{};   // +0x88
+    std::array<res::Pcx8Resource*, game::kPlayerCount> panels{};  // +0xa8
     std::array<res::Pcx8Resource*, 164> heroPix{};  // +0xc8
     res::Pcx8Resource* randomTownBmp = nullptr;  // +0x35c
     res::Pcx8Resource* randomHeroBmp = nullptr;  // +0x360
@@ -498,8 +499,8 @@ public:
             return localHeader;
         return selectionHeaders[size_t(currentHeaderIndex)];
     }
-    std::array<LobbyPlayer, 8> humanPlayers{};     // +0x1064
-    std::array<LobbyPlayer, 8> computerPlayers{};  // +0x1444
+    std::array<LobbyPlayer, game::kPlayerCount> humanPlayers{};     // +0x1064
+    std::array<LobbyPlayer, game::kPlayerCount> computerPlayers{};  // +0x1444
     int playersPlayerPos = -1;      // +0x1824
     int playersCount = 0;           // +0x1828
     int playersUnused = -1;         // +0x182c CNetPlayerHandler::m_unused

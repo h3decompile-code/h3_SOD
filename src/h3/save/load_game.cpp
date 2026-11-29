@@ -2,6 +2,7 @@
 
 #include <optional>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/map/newmap_tail.h"
 #include "h3/res/gzip.h"
 #include "h3/save/save_read.h"
@@ -10,10 +11,10 @@ namespace h3::save {
 
 namespace {
 
-constexpr int32_t kHeroCell = 34;
-constexpr int32_t kBoatCell = 8;
-constexpr int32_t kTownCell = 98;
-constexpr int32_t kShipyardCell = 87;
+constexpr int32_t kHeroCell = content::Raw(content::ObjectType::Hero);
+constexpr int32_t kBoatCell = content::Raw(content::ObjectType::Boat);
+constexpr int32_t kTownCell = content::Raw(content::ObjectType::Town);
+constexpr int32_t kShipyardCell = content::Raw(content::ObjectType::Shipyard);
 constexpr uint32_t kPointBits = 0x3ffu | 0x3ffu << 16 | 0xfu << 26;  // x:10, y:10 (bit 16), z:4 (bit 26)
 
 uint32_t MakePoint(int32_t x, int32_t y, int32_t z) {
@@ -79,7 +80,7 @@ public:
                                          &b.cellObjectType, &b.cellEntrance, &b.cellSetup};
                         if (Restore(*boat) != 0) return kNotReproduced;
                     }
-                    if (cell->objectType == kShipyardCell && (cell->flags & 0x1000) && int8_t(cell->setup) >= 0)
+                    if (cell->objectType == kShipyardCell && (cell->flags & adv::cell_flag::kTrigger) && int8_t(cell->setup) >= 0)
                         c_.shipyards[size_t(int8_t(cell->setup))].push_back(MakePoint(x, y, z));
                     // Put back in this order, by the objects taken off (the hero's id, the boat's index).
                     if (hero && Obscure(*hero, kHeroCell, heroId) != 0) return kNotReproduced;
@@ -109,7 +110,7 @@ private:
         map::MapCell* c = Cell(o.Position());
         if (!c) return kNotReproduced;
         c->objectType = *o.type;
-        c->flags = uint16_t((c->flags & 0xefff) | (*o.entrance & 1) << 12);
+        c->flags = uint16_t((c->flags & ~adv::cell_flag::kTrigger) | (*o.entrance & 1) << adv::cell_flag::kTriggerShift);
         c->setup = *o.setup;
         return Visit(o, -1);
     }
@@ -121,9 +122,9 @@ private:
         map::MapCell* c = Cell(o.Position());
         if (!c) return kNotReproduced;
         *o.type = c->objectType;
-        *o.entrance = uint8_t((c->flags >> 12) & 1);
+        *o.entrance = uint8_t((c->flags >> adv::cell_flag::kTriggerShift) & 1);
         *o.setup = c->setup;
-        c->flags |= 0x1000;
+        c->flags |= adv::cell_flag::kTrigger;
         c->objectType = type;
         c->setup = uint32_t(id);
         return Visit(o, id);
@@ -153,7 +154,7 @@ int LoadGame(const uint8_t* data, size_t size, SaveGameState& s, LoadContext& ct
     ctx.version = ctx.read.version;
     if (rr != 0) return rr;
     // The header's human flags go to [0x69fe00]; playersInfo +0xE2 keeps its value.
-    for (size_t p = 0; p < 8; ++p) {
+    for (size_t p = 0; p < game::kPlayerCount; ++p) {
         ctx.humanFlags[p] = ctx.read.humanFlags[p];
         s.players[p].raw[0xe2] = ctx.previousHuman[p];
     }
@@ -167,7 +168,7 @@ int LoadGame(const uint8_t* data, size_t size, SaveGameState& s, LoadContext& ct
     if (ctx.g69959c == 0) ctx.viewPlayer = cur;
     if (Shipyards(s, ctx).Run() != 0) return Stop(ctx, "setupShipyards");
     ctx.viewPlayerMask = uint8_t(1u << (ctx.viewPlayer & 0x1f));
-    ctx.localHuman = cur >= 0 && cur < 8 && s.players[size_t(cur)].raw[0xe2] != 0 && s.players[size_t(cur)].raw[0xe1] != 0;
+    ctx.localHuman = cur >= 0 && cur < game::kPlayerCount && s.players[size_t(cur)].raw[0xe2] != 0 && s.players[size_t(cur)].raw[0xe1] != 0;
 
     map::AdjacentMonsterContext ac;
     ac.body = &s.map.body;

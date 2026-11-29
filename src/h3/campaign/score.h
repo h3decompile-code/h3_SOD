@@ -9,11 +9,16 @@
 #include <optional>
 #include <vector>
 
+#include "h3/game/game_ids.h"
+
 namespace h3::res {
 class ExeImage;
 }
 
 namespace h3::campaign {
+
+constexpr int kDifficultyCount = 5;      // the setup's difficulties 0..4 (easy .. impossible)
+constexpr int kScoreCreatureRows = 118;  // g_highScoreCreatureTable's rows
 
 // Static exe data (ENG addresses; Rus() for RUS).
 struct ScoreExeData {
@@ -22,8 +27,8 @@ struct ScoreExeData {
     static ScoreExeData Rus();
 };
 struct ScoreConstants {
-    std::array<float, 5> difficultyFactors{};
-    std::array<std::array<int16_t, 2>, 118> creatureTable{};
+    std::array<float, kDifficultyCount> difficultyFactors{};
+    std::array<std::array<int16_t, 2>, kScoreCreatureRows> creatureTable{};
 };
 bool LoadScoreConstants(const res::ExeImage& exe, const ScoreExeData& d, ScoreConstants& out);
 
@@ -31,8 +36,8 @@ bool LoadScoreConstants(const res::ExeImage& exe, const ScoreExeData& d, ScoreCo
 struct ScoreGame {
     uint16_t day = 1, week = 1, month = 1;  // game +0x1f63e, +0x1f640, +0x1f642
     int8_t difficulty = 0;                  // game +0x1f6d8: the setup's difficulty (a signed byte index)
-    std::array<uint8_t, 8> human{};         // player +0xe2
-    std::array<int8_t, 8> towns{};          // player +0x3e: the number of towns
+    std::array<uint8_t, game::kPlayerCount> human{};  // player +0xe2
+    std::array<int8_t, game::kPlayerCount> towns{};   // player +0x3e: the number of towns
     int32_t netProtocol = 0;                // g_mpNetProtocol GOG 0x6989f0: 3 hot seat
     int32_t netLocalGamePos = 0;            // g_netLocalGamePos GOG 0x69cca8
     int32_t localGamePos = 0;               // g_localGamePos GOG 0x699554

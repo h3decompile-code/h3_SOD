@@ -43,6 +43,7 @@ struct HeroLevelExeData {
     static HeroLevelExeData Rus();
 };
 
+constexpr int kMagicSchoolCount = 4;  // fire, air, water, earth (HeroLevelConstants::schools)
 // The skill-level tables are read as 256-entry windows: the original indexes them with a signed char, so any level
 // reads what the exe has there.
 struct HeroLevelConstants {
@@ -51,13 +52,13 @@ struct HeroLevelConstants {
     // globals before them): what experience[L - 1] reads for a level 0..-63 (a hero of level 0 on a custom map).
     int16_t experienceBefore[64] = {};
     double experienceGrowth = 0;
-    int32_t scouting[256] = {};       // [level + 128]
-    int32_t archeryValue[256] = {};   // [level + 128]
-    int32_t firstAidValue[256] = {};  // [level + 128]
-    int32_t mysticism[256] = {};      // [level + 128]
-    int32_t estates[256] = {};        // [level + 128]
+    int32_t scouting[kSignedByteWindow] = {};       // [level + 128]
+    int32_t archeryValue[kSignedByteWindow] = {};   // [level + 128]
+    int32_t firstAidValue[kSignedByteWindow] = {};  // [level + 128]
+    int32_t mysticism[kSignedByteWindow] = {};      // [level + 128]
+    int32_t estates[kSignedByteWindow] = {};        // [level + 128]
     double pathfindingDivisor = 0, navigationDivisor = 0;
-    int32_t schools[4] = {};
+    int32_t schools[kMagicSchoolCount] = {};
     uint8_t campaignBanned[kSecondarySkillCount] = {};
 };
 // false: an address is outside the exe's data.
@@ -78,8 +79,8 @@ struct HeroLevelWorld {
     // g_inSetup [0x698450] (0x697470): set while game::newMap runs. Outside it an owned hero's level-up weighs its
     // army (aiChooseSecondarySkill's complexChoice) and a local human's opens the level-up window (not reproduced).
     uint8_t inSetup = 1;
-    std::array<uint8_t, 8> localHuman{};  // game::isLocalHuman by player
-    std::array<double, 8> goldValue{};    // type_AI_player::getResourceValue(GOLD) by player (Estates)
+    std::array<uint8_t, kPlayerCount> localHuman{};  // game::isLocalHuman by player
+    std::array<double, kPlayerCount> goldValue{};    // type_AI_player::getResourceValue(GOLD) by player (Estates)
     // getSchoolValue(hero, school): the change of the hero's best spell value (type_spellvalue::getBestSpellValue of
     // every class) when the school skill goes up one level (from none: expert). The combat AI provides it
     // (SchoolValue in ai_spell_value.h).

@@ -5,29 +5,60 @@
 
 #include "h3/core/crt.h"
 #include "h3/rmg/generator.h"
+#include "h3/rmg/rmg_ids.h"
 
 namespace h3::rmg {
 
 namespace {
 
-constexpr int32_t kTerrainWater = 8, kTerrainRock = 9;
-constexpr int32_t kObjBorderTent = 10, kObjMonster = 54, kObjSeer = 83;
+using O = content::ObjectType;
+constexpr int32_t kTerrainWater = kRmgTerrainWater, kTerrainRock = kRmgTerrainRock;
+constexpr int32_t kObjBorderTent = content::Raw(O::Keymaster), kObjMonster = content::Raw(O::Monster),
+                  kObjSeer = content::Raw(O::SeerHut);
+// The object types InitializeObjectGenerators defines treasures for (besides its tables).
+constexpr int32_t kObjAltarOfSacrifice = content::Raw(O::AltarOfSacrifice), kObjArena = content::Raw(O::Arena),
+                  kObjPandorasBox = content::Raw(O::PandorasBox),
+                  kObjCreatureGenerator1 = content::Raw(O::CreatureGenerator1), kObjPrison = content::Raw(O::Prison),
+                  kObjPyramid = content::Raw(O::Pyramid), kObjRallyFlag = content::Raw(O::RallyFlag),
+                  kObjRandomTreasureArt = content::Raw(O::RandomTreasureArt),
+                  kObjRandomMinorArt = content::Raw(O::RandomMinorArt),
+                  kObjRandomMajorArt = content::Raw(O::RandomMajorArt),
+                  kObjRandomRelicArt = content::Raw(O::RandomRelicArt),
+                  kObjRandomResource = content::Raw(O::RandomResource), kObjRefugeeCamp = content::Raw(O::RefugeeCamp),
+                  kObjResource = content::Raw(O::Resource), kObjSanctuary = content::Raw(O::Sanctuary),
+                  kObjScholar = content::Raw(O::Scholar), kObjSeaChest = content::Raw(O::SeaChest),
+                  kObjCrypt = content::Raw(O::Crypt), kObjShipwreck = content::Raw(O::Shipwreck),
+                  kObjShipwreckSurvivor = content::Raw(O::ShipwreckSurvivor),
+                  kObjShrineOfMagicIncantation = content::Raw(O::ShrineOfMagicIncantation),
+                  kObjShrineOfMagicGesture = content::Raw(O::ShrineOfMagicGesture),
+                  kObjShrineOfMagicThought = content::Raw(O::ShrineOfMagicThought), kObjSirens = content::Raw(O::Sirens),
+                  kObjSpellScroll = content::Raw(O::SpellScroll), kObjWitchHut = content::Raw(O::WitchHut),
+                  kObjMonolithOneWayEntrance = content::Raw(O::MonolithOneWayEntrance),
+                  kObjMonolithOneWayExit = content::Raw(O::MonolithOneWayExit),
+                  kObjMonolithTwoWay = content::Raw(O::MonolithTwoWay);
+constexpr int kMapObjectLimitCount = 30, kZoneObjectLimitCount = 24, kDecorationTypeCount = 45;
+constexpr int32_t kTreasureGroupMapSize = 16;      // the scratch map treasure groups are assembled on
+constexpr int32_t kPrototypeLoadProgress = 15300;  // RMG_PROTOTYPE_LOAD_PROGRESS
+// rand_trn.txt columns (ERmgPlacementRuleColumn).
+constexpr int kRuleColumnObjectType = 3, kRuleColumnSubtype = 4, kRuleColumnTerrain = 6, kRuleColumnTerrainScores = 7,
+              kRuleColumnNeighbourScores = 16;
+constexpr int32_t kFirstRuleRow = int32_t(kRmgFirstDataRow);
 
 // g_rmgCreatureValueByLevel 0x6824e0.
-const int32_t kCreatureValueByLevel[7] = {5000, 7000, 9000, 12000, 16000, 21000, 27000};
+const int32_t kCreatureValueByLevel[game::kDwellingLevelCount] = {5000, 7000, 9000, 12000, 16000, 21000, 27000};
 
 // g_rmgMapObjectLimitOverrides 0x640718 and g_rmgZoneObjectLimitOverrides 0x640808 {object type, limit}.
-const int32_t kMapObjectLimits[30][2] = {{26, 200}, {6, 200},  {57, 48},  {8, 64},   {100, 32}, {23, 32},
+const int32_t kMapObjectLimits[kMapObjectLimitCount][2] = {{26, 200}, {6, 200},  {57, 48},  {8, 64},   {100, 32}, {23, 32},
                                          {32, 32},  {51, 32},  {61, 32},  {102, 32}, {41, 32},  {4, 32},
                                          {47, 32},  {107, 32}, {104, 32}, {113, 32}, {88, 32},  {89, 32},
                                          {90, 32},  {92, 32},  {55, 32},  {109, 32}, {112, 32}, {48, 32},
                                          {22, 32},  {39, 32},  {108, 32}, {105, 32}, {83, 48},  {7, 32}};
-const int32_t kZoneObjectLimits[24][2] = {{2, 1},  {13, 1}, {14, 1}, {15, 1}, {27, 1}, {28, 1}, {30, 1}, {31, 1},
+const int32_t kZoneObjectLimits[kZoneObjectLimitCount][2] = {{2, 1},  {13, 1}, {14, 1}, {15, 1}, {27, 1}, {28, 1}, {30, 1}, {31, 1},
                                           {35, 1}, {38, 1}, {42, 1}, {48, 1}, {49, 1}, {56, 1}, {58, 1}, {60, 1},
                                           {64, 1}, {80, 1}, {94, 1}, {96, 1}, {99, 1}, {106, 1}, {110, 1}, {113, 3}};
 
 // g_rmgDecorationTypes 0x6408ec.
-const int32_t kDecorationTypes[45] = {114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 125, 126, 127, 128, 129,
+const int32_t kDecorationTypes[kDecorationTypeCount] = {114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 125, 126, 127, 128, 129,
                                       130, 131, 132, 133, 134, 135, 136, 137, 138, 147, 148, 149, 150, 151, 152,
                                       153, 154, 155, 156, 157, 158, 159, 160, 161, 206, 207, 208, 209, 210, 211};
 
@@ -62,7 +93,7 @@ void InsertWorkItem(std::vector<MapPosition>& positions, std::vector<int32_t>& c
 // The constructor (inlined, 0x547360): a 16x16 map (type_random_map's constructor), then reset 0x535040: the lists
 // emptied, every cell cleared, then dirt with frame 0 (getMapItem(0, 0) and setTerrain over the first level).
 TreasureGroup::TreasureGroup() {
-    map.Allocate(16, 16, 1);
+    map.Allocate(kTreasureGroupMapSize, kTreasureGroupMapSize, 1);
     map.ClearMap();
     MapCell* item = &map.Item(0, 0);
     for (int32_t count = map.width * map.height; count--; ++item) item->SetTerrain(0, 0, false, false);
@@ -81,19 +112,19 @@ void Prototype::BuildOutline() {
     if (p.x == -t.width) return;
     p.y = 1;
     const Point start = p;
-    int32_t direction = 6;
+    int32_t direction = kRmgDirectionNorth;
     do {
         outline.push_back(p);
         int32_t attempts = 0;
         do {
-            direction = (direction - 2) & 7;
+            direction = (direction - kRmgCardinalStep) & kRmgDirectionMask;
             const Point n{p.x + kRmgDirections[direction][0], p.y + kRmgDirections[direction][1]};
             if (n.x > 0 || uint32_t(-n.x) >= uint32_t(t.width) || n.y > 0 || uint32_t(-n.y) >= uint32_t(t.height)) break;
             if (IsPassableCell(t, uint32_t(-n.x), uint32_t(-n.y)) && !IsTriggerCell(t, uint32_t(-n.x), uint32_t(-n.y)))
                 break;
-        } while (++attempts < 4);
+        } while (++attempts < kRmgDirectionCount / kRmgCardinalStep);
         p.x += kRmgDirections[direction][0], p.y += kRmgDirections[direction][1];
-        direction = (direction - 4) & 7;
+        direction = (direction - kRmgHalfTurn) & kRmgDirectionMask;
     } while (start != p);
 }
 
@@ -101,7 +132,7 @@ void Prototype::BuildOverlapPriorities() {
     if (prioritiesInitialized) return;
     prioritiesInitialized = true;
     const map::ObjectTypeRecord& t = *type;
-    if (t.width > 8 || t.height > 6) throw NotReproduced{"footprint over 8x6"};
+    if (t.width > kRmgFootprintWidth || t.height > kRmgFootprintHeight) throw NotReproduced{"footprint over 8x6"};
     for (uint32_t x = 0; x < uint32_t(t.width); ++x) {
         int32_t priority = !t.flat;
         uint32_t y = 0;
@@ -224,32 +255,35 @@ Generator::Generator(const GeneratorData& d, const GeneratorRequest& request, in
     std::fill(std::begin(disabledHeroes), std::end(disabledHeroes), uint8_t(0));
     std::fill(std::begin(objectCountByType), std::end(objectCountByType), 0);
     InitializeObjectGenerators();
-    for (int32_t hero = 0; hero < 156; ++hero) {
+    for (int32_t hero = 0; hero < kRmgHeroCount; ++hero) {
         const game::HeroInfo& h = (*data.heroes)[size_t(hero)];
         if (h.campaign) disabledHeroes[hero] = 1;
-        else if (mapVersion >= 1) {
+        else if (mapVersion >= kMapAb) {
             if (!h.expansion) disabledHeroes[hero] = 1;
         } else if (!h.roe) disabledHeroes[hero] = 1;
     }
     std::fill(std::begin(zoneObjectLimits), std::end(zoneObjectLimits), 32000);
     std::fill(std::begin(mapObjectLimits), std::end(mapObjectLimits), 32000);
-    for (int i = 30; i--;) mapObjectLimits[kMapObjectLimits[i][0]] = kMapObjectLimits[i][1];
-    for (int i = 24; i--;) zoneObjectLimits[kZoneObjectLimits[i][0]] = kZoneObjectLimits[i][1];
+    for (int i = kMapObjectLimitCount; i--;) mapObjectLimits[kMapObjectLimits[i][0]] = kMapObjectLimits[i][1];
+    for (int i = kZoneObjectLimitCount; i--;) zoneObjectLimits[kZoneObjectLimits[i][0]] = kZoneObjectLimits[i][1];
     std::fill(std::begin(fixedHumanPlayers), std::end(fixedHumanPlayers), uint8_t(0));
 }
 
 void Generator::LoadObjectPrototypes() {
     for (const map::ObjectTypeRecord& rec : *data.objectsTxt) {
         const int32_t type = rec.type;
-        if (mapVersion < 2 && type >= 222) continue;
-        if (mapVersion < 1 && type >= 165) continue;
-        if (mapVersion < 2 && (type == 45 || type == 43 || type == 44) && rec.subtype >= 3) continue;
-        if (type < 0 || type >= 232) continue;
+        if (mapVersion < kMapSod && type >= kRmgFirstSodObjectType) continue;
+        if (mapVersion < kMapAb && type >= kRmgFirstAbObjectType) continue;
+        if (mapVersion < kMapSod &&
+            (type == kObjMonolithTwoWay || type == kObjMonolithOneWayEntrance || type == kObjMonolithOneWayExit) &&
+            rec.subtype >= kRmgPreSodMonolithSubtypes)
+            continue;
+        if (type < 0 || type >= kRmgObjectTypeCount) continue;
         prototypeStore_.emplace_back();
         Prototype* p = &prototypeStore_.back();
         p->type = &rec;
         const int32_t mapped = Traits(type).id;
-        if (uint32_t(mapped) >= 232) throw NotReproduced{"object name row"};
+        if (uint32_t(mapped) >= uint32_t(kRmgObjectTypeCount)) throw NotReproduced{"object name row"};
         prototypes[size_t(mapped)].push_back(p);
     }
     std::vector<Prototype*>& monsters = prototypes[kObjMonster];
@@ -258,45 +292,48 @@ void Generator::LoadObjectPrototypes() {
         for (size_t j = i + 1; j < monsters.size(); ++j)
             if (monsters[i]->type->subtype > monsters[j]->type->subtype) std::swap(monsters[i]->type, monsters[j]->type);
     ReadObjectPlacementRules();
-    Advance(15300);
+    Advance(kPrototypeLoadProgress);
 }
 
 void Generator::ReadObjectPlacementRules() {
     const res::TextTable& sheet = *data.randTrnTxt;
     std::vector<int32_t> objectTypes, terrains, subtypes;
-    for (size_t row = 3; row < sheet.Rows(); ++row) {
+    for (size_t row = kRmgFirstDataRow; row < sheet.Rows(); ++row) {
         const char* first = SheetCell(sheet, row, 0);
         if (first[0] == ' ' || first[0] == 0) break;
         PlacementRule rule;
-        rule.index = int32_t(row) - 3;
-        const int32_t objectType = Atoi(SheetCell(sheet, row, 3));
-        const int32_t subtype = Atoi(SheetCell(sheet, row, 4));
-        const int32_t terrain = Atoi(SheetCell(sheet, row, 6));
+        rule.index = int32_t(row) - int32_t(kRmgFirstDataRow);
+        const int32_t objectType = Atoi(SheetCell(sheet, row, kRuleColumnObjectType));
+        const int32_t subtype = Atoi(SheetCell(sheet, row, kRuleColumnSubtype));
+        const int32_t terrain = Atoi(SheetCell(sheet, row, kRuleColumnTerrain));
         objectTypes.push_back(objectType);
         terrains.push_back(terrain);
         subtypes.push_back(subtype);
-        for (int t = 0; t <= kTerrainWater; ++t) rule.terrainScores[t] = Atoi(SheetCell(sheet, row, size_t(t) + 7));
-        rule.terrainScores[9] = -5000;
+        for (int t = 0; t <= kTerrainWater; ++t) rule.terrainScores[t] = Atoi(SheetCell(sheet, row, size_t(t) + kRuleColumnTerrainScores));
+        rule.terrainScores[kTerrainRock] = -5000;
         placementRules.push_back(rule);
     }
     const int32_t ruleCount = int32_t(placementRules.size());
-    for (int32_t row = 3; row < ruleCount + 3; ++row) {
-        PlacementRule& rule = placementRules[size_t(row - 3)];
+    for (int32_t row = kFirstRuleRow; row < ruleCount + kFirstRuleRow; ++row) {
+        PlacementRule& rule = placementRules[size_t(row - kFirstRuleRow)];
         rule.adjacentScores.assign(size_t(ruleCount), 0);
-        for (int32_t i = 0; i < ruleCount; ++i) rule.adjacentScores[size_t(i)] = Atoi(SheetCell(sheet, size_t(row), size_t(i) + 16));
+        for (int32_t i = 0; i < ruleCount; ++i) rule.adjacentScores[size_t(i)] =
+            Atoi(SheetCell(sheet, size_t(row), size_t(i) + kRuleColumnNeighbourScores));
         rule.blockedScores.assign(size_t(ruleCount), 0);
         for (int32_t i = 0; i < ruleCount; ++i)
-            rule.blockedScores[size_t(i)] = Atoi(SheetCell(sheet, size_t(row), size_t(i + ruleCount) + 16));
+            rule.blockedScores[size_t(i)] =
+                Atoi(SheetCell(sheet, size_t(row), size_t(i + ruleCount) + kRuleColumnNeighbourScores));
     }
-    std::vector<std::vector<PlacementRule*>> rulesByType(232 * 10);
-    std::vector<std::vector<int32_t>> subtypesByType(232 * 10);
+    std::vector<std::vector<PlacementRule*>> rulesByType(kRmgObjectTypeCount * kRmgTerrainCount);
+    std::vector<std::vector<int32_t>> subtypesByType(kRmgObjectTypeCount * kRmgTerrainCount);
     for (int32_t i = 0; i < ruleCount; ++i) {
         const int32_t t = objectTypes[size_t(i)], terrain = terrains[size_t(i)];
-        if (uint32_t(t) >= 232 || uint32_t(terrain) >= 10) throw NotReproduced{"placement rule type"};
-        rulesByType[size_t(t * 10 + terrain)].push_back(&placementRules[size_t(i)]);
-        subtypesByType[size_t(t * 10 + terrain)].push_back(subtypes[size_t(i)]);
+        if (uint32_t(t) >= uint32_t(kRmgObjectTypeCount) || uint32_t(terrain) >= uint32_t(kRmgTerrainCount))
+            throw NotReproduced{"placement rule type"};
+        rulesByType[size_t(t * kRmgTerrainCount + terrain)].push_back(&placementRules[size_t(i)]);
+        subtypesByType[size_t(t * kRmgTerrainCount + terrain)].push_back(subtypes[size_t(i)]);
     }
-    for (int32_t objectType = 0; objectType < 232; ++objectType) {
+    for (int32_t objectType = 0; objectType < kRmgObjectTypeCount; ++objectType) {
         for (Prototype* p : prototypes[size_t(objectType)]) {
             const map::ObjectTypeRecord& t = *p->type;
             p->placementRule = nullptr;
@@ -306,9 +343,9 @@ void Generator::ReadObjectPlacementRules() {
             p->preferredTerrain = terrain;
             if (terrain == kTerrainRock) continue;
             const int32_t mapped = Traits(objectType).id;
-            if (uint32_t(mapped) >= 232) throw NotReproduced{"object name row"};
-            const auto& rules = rulesByType[size_t(mapped * 10 + terrain)];
-            const auto& subs = subtypesByType[size_t(mapped * 10 + terrain)];
+            if (uint32_t(mapped) >= uint32_t(kRmgObjectTypeCount)) throw NotReproduced{"object name row"};
+            const auto& rules = rulesByType[size_t(mapped * kRmgTerrainCount + terrain)];
+            const auto& subs = subtypesByType[size_t(mapped * kRmgTerrainCount + terrain)];
             int32_t match = int32_t(rules.size());
             while (match-- && subs[size_t(match)] != t.subtype) {}
             if (match >= 0) p->placementRule = rules[size_t(match)];
@@ -320,9 +357,9 @@ void Generator::ReadObjectPlacementRules() {
 // count is g_rmgCreatureValueByLevel[level] / AI value, rounded (above 50 to tens, above 12 to fives, above 5 to
 // twos). The quest creature definition (seer huts, its own subtype) derives from it.
 Definition* Generator::NewBlackBoxCreatureDefinition(DefinitionKind kind, int32_t creature) {
-    Definition* d = NewDefinition(kind, 6, 0, -1, 3);
+    Definition* d = NewDefinition(kind, kObjPandorasBox, 0, -1, 3);
     const game::CreatureInfo& c = Creature(creature);
-    if (uint32_t(c.level) >= 7) throw NotReproduced{"creature level"};
+    if (uint32_t(c.level) >= uint32_t(game::kDwellingLevelCount)) throw NotReproduced{"creature level"};
     int32_t count = kCreatureValueByLevel[c.level] / c.aiValue;
     if (count > 50) count = (count + 5) / 10 * 10;
     else if (count > 12) count = (count + 2) / 5 * 5;
@@ -337,11 +374,13 @@ Definition* Generator::NewShrineDefinition(int32_t type, int32_t value) {
 }
 
 // type_witch_hut_def::type_witch_hut_def GOG 0x534a60: the witch hut (113) worth 1500, density 80.
-Definition* Generator::NewWitchHutDefinition() { return NewDefinition(DefinitionKind::WitchHut, 0x71, 0, 1500, 80); }
+Definition* Generator::NewWitchHutDefinition() {
+    return NewDefinition(DefinitionKind::WitchHut, kObjWitchHut, 0, 1500, 80);
+}
 
 // type_spell_scroll_def::type_spell_scroll_def GOG 0x534ea0 (level, value): the spell scroll (93), density 30.
 Definition* Generator::NewSpellScrollDefinition(int32_t level, int32_t value) {
-    Definition* d = NewDefinition(DefinitionKind::SpellScroll, 0x5d, 0, value, 30);
+    Definition* d = NewDefinition(DefinitionKind::SpellScroll, kObjSpellScroll, 0, value, 30);
     d->a = level;
     return d;
 }
@@ -352,18 +391,18 @@ void Generator::InitializeObjectGenerators() {
         Definition* d = NewBlackBoxCreatureDefinition(kind, creature);
         if (kind == K::QuestCreature) d->objectType = kObjSeer, d->subtype = questIndex;
     };
-    NewDefinition(K::Treasure, 2, 0, 100, 20);
-    NewDefinition(K::Treasure, 4, 0, 3000, 50);
-    for (int32_t c = mapVersion >= 1 ? 145 : 118; c--;)
+    NewDefinition(K::Treasure, kObjAltarOfSacrifice, 0, 100, 20);
+    NewDefinition(K::Treasure, kObjArena, 0, 3000, 50);
+    for (int32_t c = mapVersion >= kMapAb ? kRmgCreatureCount : kRmgRoeCreatureCount; c--;)
         if (Creature(c).level >= 0) creatureDef(K::BlackBoxCreature, c, 0);
     const int32_t experience[4][2] = {{6000, 5000}, {12000, 10000}, {18000, 15000}, {24000, 20000}};
-    for (const auto& e : experience) NewDefinition(K::BlackBoxExperience, 6, 0, e[0], 20)->a = e[1];
-    for (int32_t gold : {5000, 10000, 15000, 20000}) NewDefinition(K::BlackBoxGold, 6, 0, gold, 5)->a = gold;
+    for (const auto& e : experience) NewDefinition(K::BlackBoxExperience, kObjPandorasBox, 0, e[0], 20)->a = e[1];
+    for (int32_t gold : {5000, 10000, 15000, 20000}) NewDefinition(K::BlackBoxGold, kObjPandorasBox, 0, gold, 5)->a = gold;
     const int32_t spells[10][4] = {{5000, 1, 1, 15},  {7500, 2, 2, 15},  {10000, 3, 3, 15}, {12500, 4, 4, 15},
                                    {15000, 5, 5, 15}, {15000, 1, 5, 1},  {15000, 1, 5, 2},  {15000, 1, 5, 4},
                                    {15000, 1, 5, 8},  {30000, 1, 5, 15}};
     for (const auto& s : spells) {
-        Definition* d = NewDefinition(K::BlackBoxSpells, 6, 0, s[0], 2);
+        Definition* d = NewDefinition(K::BlackBoxSpells, kObjPandorasBox, 0, s[0], 2);
         d->a = s[1], d->b = s[2], d->c = s[3];
     }
     {
@@ -379,7 +418,8 @@ void Generator::InitializeObjectGenerators() {
                                    {16, 1, 2000, 100}, {16, 2, 2000, 100},  {16, 3, 5000, 100},  {16, 4, 1500, 100},
                                    {16, 5, 3000, 100}, {16, 6, 9000, 100}};
     for (const auto& p : plain1) NewDefinition(K::Treasure, p[0], p[1], p[2], p[3]);
-    for (int32_t dwelling = mapVersion < 1 ? 58 : 80; dwelling--;) NewDefinition(K::MapDwelling, 17, dwelling, -1, 40);
+    for (int32_t dwelling = mapVersion < kMapAb ? kRmgRoeDwellingSubtypeCount : kRmgDwellingSubtypeCount; dwelling--;)
+        NewDefinition(K::MapDwelling, kObjCreatureGenerator1, dwelling, -1, 40);
     const int32_t plain2[24][3] = {{22, 500, 100},   {23, 1500, 100}, {24, 4000, 20},  {25, 10000, 100},
                                    {28, 100, 100},   {29, 500, 1000}, {30, 100, 100},  {31, 100, 50},
                                    {32, 1500, 100},  {35, 7000, 20},  {38, 100, 100},  {39, 500, 100},
@@ -388,34 +428,34 @@ void Generator::InitializeObjectGenerators() {
                                    {57, 3500, 200},  {58, 750, 100},  {60, 750, 100},  {61, 1500, 100}};
     for (const auto& p : plain2) NewDefinition(K::Treasure, p[0], 0, p[1], p[2]);
     const int32_t prisons[5][2] = {{2500, 0}, {5000, 5000}, {10000, 15000}, {20000, 90000}, {30000, 500000}};
-    for (const auto& p : prisons) NewDefinition(K::Prison, 62, 0, p[0], 30)->a = p[1];
-    NewDefinition(K::Treasure, 63, 0, 5000, 20);
-    NewDefinition(K::Treasure, 64, 0, 100, 100);
-    NewDefinition(K::Artifact, 66, 0, 2000, 150);
-    NewDefinition(K::Artifact, 67, 0, 5000, 150);
-    NewDefinition(K::Artifact, 68, 0, 10000, 150);
-    NewDefinition(K::Artifact, 69, 0, 20000, 150);
-    NewDefinition(K::ResourceLump, 76, 0, 1500, 2000);
-    NewDefinition(K::Treasure, 78, 0, 5000, 20);
+    for (const auto& p : prisons) NewDefinition(K::Prison, kObjPrison, 0, p[0], 30)->a = p[1];
+    NewDefinition(K::Treasure, kObjPyramid, 0, 5000, 20);
+    NewDefinition(K::Treasure, kObjRallyFlag, 0, 100, 100);
+    NewDefinition(K::Artifact, kObjRandomTreasureArt, 0, 2000, 150);
+    NewDefinition(K::Artifact, kObjRandomMinorArt, 0, 5000, 150);
+    NewDefinition(K::Artifact, kObjRandomMajorArt, 0, 10000, 150);
+    NewDefinition(K::Artifact, kObjRandomRelicArt, 0, 20000, 150);
+    NewDefinition(K::ResourceLump, kObjRandomResource, 0, 1500, 2000);
+    NewDefinition(K::Treasure, kObjRefugeeCamp, 0, 5000, 20);
     const int32_t lumps[7][2] = {{0, 1400}, {2, 1400}, {1, 2000}, {3, 2000}, {4, 2000}, {5, 2000}, {6, 750}};
-    for (const auto& l : lumps) NewDefinition(K::ResourceLump, 79, l[0], l[1], 300);
-    NewDefinition(K::Treasure, 80, 0, 100, 50);
-    NewDefinition(K::Scholar, 81, 0, 1500, 100);
-    NewDefinition(K::Treasure, 82, 0, 1500, 500);
+    for (const auto& l : lumps) NewDefinition(K::ResourceLump, kObjResource, l[0], l[1], 300);
+    NewDefinition(K::Treasure, kObjSanctuary, 0, 100, 50);
+    NewDefinition(K::Scholar, kObjScholar, 0, 1500, 100);
+    NewDefinition(K::Treasure, kObjSeaChest, 0, 1500, 500);
     for (int32_t seer = 0; seer < int32_t(prototypes[kObjSeer].size()); ++seer) {
-        for (int32_t c = mapVersion >= 1 ? 145 : 118; c--;)
+        for (int32_t c = mapVersion >= kMapAb ? kRmgCreatureCount : kRmgRoeCreatureCount; c--;)
             if (Creature(c).level >= 0) creatureDef(K::QuestCreature, c, seer);
         const int32_t rewards[4][2] = {{2000, 5000}, {5333, 10000}, {8666, 15000}, {12000, 20000}};
         for (const auto& r : rewards) NewDefinition(K::QuestExperience, kObjSeer, seer, r[0], 10)->a = r[1];
         for (const auto& r : rewards) NewDefinition(K::QuestGold, kObjSeer, seer, r[0], 10)->a = r[1];
     }
-    NewDefinition(K::Treasure, 84, 0, 1000, 100);
-    NewDefinition(K::Treasure, 85, 0, 2000, 100);
-    NewDefinition(K::Treasure, 86, 0, 1500, 50);
-    NewShrineDefinition(88, 500);
-    NewShrineDefinition(89, 2000);
-    NewShrineDefinition(90, 3000);
-    NewDefinition(K::Treasure, 92, 0, 100, 20);
+    NewDefinition(K::Treasure, kObjCrypt, 0, 1000, 100);
+    NewDefinition(K::Treasure, kObjShipwreck, 0, 2000, 100);
+    NewDefinition(K::Treasure, kObjShipwreckSurvivor, 0, 1500, 50);
+    NewShrineDefinition(kObjShrineOfMagicIncantation, 500);
+    NewShrineDefinition(kObjShrineOfMagicGesture, 2000);
+    NewShrineDefinition(kObjShrineOfMagicThought, 3000);
+    NewDefinition(K::Treasure, kObjSirens, 0, 100, 20);
     const int32_t scrolls[5] = {500, 2000, 3000, 4000, 5000};
     for (int32_t level = 1; level <= 5; ++level) NewSpellScrollDefinition(level, scrolls[level - 1]);
     const int32_t plain3[16][3] = {{94, 200, 40},    {95, 100, 20},   {96, 100, 100},  {97, 100, 100},
@@ -429,7 +469,7 @@ void Generator::InitializeObjectGenerators() {
 // --- Definitions --------------------------------------------------------------------------------------------------
 
 namespace {
-constexpr int32_t kObjArtifactOfAnyClass = 0x41;  // the quest artifacts' prototypes (object type 65)
+constexpr int32_t kObjArtifactOfAnyClass = content::Raw(O::RandomArt);  // the quest artifacts' prototypes (65)
 }  // namespace
 
 // type_treasure_def::getValue GOG 0x534190: the definition's value.
@@ -444,7 +484,7 @@ int32_t Generator::BlackBoxCreatureValue(const Definition& d, const Zone& zone) 
     int32_t value = c.aiValue * d.b;
     int32_t alignmentCount = 0;
     if (alignment != -1) {
-        if (uint32_t(alignment) >= 9) throw NotReproduced{"creature town"};
+        if (uint32_t(alignment) >= uint32_t(kRmgTownTypeCount)) throw NotReproduced{"creature town"};
         alignmentCount = primaryTownZoneCountsByAlignment[alignment];
     }
     if (primaryTownZoneCount > 0) value += alignmentCount * value / primaryTownZoneCount;
@@ -460,7 +500,7 @@ int32_t Generator::MapDwellingValue(const Definition& d, const Zone& zone) {
     int32_t value = c.grow * c.aiValue;
     int32_t zoneCount = 0;
     if (c.town != -1) {
-        if (uint32_t(c.town) >= 9) throw NotReproduced{"creature town"};
+        if (uint32_t(c.town) >= uint32_t(kRmgTownTypeCount)) throw NotReproduced{"creature town"};
         zoneCount = primaryTownZoneCountsByAlignment[c.town];
     }
     if (primaryTownZoneCount > 0) value += zoneCount * value / primaryTownZoneCount;
@@ -529,7 +569,7 @@ Object* Generator::GenerateBlackBoxExperience(const Definition& d, Prototype* p)
 // type_black_box_gold_def::generate GOG 0x534490: a black box with the gold (added to resource 6).
 Object* Generator::GenerateBlackBoxGold(const Definition& d, Prototype* p) {
     Object* o = NewObject(p, ObjectKind::BlackBox);
-    o->resources[6] += d.a;
+    o->resources[kRmgGold] += d.a;
     return o;
 }
 
@@ -539,9 +579,9 @@ Object* Generator::GenerateBlackBoxSpells(const Definition& d, Prototype* p) {
     Object* o = NewObject(p, ObjectKind::BlackBox);
     // Inlined here: the spell vector's push_back (FUN_00404140 GOG 0x404140, FUN_0048d940 GOG 0x48d940).
     for (int32_t level = d.b; level >= d.a; --level)
-        for (int32_t s = 0; s < 70; ++s) {
+        for (int32_t s = 0; s < kRmgHeroSpellCount; ++s) {
             const game::SpellInfo& sp = (*data.spells)[size_t(s)];
-            if (!(sp.flags & 0x2000) && sp.level == level && (int32_t(sp.school) & d.c)) o->spells.push_back(s);
+            if (!(sp.flags & kRmgSpellDisabledByDefault) && sp.level == level && (int32_t(sp.school) & d.c)) o->spells.push_back(s);
         }
     return o;
 }
@@ -604,7 +644,7 @@ Object* Generator::GenerateQuestExperience(Definition& d, Prototype* p) {
 Object* Generator::GenerateQuestGold(Definition& d, Prototype* p) {
     Object* hut = nullptr;
     Object* o = NewQuestArtifact(d, p, hut);
-    hut->resourceType = 6, hut->resourceCount = d.a;
+    hut->resourceType = kRmgGold, hut->resourceCount = d.a;
     return o;
 }
 
@@ -613,13 +653,13 @@ Object* Generator::GenerateQuestGold(Definition& d, Prototype* p) {
 Object* Generator::GenerateSpellScroll(const Definition& d, Prototype* p) {
     auto eligible = [&](int32_t s) {
         const game::SpellInfo& sp = (*data.spells)[size_t(s)];
-        return !(sp.flags & 0x2000) && sp.school && sp.level == d.a;
+        return !(sp.flags & kRmgSpellDisabledByDefault) && sp.school && sp.level == d.a;
     };
     int32_t count = 0, s;
-    for (s = 0; s < 70; ++s)
+    for (s = 0; s < kRmgHeroSpellCount; ++s)
         if (eligible(s)) ++count;
     int32_t selected = rng.Next() % count;
-    for (s = 0; s < 70; ++s)
+    for (s = 0; s < kRmgHeroSpellCount; ++s)
         if (eligible(s) && selected-- <= 0) break;
     Object* o = NewObject(p, ObjectKind::SpellScroll);
     o->spell = s;
@@ -753,10 +793,10 @@ void Generator::FloodConnectionCosts(MapPosition position, bool waterZone) {
         costs.pop_back();
         const int32_t currentZone = c.zone;
         const int32_t currentCost = currentZone == zone ? c.cost : c.zonePathCost;
-        int32_t direction = 8;
+        int32_t direction = kRmgDirectionCount;
         if (c.objectEntrance) {
             if (c.objects.empty()) throw NotReproduced{"entrance without object"};
-            if (!Traits(Type(c.objects[0]).type).exitTop) direction = 5;
+            if (!Traits(Type(c.objects[0]).type).exitTop) direction = kRmgDirectionNorthWest;  // no northern step
         }
         while (direction--) {
             int32_t nextCost = currentCost + 1;
@@ -776,7 +816,7 @@ void Generator::FloodConnectionCosts(MapPosition position, bool waterZone) {
                 if (currentZone != zone && currentZone != n.zone) continue;
                 if (n.zonePathCost <= nextCost) continue;
                 n.zonePathCost = uint16_t(nextCost);
-                n.connectionDirection = uint8_t((direction - 4) & 7);
+                n.connectionDirection = uint8_t((direction - kRmgHalfTurn) & kRmgDirectionMask);
                 n.connectionZone = int8_t(zone);
             } else {
                 if (currentZone != zone) continue;
@@ -934,7 +974,7 @@ void Generator::AddObject(Object* object, MapPosition position) {
         positions.pop_back();
         costs.pop_back();
         const int32_t cost = Item(current).objectDistance + 2;
-        for (int32_t d = 0; d < 8; ++d) {
+        for (int32_t d = 0; d < kRmgDirectionCount; ++d) {
             int32_t nextCost = cost;
             if (d & 1) ++nextCost;
             const MapPosition np{current.x + kRmgDirections[d][0], current.y + kRmgDirections[d][1], current.z};
@@ -949,10 +989,13 @@ void Generator::AddObject(Object* object, MapPosition position) {
 
 int32_t Generator::ScoreObjectPlacement(Prototype* p, MapPosition position) {
     const map::ObjectTypeRecord& t = *p->type;
-    if (t.width > 8 || t.height > 6) throw NotReproduced{"footprint over 8x6"};
+    if (t.width > kRmgFootprintWidth || t.height > kRmgFootprintHeight) throw NotReproduced{"footprint over 8x6"};
     std::vector<Object*> affected;
-    uint8_t terrainSeen[10]{};
-    uint32_t marks[10][8]{};
+    uint8_t terrainSeen[kRmgTerrainCount]{};
+    // Per cell of the footprint and its one-cell rim: 1 next to a blocked cell, 2 placed, 4 blocked.
+    constexpr uint32_t kMarkAdjacent = 1, kMarkPlaced = 2, kMarkBlocked = 4;
+    constexpr int32_t kMarkColumns = kRmgFootprintWidth + 2, kMarkRows = kRmgFootprintHeight + 2;
+    uint32_t marks[kMarkColumns][kMarkRows]{};
     for (uint32_t row = 0; row < uint32_t(t.height); ++row) {
         const int32_t y = position.y - int32_t(row);
         if (y < 0 || y >= height) continue;
@@ -960,14 +1003,14 @@ int32_t Generator::ScoreObjectPlacement(Prototype* p, MapPosition position) {
             const int32_t x = position.x - int32_t(column);
             if (x < 0 || x >= width) continue;
             if (!IsPlacedCell(t, column, row)) continue;
-            marks[column + 1][row + 1] |= 2;
+            marks[column + 1][row + 1] |= kMarkPlaced;
             if (!IsPassableCell(t, column, row)) {
-                marks[column + 1][row + 1] |= 4;
+                marks[column + 1][row + 1] |= kMarkBlocked;
                 const MapCell& c = Item(x, y, position.z);
-                if (uint32_t(c.terrain) >= 10) throw NotReproduced{"terrain"};
+                if (uint32_t(c.terrain) >= uint32_t(kRmgTerrainCount)) throw NotReproduced{"terrain"};
                 if (!((t.terrains >> c.terrain) & 1)) return -5000;
                 if (c.pathClearance) return -5000;
-                marks[column + 1][row + 1] = 1;
+                marks[column + 1][row + 1] = kMarkAdjacent;
                 terrainSeen[c.terrain] = 1;
                 const int32_t firstRow = position.y - std::min(y + 1, height) + 1;
                 const int32_t lastRow = position.y - std::max(y - 2, 0) + 1;
@@ -975,8 +1018,9 @@ int32_t Generator::ScoreObjectPlacement(Prototype* p, MapPosition position) {
                 const int32_t lastColumn = position.x - std::max(x - 2, 0) + 1;
                 for (int32_t nc = firstColumn; nc < lastColumn; ++nc)
                     for (int32_t nr = firstRow; nr < lastRow; ++nr) {
-                        if (uint32_t(nc) >= 10 || uint32_t(nr) >= 8) throw NotReproduced{"marks"};
-                        marks[nc][nr] |= 1;
+                        if (uint32_t(nc) >= uint32_t(kMarkColumns) || uint32_t(nr) >= uint32_t(kMarkRows))
+                            throw NotReproduced{"marks"};
+                        marks[nc][nr] |= kMarkAdjacent;
                     }
             }
         }
@@ -985,7 +1029,7 @@ int32_t Generator::ScoreObjectPlacement(Prototype* p, MapPosition position) {
     if (!rule) throw NotReproduced{"no placement rule"};
     int32_t score = 0;
     bool hasPositiveTerrain = false;
-    for (int terrain = 0; terrain < 10; ++terrain)
+    for (int terrain = 0; terrain < kRmgTerrainCount; ++terrain)
         if (terrainSeen[terrain]) {
             score += rule->terrainScores[terrain];
             if (rule->terrainScores[terrain] > 0) hasPositiveTerrain = true;
@@ -1004,20 +1048,21 @@ int32_t Generator::ScoreObjectPlacement(Prototype* p, MapPosition position) {
             MapCell& c = Item(x, y, position.z);
             if (c.IsPassable()) continue;
             int32_t priority = 0;
-            if (mark & 2) priority = p->overlapPriorities[column - 1][row - 1];
+            if (mark & kMarkPlaced) priority = p->overlapPriorities[column - 1][row - 1];
             for (size_t i = 0; i < c.objects.size(); ++i) {
                 Object* o = c.objects[i];
                 const bool wasTouched = o->PlacementTouched();
-                if (mark & 2) {
+                if (mark & kMarkPlaced) {
                     o->properties->BuildOverlapPriorities();
                     const int32_t ox = o->position.x - x, oy = o->position.y - y;
-                    if (uint32_t(ox) >= 8 || uint32_t(oy) >= 6) throw NotReproduced{"overlap priority"};
+                    if (uint32_t(ox) >= uint32_t(kRmgFootprintWidth) || uint32_t(oy) >= uint32_t(kRmgFootprintHeight))
+                        throw NotReproduced{"overlap priority"};
                     if (o->properties->overlapPriorities[ox][oy] <= priority) o->candidateCovers = true;
                     else o->candidateBehind = true;
                     o->overlapsCandidate = true;
                 }
-                if (mark & 1) o->adjacentToCandidate = true;
-                if (mark & 4) o->blockedByCandidate = true;
+                if (mark & kMarkAdjacent) o->adjacentToCandidate = true;
+                if (mark & kMarkBlocked) o->blockedByCandidate = true;
                 if (!wasTouched && o->PlacementTouched()) affected.push_back(o);
                 if (o->candidateBehind && o->candidateCovers) break;
             }
@@ -1053,8 +1098,8 @@ void Generator::DecorateMapCell(MapPosition position, int32_t progressSteps) {
             for (Prototype* p : prototypes[size_t(type)]) {
                 const map::ObjectTypeRecord& t = *p->type;
                 if (!p->placementRule || p->placementRule->terrainScores[terrain] <= -5000) continue;
-                if (mapVersion < 2 && t.type >= 222) continue;
-                if (mapVersion < 1 && t.type >= 165) continue;
+                if (mapVersion < kMapSod && t.type >= kRmgFirstSodObjectType) continue;
+                if (mapVersion < kMapAb && t.type >= kRmgFirstAbObjectType) continue;
                 MapPosition c;
                 c.z = position.z;
                 for (c.y = position.y; c.y < position.y + t.height; ++c.y)

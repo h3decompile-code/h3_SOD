@@ -40,7 +40,7 @@ public:
     HillFortMemory& memory;
     int hero;
     town::HillFort fort;                  // m_slot, m_totalCost, m_upgradeAllButtonState
-    std::array<std::string, 7> countText, goldText, resourceText;
+    std::array<std::string, game::kArmySlotCount> countText, goldText, resourceText;
     TextWidget* rollover = nullptr;       // +0x29c
 };
 

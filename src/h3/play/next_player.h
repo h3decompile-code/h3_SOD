@@ -119,6 +119,17 @@ struct TurnHooks {
     int timeEvents = 0, townEvents = 0, messages = 0;  // counted: the events given, the new turn's messages
 };
 
+// nextPlayer's turn order on the model facade (both storages; NextPlayer runs it):
+//  - NextOfKind: the next living player after pos whose kind (human or computer) is `human`; the player count when
+//    there is none;
+//  - AdvanceTurn: from prev, the next player of prev's kind; past the last one the other kind, and when that wraps to
+//    the humans again a new day (newDay: 0 to go on, else the value AdvanceTurn returns). The loop is the original's:
+//    a game with no living player never ends it.
+//  - FirstHuman: setupFirstPlayer's first human player, the player count when there is none.
+int32_t NextOfKind(const model::Game& g, int32_t pos, bool human);
+int AdvanceTurn(const model::Game& g, int32_t prev, const std::function<int()>& newDay, int32_t& next);
+int32_t FirstHuman(const model::Game& g);
+
 // game::clearEventRecords(player): the first record of that player (none: nothing) and the run of its records after
 // it end the prefix that is deleted. The records are newMap's shroud records, its show-hero records, then the play
 // records (their +0x04 byte is the player).

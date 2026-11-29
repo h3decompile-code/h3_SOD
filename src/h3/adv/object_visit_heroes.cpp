@@ -48,7 +48,7 @@ int Visit::Hero() {
     }
     if (TownIdAt(g, PointX(point), PointY(point), PointZ(point)) >= 0) return TownEvent();
     combat::AiArmy army;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         army.types[size_t(k)] = other.armyTypes[k];
         army.counts[size_t(k)] = other.armyCounts[k];
     }
@@ -128,7 +128,7 @@ int Visit::TownEventOf(int32_t town) {
     int32_t* armyTypes = garrisonHero ? g.heroes[size_t(t.garrisonHero)].armyTypes : t.garrisonTypes;
     int32_t* armyCounts = garrisonHero ? g.heroes[size_t(t.garrisonHero)].armyCounts : t.garrisonCounts;
     bool creatures = false;  // armyGroup::hasCreatures: a slot with a type
-    for (int k = 0; k < 7; ++k) creatures |= armyTypes[k] != -1;
+    for (int k = 0; k < game::kArmySlotCount; ++k) creatures |= armyTypes[k] != -1;
     if (!creatures && (t.visitingHero < 0 || t.visitingHero == h.id)) {
         if (t.garrisonHero > -1) {
             if (HeroLosesInPlay(t.garrisonHero, -1) != 0) return Refuse("heroLoses");
@@ -152,7 +152,7 @@ int Visit::TownEventOf(int32_t town) {
         if (defender == hero) return Refuse("town: the hero defends against itself");
         HeroState& d = g.heroes[size_t(defender)];
         if (t.garrisonHero >= 0) {
-            for (int k = 0; k < 7; ++k) {
+            for (int k = 0; k < game::kArmySlotCount; ++k) {
                 army.types[size_t(k)] = d.armyTypes[k];
                 army.counts[size_t(k)] = d.armyCounts[k];
             }
@@ -170,14 +170,14 @@ int Visit::TownEventOf(int32_t town) {
         defender = t.garrisonHero;
         if (defender == hero) return Refuse("town: the hero defends against itself");
     }
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         army.types[size_t(k)] = armyTypes[k];
         army.counts[size_t(k)] = armyCounts[k];
     }
     int winner = 0;
     if (DoCombat(t.owner, town, defender, army, -1, winner, townArmy) != 0) return kNotReproduced;
     if (defender < 0) {  // our copy of the garrison back into the town
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             t.garrisonTypes[k] = army.types[size_t(k)];
             t.garrisonCounts[k] = army.counts[size_t(k)];
         }

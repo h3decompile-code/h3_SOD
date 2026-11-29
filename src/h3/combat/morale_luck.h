@@ -15,6 +15,9 @@
 
 namespace h3::combat {
 
+// armyGroup::getAlignments' town counts: towns[town + 1] for the towns -1 (neutral)..8.
+constexpr int32_t kAlignmentTowns = 10;
+
 // The town fields these functions read (H3Town, 0x168).
 struct TownBuildings {
     uint8_t type = 0;                // +0x04
@@ -47,7 +50,7 @@ struct LuckMoraleWorld {
 bool TownHasBuilding(const TownBuildings& t, int building, bool second, const BuildingMasks& m);
 // armyGroup::hasSomeUndead (inlined in getMorale and getMoraleDescription): a slot's creature (not -1) is undead.
 // nullopt: a creature past the table.
-std::optional<bool> HasSomeUndead(const int32_t types[7], const CombatContext& c);
+std::optional<bool> HasSomeUndead(const int32_t types[kHeroArmySlots], const CombatContext& c);
 
 // H3Hero::GetLuckBonus(enemy, cursedGround, clamp): 0 on cursed ground or with the Hourglass of the Evil Hour (85)
 // worn by either hero (both skipped with hero flag bit 22); the Luck skill table (the Luck specialty: x (1 + 0.05 *
@@ -65,8 +68,8 @@ std::optional<int32_t> HeroMoraleBonus(const game::HeroState& h, const game::Her
 // armyGroup::getAlignments(towns): the number of different towns (-1 neutral .. 8) among the group's creatures
 // (siege weapons not counted; Conflux elementals 112..115 neutral on RoE maps); towns[town + 1] counts them.
 // nullopt: a creature town outside -1..8.
-std::optional<int32_t> GroupAlignments(const int32_t types[7], int8_t towns[10], const CombatContext& c,
-                                       int32_t mapKind);
+std::optional<int32_t> GroupAlignments(const int32_t types[kHeroArmySlots], int8_t towns[kAlignmentTowns],
+                                       const CombatContext& c, int32_t mapKind);
 
 // armyGroup::getLuck(hero, town, enemyHero, enemyGroup, cursedGround, clamp): 0 on cursed ground or with the
 // Hourglass on either hero; the hero's luck bonus, -1 for devils (54, 55) in the enemy group, +2 in a Rampart with
@@ -78,8 +81,9 @@ std::optional<int32_t> GroupLuck(const game::HeroState* hero, const TownBuilding
 // the hero's morale bonus + 2 - the number of alignments (with mixedAlignments the towns 0, 1, 2, 6, 7 count as one),
 // -1 for undead in the group, +1 for angels (12, 13), -1 for bone/ghost dragons (68, 69) in the enemy group, +1 for
 // building 5 in the town, +2 in a Castle with building 22 built2; clamped to -3..3.
-std::optional<int32_t> GroupMorale(const int32_t types[7], const game::HeroState* hero, const TownBuildings* town,
-                                   const game::HeroState* enemy, const int32_t* enemyTypes, bool cursedGround,
-                                   bool mixedAlignments, bool clamp, const CombatContext& c, const LuckMoraleWorld& w);
+std::optional<int32_t> GroupMorale(const int32_t types[kHeroArmySlots], const game::HeroState* hero,
+                                   const TownBuildings* town, const game::HeroState* enemy, const int32_t* enemyTypes,
+                                   bool cursedGround, bool mixedAlignments, bool clamp, const CombatContext& c,
+                                   const LuckMoraleWorld& w);
 
 }  // namespace h3::combat

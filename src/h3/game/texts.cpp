@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "h3/core/crt.h"
+#include "h3/game/game_ids.h"
 
 namespace h3::game {
 
@@ -55,6 +56,13 @@ struct FileSpec {
     const char* name;
     int first, count;
 };
+
+// Line counts that are content counts.
+constexpr int kTownNamesPerType = 16;  // townname.txt: 16 names per faction
+constexpr int kTownNameRows = kTownTypeCount * kTownNamesPerType;  // 144
+constexpr int kArtifactRows = content::IdTraits<content::ArtifactId>::kOriginalCount;  // 144
+constexpr int kObjectTypeRows = content::IdTraits<content::ObjectType>::kOriginalCount;  // 232
+constexpr int kTerrainRows = content::IdTraits<content::Terrain>::kOriginalCount;  // 10
 
 bool LoadLines(res::ResourceContext& ctx, GameTexts& t, const FileSpec& s) {
     TextFileSlot& slot = t.File(s.id);
@@ -150,9 +158,9 @@ bool SeerHut(res::ResourceContext& ctx, GameTexts& t) {
 // initializePlayerColors GOG 0x5b9370: plcolors.txt lines 0..7, the first letter of each upper-cased in place (CRT
 // toupper), g_colors.
 bool PlayerColors(res::ResourceContext& ctx, GameTexts& t) {
-    if (!LoadLines(ctx, t, {TextFileId::PlayerColors, "plcolors.txt", 0, 8})) return false;
+    if (!LoadLines(ctx, t, {TextFileId::PlayerColors, "plcolors.txt", 0, kPlayerCount})) return false;
     TextFileSlot& slot = t.File(TextFileId::PlayerColors);
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < kPlayerCount; ++i) {
         char* p = slot.res->text.MutableLine(i);
         if (*p >= 'a' && *p <= 'z') *p = char(*p - 'a' + 'A');  // CRT toupper in the C locale
         slot.lines[i] = p;
@@ -206,9 +214,9 @@ bool TownNames(res::ResourceContext& ctx, GameTexts& t) {
     TextTableSlot* s = OpenTable(ctx, t, TextTableId::TownNames, "townname.txt");
     if (!s) return false;
     const res::TextTable& tab = s->res->table;
-    if (tab.Rows() < 144) return false;
-    s->a.resize(144);
-    for (size_t r = 0; r < 144; ++r) s->a[r] = tab.Columns(r) >= 1 ? tab.Cell(r, 0) : kEmptyText;
+    if (tab.Rows() < kTownNameRows) return false;
+    s->a.resize(kTownNameRows);
+    for (size_t r = 0; r < kTownNameRows; ++r) s->a[r] = tab.Columns(r) >= 1 ? tab.Cell(r, 0) : kEmptyText;
     return true;
 }
 
@@ -321,7 +329,7 @@ bool AdventureEventText(res::ResourceContext& ctx, GameTexts& t) {
 // initializeArtifactEventText GOG 0x49e100: artevent.txt held, the line pointers of artifacts 0..143
 // (g_artifactEventText); false when it is missing.
 bool ArtifactEventText(res::ResourceContext& ctx, GameTexts& t) {
-    return LoadLines(ctx, t, {TextFileId::ArtifactEvent, "artevent.txt", 0, 144});
+    return LoadLines(ctx, t, {TextFileId::ArtifactEvent, "artevent.txt", 0, kArtifactRows});
 }
 
 // initializeRandomSignText GOG 0x49e140: randsign.txt held, the line pointers of signs 0..24 (g_randomSignText);
@@ -367,10 +375,10 @@ bool InitializeMineEventText(res::ResourceContext& ctx, GameTexts& t) { return L
 bool InitializeCampaignRegionNames(res::ResourceContext& ctx, GameTexts& t) { return LoadCells(ctx, t, TextTableId::Regions, "regions.txt", 1, 23, 0); }
 
 // initializeTerrainNames GOG 0x5b92a0: terrname.txt lines 0..9; false when the file is missing.
-bool InitializeTerrainNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::TerrainNames, "terrname.txt", 0, 10}); }
+bool InitializeTerrainNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::TerrainNames, "terrname.txt", 0, kTerrainRows}); }
 
 // initializeAdvObjNames GOG 0x5b92d0: objnames.txt lines 0..231 (g_quickViewText); false when the file is missing.
-bool InitializeAdvObjNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::AdvObjNames, "objnames.txt", 0, 232}); }
+bool InitializeAdvObjNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::AdvObjNames, "objnames.txt", 0, kObjectTypeRows}); }
 
 // initializeResourceNames GOG 0x5b9310: restypes.txt lines 0..7; false when the file is missing.
 bool InitializeResourceNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::ResourceNames, "restypes.txt", 0, 8}); }
@@ -379,7 +387,7 @@ bool InitializeResourceNames(res::ResourceContext& ctx, GameTexts& t) { return L
 bool InitializeMineNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::MineNames, "minename.txt", 0, 8}); }
 
 // initializePrimaryStatNames GOG 0x5b93c0: priskill.txt lines 0..3; false when the file is missing.
-bool InitializePrimaryStatNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::PrimaryStatNames, "priskill.txt", 0, 4}); }
+bool InitializePrimaryStatNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::PrimaryStatNames, "priskill.txt", 0, kPrimarySkillCount}); }
 
 // initializeSecondarySkillLevelNames GOG 0x5b93f0: skilllev.txt lines 0..2 (levels) and 3..5 (abbreviations); false when the file is missing.
 bool InitializeSecondarySkillLevelNames(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::SkillLevelNames, "skilllev.txt", 0, 6}); }
@@ -412,7 +420,7 @@ bool InitializeCampaignDialogText(res::ResourceContext& ctx, GameTexts& t) { ret
 bool InitializeCreditsText(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::Credits, "Credits.txt", 1, 2}); }
 
 // initializeTentColorText GOG 0x5b9880: TentColr.txt lines 0..7 (g_borderColorNames); false when the file is missing.
-bool InitializeTentColorText(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::TentColors, "TentColr.txt", 0, 8}); }
+bool InitializeTentColorText(res::ResourceContext& ctx, GameTexts& t) { return LoadLines(ctx, t, {TextFileId::TentColors, "TentColr.txt", 0, kPlayerCount}); }
 
 // initializeCreatureGeneratorNames GOG 0x405d20: crgen1.txt (false when it is missing), lines 0..79 the dwellings'
 // rollover names (g_creatureGenerator1RolloverNames), then crgen4.txt (false when missing), lines 0..1.

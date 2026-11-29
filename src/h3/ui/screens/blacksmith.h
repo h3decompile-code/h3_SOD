@@ -9,14 +9,30 @@
 // ResourceManager::del_Spr_from_Cache (it frees cached sprites nobody references).
 #include <array>
 
+#include "h3/content/ids.h"
+#include "h3/game/town_data.h"
 #include "h3/map/newmap_tail.h"
 #include "h3/ui/screens/adv_popup.h"
 
 namespace h3::ui::screens {
 
+namespace blacksmith_ids {
+using Cr = content::CreatureId;
+using Art = content::ArtifactId;
+constexpr int kBallista = content::Raw(Cr::Ballista), kTent = content::Raw(Cr::FirstAidTent),
+              kCart = content::Raw(Cr::AmmoCart);
+constexpr int kBallistaArt = content::Raw(Art::Ballista), kTentArt = content::Raw(Art::FirstAidTent),
+              kCartArt = content::Raw(Art::AmmoCart);
+}  // namespace blacksmith_ids
 // g_blacksmithMachines (creatures) and the artifacts of g_blacksmithArtifacts, by town type.
-constexpr std::array<int, 9> kBlacksmithMachines{146, 147, 148, 148, 147, 146, 148, 147, 146};
-constexpr std::array<int, 9> kBlacksmithArtifacts{4, 6, 5, 5, 6, 4, 5, 6, 4};
+constexpr std::array<int, game::kTownTypeCount> kBlacksmithMachines{
+    blacksmith_ids::kBallista, blacksmith_ids::kTent, blacksmith_ids::kCart,     // Castle, Rampart, Tower
+    blacksmith_ids::kCart,     blacksmith_ids::kTent, blacksmith_ids::kBallista, // Inferno, Necropolis, Dungeon
+    blacksmith_ids::kCart,     blacksmith_ids::kTent, blacksmith_ids::kBallista};  // Stronghold, Fortress, Conflux
+constexpr std::array<int, game::kTownTypeCount> kBlacksmithArtifacts{
+    blacksmith_ids::kBallistaArt, blacksmith_ids::kTentArt, blacksmith_ids::kCartArt,
+    blacksmith_ids::kCartArt,     blacksmith_ids::kTentArt, blacksmith_ids::kBallistaArt,
+    blacksmith_ids::kCartArt,     blacksmith_ids::kTentArt, blacksmith_ids::kBallistaArt};
 
 class BlacksmithWindow : public AdvPopup {
 public:

@@ -15,11 +15,12 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kArrowTowerType = 0x95, kHypnotizeSpell = 60;
-constexpr uint32_t kDoneFlag = 1u << 26, kFreeAttack = 1u << 16;
+constexpr int32_t kArrowTowerType = Raw(CreatureId::ArrowTower), kHypnotizeSpell = Raw(SpellId::Hypnotize);
+constexpr uint32_t kDoneFlag = kSkipsTurn, kFreeAttack = kNoRetaliation;
 
 bool CannotAttack(const BattleStack& s) {
-    return Incapacitated(s) || (s.info.flags & kStackGone) || s.type == 0x93 || s.type == 0x94;
+    return Incapacitated(s) || (s.info.flags & kStackGone) || IsCreature(s, CreatureId::FirstAidTent) ||
+           IsCreature(s, CreatureId::AmmoCart);
 }
 
 void Initialize(const Battle& b, AiSpellcaster& a, int32_t side) {
@@ -55,7 +56,7 @@ std::optional<bool> AddEnemy(const Battle& b, AiSpellcaster& a, AiEnemyData& sum
         sum.damage = *damage;
         sum.enemy = EncodeAiTarget(enemy);
     }
-    a.enemyCanAttack |= 1u << (uint32_t(e.sideIndex) & 31);
+    a.enemyCanAttack |= 1u << (uint32_t(e.sideIndex) & kBitIndexMask);
     return true;
 }
 
@@ -94,7 +95,8 @@ std::optional<bool> FindEnemyAttacks(const Battle& b, AiSpellcaster& a, const Co
     a.enemyCanAttack = 0;
     a.worstEnemies.fill(AiEnemyData{});
     a.attacks.fill(AiEnemyData{});
-    if (b.stackCount[size_t(a.side)] > 20 || b.stackCount[size_t(a.enemySide)] > kStacksPerSide) return std::nullopt;
+    if (b.stackCount[size_t(a.side)] > kSideStacks || b.stackCount[size_t(a.enemySide)] > kStacksPerSide)
+        return std::nullopt;
     if (!SetMeleeEnemies(b, a, c)) return std::nullopt;
     for (int32_t i = 0; i < b.stackCount[size_t(a.side)]; ++i) {
         const StackRef ours{int8_t(a.side), int8_t(i)};
@@ -147,7 +149,7 @@ std::optional<std::unique_ptr<AiSpellcaster>> MakeAiSpellcaster(Battle& b, Comba
     if (!FindMoveOrder(b)) return fail("findMoveOrder");
     if (!SimulateCombat(b, s, side, false, difficulty, k, c, rng)) return fail("simulateCombat");
     CheckSimulation(b, *a);
-    for (int group = 0; group < 2; ++group)
+    for (int group = 0; group < kSides; ++group)
         if (!FindAiTargets(b, s, group, StackRef{}, false, a->estimate, difficulty, k, c)) return fail("findAITargets");
     if (!FindEnemyAttacks(b, *a, c)) return fail("findEnemyAttacks");
     // The enemy's view: its own parameters, this caster as its enemy caster (not owned).
@@ -172,7 +174,7 @@ bool IsLastAction(const Battle& b, const AiSpellcaster& a) {
     const StackRef current{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
     for (int32_t j = 0; j < b.stackCount[size_t(a.side)]; ++j) {
         const BattleStack& other = b.stacks[size_t(a.side)][size_t(j)];
-        if ((other.info.flags & (kSiegeWeapon | kStackGone)) || Incapacitated(other)) continue;
+        if ((other.info.flags & (uint32_t(kSiegeWeapon) | kStackGone)) || Incapacitated(other)) continue;
         if (other.info.flags & kDoneFlag) continue;
         if (!(current.side == a.side && current.index == j)) return false;
     }
@@ -191,7 +193,7 @@ std::optional<bool> ShouldAttackNow(const Battle& b, const AiSpellcaster& a, Sta
         if (*time == 1 && !*shoots && !(cur.info.flags & kFreeAttack)) return true;
     }
     const BattleStack& e = b.At(enemy);
-    if (!(a.enemyCanAttack & (1u << (uint32_t(e.sideIndex) & 31)))) return false;
+    if (!(a.enemyCanAttack & (1u << (uint32_t(e.sideIndex) & kBitIndexMask)))) return false;
     for (int32_t j = 0; j < b.stackCount[size_t(a.side)]; ++j) {
         const BattleStack& ours = b.stacks[size_t(a.side)][size_t(j)];
         if ((ours.info.flags & kStackGone) || Incapacitated(ours)) continue;
@@ -284,7 +286,7 @@ std::optional<bool> ConsiderAreaEffect(Battle& b, const AiSpellcaster& a, SpellC
     if (!effect) return std::nullopt;
     const int32_t base = sp.power * choice.power + *effect;
     for (int32_t hex = 0; hex < kHexCount; ++hex) {
-        if (hex % 17 == 0 || hex % 17 == 16) continue;
+        if (hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1) continue;
         const std::optional<int32_t> value = AiAreaEffectValue(b, a, choice.spell, base, choice.mastery, hex, c);
         if (!value) return std::nullopt;
         if (*value > choice.value) {

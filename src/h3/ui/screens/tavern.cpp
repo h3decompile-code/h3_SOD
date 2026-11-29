@@ -10,7 +10,7 @@ namespace h3::ui::screens {
 
 namespace {
 constexpr int kTextHeroSummary = 216, kTextRumor = 217;
-
+constexpr int kGold = content::Raw(content::Resource::Gold);
 const char* TavernInfo(const ScreenWorld& w, int line) { return TextLine(w.db->texts, game::TextFileId::TavernInfo, line); }
 
 std::string HeroName(const game::HeroState& h) { return game::HeroNameText(h); }
@@ -41,13 +41,13 @@ TavernWindow::TavernWindow(ScreenWorld& w, int x0, int y0) : AdvPopup(w, x0, y0,
     Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "TPTavern.pcx", 0x800));
     Own(std::make_unique<BitmapBorder>(u, 29, 372, 234, 36, 10, "TPTavDes.pcx", 0x800));
     Own(std::make_unique<BitmapBorder>(u, 7, 478, 381, 19, 13, "TPTavRol.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 70, 297, 62, 68, 8, "TPTavSel.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 160, 297, 62, 68, 9, "TPTavSel.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 70, 297, 62, 68, int(kSelector0), "TPTavSel.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 160, 297, 62, 68, int(kSelector1), "TPTavSel.pcx", 0x800));
     Own(std::make_unique<TextWidget>(u, 0, 20, width, 30, nullptr, "bigfont.fnt", 7, 1, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 35, 188, 326, 80, nullptr, "smalfont.fnt", 1, 2, 1, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 35, 188, 326, 80, nullptr, "smalfont.fnt", 1, int(kRumorText), 1, 0, 8));
     Own(std::make_unique<TextWidget>(u, 29, 271, 233, 30, nullptr, "bigfont.fnt", 7, 3, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 273, 320, 94, 20, nullptr, "smalfont.fnt", 1, 4, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 29, 372, 234, 40, nullptr, "smalfont.fnt", 1, 7, 1, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 273, 320, 94, 20, nullptr, "smalfont.fnt", 1, int(kPrice), 1, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 29, 372, 234, 40, nullptr, "smalfont.fnt", 1, int(kSummary), 1, 0, 8));
     rolloverText = Own(std::make_unique<TextWidget>(u, 7, 478, 381, 20, nullptr, "smalfont.fnt", 1, 14, 1, 0, 8));
     Own(std::make_unique<BitmapBorder>(u, 72, 299, 58, 64, kRecruit0, nullptr, 0x800));
     Own(std::make_unique<BitmapBorder>(u, 162, 299, 58, 64, kRecruit1, nullptr, 0x800));
@@ -86,7 +86,7 @@ void TavernWindow::SetRolloverText(int codeY) {
     case kHire:
         if (world.LocalHuman(world.currentPlayer)) {
             const map::PlayerState& cur = world.game->players[size_t(world.currentPlayer)];
-            if (cur.resources[6] < kHeroGoldCost) {
+            if (cur.resources[kGold] < kHeroGoldCost) {
                 text = TavernInfo(world, 0);
             } else if (cur.heroCount == 8) {
                 char buf[768];
@@ -140,8 +140,8 @@ int TavernWindow::WindowHandler(Message& msg) {
                 selectedRecruit = msg.codeY - kRecruit0;
                 const int32_t recruitId = local.tavernHeroes[size_t(selectedRecruit)];
                 if (recruitId != -1) {
-                    BroadcastMessage(kMsgWidget, kCmdSetStatus, selectedRecruit + 8, kStDrawn);
-                    BroadcastMessage(kMsgWidget, kCmdClearStatus, 9 - selectedRecruit, kStDrawn);
+                    BroadcastMessage(kMsgWidget, kCmdSetStatus, selectedRecruit + kSelector0, kStDrawn);
+                    BroadcastMessage(kMsgWidget, kCmdClearStatus, kSelector1 - selectedRecruit, kStDrawn);
                     tavernHero = recruitId;
                     const std::string summary = HeroSummary(world, world.game->heroes[size_t(recruitId)]);
                     Message m;
@@ -193,24 +193,24 @@ bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
             const std::string text = h3::map::RumourCString(world.game->rumour).value_or(world.game->rumour.text);
             rumour = Format1(world.General(kTextRumor), text.c_str());
             msg.codeX = kCmdSetText;
-            msg.codeY = 2;
+            msg.codeY = TavernWindow::kRumorText;
             msg.text = rumour.c_str();
             window.BroadcastMessage(msg);
         }
         const std::string price = std::to_string(kHeroGoldCost);
         msg.text = price.c_str();
-        msg.codeY = 4;
+        msg.codeY = TavernWindow::kPrice;
         window.BroadcastMessage(msg);
         const map::PlayerState& local = world.game->players[size_t(world.localPlayer)];
         tavernHero = -1;
         int recruit = local.tavernHeroes[0];
         if (recruit == -1) {
-            window.WidgetClearStatus(8, kStDrawn);
+            window.WidgetClearStatus(TavernWindow::kSelector0, kStDrawn);
         } else {
             tavernHero = recruit;
-            window.WidgetClearStatus(9, kStDrawn);
+            window.WidgetClearStatus(TavernWindow::kSelector1, kStDrawn);
             msg.codeX = kCmdSetImage;
-            msg.codeY = 5;
+            msg.codeY = TavernWindow::kRecruit0;
             msg.text = world.Portrait(world.game->heroes[size_t(recruit)].picture, true);
             window.BroadcastMessage(msg);
         }
@@ -219,9 +219,9 @@ bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
         // local human it sets the second portrait's player colours from the portrait name's address.
         if (recruit != -1 && local.tavernHeroes[0] == -1 && msg.codeX == kCmdSetPlayerColors) world.Refuse(__LINE__);
         if (recruit == -1) {
-            window.WidgetClearStatus(9, kStDrawn);
+            window.WidgetClearStatus(TavernWindow::kSelector1, kStDrawn);
         } else {
-            msg.codeY = 6;
+            msg.codeY = TavernWindow::kRecruit1;
             msg.text = world.Portrait(world.game->heroes[size_t(recruit)].picture, true);
             window.BroadcastMessage(msg);
             if (tavernHero == -1) tavernHero = recruit;
@@ -230,7 +230,7 @@ bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
         if (tavernHero != -1) {
             summary = HeroSummary(world, world.game->heroes[size_t(tavernHero)]);
             msg.codeX = kCmdSetText;
-            msg.codeY = 7;
+            msg.codeY = TavernWindow::kSummary;
             msg.text = summary.c_str();
             window.BroadcastMessage(msg);
         }

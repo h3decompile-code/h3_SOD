@@ -350,7 +350,7 @@ int ChatEdit::OnKeyPress(Message& msg) {
     const int key = CharPressed(msg);
     if (key == kKeyEnter) return OnEnter(msg);
     if (key == kKeyEscape) return OnEscape(msg);
-    if (key >= 0x3b && key <= 0x42) return OnFunctionKey(msg, key - 0x3b);
+    if (key >= kKeyF1 && key <= kKeyF1 + 7) return OnFunctionKey(msg, key - kKeyF1);  // F1..F8
     const int result = TextEntry::OnKeyPress(msg);
     UpdateScreen();
     return result;

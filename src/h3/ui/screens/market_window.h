@@ -19,7 +19,12 @@ public:
     enum : int {
         kTitle = 1, kOffer = 2, kLeftIcon = 3, kLeftAmount = 4, kDeal = 5, kSlider = 6, kMaximum = 7, kRightIcon = 11,
         kRightAmount = 12, kLeftCaption = 14, kRightCaption = 15, kTab0 = 16, kStatusBorder = 146, kStatusText = 147,
-        kSell0 = 0x1c, kBuy0 = 0x3f, kCommand = 0x7802
+        kSell0 = 0x1c, kBuy0 = 0x3f, kCommand = 0x7802,
+        // the tab buttons: kTab0 + the window they open (town::MarketWindow)
+        kTabTrade = kTab0 + town::kTradeWindow, kTabGive = kTab0 + town::kGiveWindow,
+        kTabBuyArtifact = kTab0 + town::kBuyWindow, kTabSellArtifact = kTab0 + town::kSellArtifactWindow,
+        kTabSellCreature = kTab0 + town::kSellCreatureWindow,
+        kRecipientCount = 7  // the give window's crests: the other players
     };
     MarketWindow(ScreenWorld& world, town::Market& market, const town::MarketWorld& mw);
     // update(bUpdate): the texts, the widgets' states and, with bUpdate, the window drawn.

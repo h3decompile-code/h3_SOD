@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "h3/core/random.h"
+#include "h3/game/game_ids.h"
 #include "h3/map/newmap.h"
 #include "h3/res/exe_image.h"
 
@@ -54,7 +55,7 @@ std::string PuzzlePieceName(int puzzle, int piece);
 struct PuzzleWorld {
     const PuzzleTables* tables = nullptr;
     std::array<int8_t, kPuzzlePieces> obeliskVisits{};  // game+0x4e3e9: per obelisk, the players who visited (bits)
-    std::array<int8_t, 8> extraPieces{};                // playerData +0x38: pieces won (the seer huts' rewards)
+    std::array<int8_t, game::kPlayerCount> extraPieces{};                // playerData +0x38: pieces won (the seer huts' rewards)
     std::bitset<kPuzzlePieces>* removed = nullptr;     // g_puzzlePiecesRemoved 0x6976e8 (ENG 0x697738), written
     uint32_t* lastSeed = nullptr;                       // sRand's seed (written)
 };

@@ -70,7 +70,7 @@ public:
     bool InitConnection(const char* address, void* comportInfo) override {
         NetSession& n = Net(app);
         n.st.mpNetProtocol = st.mpNetProtocol;
-        return h3::net::InitConnection(n.st, n, address, uint32_t(uintptr_t(comportInfo))) != 0;
+        return h3::net::InitConnection(n.st, n, address, uintptr_t(comportInfo)) != 0;
     }
     // remoteCleanup GOG 0x5544b0 (its network part, then the local one).
     void RemoteCleanup() override {

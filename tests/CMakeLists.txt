@@ -15,14 +15,28 @@ add_executable(h3_unit
     unit/test_transport.cpp
     unit/test_gpu_layout.cpp
     unit/test_menubar.cpp
-    unit/test_hero_name.cpp
     unit/test_player_record.cpp
+
+    unit/test_content.cpp
+    unit/test_model.cpp
+    unit/test_model_play.cpp
+    unit/test_control.cpp
+    unit/test_hero_name.cpp
     unit/test_overlaid_player.cpp
+    unit/test_lang.cpp
+    unit/test_sodsp_overflow.cpp
+    unit/test_sodsp_combat.cpp
+    unit/test_save_records.cpp
+    unit/test_mods.cpp
     ${CMAKE_SOURCE_DIR}/src/app/gpu_layout.cpp
 )
 target_link_libraries(h3_unit PRIVATE h3core)
+if(WIN32)
+    target_link_libraries(h3_unit PRIVATE h3control)
+endif()
 target_include_directories(h3_unit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_definitions(h3_unit PRIVATE ${H3_DATA_DEFS})
+target_compile_definitions(h3_unit PRIVATE ${H3_DATA_DEFS} H3_LANG_DIR="${CMAKE_SOURCE_DIR}/lang"
+                           H3_MOD_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/docs/mod-settings/examples")
 add_test(NAME unit COMMAND h3_unit)
 
 # The call-graph completeness audit (re/notes/audit.md): fails when a port skips one of its original's callees without
@@ -39,9 +53,20 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/scripts/branch_coverage.py --check
                      --ports ${CMAKE_CURRENT_BINARY_DIR}/audit/ports.csv)
     set_tests_properties(audit_branches PROPERTIES FIXTURES_REQUIRED callgraph)
+    # The literal ratchet (docs/coding-style.md): no module may get more unnamed literals or fixed-count limits than
+    # re/audit/literals_baseline.csv.
+    add_test(NAME audit_literals
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/scripts/literal_audit.py
+                     --root ${CMAKE_SOURCE_DIR} --out ${CMAKE_CURRENT_BINARY_DIR}/audit --check)
+    # The mod version's language files (tools/scripts/lang_check.py): every key in en and ru, the same arguments, no
+    # key used in src/ without a text, no unused key.
+    add_test(NAME lang_check
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/scripts/lang_check.py
+                     --root ${CMAKE_SOURCE_DIR} --strict)
 endif()
 
-if(WIN32)
+# The diff tests load the 32-bit Heroes3.exe into their own process: x86 only.
+if(WIN32 AND H3_X86)
     add_executable(h3_difftest
         difftest/main.cpp
         difftest/redzone.cpp
@@ -312,11 +337,23 @@ if(WIN32)
     set_tests_properties(difftest PROPERTIES SKIP_RETURN_CODE 77)  # no game exe
 endif()
 
+# The control API's smoke test (re/notes/mcp-control.md): h3_game started hidden with --control on a test map, its
+# state queried over the pipe, then quit. Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_control_smoke control_smoke.cpp)
+    target_link_libraries(h3_control_smoke PRIVATE h3control)
+    target_include_directories(h3_control_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_control_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_control_smoke h3_game h3_mcp)
+    add_test(NAME control_smoke COMMAND h3_control_smoke $<TARGET_FILE:h3_game> $<TARGET_FILE:h3_mcp>)
+    set_tests_properties(control_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+
 # The HD stand: the HD options' diff tests against the regenerated ENG exe with HD Mod and its packs loaded from a
 # copy of the game folder (H3_HD_DIR). Not in ctest: it needs that copy, and HD's patches change the image globally.
 # It also links every diff test of h3_difftest (their main excepted): with H3_HD_OPTIONS they run against the image
-# with the chosen options' injections (hd_main.cpp).
-if(WIN32)
+# with the chosen options' injections (hd_main.cpp). x86 only, like h3_difftest.
+if(WIN32 AND H3_X86)
     get_target_property(H3_DIFF_SOURCES h3_difftest SOURCES)
     list(FILTER H3_DIFF_SOURCES EXCLUDE REGEX "difftest/main\\.cpp$")
     add_executable(h3_hdstand
@@ -326,8 +363,15 @@ if(WIN32)
         difftest/hd_diff_week.cpp
         ${H3_DIFF_SOURCES}
     )
-    target_link_libraries(h3_hdstand PRIVATE h3core h3app)
+    target_link_libraries(h3_hdstand PRIVATE h3core h3app psapi)
     target_include_directories(h3_hdstand PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(h3_hdstand PRIVATE ${H3_DATA_DEFS} H3_REPO_DIR="${CMAKE_SOURCE_DIR}" H3_HD_STAND)
     target_link_options(h3_hdstand PRIVATE /BASE:0x20000000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE:NO)
+endif()
+
+# The refactoring's whole-game checks: the replay recorder (h3_replay, ctest replays) and the frozen-build oracle
+# (h3_oracle with H3_ORACLE, ctest oracle_*); re/notes/oracle-replay.md. x86 only: the oracle replays the frozen x86
+# original.
+if(WIN32 AND H3_X86)
+    add_subdirectory(oracle)
 endif()

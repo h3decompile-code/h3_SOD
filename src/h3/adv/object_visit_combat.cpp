@@ -253,12 +253,12 @@ int Visit::HumanCombat(int32_t rightPlayer, int32_t rightTown, int32_t rightHero
         // hero::getSecondarySkill(Tactics) of both heroes.
         if (!rightHuman && right && right->secSkill[kTactics] > h.secSkill[kTactics]) {
             combat::AiArmy left;
-            for (int k = 0; k < 7; ++k) {
+            for (int k = 0; k < game::kArmySlotCount; ++k) {
                 left.types[size_t(k)] = h.armyTypes[k];
                 left.counts[size_t(k)] = h.armyCounts[k];
             }
             if (!AiArrangeArmyForCombat(*right, &h, left, cw)) return Refuse("aiArrangeArmyForCombat");
-            for (int k = 0; k < 7; ++k) {
+            for (int k = 0; k < game::kArmySlotCount; ++k) {
                 rightArmy.types[size_t(k)] = right->armyTypes[k];
                 rightArmy.counts[size_t(k)] = right->armyCounts[k];
             }
@@ -412,7 +412,7 @@ std::optional<VisitWorld::HumanBattleResult> Visit::RemoteBattle(const VisitWorl
         g.heroes[size_t(in.rightHero)] = *out.rightHero;
     }
     if (out.leftHero) h = *out.leftHero;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         h.armyTypes[k] = out.leftArmy->types[k];
         h.armyCounts[k] = out.leftArmy->counts[k];
         rightArmy.types[size_t(k)] = out.rightArmy->types[k];
@@ -421,7 +421,7 @@ std::optional<VisitWorld::HumanBattleResult> Visit::RemoteBattle(const VisitWorl
     // With a right hero rightArmyGroup is its own army (a garrison hero's too: town::getArmy): the copy goes there.
     if (in.rightHero >= 0 && size_t(in.rightHero) < g.heroes.size()) {
         game::HeroState& right = g.heroes[size_t(in.rightHero)];
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             right.armyTypes[k] = rightArmy.types[size_t(k)];
             right.armyCounts[k] = rightArmy.counts[size_t(k)];
         }
@@ -455,12 +455,12 @@ int NetDefenderCombatVisit(map::NewMapGame& g, VisitWorld& w, int32_t leftHero, 
 // The battle against an army of the map (guards, a garrison): doCombat with the army as AiArmy, written back.
 int Visit::FightArmy(int32_t rightPlayer, map::Army& army, int& winner) {
     combat::AiArmy a;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         a.types[size_t(i)] = army.types[i];
         a.counts[size_t(i)] = army.counts[i];
     }
     if (DoCombat(rightPlayer, -1, -1, a, -1, winner) != 0) return kNotReproduced;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         army.types[i] = a.types[size_t(i)];
         army.counts[i] = a.counts[size_t(i)];
     }
@@ -491,7 +491,7 @@ int Visit::CombatMonsterEvent(int32_t type, int32_t& number, int32_t type2, int3
     // Skips hero::getPrimarySkillTotal GOG 0x4e5960: the original's first ratio (value * (total + 40) / 40) is
     // overwritten unread by the plain quotient below.
     int32_t armyValue = 0;  // armyGroup::getAIValue
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         if (h.armyTypes[k] == -1) continue;
         if (!creature(h.armyTypes[k])) return Refuse("combatMonsterEvent: a creature past the table");
         armyValue = int32_t(uint32_t(armyValue) + uint32_t(cr[size_t(h.armyTypes[k])].aiValue) * uint32_t(h.armyCounts[k]));
@@ -501,7 +501,7 @@ int Visit::CombatMonsterEvent(int32_t type, int32_t& number, int32_t type2, int3
     for (int t = 5; t > 0 && ratio >= kThresholds[t]; --t) --groups;
     const int32_t chance = g.rng.Range(1, 100);
     if (chance <= 20) --groups;
-    if (chance >= 80 && groups < 7) ++groups;
+    if (chance >= 80 && groups < game::kArmySlotCount) ++groups;
     if (type2 != -1) groups -= groups2;
     if (type3 != -1) groups -= groups3;
     if (groups < 1) groups = 1;
@@ -512,10 +512,10 @@ int Visit::CombatMonsterEvent(int32_t type, int32_t& number, int32_t type2, int3
         a.types[size_t(i)] = type;
         a.counts[size_t(i)] = number / groups + (number % groups > i);
     }
-    const bool elemental = g.mapKind == 0 && type >= 0x70 && type <= 0x73;
+    const bool elemental = g.mapKind == 0 && type >= kAirElemental && type <= kWaterElemental;
     const game::CreatureInfo& c = cr[size_t(type)];
     const int32_t* table = w.own->tables->constants->creatureUpgrades;
-    const bool base = c.town != -1 && c.level >= 0 && c.level < 7 && table[c.town * 14 + c.level] == type;
+    const bool base = c.town != -1 && c.level >= 0 && c.level < game::kDwellingLevelCount && table[c.town * game::kTownCreatureCount + c.level] == type;
     if (!elemental && base && groups > 1 && type2 == -1 && type3 == -1 && g.rng.Range(1, 100) <= 50)
         a.types[size_t(groups / 2)] = game::CreatureUpgrade(type, *w.own->tables);
     int32_t total = groups;
@@ -537,7 +537,7 @@ int Visit::CombatMonsterEvent(int32_t type, int32_t& number, int32_t type2, int3
     if (type2 != -1 || type3 != -1) {
         if (groups >= 7 || groups3 < 0 || groups3 >= 7) return Refuse("combatMonsterEvent: an order past the table");
         const combat::AiArmy copy = a;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < game::kArmySlotCount; ++i) {
             const int k = kReorder[groups][groups3][i];
             a.types[size_t(i)] = copy.types[size_t(k)];
             a.counts[size_t(i)] = copy.counts[size_t(k)];
@@ -549,7 +549,7 @@ int Visit::CombatMonsterEvent(int32_t type, int32_t& number, int32_t type2, int3
     // too: the original drops them, and the monster vanishes when only they survive).
     const bool all = mod::VanishCountsAll(type2, type3);
     int32_t upgraded = 0;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         if (all || a.types[size_t(i)] == type) number = int32_t(uint32_t(number) + uint32_t(a.counts[size_t(i)]));
         if (all && a.types[size_t(i)] != type) upgraded |= a.counts[size_t(i)];
     }

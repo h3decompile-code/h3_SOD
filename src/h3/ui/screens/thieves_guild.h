@@ -24,11 +24,12 @@ public:
     int WindowHandler(Message& msg) override;
     void SetupThievesGuild(int thievesGuilds);
 
-    std::array<int, 8> owners{};       // +0x60
+    std::array<int, game::kPlayerCount> owners{};  // +0x60
     std::unique_ptr<ResourceDisplay> bank;  // +0x80
-    std::array<int, 8> heroOf{};       // g_heroWidgetMap
-    std::array<int, 8> creatureSlot{};  // g_creatureWidgetMap1
-    std::array<std::array<int32_t, 14>, 8> creatureArmy{};  // g_creatureArmies: types, then counts
+    std::array<int, game::kPlayerCount> heroOf{};  // g_heroWidgetMap
+    std::array<int, game::kPlayerCount> creatureSlot{};  // g_creatureWidgetMap1
+    // g_creatureArmies: types, then counts
+    std::array<std::array<int32_t, 2 * game::kArmySlotCount>, game::kPlayerCount> creatureArmy{};
 
 private:
     void SetRolloverText(int codeY);
@@ -45,10 +46,28 @@ int NumThievesGuilds(const ScreenWorld& world, int player);
 // obelisks visited, 6 the heroes' artifacts (backpack and body, war machines counted), 7 the heroes'
 // aiApproximateStrength plus the guarded towns' garrisons (town::hasGarrison), 8 computeDailyGold(p, 1). nullopt: what
 // ComputeDailyGold refuses. sortStats: descending, by swaps (the first of equal values keeps its place).
-bool CategoryStats(const ScreenWorld& world, int category, std::array<int32_t, 8>& value, std::array<int8_t, 8>& index);
-void SortStats(const ScreenWorld& world, std::array<int32_t, 8>& value, std::array<int8_t, 8>& index);
+bool CategoryStats(const ScreenWorld& world, int category, std::array<int32_t, game::kPlayerCount>& value,
+                   std::array<int8_t, game::kPlayerCount>& index);
+void SortStats(const ScreenWorld& world, std::array<int32_t, game::kPlayerCount>& value,
+               std::array<int8_t, game::kPlayerCount>& index);
 
 // The tavern's thieves' guild: the window (numGuilds -1: the local player's guilds) run modally and deleted.
 void RunThievesGuild(ScreenWorld& world, int numGuilds);
+
+// The ids and codes thieves_guild.cpp uses (its anonymous namespace pulls them in; the .cpp's line numbers are recorded
+// by its refusals, so they live here).
+namespace thieves_guild_ids {
+constexpr int kTavern = content::Raw(content::BuildingId::Tavern), kCastle = content::Raw(content::TownType::Castle),
+              kBrotherhood = content::Raw(content::BuildingId::CastleBrotherhoodOfTheSword);
+constexpr int kWood = content::Raw(content::Resource::Wood), kMercury = content::Raw(content::Resource::Mercury),
+              kOre = content::Raw(content::Resource::Ore), kSulfur = content::Raw(content::Resource::Sulfur),
+              kCrystal = content::Raw(content::Resource::Crystal), kGems = content::Raw(content::Resource::Gems),
+              kGold = content::Raw(content::Resource::Gold);
+// CategoryStats' categories (the guild's rows).
+enum : int {
+    kCatTowns = 0, kCatHeroes = 1, kCatGold = 2, kCatWoodOre = 3, kCatRareResources = 4, kCatObelisks = 5,
+    kCatArtifacts = 6, kCatStrength = 7, kCatIncome = 8
+};
+}  // namespace thieves_guild_ids
 
 }  // namespace h3::ui::screens

@@ -71,7 +71,7 @@ std::vector<uint8_t> EndPlacementPhaseMsg();
 
 // What the loop needs beyond the battle.
 struct LoopInputs {
-    std::array<game::HeroState*, 2> heroes{};  // the two heroes as mutable records (spells cost mana)
+    std::array<game::HeroState*, kSides> heroes{};  // the two heroes as mutable records (spells cost mana)
     CombatSearch* search = nullptr;            // the combat pathfinder's search array
     const RetreatWorld* retreat = nullptr;     // aiCheckRetreat's inputs; its difficulty is the game's
     const PathConstants* path = nullptr;

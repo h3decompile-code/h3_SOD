@@ -475,7 +475,7 @@ int LobbyChatEdit::OnKeyPress(Message& msg) {
     const int key = CharPressed(msg);
     if (key == kKeyEnter) return OnEnter(msg);
     if (key == kKeyEscape) return OnEscape(msg);
-    if (key >= 0x3b && key <= 0x42) return OnFunctionKey(msg, key - 0x3b);
+    if (key >= kKeyF1 && key <= kKeyF1 + 7) return OnFunctionKey(msg, key - kKeyF1);  // F1..F8
     const int result = TextEntry::OnKeyPress(msg);
     UpdateScreen();
     return result;
@@ -524,8 +524,8 @@ void HostWaitDialog::Wait(uint32_t from, const char* text) {
     world.rng->Seed(now);
     int creature;
     do {
-        creature = world.rng->Range(0, 111);
-    } while (creature == 0x37 || creature == 0x36);  // the arch devil, the devil
+        creature = world.rng->Range(0, content::Raw(content::CreatureId::ChaosHydra));  // the eight towns' creatures
+    } while (creature == content::Raw(content::CreatureId::ArchDevil) || creature == content::Raw(content::CreatureId::Devil));
     SetupAnimated(text, world.mediumFont, (*world.creatureSprites)[size_t(creature)].c_str(), 0);
     DoModal(false);
 }
@@ -679,8 +679,8 @@ bool LobbyWindow::HandleNetMsg(LobbyMsg& msg, bool& cancel) {
         // CAnimatedDlg::drawWindow's colours: game::getLocalPlayerGamePos GOG 0x4cea20 - outside the hot seat
         // g_localGamePos, this machine's seat as the lobby set it (not the screens' local player). Without a seat (-1)
         // the original takes the 32 colours before g_playerPalette's table (unknown memory): refused.
-        if (lobby.localGamePos < 0 || lobby.localGamePos > 7) sw.Refuse(__LINE__);
-        nw.localPlayer = lobby.localGamePos < 0 || lobby.localGamePos > 7 ? 0 : lobby.localGamePos;
+        if (lobby.localGamePos < 0 || lobby.localGamePos > game::kPlayerCount - 1) sw.Refuse(__LINE__);
+        nw.localPlayer = lobby.localGamePos < 0 || lobby.localGamePos > game::kPlayerCount - 1 ? 0 : lobby.localGamePos;
         nw.mediumFont = ui.GetFont("medfont.fnt");
         HostWaitDialog dlg(ui, nw, n);
         dlg.Wait(msg.DpidFrom(), sw.General(msg.SubType() == kRsLaunchingGame ? kTextHostPreparingGame
@@ -1127,15 +1127,15 @@ void LobbyWindow::OnUpdatePlayerPosMsg(const LobbyMsg& msg) {
         }
         if (p) *p = rec;
     }
-    for (size_t i = 0; i < 8; ++i) computerPlayers[i] = ReadPlayer(msg, 0x3f4 + kPlayerRecordSize * i);
-    for (int i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < game::kPlayerCount; ++i) computerPlayers[i] = ReadPlayer(msg, 0x3f4 + kPlayerRecordSize * i);
+    for (int i = 0; i < game::kPlayerCount; ++i) {
         LobbyPlayer* p = GetPlayerInPos(i);
         if (!p) p = &computerPlayers[size_t(i)];
         if (p->handicap < 0 || p->handicap > 2) {
             lw.Screens().Refuse(__LINE__);  // g_handiText[] past 2
             continue;
         }
-        if (p->playerPos < 0 || p->playerPos > 7) {
+        if (p->playerPos < 0 || p->playerPos > game::kPlayerCount - 1) {
             if (p == &computerPlayers[size_t(i)]) {
                 lw.Screens().Refuse(__LINE__);  // getWidget(playerPos + 207) of a computer seat without a position
                 continue;
@@ -1278,7 +1278,7 @@ bool LobbyWindow::NetPump(Message& msg) {
     if (m.Empty()) return false;
     bool cancel = false;
     const bool redraw = HandleNetMsg(m, cancel);
-    if (redraw && cancel) msg.codeY = 0x7801;
+    if (redraw && cancel) msg.codeY = kReturnCancel;
     return redraw;
 }
 

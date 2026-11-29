@@ -198,12 +198,12 @@ void Dpsd(NetGameState& s, NetGameHost& h, int line) {
 // initConnection GOG 0x5556e0 (the protocol's connection created, the session's connection initialized with it and
 // deleted). Inlined here: dpsd.
 // not ported (the host's): shutDown GOG 0x4f3690
-uint8_t InitConnection(NetGameState& s, NetGameHost& h, const char* addressOrPhone, uint32_t comPortInfo) {
+uint8_t InitConnection(NetGameState& s, NetGameHost& h, const char* addressOrPhone, uintptr_t comPortInfo) {
     if (!CreateDPlayObject(s, h)) {
         Dpsd(s, h, 1867);
         return 0;
     }
-    uint32_t connection = 0;
+    NetConnection connection = 0;
     switch (s.mpNetProtocol) {
     case 2:  // MP_TCP
         connection = h.CreateTcpipConnection(addressOrPhone ? addressOrPhone : "", "TCP/IP Connection");

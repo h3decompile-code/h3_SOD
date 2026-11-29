@@ -7,6 +7,14 @@ namespace h3::campaign {
 
 namespace {
 constexpr size_t kWindow = 512;  // GZ_WINDOW_SIZE: the input and the output windows
+// The gzip member header (RFC 1952).
+constexpr int kGzMagic1 = 0x1f, kGzMagic2 = 0x8b;
+constexpr int kGzDeflated = 8;  // CM: Z_DEFLATED
+constexpr int kGzFlagHeaderCrc = 0x02, kGzFlagExtra = 0x04, kGzFlagName = 0x08, kGzFlagComment = 0x10,
+              kGzFlagReserved = 0xe0;
+constexpr int kGzFixedTail = 6;   // MTIME (4), XFL, OS after the flags
+constexpr int kGzHeaderCrcSize = 2;
+constexpr int kGzTrailerSize = 8;  // CRC32 and ISIZE
 }  // namespace
 
 // TGzInflateBuf::TGzInflateBuf GOG 0x4d6050.
@@ -19,13 +27,13 @@ GzInflateBuf::GzInflateBuf(const uint8_t* data, size_t len) : src_(data), len_(l
     // The magic: a missing or wrong byte is put back and the buffer copies the source ("not ok"); an end of the
     // source before the first byte (magic -1) puts nothing back.
     const int magic = GetC();
-    if (magic != 0x1f) {
+    if (magic != kGzMagic1) {
         if (magic != -1) PutBackC();
         ok_ = false;
         return;
     }
     const int next = GetC();
-    if (next != 0x8b) {
+    if (next != kGzMagic2) {
         if (next != -1) PutBackC();
         PutBackC();
         ok_ = false;
@@ -33,12 +41,12 @@ GzInflateBuf::GzInflateBuf(const uint8_t* data, size_t len) : src_(data), len_(l
     }
     // TGzInflateBuf::TDataError::TDataError GOG 0x4d65e0: thrown at every _mustGetC past the source end, a method
     // other than Z_DEFLATED, or a reserved flag bit.
-    if (MustGetC() != 8) { refused_ = true; return; }
+    if (MustGetC() != kGzDeflated) { refused_ = true; return; }
     const int flags = MustGetC();
-    if (flags < 0 || (flags & 0xe0)) { refused_ = true; return; }
-    for (int skip = 6; skip > 0; --skip)
+    if (flags < 0 || (flags & kGzFlagReserved)) { refused_ = true; return; }
+    for (int skip = kGzFixedTail; skip > 0; --skip)
         if (MustGetC() < 0) { refused_ = true; return; }
-    if (flags & 0x04) {
+    if (flags & kGzFlagExtra) {
         const int lo = MustGetC();
         if (lo < 0) { refused_ = true; return; }
         const int hi = MustGetC();
@@ -46,15 +54,15 @@ GzInflateBuf::GzInflateBuf(const uint8_t* data, size_t len) : src_(data), len_(l
         for (unsigned extra = unsigned(lo) + (unsigned(hi) << 8); extra > 0; --extra)
             if (MustGetC() < 0) { refused_ = true; return; }
     }
-    for (const int bit : {0x08, 0x10})
+    for (const int bit : {kGzFlagName, kGzFlagComment})
         if (flags & bit)
             for (;;) {
                 const int c = MustGetC();
                 if (c < 0) { refused_ = true; return; }
                 if (c == 0) break;
             }
-    if (flags & 0x02)
-        for (int i = 0; i < 2; ++i)
+    if (flags & kGzFlagHeaderCrc)
+        for (int i = 0; i < kGzHeaderCrcSize; ++i)
             if (MustGetC() < 0) { refused_ = true; return; }
     res::zlib::InflateInit2(&z_, -res::zlib::kMaxWbits);
     inflating_ = true;
@@ -118,7 +126,7 @@ bool GzInflateBuf::Underflow() {
                         res::zlib::InflateEnd(&z_);
                         inflating_ = false;
                         // The trailer: _mustGetLong twice (eight _mustGetC, not checked).
-                        for (int i = 0; i < 8; ++i)
+                        for (int i = 0; i < kGzTrailerSize; ++i)
                             if (MustGetC() < 0) return false;
                         break;
                     }

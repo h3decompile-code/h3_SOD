@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/res/exe_image.h"
 #include "h3/res/text.h"
 
@@ -16,13 +17,14 @@ namespace h3::game {
 
 constexpr int kCreatureCount = 150;
 constexpr uint32_t kCreatureTableEng = 0x6703b8;  // in _HD3_Data\Heroes3.exe
+constexpr uint32_t kCreatureShooterFlag = 1u << 2;  // CreatureInfo::flags (H3CreatureInformation +0x10): a shooter
 
 struct CreatureInfo {
     int32_t town = 0, level = 0;
     std::string soundName, defName;  // from the exe
     uint32_t flags = 0;
     std::string nameSingular, namePlural, description;  // from the TXT (cells 0, 1, 23)
-    int32_t cost[7] = {};           // wood, mercury, ore, sulfur, crystal, gems, gold (cells 2..8)
+    int32_t cost[kResourceCount] = {};  // wood, mercury, ore, sulfur, crystal, gems, gold (cells 2..8)
     int32_t fightValue = 0, aiValue = 0, grow = 0;
     int32_t hordeGrow = 0;          // the TXT gives only the low 16 bits (short write), the upper ones are from the exe
     int32_t hitPoints = 0, speed = 0, attack = 0, defence = 0, damageLow = 0, damageHigh = 0, shots = 0, spellCharges = 0;

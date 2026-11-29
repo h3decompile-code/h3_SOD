@@ -13,7 +13,6 @@ namespace h3::adv::visit {
 
 namespace {
 
-constexpr int kWisdom = 7;
 constexpr int32_t kResExperience = 0x11, kResSecondary = 0x14, kResMana = 0x23, kResBadMorale = 0x10,
                   kResGoodMorale = 0xe, kResBadLuck = 0xd, kResGoodLuck = 0xb, kResArtifact = 8, kResSpell = 9,
                   kResMonster = 0x15;
@@ -132,7 +131,7 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
         h.luckBonus = int8_t(h.luckBonus + box.luck);
     }
     if (r.Flush(1) != 0) return kNotReproduced;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kResourceCount; ++k) {
         const int32_t q = box.resources[k];
         if (q == 0) continue;
         if (human) {
@@ -151,7 +150,7 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
         given = true;
     }
     if (r.Flush(1) != 0) return kNotReproduced;
-    if (game::WearsArtifact(h, 0, *w.own->tables)) {
+    if (game::WearsArtifact(h, kSpellbook, *w.own->tables)) {
         for (const int32_t spell : box.spells) {
             if (spell < 0 || spell >= game::kHeroSpellCount) return Refuse("black box: a spell past the spells");
             if (SpellLevel(spell) > int32_t(h.secSkill[kWisdom]) + 2 || h.learnedSpells[spell]) continue;
@@ -167,7 +166,7 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
     map::Army creatures = box.creatures;
     bool joinWindow = false;
     const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
-    for (int p = 0; p < 7; ++p) {
+    for (int p = 0; p < game::kArmySlotCount; ++p) {
         const int32_t type = creatures.types[p];
         const int32_t count = creatures.counts[p];
         if (type == -1) continue;
@@ -182,9 +181,9 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
         }
         // armyGroup::add(type, count, -1): the stack of the type, else the first empty slot.
         int slot = -1;
-        for (int k = 0; k < 7 && slot == -1; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
             if (h.armyTypes[k] == type) slot = k;
-        for (int k = 0; k < 7 && slot == -1; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
             if (h.armyTypes[k] == -1) slot = k;
         if (slot != -1) {
             h.armyTypes[slot] = type;
@@ -284,7 +283,7 @@ int Visit::MapEvent() {
     bool given = false;
     if (GiveBlackBoxReward(text, box, given) != 0) return kNotReproduced;
     if (cell->setup & 0x80000) {
-        cell->flags = uint16_t(cell->flags & 0xefff);
+        cell->flags = uint16_t(cell->flags & uint16_t(~cell_flag::kTrigger));
         cell->setup = 0;
         cell->objectType = 0;  // NOTHING
     }

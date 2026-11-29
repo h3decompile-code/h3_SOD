@@ -1,6 +1,7 @@
 #include "h3/res/loader.h"
 
 #include "h3/res/hsv.h"
+#include "h3/res/res_types.h"
 #include "h3/res/victor.h"
 
 #include <algorithm>
@@ -58,18 +59,18 @@ std::string HexType(int type) {
 std::string MissingTypedResourceText(const char* caller, int type, const char* name) {
     const char* n = nullptr;
     switch (type) {
-    case 0x00: n = "null"; break;
-    case 0x01: n = "data"; break;
-    case 0x02: n = "text"; break;
-    case 0x10: n = "bitmap8"; break;
-    case 0x11: n = "bitmap24"; break;
-    case 0x12: n = "bitmap16"; break;
-    case 0x13: n = "bitmap565"; break;
-    case 0x14: n = "bitmap555"; break;
-    case 0x15: n = "bitmap1555"; break;
-    case 0x30: n = "midi"; break;
-    case 0x50: n = "font"; break;
-    case 0x60: n = "palette"; break;
+    case res_type::kNone: n = "null"; break;
+    case res_type::kData: n = "data"; break;
+    case res_type::kText: n = "text"; break;
+    case res_type::kBitmap: n = "bitmap8"; break;
+    case res_type::kBitmap24: n = "bitmap24"; break;
+    case res_type::kBitmap16: n = "bitmap16"; break;
+    case res_type::kBitmap565: n = "bitmap565"; break;
+    case res_type::kBitmap555: n = "bitmap555"; break;
+    case res_type::kBitmap1555: n = "bitmap1555"; break;
+    case res_type::kMidi: n = "midi"; break;
+    case res_type::kFont: n = "font"; break;
+    case res_type::kPalette: n = "palette"; break;
     }
     return MissingText(caller, n ? n : HexType(type).c_str(), name);
 }
@@ -78,17 +79,17 @@ std::string MissingTypedResourceText(const char* caller, int type, const char* n
 std::string MissingSpriteResourceText(const char* caller, int type, const char* name) {
     const char* n = nullptr;
     switch (type) {
-    case 0x40: n = "sprite"; break;
-    case 0x41: n = "spritedef"; break;
-    case 0x42: n = "creature"; break;
-    case 0x43: n = "advobj"; break;
-    case 0x44: n = "hero"; break;
-    case 0x45: n = "tileset"; break;
-    case 0x46: n = "pointer"; break;
-    case 0x47: n = "interface"; break;
-    case 0x48: n = "sprite frame"; break;
-    case 0x49: n = "combat hero"; break;
-    case 0x4f: n = "advmask"; break;
+    case res_type::kSprite: n = "sprite"; break;
+    case res_type::kSpriteDefinition: n = "spritedef"; break;
+    case res_type::kCreature: n = "creature"; break;
+    case res_type::kAdventureObject: n = "advobj"; break;
+    case res_type::kHero: n = "hero"; break;
+    case res_type::kTileset: n = "tileset"; break;
+    case res_type::kPointer: n = "pointer"; break;
+    case res_type::kInterface: n = "interface"; break;
+    case res_type::kSpriteFrame: n = "sprite frame"; break;
+    case res_type::kCombatHero: n = "combat hero"; break;
+    case res_type::kAdventureMask: n = "advmask"; break;
     }
     return MissingText(caller, n ? n : HexType(type).c_str(), name);
 }
@@ -165,7 +166,7 @@ Palette888 PaletteFromPal(const std::vector<uint8_t>& d) {
 // Reading a palette: disk (ENG) -> LOD -> message box and default.pal.
 bool ReadPalette(ResourceContext& ctx, const char* name, Palette888& out) {
     std::vector<uint8_t> d;
-    if (!ReadFromDisk(ctx, name, d) && !ReadWithFallback(ctx, name, "default.pal", "GetPalette", 0x60, d)) return false;
+    if (!ReadFromDisk(ctx, name, d) && !ReadWithFallback(ctx, name, "default.pal", "GetPalette", res_type::kPalette, d)) return false;
     out = PaletteFromPal(d);
     return true;
 }
@@ -179,9 +180,9 @@ Def* LoadDef(ResourceContext& ctx, const char* name) {
     if (FindCached(ctx, name, d)) return d;
     std::vector<uint8_t> buf;
     if (!ReadFromLods(ctx, LodList::Sprites, name, buf)) {
-        Missing(ctx, "GetSprite", 0x40, name);
+        Missing(ctx, "GetSprite", res_type::kSprite, name);
         if (!ReadFromLods(ctx, LodList::Sprites, name, buf)) {  // repeated lookup of the same name
-            Missing(ctx, "GetSprite", 0x40, name);
+            Missing(ctx, "GetSprite", res_type::kSprite, name);
             return nullptr;
         }
     }
@@ -205,7 +206,7 @@ Pcx8Resource* LoadPcx8(ResourceContext& ctx, const char* name) {
         return Publish(ctx, std::move(res));
     }
     std::vector<uint8_t> d;
-    if (!ReadWithFallback(ctx, name, "default.pcx", "GetBitmap816", 0x10, d)) return nullptr;
+    if (!ReadWithFallback(ctx, name, "default.pcx", "GetBitmap816", res_type::kBitmap, d)) return nullptr;
     auto res = std::make_unique<Pcx8Resource>(name);
     if (!ParsePcx8(d.data(), d.size(), name, ctx.format, res->pcx, FisherPrice(ctx))) return nullptr;
     return Publish(ctx, std::move(res));
@@ -226,7 +227,7 @@ std::unique_ptr<Pcx16Resource> LoadBitmap16(ResourceContext& ctx, const char* na
         p24 = std::move(*p);
     } else {
         std::vector<uint8_t> d;
-        if (!ReadWithFallback(ctx, name, "dfault24.pcx", "GetBitmap16", 0x12, d)) return nullptr;
+        if (!ReadWithFallback(ctx, name, "dfault24.pcx", "GetBitmap16", res_type::kBitmap16, d)) return nullptr;
         if (!ParsePcx24(d.data(), d.size(), name, p24)) return nullptr;
     }
     if (ctx.fisherPrice) AdjustHsvPcx24(p24, 0, 0, p24.width, p24.height, HsvAdjust::FisherPrice());  // Bitmap24Bit::AdjustHSV
@@ -281,7 +282,7 @@ TextTableResource* LoadTextTable(ResourceContext& ctx, const char* name) {
     if (FindCached(ctx, name, r)) return r;
     std::vector<uint8_t> d;
     if (!ReadFromDisk(ctx, name, d) && !ReadFromLods(ctx, LodList::Bitmaps, name, d)) {
-        Missing(ctx, "GetSpreadsheet", 2, name);
+        Missing(ctx, "GetSpreadsheet", res_type::kText, name);
         return nullptr;
     }
     auto res = std::make_unique<TextTableResource>(name);
@@ -293,7 +294,7 @@ TextTableResource* LoadTextTable(ResourceContext& ctx, const char* name) {
 std::unique_ptr<TextFileResource> LoadTextFile(ResourceContext& ctx, const char* name) {
     std::vector<uint8_t> d;
     if (!ReadFromDisk(ctx, name, d) && !ReadFromLods(ctx, LodList::Bitmaps, name, d)) {
-        Missing(ctx, "GetText", 2, name);
+        Missing(ctx, "GetText", res_type::kText, name);
         return nullptr;
     }
     auto res = std::make_unique<TextFileResource>(name);
@@ -316,9 +317,9 @@ SampleResource* LoadSample(ResourceContext& ctx, const char* name) {
     if (!ReadFromDisk(ctx, name, d)) {
         const bool found = ctx.sounds && ctx.sounds->Find(ctx.mode, name, d);
         if (!found) {
-            Missing(ctx, "GetSample", 0x20, name);
+            Missing(ctx, "GetSample", res_type::kSfx, name);
             if (!ctx.sounds || !ctx.sounds->Find(ctx.mode, "default.wav", d)) {
-                Missing(ctx, "GetSample", 0x20, "default.wav");
+                Missing(ctx, "GetSample", res_type::kSfx, "default.wav");
                 return nullptr;
             }
         }
@@ -334,12 +335,12 @@ Font* LoadFont(ResourceContext& ctx, const char* name) {
     if (FindCached(ctx, name, f)) return f;
     std::vector<uint8_t> d;
     if (!ReadFromDisk(ctx, name, d) && !ReadFromLods(ctx, LodList::Bitmaps, name, d)) {
-        Missing(ctx, "GetFont", 0x50, name);
+        Missing(ctx, "GetFont", res_type::kFont, name);
         std::vector<uint8_t> fallback;
         // The default.fnt fallback is broken: if it is found, the original reads the entry by the requested name and
         // crashes.
         if (ReadFromLods(ctx, LodList::Bitmaps, "default.fnt", fallback)) return nullptr;
-        Missing(ctx, "GetFont", 0x50, "default.fnt");
+        Missing(ctx, "GetFont", res_type::kFont, "default.fnt");
         return nullptr;
     }
     std::unique_ptr<Font> font = Font::Parse(name, d.data(), d.size());
@@ -357,7 +358,7 @@ namespace {
 bool RecolourCache(ResourceContext& ctx, bool saturate) {
     for (ResourceItem* it : ctx.cache->MutableItems()) {
         switch (it->Type()) {
-        case 0x12:  // RESOURCE_TYPE_BITMAP16: loaded again, drawn over the cached one
+        case res_type::kBitmap16:  // loaded again, drawn over the cached one
             if (auto* dst = dynamic_cast<Pcx16Resource*>(it)) {
                 const std::unique_ptr<Pcx16Resource> src = LoadBitmap16(ctx, it->Name());
                 if (!src) break;
@@ -369,24 +370,25 @@ bool RecolourCache(ResourceContext& ctx, bool saturate) {
                                     src->pixels.data() + size_t(y) * size_t(src->width), size_t(w) * 2);
             }
             break;
-        case 0x42: case 0x43: case 0x44: case 0x45: case 0x46: case 0x47: case 0x49:  // the sprite types but 0x40
+        case res_type::kCreature: case res_type::kAdventureObject: case res_type::kHero: case res_type::kTileset:
+        case res_type::kPointer: case res_type::kInterface: case res_type::kCombatHero:  // the sprite types but 0x40
             if (auto* d = dynamic_cast<Def*>(it)) {
                 if (saturate) AdjustHsv888(d->pal888, HsvAdjust::FisherPrice());  // TPalette24::AdjustHSV
                 d->pal16 = PaletteFromMasks(d->pal888, ctx.format);  // CSprite::ResetPalette GOG 0x47bc00
             }
             break;
-        case 0x10:  // RESOURCE_TYPE_BITMAP
+        case res_type::kBitmap:
             if (auto* b = dynamic_cast<Pcx8Resource*>(it)) {
                 if (b->pal888Undefined) return false;  // a disk bitmap: its 888 palette was never set
                 if (saturate) AdjustHsv888(b->pcx.pal888, HsvAdjust::FisherPrice());
                 b->pcx.pal16 = PaletteFromMasks(b->pcx.pal888, ctx.format);  // Bitmap816::ResetPalette GOG 0x44fe80
             }
             break;
-        case 0x50:  // RESOURCE_TYPE_FONT: game.pal loaded again (font::SetPalette: a copy)
+        case res_type::kFont:  // game.pal loaded again (font::SetPalette: a copy)
             if (auto* f = dynamic_cast<Font*>(it))
                 if (const std::unique_ptr<Palette565Resource> p = LoadPaletteResource(ctx, "game.pal")) f->SetPalette(p->colors);
             break;
-        case 0x60:  // RESOURCE_TYPE_PALETTE: loaded again, its colours copied
+        case res_type::kPalette:  // loaded again, its colours copied
             if (auto* d = dynamic_cast<Palette565Resource*>(it))
                 if (const std::unique_ptr<Palette565Resource> p = LoadPaletteResource(ctx, it->Name())) d->colors = p->colors;
             break;

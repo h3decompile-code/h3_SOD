@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "h3/game/game_ids.h"
 #include "h3/map/newmap.h"
 #include "h3/town/recruit.h"
 
@@ -20,15 +21,16 @@ struct HeroTables;
 
 namespace h3::town {
 
-// g_deathCreature: what each creature 0..144 becomes (the skeleton, the dragons the bone dragon).
-extern const std::array<int32_t, 145> kDeathCreature;
+// g_deathCreature: what each creature 0..144 becomes (the skeleton; the dragons and the hydras the bone dragon).
+constexpr int kDeathCreatureRows = 145;  // creatures 0..144 (the table stops before the war machines' 145..)
+extern const std::array<int32_t, kDeathCreatureRows> kDeathCreature;
 
 // The window's state: the army brought in (m_armies[0]) and the transformer's own group (m_armies[1], empty at the
 // start), the selected slot.
 struct Transformer {
     ArmyRef army;
-    std::array<int32_t, 7> types{-1, -1, -1, -1, -1, -1, -1};  // m_selectedCreatures (+0xb4)
-    std::array<int32_t, 7> counts{};
+    std::array<int32_t, game::kArmySlotCount> types{-1, -1, -1, -1, -1, -1, -1};  // m_selectedCreatures (+0xb4)
+    std::array<int32_t, game::kArmySlotCount> counts{};
     int32_t selectedGroup = -1, selectedIndex = -1;            // +0x6c, +0x70
     ArmyRef Side(int32_t side) { return side == 0 ? army : ArmyRef{types.data(), counts.data()}; }
 };

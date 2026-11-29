@@ -1019,8 +1019,10 @@ void CraftCampaigns(const std::filesystem::path& maps, const std::string& name, 
 }
 
 std::string LobbyRoot() {
+    // The alias stays outside the lambda: MSVC 14.29 in C++20 loses a block-scope namespace alias declared inside a
+    // lambda of a static initializer in the range-for below (C2653).
+    namespace fs = std::filesystem;
     static std::string root = [] {
-        namespace fs = std::filesystem;
         std::error_code ec;
         const fs::path dir = fs::temp_directory_path(ec) / ("h3_difftest_lobby_" + std::to_string(GetCurrentProcessId()));
         fs::remove_all(dir, ec);

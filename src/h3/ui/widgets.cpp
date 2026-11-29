@@ -7,6 +7,12 @@
 
 namespace h3::ui {
 
+namespace {
+constexpr int kButtonRepeatTimer = 2;  // g_timers slot 2: the button's auto-repeat
+// The creature sprite's walk-boundary sequences (H3API eCreatureAnimation START_MOVING / STOP_MOVING).
+constexpr int kSeqPreWalk = 20, kSeqPostWalk = 21;
+}  // namespace
+
 void SetPlayerPaletteColors(res::Palette16& pal, const res::Palette16& players, int player) {
     std::memcpy(pal.data() + 224, players.data() + player * 32, 32 * sizeof(uint16_t));
 }
@@ -473,9 +479,9 @@ void IconWidget::NextRandomFrame(Random& rng) {
     }
     // cs_walk 0, fidget 1, wait 2, wince 3, defend 4, attack 11..13, range 14..16, prewalk 20, postwalk 21.
     int chosen;
-    if (seqId == 20) {
+    if (seqId == kSeqPreWalk) {
         chosen = 0;
-    } else if (seqId == 21) {
+    } else if (seqId == kSeqPostWalk) {
         chosen = postPostWalkSequence;
     } else {
         static const int kList[11][2] = {{0, 65}, {2, 15}, {4, 5}, {1, 5}, {3, 4}, {11, 1},
@@ -490,11 +496,11 @@ void IconWidget::NextRandomFrame(Random& rng) {
             }
             chosen = kList[pick][0];
         } while (SpriteFrames(*sprite, chosen) <= 0);
-        if (chosen == 0 && seqId != 0 && SpriteFrames(*sprite, 20) > 0) {
-            chosen = 20;
-        } else if (chosen != 0 && seqId == 0 && SpriteFrames(*sprite, 21) > 0) {
+        if (chosen == 0 && seqId != 0 && SpriteFrames(*sprite, kSeqPreWalk) > 0) {
+            chosen = kSeqPreWalk;
+        } else if (chosen != 0 && seqId == 0 && SpriteFrames(*sprite, kSeqPostWalk) > 0) {
             postPostWalkSequence = chosen;
-            chosen = 21;
+            chosen = kSeqPostWalk;
         }
     }
     SetIconSequence(chosen);
@@ -549,7 +555,7 @@ void Button::SetPlayerColors(int player) {
 
 int Button::Main(Message& msg) {
     if (style == kStyleAutoRepeat && (status & kStSelected)) {
-        if (ui.ElapsedSince(ui.timers[2]) > 0) return Deselect(msg);
+        if (ui.ElapsedSince(ui.timers[kButtonRepeatTimer]) > 0) return Deselect(msg);
     }
     if (sleepCount > 0) return 0;
     if (!(status & kStActive)) {
@@ -645,8 +651,8 @@ int Button::Select(Message& msg) {
     msg.id = kMsgWidget;
     msg.codeX = kEvSelect;
     msg.codeY = id;
-    ui.timers[2] = ui.Time() + 60;
-    ui.buttonLeftRightSave = msg.qualifier & 0x300;
+    ui.timers[kButtonRepeatTimer] = ui.Time() + 60;
+    ui.buttonLeftRightSave = msg.qualifier & kModMask;
     return 2;
 }
 
@@ -777,7 +783,7 @@ void Slider::KeyAccel(int f1, int f2, int f3, int f4, int key) {
     DrawPcx8(bitmap->pcx, f3, 0, width, length - knobStart * 2, screen, ScreenX(), ScreenY() + knobStart, false);
     SpriteDrawInterface(*sprite, ui.blend, f4, 0, 0, sw, sh, screen, ScreenX(), ScreenY() + knobPos, false);
     ui.wm->UpdateScreen(ScreenX(), ScreenY(), width, height);
-    ui.timers[2] = ui.Time() + 60;
+    ui.timers[kButtonRepeatTimer] = ui.Time() + 60;
     Changed();
     switch (key) {
     case kKeyKp9: SetState(currentState - pageSize); break;
@@ -793,7 +799,7 @@ void Slider::KeyAccel(int f1, int f2, int f3, int f4, int key) {
     }
     status = static_cast<int16_t>(status & ~kStSelected);
     Draw();
-    while (ui.ElapsedSince(ui.timers[2]) <= 0) {
+    while (ui.ElapsedSince(ui.timers[kButtonRepeatTimer]) <= 0) {
         ui.host->PollSound();
         ui.host->ProcessWindowsMessage();
     }
@@ -803,7 +809,7 @@ void Slider::KeyAccel(int f1, int f2, int f3, int f4, int key) {
 
 int Slider::Main(Message& msg) {
     if (style == kStyleAutoRepeat && (status & kStSelected)) {
-        if (ui.ElapsedSince(ui.timers[2]) > 0) return Deselect(msg);
+        if (ui.ElapsedSince(ui.timers[kButtonRepeatTimer]) > 0) return Deselect(msg);
     }
     if (!(status & kStActive)) {
         if (msg.id != kMsgWidget) return 0;
@@ -938,7 +944,7 @@ int Slider::Select(Message& msg, bool dragging) {
     msg.id = kMsgWidget;
     msg.codeX = kEvSelect;
     msg.codeY = id;
-    ui.timers[2] = ui.Time() + 60;
+    ui.timers[kButtonRepeatTimer] = ui.Time() + 60;
     ui.sliderLeftRightSave = msg.qualifier & kModMask;
     Changed();
     return 2;

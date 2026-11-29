@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/map/newmap_gates_grail.h"
 #include "h3/map/quest_texts.h"
 #include "h3/ui/advmap/adv_cells.h"
@@ -12,7 +13,7 @@ namespace {
 
 // Object types (TAdventureObjectType).
 enum : int32_t {
-    kNothing = 0, kAnchorPoint = 3, kArena = 4, kBorderGuard = 9, kBorderTent = 10, kBuoy = 11, kCloverField = 14,
+    kNothing = 0, kAnchorPoint = 3, kArena = 4, kBorderGuard = 9, kBorderTent = 10, kBuoy = 11, kSwanPond = 14 /* the original's CloverField */,
     kCreatureBank = 16, kGenerator1 = 17, kGenerator4 = 20, kCursedGround = 21, kDeadGuy = 22, kDefenseTower = 23,
     kDerelictShip = 24, kDragonCity = 25, kEvent = 26, kFaerieRing = 28, kFountainOfFortune = 30,
     kFountainOfYouth = 31, kGardenOfRevelation = 32, kGarrison = 33, kHillFort = 35, kHolyGrail = 36,
@@ -22,18 +23,18 @@ enum : int32_t {
     kResource = 79, kSeer = 83, kSepulcher = 84, kShipwreck = 85, kShrine1 = 88, kShrine2 = 89, kShrine3 = 90,
     kSiren = 92, kStables = 94, kTemple = 96, kTrainingGrounds = 100, kTreeOfKnowledge = 102, kUniversity = 104,
     kWagon = 105, kWarSchool = 107, kWarriorTomb = 108, kWaterWheel = 109, kWateringHole = 110, kWindmill = 112,
-    kWitchHut = 113, kBorderGate = 212, kQuestGuard = 215, kCloverField2 = 222, kEvilFog = 224,
+    kWitchHut = 113, kBorderGate = 212, kQuestGuard = 215, kCloverField = 222, kEvilFog = 224,
     kFavorableWinds = 225, kFieryFields = 226, kHolyGround = 227, kLucidPools = 228, kMagicClouds = 229,
     kRocklands = 231, kObjectTypeCount = 232,
 };
 
 // GlobalInfoFlags.
 enum : int {
-    kInfoBuoy = 0, kInfoCloverField, kInfoFaerieRing, kInfoFountainOfFortune, kInfoGardenOfRevelation,
+    kInfoBuoy = 0, kInfoSwanPond, kInfoFaerieRing, kInfoFountainOfFortune, kInfoGardenOfRevelation,
     kInfoTrainingGrounds, kInfoLibrary, kInfoDefenseTower, kInfoMercCamp, kInfoMagicSchool, kInfoWarSchool,
     kInfoPowerSchool, kInfoWitchHut, kInfoFountainOfYouth, kInfoHillFort, kInfoMagicSpring, kInfoMermaid,
     kInfoRallyFlag, kInfoTreeOfKnowledge, kInfoShrine1, kInfoShrine2, kInfoShrine3, kInfoIdolOfFortune, kInfoTemple,
-    kInfoUniversity, kInfoMagicWell, kInfoOasis, kInfoWateringHole,
+    kInfoUniversity, kInfoMagicWell, kInfoOasis, kInfoWateringHole, kInfoFlagCount,  // 28 rows of xtrainfo.txt
 };
 
 // genrltxt.txt lines.
@@ -49,6 +50,39 @@ enum : int {
     kVisitPowerSchool = 4, kVisitTreeOfKnowledge = 5, kVisitLibrary = 6, kVisitArena = 7, kVisitMagicSchool = 8,
     kVisitWarSchool = 9,
 };
+
+// Quest types (EQuestType, homm3-decomp quest.h).
+enum : int32_t {
+    kQuestExperience = 1, kQuestPrimarySkills = 2, kQuestDefeatHero = 3, kQuestDefeatMonster = 4, kQuestArtifacts = 5,
+    kQuestCreatures = 6, kQuestResources = 7, kQuestBeHero = 8, kQuestBelongToPlayer = 9,
+};
+
+// The m_advCommand values processHover chooses (EAdvCommand, homm3-decomp advmgr.h).
+enum : int32_t {
+    kCommandNone = -1, kCommandMoveHero = 1, kCommandViewHero = 2, kCommandViewTown = 3, kCommandSelectHero = 4,
+    kCommandSelectTown = 5, kCommandShipyard = 8,
+};
+
+// The creature-bank name rows (creature_bank_types.h) of the banks that are objects of their own.
+constexpr int kBankShipwreck = 7, kBankDerelictShip = 8, kBankSepulcher = 9, kBankDragonCity = 10;
+
+// minename.txt: rows 0..6 by mine type, row 7 the abandoned mine.
+constexpr int kAbandonedMineRow = 7;
+
+// NewmapCell +0x08 extraInfo fields the texts read (homm3-decomp mapcell.h, ExtraInfoUnion's arms).
+constexpr uint32_t kExtraIdMask = 0x1f;                 // bits 0..4: the object's id (getItemId)
+constexpr int kExtraVisitedShift = 5;                   // bits 5..12: the players who know the cell (m_visited)
+constexpr uint32_t kExtraVisitedMask = 0xff;
+constexpr int kExtraSpringFullBit = 6;                  // type_magic_spring_info::m_full
+constexpr int kExtraGardenFullBit = 10;                 // type_garden_info::m_full
+constexpr int kExtraBankIndexShift = 13;                // type_creature_bank_info::m_index (12 bits)
+constexpr uint32_t kExtraBankIndexMask = 0xfff;
+constexpr uint32_t kExtraBankEmpty = 0x02000000;        // type_creature_bank_info::m_empty (bit 25)
+constexpr uint32_t kExtraWitchHutNoSkill = 0x000fe000;  // WitchHutNoSkillMask: the skill bits 13..19 all set
+constexpr int kExtraWindmillAmountShift = 13;           // type_windmill_info::m_amount (4 bits)
+constexpr uint32_t kExtraWindmillAmountMask = 0xf;
+constexpr uint32_t kExtraWaterWheelGoldMask = 0x1f;     // type_water_wheel_info::m_gold
+constexpr uint32_t kExtraMonsterCountMask = 0xfff;      // MonsterInfo::m_qty
 
 constexpr size_t kTextSize = 768;  // g_text
 const char* const kSeparator = " ";
@@ -78,10 +112,10 @@ struct Ctx {
         return table[i];
     }
     const char* ObjectName(int type) const { return Entry<kObjectTypeCount>(t.objectNames, type); }
-    const char* InfoName(int flag) const { return Entry<28>(t.infoNames, flag); }
-    const char* OwnedBy(int owner) const { return Entry<8>(t.ownedBy, owner); }
+    const char* InfoName(int flag) const { return Entry<kInfoFlagCount>(t.infoNames, flag); }
+    const char* OwnedBy(int owner) const { return Entry<kPlayerCount>(t.ownedBy, owner); }
     bool InfoFlag(int flag, int player) const {
-        if (player < 0 || player >= 8) return false;
+        if (player < 0 || player >= kPlayerCount) return false;
         return (w.game->visits.infoFlags[size_t(flag)] & (1 << player)) != 0;
     }
     const map::MapObjects& Objects() const { return w.game->map.map.objects; }
@@ -102,17 +136,17 @@ std::string InfoText(const Ctx& c, int flag) {
 
 // ExtraInfoUnion::playerKnowsCell: the visited-player bits 5..12.
 bool PlayerKnowsCell(uint32_t extra, int player) {
-    if (int16_t(player) < 0 || int16_t(player) >= 8) return false;
-    return ((extra >> 5) & 0xff & (1u << int16_t(player))) != 0;
+    if (int16_t(player) < 0 || int16_t(player) >= kPlayerCount) return false;
+    return ((extra >> kExtraVisitedShift) & kExtraVisitedMask & (1u << int16_t(player))) != 0;
 }
 
-int ItemId(uint32_t extra) { return int(extra & 0x1f); }
+int ItemId(uint32_t extra) { return int(extra & kExtraIdMask); }
 
 uint32_t HeroVisits(const game::HeroState& hero, int which) { return hero.visitedObjects[which]; }
 
 bool OnSameTeam(const AdvMapWorld& w, int a, int b) {
     if (a < 0 || b < 0) return false;
-    if (a >= 8 || b >= 8) throw Undefined();
+    if (a >= kPlayerCount || b >= kPlayerCount) throw Undefined();
     return w.game->map.header.U8(0x0d + size_t(a)) == w.game->map.header.U8(0x0d + size_t(b));
 }
 
@@ -139,12 +173,12 @@ std::string CreatureBankText(const Ctx& c, const HoverCell& cell, int type, int 
         return s;
     }
     const std::vector<map::CreatureBank>& banks = c.w.game->lists.creatureBanks;
-    const size_t index = (cell.extra >> 13) & 0xfff;
+    const size_t index = (cell.extra >> kExtraBankIndexShift) & kExtraBankIndexMask;
     if (index >= banks.size()) throw Undefined();
     const map::Army& guards = banks[index].guards;
     bool has = false;
     for (int32_t g : guards.types) has = has || g != -1;
-    if ((cell.extra & 0x02000000) || !has) {
+    if ((cell.extra & kExtraBankEmpty) || !has) {
         s += c.General(kTextVisited);
     } else if (showFullList) {
         s += ArmyHelpText(c.t, guards, true);
@@ -163,7 +197,7 @@ std::string MineText(const Ctx& c, const HoverCell& cell, int player, bool showF
     if (cell.extra >= mines.size()) throw Undefined();
     const map::Mine& m = mines[cell.extra];
     const int owner = int8_t(m.owner), type = int8_t(m.type);
-    std::string s = Ctx::Entry<8>(c.t.mines, m.abandoned ? 7 : type);
+    std::string s = Ctx::Entry<8>(c.t.mines, m.abandoned ? kAbandonedMineRow : type);
     if (owner != -1) {
         s += separator;
         s += c.OwnedBy(owner);
@@ -237,7 +271,7 @@ std::string WitchHutText(const Ctx& c, const HoverCell& cell, const char* separa
                          const char* separator2 = kSeparator) {
     std::string s = c.ObjectName(kWitchHut);
     if (!cell.trigger) return s;
-    if ((cell.extra & 0x000fe000) == 0x000fe000) return s;
+    if ((cell.extra & kExtraWitchHutNoSkill) == kExtraWitchHutNoSkill) return s;
     if (PlayerKnowsCell(cell.extra, c.h.netLocalGamePos)) {
         const int skill = int32_t(cell.extra << 12) >> 25;  // signed bits 13..19
         if (!c.t.skills || skill < 0 || size_t(skill) >= c.t.skills->size()) throw Undefined();
@@ -272,14 +306,14 @@ std::string KnownCellText(const Ctx& c, const HoverCell& cell, int type, const c
     case kWaterWheel:
         if (PlayerKnowsCell(cell.extra, c.h.netLocalGamePos)) {
             s += separator;
-            const int16_t gold = int16_t((cell.extra & 0x1f) * 500);
+            const int16_t gold = int16_t((cell.extra & kExtraWaterWheelGoldMask) * 500);
             s += c.General(gold == 0 ? kTextVisited : kTextUnvisited);
         }
         break;
     case kWindmill:
         if (PlayerKnowsCell(cell.extra, c.h.netLocalGamePos)) {
             s += separator;
-            s += c.General(((cell.extra >> 13) & 0xf) == 0 ? kTextVisited : kTextUnvisited);
+            s += c.General(((cell.extra >> kExtraWindmillAmountShift) & kExtraWindmillAmountMask) == 0 ? kTextVisited : kTextUnvisited);
         }
         break;
     }
@@ -310,7 +344,7 @@ int SpecialTerrain(const Ctx& c, const HoverCell& cell) {
         if (obj >= o.objects.size() || o.objects[obj].templateIndex >= o.templates.size()) throw Undefined();
         const int32_t t = o.templates[o.objects[obj].templateIndex].type;
         switch (t) {
-        case kCursedGround: case kMagicPlains: case kHolyGround: case kEvilFog: case kCloverField2:
+        case kCursedGround: case kMagicPlains: case kHolyGround: case kEvilFog: case kCloverField:
         case kFavorableWinds: case kLucidPools: case kFieryFields: case kRocklands: case kMagicClouds:
             return t;
         }
@@ -349,7 +383,7 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
     case kBorderGuard:
     case kBorderTent: {
         const int color = cell.cell->objectSubtype;
-        std::string s = Ctx::Entry<8>(c.t.tentColors, color);
+        std::string s = Ctx::Entry<kPlayerCount>(c.t.tentColors, color);
         s += " ";
         s += c.ObjectName(cell.type == kBorderTent ? kBorderTent : cell.type);
         if (cell.type == kBorderTent && cell.trigger)
@@ -357,10 +391,10 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
         return s;
     }
     case kBuoy:
-        return InfoAndHero(c, cell, kBuoy, kInfoBuoy, hero ? std::optional<bool>((hero->flags & 0x4) != 0) : std::nullopt);
-    case kCloverField:
-        return InfoAndHero(c, cell, kCloverField, kInfoCloverField,
-                           hero ? std::optional<bool>((hero->flags & 0x8) != 0) : std::nullopt);
+        return InfoAndHero(c, cell, kBuoy, kInfoBuoy, hero ? std::optional<bool>((hero->flags & adv::hero_flag::kBuoy) != 0) : std::nullopt);
+    case kSwanPond:
+        return InfoAndHero(c, cell, kSwanPond, kInfoSwanPond,
+                           hero ? std::optional<bool>((hero->flags & adv::hero_flag::kSwanPond) != 0) : std::nullopt);
     case kCreatureBank:
         return CreatureBankText(c, cell, cell.cell->objectSubtype, c.h.curWatchPlayer, false);
     case kGenerator1:
@@ -385,13 +419,13 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
                            hero ? std::optional<bool>((HeroVisits(*hero, kVisitDefenseTower) & (1u << ItemId(cell.extra))) != 0)
                                 : std::nullopt);
     case kDerelictShip:
-        return CreatureBankText(c, cell, 8, c.h.curWatchPlayer, false);  // CREATURE_BANK_DERELICT
+        return CreatureBankText(c, cell, kBankDerelictShip, c.h.curWatchPlayer, false);  // CREATURE_BANK_DERELICT
     case kSepulcher:
-        return CreatureBankText(c, cell, 9, c.h.curWatchPlayer, false);  // CREATURE_BANK_SEPULCHER
+        return CreatureBankText(c, cell, kBankSepulcher, c.h.curWatchPlayer, false);  // CREATURE_BANK_SEPULCHER
     case kShipwreck:
-        return CreatureBankText(c, cell, 7, c.h.curWatchPlayer, false);  // CREATURE_BANK_SHIPWRECK
+        return CreatureBankText(c, cell, kBankShipwreck, c.h.curWatchPlayer, false);  // CREATURE_BANK_SHIPWRECK
     case kDragonCity:
-        return CreatureBankText(c, cell, 10, c.h.curWatchPlayer, false);  // CREATURE_BANK_DRAGON
+        return CreatureBankText(c, cell, kBankDragonCity, c.h.curWatchPlayer, false);  // CREATURE_BANK_DRAGON
     case kQuestGuard: {
         const std::vector<map::QuestGuard>& guards = c.Objects().questGuards;
         if (cell.extra >= guards.size()) throw Undefined();
@@ -405,17 +439,18 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
     }
     case kFaerieRing:
         return InfoAndHero(c, cell, kFaerieRing, kInfoFaerieRing,
-                           hero ? std::optional<bool>((hero->flags & 0x2000) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & adv::hero_flag::kFaerieRing) != 0) : std::nullopt);
     case kFountainOfFortune: {
         std::string s = c.ObjectName(kFountainOfFortune);
         if (!cell.trigger) return s;
         if (PlayerKnowsCell(cell.extra, c.h.curWatchPlayer)) s += InfoText(c, kInfoFountainOfFortune);
-        if (hero) s += VisitedText(c, (hero->flags & (0x20 | 0x08000000 | 0x10000000 | 0x20000000)) != 0);
+        if (hero) s += VisitedText(c, (hero->flags & (adv::hero_flag::kFountainLuckMinus1 | adv::hero_flag::kFountainLuck1 |
+                                          adv::hero_flag::kFountainLuck2 | adv::hero_flag::kFountainLuck3)) != 0);
         return s;
     }
     case kFountainOfYouth:
         return InfoAndHero(c, cell, kFountainOfYouth, kInfoFountainOfYouth,
-                           hero ? std::optional<bool>((hero->flags & 0x4000) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & adv::hero_flag::kFountainOfYouth) != 0) : std::nullopt);
     case kGardenOfRevelation:
         return InfoAndHero(
             c, cell, kGardenOfRevelation, kInfoGardenOfRevelation,
@@ -434,7 +469,7 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
     }
     case kIdolOfFortune:
         return InfoAndHero(c, cell, kIdolOfFortune, kInfoIdolOfFortune,
-                           hero ? std::optional<bool>((hero->flags & (0x02000000 | 0x10)) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & (adv::hero_flag::kIdolLuck | adv::hero_flag::kIdolMorale)) != 0) : std::nullopt);
     case kLeanTo: {
         std::string s = c.ObjectName(kLeanTo);
         if (cell.trigger && hero)
@@ -465,37 +500,37 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
         if (c.InfoFlag(kInfoMagicSpring, c.thisPlayer)) s += InfoText(c, kInfoMagicSpring);
         if (hero) {
             const bool visited = (vis.players[size_t(c.thisPlayer)].springs & (1u << ItemId(cell.extra))) != 0;
-            s += VisitedText(c, visited && !((cell.extra >> 6) & 1));
+            s += VisitedText(c, visited && !((cell.extra >> kExtraSpringFullBit) & 1));
         }
         return s;
     }
     case kMagicWell:
         return InfoAndHero(c, cell, kMagicWell, kInfoMagicWell,
-                           hero ? std::optional<bool>((hero->flags & 0x1) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & adv::hero_flag::kWell) != 0) : std::nullopt);
     case kMercCamp:
         return InfoAndHero(c, cell, kMercCamp, kInfoMercCamp,
                            hero ? std::optional<bool>((HeroVisits(*hero, kVisitMercCamp) & (1u << ItemId(cell.extra))) != 0)
                                 : std::nullopt);
     case kMermaid:
         return InfoAndHero(c, cell, kMermaid, kInfoMermaid,
-                           hero ? std::optional<bool>((hero->flags & 0x8000) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & adv::hero_flag::kMermaid) != 0) : std::nullopt);
     case kMine:
         return MineText(c, cell, c.thisPlayer, false);
     case kMonster: {
         if (!cell.trigger) throw Undefined();  // the original leaves g_text as the last user of the buffer left it
-        return std::string(ArmySizeName(c.t, int(cell.extra & 0xfff), 1)) + " " +
+        return std::string(ArmySizeName(c.t, int(cell.extra & kExtraMonsterCountMask), 1)) + " " +
                ArmyNameOf(c.t, cell.cell->objectSubtype, 2);
     }
     case kMysticalGarden: {
         std::string s = c.ObjectName(kMysticalGarden);
         if (cell.trigger) {
             const bool visited = (vis.players[size_t(c.thisPlayer)].gardens & (1u << ItemId(cell.extra))) != 0;
-            s += VisitedText(c, visited && !((cell.extra >> 10) & 1));
+            s += VisitedText(c, visited && !((cell.extra >> kExtraGardenFullBit) & 1));
         }
         return s;
     }
     case kOasis:
-        return InfoAndHero(c, cell, kOasis, kInfoOasis, hero ? std::optional<bool>((hero->flags & 0x80) != 0) : std::nullopt);
+        return InfoAndHero(c, cell, kOasis, kInfoOasis, hero ? std::optional<bool>((hero->flags & adv::hero_flag::kOasis) != 0) : std::nullopt);
     case kObelisk: {
         std::string s = c.ObjectName(kObelisk);
         if (cell.trigger) {
@@ -518,7 +553,7 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
     }
     case kRallyFlag:
         return InfoAndHero(c, cell, kRallyFlag, kInfoRallyFlag,
-                           hero ? std::optional<bool>((hero->flags & 0x10000) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & adv::hero_flag::kRallyFlag) != 0) : std::nullopt);
     case kResource:
         return Ctx::Entry<8>(c.t.resources, cell.cell->objectSubtype);
     case kSeer: {
@@ -546,17 +581,17 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
         return ShrineText(c, cell, kInfoShrine3);
     case kSiren: {
         std::string s = c.ObjectName(kSiren);
-        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & 0x100000) != 0);
+        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & adv::hero_flag::kSirens) != 0);
         return s;
     }
     case kStables: {
         std::string s = c.ObjectName(kStables);
-        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & 0x2) != 0);
+        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & adv::hero_flag::kStables) != 0);
         return s;
     }
     case kTemple:
         return InfoAndHero(c, cell, kTemple, kInfoTemple,
-                           hero ? std::optional<bool>((hero->flags & (0x04000000 | 0x100)) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & (adv::hero_flag::kTempleDay7 | adv::hero_flag::kTemple)) != 0) : std::nullopt);
     case kObjectTown: {
         if (cell.extra >= c.w.game->towns.size()) throw Undefined();
         const char* typeName = Ctx::Entry<10>(c.t.townTypes, cell.cell->objectSubtype + 1);
@@ -582,7 +617,7 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
                                 : std::nullopt);
     case kWateringHole:
         return InfoAndHero(c, cell, kWateringHole, kInfoWateringHole,
-                           hero ? std::optional<bool>((hero->flags & 0x40) != 0) : std::nullopt);
+                           hero ? std::optional<bool>((hero->flags & adv::hero_flag::kWateringHole) != 0) : std::nullopt);
     case kWitchHut:
         return WitchHutText(c, cell);
     default:
@@ -612,7 +647,7 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
     };
     // g_currentPlayer's visit words (the acting player: the local human whose right click this is).
     const int current = c.w.currentPlayer;
-    if (current < 0 || current >= 8) throw Undefined();
+    if (current < 0 || current >= kPlayerCount) throw Undefined();
     const auto& curVis = vis.players[size_t(current)];
     switch (cell.type) {
     case kNothing:
@@ -620,7 +655,7 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
     case kEvent:
     case kHolyGrail: {
         const int special = SpecialTerrain(c, cell);
-        std::string s = special == kNothing ? Ctx::Entry<10>(c.t.terrainNames, cell.cell->terrain) : c.ObjectName(special);
+        std::string s = special == kNothing ? Ctx::Entry<kTerrainCount>(c.t.terrainNames, cell.cell->terrain) : c.ObjectName(special);
         map::DigContext dc;
         dc.objects = &c.Objects();
         dc.heroes = &c.w.game->heroes;
@@ -641,15 +676,15 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
     case kBorderGuard:
     case kBorderTent: {
         const int color = cell.cell->objectSubtype;
-        std::string s = Ctx::Entry<8>(c.t.tentColors, color);
+        std::string s = Ctx::Entry<kPlayerCount>(c.t.tentColors, color);
         s += " ";
         s += c.ObjectName(cell.type);
         if (cell.type == kBorderTent && cell.trigger)
             s += VisitedText(c, (vis.keymasters[size_t(color)] & c.playerBit) != 0);
         return s;
     }
-    case kBuoy: return InfoAndHero(c, cell, kBuoy, kInfoBuoy, heroVisit(0x4));
-    case kCloverField: return InfoAndHero(c, cell, kCloverField, kInfoCloverField, heroVisit(0x8));
+    case kBuoy: return InfoAndHero(c, cell, kBuoy, kInfoBuoy, heroVisit(adv::hero_flag::kBuoy));
+    case kSwanPond: return InfoAndHero(c, cell, kSwanPond, kInfoSwanPond, heroVisit(adv::hero_flag::kSwanPond));
     case kCreatureBank:  // getCreatureBankHelpText GOG 0x40d3f0
         return CreatureBankText(c, cell, cell.cell->objectSubtype, c.h.curWatchPlayer, true, kQuickNewLine);
     case kGenerator1:
@@ -669,10 +704,10 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
         return s;
     }
     case kDefenseTower: return InfoAndHero(c, cell, kDefenseTower, kInfoDefenseTower, heroItemVisit(kVisitDefenseTower));
-    case kDerelictShip: return CreatureBankText(c, cell, 8, c.h.curWatchPlayer, true, kQuickSeparator);
-    case kSepulcher: return CreatureBankText(c, cell, 9, c.h.curWatchPlayer, true, kQuickSeparator);
-    case kShipwreck: return CreatureBankText(c, cell, 7, c.h.curWatchPlayer, true, kQuickSeparator);
-    case kDragonCity: return CreatureBankText(c, cell, 10, c.h.curWatchPlayer, true, kQuickSeparator);
+    case kDerelictShip: return CreatureBankText(c, cell, kBankDerelictShip, c.h.curWatchPlayer, true, kQuickSeparator);
+    case kSepulcher: return CreatureBankText(c, cell, kBankSepulcher, c.h.curWatchPlayer, true, kQuickSeparator);
+    case kShipwreck: return CreatureBankText(c, cell, kBankShipwreck, c.h.curWatchPlayer, true, kQuickSeparator);
+    case kDragonCity: return CreatureBankText(c, cell, kBankDragonCity, c.h.curWatchPlayer, true, kQuickSeparator);
     case kQuestGuard: {  // TQuestGuard::getQuickInfoText GOG 0x572e40
         const std::vector<map::QuestGuard>& guards = c.Objects().questGuards;
         if (cell.extra >= guards.size()) throw Undefined();
@@ -684,15 +719,16 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
         }
         return s;
     }
-    case kFaerieRing: return InfoAndHero(c, cell, kFaerieRing, kInfoFaerieRing, heroVisit(0x2000));
+    case kFaerieRing: return InfoAndHero(c, cell, kFaerieRing, kInfoFaerieRing, heroVisit(adv::hero_flag::kFaerieRing));
     case kFountainOfFortune: {
         std::string s = c.ObjectName(kFountainOfFortune);
         if (!cell.trigger) return s;
         if (PlayerKnowsCell(cell.extra, c.h.curWatchPlayer)) s += InfoText(c, kInfoFountainOfFortune);
-        if (hero) s += VisitedText(c, (hero->flags & (0x20 | 0x08000000 | 0x10000000 | 0x20000000)) != 0);
+        if (hero) s += VisitedText(c, (hero->flags & (adv::hero_flag::kFountainLuckMinus1 | adv::hero_flag::kFountainLuck1 |
+                                          adv::hero_flag::kFountainLuck2 | adv::hero_flag::kFountainLuck3)) != 0);
         return s;
     }
-    case kFountainOfYouth: return InfoAndHero(c, cell, kFountainOfYouth, kInfoFountainOfYouth, heroVisit(0x4000));
+    case kFountainOfYouth: return InfoAndHero(c, cell, kFountainOfYouth, kInfoFountainOfYouth, heroVisit(adv::hero_flag::kFountainOfYouth));
     case kGardenOfRevelation:
         return InfoAndHero(c, cell, kGardenOfRevelation, kInfoGardenOfRevelation, heroItemVisit(kVisitGardenOfRevelation));
     case kHillFort: return InfoAndHero(c, cell, kHillFort, kInfoHillFort, std::nullopt);
@@ -705,7 +741,7 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
         if (!s) throw Undefined();
         return *s;
     }
-    case kIdolOfFortune: return InfoAndHero(c, cell, kIdolOfFortune, kInfoIdolOfFortune, heroVisit(0x02000000 | 0x10));
+    case kIdolOfFortune: return InfoAndHero(c, cell, kIdolOfFortune, kInfoIdolOfFortune, heroVisit(adv::hero_flag::kIdolLuck | adv::hero_flag::kIdolMorale));
     case kLeanTo: {
         std::string s = c.ObjectName(kLeanTo);
         if (cell.trigger && hero) {
@@ -739,23 +775,23 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
         if (c.InfoFlag(kInfoMagicSpring, c.thisPlayer)) s += InfoText(c, kInfoMagicSpring);
         if (hero) {
             const bool visited = (curVis.springs & (1u << ItemId(cell.extra))) != 0;
-            s += VisitedText(c, visited && !((cell.extra >> 6) & 1));  // NewmapCell::magicSpringIsFull
+            s += VisitedText(c, visited && !((cell.extra >> kExtraSpringFullBit) & 1));  // NewmapCell::magicSpringIsFull
         }
         return s;
     }
-    case kMagicWell: return InfoAndHero(c, cell, kMagicWell, kInfoMagicWell, heroVisit(0x1));
+    case kMagicWell: return InfoAndHero(c, cell, kMagicWell, kInfoMagicWell, heroVisit(adv::hero_flag::kWell));
     case kMercCamp: return InfoAndHero(c, cell, kMercCamp, kInfoMercCamp, heroItemVisit(kVisitMercCamp));
-    case kMermaid: return InfoAndHero(c, cell, kMermaid, kInfoMermaid, heroVisit(0x8000));
+    case kMermaid: return InfoAndHero(c, cell, kMermaid, kInfoMermaid, heroVisit(adv::hero_flag::kMermaid));
     case kMine: return MineText(c, cell, c.thisPlayer, true, kQuickNewLine);  // getMineHelpText GOG 0x40d670
     case kMysticalGarden: {
         std::string s = c.ObjectName(kMysticalGarden);
         if (cell.trigger) {
             const bool visited = (curVis.gardens & (1u << ItemId(cell.extra))) != 0;
-            s += VisitedText(c, visited && !((cell.extra >> 10) & 1));  // NewmapCell::gardenIsFull
+            s += VisitedText(c, visited && !((cell.extra >> kExtraGardenFullBit) & 1));  // NewmapCell::gardenIsFull
         }
         return s;
     }
-    case kOasis: return InfoAndHero(c, cell, kOasis, kInfoOasis, heroVisit(0x80));
+    case kOasis: return InfoAndHero(c, cell, kOasis, kInfoOasis, heroVisit(adv::hero_flag::kOasis));
     case kObelisk: {
         std::string s = c.ObjectName(kObelisk);
         if (cell.trigger) {
@@ -773,7 +809,7 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
         }
         return s;
     }
-    case kRallyFlag: return InfoAndHero(c, cell, kRallyFlag, kInfoRallyFlag, heroVisit(0x10000));
+    case kRallyFlag: return InfoAndHero(c, cell, kRallyFlag, kInfoRallyFlag, heroVisit(adv::hero_flag::kRallyFlag));
     case kResource: return Ctx::Entry<8>(c.t.resources, cell.cell->objectSubtype);
     case kSeer: {  // TSeerHut::getQuickInfoText GOG 0x5743e0
         const std::vector<map::SeerHut>& huts = c.Objects().seerHuts;
@@ -797,15 +833,15 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
     case kShrine3: return ShrineText(c, cell, kInfoShrine3, kQuickNewLine, kQuickSeparator);
     case kSiren: {
         std::string s = c.ObjectName(kSiren);
-        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & 0x100000) != 0);
+        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & adv::hero_flag::kSirens) != 0);
         return s;
     }
     case kStables: {
         std::string s = c.ObjectName(kStables);
-        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & 0x2) != 0);
+        if (cell.trigger && hero) s += VisitedText(c, (hero->flags & adv::hero_flag::kStables) != 0);
         return s;
     }
-    case kTemple: return InfoAndHero(c, cell, kTemple, kInfoTemple, heroVisit(0x04000000 | 0x100));
+    case kTemple: return InfoAndHero(c, cell, kTemple, kInfoTemple, heroVisit(adv::hero_flag::kTempleDay7 | adv::hero_flag::kTemple));
     case kTrainingGrounds:
         return InfoAndHero(c, cell, kTrainingGrounds, kInfoTrainingGrounds, heroItemVisit(kVisitTrainingGrounds));
     case kTreeOfKnowledge: return TreeText(c, cell, kQuickNewLine, kQuickSeparator);  // setTreeHelpText 0x40db00
@@ -816,7 +852,7 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
     case kWindmill:     // setWindmillHelpText (inlined)
         return KnownCellText(c, cell, cell.type, kQuickSeparator);
     case kWarSchool: return InfoAndHero(c, cell, kWarSchool, kInfoWarSchool, heroItemVisit(kVisitWarSchool));
-    case kWateringHole: return InfoAndHero(c, cell, kWateringHole, kInfoWateringHole, heroVisit(0x40));
+    case kWateringHole: return InfoAndHero(c, cell, kWateringHole, kInfoWateringHole, heroVisit(adv::hero_flag::kWateringHole));
     case kWitchHut: return WitchHutText(c, cell, kQuickNewLine, kQuickSeparator);  // setWitchHutHelpText 0x40dcc0
     default: return c.ObjectName(cell.type);
     }
@@ -845,12 +881,12 @@ const char* ArmyName(const HoverTexts& t, int type, int count) {
 std::string ArmyHelpText(const HoverTexts& t, const map::Army& source, bool showFullList) {
     map::Army army;  // armyGroup::initialize: no creatures, no troops
     for (int32_t& n : army.counts) n = 0;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         if (source.types[i] == -1) continue;
         int slot = -1;
-        for (int k = 0; k < 7 && slot < 0; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot < 0; ++k)
             if (army.types[k] == source.types[i]) slot = k;
-        for (int k = 0; k < 7 && slot < 0; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot < 0; ++k)
             if (army.types[k] == -1) slot = k;
         if (slot < 0) continue;
         army.types[slot] = source.types[i];
@@ -963,7 +999,7 @@ std::optional<std::string> RolloverText(const AdvMapWorld& w, const HoverWorld& 
                                         int ry) {
     if (!h.texts) return std::nullopt;
     const int thisPlayer = w.localPlayer;
-    if (thisPlayer < 0 || thisPlayer >= 8) return std::nullopt;
+    if (thisPlayer < 0 || thisPlayer >= kPlayerCount) return std::nullopt;
     Ctx c{w, h, *h.texts};
     c.thisPlayer = thisPlayer;
     c.playerBit = 1 << thisPlayer;
@@ -984,7 +1020,7 @@ std::optional<std::string> QuickInfoText(const AdvMapWorld& w, const HoverWorld&
                                          int z) {
     if (!h.texts) return std::nullopt;
     const int playerId = w.localPlayer;
-    if (playerId < 0 || playerId >= 8) return std::nullopt;
+    if (playerId < 0 || playerId >= kPlayerCount) return std::nullopt;
     Ctx c{w, h, *h.texts};
     c.thisPlayer = playerId;
     c.playerBit = 1 << playerId;
@@ -1058,12 +1094,12 @@ bool HoverTextsFrom(const game::GameTexts& texts, HoverTexts& out) {
         return lines(TextFileId::ArrayText, from, size_t(game::kArrayTextBlocks[b].count));
     };
     out.general = texts.File(TextFileId::General).res ? &texts.File(TextFileId::General).res->text : nullptr;
-    out.objectNames = lines(TextFileId::AdvObjNames, 0, 232);
+    out.objectNames = lines(TextFileId::AdvObjNames, 0, kObjectTypeCount);
     out.resources = lines(TextFileId::ResourceNames, 0, 8);
     out.mines = lines(TextFileId::MineNames, 0, 8);
-    out.terrainNames = lines(TextFileId::TerrainNames, 0, 10);
-    out.tentColors = lines(TextFileId::TentColors, 0, 8);
-    out.infoNames = lines(TextFileId::ExtraInfo, 0, 28);
+    out.terrainNames = lines(TextFileId::TerrainNames, 0, kTerrainCount);
+    out.tentColors = lines(TextFileId::TentColors, 0, kPlayerCount);
+    out.infoNames = lines(TextFileId::ExtraInfo, 0, kInfoFlagCount);
     out.generators1 = lines(TextFileId::CrGen1, 0, 80);
     out.generators4 = lines(TextFileId::CrGen4, 0, 2);
     out.ownedBy = block(3);       // gOwnedByColor
@@ -1160,12 +1196,12 @@ std::optional<int> ProcessWaitingHover(AdvMapView& v, const AdvMapWorld& w, cons
     try {
         if (InMapArea(c, mouseX, mouseY)) {
             const int rx = mouseX / 32, ry = mouseY / 32;
-            v.advCommand = -1;
+            v.advCommand = kCommandNone;
             v.lastHoverX = rx;
             v.lastHoverY = ry;
             v.lastMapHover = Point::Make(v.radarOrigin.x + rx, v.radarOrigin.y + ry, v.radarOrigin.z);
             const int local = w.localPlayer;
-            if (local < 0 || local >= 8) throw Undefined();
+            if (local < 0 || local >= kPlayerCount) throw Undefined();
             const int bit = 1 << local;
             const map::PlayerState& player = w.game->players[size_t(local)];
             if (Valid(w, v.lastMapHover) && (MapExtra(w, v.lastMapHover.x, v.lastMapHover.y, v.lastMapHover.z) & bit) &&
@@ -1177,17 +1213,17 @@ std::optional<int> ProcessWaitingHover(AdvMapView& v, const AdvMapWorld& w, cons
                 if (!SetRolloverText(w, h, *cell, rx, ry)) throw Undefined();
                 if (cell->objectType == kObjectTown) {
                     const game::TownState& t = TownAt(w, cell->setup);
-                    if (t.owner >= 0 && t.owner < 8 && c.localHuman[size_t(t.owner)]) {
-                        v.advCommand = player.currentTown == -1 ? 5 : 3;
+                    if (t.owner >= 0 && t.owner < kPlayerCount && c.localHuman[size_t(t.owner)]) {
+                        v.advCommand = player.currentTown == -1 ? kCommandSelectTown : kCommandViewTown;
                         SetPointer(host, kPointerTown);
                         return 1;
                     }
                 } else if (cell->objectType == kObjectHero) {
                     const game::HeroState& hero = HeroAt(w, int32_t(cell->setup));
-                    if (hero.owner >= 0 && hero.owner < 8 && c.localHuman[size_t(hero.owner)] &&
+                    if (hero.owner >= 0 && hero.owner < kPlayerCount && c.localHuman[size_t(hero.owner)] &&
                         hero.owner == h.netLocalGamePos) {
                         SetPointer(host, kPointerHero);
-                        v.advCommand = w.localHero == -1 ? 4 : 2;
+                        v.advCommand = w.localHero == -1 ? kCommandSelectHero : kCommandViewHero;
                         return 1;
                     }
                 }
@@ -1221,7 +1257,7 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
         }
         const int rx = mouseX / 32, ry = mouseY / 32;
         if (v.lastHoverX == rx && v.lastHoverY == ry) return 1;
-        v.advCommand = -1;
+        v.advCommand = kCommandNone;
         v.lastHoverX = rx;
         v.lastHoverY = ry;
         v.lastMapHover = Point::Make(v.radarOrigin.x + rx, v.radarOrigin.y + ry, v.radarOrigin.z);
@@ -1245,18 +1281,18 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
                 const game::TownState& t = TownAt(w, TriggerExtra(w, cell));
                 if (OnSameTeam(w, t.owner, local) || v.debugViewAll) {
                     SetPointer(host, kPointerTown);
-                    v.advCommand = 3;
+                    v.advCommand = kCommandViewTown;
                     return 1;
                 }
             }
             if (cell.objectType == kObjectHero && HeroAt(w, int32_t(cell.setup)).owner == local) {
                 SetPointer(host, kPointerHero);
-                v.advCommand = 2;
+                v.advCommand = kCommandViewHero;
                 return 1;
             }
             if (cell.objectType == kShipyard && OnSameTeam(w, int8_t(uint8_t(TriggerExtra(w, cell))), local)) {
                 SetPointer(host, kPointerBoat);
-                v.advCommand = 8;
+                v.advCommand = kCommandShipyard;
                 return 1;
             }
             SetPointer(host, kPointerArrow);
@@ -1266,7 +1302,7 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
         const Point at = Point::Make(hero.x, hero.y, hero.z);
         if (at.x == v.lastMapHover.x && at.y == v.lastMapHover.y && at.z == v.lastMapHover.z) {
             SetPointer(host, kPointerHero);
-            v.advCommand = 2;
+            v.advCommand = kCommandViewHero;
             return 1;
         }
         auto clear = [&] {
@@ -1279,13 +1315,13 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
                 const game::TownState& t = TownAt(w, TriggerExtra(w, cell));
                 if (OnSameTeam(w, t.owner, local) || v.debugViewAll) {
                     SetPointer(host, kPointerTown);
-                    v.advCommand = 5;
+                    v.advCommand = kCommandSelectTown;
                     return 1;
                 }
             } else if (cell.objectType == kShipyard) {
                 if (OnSameTeam(w, int8_t(uint8_t(TriggerExtra(w, cell))), local)) {
                     SetPointer(host, kPointerBoat);
-                    v.advCommand = 8;
+                    v.advCommand = kCommandShipyard;
                     return 1;
                 }
             }
@@ -1308,16 +1344,16 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
                 turns = (pc->cost - hero.movement - 1) / hero.maxMovement + 1;
                 if (turns > 3) turns = 3;
             }
-            v.advCommand = 1;
+            v.advCommand = kCommandMoveHero;
             mouseOffset = turns * 6;
             switch (cell.objectType) {
             case kObjectBoat:
                 if (v.cursorType != kCursorBoat) {
                     cursor = kPointerBoat;
-                    v.advCommand = 1;
+                    v.advCommand = kCommandMoveHero;
                 } else {
                     cursor = kPointerArrow;
-                    v.advCommand = -1;
+                    v.advCommand = kCommandNone;
                 }
                 break;
             case kAnchorPoint:
@@ -1331,7 +1367,7 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
                     cursor = kPointerSword;
                 } else {
                     cursor = kPointerExchange;
-                    v.advCommand = 1;
+                    v.advCommand = kCommandMoveHero;
                 }
                 break;
             case kGarrison:
@@ -1393,15 +1429,15 @@ std::optional<std::string> CreatureNameOf(const map::QuestTextContext& c, int32_
 // skillRequirementText, the defeated or required hero's name, getArmyName(monster, 2), joinTextList of the artifacts,
 // of "%d %s" of the creatures and of the resources, nothing for the player's colour).
 std::optional<std::string> QuestRequirementText(const map::Quest& q, const map::QuestTextContext& c) {
-    if (!c.texts || q.type < 1 || q.type > 9) return std::nullopt;
+    if (!c.texts || q.type < kQuestExperience || q.type > kQuestBelongToPlayer) return std::nullopt;
     const map::QuestTexts& t = *c.texts;
     if (t.general.size() <= size_t(kAndLine)) return std::nullopt;
     const std::string& andWord = t.general[kAndLine];
     switch (q.type) {
-    case 1: return map::FormatText("%d", {int32_t(q.value)});
-    case 2: {  // type_skill_quest::skillRequirementText 0x56dfa0 (inlined)
+    case kQuestExperience: return map::FormatText("%d", {int32_t(q.value)});
+    case kQuestPrimarySkills: {  // type_skill_quest::skillRequirementText 0x56dfa0 (inlined)
         std::vector<std::string> items;
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < game::kPrimarySkillCount; ++k) {
             const int8_t v = int8_t(q.primary[size_t(k)]);
             if (v <= 0) continue;
             const std::optional<std::string> s = map::FormatText(map::kTextSkillValue, {t.primarySkills[size_t(k)], int32_t(v)});
@@ -1410,14 +1446,14 @@ std::optional<std::string> QuestRequirementText(const map::Quest& q, const map::
         }
         return map::JoinTextList(items, andWord);
     }
-    case 3:
-    case 8: {
-        const int32_t i = int32_t(q.type == 3 ? q.target : q.value);
+    case kQuestDefeatHero:
+    case kQuestBeHero: {
+        const int32_t i = int32_t(q.type == kQuestDefeatHero ? q.target : q.value);
         if (!c.heroes || i < 0 || size_t(i) >= c.heroes->size()) return std::nullopt;
         return HeroNameOf((*c.heroes)[size_t(i)]);
     }
-    case 4: return CreatureNameOf(c, q.monster, false);
-    case 5: {
+    case kQuestDefeatMonster: return CreatureNameOf(c, q.monster, false);
+    case kQuestArtifacts: {
         std::vector<std::string> items;
         for (int32_t a : q.artifacts) {
             if (!c.artifacts || a < 0 || size_t(a) >= c.artifacts->size()) return std::nullopt;
@@ -1425,7 +1461,7 @@ std::optional<std::string> QuestRequirementText(const map::Quest& q, const map::
         }
         return map::JoinTextList(items, andWord);
     }
-    case 6: {
+    case kQuestCreatures: {
         std::vector<std::string> items;
         for (size_t k = 0; k < q.creatureTypes.size(); ++k) {
             if (k >= q.creatureCounts.size()) return std::nullopt;
@@ -1438,9 +1474,9 @@ std::optional<std::string> QuestRequirementText(const map::Quest& q, const map::
         }
         return map::JoinTextList(items, andWord);
     }
-    case 7: {
+    case kQuestResources: {
         std::vector<std::string> items;
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kResourceCount; ++k) {
             const int32_t v = q.resources[size_t(k)];
             if (v <= 0) continue;
             const std::optional<std::string> s = map::FormatText(map::kTextCountName, {v, t.resources[size_t(k)]});
@@ -1455,7 +1491,7 @@ std::optional<std::string> QuestRequirementText(const map::Quest& q, const map::
 
 // The quest's log format (the column's fifth string, 5·type + 4).
 std::optional<std::string> QuestLogFormat(const map::Quest& q, const map::QuestTextContext& c) {
-    if (!c.texts || !c.texts->seerHut || q.textVariant < 0 || q.textVariant > 2 || q.type < 1 || q.type > 9)
+    if (!c.texts || !c.texts->seerHut || q.textVariant < 0 || q.textVariant > 2 || q.type < kQuestExperience || q.type > kQuestBelongToPlayer)
         return std::nullopt;
     const game::SeerHutColumn& column = (q.seerHut ? c.texts->seerHut->seer : c.texts->seerHut->guard)[size_t(q.textVariant)];
     return column[size_t(5 * q.type + 4)];
@@ -1486,7 +1522,7 @@ OptText SkillQuestDescription(const map::Quest& q, const map::QuestTexts& t, con
                               const std::string& andWord) {
     // Inlined here: type_skill_quest::skillRequirementText GOG 0x56dfa0.
     std::vector<std::string> items;
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < game::kPrimarySkillCount; ++k) {
         const int8_t v = int8_t(q.primary[size_t(k)]);
         if (v <= 0) continue;
         const OptText s = map::FormatText(map::kTextSkillValue, {t.primarySkills[size_t(k)], int32_t(v)});
@@ -1543,7 +1579,7 @@ OptText CreatureQuestDescription(const map::Quest& q, const map::QuestTextContex
 OptText ResourceQuestDescription(const map::Quest& q, const map::QuestTexts& t, const std::string& format,
                                  const std::string& andWord) {
     std::vector<std::string> items;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kResourceCount; ++k) {
         const int32_t v = q.resources[size_t(k)];
         if (v <= 0) continue;
         const OptText s = map::FormatText(map::kTextCountName, {v, t.resources[size_t(k)]});
@@ -1566,7 +1602,7 @@ OptText BeHeroQuestDescription(const map::Quest& q, const map::QuestTextContext&
 // locale).
 OptText BelongToPlayerQuestDescription(const map::Quest& q, const map::QuestTexts& t, const std::string& format) {
     const int32_t p = int32_t(q.value);
-    if (p < 0 || p >= 8) return std::nullopt;
+    if (p < 0 || p >= kPlayerCount) return std::nullopt;
     std::string color = t.playerColors[size_t(p)];
     for (char& ch : color)
         if (ch >= 'A' && ch <= 'Z') ch = char(ch + 0x20);
@@ -1576,7 +1612,7 @@ OptText BelongToPlayerQuestDescription(const map::Quest& q, const map::QuestText
 }  // namespace
 
 std::optional<std::string> QuestDescription(const map::Quest& q, const map::QuestTextContext& c) {
-    if (!c.texts || !c.texts->seerHut || q.textVariant < 0 || q.textVariant > 2 || q.type < 1 || q.type > 9)
+    if (!c.texts || !c.texts->seerHut || q.textVariant < 0 || q.textVariant > 2 || q.type < kQuestExperience || q.type > kQuestBelongToPlayer)
         return std::nullopt;
     const map::QuestTexts& t = *c.texts;
     const game::SeerHutColumn& column = (q.seerHut ? t.seerHut->seer : t.seerHut->guard)[size_t(q.textVariant)];
@@ -1584,15 +1620,15 @@ std::optional<std::string> QuestDescription(const map::Quest& q, const map::Ques
     if (t.general.size() <= size_t(kAndLine)) return std::nullopt;
     const std::string& andWord = t.general[kAndLine];
     switch (q.type) {
-    case 1: return ExperienceQuestDescription(q, format);
-    case 2: return SkillQuestDescription(q, t, format, andWord);
-    case 3: return DefeatHeroQuestDescription(q, c, format);
-    case 4: return MonsterQuestDescription(q, c, format);
-    case 5: return ArtifactQuestDescription(q, c, format, andWord);
-    case 6: return CreatureQuestDescription(q, c, format, andWord);
-    case 7: return ResourceQuestDescription(q, t, format, andWord);
-    case 8: return BeHeroQuestDescription(q, c, format);
-    case 9: return BelongToPlayerQuestDescription(q, t, format);
+    case kQuestExperience: return ExperienceQuestDescription(q, format);
+    case kQuestPrimarySkills: return SkillQuestDescription(q, t, format, andWord);
+    case kQuestDefeatHero: return DefeatHeroQuestDescription(q, c, format);
+    case kQuestDefeatMonster: return MonsterQuestDescription(q, c, format);
+    case kQuestArtifacts: return ArtifactQuestDescription(q, c, format, andWord);
+    case kQuestCreatures: return CreatureQuestDescription(q, c, format, andWord);
+    case kQuestResources: return ResourceQuestDescription(q, t, format, andWord);
+    case kQuestBeHero: return BeHeroQuestDescription(q, c, format);
+    case kQuestBelongToPlayer: return BelongToPlayerQuestDescription(q, t, format);
     }
     return std::nullopt;
 }

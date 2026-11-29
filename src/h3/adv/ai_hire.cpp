@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/ai_start_turn.h"
 #include "h3/adv/ai_value.h"
 #include "h3/adv/new_day.h"
@@ -22,7 +23,10 @@ using game::HeroState;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr int32_t kHeroObject = 0x22, kGrail = 2, kAngelicAlliance = 0x81, kTavern = 5;
+constexpr int32_t kHeroObject = Raw(content::ObjectType::Hero), kGrail = Raw(content::ArtifactId::Grail),
+                  kAngelicAlliance = Raw(content::ArtifactId::AngelicAlliance), kTavern = Raw(content::BuildingId::Tavern);
+constexpr int32_t kGold = Raw(content::Resource::Gold);
+constexpr int32_t kMaxHeroesPerPlayer = 8;   // playerData's hero list
 constexpr int32_t kVictoryBuildGrail = 4, kGrailVictoryValue = 5000000;
 constexpr uint16_t kEntrance = 0x1000;
 constexpr int32_t kHeroLimits[5] = {2, 3, 4, 5, 6};     // g_heroLimits 0x660518
@@ -104,12 +108,12 @@ std::optional<AiArmy> TownArmy(const map::NewMapGame& g, const TownState& t) {
     if (t.garrisonHero != -1) {
         if (t.garrisonHero < 0 || size_t(t.garrisonHero) >= g.heroes.size()) return std::nullopt;
         const HeroState& h = g.heroes[size_t(t.garrisonHero)];
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             a.types[size_t(i)] = h.armyTypes[i];
             a.counts[size_t(i)] = h.armyCounts[i];
         }
     } else {
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             a.types[size_t(i)] = t.garrisonTypes[i];
             a.counts[size_t(i)] = t.garrisonCounts[i];
         }
@@ -141,7 +145,7 @@ std::optional<int32_t> MarkDestinations(DestinationWorld& w, SearchArray& s, int
         danger = (*s.dangerMap)[size_t(i)];
     }
     SearchFlags flags;
-    if (SeedPosition(s, *w.sw, hero, start, MakePoint(-1, -1, -1), maxDistance, uint8_t((h->flags >> 18) & 1), type,
+    if (SeedPosition(s, *w.sw, hero, start, MakePoint(-1, -1, -1), maxDistance, uint8_t((h->flags >> kHeroFlagInBoatShift) & 1), type,
                      movement, 0, flags) != 0)
         return std::nullopt;
     const int32_t current = w.sw->currentPlayer;
@@ -234,7 +238,7 @@ std::optional<int32_t> FindAllDestinations(DestinationWorld& w, SearchArray& s, 
         }
         d.point = cell.pos;
         if (SamePoint(d.point, here)) continue;
-        if (mc->objectType < 0 || mc->objectType >= 232) return std::nullopt;
+        if (mc->objectType < 0 || mc->objectType >= kAiObjectTypeCount) return std::nullopt;
         if ((*w.oneUseEvents)[size_t(mc->objectType)]) {
             const int64_t k = c.Flat(d.point);
             if (k < 0 || k >= int64_t(friendly.size())) return std::nullopt;
@@ -289,7 +293,7 @@ std::optional<int32_t> FindAllDestinations(DestinationWorld& w, SearchArray& s, 
 int ReplaceRecruit(map::NewMapGame& g, int32_t player, int32_t slot, HireWorld& w) {
     if (player < 0 || player >= map::kPlayerCount || slot < 0 || slot > 1) return kNotReproduced;
     const game::HeroTables& t = *w.buy->own->tables;
-    std::array<int32_t, 2>& recruits = g.players[size_t(player)].tavernHeroes;
+    std::array<int32_t, model::kTavernHeroSlots>& recruits = g.players[size_t(player)].tavernHeroes;
     int32_t otherClass = map::kHeroClassCount;
     if (recruits[size_t(1 - slot)] != -1) {
         const HeroState* other = HeroById(g, recruits[size_t(1 - slot)]);
@@ -323,8 +327,8 @@ int TownHire(map::NewMapGame& g, int32_t town, int32_t hero, int32_t player, Hir
     if (!h) return kNotReproduced;
     map::PlayerState& p = g.players[size_t(player)];
     int32_t slot = 0;
-    while (slot < 2 && p.tavernHeroes[size_t(slot)] != h->id) ++slot;
-    p.resources[6] = Sub(p.resources[6], w.heroGoldCost);
+    while (slot < model::kTavernHeroSlots && p.tavernHeroes[size_t(slot)] != h->id) ++slot;
+    p.resources[kGold] = Sub(p.resources[kGold], w.heroGoldCost);
     const TownState& t = g.towns[size_t(town)];
     OwnershipContext& oc = *w.buy->own;
     map::TownWorld tw = PlayTownWorld(g, oc);
@@ -359,9 +363,9 @@ int MapHire(map::NewMapGame& g, int32_t hero, int32_t player, uint32_t point, Hi
     if (!h) return kNotReproduced;
     map::PlayerState& p = g.players[size_t(player)];
     int32_t slot = 0;
-    while (slot < 2 && p.tavernHeroes[size_t(slot)] != h->id) ++slot;
+    while (slot < model::kTavernHeroSlots && p.tavernHeroes[size_t(slot)] != h->id) ++slot;
     if (slot == 2) return kNotReproduced;  // the original reads on past the slots
-    p.resources[6] = Sub(p.resources[6], w.heroGoldCost);
+    p.resources[kGold] = Sub(p.resources[kGold], w.heroGoldCost);
     if (PlaceHeroInPlay(g, hero, player, point, true, *w.buy->own) != 0) return kNotReproduced;
     return ReplaceRecruit(g, player, slot, w);
 }
@@ -374,8 +378,8 @@ std::optional<int32_t> ValueOfHiring(map::NewMapGame& g, int32_t town, int32_t c
     HeroState* cand = HeroById(g, candidate);
     if (!cand) return std::nullopt;
     const game::HeroTables& tables = *w.buy->own->tables;
-    std::array<int32_t, 7> heroTypes, heroCounts;
-    for (int i = 0; i < 7; ++i) {
+    std::array<int32_t, kAiArmySlots> heroTypes, heroCounts;
+    for (int i = 0; i < kAiArmySlots; ++i) {
         heroTypes[size_t(i)] = cand->armyTypes[i];
         heroCounts[size_t(i)] = cand->armyCounts[i];
     }
@@ -385,15 +389,15 @@ std::optional<int32_t> ValueOfHiring(map::NewMapGame& g, int32_t town, int32_t c
     if (!AiPurchaserForTown(purchaser, playerId, int8_t(t.type), t.recruits, *tables.constants)) return std::nullopt;
     cand->aiExperienceEffectiveness = 0;
     cand->owner = int8_t(playerId);
-    const std::array<int32_t, 7> resources = player.resources;
-    int16_t population[14];
-    std::copy(t.recruits, t.recruits + 14, population);
-    player.resources[6] = Sub(player.resources[6], w.heroGoldCost);
+    const std::array<int32_t, kAiResourceCount> resources = player.resources;
+    int16_t population[kAiTownCreatureLevels];
+    std::copy(t.recruits, t.recruits + kAiTownCreatureLevels, population);
+    player.resources[kGold] = Sub(player.resources[kGold], w.heroGoldCost);
     std::optional<bool> aa = game::WearsArtifact(*cand, kAngelicAlliance, tables);
     if (!*aa) aa = HasGivenArtifact(g, playerId, kAngelicAlliance, tables);
     auto restore = [&] {
         cand->owner = -1;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             cand->armyTypes[i] = heroTypes[size_t(i)];
             cand->armyCounts[i] = heroCounts[size_t(i)];
         }
@@ -413,13 +417,13 @@ std::optional<int32_t> ValueOfHiring(map::NewMapGame& g, int32_t town, int32_t c
         combat::HeroMoraleBonus(*cand, nullptr, false, true, *w.creatures->c, *w.creatures->towns);
     if (!morale) return fail();
     AiArmy army;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         army.types[size_t(i)] = cand->armyTypes[i];
         army.counts[size_t(i)] = cand->armyCounts[i];
     }
     const bool bought = AiDoPurchase(purchaser, army, int16_t(*morale), &*townArmy, player.resources, false,
                                      uint8_t(*aa), *w.creatures);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         cand->armyTypes[i] = army.types[size_t(i)];
         cand->armyCounts[i] = army.counts[size_t(i)];
     }
@@ -493,18 +497,18 @@ int ConsiderHiring(map::NewMapGame& g, int32_t playerId, int32_t candidate, Hire
     const std::optional<int32_t> artifacts = TotalArtifactValue(*cand, playerId, *w.dest->artifacts);
     if (!artifacts) return kNotReproduced;
     int32_t total = *artifacts;
-    for (int slot = 0; slot < 7; ++slot) {
+    for (int slot = 0; slot < kAiArmySlots; ++slot) {
         const int32_t type = cand->armyTypes[slot];
         if (type == -1) continue;
         if (type < 0 || size_t(type) >= tables.creatures->size()) return kNotReproduced;
         const game::CreatureInfo& cr = (*tables.creatures)[size_t(type)];
         const double troops = double(cand->armyCounts[slot]);
-        for (int r = 0; r < 7; ++r)
+        for (int r = 0; r < kAiResourceCount; ++r)
             total = Ftol(double(cr.cost[r]) * player.aiResourceValue[size_t(r)] * troops + double(total));
     }
     SearchArray search;
-    int32_t bestValue = Ftol(double(player.heroCount) * player.aiResourceValue[6] * double(w.heroGoldCost));
-    if (bestValue > total && player.resources[6] < player.heroCount * w.heroGoldCost) return 0;
+    int32_t bestValue = Ftol(double(player.heroCount) * player.aiResourceValue[kGold] * double(w.heroGoldCost));
+    if (bestValue > total && player.resources[kGold] < player.heroCount * w.heroGoldCost) return 0;
     AiPlayer ap;
     ap.resourceValue = player.aiResourceValue;
     const map::PlayerTowns& pt = g.playerTowns[size_t(playerId)];
@@ -543,7 +547,7 @@ int ConsiderHiring(map::NewMapGame& g, int32_t playerId, int32_t candidate, Hire
         bool bought = false;
         if (BuyBuilding(g, bestTown, kTavern, *w.buy, bought) != 0) return kNotReproduced;
         if (!bought) return 0;
-        if (player.resources[6] < w.heroGoldCost) return 0;
+        if (player.resources[kGold] < w.heroGoldCost) return 0;
     }
     if (TownHire(g, bestTown, candidate, playerId, w) != 0) return kNotReproduced;
     return 1;
@@ -553,8 +557,8 @@ int HireHeroes(map::NewMapGame& g, int32_t team, HireWorld& w) {
     if (team < 0 || team >= map::kPlayerCount) return kNotReproduced;
     if (w.playersChanged) w.playersChanged();
     const map::PlayerState& player = g.players[size_t(team)];
-    if (player.heroCount >= 8) return 0;
-    if (player.resources[6] < w.heroGoldCost) return 0;
+    if (player.heroCount >= kMaxHeroesPerPlayer) return 0;
+    if (player.resources[kGold] < w.heroGoldCost) return 0;
     if (g.difficulty < 0 || g.difficulty > 4) return kNotReproduced;
     if (player.heroCount >= kHeroLimits[g.difficulty]) return 0;
     int32_t globalHeroes = 0;

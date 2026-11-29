@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/hero_magic.h"
 #include "h3/game/hero_level.h"
 #include "h3/mod/options.h"
@@ -12,13 +13,37 @@
 
 namespace h3::adv {
 
-const std::array<Direction, 8> kDirections = {{{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}};
+const std::array<Direction, kDirectionCount> kDirections = {{{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}};
 const std::array<int32_t, 10> kTownNativeTerrain = {-1, 2, 2, 3, 7, 0, 6, 5, 4, 2};
 
 namespace {
 
-constexpr int32_t kHero = 0x22, kBoat = 8, kMonster = 0x36, kTown = 0x62, kGarrison = 0x21;
-constexpr uint32_t kCastleGate = 22;  // town building: the Inferno's castle gate (mask 0x66ce48 (0x66be68))
+using content::ArtifactId;
+using content::BuildingId;
+using content::CreatureId;
+using content::ObjectType;
+using content::Raw;
+using content::Resource;
+using content::TownType;
+
+constexpr int32_t kHero = Raw(ObjectType::Hero), kBoat = Raw(ObjectType::Boat), kMonster = Raw(ObjectType::Monster),
+                  kTown = Raw(ObjectType::Town), kGarrison = Raw(ObjectType::Garrison);
+constexpr uint32_t kCastleGate = Raw(BuildingId::InfernoCastleGate);  // the Inferno's castle gate (mask 0x66ce48 (0x66be68))
+constexpr int32_t kSanctuary = Raw(ObjectType::Sanctuary), kShipwreck = Raw(ObjectType::Shipwreck),
+                  kAnchorPoint = Raw(ObjectType::AnchorPoint), kBorderGuard = Raw(ObjectType::BorderGuard),
+                  kBorderGate = Raw(ObjectType::BorderGate), kQuestGuard = Raw(ObjectType::QuestGuard),
+                  kMonolithEntrance = Raw(ObjectType::MonolithOneWayEntrance),
+                  kMonolithExit = Raw(ObjectType::MonolithOneWayExit), kMonolithTwoWay = Raw(ObjectType::MonolithTwoWay),
+                  kWhirlpool = Raw(ObjectType::Whirlpool), kSubterraneanGate = Raw(ObjectType::SubterraneanGate);
+// SpecialTerrain's results that forbid the spells (cursed ground; an anti-magic garrison's cell reads as a garrison).
+constexpr int32_t kCursedGround = Raw(ObjectType::CursedGround);
+constexpr int32_t kShipyardBuilding = Raw(BuildingId::Shipyard);
+constexpr int32_t kInferno = Raw(TownType::Inferno), kConflux = Raw(TownType::Conflux);  // Conflux: the last town type
+constexpr int kAngelWings = Raw(ArtifactId::AngelWings), kBootsOfLevitation = Raw(ArtifactId::BootsOfLevitation);
+constexpr int kGold = Raw(Resource::Gold), kWood = Raw(Resource::Wood);
+constexpr uint16_t kVisionMonsterZone = 0x100;  // the vision word's bit 8: a cell in a monster's zone of control
+constexpr int kVisionHighByteShift = 8;         // the vision word's second byte
+constexpr int32_t kNomad = Raw(CreatureId::Nomad);
 
 int32_t Sx10(uint32_t v) { return int32_t(int16_t(uint16_t(v << 6))) >> 6; }
 
@@ -72,7 +97,7 @@ struct Search {
             bad = true;
             return 0;
         }
-        return uint16_t(w.body->tileVision[size_t(2 * i)] | w.body->tileVision[size_t(2 * i + 1)] << 8);
+        return uint16_t(w.body->tileVision[size_t(2 * i)] | w.body->tileVision[size_t(2 * i + 1)] << kVisionHighByteShift);
     }
     uint16_t VisionAt(uint32_t p) { return Vision(PointX(p), PointY(p), PointZ(p)); }
     // A record of the search arrays: ((layer + 2z)·height + y)·width + x by the global map size.
@@ -88,7 +113,7 @@ struct Search {
         }
         return s.cells[size_t(i)];
     }
-    static uint32_t Layer(uint32_t flags) { return ~(flags >> 10) & 1; }
+    static uint32_t Layer(uint32_t flags) { return ~(flags >> kCellGoesOnShift) & 1; }
     game::HeroState& Hero(uint32_t index) {
         if (index >= w.heroes->size()) {  // -1: NULL
             if (!bad && index == 0xffffffffu) nullFirst = true;
@@ -121,7 +146,7 @@ struct Search {
         return (*w.types)[size_t(type)];
     }
     int8_t Team(int32_t player) {
-        if (player < 0 || player >= 8) {
+        if (player < 0 || player >= game::kPlayerCount) {
             bad = true;  // the original reads mapInfo past the 8 teams
             return 0;
         }
@@ -139,7 +164,7 @@ struct Search {
             const map::Boat& b = BoatAt(c.setup);
             return b.obscuring != 0 && b.cellEntrance != 0;
         }
-        return (c.flags >> 12) & 1;
+        return (c.flags >> cell_flag::kTriggerShift) & 1;
     }
     // NewmapCell::getMapObject.
     int32_t MapObject(const map::MapCell& c) {
@@ -170,7 +195,7 @@ struct Search {
         h.isVisible = 0;
         map::MapCell& c = MapCellAt(h.mixedPosition);
         c.objectType = h.objectTypeUnder;
-        c.flags = uint16_t((c.flags & 0xefff) | (h.objectBelowFlag & 1) << 12);
+        c.flags = uint16_t((c.flags & uint16_t(~cell_flag::kTrigger)) | (h.objectBelowFlag & 1) << cell_flag::kTriggerShift);
         c.setup = h.objectBelowSetup;
         if (h.objectTypeUnder == kTown && h.objectBelowFlag) Town(int32_t(h.objectBelowSetup)).visitingHero = -1;
     }
@@ -182,9 +207,9 @@ struct Search {
         h.isVisible = 1;
         map::MapCell& c = MapCellAt(pos);
         h.objectTypeUnder = c.objectType;
-        h.objectBelowFlag = uint8_t((c.flags >> 12) & 1);
+        h.objectBelowFlag = uint8_t((c.flags >> cell_flag::kTriggerShift) & 1);
         h.objectBelowSetup = c.setup;
-        c.flags |= 0x1000;
+        c.flags |= cell_flag::kTrigger;
         c.objectType = kHero;
         c.setup = uint32_t(h.id);
         if (h.objectTypeUnder == kTown && h.objectBelowFlag) Town(int32_t(h.objectBelowSetup)).visitingHero = h.id;
@@ -193,14 +218,14 @@ struct Search {
     // entrance of an object one cannot enter.
     bool CanFlyOnTile(const game::HeroState& h) {
         const map::MapCell& c = MapCell(Sx10(uint32_t(h.x)), Sx10(uint32_t(h.y)), int32_t(int8_t(uint8_t(h.z) << 4)) >> 4);
-        if (uint32_t(c.terrain == 8) == (~(h.flags >> 18) & 1)) return false;
-        if (!(c.flags & 0x40)) return false;
-        if ((c.flags & 0x1000) && Traits(c.objectType).cannotEnter) return false;
+        if (uint32_t(c.terrain == kTerrainWater) == (~(h.flags >> hero_flag::kInBoatShift) & 1)) return false;
+        if (!(c.flags & cell_flag::kPassable)) return false;
+        if ((c.flags & cell_flag::kTrigger) && Traits(c.objectType).cannotEnter) return false;
         return true;
     }
     std::optional<int32_t> Mobility(const game::HeroState& h, bool boat) {
         game::HeroState copy = h;
-        copy.flags = boat ? (h.flags | 0x40000u) : (h.flags & ~0x40000u);
+        copy.flags = boat ? (h.flags | hero_flag::kInBoat) : (h.flags & ~hero_flag::kInBoat);
         const std::optional<int32_t> v = game::CalcMaxMovement(copy, *w.tables, *w.heroWorld);
         if (!v) bad = true;
         return v;
@@ -240,7 +265,7 @@ struct Search {
     int32_t SpellStep(const game::HeroState& h, int32_t spell) { return Expertise(h, spell) != 3 ? 300 : 200; }
     // The AI player of the hero's owner (0..7).
     const AiPlayer* OwnerAi(const game::HeroState& h) {
-        if (!w.ai || h.owner < 0 || h.owner > 7) {
+        if (!w.ai || h.owner < 0 || h.owner > kLastPlayer) {
             bad = true;
             return nullptr;
         }
@@ -271,15 +296,15 @@ int Search::FindMonster(uint32_t pos, uint32_t& out, uint32_t exclude) {
     int32_t ys = y - 1 > 0 ? y - 1 : 0;
     const int32_t ye = y + 2 < H() ? y + 2 : H();
     const map::MapCell& center = MapCell(x, y, z);
-    const bool water = center.terrain == 8;
+    const bool water = center.terrain == kTerrainWater;
     if (CellIsTrigger(center) && !ExitTop(center)) ys = y;
     for (int32_t cx = xs; cx < xe; ++cx)
         for (int32_t cy = ys; cy < ye; ++cy) {
             const map::MapCell& c = MapCell(cx, cy, z);
             if (bad) return map::kNotReproduced;
-            if (c.objectType != kMonster || !(c.flags & 0x1000) || (c.terrain == 8) != water) continue;
-            if (cx == PointX(exclude) && cy == PointY(exclude) && !(((exclude ^ pos) >> 16) & 0x3c00)) continue;
-            out = (out & 0xc000fc00u) | uint32_t(cx & 0x3ff) | uint32_t(cy & 0x3ff) << 16 | (pos & 0x3c000000u);
+            if (c.objectType != kMonster || !(c.flags & cell_flag::kTrigger) || (c.terrain == kTerrainWater) != water) continue;
+            if (cx == PointX(exclude) && cy == PointY(exclude) && !(((exclude ^ pos) >> kPointYShift) & kPointLevelOfHigh)) continue;
+            out = (out & ~kPointMask) | uint32_t(cx & kPointCoordBits) | uint32_t(cy & kPointCoordBits) << kPointYShift | (pos & kPointZMask);
             return 1;
         }
     return bad ? map::kNotReproduced : 0;
@@ -319,18 +344,18 @@ void Search::Push(const PathCell& from, PathCell& to, uint32_t dir, int32_t step
     if (x < 0 || x >= W() || y < 0 || y >= H()) return;
     if (x < s.x0 || x >= s.x1 || y < s.y0 || y >= s.y1) return;
     to.parent = from.pos;
-    to.flags = ((from.flags & 0x400) << 1) | (to.flags & ~0x800u);
-    if (to.flags & 0x80) {  // Dimension Door
-        if ((to.flags & 0x400) && entrance) return;
-        if (!(from.flags & 0x400)) {
+    to.flags = ((from.flags & kCellGoesOn) << 1) | (to.flags & ~kCellParentStops);
+    if (to.flags & kCellDoor) {  // Dimension Door
+        if ((to.flags & kCellGoesOn) && entrance) return;
+        if (!(from.flags & kCellGoesOn)) {
             to.parent = from.parent;
-            to.flags |= 0x800;
+            to.flags |= kCellParentStops;
         }
         const int32_t dx = x - PointX(to.parent), dy = y - PointY(to.parent);
         if (std::abs(dx) > 9 || std::abs(dy) > 8) return;
-        to.flags = (to.flags & 0xfc00ffffu) | (uint32_t((dy & 0x1f) << 5 | (dx & 0x1f)) << 16);
+        to.flags = (to.flags & ~kCellDoorOffset) | (uint32_t((dy & 0x1f) << 5 | (dx & 0x1f)) << kCellDoorOffsetShift);
     } else {
-        to.flags &= 0xfc00ffffu;
+        to.flags &= ~kCellDoorOffset;
     }
     int32_t danger = 0;
     if (s.dangerMap) {
@@ -351,7 +376,7 @@ void Search::Push(const PathCell& from, PathCell& to, uint32_t dir, int32_t step
     if (bad) return;
     const int32_t newValue = total > s.movement ? danger + value : value;
     bool forced = false;
-    const bool reached = (cell.flags & 1) != 0;
+    const bool reached = (cell.flags & kCellReached) != 0;
     if (reached) {
         int32_t had = cell.value;
         if (int32_t(cell.cost) > s.movement) had += cell.danger;
@@ -366,16 +391,16 @@ void Search::Push(const PathCell& from, PathCell& to, uint32_t dir, int32_t step
         return;
     }
     if (reached) {
-        to.flags = ((cell.flags ^ to.flags) & 8) ^ to.flags;
+        to.flags = ((cell.flags ^ to.flags) & kCellNoMagic) ^ to.flags;
     } else {
-        to.flags &= ~8u;
+        to.flags &= ~kCellNoMagic;
         if (s.dimensionDoor || s.summonBoat || s.canFly || s.canWaterWalk) {
             const std::optional<int32_t> special = SpecialTerrain(MapCellAt(to.pos), *w.objects, under);
             if (!special) {
                 bad = true;
                 return;
             }
-            if (*special == 0x15 || *special == 0x21) to.flags |= 8;
+            if (*special == kCursedGround || *special == kGarrison) to.flags |= kCellNoMagic;
         }
     }
     if (s.open.size() >= 500) s.open.pop_back();
@@ -393,16 +418,16 @@ void Search::Push(const PathCell& from, PathCell& to, uint32_t dir, int32_t step
             mid = (lo + hi) >> 1;
         } while (hi > lo);
     }
-    to.flags = (to.flags & 0xffff0fffu) | (dir & 0xf) << 12;
+    to.flags = (to.flags & ~kCellDirection) | (dir & 0xf) << kCellDirectionShift;
     to.cost = uint16_t(total);
     to.order = uint16_t(order);
     to.value = value;
     to.danger = danger;
-    to.flags = (to.flags & ~2u) | (entrance & 1) << 1;
-    to.flags |= 1;
+    to.flags = (to.flags & ~kCellEntrance) | (entrance & 1) << 1;
+    to.flags |= kCellReached;
     to.guard = guard;
     s.open.insert(s.open.begin() + mid, to);
-    if (!(cell.flags & 1) && (to.flags & 0x400)) s.fresh.push_back(uint32_t(&cell - s.cells.data()));
+    if (!(cell.flags & kCellReached) && (to.flags & kCellGoesOn)) s.fresh.push_back(uint32_t(&cell - s.cells.data()));
     cell = to;
 }
 
@@ -413,128 +438,128 @@ void Search::Directions(const game::HeroState& h, const PathCell& from, int32_t 
     const map::MapCell& fromCell = AdvCell(from.pos);
     const int32_t fromTerrain = int8_t(fromCell.terrain);
     int32_t nomads = 0;  // armyGroup::getCreatureTotal(Nomads)
-    for (int k = 0; k < 7; ++k)
-        if (h.armyTypes[k] == 0x8e) nomads = int32_t(uint32_t(nomads) + uint32_t(h.armyCounts[k]));
+    for (int k = 0; k < game::kArmySlotCount; ++k)
+        if (h.armyTypes[k] == kNomad) nomads = int32_t(uint32_t(nomads) + uint32_t(h.armyCounts[k]));
     const uint8_t sand = nomads > 0;
     for (uint32_t d = 0; d < 8; ++d) {
         if (bad) return;
         const Direction dir = kDirections[d];
         PathCell to = from;
-        to.pos = (to.pos & ~0x3ffu) | uint32_t((PointX(from.pos) + dir.dx) & 0x3ff);
-        to.pos = (to.pos & ~0x3ff0000u) | uint32_t((PointY(from.pos) + dir.dy) & 0x3ff) << 16;
+        to.pos = (to.pos & ~kPointXMask) | uint32_t((PointX(from.pos) + dir.dx) & kPointCoordBits);
+        to.pos = (to.pos & ~kPointYMask) | uint32_t((PointY(from.pos) + dir.dy) & kPointCoordBits) << kPointYShift;
         if (!Valid(to.pos)) continue;
         if (zoc && !SamePoint(to.pos, monster)) continue;
         map::MapCell& toCell = AdvCell(to.pos);
-        to.flags |= 0x400;
+        to.flags |= kCellGoesOn;
         uint8_t stop = 0, blocked = 0, needBoat = 0;
-        if ((from.flags & 0x80) && (from.flags & 0x400)) to.flags &= ~0x80u;
+        if ((from.flags & kCellDoor) && (from.flags & kCellGoesOn)) to.flags &= ~kCellDoor;
         const int32_t toTerrain = int8_t(toCell.terrain);
         int32_t cost = 0;
-        if (toTerrain == 9) {  // rock
-            to.flags &= ~0x400u;
+        if (toTerrain == kTerrainRock) {
+            to.flags &= ~kCellGoesOn;
             to.order = uint16_t(to.order + 100);
             stop = 1;
-        } else if (to.flags & 0x80) {
+        } else if (to.flags & kCellDoor) {
             to.order = uint16_t(to.order + 100);
         } else {
             std::optional<int32_t> c;
-            if (from.flags & 4)
+            if (from.flags & kCellBoat)
                 c = TerrainCost(fromCell, d, avail, level, 0, -1, -1, -1, sand);
             else
-                c = TerrainCost(fromCell, d, avail, level, int8_t(toCell.road), (to.flags & 0x10) ? s.flyLevel : -1,
-                                (to.flags & 0x20) ? s.waterWalkLevel : -1, native, sand);
+                c = TerrainCost(fromCell, d, avail, level, int8_t(toCell.road), (to.flags & kCellFly) ? s.flyLevel : -1,
+                                (to.flags & kCellWaterWalk) ? s.waterWalkLevel : -1, native, sand);
             if (!c) return;
             cost = *c;
         }
         if (cost <= int32_t(from.left)) {
             to.left = uint16_t(from.left - cost);
         } else {
-            if (!(from.flags & 0x400)) continue;
-            to.left = uint16_t((from.flags & 4) ? s.maxWater : s.maxLand);  // a new day
-            if (to.flags & 0x30) {
+            if (!(from.flags & kCellGoesOn)) continue;
+            to.left = uint16_t((from.flags & kCellBoat) ? s.maxWater : s.maxLand);  // a new day
+            if (to.flags & (kCellFly | kCellWaterWalk)) {
                 const std::optional<int32_t> c =
                     TerrainCost(fromCell, d, avail, level, int8_t(toCell.road), -1, -1, native, sand);
                 if (!c) return;
                 cost = *c;
             }
-            to.flags &= ~0x30u;
+            to.flags &= ~(kCellFly | kCellWaterWalk);
         }
-        if (toCell.flags & 0x100) {  // blocked cell
+        if (toCell.flags & cell_flag::kBlocked) {
             blocked = 1;
-            to.flags &= ~0x400u;
+            to.flags &= ~kCellGoesOn;
         }
-        if (!(VisionAt(to.pos) & w.playerBit) && type != 3) {  // unexplored
+        if (!(VisionAt(to.pos) & w.playerBit) && type != kSearchAiEnemy) {  // unexplored
             const SearchWorld::Player& p = w.players[size_t(w.currentPlayer & 7)];
             if (p.isHuman || (!(VisionAt(from.pos) & w.playerBit) && p.townCount > 0)) {
                 blocked = 1;
-                to.flags &= ~0x400u;
+                to.flags &= ~kCellGoesOn;
             }
         }
-        if (toCell.objectType == 0x50 && (toCell.flags & 0x1000) && type == 3) {  // a sanctuary
+        if (toCell.objectType == kSanctuary && (toCell.flags & cell_flag::kTrigger) && type == kSearchAiEnemy) {
             blocked = 1;
-            to.flags &= ~0x400u;
+            to.flags &= ~kCellGoesOn;
         }
         const uint32_t bit = 1u << d;
-        if ((bit & 0x83) && CellIsTrigger(fromCell) && !ExitTop(fromCell)) blocked = 1;  // up out of an object
-        if ((bit & 0x38) && CellIsTrigger(toCell) && !ExitTop(toCell)) continue;      // down into an object
+        if ((bit & kUpDirections) && CellIsTrigger(fromCell) && !ExitTop(fromCell)) blocked = 1;  // up out of an object
+        if ((bit & kDownDirections) && CellIsTrigger(toCell) && !ExitTop(toCell)) continue;      // down into an object
         if (bad) return;
-        if (toTerrain == 8) {
-            if (from.flags & 4) {
-                if (toCell.objectType == kBoat && (toCell.flags & 0x1000)) {
+        if (toTerrain == kTerrainWater) {
+            if (from.flags & kCellBoat) {
+                if (toCell.objectType == kBoat && (toCell.flags & cell_flag::kTrigger)) {
                     stop = 1;
-                    to.flags &= ~0x400u;
+                    to.flags &= ~kCellGoesOn;
                 }
-                if (fromTerrain == 8 && dir.dx != 0 && dir.dy != 0) {  // no diagonal past a coast
+                if (fromTerrain == kTerrainWater && dir.dx != 0 && dir.dy != 0) {  // no diagonal past a coast
                     const int32_t fx = PointX(from.pos), fy = PointY(from.pos), fz = PointZ(from.pos);
-                    const int32_t nx = Sx10(uint32_t((fx + dir.dx) & 0x3ff)), ny = Sx10(uint32_t((fy + dir.dy) & 0x3ff));
-                    if (MapCell(nx, fy, fz).terrain != 8 || MapCell(fx, ny, fz).terrain != 8) stop = 1;
+                    const int32_t nx = Sx10(uint32_t((fx + dir.dx) & kPointCoordBits)), ny = Sx10(uint32_t((fy + dir.dy) & kPointCoordBits));
+                    if (MapCell(nx, fy, fz).terrain != kTerrainWater || MapCell(fx, ny, fz).terrain != kTerrainWater) stop = 1;
                 }
             } else {
-                const uint16_t entrance = toCell.flags & 0x1000;
+                const uint16_t entrance = toCell.flags & cell_flag::kTrigger;
                 const int32_t t = toCell.objectType;
-                if (!(entrance && (t == kHero || t == kBoat || t == 0x55))) {
+                if (!(entrance && (t == kHero || t == kBoat || t == kShipwreck))) {
                     if (entrance)
                         blocked = 1;
                     else
                         needBoat = 1;
-                    to.flags &= ~0x400u;
+                    to.flags &= ~kCellGoesOn;
                 }
-                if (from.flags & 0x80) {
+                if (from.flags & kCellDoor) {
                     stop = 1;
-                    to.flags &= ~0x400u;
+                    to.flags &= ~kCellGoesOn;
                 }
             }
-        } else if (from.flags & 4) {  // landing
-            if (from.flags & 0x80) {
+        } else if (from.flags & kCellBoat) {  // landing
+            if (from.flags & kCellDoor) {
                 stop = 1;
-                to.flags &= ~0x400u;
+                to.flags &= ~kCellGoesOn;
             }
-            if (toCell.objectType != 3) {
+            if (toCell.objectType != kAnchorPoint) {
                 stop = 1;
-                to.flags &= ~0x400u;
-            } else if ((to.flags & 0x400) && type >= 4) {  // the AI lands with what is left today (or a new day's)
+                to.flags &= ~kCellGoesOn;
+            } else if ((to.flags & kCellGoesOn) && type >= kSearchAi) {  // the AI lands with what is left today (or a new day's)
                 cost = int32_t(from.left) < cost ? s.maxWater + int32_t(from.left) : int32_t(from.left);
-                to.flags &= ~0x34u;
+                to.flags &= ~(kCellBoat | kCellFly | kCellWaterWalk);
                 to.left = uint16_t(s.maxLand);
             }
         }
-        if (toCell.objectType == kHero && (toCell.flags & 0x1000)) {
+        if (toCell.objectType == kHero && (toCell.flags & cell_flag::kTrigger)) {
             const game::HeroState& o = Hero(toCell.setup);
             if (bad) return;
-            if (o.objectBelowFlag && o.objectTypeUnder == 0x50 && o.owner != h.owner) {  // a hero in a sanctuary
+            if (o.objectBelowFlag && o.objectTypeUnder == kSanctuary && o.owner != h.owner) {  // a hero in a sanctuary
                 blocked = 1;
-                to.flags &= ~0x400u;
+                to.flags &= ~kCellGoesOn;
             }
         }
         // The AI's searches: a hostile hero, garrison or monster it would not fight blocks; a monster next to the way
         // stops it (both may lower the value). Then the spells where the way stops or is blocked, and boats where the
         // way needs one.
         enum { kTryDoor, kTryFly, kBoatCheck } step = kBoatCheck;
-        if ((toCell.flags & 0x1000) && type >= 4 &&
+        if ((toCell.flags & cell_flag::kTrigger) && type >= kSearchAi &&
             (toCell.objectType == kHero || toCell.objectType == kGarrison || toCell.objectType == kMonster)) {
             if (!HostileTrigger(h, to)) {
                 blocked = 1;
-                to.flags &= ~0x400u;
+                to.flags &= ~kCellGoesOn;
             }
             if (bad) return;
         }
@@ -542,84 +567,84 @@ void Search::Directions(const game::HeroState& h, const PathCell& from, int32_t 
             step = stop ? kTryDoor : kTryFly;
         } else if (stop) {
             step = kTryDoor;
-        } else if (type >= 4) {
+        } else if (type >= kSearchAi) {
             const bool monsterNear = AdjacentMonster(h, to, type);
             if (bad) return;
             if (monsterNear) {
-                to.flags &= ~0x400u;
+                to.flags &= ~kCellGoesOn;
                 step = kTryFly;
             }
         }
         if (step == kTryDoor) {
-            if (!(to.flags & 0x80)) {
-                if (!s.dimensionDoor || !(from.flags & 0x400) || (from.flags & 8)) continue;
+            if (!(to.flags & kCellDoor)) {
+                if (!s.dimensionDoor || !(from.flags & kCellGoesOn) || (from.flags & kCellNoMagic)) continue;
                 to.order = uint16_t(to.order + 500);
-                to.flags |= 0x80;
+                to.flags |= kCellDoor;
                 cost = SpellStep(h, kSpellDimensionDoor);
             }
             if (blocked) step = kTryFly;
         }
-        if (step == kTryFly && !(to.flags & 0x90)) {
-            if (!(from.flags & 0x400) || (from.flags & 8)) continue;
+        if (step == kTryFly && !(to.flags & (kCellFly | kCellDoor))) {
+            if (!(from.flags & kCellGoesOn) || (from.flags & kCellNoMagic)) continue;
             if (!s.canFly && !s.dimensionDoor) continue;
             to.order = uint16_t(to.order + 500);
             if (s.dimensionDoor) {
-                to.flags |= 0x80;
+                to.flags |= kCellDoor;
                 cost = SpellStep(h, kSpellDimensionDoor);
             } else {
-                if (from.flags & 4) continue;
-                to.flags |= 0x10;
+                if (from.flags & kCellBoat) continue;
+                to.flags |= kCellFly;
                 const std::optional<int32_t> c = TerrainCost(fromCell, d, avail, level, int8_t(toCell.road), s.flyLevel,
-                                                             (to.flags & 0x20) ? s.waterWalkLevel : -1, native, sand);
+                                                             (to.flags & kCellWaterWalk) ? s.waterWalkLevel : -1, native, sand);
                 if (!c) return;
                 cost = *c;
                 to.left = uint16_t(s.maxLand - cost);
             }
         }
         if (bad) return;
-        if (needBoat && !(to.flags & 0xb0)) {
-            if (!(from.flags & 0x400)) continue;
-            if (!(toCell.flags & 0x1000) &&
-                ((s.summonBoat && !(from.flags & 8) && !mod::NoBoatSummonOnEvent(toCell.objectType)) ||  // 0x4b2855
-                 (toCell.flags & 0x800))) {
-                // A boat: summoned (Summon Boat) or bought (cell flag 0x800: a shipyard's boat cell).
+        if (needBoat && !(to.flags & (kCellFly | kCellWaterWalk | kCellDoor))) {
+            if (!(from.flags & kCellGoesOn)) continue;
+            if (!(toCell.flags & cell_flag::kTrigger) &&
+                ((s.summonBoat && !(from.flags & kCellNoMagic) && !mod::NoBoatSummonOnEvent(toCell.objectType)) ||  // 0x4b2855
+                 (toCell.flags & cell_flag::kCanBuildShip))) {
+                // A boat: summoned (Summon Boat) or bought (cell flag kCanBuildShip: a shipyard's boat cell).
                 PathCell boat = to;
-                boat.flags |= 0x404;
+                boat.flags |= kCellGoesOn | kCellBoat;
                 const std::optional<int32_t> c = TerrainCost(fromCell, d, avail, level, 0, -1, -1, -1, sand);
                 if (!c) return;
                 int32_t boatCost = *c;
                 boat.order = uint16_t(boat.order + 500);
-                if (!s.summonBoat || (from.flags & 8)) boat.value += ShipCost(h, boat.pos);
+                if (!s.summonBoat || (from.flags & kCellNoMagic)) boat.value += ShipCost(h, boat.pos);
                 if (bad) return;
                 if (s.aiSearch) {  // boarding takes what is left today (or a new day's)
                     boatCost = int32_t(from.left) < boatCost ? s.maxLand + int32_t(from.left) : int32_t(from.left);
-                    boat.flags &= ~0x30u;
+                    boat.flags &= ~(kCellFly | kCellWaterWalk);
                     boat.left = uint16_t(s.maxWater);
                 }
                 Push(from, boat, d, boatCost, limit, boat.value, boat.guard, 0);
                 if (bad) return;
             }
-            if (from.flags & 8) continue;
+            if (from.flags & kCellNoMagic) continue;
             if (s.dimensionDoor) {
                 to.order = uint16_t(to.order + 500);
-                to.flags |= 0x80;
+                to.flags |= kCellDoor;
                 cost = SpellStep(h, kSpellDimensionDoor);
             } else {
-                if (from.flags & 4) continue;
+                if (from.flags & kCellBoat) continue;
                 if (!s.canFly && !s.canWaterWalk) continue;
                 std::optional<int32_t> c;
                 // SoD_SP's AICheats (LoHook 0x4b2991): the one spell the hero has, whatever the levels.
                 const int choice = mod::AiCheatsSpellOfTwo(s.canFly, s.canWaterWalk);
                 if (choice == 2 || (choice == 0 && s.flyLevel <= s.waterWalkLevel)) {  // the better of the two levels
-                    if (!Wears(h, 0x5a)) to.order = uint16_t(to.order + 500);  // Boots of Levitation
-                    to.flags |= 0x20;
-                    c = TerrainCost(fromCell, d, avail, level, int8_t(toCell.road), (to.flags & 0x10) ? s.flyLevel : -1,
+                    if (!Wears(h, kBootsOfLevitation)) to.order = uint16_t(to.order + 500);  // Boots of Levitation
+                    to.flags |= kCellWaterWalk;
+                    c = TerrainCost(fromCell, d, avail, level, int8_t(toCell.road), (to.flags & kCellFly) ? s.flyLevel : -1,
                                     s.waterWalkLevel, native, sand);
                 } else {
-                    if (!Wears(h, 0x48)) to.order = uint16_t(to.order + 500);  // Angel Wings
-                    to.flags |= 0x10;
+                    if (!Wears(h, kAngelWings)) to.order = uint16_t(to.order + 500);  // Angel Wings
+                    to.flags |= kCellFly;
                     c = TerrainCost(fromCell, d, avail, level, int8_t(toCell.road), s.flyLevel,
-                                    (to.flags & 0x20) ? s.waterWalkLevel : -1, native, sand);
+                                    (to.flags & kCellWaterWalk) ? s.waterWalkLevel : -1, native, sand);
                 }
                 if (!c) return;
                 cost = *c;
@@ -627,14 +652,14 @@ void Search::Directions(const game::HeroState& h, const PathCell& from, int32_t 
             }
             if (bad) return;
         }
-        if (!(from.flags & 0x400) && (toCell.flags & 0x1000) &&
+        if (!(from.flags & kCellGoesOn) && (toCell.flags & cell_flag::kTrigger) &&
             (Traits(toCell.objectType).cannotEnter || toCell.objectType == kTown)) {
             // no record
         } else {
-            Push(from, to, d, cost, limit, to.value, to.guard, (toCell.flags >> 12) & 1);
+            Push(from, to, d, cost, limit, to.value, to.guard, (toCell.flags >> cell_flag::kTriggerShift) & 1);
         }
-        if ((to.flags & 0x90) && (toCell.flags & 0x1000) && (to.flags & 0x400)) {
-            to.flags &= ~0x400u;
+        if ((to.flags & (kCellFly | kCellDoor)) && (toCell.flags & cell_flag::kTrigger) && (to.flags & kCellGoesOn)) {
+            to.flags &= ~kCellGoesOn;
             Push(from, to, d, cost, limit, to.value, to.guard, 0);
         }
     }
@@ -645,12 +670,12 @@ void Search::Directions(const game::HeroState& h, const PathCell& from, int32_t 
 // Above 3: the monster's value (aiValueOfEvent) — blocked at −500000000 or below, a negative value is added to the
 // record's and the monster becomes its guard.
 bool Search::AdjacentMonster(const game::HeroState& h, PathCell& c, int32_t type) {
-    if (!(VisionAt(c.pos) & 0x100)) return false;
+    if (!(VisionAt(c.pos) & kVisionMonsterZone)) return false;
     uint32_t out = 0;
     const int r = FindMonster(c.pos, out, c.guard);
     if (r == map::kNotReproduced) bad = true;
     if (r != 1) return false;
-    if (type == 3) return true;
+    if (type == kSearchAiEnemy) return true;
     const int32_t v = Value(h, out);
     if (bad) return false;
     if (v <= -500000000) return true;
@@ -678,13 +703,13 @@ bool Search::HostileTrigger(const game::HeroState& h, PathCell& c) {
 
 // aiGetShipCost GOG 0x431160 (hero, pos).
 int32_t Search::ShipCost(const game::HeroState& h, uint32_t pos) {
-    if (h.owner < 0 || h.owner > 7 || !w.ai || !w.ai->costs) {
+    if (h.owner < 0 || h.owner > kLastPlayer || !w.ai || !w.ai->costs) {
         bad = true;  // players[owner] past the players
         return 0;
     }
     const SearchWorld::Player& player = w.players[size_t(h.owner)];
     const AiPlayer& ai = w.ai->players[size_t(h.owner)];
-    int32_t cost[7] = {};
+    int32_t cost[game::kResourceCount] = {};
     bool priced = false;
     for (int32_t i = 0; i < player.townCount; ++i) {
         // townIds[i] unchecked: a hacked count reads the record's next fields (map::PlayerTownAt).
@@ -696,13 +721,13 @@ int32_t Search::ShipCost(const game::HeroState& h, uint32_t pos) {
         const game::TownState& t = Town(*slot);
         if (bad) return 0;
         if (int32_t(t.boatX) == PointX(pos) && int32_t(t.boatY) == PointY(pos) && int32_t(t.z) == PointZ(pos)) {
-            if (!(t.builtIncluded & game::BuildingBit(6))) {  // the shipyard is not built: its cost too
-                const std::optional<game::ResourceCost> c = game::BuildCost(t, 6, *w.ai->costs);
+            if (!(t.builtIncluded & game::BuildingBit(kShipyardBuilding))) {  // the shipyard is not built: its cost too
+                const std::optional<game::ResourceCost> c = game::BuildCost(t, kShipyardBuilding, *w.ai->costs);
                 if (!c) {
                     bad = true;
                     return 0;
                 }
-                for (int k = 0; k < 7; ++k) cost[k] = c->r[k];
+                for (int k = 0; k < game::kResourceCount; ++k) cost[k] = c->r[k];
             }
             priced = true;
             break;
@@ -710,7 +735,7 @@ int32_t Search::ShipCost(const game::HeroState& h, uint32_t pos) {
     }
     if (!priced) {
         for (const uint32_t p : ai.shipyards) {
-            if (((p >> 16) ^ (pos >> 16)) & 0x3c00) continue;  // another level
+            if (((p >> kPointYShift) ^ (pos >> kPointYShift)) & kPointLevelOfHigh) continue;  // another level
             const map::MapCell& cell = MapCellAt(p);
             if (bad) return 0;
             if (int32_t((cell.setup >> 8) & 0xff) == PointX(pos) && int32_t((cell.setup >> 16) & 0xff) == PointY(pos)) {
@@ -720,8 +745,8 @@ int32_t Search::ShipCost(const game::HeroState& h, uint32_t pos) {
         }
         if (!priced) return -200000;
     }
-    cost[6] += 1000;  // gold
-    cost[0] += 10;    // wood
+    cost[kGold] += 1000;
+    cost[kWood] += 10;
     return -AiResourceCost(ai, cost);
 }
 
@@ -729,29 +754,29 @@ int32_t Search::ShipCost(const game::HeroState& h, uint32_t pos) {
 bool Search::EnterTrigger(const game::HeroState& h, PathCell& c, int32_t limit, int32_t type) {
     const map::MapCell& cell = AdvCell(c.pos);
     const int32_t t = cell.objectType;
-    if (type == 0 && t != kGarrison && t != 0xd4) return false;
+    if (type == 0 && t != kGarrison && t != kBorderGate) return false;
     switch (t) {
     case kBoat: {  // the AI boards a boat (with what is left today) and goes on at sea
-        if (c.flags & 4) return false;
-        if (type < 4) return false;
+        if (c.flags & kCellBoat) return false;
+        if (type < kSearchAi) return false;
         if (s.aiSearch) {
             c.cost = uint16_t(c.cost + c.left);
             c.left = uint16_t(s.maxWater);
-            c.flags &= ~0x30u;
+            c.flags &= ~(kCellFly | kCellWaterWalk);
         }
-        c.flags |= 4;
-        Record(Layer(c.flags), PointX(c.pos), PointY(c.pos), PointZ(c.pos)).flags |= 4;
+        c.flags |= kCellBoat;
+        Record(Layer(c.flags), PointX(c.pos), PointY(c.pos), PointZ(c.pos)).flags |= kCellBoat;
         return !bad;
     }
-    case 9:  // border guard
-        if (type < 4) return false;
+    case kBorderGuard:
+        if (type < kSearchAi) return false;
         [[fallthrough]];
-    case 0xd4: {  // border gate: the keymaster's tent visited by the current player
+    case kBorderGate: {  // the keymaster's tent visited by the current player
         // borderTentVisitFlags[subtype] unchecked: a colour past 7 (hacked maps) reads the next fields.
         const int32_t sub = cell.objectSubtype;
         std::optional<uint8_t> visited;
-        if (sub >= 0 && sub < 8) visited = w.keymasters[size_t(sub)];
-        else if (sub >= 8 && w.visits) visited = KeymasterByte(*w.visits, sub);
+        if (sub >= 0 && sub < game::kPlayerCount) visited = w.keymasters[size_t(sub)];
+        else if (sub >= game::kPlayerCount && w.visits) visited = KeymasterByte(*w.visits, sub);
         if (!visited) {
             bad = true;
             return false;
@@ -764,7 +789,7 @@ bool Search::EnterTrigger(const game::HeroState& h, PathCell& c, int32_t limit, 
             return false;
         }
         if (SameTeam(int8_t(w.objects->garrisons[cell.setup].owner), h.owner)) return true;
-        return type >= 4;
+        return type >= kSearchAi;
     }
     case kHero: {
         if (cell.setup >= w.heroOwner.size()) {
@@ -772,20 +797,20 @@ bool Search::EnterTrigger(const game::HeroState& h, PathCell& c, int32_t limit, 
             return false;
         }
         if (SameTeam(w.heroOwner[cell.setup], h.owner)) return false;
-        if (type == 3) return true;
-        return type >= 4;
+        if (type == kSearchAiEnemy) return true;
+        return type >= kSearchAi;
     }
-    case 0x2b:  // one-way monolith entrance
-    case 0x2d:  // two-way monolith
-    case 0x6f: {  // whirlpool
-        if (type < 3) return false;
+    case kMonolithEntrance:
+    case kMonolithTwoWay:
+    case kWhirlpool: {
+        if (type < kSearchAiEnemy) return false;
         const std::vector<uint32_t>* exits = &w.whirlpools;
         std::vector<uint32_t> gatePairs;
-        if (t != 0x6f) {
+        if (t != kWhirlpool) {
             // The teleport pools indexed with the signed subtype unchecked (as randomizeEvents' PushTeleport): one
             // run of 4-byte vectors, slots 0..7 two-way, 8..15 one-way exits, 16 whirlpools, 17 the gates' positions,
             // 18 their pairs (read as points). Further out (the event records' pointers) or below: refused.
-            const int32_t slot = (t == 0x2b ? 8 : 0) + cell.objectSubtype;
+            const int32_t slot = (t == kMonolithEntrance ? 8 : 0) + cell.objectSubtype;
             if (slot >= 0 && slot < 8) exits = &w.twoWay[size_t(slot)];
             else if (slot >= 8 && slot < 16) exits = &w.oneWayExits[size_t(slot - 8)];
             else if (slot == 16) exits = &w.whirlpools;
@@ -798,25 +823,25 @@ bool Search::EnterTrigger(const game::HeroState& h, PathCell& c, int32_t limit, 
                 return false;
             }
         }
-        EnterLith(h, *exits, t == 0x2b ? 0x2c : t, t == 0x2b ? 0xffffffffu : cell.setup, c, limit, type);
+        EnterLith(h, *exits, t == kMonolithEntrance ? kMonolithExit : t, t == kMonolithEntrance ? 0xffffffffu : cell.setup, c, limit, type);
         return false;
     }
     case kMonster:
-        return type >= 4;
+        return type >= kSearchAi;
     case kTown:
-        if (type < 3) return false;
+        if (type < kSearchAiEnemy) return false;
         if (AdjacentMonster(h, c, type)) return false;
         if (bad) return false;
         EnterTown(h, int32_t(cell.setup), c, limit, type);
         return true;
-    case 0x67:  // subterranean gate
-        if (type < 3) return false;
+    case kSubterraneanGate:
+        if (type < kSearchAiEnemy) return false;
         if (c.cost != 0 && AdjacentMonster(h, c, type)) return false;
         if (bad) return false;
         EnterGate(c, cell, limit);
         return false;
-    case 0xd7: {  // quest guard: the AI passes one it has not visited, or one whose quest the hero fulfils (paying)
-        if (type < 4) return false;
+    case kQuestGuard: {  // the AI passes one it has not visited, or one whose quest the hero fulfils (paying)
+        if (type < kSearchAi) return false;
         const SearchAi* ai = w.ai;
         if (!ai || !ai->questGuards || cell.setup >= ai->questGuards->size()) {
             bad = true;
@@ -866,14 +891,14 @@ void Search::EnterLith(const game::HeroState& h, const std::vector<uint32_t>& ex
     if (c.cost > 0 && AdjacentMonster(h, c, type)) return;
     if (bad) return;
     const int32_t n = int32_t(exits.size());
-    const bool valued = type >= 4 && exitType != 0x2d;
+    const bool valued = type >= kSearchAi && exitType != kMonolithTwoWay;
     int32_t adjust = 0;
     if (valued)
         for (int32_t i = 0; i < n; ++i) {
             const uint32_t p = exits[size_t(i)];
             const map::MapCell& cell = MapCellAt(p);
             if (bad) return;
-            if (cell.objectType != exitType || cell.setup == exclude || !(cell.flags & 0x1000)) continue;
+            if (cell.objectType != exitType || cell.setup == exclude || !(cell.flags & cell_flag::kTrigger)) continue;
             uint32_t monster = 0;
             const int r = FindMonster(p, monster, c.guard);
             if (r == map::kNotReproduced) {
@@ -895,7 +920,7 @@ void Search::EnterLith(const game::HeroState& h, const std::vector<uint32_t>& ex
             const game::HeroState& o = Hero(cell.setup);
             if (bad) return;
             if (SameTeam(o.owner, h.owner)) continue;
-        } else if (cell.objectType != exitType || cell.setup == exclude || !(cell.flags & 0x1000)) {
+        } else if (cell.objectType != exitType || cell.setup == exclude || !(cell.flags & cell_flag::kTrigger)) {
             continue;
         }
         uint32_t guard = c.guard;
@@ -903,14 +928,14 @@ void Search::EnterLith(const game::HeroState& h, const std::vector<uint32_t>& ex
             bad = true;
             return;
         }
-        to.pos = (to.pos & 0xc000fc00u) | (p & 0x3fff03ffu);
-        if (exitType == 0x6f) {
+        to.pos = (to.pos & ~kPointMask) | (p & kPointMask);
+        if (exitType == kWhirlpool) {
             adjust -= 500;
             to.order = uint16_t(((n + 0xfff) << 4) + c.order);
         } else {
             to.order = uint16_t(n * 100 + c.order - 100);
         }
-        Push(c, to, (c.flags >> 12) & 0xf, 0, limit, c.value + adjust, guard, cell.objectType == kHero);
+        Push(c, to, (c.flags >> kCellDirectionShift) & 0xf, 0, limit, c.value + adjust, guard, cell.objectType == kHero);
     }
 }
 
@@ -929,14 +954,14 @@ void Search::EnterGate(const PathCell& c, const map::MapCell& gate, int32_t limi
         }
         const uint32_t p = w.gates->positions[size_t(e)];
         const map::MapCell& target = MapCellAt(p);
-        if ((target.objectType == kHero && (target.flags & 0x1000)) || target.objectType == 0x67) exit = p;
+        if ((target.objectType == kHero && (target.flags & cell_flag::kTrigger)) || target.objectType == kSubterraneanGate) exit = p;
     }
-    if (bad || (exit & 0x3ff) == 0xff) return;
+    if (bad || (exit & kPointXMask) == kSearchNoPointX) return;
     PathCell to = c;
-    to.pos = (to.pos & 0xc000fc00u) | (exit & 0x3fff03ffu);
+    to.pos = (to.pos & ~kPointMask) | (exit & kPointMask);
     const map::MapCell& target = MapCellAt(exit);
     if (bad) return;
-    Push(c, to, (c.flags >> 12) & 0xf, 0, limit, c.value, c.guard, target.objectType == kHero);
+    Push(c, to, (c.flags >> kCellDirectionShift) & 0xf, 0, limit, c.value, c.guard, target.objectType == kHero);
 }
 
 // town::canBuild(castle gate) of a town whose gate is not built. Its result matters only with a budget (type 4); without
@@ -957,15 +982,15 @@ std::optional<bool> Search::GateBuildable(const game::TownState& t, bool needed)
 void Search::EnterTown(const game::HeroState& h, int32_t town, const PathCell& c, int32_t limit, int32_t type) {
     const game::TownState& t = Town(town);
     if (bad) return;
-    if (!SameTeam(t.owner, h.owner) || t.type != 3) return;
-    if (h.owner > 7) {
+    if (!SameTeam(t.owner, h.owner) || t.type != kInferno) return;
+    if (h.owner > kLastPlayer) {
         bad = true;  // hero::getPlayer past the players
         return;
     }
     const SearchWorld::Player& player = w.players[size_t(h.owner)];
-    std::array<int32_t, 7> price{};  // town::getBuildCostArray(22) of the Inferno
+    std::array<int32_t, game::kResourceCount> price{};  // town::getBuildCostArray(22) of the Inferno
     int32_t count = 0;
-    if (type == 4) {
+    if (type == kSearchAi) {
         if (!w.ai || !w.ai->costs) {
             bad = true;
             return;
@@ -975,10 +1000,10 @@ void Search::EnterTown(const game::HeroState& h, int32_t town, const PathCell& c
             bad = true;
             return;
         }
-        for (int k = 0; k < 7; ++k) price[size_t(k)] = p->r[k];
+        for (int k = 0; k < game::kResourceCount; ++k) price[size_t(k)] = p->r[k];
         const AiPlayer& ai = w.ai->players[size_t(h.owner)];
         count = 2;
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kResourceCount; ++k) {
             if (price[size_t(k)] <= 0) continue;
             const int32_t q = ai.resources[size_t(k)] / price[size_t(k)];
             if (q < count) count = q;
@@ -1007,7 +1032,7 @@ void Search::EnterTown(const game::HeroState& h, int32_t town, const PathCell& c
         if (id == town) continue;
         const game::TownState& other = Town(id);
         if (bad) return;
-        if (other.type != 3 || other.visitingHero >= 0) continue;
+        if (other.type != kInferno || other.visitingHero >= 0) continue;
         PathCell to = c;
         if (!((other.builtIncluded >> kCastleGate) & 1)) {
             const std::optional<bool> can = GateBuildable(other, count != 0);
@@ -1018,8 +1043,8 @@ void Search::EnterTown(const game::HeroState& h, int32_t town, const PathCell& c
             if (!*can || count == 0) continue;
             to.value -= AiResourceCost(w.ai->players[size_t(h.owner)], price.data());
         }
-        to.pos = (to.pos & 0xc000fc00u) | MakePoint(other.x, other.y, other.z & 0xf);
-        to.flags |= 0x100;
+        to.pos = (to.pos & ~kPointMask) | MakePoint(other.x, other.y, other.z & kPointLevelBits);
+        to.flags |= kCellTownGate;
         Push(c, to, 0, 0, limit, to.value + gateValue, to.guard, 0);
     }
 }
@@ -1048,8 +1073,8 @@ void Search::CheckTownPortal(const game::HeroState& h, const PathCell& c, int32_
     }
     if (!h.availableSpells[kSpellTownPortal]) return;
     if (!AffordsSpell(h, kSpellTownPortal) || bad) return;
-    if (c.flags & 4) return;
-    if (h.owner < 0 || h.owner > 7) {
+    if (c.flags & kCellBoat) return;
+    if (h.owner < 0 || h.owner > kLastPlayer) {
         bad = true;  // hero::getPlayer: NULL or past the players
         return;
     }
@@ -1066,7 +1091,7 @@ void Search::CheckTownPortal(const game::HeroState& h, const PathCell& c, int32_
             }
             const game::TownState& t = Town(*slot);
             if (bad) return;
-            if (t.visitingHero < 0) targets.push_back(MakePoint(t.x, t.y, t.z & 0xf));
+            if (t.visitingHero < 0) targets.push_back(MakePoint(t.x, t.y, t.z & kPointLevelBits));
         }
     } else {
         const game::TownState* best = nullptr;
@@ -1089,14 +1114,14 @@ void Search::CheckTownPortal(const game::HeroState& h, const PathCell& c, int32_
             }
         }
         if (!best || best->visitingHero >= 0) return;
-        targets.push_back(MakePoint(best->x, best->y, best->z & 0xf));
+        targets.push_back(MakePoint(best->x, best->y, best->z & kPointLevelBits));
     }
     const int32_t step = SpellStep(h, kSpellTownPortal);
     if (bad) return;
     for (const uint32_t p : targets) {
         PathCell to = c;
-        to.pos = (to.pos & 0xc000fc00u) | (p & 0x3fff03ffu);
-        to.flags |= 0x40;
+        to.pos = (to.pos & ~kPointMask) | (p & kPointMask);
+        to.flags |= kCellTownPortal;
         const int32_t dz = std::abs(PointZ(to.pos) - PointZ(c.pos));
         const int32_t distance = dz * (W() + H()) / 2 + std::abs(PointX(to.pos) - PointX(c.pos));
         to.order = uint16_t(to.order + (distance + std::abs(PointY(to.pos) - PointY(c.pos)) + 4) * 50);
@@ -1125,11 +1150,11 @@ void CloseSearch(SearchArray& s) {
 
 int NativeTerrain(const game::HeroState& h, const SearchWorld& w, int32_t& out) {
     int32_t native = -1;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         const int32_t type = h.armyTypes[k];
         if (type == -1) continue;
         int32_t town;
-        if (w.heroWorld->mapKind == 0 && type >= 0x70 && type <= 0x73) {
+        if (w.heroWorld->mapKind == 0 && type >= kAirElemental && type <= kWaterElemental) {
             town = -1;  // elementals on RoE maps
         } else {
             if (type >= 0 && size_t(type) < w.tables->creatures->size()) {
@@ -1144,7 +1169,7 @@ int NativeTerrain(const game::HeroState& h, const SearchWorld& w, int32_t& out) 
         }
         // townManager::getNativeTerrain's g_townNativeTerrain[town + 1]: a town outside -1..8 reads past the table (for
         // -596's pointer far past the image: the original faults, GOG 0x44c5de).
-        if (town < -1 || town > 8) return map::kNotReproduced;
+        if (town < -1 || town > kConflux) return map::kNotReproduced;
         const int32_t v = kTownNativeTerrain[size_t(town + 1)];
         if (native != -1) {
             if (v != native) {
@@ -1189,7 +1214,7 @@ int FindAdjacentMonster(const SearchWorld& w, uint32_t pos, uint32_t& out, uint3
 
 int SeedPosition(SearchArray& s, SearchWorld& w, int hero, uint32_t start, uint32_t dest, int32_t limit, uint8_t inBoat,
                  int32_t type, int32_t movement, uint8_t resume, SearchFlags& callerFlags) {
-    if (hero < 0 || size_t(hero) >= w.heroes->size() || (type >= 4 && !w.ai)) return map::kNotReproduced;
+    if (hero < 0 || size_t(hero) >= w.heroes->size() || (type >= kSearchAi && !w.ai)) return map::kNotReproduced;
     SearchFlags& flags = w.advFlags ? *w.advFlags : callerFlags;
     Search q(s, w);
     game::HeroState& h = (*w.heroes)[size_t(hero)];
@@ -1212,13 +1237,13 @@ int SeedPosition(SearchArray& s, SearchWorld& w, int hero, uint32_t start, uint3
     s.maxWater = *sea;
     s.flyLevel = h.flyPower;
     s.waterWalkLevel = h.waterwalkPower;
-    if (q.Wears(h, 0x48)) s.flyLevel = 3;         // Angel Wings
-    if (q.Wears(h, 0x5a)) s.waterWalkLevel = 3;   // Boots of Levitation
+    if (q.Wears(h, kAngelWings)) s.flyLevel = 3;         // Angel Wings
+    if (q.Wears(h, kBootsOfLevitation)) s.waterWalkLevel = 3;   // Boots of Levitation
     const uint8_t flyOk = s.flyLevel > -1 && !inBoat;
     const uint8_t walkOk = s.waterWalkLevel > -1 && !inBoat;
-    if (type > 3) {
+    if (type > kSearchAiEnemy) {
         s.aiSearch = 1;
-        if (type == 4) {  // the adventure spells the hero has mana for (cost + 20)
+        if (type == kSearchAi) {  // the adventure spells the hero has mana for (cost + 20)
             if (h.availableSpells[kSpellDimensionDoor] && q.AffordsSpell(h, kSpellDimensionDoor)) s.dimensionDoor = 1;
             if (q.bad) return map::kNotReproduced;
             const std::optional<bool> boat = CanSummonBoat(h, *w.body, *w.objects, q.under, *w.tables, w.ai->playerId);
@@ -1231,7 +1256,7 @@ int SeedPosition(SearchArray& s, SearchWorld& w, int hero, uint32_t start, uint3
                     if (!q.Valid(p)) continue;
                     const map::MapCell& cell = q.MapCellAt(p);
                     if (q.bad) return map::kNotReproduced;
-                    if (cell.objectType == kBoat && (cell.flags & 0x1000)) {
+                    if (cell.objectType == kBoat && (cell.flags & cell_flag::kTrigger)) {
                         summon = 0;
                         break;
                     }
@@ -1264,23 +1289,23 @@ int SeedPosition(SearchArray& s, SearchWorld& w, int hero, uint32_t start, uint3
         if (q.bad) return map::kNotReproduced;
     }
     flags.calculated = 1;
-    uint32_t monster = 0x3cff00ffu;  // x 0xff, y 0xff, z 0xf
+    uint32_t monster = kSearchNoPoint;  // x 0xff, y 0xff, z 0xf
     PathCell c;
     if (!resume) {
         c.pos = start & kPointMask;
-        c.flags = uint32_t(inBoat & 1) << 2 | uint32_t(walkOk & 1) << 5 | uint32_t(flyOk & 1) << 4 | 0x400;
+        c.flags = uint32_t(inBoat & 1) << 2 | uint32_t(walkOk & 1) << 5 | uint32_t(flyOk & 1) << 4 | kCellGoesOn;
         c.cost = 0;
         c.danger = 0;
         c.left = uint16_t(movement);
         c.parent = kPointMask;
-        if (!(h.flags & 0x40000) && (((h.flyPower != -1 || q.Wears(h, 0x48)) && !q.CanFlyOnTile(h)) ||
-                                     ((h.waterwalkPower != -1 || q.Wears(h, 0x5a)) && !q.CanFlyOnTile(h))))
-            c.flags &= ~0x400u;
+        if (!(h.flags & hero_flag::kInBoat) && (((h.flyPower != -1 || q.Wears(h, kAngelWings)) && !q.CanFlyOnTile(h)) ||
+                                     ((h.waterwalkPower != -1 || q.Wears(h, kBootsOfLevitation)) && !q.CanFlyOnTile(h))))
+            c.flags &= ~kCellGoesOn;
         c.order = 0;
         q.Push(c, c, 2, 0, limit, 0, monster, 0);
         // A start the record was not taken for keeps the original's stack garbage in its value and guard.
-        if (type >= 3 && !(c.flags & 1)) return map::kNotReproduced;
-        if (type >= 3) {
+        if (type >= kSearchAiEnemy && !(c.flags & kCellReached)) return map::kNotReproduced;
+        if (type >= kSearchAiEnemy) {
             int32_t town = -1;  // game::getTownId(x, y, z)
             if (w.towns)
                 for (size_t i = 0; i < w.towns->size(); ++i) {
@@ -1294,16 +1319,16 @@ int SeedPosition(SearchArray& s, SearchWorld& w, int hero, uint32_t start, uint3
                 q.EnterTown(h, town, c, limit, type);
             } else {
                 const map::MapCell& cell = q.MapCellAt(c.pos);
-                if ((cell.flags & 0x1000) && (cell.objectType == 0x2b || cell.objectType == 0x2d || cell.objectType == 0x67)) {
+                if ((cell.flags & cell_flag::kTrigger) && (cell.objectType == kMonolithEntrance || cell.objectType == kMonolithTwoWay || cell.objectType == kSubterraneanGate)) {
                     PathCell t = c;
-                    t.flags |= 0x200;
+                    t.flags |= kCellSeedTrigger;
                     t.order = uint16_t(t.order + 50);
                     q.EnterTrigger(h, t, limit, type);
                 }
             }
         }
         if (q.bad) return map::kNotReproduced;
-        if (type == 4) q.CheckTownPortal(h, c, limit);
+        if (type == kSearchAi) q.CheckTownPortal(h, c, limit);
         if (q.bad) return map::kNotReproduced;
     }
     int32_t native = -1;
@@ -1326,21 +1351,21 @@ int SeedPosition(SearchArray& s, SearchWorld& w, int hero, uint32_t start, uint3
         if (q.bad) return map::kNotReproduced;
         if (!s.open.empty()) {
             const PathCell& top = s.open.back();
-            if (SamePoint(top.pos, c.pos) && !((top.flags ^ c.flags) & 0x400)) continue;  // a later record of it follows
+            if (SamePoint(top.pos, c.pos) && !((top.flags ^ c.flags) & kCellGoesOn)) continue;  // a later record of it follows
         }
-        c.flags &= 0xfffffcbfu;
+        c.flags &= ~(kCellTownPortal | kCellTownGate | kCellSeedTrigger);
         const int32_t avail = movement - int32_t(c.cost);
-        if ((c.flags & 2) && !q.EnterTrigger(h, c, limit, type)) continue;
+        if ((c.flags & kCellEntrance) && !q.EnterTrigger(h, c, limit, type)) continue;
         uint8_t zoc = 0;
-        if ((c.flags & 4) && q.AdvCell(c.pos).terrain != 8) continue;  // a boat record on land
-        if (!(c.flags & 0x90) && type < 4 && (q.VisionAt(c.pos) & 0x100) && !SamePoint(c.pos, start)) {
+        if ((c.flags & kCellBoat) && q.AdvCell(c.pos).terrain != kTerrainWater) continue;  // a boat record on land
+        if (!(c.flags & (kCellFly | kCellDoor)) && type < kSearchAi && (q.VisionAt(c.pos) & kVisionMonsterZone) && !SamePoint(c.pos, start)) {
             const int r = q.FindMonster(c.pos, monster, c.guard);
             if (r == map::kNotReproduced) return map::kNotReproduced;
             zoc = r == 1;
         }
         q.Directions(h, c, avail, limit, zoc, monster, level, type, native);
         if (q.bad) return map::kNotReproduced;
-        if (q.Valid(dest) && (q.Record(0, PointX(dest), PointY(dest), PointZ(dest)).flags & 1)) break;
+        if (q.Valid(dest) && (q.Record(0, PointX(dest), PointY(dest), PointZ(dest)).flags & kCellReached)) break;
     }
     if (q.bad) return map::kNotReproduced;
     if (wasVisible) q.ObscureCell(h);
@@ -1349,8 +1374,8 @@ int SeedPosition(SearchArray& s, SearchWorld& w, int hero, uint32_t start, uint3
 
 int BuildPath(SearchArray& s, const SearchWorld& w, const game::HeroState& h, int32_t maxCost) {
     Search q(s, const_cast<SearchWorld&>(w));
-    const uint32_t start = MakePoint(h.x, h.y, h.z & 0xf);
-    uint32_t cur = MakePoint(h.destX, h.destY, h.destZ & 0xf);
+    const uint32_t start = MakePoint(h.x, h.y, h.z & kPointLevelBits);
+    uint32_t cur = MakePoint(h.destX, h.destY, h.destZ & kPointLevelBits);
     uint32_t layer = 0;
     s.path.clear();
     int32_t previous = 3200000;
@@ -1369,11 +1394,11 @@ int BuildPath(SearchArray& s, const SearchWorld& w, const game::HeroState& h, in
         if (std::find(seen.begin(), seen.end(), at) != seen.end()) return map::kNotReproduced;
         seen.push_back(at);
         previous = c.order;
-        if (!SamePoint(c.pos, cur) || !(c.flags & 1)) break;
+        if (!SamePoint(c.pos, cur) || !(c.flags & kCellReached)) break;
         if (int32_t(c.cost) <= maxCost) s.path.push_back(uint32_t(&c - s.cells.data()));
         if (SamePoint(c.parent, cur)) break;
         cur = c.parent;
-        layer = ~(c.flags >> 11) & 1;
+        layer = ~(c.flags >> kCellParentStopsShift) & 1;
     }
     s.path.clear();
     return 0;

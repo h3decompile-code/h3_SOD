@@ -17,11 +17,11 @@
 
 namespace h3::combat {
 
-constexpr int32_t kAzureDragon = 0x84;
-constexpr int32_t kCatapult = 0x91;
-constexpr int32_t kGriffin = 4, kRoyalGriffin = 5;
-constexpr int32_t kWight = 0x3c, kWraith = 0x3d, kTroll = 0x90;
-constexpr int32_t kElixirOfLife = 0x83;
+constexpr int32_t kAzureDragon = Raw(CreatureId::AzureDragon);
+constexpr int32_t kCatapult = Raw(CreatureId::Catapult);
+constexpr int32_t kGriffin = Raw(CreatureId::Griffin), kRoyalGriffin = Raw(CreatureId::RoyalGriffin);
+constexpr int32_t kWight = Raw(CreatureId::Wight), kWraith = Raw(CreatureId::Wraith), kTroll = Raw(CreatureId::Troll);
+constexpr int32_t kElixirOfLife = Raw(ArtifactId::ElixirOfLife);
 
 // Stack flag bits (army +0x84) the loop sets and tests.
 enum TurnFlag : uint32_t {

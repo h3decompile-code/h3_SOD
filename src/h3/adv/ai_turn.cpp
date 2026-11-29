@@ -1,6 +1,7 @@
 #include "h3/adv/ai_turn.h"
 #include "h3/map/player_record.h"
 
+#include "h3/adv/ai_ids.h"
 #include "h3/combat/ai_spell_value.h"
 
 namespace h3::adv {
@@ -31,7 +32,7 @@ bool AiSetHeroBonuses(game::HeroState& h, int32_t magicTerrain, const combat::Ai
     std::optional<combat::SpellValue> v = combat::MakeSpellValue(h, magicTerrain, c);
     if (!v) return false;
     combat::AiArmy army;
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < size_t(kAiArmySlots); ++i) {
         army.types[i] = h.armyTypes[i];
         army.counts[i] = h.armyCounts[i];
     }

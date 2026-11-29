@@ -53,7 +53,10 @@ struct Bolt {
     int32_t distortAlways = 0;
 };
 
-// The x87's fsin, fcos and fpatan (the original's CRT sin, cos and atan2 on doubles).
+// The x87's fsin, fcos and fpatan (the original's CRT sin, cos and atan2 on doubles). x64 has no inline asm and no
+// x87 code: there the CRT's functions stand in (the low bits may differ; the x64 build is not diff-tested,
+// re/notes/x64-blockers.md).
+#if defined(_M_IX86)
 double X87Sin(double v) {
     double r;
     __asm {
@@ -82,6 +85,11 @@ double X87Atan2(double y, double x) {
     }
     return r;
 }
+#else
+double X87Sin(double v) { return std::sin(v); }
+double X87Cos(double v) { return std::cos(v); }
+double X87Atan2(double y, double x) { return std::atan2(y, x); }
+#endif
 
 // rgBto16 (wingraph.h): a colour component scaled into its mask of the screen's pixel format.
 uint16_t Rgb16(int r, int g, int b) {

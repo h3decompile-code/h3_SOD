@@ -14,14 +14,35 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kFaerieDragon = 0x86, kEnchanter = 0x88, kFirstAidTent = 0x93, kAmmoCart = 0x94;
-constexpr int kAngelicAlliance = 0x81, kArmorOfTheDamned = 0x84;
+constexpr int32_t kFaerieDragon = Raw(CreatureId::FaerieDragon), kEnchanter = Raw(CreatureId::Enchanter),
+                  kFirstAidTent = Raw(CreatureId::FirstAidTent), kAmmoCart = Raw(CreatureId::AmmoCart);
+constexpr int kAngelicAlliance = Raw(ArtifactId::AngelicAlliance),
+              kArmorOfTheDamned = Raw(ArtifactId::ArmorOfTheDamned);
 enum : int32_t {
-    kShield = 0x1b, kAirShield = 0x1c, kFireShield = 0x1d, kProtectAir = 0x1e, kProtectEarth = 0x21,
-    kAntiMagic = 0x22, kMagicMirror = 0x24, kCure = 0x25, kBless = 0x29, kCurse = 0x2a, kBloodlust = 0x2b,
-    kPrecision = 0x2c, kWeakness = 0x2d, kStoneSkin = 0x2e, kPrayer = 0x30, kMisfortune = 0x34, kHaste = 0x35,
-    kSlow = 0x36, kSlayer = 0x37,
+    kShield = Raw(SpellId::Shield),
+    kAirShield = Raw(SpellId::AirShield),
+    kFireShield = Raw(SpellId::FireShield),
+    kProtectAir = Raw(SpellId::ProtectionFromAir),
+    kProtectEarth = Raw(SpellId::ProtectionFromEarth),
+    kAntiMagic = Raw(SpellId::AntiMagic),
+    kMagicMirror = Raw(SpellId::MagicMirror),
+    kCure = Raw(SpellId::Cure),
+    kBless = Raw(SpellId::Bless),
+    kCurse = Raw(SpellId::Curse),
+    kBloodlust = Raw(SpellId::Bloodlust),
+    kPrecision = Raw(SpellId::Precision),
+    kWeakness = Raw(SpellId::Weakness),
+    kStoneSkin = Raw(SpellId::StoneSkin),
+    kPrayer = Raw(SpellId::Prayer),
+    kMisfortune = Raw(SpellId::Misfortune),
+    kHaste = Raw(SpellId::Haste),
+    kSlow = Raw(SpellId::Slow),
+    kSlayer = Raw(SpellId::Slayer),
 };
+// GroupHas' kinds: groupHasMelee, groupHasShooters, groupHasDragons.
+enum GroupKind : int { kGroupMelee = 0, kGroupShooters = 1, kGroupDragons = 2 };
+constexpr uint32_t kCaliphSpellFlag = 0x800;  // SpellInfo::flags: a spell the Caliph (and the enchanters) may cast
+constexpr int16_t kWraithManaDrain = 2;       // the spell points a wraith drains from the enemy hero each turn
 
 bool Wears(const game::HeroState* h, int artifact, const CombatContext& c) {
     return h && game::WearsArtifact(*h, artifact, *c.tables);
@@ -38,14 +59,14 @@ std::optional<bool> GroupHas(const Battle& b, int32_t side, int kind, const Comb
     for (int32_t i = b.stackCount[size_t(side)]; i-- > 0;) {
         const StackRef r{int8_t(side), int8_t(i)};
         const BattleStack& s = b.At(r);
-        if (kind == 2) {
+        if (kind == kGroupDragons) {
             if (s.info.flags & kKing1) return true;
             continue;
         }
         if (CannotAttack(s)) continue;
         const std::optional<bool> shoots = CanShoot(b, r, StackRef{}, c);
         if (!shoots) return std::nullopt;
-        if (*shoots == (kind == 1)) return true;
+        if (*shoots == (kind == kGroupShooters)) return true;
     }
     return false;
 }
@@ -88,25 +109,25 @@ std::optional<bool> CreatureSpellUseful(const Battle& b, int32_t spell, StackRef
     if (!(*chance > 0.0)) return false;
     switch (spell) {
     case kProtectAir:
-    case 0x1f:
-    case 0x20:
+    case Raw(SpellId::ProtectionFromFire):
+    case Raw(SpellId::ProtectionFromWater):
     case kProtectEarth:
     case kAntiMagic:
     case kMagicMirror: {
         const game::HeroState* enemy = b.field.heroes[size_t(1 - side)];
-        return enemy && Wears(enemy, 0, c);  // the spellbook
+        return enemy && Wears(enemy, Raw(ArtifactId::Spellbook), c);  // the spellbook
     }
     case kCure:
         return t.healthLost > 0;
     case kPrayer:
         return !(t.info.flags & kSkipsTurn);
     case kSlayer:
-        return GroupHas(b, 1 - side, 2, c);
+        return GroupHas(b, 1 - side, kGroupDragons, c);
     case kShield:
     case kFireShield:
-        return GroupHas(b, 1 - side, 0, c);
+        return GroupHas(b, 1 - side, kGroupMelee, c);
     case kAirShield:
-        return GroupHas(b, 1 - side, 1, c);
+        return GroupHas(b, 1 - side, kGroupShooters, c);
     case kPrecision:
         return CanShoot(b, target, StackRef{}, c);
     case kBloodlust: {
@@ -121,13 +142,15 @@ std::optional<bool> CreatureSpellUseful(const Battle& b, int32_t spell, StackRef
 
 std::optional<bool> ValidCaliphSpell(const Battle& b, int32_t spell, StackRef target, const CombatContext& c) {
     if (spell < 0 || size_t(spell) >= c.spells->size()) return std::nullopt;  // akSpellTraits[spell] past the table
-    if (!((*c.spells)[size_t(spell)].flags & 0x800)) return false;
+    if (!((*c.spells)[size_t(spell)].flags & kCaliphSpellFlag)) return false;
     return CreatureSpellUseful(b, spell, target, c);
 }
 
 void ChooseFaerieDragonSpell(BattleStack& s, Random& rng) {
-    static const int32_t kSpells[][2] = {{0x10, 22}, {0x11, 22}, {0x15, 21}, {0x0f, 10},
-                                         {0x14, 10}, {0x13, 5},  {0x17, 5},  {0x16, 5}};
+    static const int32_t kSpells[][2] = {
+        {Raw(SpellId::IceBolt), 22},  {Raw(SpellId::LightningBolt), 22},  {Raw(SpellId::Fireball), 21},
+        {Raw(SpellId::MagicArrow), 10}, {Raw(SpellId::FrostRing), 10},     {Raw(SpellId::ChainLightning), 5},
+        {Raw(SpellId::MeteorShower), 5}, {Raw(SpellId::Inferno), 5}};
     if (s.info.spellCharges == 0) return;
     int32_t total = 0;
     for (const auto& e : kSpells) total += e[1];
@@ -216,13 +239,15 @@ std::optional<bool> BeginStackTurn(Battle& b, int32_t side, int32_t index, std::
             if (b.waitPhase) break;
             game::HeroState* drained = heroes[size_t(1 - ControllingSide(s))];
             if (!drained || drained->spellPoints <= 0) break;
-            drained->spellPoints = int16_t(drained->spellPoints - 2);
+            drained->spellPoints = int16_t(drained->spellPoints - kWraithManaDrain);
             if (drained->spellPoints < 0) drained->spellPoints = 0;
             if (Shown(b)) {
                 // The visible part (GOG 0x465626..): ManaDrai.wav, the log's line (GENERAL_TEXT_COMBAT_MANA_DRAIN_ONE /
                 // MANY_FORMAT 374 / 375 with the stack's name and the drained hero's), the drain effect (77) over the
                 // wraiths, the sample waited for.
-                constexpr int32_t kTextDrainOne = 374, kTextDrainMany = 375, kEffectManaDrain = 77;
+                constexpr int32_t kTextDrainOne = 374, kTextDrainMany = 375;
+                constexpr int32_t kEffectManaDrain = Raw(MagicAnimation::MagicDrain);
+                constexpr int32_t kEffectDelay = 100;  // spellEffect's delay
                 BattleView& v = *b.view;
                 const int32_t sample = v.PlaySound("ManaDrai.wav");
                 const std::optional<std::string> name = game::HeroNameAsRead(*drained);  // "%s": strlen to the NUL
@@ -230,7 +255,7 @@ std::optional<bool> BeginStackTurn(Battle& b, int32_t side, int32_t index, std::
                 v.Message(FormatGameText(v.GeneralText(s.count == 1 ? kTextDrainOne : kTextDrainMany).c_str(),
                                          v.StackName(self, -1).c_str(), name->c_str()),
                           true, false);
-                if (!v.SpellEffect(kEffectManaDrain, self, 100, false)) return std::nullopt;
+                if (!v.SpellEffect(kEffectManaDrain, self, kEffectDelay, false)) return std::nullopt;
                 v.WaitSound(sample);
             }
             break;
@@ -278,7 +303,7 @@ std::optional<bool> NextArmy(Battle& b, bool checkBadMorale, std::array<game::He
                              const RetreatWorld& w, const PathConstants& k, const CombatContext& c, Random& rng,
                              NextArmyTrace* trace) {
     if (!Runs(b)) return std::nullopt;
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < kSides; ++side)
         if (b.stackCount[size_t(side)] < 0 || b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
     // A catapult that has just acted hands the turn to the defender's first slot (only the slot is read: side 0).
     if (b.currentMonIndex >= 0 && b.currentMonSide == 0) {
@@ -291,10 +316,10 @@ std::optional<bool> NextArmy(Battle& b, bool checkBadMorale, std::array<game::He
     for (int pass = b.waitPhase ? 2 : 1; pass <= 2; ++pass) {
         for (;;) {
             BattleStack* best = nullptr;
-            for (int side = 0; side < 2; ++side) {
+            for (int side = 0; side < kSides; ++side) {
                 for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
                     BattleStack& st = b.stacks[size_t(side)][size_t(i)];
-                    if (st.info.flags & (kSkipsTurn | kStackGone | kWaiting)) continue;
+                    if (st.info.flags & (uint32_t(kSkipsTurn) | kStackGone | kWaiting)) continue;
                     if (st.isDone && Incapacitated(st)) continue;
                     if (b.tacticsPhase) {
                         if (st.info.speed == 0) continue;
@@ -310,7 +335,9 @@ std::optional<bool> NextArmy(Battle& b, bool checkBadMorale, std::array<game::He
             if (!best) break;
             const StackRef ref{int8_t(best->side), int8_t(best->sideIndex)};
             if (ref.Bad() || &b.At(ref) != best) return std::nullopt;  // +0xf4 / +0xf8 do not name the slot
-            if (!b.waitPhase && !NewTurn(b, ref, c)) return std::nullopt;
+            // The wait phase skips newTurn; SoD_SP loaded calls it always (patch 0x464df1, mod::WaitPhaseNewTurn).
+            if (b.waitPhase && mod::WaitPhaseNewTurn() && !best->isDone) mod::NoteChange("SoD_SP loaded: wait newTurn");
+            if ((!b.waitPhase || mod::WaitPhaseNewTurn()) && !NewTurn(b, ref, c)) return std::nullopt;
             if (Incapacitated(*best)) {
                 // With newTurn the stack is marked and skipped next time; without it the original loops forever.
                 if (b.waitPhase && !best->isDone) return std::nullopt;
@@ -340,7 +367,7 @@ std::optional<bool> NextArmy(Battle& b, bool checkBadMorale, std::array<game::He
             b.waitPhase = 1;
             checkBadMorale = false;
             if (trace) ++trace->secondPhase;
-            for (int side = 0; side < 2; ++side)
+            for (int side = 0; side < kSides; ++side)
                 for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i)
                     b.stacks[size_t(side)][size_t(i)].info.flags &= ~kWaiting;
         }

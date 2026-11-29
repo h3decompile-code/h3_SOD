@@ -1,11 +1,13 @@
 #include "h3/map/newmap_victory.h"
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
 
 constexpr uint8_t kNone = 0xFF;
-constexpr int32_t kMonster = 54;
+constexpr int32_t kMonster = content::Raw(content::ObjectType::Monster);
 constexpr size_t kTeams = 0x0D;  // mapInfo+0x0D: the team of each player (signed bytes)
 
 int32_t Team(const MapHeader& h, int32_t player) { return int8_t(h.U8(kTeams + size_t(player))); }
@@ -13,7 +15,7 @@ int32_t Team(const MapHeader& h, int32_t player) { return int8_t(h.U8(kTeams + s
 // The inlined loop "is team t human": a player p of 0..7 with team t (MOVSX compare) and is_human2. The original
 // clamps p to 0..7 (game::isHuman), a no-op here.
 bool TeamHuman(const MapHeader& h, int32_t team, const VictoryLossContext& ctx) {
-    for (int32_t p = 0; p < 8; ++p)
+    for (int32_t p = 0; p < game::kPlayerCount; ++p)
         if (Team(h, p) == team && ctx.human[size_t(p)]) return true;
     return false;
 }
@@ -24,7 +26,7 @@ int32_t OwnerTeam(const MapHeader& h, int8_t owner) { return owner >= 0 ? Team(h
 
 int HumanTeams(const MapHeader& h, const VictoryLossContext& ctx) {
     int n = 0;
-    for (int32_t t = 0; t < 8; ++t) n += TeamHuman(h, t, ctx);
+    for (int32_t t = 0; t < game::kPlayerCount; ++t) n += TeamHuman(h, t, ctx);  // teams 0..7
     return n;
 }
 
@@ -34,8 +36,8 @@ int32_t HeroAt(const MapHeader& h, size_t off, const std::vector<game::HeroState
     const uint32_t x = uint32_t(h.I32(off)), y = uint32_t(h.I32(off + 4)), z = h.U8(off + 8);
     for (size_t i = 0; i < heroes.size(); ++i) {
         const game::HeroState& e = heroes[i];
-        if (((uint32_t(uint16_t(e.x)) ^ x) & 0x3ff) == 0 && ((uint32_t(uint16_t(e.y)) ^ y) & 0x3ff) == 0 &&
-            ((uint8_t(e.z) ^ z) & 0xf) == 0)
+        if (((uint32_t(uint16_t(e.x)) ^ x) & kPointCoordMask) == 0 &&
+            ((uint32_t(uint16_t(e.y)) ^ y) & kPointCoordMask) == 0 && ((uint8_t(e.z) ^ z) & kPointZMask) == 0)
             return int32_t(i);
     }
     return -1;
@@ -64,7 +66,7 @@ int ValidateVictoryLossConditions(MapHeader& h, bool full, const VictoryLossCont
     static const std::vector<game::HeroState> kNoHeroes;
     const std::vector<game::HeroState>& heroes = heroesOk ? *ctx.heroes : kNoHeroes;
 
-    if (h.VictoryType() == 5) {  // defeat hero: +0x58 x, +0x5C y, +0x60 z -> +0x64 the hero
+    if (h.VictoryType() == kVictoryDefeatHero) {  // +0x58 x, +0x5C y, +0x60 z -> +0x64 the hero
         if (!heroesOk) return kNotReproduced;
         h.SetI32(0x64, -1);
         const int32_t i = HeroAt(h, 0x58, heroes);
@@ -75,13 +77,13 @@ int ValidateVictoryLossConditions(MapHeader& h, bool full, const VictoryLossCont
         }
         if (h.I32(0x64) == -1) h.SetU8(0x30, kNone);
     }
-    if (h.VictoryType() == 7) {  // defeat monster: +0x68 x, +0x6C y, +0x70 z -> +0x38 its creature
+    if (h.VictoryType() == kVictoryDefeatMonster) {  // +0x68 x, +0x6C y, +0x70 z -> +0x38 its creature
         const MapBody* m = ctx.body;
         const int64_t index =
             m ? (int64_t(h.I32(0x70)) * m->size + h.I32(0x6C)) * m->size + h.I32(0x68) : -1;
         if (!m || index < 0 || index >= int64_t(m->cells.size())) return kNotReproduced;
         const MapCell& c = m->cells[size_t(index)];
-        if (c.objectType == kMonster && (c.flags & 0x1000)) {
+        if (c.objectType == kMonster && (c.flags & kCellEntrance)) {
             h.SetI32(0x38, c.objectSubtype);
         } else {
             h.SetU8(0x30, kNone);
@@ -89,7 +91,7 @@ int ValidateVictoryLossConditions(MapHeader& h, bool full, const VictoryLossCont
             h.SetU8(0x31, 1);
         }
     }
-    if (h.VictoryType() == 6) {  // capture town: +0x48 x, +0x4C y, +0x50 z
+    if (h.VictoryType() == kVictoryCaptureTown) {  // +0x48 x, +0x4C y, +0x50 z
         const VictoryTown* t = TownAt(h, 0x48, ctx.towns);
         if (!t) return kNotReproduced;
         const int32_t team = OwnerTeam(h, t->owner);

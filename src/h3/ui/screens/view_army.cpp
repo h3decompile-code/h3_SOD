@@ -17,17 +17,17 @@
 namespace h3::ui::screens {
 
 namespace {
-
+using Cr = content::CreatureId;  using Sp = content::SpellId;  using Res = content::Resource;
 // genrltxt.txt lines.
 constexpr int kTextDismissPrompt = 13, kTextSpeed = 194, kTextShots = 199, kTextDamage = 200, kTextHealthLeft = 201,
               kTextUpgradePrompt = 208, kTextHealth = 389, kTextSpellRounds = 611, kTextSpellForever = 680,
               kTextSpellBind = 681, kTextSpellBerserk = 682, kTextSpellDisruptingRay = 683;
 constexpr int kHelpBlockViewArmy = 9;  // Help.txt's "View Army" (g_viewArmyHelp 0x6a7458, 15 rows)
 constexpr int kMoraleHelpId = 9, kLuckHelpId = 10;
-constexpr int kBallista = 146, kFaerieDragon = 134, kCatapult = 145, kAmmoCart = 148;
-constexpr int kAngelicAlliance = 129;
-constexpr int kSpellBind = 72, kSpellBerserk = 59, kSpellDisruptingRay = 47;
-constexpr uint32_t kShooter = 0x4;  // CTA shooter bit of the traits' attributes
+constexpr int kBallista = Raw(Cr::Ballista), kFaerieDragon = Raw(Cr::FaerieDragon), kCatapult = Raw(Cr::Catapult), kAmmoCart = Raw(Cr::AmmoCart);
+constexpr int kAngelicAlliance = Raw(content::ArtifactId::AngelicAlliance), kGems = Raw(Res::Gems), kGold = Raw(Res::Gold);
+constexpr int kSpellBind = Raw(Sp::Bind), kSpellBerserk = Raw(Sp::Berserk), kSpellDisruptingRay = Raw(Sp::DisruptingRay);
+constexpr uint32_t kShooter = 0x4, kNoMorale = combat::kNoMorale;  // CTA attribute bits of the traits
 
 // isSiegeWeapon GOG 0x47b180 (creature): catapult (145) to ammo cart (148).
 bool IsSiegeWeapon(int creature) { return creature >= kCatapult && creature <= kAmmoCart; }
@@ -76,7 +76,7 @@ combat::LuckMoraleWorld TownsOf(const ScreenWorld& w) {
     for (const game::TownState& t : w.game->towns) lw.towns.push_back(BuildingsOf(t));
     for (size_t p = 0; p < lw.players.size(); ++p) {
         lw.players[p].townsCount = w.game->players[p].townCount;
-        for (size_t k = 0; k < 48; ++k) lw.players[p].towns[k] = w.game->playerTowns[p].towns[k];
+        for (size_t k = 0; k < map::kPlayerTownCapacity; ++k) lw.players[p].towns[k] = w.game->playerTowns[p].towns[k];
     }
     lw.masks = w.buildingMasks;
     lw.mapKind = w.game->mapKind;
@@ -128,7 +128,7 @@ void ViewArmyWindow::CreateName(const char* name) {
 
 // createPortraitWidget GOG 0x5f5060: the town's backdrop, the creature's sprite, the count (Verd10B) when above 0.
 void ViewArmyWindow::CreatePortrait(const char* sprite, int townType, int count) {
-    if (townType < -1 || townType > 8) {  // g_creatureBackgroundNames read past its ends
+    if (townType < -1 || townType > content::IdTraits<content::TownType>::kOriginalCount - 1) {  // g_creatureBackgroundNames read past its ends
         world.Refuse(__LINE__);
         townType = -1;
     }
@@ -358,7 +358,7 @@ ViewArmyWindow::ViewArmyWindow(ScreenWorld& w, const town::ArmyRef& group, int s
     const MoraleTexts texts = MoraleTextsOf(w);
     // armyGroup::getArmyMorale(iarmy, hero, town, -1, groupAlignments, 0).
     int armyMorale = 0;
-    if (!(traits.flags & 0x20000u)) {  // CTA no morale (the table row's attributes; the bonuses keep them)
+    if (!(traits.flags & kNoMorale)) {  // CTA no morale (the table row's attributes; the bonuses keep them)
         const std::optional<int32_t> m =
             combat::GroupMorale(group.types, hero, tb, nullptr, nullptr, false, groupAlignments, false, sc.c, towns);
         if (!m) w.Refuse(__LINE__);
@@ -592,14 +592,14 @@ int ViewArmyWindow::WindowHandler(Message& msg) {
                     world.Refuse(__LINE__);
                     break;
                 }
-                int resource = 5;
+                int resource = kGems;
                 for (; resource >= 0; --resource)
                     if ((*cost)[size_t(resource)] > 0) break;
                 NormalDialogArgs a;
                 a.text = world.General(kTextUpgradePrompt);
                 a.type = 2;
-                a.res1 = 6;
-                a.extra1 = (*cost)[6];
+                a.res1 = kGold;
+                a.extra1 = (*cost)[kGold];
                 a.res2 = resource;
                 a.extra2 = resource >= 0 ? (*cost)[size_t(resource)] : 0;
                 world.host->NormalDialog(a);

@@ -23,6 +23,7 @@
 
 #include "h3/core/random.h"
 #include "h3/game/creatures.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/spells.h"
 #include "h3/game/town_data.h"
 #include "h3/res/exe_image.h"
@@ -35,8 +36,13 @@ constexpr int kBuildingCount = 44;        // building ids 0..43 (the bit table 0
 constexpr int kMapBuildingCount = 41;     // .h3m building bits a town setup's masks use (0..40)
 constexpr int kGuildLevelCount = 5;
 constexpr int kGuildSlotCount = 6;
+constexpr int kBuildingBitCount = 64;    // the building masks are bitset<64>
+constexpr int kHordesPerTown = 2;        // horde table entries per town type (each with its upgrade)
+constexpr int kHordeBuildingCount = 4;   // 18, 19, 24, 25
+constexpr uint8_t kNoDock = 0xff;        // TownState::boatX without a shipyard site
+constexpr int kVillageHall = content::Raw(content::BuildingId::VillageHall);
 
-inline uint64_t BuildingBit(int k) { return k >= 0 && k < 64 ? uint64_t(1) << k : 0; }
+inline uint64_t BuildingBit(int k) { return k >= 0 && k < kBuildingBitCount ? uint64_t(1) << k : 0; }
 
 // H3Town. The offsets and sizes are those the copy constructor and operator= copy field by field; the bytes they skip
 // are padding (+0x0a, +0x0b, +0x15, +0x35..+0x37, +0x42, +0x43, +0xc1..+0xc3). The defaults are town::town's values;
@@ -53,8 +59,8 @@ struct TownState {
     int32_t garrisonHero = -1;           // +0x0c
     int32_t visitingHero = -1;           // +0x10
     int8_t mageLevel = 0;                // +0x14: the highest mage guild level built
-    int16_t recruits[14] = {};           // +0x16: creatures to recruit by dwelling level, then upgraded; not set by
-                                         // town::town
+    int16_t recruits[kTownCreatureCount] = {};  // +0x16: creatures to recruit by dwelling level, then upgraded; not
+                                                // set by town::town
     uint8_t unk32 = 0;                   // +0x32: cleared when the owner changes (claimTown); not set by town::town
     uint8_t manaVortex = 1;              // +0x33
     int8_t mysticPondCount = 0;          // +0x34
@@ -66,12 +72,12 @@ struct TownState {
     uint8_t guildSpells[kGuildLevelCount] = {};  // +0xbc: spells offered on each guild level; not set by town::town
     std::string name;                    // +0xc4: VC6 std::string (16 bytes)
     uint32_t excludedSpells[3] = {};     // +0xd4: bitset<70>, spells the mage guild never offers
-    int32_t garrisonTypes[7] = {-1, -1, -1, -1, -1, -1, -1};  // +0xe0: H3Army
-    int32_t garrisonCounts[7] = {};      // +0xfc
-    int32_t dwellingBonus[14] = {};      // +0x118: creature dwellings owned outside the town, per town creature (H3API:
-                                         // guards0); not set by town::town
-    uint64_t built = BuildingBit(10);    // +0x150: built buildings (bitset<64>; town::town: the village hall)
-    uint64_t builtIncluded = BuildingBit(10);  // +0x158: built plus the buildings they include
+    int32_t garrisonTypes[kArmySlotCount] = {-1, -1, -1, -1, -1, -1, -1};  // +0xe0: H3Army
+    int32_t garrisonCounts[kArmySlotCount] = {};  // +0xfc
+    int32_t dwellingBonus[kTownCreatureCount] = {};  // +0x118: creature dwellings owned outside the town, per town
+                                                     // creature (H3API: guards0); not set by town::town
+    uint64_t built = BuildingBit(kVillageHall);  // +0x150: built buildings (bitset<64>; town::town: the village hall)
+    uint64_t builtIncluded = BuildingBit(kVillageHall);  // +0x158: built plus the buildings they include
     uint64_t buildable = 0;              // +0x160: buildings this town may have; not set by town::town
 };
 
@@ -126,11 +132,11 @@ struct TownConstants {
     // building 44 ("none") too: the last entry is the first dwelling cost that follows the table in memory
     // (BuildingCosts::dwelling[0][0], wood and mercury).
     uint64_t included[kTownTypeCount * kBuildingCount + 1] = {};
-    Horde hordes[kTownTypeCount][2];                               // 0x6887f0 (0x687810)
-    int32_t hordeBuildings[5] = {};                                // 0x642e30 (0x641e08)
+    Horde hordes[kTownTypeCount][kHordesPerTown];                  // 0x6887f0 (0x687810)
+    int32_t hordeBuildings[kHordeBuildingCount + 1] = {};          // 0x642e30 (0x641e08)
     int32_t mapBuildings[kTownTypeCount][kMapBuildingCount] = {};  // 0x688910 (0x687930): .h3m bit -> building
     int32_t neutralChance[4] = {}, neutralLow[4] = {}, neutralHigh[4] = {};  // 0x688ed4.. (0x687ef4..)
-    int8_t guildSpells[6] = {};                                    // 0x6782a3 (0x6772c3): [1..5]
+    int8_t guildSpells[kGuildLevelCount + 1] = {};                 // 0x6782a3 (0x6772c3): [1..5]
     double visionMargin = 0;                                       // 0x63ac70 (0x639c50): 0.5
 };
 // false: an address is outside the exe's data, a list runs past it, a list names a building outside 0..63, or the
@@ -165,7 +171,7 @@ void ChangeGeneratorBonus(TownState& t, int32_t creature, int32_t delta);
 
 // [H3Army::AddStack](type, amount, slot): slot -1 takes the slot of that type, else the first empty one (none: 0
 // returned); the type is set, a negative count becomes 0, the amount is added. Returns 1 or 0.
-int AddStack(int32_t types[7], int32_t counts[7], int32_t type, int32_t amount, int slot);
+int AddStack(int32_t types[kArmySlotCount], int32_t counts[kArmySlotCount], int32_t type, int32_t amount, int slot);
 
 // town::initializeSpells(setup): spells excluded by the town (excludedSpells) or disabled in the map are never
 // offered; for each guild level L, guildSpells[L] + 1 slots (the spare one is for the Tower's library): the first
@@ -174,7 +180,7 @@ int AddStack(int32_t types[7], int32_t counts[7], int32_t type, int32_t amount, 
 // with the library 22, minus trailing -1). forced: the setup's +0x7c. disabled: game+0x4a, 70 bytes. false (not
 // reproduced): a town type outside 0..8, fewer than 70 spells, or a weighted choice that runs past spell 69 (negative
 // chances; the original throws).
-bool InitializeSpells(TownState& t, const std::bitset<70>& forced, const std::vector<SpellInfo>& spells,
+bool InitializeSpells(TownState& t, const std::bitset<kHeroSpellCount>& forced, const std::vector<SpellInfo>& spells,
                       const uint8_t* disabled, const TownConstants& c, Random& rng);
 
 // H3IndexVector (0x18): the town name pools 0x6971f0 (0x696210), one per town type (a C++ initializer makes them with

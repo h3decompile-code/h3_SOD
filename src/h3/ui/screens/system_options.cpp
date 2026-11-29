@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "h3/content/text.h"
 #include "h3/ui/normal_dialog.h"
 
 namespace h3::ui::screens {
@@ -9,6 +10,8 @@ namespace h3::ui::screens {
 namespace {
 constexpr int kHelpSystemOptions = 5;  // Help.txt's block (g_systemOptionsHelp, 48 entries)
 constexpr int kHeading = 7;            // font::HEADING
+// The mod version's Mods button (gspbut2.def) in the free space under the check boxes.
+constexpr int kModsX = 282, kModsY = 258, kModsW = 128, kModsH = 20, kModsStyle = 2;
 // genrltxt.txt lines.
 constexpr int kTextAudioUnavailable = 151, kTextTitle = 569, kTextHeroSpeed = 570, kTextEnemySpeed = 571,
               kTextScrollSpeed = 572, kTextVideoQuality = 21, kTextMusicVolume = 395, kTextEffectsVolume = 396,
@@ -78,6 +81,12 @@ SystemOptionsWindow::SystemOptionsWindow(ScreenWorld& w, SystemOptionsWorld& o) 
     for (int k = 0; k < 6; ++k)
         Own(std::make_unique<TextWidget>(u, 282, 55 + 32 * k, 182, 24, w.General(kLabels[k]), "medfont.fnt", kColorPrimary,
                                          -1, 4, 0, 8));
+    if (o.openMods) {
+        const std::string label = content::CoreGameText("mods.button");
+        Own(std::make_unique<TextButton>(u, kModsX, kModsY, kModsW, kModsH, kMods, "gspbut2.def", label.c_str(),
+                                         "smalfont.fnt", 0, 1, false, 0, kModsStyle, kColorPrimary))
+            ->SetHelpText(content::CoreGameText("mods.button.hint").c_str(), nullptr, true);
+    }
     for (Widget* wd : widgets) AddWidget(wd, -1);
 
     for (int id = kMusic0; id < kMusic0 + 10; ++id) GetWidget(id)->SendMessage(kCmdClearStatus, kStDrawn);
@@ -191,6 +200,9 @@ int SystemOptionsWindow::WindowHandler(Message& msg) {
                 if (ui.wm->dialogReturn == kReturnAccept) exitFlag = true;
             } else if (id == kSaveGame || id == kRestart || id == kReturn) {
                 exitFlag = true;
+            } else if (id == kMods && options.openMods) {
+                options.openMods();
+                DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             } else {
                 bool changed = false;
                 if (id == kVideoLow || id == kVideoHigh) {

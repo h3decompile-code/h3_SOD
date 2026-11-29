@@ -3,6 +3,8 @@
 #include <cstring>
 #include <utility>
 
+#include "h3/game/game_ids.h"
+
 namespace h3::map {
 namespace {
 PlayerRecordSource& Source() {
@@ -13,7 +15,7 @@ PlayerRecordSource& Source() {
 std::optional<PlayerRecordBytes> RecordOf(int player) {
     const PlayerRecordSource& source = Source();
     PlayerRecordBytes record{};
-    if (player < 0 || player >= 8 || !source || !source(player, record)) return std::nullopt;
+    if (player < 0 || player >= game::kPlayerCount || !source || !source(player, record)) return std::nullopt;
     return record;
 }
 }  // namespace

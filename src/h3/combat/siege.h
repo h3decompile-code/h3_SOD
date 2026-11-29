@@ -20,6 +20,17 @@
 namespace h3::combat {
 
 constexpr int kWallTargetCount = 8;
+// The wall targets (s_wallTargets rows; the wall section each one damages in parentheses).
+enum WallTargetIndex : int32_t {
+    kTargetUpperTower = 0,     // the upper arrow tower (5)
+    kTargetUpperWall = 1,      // (6)
+    kTargetMidUpperWall = 2,   // (8)
+    kTargetGate = 3,           // the drawbridge (9)
+    kTargetMidLowerWall = 4,   // (10)
+    kTargetLowerWall = 5,      // (12)
+    kTargetLowerTower = 6,     // the lower arrow tower (13)
+    kTargetKeep = 7,           // the keep (14)
+};
 // combatManager::s_wallTargets (GOG 0x63be60, 0xc each): the hex a shot aims at, the castle wall row whose wall hex
 // opens when the section falls (-1: none), the impact point, the wall section.
 struct WallTarget {
@@ -54,7 +65,7 @@ std::optional<bool> ViewCastleBallistaText(const Battle& b, const std::vector<ga
 // (1, 2, 4, 5: obstacle bit 1 cleared on the row's wall column), drops the drawbridge (3: siegeKind 0) or silences its
 // arrow tower (0: wall 17 and the upper archer, 6: wall 16 and the lower one, 7: wall 15 and the keep; its stack in
 // army[1] gets flag 21 and the wall frame 0); the section's frame is 0 when down, else 1. nullopt: outside the tables.
-bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&wallColumns)[11]);
+bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&wallColumns)[kHexRows]);
 
 // army::attackWall(hex): the selector and highlighter off; the target at the hex; the ballistics level (the catapult:
 // its controlling hero's Ballistics skill; cyclops 1; cyclops kings 2); that many shots (the row's shots), each
@@ -64,6 +75,6 @@ bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&wallCol
 // it at the nearest standing wall of 1, 2, 5, 4; then damageWall. nullopt: not reproduced (a visible battle, a stack
 // that is not a catapult or cyclops, a catapult without a controlling hero, a level outside the table, a target -1).
 std::optional<bool> AttackWall(Battle& b, StackRef self, int32_t hex, const std::vector<game::BallisticsLevel>& ballistics,
-                               const uint8_t (&wallColumns)[11], Random& rng);
+                               const uint8_t (&wallColumns)[kHexRows], Random& rng);
 
 }  // namespace h3::combat

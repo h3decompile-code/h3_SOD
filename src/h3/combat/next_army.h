@@ -35,7 +35,7 @@ void ChooseFaerieDragonSpell(BattleStack& s, Random& rng);
 // Bloodlust 5, Bless 15, Cure 10, Weakness 4 weigh in when the side they aim at (the enemy for a harmful one) has a
 // stack — only its first stack is tested (the original never advances its pointer) — on which the spell is useful;
 // rand() % total picks one, cast as a creature mass spell (expert, power 3). false: none.
-std::optional<bool> CastEnchanterSpell(Battle& b, std::array<game::HeroState*, 2> heroes, const CombatContext& c,
+std::optional<bool> CastEnchanterSpell(Battle& b, std::array<game::HeroState*, kSides> heroes, const CombatContext& c,
                                        Random& rng);
 
 // combatManager::setNextArmy(side, index) up to getControl's doSpellAI: the acting stack (+0x132b8), the current side
@@ -44,13 +44,13 @@ std::optional<bool> CastEnchanterSpell(Battle& b, std::array<game::HeroState*, 2
 // Wraith draining 2 mana from the enemy hero (not in the waiting phase), a Faerie Dragon choosing its spell, Enchanters
 // casting every third round; the selector cleared; getControl: last cell -1, last command -99, the net control, next
 // action 0. nullopt: not reproduced (a refused cast, an index outside the arrays).
-std::optional<bool> BeginStackTurn(Battle& b, int32_t side, int32_t index, std::array<game::HeroState*, 2> heroes,
+std::optional<bool> BeginStackTurn(Battle& b, int32_t side, int32_t index, std::array<game::HeroState*, kSides> heroes,
                                    const CombatContext& c, Random& rng);
 
 // combatManager::setNextArmy(side, index): BeginStackTurn, then getControl's doSpellAI (the AI's spell turn, with the
 // search, the retreat inputs and the path constants it needs). Returns whether the AI cast a spell; nullopt: not
 // reproduced.
-std::optional<bool> SetNextArmy(Battle& b, int32_t side, int32_t index, std::array<game::HeroState*, 2> heroes,
+std::optional<bool> SetNextArmy(Battle& b, int32_t side, int32_t index, std::array<game::HeroState*, kSides> heroes,
                                 CombatSearch& s, const RetreatWorld& w, const PathConstants& k, const CombatContext& c,
                                 Random& rng);
 
@@ -70,8 +70,8 @@ struct NextArmyTrace {
 // the wait phase begins (+0x13de4 = 1, the waiting bits cleared, no more morale checks); false when none is left at
 // all. nullopt: not reproduced (a visible battle, bad counts, an incapacitated stack picked again in the wait phase,
 // where the original loops forever).
-std::optional<bool> NextArmy(Battle& b, bool checkBadMorale, std::array<game::HeroState*, 2> heroes, CombatSearch& s,
-                             const RetreatWorld& w, const PathConstants& k, const CombatContext& c, Random& rng,
-                             NextArmyTrace* trace = nullptr);
+std::optional<bool> NextArmy(Battle& b, bool checkBadMorale, std::array<game::HeroState*, kSides> heroes,
+                             CombatSearch& s, const RetreatWorld& w, const PathConstants& k, const CombatContext& c,
+                             Random& rng, NextArmyTrace* trace = nullptr);
 
 }  // namespace h3::combat

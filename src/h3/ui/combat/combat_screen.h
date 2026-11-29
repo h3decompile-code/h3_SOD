@@ -31,6 +31,8 @@
 #include <vector>
 
 #include "h3/combat/battle.h"
+#include "h3/combat/battle_view.h"
+#include "h3/combat/siege.h"
 #include "h3/combat/combat_path.h"
 #include "h3/core/random.h"
 #include "h3/game/database.h"
@@ -79,6 +81,24 @@ enum WallSection : int32_t {
 // The obstacle shapes in one list: s_obstacleInfo[91], then s_quicksandInfo, s_landMineInfo and
 // s_wallObstacleInfo[5] (force field 2 and 3 hexes, their advanced pictures, the fire wall).
 constexpr int32_t kShapeQuicksand = 91, kShapeLandMine = 92, kShapeWalls = 93, kShapeCount = 98;
+// The sizes of the screen's exe tables.
+constexpr int32_t kCombatTowns = content::IdTraits<content::TownType>::kOriginalCount;  // 9: rows by town type
+constexpr int32_t kArrowTowers = 3;          // the siege's arrow towers (Battle::towers, their archers)
+constexpr int32_t kMagicBackgrounds = 10;    // one per special terrain (combat::kSpecialNone..kSpecialMagicClouds)
+constexpr int32_t kTerrainBackgrounds = 30;  // by terrain * 3 + trees
+constexpr int32_t kMagicAnimations = content::IdTraits<content::MagicAnimation>::kOriginalCount;  // 83
+// SpellEffect::flags: bits 0..3 the placement over a stack (EffectPlacement), bit 8 drawn translucent.
+constexpr uint32_t kEffectPlacementMask = 0xf;
+// Over a stack: its bottom, middle, top or front; over a hex also kPlaceCell (the fire walls, the land mine).
+enum EffectPlacement : uint32_t { kPlaceBottom = 0, kPlaceMiddle = 1, kPlaceTop = 2, kPlaceFront = 3, kPlaceCell = 4 };
+// The heroes' animation sequences (Battle::heroFrameType): idle, fidget, the bad and the good reaction, the cast.
+enum HeroSequence : int32_t { kHeroIdle = 0, kHeroFidget = 1, kHeroDoh = 2, kHeroYeah = 3, kHeroCast = 4 };
+constexpr int32_t kHeroFidgetDelay = 4500;  // ms an idle hero waits before it fidgets
+constexpr int32_t kPlayerColors = content::IdTraits<content::PlayerColor>::kOriginalCount;  // 8
+// Battle::redraw's blocks after the creatures' [2][20]: the heroes [2], their flags [2], the arrow towers [3].
+constexpr int32_t kRedrawHero = combat::kSides * combat::kSideStacks;  // 40
+constexpr int32_t kRedrawFlag = kRedrawHero + combat::kSides;            // 42
+constexpr int32_t kRedrawArcher = kRedrawFlag + combat::kSides;          // 44
 
 // The exe tables the screen reads (ENG addresses; GOG through the map; Rus() not verified).
 struct CombatScreenExeData {
@@ -102,11 +122,11 @@ struct CombatScreenExeData {
 };
 
 struct CombatScreenTables {
-    std::array<std::array<std::string, 2>, 9> heroSprites;  // by town type, sex
+    std::array<std::array<std::string, 2>, kCombatTowns> heroSprites;  // by town type, sex
     struct HeroCast {
         int32_t x = 0, y = 0, frame = 0;  // the cast point (m_castX, m_castY) and the cast sequence's spell frame
     };
-    std::array<std::array<HeroCast, 2>, 9> heroCast;
+    std::array<std::array<HeroCast, 2>, kCombatTowns> heroCast;
     struct Shape {
         uint8_t minRow = 0, underlay = 0;
         std::string sprite;
@@ -117,19 +137,19 @@ struct CombatScreenTables {
         std::string name;
     };
     std::array<Overlay, 34> overlays;
-    std::array<uint8_t, 11> moat{}, innerMoat{};
+    std::array<uint8_t, combat::kHexRows> moat{}, innerMoat{};
     struct SpellEffect {
         std::string sprite;
         std::string name;    // the Immersion (force feedback) effect
         uint32_t flags = 0;  // bits 0..3 the placement over a stack, bit 8 drawn translucent
     };
-    std::array<SpellEffect, 83> spellEffects;
+    std::array<SpellEffect, kMagicAnimations> spellEffects;
     std::array<float, 3> speedMod{};
-    std::array<std::string, 9> archerMissiles;
-    std::array<int32_t, 9> archerTypes{};
-    std::array<std::string, 9> siegeNames;
-    std::array<std::string, 10> magicNames;
-    std::array<std::string, 30> terrainNames;
+    std::array<std::string, kCombatTowns> archerMissiles;
+    std::array<int32_t, kCombatTowns> archerTypes{};
+    std::array<std::string, kCombatTowns> siegeNames;
+    std::array<std::string, kMagicBackgrounds> magicNames;
+    std::array<std::string, kTerrainBackgrounds> terrainNames;
     // UI round 22: army::loadResources copies g_monFrameInfo[type] unchecked; the bytes a type outside 0..149 reads
     // where the exe holds data no code writes (the Victor TIFF IFD template: type -596). Empty: refused.
     uint32_t monFrameInfo = 0, victorTiffIfd = 0;
@@ -187,10 +207,10 @@ struct CombatScreen {
     res::Pcx8Resource* cellGrid = nullptr;
     res::Pcx8Resource* cellShadow = nullptr;
     std::array<std::array<res::Pcx8Resource*, 5>, kWallSections> wallImages{};
-    std::array<res::Def*, 2> heroSprites{}, flagSprites{};
-    std::array<std::array<res::Def*, combat::kStacksPerSide>, 2> stackSprites{}, missileSprites{};
+    std::array<res::Def*, combat::kSides> heroSprites{}, flagSprites{};
+    std::array<std::array<res::Def*, combat::kStacksPerSide>, combat::kSides> stackSprites{}, missileSprites{};
     std::vector<res::Def*> obstacleSprites;  // parallel to Battle::obstacles
-    std::array<res::Def*, 3> archerSprites{}, archerMissiles{};
+    std::array<res::Def*, kArrowTowers> archerSprites{}, archerMissiles{};
     res::Def* powSprite = nullptr;            // +0x132e8: the spell effect playing over the marked stacks
     int32_t powSpellEffect = -1;              // +0x132ec
     int32_t powFrameIndex = 0;                // +0x132f0
@@ -207,7 +227,7 @@ struct CombatScreen {
     int32_t limitToExtent = 0, computeExtentOnly = 0;
     CombatLimits extent = kNullLimits;
     CombatLimits vanishArea;  // makeCreaturesVanish's x, y, width, height (as min x, min y, width, height)
-    std::array<CombatLimits, 2> heroLimits{}, flagLimits{};  // +0x541c, +0x543c
+    std::array<CombatLimits, combat::kSides> heroLimits{}, flagLimits{};  // +0x541c, +0x543c
 
     // Globals: g_combatGridPosted 0x6969d4, g_processingCombatAction 0x6989ec, g_walkingYMod 0x693858, and
     // updateMouseGrid's statics (lastMouseGridIndex 0x6772d8, oldHexes 0x6969b8).
@@ -218,7 +238,7 @@ struct CombatScreen {
     std::vector<int32_t> oldMouseHexes;
     res::Font* tinyFont = nullptr;  // g_tinyFont 0x698a04 (tiny.fnt, loaded at startup)
     res::Palette16* systemPalette = nullptr;     // g_systemPalette, cycled by the animations (the Ui's, writable)
-    std::array<uint8_t, 8> localHumanPlayers{};  // game::isLocalHuman(player) for the heroes' reactions
+    std::array<uint8_t, kPlayerColors> localHumanPlayers{};  // game::isLocalHuman(player) for the heroes' reactions
     int32_t remoteOn = 0;                        // g_remoteOn: safeRandom's network branch (the clock)
     std::function<void()> pollSound;             // pollSound (the host's)
     std::function<void(const char*)> immersion;  // playImmEffect(name, 1) (force feedback; the host's)
@@ -368,7 +388,7 @@ bool ArmageddonFrames(CombatScreen& s, combat::Battle& b, int32_t effect);
 // then the battlefield saved anew and a frame) and EarthquakeBlast (SGEXPL.DEF over each wall hit, its frames paced
 // by speed * 15 ms, the walls damaged at frame 5 through damage(i), a last frame).
 bool EarthquakeShake(CombatScreen& s, combat::Battle& b);
-bool EarthquakeBlast(CombatScreen& s, combat::Battle& b, const std::array<int32_t, 8>& counts,
+bool EarthquakeBlast(CombatScreen& s, combat::Battle& b, const std::array<int32_t, combat::kWallTargetCount>& counts,
                      const std::function<void(int32_t)>& damage);
 // army::rangeAttack GOG 0x43f620's clouds: GetSprite of the effect, its frames centred on the target's middle, each
 // drawn by drawSpellEffect over a frame paced by delay, the combat area shown; a last frame; the sprite released.

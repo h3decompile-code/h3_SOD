@@ -1,4 +1,5 @@
 #include "h3/rmg/zones.h"
+#include "h3/rmg/rmg_ids.h"
 
 #include <algorithm>
 #include <cmath>
@@ -50,7 +51,7 @@ void CellGrid::ClearMap() {
 void MapCell::Clear() {
     objects.clear();
     connectionPresent = false;
-    terrain = 8, frame = 21, riverType = 0, riverFrame = 0, roadType = 0, roadFrame = 0;
+    terrain = kRmgTerrainWater, frame = kRmgWaterBaseFrame, riverType = 0, riverFrame = 0, roadType = 0, roadFrame = 0;
     blockedDirections = 0, connectionDirection = 0;
     flipX = flipY = riverFlipX = riverFlipY = roadFlipX = roadFlipY = false;
     coastal = objectEntrance = placementOutline = false;  // connectionVisited is kept
@@ -66,27 +67,28 @@ namespace {
 constexpr int32_t kTerrainDirt = 0, kTerrainSubterranean = 6, kTerrainLava = 7, kTerrainWater = 8;
 constexpr int32_t kTownInferno = 3, kTownNecropolis = 4, kTownDungeon = 5;
 
-const double kCosines[32] = {1.0,     0.9807,  0.9239,  0.8315,  0.7071,  0.5556,  0.3827,  0.1951,
+const double kCosines[kRmgRadialDirectionCount] = {1.0,     0.9807,  0.9239,  0.8315,  0.7071,  0.5556,  0.3827,  0.1951,
                              0.0,     -0.1951, -0.3827, -0.5556, -0.7071, -0.8315, -0.9239, -0.9807,
                              -1.0,    -0.9807, -0.9239, -0.8315, -0.7071, -0.5556, -0.3827, -0.1951,
                              0.0,     0.1951,  0.3827,  0.5556,  0.7071,  0.8315,  0.9239,  0.9807};
-const double kSines[32] = {0.0,     0.1951,  0.3827,  0.5556,  0.7071,  0.8315,  0.9239,  0.9807,
+const double kSines[kRmgRadialDirectionCount] = {0.0,     0.1951,  0.3827,  0.5556,  0.7071,  0.8315,  0.9239,  0.9807,
                            1.0,     0.9807,  0.9239,  0.8315,  0.7071,  0.5556,  0.3827,  0.1951,
                            0.0,     -0.1951, -0.3827, -0.5556, -0.7071, -0.8315, -0.9239, -0.9807,
                            -1.0,    -0.9807, -0.9239, -0.8315, -0.7071, -0.5556, -0.3827, -0.1951};
 // g_rmgTownNativeTerrains: grass, grass, snow, lava, dirt, dirt, rough, swamp, grass.
-const int32_t kTownNativeTerrains[9] = {2, 2, 3, 7, 0, 0, 5, 4, 2};
-// g_rmgTerrainTownChoices.
-const int32_t kTerrainTownChoices[9][4] = {{0, 1, 4, -1}, {6, -1, 0, 0}, {0, 1, -1, 0}, {2, -1, 0, 0}, {7, 4, -1, 0},
+const int32_t kTownNativeTerrains[kRmgTownTypeCount] = {2, 2, 3, 7, 0, 0, 5, 4, 2};
+// g_rmgTerrainTownChoices: per terrain (dirt .. water) up to four town types (-1 ends the list).
+constexpr int kTerrainTownChoiceCount = 4;  // RMG_TERRAIN_TOWN_CHOICE_COUNT
+const int32_t kTerrainTownChoices[kRmgTerrainRock][kTerrainTownChoiceCount] = {{0, 1, 4, -1}, {6, -1, 0, 0}, {0, 1, -1, 0}, {2, -1, 0, 0}, {7, 4, -1, 0},
                                            {6, 8, -1, 0}, {5, 3, 4, -1}, {3, -1, 0, 0}, {-1, 0, 0, 0}};
 
 int32_t SelectAllowedTown(const TemplateZone& slot, Random& rng) {
     int32_t available = 0;
-    for (int t = 0; t < 9; ++t)
+    for (int t = 0; t < kRmgTownTypeCount; ++t)
         if (slot.allowedTowns[t]) ++available;
     if (!available) return -1;
     int32_t selected = rng.Next() % available;
-    for (int t = 0; t < 9; ++t)
+    for (int t = 0; t < kRmgTownTypeCount; ++t)
         if (slot.allowedTowns[t] && --selected < 0) return t;
     return -1;
 }
@@ -100,7 +102,7 @@ struct Placer {
     void AppendZonePositions(const Zone& center, Zone& zone, std::vector<MapPosition>& out) const {
         int32_t radius = center.templateZone->size + zone.templateZone->size;
         const MapPosition p = center.levelPosition;
-        for (int d = 0; d < 32; ++d) {
+        for (int d = 0; d < kRmgRadialDirectionCount; ++d) {
             const int32_t y = int32_t(p.y + radius * kSines[d]);
             const int32_t x = int32_t(p.x + radius * kCosines[d]);
             zone.levelPosition = {x, y, p.z};
@@ -111,7 +113,7 @@ struct Placer {
         zone.levelPosition = {p.x, p.y, level};
         if (CanPlaceZone(zone)) out.push_back(zone.levelPosition);
         radius = std::max(center.templateZone->size, zone.templateZone->size);
-        for (int d = 0; d < 32; ++d) {
+        for (int d = 0; d < kRmgRadialDirectionCount; ++d) {
             const int32_t y = int32_t(p.y + radius * kSines[d]);
             const int32_t x = int32_t(p.x + radius * kCosines[d]);
             zone.levelPosition = {x, y, level};
@@ -131,7 +133,7 @@ struct Placer {
     void FilterZonePositions(Zone& zone, std::vector<MapPosition>& c, int32_t mapSize) const {
         int32_t bestConnections = 0;
         if (l.levels > 1) {
-            bool occupied[2] = {false, false};
+            bool occupied[kRmgMapLevelCount] = {false, false};
             for (const auto& other : l.zones)
                 if (other.get() != &zone) occupied[other->levelPosition.z] = true;
             if (!occupied[0] || !occupied[1]) {
@@ -287,7 +289,7 @@ void InitializeZones(ZoneLayout& l, const Template& t, Random& rng) {
     for (const auto& slotPtr : t.zones) {
         TemplateZone* slot = slotPtr.get();
         auto zone = std::make_unique<Zone>(slot, rng);
-        if (slot->townPlacement[0] + slot->townPlacement[1] > 0 && slot->playerIndex >= 0 &&
+        if (slot->townPlacement[kPlayerTowns] + slot->townPlacement[kPlayerCastles] > 0 && slot->playerIndex >= 0 &&
             l.playerIndexMap[slot->playerIndex + 1] >= 0 && l.townChoices[l.playerIndexMap[slot->playerIndex + 1]] != -1)
             zone->alignment = l.townChoices[l.playerIndexMap[slot->playerIndex + 1]];
         placer.PositionZone(*zone, mapSize);

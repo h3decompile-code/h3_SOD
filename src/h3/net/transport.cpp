@@ -1,7 +1,9 @@
 // Our own DirectPlay service (host code): see transport.h.
 #include "h3/net/transport.h"
 
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -869,7 +871,8 @@ struct Core {
 };
 
 void PutU32(uint8_t* p, uint32_t v) { std::memcpy(p, &v, 4); }
-uint32_t Ptr(const void* p) { return uint32_t(uintptr_t(p)); }
+// A pointer field of a DirectPlay structure, pointer-sized (4 bytes on x86, 8 on x64).
+void PutPtr(uint8_t* p, const void* v) { std::memcpy(p, &v, sizeof v); }
 
 class Endpoint : public IDirectPlay4A {
 public:
@@ -1385,17 +1388,21 @@ private:
             return uint32_t(m.data.size());
         }
         if (m.kind == 2) {  // DPMSG_CHAT + DPCHAT + the text
-            const uint32_t need = 20 + 12 + uint32_t(m.shortName.size()) + 1;
+            using M = DpMsgChat;
+            const uint32_t need = uint32_t(sizeof(M) + sizeof(DpChat) + m.shortName.size() + 1);
             if (out) {
-                PutU32(out, kDpSysChat);
-                PutU32(out + 4, 0);
-                PutU32(out + 8, m.chatFrom);
-                PutU32(out + 12, m.chatTo);
-                PutU32(out + 16, Ptr(out + 20));
-                PutU32(out + 20, 12);
-                PutU32(out + 24, 0);
-                PutU32(out + 28, Ptr(out + 32));
-                std::memcpy(out + 32, m.shortName.c_str(), m.shortName.size() + 1);
+                std::memset(out, 0, sizeof(M) + sizeof(DpChat));
+                uint8_t* chat = out + sizeof(M);
+                char* text = reinterpret_cast<char*>(chat + sizeof(DpChat));
+                PutU32(out + offsetof(M, type), kDpSysChat);
+                PutU32(out + offsetof(M, flags), 0);
+                PutU32(out + offsetof(M, fromPlayer), m.chatFrom);
+                PutU32(out + offsetof(M, toPlayer), m.chatTo);
+                PutPtr(out + offsetof(M, chat), chat);
+                PutU32(chat + offsetof(DpChat, size), uint32_t(sizeof(DpChat)));
+                PutU32(chat + offsetof(DpChat, flags), 0);
+                PutPtr(chat + offsetof(DpChat, message), text);
+                std::memcpy(text, m.shortName.c_str(), m.shortName.size() + 1);
             }
             return need;
         }
@@ -1403,8 +1410,10 @@ private:
             if (out) PutU32(out, m.type);
             return 4;
         }
+        using C = DpMsgCreatePlayerOrGroup;
+        using D = DpMsgDestroyPlayerOrGroup;
         const bool create = m.type == kDpSysCreatePlayerOrGroup;
-        const uint32_t head = create ? 0x30 : 0x34;
+        const uint32_t head = uint32_t(create ? sizeof(C) : sizeof(D));
         const uint32_t need = head + uint32_t(m.data.size() + m.shortName.size() + 1 + m.longName.size() + 1);
         if (!out) return need;
         std::memset(out, 0, need);
@@ -1414,25 +1423,31 @@ private:
         if (!m.data.empty()) std::memcpy(data, m.data.data(), m.data.size());
         std::memcpy(shortName, m.shortName.c_str(), m.shortName.size() + 1);
         std::memcpy(longName, m.longName.c_str(), m.longName.size() + 1);
-        PutU32(out, m.type);
-        PutU32(out + 4, m.playerType);
-        PutU32(out + 8, m.dpid);
+        static_assert(offsetof(C, type) == offsetof(D, type) && offsetof(C, playerType) == offsetof(D, playerType) &&
+                          offsetof(C, dpid) == offsetof(D, dpid),
+                      "the common head");
+        PutU32(out + offsetof(C, type), m.type);
+        PutU32(out + offsetof(C, playerType), m.playerType);
+        PutU32(out + offsetof(C, dpid), m.dpid);
         uint8_t* name;
+        uint8_t* tail;  // dpIdParent, dwFlags
         if (create) {
-            PutU32(out + 12, m.current);
-            PutU32(out + 16, m.data.empty() ? 0 : Ptr(data));
-            PutU32(out + 20, uint32_t(m.data.size()));
-            name = out + 24;
-        } else {  // lpLocalData, dwLocalDataSize, lpRemoteData, dwRemoteDataSize
-            PutU32(out + 20, m.data.empty() ? 0 : Ptr(data));
-            PutU32(out + 24, uint32_t(m.data.size()));
-            name = out + 28;
+            PutU32(out + offsetof(C, currentPlayers), m.current);
+            PutPtr(out + offsetof(C, data), m.data.empty() ? nullptr : data);
+            PutU32(out + offsetof(C, dataSize), uint32_t(m.data.size()));
+            name = out + offsetof(C, name);
+            tail = out + offsetof(C, parent);
+        } else {  // lpLocalData, dwLocalDataSize stay 0; lpRemoteData, dwRemoteDataSize
+            PutPtr(out + offsetof(D, remoteData), m.data.empty() ? nullptr : data);
+            PutU32(out + offsetof(D, remoteDataSize), uint32_t(m.data.size()));
+            name = out + offsetof(D, name);
+            tail = out + offsetof(D, parent);
         }
-        PutU32(name, 16);
-        PutU32(name + 8, Ptr(shortName));
-        PutU32(name + 12, Ptr(longName));
-        PutU32(name + 16, m.parent);
-        PutU32(name + 20, m.flags);
+        PutU32(name + offsetof(DpName, size), uint32_t(sizeof(DpName)));
+        PutPtr(name + offsetof(DpName, shortName), shortName);
+        PutPtr(name + offsetof(DpName, longName), longName);
+        PutU32(tail, m.parent);
+        PutU32(tail + 4, m.flags);
         return need;
     }
 

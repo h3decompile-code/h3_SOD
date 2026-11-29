@@ -11,10 +11,10 @@
 #include "h3/ui/screens/spellbook.h"
 
 namespace h3::ui::screens {
-
+using namespace hero_screen_ids;  // Art, kArtifactFrameHighlight, kCreatureIconFrame0, kMapKindSod (hero_screen.h)
 using game::HeroArtifact;
 using game::HeroState;
-
+using namespace sacrifice_window_ids;  // the artifact classes (sacrifice_window.h)
 namespace {
 // genrltxt.txt lines.
 constexpr int kTextExperience = 123, kTextHeroName = 273, kTextNextLevel = 476, kTextTotalExperience = 477,
@@ -32,11 +32,11 @@ enum Help {
     kHelpScrollRight = 19,
 };
 constexpr int kHeading = 7;  // font::HEADING
-constexpr int kNone = -1, kSpellbook = 0, kCatapult = 3, kBallista = 4, kAmmoCart = 5, kFirstAidTent = 6;
-constexpr int kDropFrame = 0x90;     // the slot's frame under a held artifact that fits
+constexpr int kNone = -1, kSpellbook = Raw(Art::Spellbook), kCatapult = Raw(Art::Catapult), kBallista = Raw(Art::Ballista),
+              kAmmoCart = Raw(Art::AmmoCart), kFirstAidTent = Raw(Art::FirstAidTent);
 constexpr int kBackpackSource = 19;  // an offering's source: the backpack
-constexpr int kBackpackSlots = 64;
-constexpr int kTower = 2, kStronghold = 6;  // TOWN_TOWER, TOWN_STRONGHOLD
+constexpr int kBackpackSlots = game::kBackpackSize;
+constexpr int kTower = Raw(content::TownType::Tower), kStronghold = Raw(content::TownType::Stronghold);
 // g_slotDefinitions 0x641228 (19 slots; RoE shows 18), g_rowStart 0x6412c0, g_rowSize 0x6412e8,
 // g_constCreatureSources 0x6830a8, g_constSourceSizes 0x6830b8, g_constCreatureOfferings 0x6830c8.
 constexpr int kSlotPos[19][2] = {{143, 18},  {202, 230}, {143, 68}, {17, 57},   {196, 172}, {143, 119}, {65, 57},
@@ -298,7 +298,7 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
     height = 593;
     type = 18;
     int id = 100;
-    const bool sod = w.game->mapKind >= 2;
+    const bool sod = w.game->mapKind >= kMapKindSod;
     const auto art = [&](Widget* wd) { artifactWidgets.push_back(wd); };
     const auto cre = [&](Widget* wd) { creatureWidgets.push_back(wd); };
 
@@ -307,7 +307,7 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
         Own(std::make_unique<BitmapBorder>(u, 0, 0, 600, 593, id++, sod ? "AltrArt2.pcx" : "AltarArt.pcx", 0x800));
     artBackground->SetPlayerColors(curPlayer);
     art(artBackground);
-    for (int i = 0; i < (sod ? 19 : 18); ++i) {
+    for (int i = 0; i < (sod ? game::kArtifactSlotCount : game::kArtifactSlotCount - 1); ++i) {
         IconWidget* back = Own(std::make_unique<IconWidget>(u, kSlotPos[i][0], kSlotPos[i][1], 44, 44, id++,
                                                             "artifact.def", 0, 0, false, 0, IconWidget::kPlain));
         slotBacks.push_back(back);
@@ -491,10 +491,10 @@ ArtifactOffering SacrificeWindow::Offering(const HeroArtifact& a, int source) co
         return o;
     }
     switch (arts[size_t(a.id)].artClass) {
-    case 2: o.value = 1000; break;
-    case 4: o.value = 1500; break;
-    case 8: o.value = 3000; break;
-    case 16: o.value = 6000; break;
+    case kClassTreasure: o.value = 1000; break;
+    case kClassMinor: o.value = 1500; break;
+    case kClassMajor: o.value = 3000; break;
+    case kClassRelic: o.value = 6000; break;
     default: break;
     }
     const std::optional<double> f = ExperienceFactor(world, Hero());
@@ -525,7 +525,7 @@ void SacrificeWindow::UpdateSlot(int slot) {
     if (fits) {
         UpdateArtifactWidget(world, slotBacks[size_t(slot)], a.id);
         SetVisible(slots[size_t(slot)], true);
-        slots[size_t(slot)]->SetIconFrame(kDropFrame);
+        slots[size_t(slot)]->SetIconFrame(kArtifactFrameHighlight);  // the frame under a held artifact that fits
         slots[size_t(slot)]->SetHelpText(slotBacks[size_t(slot)]->HelpText(), nullptr, true);
     } else {
         SetVisible(slotBacks[size_t(slot)], false);
@@ -595,11 +595,11 @@ void SacrificeWindow::UpdateCreatureOffering(CreatureOffering& c) {
         const std::optional<double> f = ExperienceFactor(world, h);
         if (!f) world.Refuse(__LINE__);
         const int32_t total = Ftol(double(int32_t(uint32_t(SacrificeValue(world, creature)) * uint32_t(c.amount))) * f.value_or(1.0));
-        c.icon->SetIconFrame(creature + 2);
+        c.icon->SetIconFrame(creature + kCreatureIconFrame0);
         SetVisible(c.icon, true);
         c.countText->SetText(Commas(c.sourceFrame ? available : c.amount).c_str());
         SetVisible(c.countText, true);
-        c.selection->SetIconFrame(creature + 2);
+        c.selection->SetIconFrame(creature + kCreatureIconFrame0);
         SetVisible(c.selection, c.amount > 0);
         const std::string text = Format1(world.General(kTextExperience), Commas(total).c_str());
         c.experienceText->SetText(text.c_str());

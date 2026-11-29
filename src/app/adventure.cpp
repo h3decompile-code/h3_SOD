@@ -52,6 +52,7 @@
 #include "h3/ui/screens/town_screen.h"
 #include "h3/ui/screens/view_world.h"
 #include "h3/ui/screens/visit_windows.h"
+#include "h3/content/text.h"
 
 namespace app {
 
@@ -348,7 +349,7 @@ int Game::Message(const std::string& text, int type, int res1, int extra1, int r
 
 void Game::ReportFailure(const char* what) {
     app.Log(std::string("not reproduced: ") + (what ? what : "?"));
-    Message(std::string("The reimplementation does not reproduce this yet: ") + (what ? what : "?"));
+    Message(h3::content::CoreGameText("game.notReproduced", {{"what", what ? what : "?"}}));
 }
 
 bool Game::Setup() {
@@ -1823,6 +1824,7 @@ public:
             o.transmit = [&net](const uint8_t* m, uint32_t, int32_t toWho, bool compress, bool guaranteed) {
                 net.Transmit(reinterpret_cast<const h3::net::NetMsg*>(m), toWho, compress, guaranteed);
             };
+            if (!gm.app.opt.headless) o.openMods = [this] { gm.app.OpenModsWindow(); };  // the mod version's Mods button
             ui::screens::SystemOptionsWindow w(gm.app.world, o);
             w.DoModal(false);
         }
@@ -1917,6 +1919,9 @@ int AdvManager::Main(ui::Message& msg) {
     if (std::getenv("H3_GAME_TRACE") && msg.id && msg.id != kMsgMouseMove)
         gm.app.Log("adv msg " + std::to_string(msg.id) + " " + std::to_string(msg.codeX) + " " + std::to_string(msg.codeY) +
                    " at " + std::to_string(msg.mouseX) + "," + std::to_string(msg.mouseY));
+    // A mod's quick panel on its hotkey (docs/mod-settings.md 14.1; not in the headless stands: their screens are
+    // compared with the original's).
+    if (msg.id == kMsgKeyDown && !gm.app.opt.headless && gm.app.OpenModPanelForKey(msg.codeX)) return kConsume;
     gm.PullInput();
     gm.InputWorld();
     gm.inWorld.turnExpired = gm.app.TurnExpired();  // g_turnDuration.isExpired()
@@ -2083,7 +2088,7 @@ void Game::InitialOrigin() {
 }
 
 int Game::HumanScreen(int32_t player) {
-    app.phase = "human " + std::to_string(player);
+    app.SetPhase("human " + std::to_string(player));
     ++humanTurns;
     leave = false;
     lastTarget = 0xffffffffu;
@@ -2381,7 +2386,7 @@ int Game::Run() {
         session.visibilityBit = uint16_t(1u << (st.currentPlayer & 7));
         session.curWatchPlayer = st.currentPlayer;
     } else if (!play::SetupFirstPlayer(st, td, session, td.remoteOn ? &Net(app).st.playerTurn : nullptr)) {
-        Message("No human player.");
+        Message(h3::content::CoreGameText("game.noHumanPlayer"));
         return 0;
     }
     if (std::getenv("H3_GAME_TEST_SPELLS")) {
@@ -2500,7 +2505,7 @@ int Game::Run() {
     // oldmain's runGame for a new game (not a loaded one: g_runStartEventsOnEntry 0): checkForTimeEvent and
     // checkForTownEvent, then the executive's loop - the first turn has no doNewTurn.
     // (A network client's new game came as a save, but its command is NEW_GAME: the start events run there too.)
-    app.phase = "start";
+    app.SetPhase("start");
     const bool startEvents = !resumed && (!app.loadedGame || app.netStartEvents);
     app.netStartEvents = false;
     int start = startEvents ? play::StartEvents(st, td, session, th, tt) : 0;
@@ -2561,7 +2566,7 @@ int Game::Run() {
             return netReceived ? play::kStop : r;
         }
         ++aiTurnCount;
-        app.phase = "computer " + std::to_string(p);
+        app.SetPhase("computer " + std::to_string(p));
         (void)day;
         play::AiTurn turn(st, data, session, th, p);
         turn.SetLocalGamePos(td.mpProtocol, td.localGamePos);  // giveArtifact's assembly question
@@ -2799,11 +2804,11 @@ void Game::NetCombat(h3::net::NetMsg* msg) {
             play::HumanTurn turn(st, td, session, th, visitWindows.get(), config);
             turn.buildAllBuildings = &app.buildAllBuildings;
             const std::string phase = app.phase;
-            app.phase = "battle";
+            app.SetPhase("battle");
             if (turn.NetDefenderCombat(leftId, sides.point, sides.rightPlayer, townId, rightId, rightArmy, sides.seed, winner,
                                        &result) != 0)
                 app.Log("net: doNetCombat: the battle not reproduced");
-            app.phase = phase;
+            app.SetPhase(phase);
         }
         net.st.combatRetreated = result.retreated;
         net.st.combatSurrendered = result.surrendered;
@@ -2846,7 +2851,7 @@ void Game::WaitForReadyToPlay() {
     int32_t seed = 0;
     ui::NetDialogWorld w = NetDialogs(sprites, seed);
     app.Log("net: waiting for the players to be ready");
-    app.phase = "ready";
+    app.SetPhase("ready");
     ui::WaitForReadyToPlayMsg(app.ui, w);
     g.lastSeed = uint32_t(seed);
     NetSyncBack();
@@ -2908,7 +2913,7 @@ bool Game::NetPoll() {
 int Game::RemoteTurn(int32_t player) {
     NetSession& net = Net(app);
     app.Log("net: player " + std::to_string(player) + " plays at another machine");
-    app.phase = "remote " + std::to_string(player);
+    app.SetPhase("remote " + std::to_string(player));
     app.adventureControl = false;
     net.st.thisNetGotAdventureControl = 0;
     for (;;) {

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 MapHeader::MapHeader() {
@@ -12,7 +14,7 @@ MapHeader::MapHeader() {
     raw[0x7C] = 0xFF;  // loss type
     raw[0x9E] = 0;
     raw[0x9F] = 0xFF;
-    for (size_t i = 0; i < 8; ++i) {  // TPlayerSlotAttributes() 0x45a630
+    for (size_t i = 0; i < size_t(game::kPlayerCount); ++i) {  // TPlayerSlotAttributes() 0x45a630
         const size_t s = kSlotOffset + kSlotSize * i;
         SetI32(s + 0x04, -1);
         SetI32(s + 0x1C, -1);
@@ -27,13 +29,13 @@ struct Slot4 {
     uint8_t b[4];
     explicit Slot4(uint32_t v) { std::memcpy(b, &v, 4); }
     int32_t I32() const { int32_t v; std::memcpy(&v, b, 4); return v; }
-    uint16_t U16Hi() const { return uint16_t(b[2] | b[3] << 8); }
+    uint16_t U16Hi() const { return uint16_t(b[kHighWord] | b[kTopByte] << 8); }
 };
 
 int32_t Hero(uint8_t b, int32_t version) {
     if (b == 0xFF) return -1;
-    if (version == kVersionRoE && b == 0x80) return 0x92;
-    if (version == kVersionRoE && b == 0x81) return 0x9C;
+    if (version == kVersionRoE && b == kRoeByteCatherine) return kHeroCatherine;
+    if (version == kVersionRoE && b == kRoeByteGeneralKendal) return kHeroGeneralKendal;
     return b;
 }
 
@@ -44,26 +46,26 @@ bool ReadPlayerSlot(MapFile& f, MapHeader& h, size_t i, const HeaderReadContext&
     const size_t s = kSlotOffset + kSlotSize * i;
     const int32_t version = h.Version();
     Slot4 a8{ctx.filePointer}, aC{uint32_t(version)};
-    f.Read(&a8.b[3], 1);
-    h.SetU8(s + 0x00, a8.b[3] != 0);
-    f.Read(&a8.b[3], 1);
-    h.SetU8(s + 0x01, a8.b[3] != 0);
-    f.Read(&a8.b[3], 1);
-    h.SetI32(s + 0x04, int8_t(a8.b[3]));
+    f.Read(&a8.b[kTopByte], 1);
+    h.SetU8(s + 0x00, a8.b[kTopByte] != 0);
+    f.Read(&a8.b[kTopByte], 1);
+    h.SetU8(s + 0x01, a8.b[kTopByte] != 0);
+    f.Read(&a8.b[kTopByte], 1);
+    h.SetI32(s + 0x04, int8_t(a8.b[kTopByte]));
     if (version == kVersionRoE) {
-        f.Read(&a8.b[3], 1);
-        h.SetU16(s + 0x08, a8.b[3]);
+        f.Read(&a8.b[kTopByte], 1);
+        h.SetU16(s + 0x08, a8.b[kTopByte]);
     } else {
-        if (version != kVersionAB) f.Read(&a8.b[3], 1);  // SoD: a byte that is read and dropped
-        f.Read(&a8.b[2], 2);
+        if (version != kVersionAB) f.Read(&a8.b[kTopByte], 1);  // SoD: a byte that is read and dropped
+        f.Read(&a8.b[kHighWord], 2);
         h.SetU16(s + 0x08, a8.U16Hi());
     }
-    f.Read(&a8.b[3], 1);
-    h.SetU8(s + 0x0A, a8.b[3] != 0);
+    f.Read(&a8.b[kTopByte], 1);
+    h.SetU8(s + 0x0A, a8.b[kTopByte] != 0);
     if (h.U8(s + 0x0A)) h.SetU8(s + 0x09, uint8_t(h.U8(s + 0x09) | 1));
     if (!(ctx.contextFeatures & 2)) h.SetU16(s + 0x08, uint16_t(h.U16(s + 0x08) & 0xFEFF));
-    f.Read(&a8.b[3], 1);
-    h.SetU8(s + 0x0C, a8.b[3] != 0);
+    f.Read(&a8.b[kTopByte], 1);
+    h.SetU8(s + 0x0C, a8.b[kTopByte] != 0);
     h.SetI32(s + 0x10, -1);
     if (!h.U8(s + 0x0C)) {
         h.SetU8(s + 0x0B, 0);
@@ -71,26 +73,26 @@ bool ReadPlayerSlot(MapFile& f, MapHeader& h, size_t i, const HeaderReadContext&
         if (version == kVersionRoE) {
             h.SetU8(s + 0x0B, 1);
         } else {
-            f.Read(&a8.b[3], 1);
-            h.SetU8(s + 0x0B, a8.b[3] != 0);
-            f.Read(&a8.b[3], 1);
-            h.SetI32(s + 0x10, int8_t(a8.b[3]));
+            f.Read(&a8.b[kTopByte], 1);
+            h.SetU8(s + 0x0B, a8.b[kTopByte] != 0);
+            f.Read(&a8.b[kTopByte], 1);
+            h.SetI32(s + 0x10, int8_t(a8.b[kTopByte]));
         }
-        f.Read(&a8.b[3], 1);
-        h.SetU16(s + 0x14, uint16_t((h.U16(s + 0x14) & ~0x3FF) | a8.b[3]));
-        f.Read(&a8.b[3], 1);
-        h.SetU16(s + 0x16, uint16_t((h.U16(s + 0x16) & ~0x3FF) | a8.b[3]));
-        f.Read(&a8.b[3], 1);
-        h.SetU16(s + 0x16, uint16_t((h.U16(s + 0x16) & 0xC3FF) | (a8.b[3] & 0xF) << 10));
+        f.Read(&a8.b[kTopByte], 1);
+        h.SetU16(s + 0x14, uint16_t((h.U16(s + 0x14) & ~0x3FF) | a8.b[kTopByte]));
+        f.Read(&a8.b[kTopByte], 1);
+        h.SetU16(s + 0x16, uint16_t((h.U16(s + 0x16) & ~0x3FF) | a8.b[kTopByte]));
+        f.Read(&a8.b[kTopByte], 1);
+        h.SetU16(s + 0x16, uint16_t((h.U16(s + 0x16) & 0xC3FF) | (a8.b[kTopByte] & 0xF) << 10));
     }
     f.Read(&h.raw[s + 0x18], 1);
-    f.Read(&a8.b[0], 1);
-    const int32_t hero = Hero(a8.b[0], version);
+    f.Read(&a8.b[kBottomByte], 1);
+    const int32_t hero = Hero(a8.b[kBottomByte], version);
     h.SetI32(s + 0x1C, hero);
     h.SetI32(s + 0x30, 0);
     if (hero != -1) {
-        f.Read(&a8.b[0], 1);
-        h.SetI32(s + 0x20, Hero(a8.b[0], version));
+        f.Read(&a8.b[kBottomByte], 1);
+        h.SetI32(s + 0x20, Hero(a8.b[kBottomByte], version));
         std::string name;
         if (!ReadLengthPrefixedString(f, name, kHeaderStringLimit)) return false;
         const size_t n = std::strlen(name.c_str());
@@ -106,16 +108,16 @@ bool ReadPlayerSlot(MapFile& f, MapHeader& h, size_t i, const HeaderReadContext&
     // pointer (only matters if a later hero byte read fails).
     a8 = Slot4{0};
     if (version == kVersionRoE) return true;
-    f.Read(&aC.b[0], 1);
-    h.SetI32(s + 0x30, aC.b[0]);
-    f.Read(&aC.b[0], 4);  // on failure: power byte + upper bytes of the version
+    f.Read(&aC.b[kBottomByte], 1);
+    h.SetI32(s + 0x30, aC.b[kBottomByte]);
+    f.Read(&aC.b[kBottomByte], 4);  // on failure: power byte + upper bytes of the version
     const uint32_t count = uint32_t(aC.I32());
     if (count > 0x10000) return false;  // the original allocates and loops on it (bad_alloc / very long read)
     heroes.resize(count);
     if (int32_t(count) > 0)
         for (uint32_t k = 0; k < count; ++k) {
-            f.Read(&a8.b[0], 1);
-            heroes[k].id = a8.b[0] == 0xFF ? -1 : a8.b[0];
+            f.Read(&a8.b[kBottomByte], 1);
+            heroes[k].id = a8.b[kBottomByte] == 0xFF ? -1 : a8.b[kBottomByte];
             if (!ReadLengthPrefixedString(f, heroes[k].name, kHeaderStringLimit)) return false;
         }
     return true;
@@ -126,14 +128,14 @@ bool ReadPlayerSlot(MapFile& f, MapHeader& h, size_t i, const HeaderReadContext&
 void ReadVictory(MapFile& f, MapHeader& h, uint8_t type, const HeaderReadContext& ctx) {
     Slot4 a8{type}, aC{ctx.filePointer};
     const bool roe = h.Version() == kVersionRoE;
-    f.Read(&aC.b[3], 1);
-    h.SetU8(0x31, aC.b[3] != 0);
-    f.Read(&aC.b[3], 1);
-    h.SetU8(0x32, aC.b[3] != 0);
-    auto byte = [&]() { f.Read(&a8.b[0], 1); return int32_t(a8.b[0]); };
+    f.Read(&aC.b[kTopByte], 1);
+    h.SetU8(0x31, aC.b[kTopByte] != 0);
+    f.Read(&aC.b[kTopByte], 1);
+    h.SetU8(0x32, aC.b[kTopByte] != 0);
+    auto byte = [&]() { f.Read(&a8.b[kBottomByte], 1); return int32_t(a8.b[kBottomByte]); };
     auto i16OrByte = [&]() {
         if (roe) return byte();
-        f.Read(&a8.b[2], 2);
+        f.Read(&a8.b[kHighWord], 2);
         return int32_t(int16_t(a8.U16Hi()));
     };
     auto dword = [&]() { f.Read(a8.b, 4); return a8.I32(); };
@@ -144,33 +146,33 @@ void ReadVictory(MapFile& f, MapHeader& h, uint8_t type, const HeaderReadContext
         }
     };
     switch (int8_t(type)) {
-    case 0: h.SetI32(0x34, i16OrByte()); break;
-    case 1:
+    case kVictoryArtifact: h.SetI32(0x34, i16OrByte()); break;
+    case kVictoryCreatures:
         h.SetI32(0x38, i16OrByte());
         h.SetI32(0x3C, dword());
         break;
-    case 2:
-        f.Read(&a8.b[3], 1);
-        h.SetI32(0x40, int8_t(a8.b[3]));
+    case kVictoryResources:
+        f.Read(&a8.b[kTopByte], 1);
+        h.SetI32(0x40, int8_t(a8.b[kTopByte]));
         h.SetI32(0x44, dword());
         break;
-    case 3:
+    case kVictoryUpgradeTown:
         xyz(0x48, false);
-        f.Read(&a8.b[3], 1);
-        h.SetU8(0x54, a8.b[3]);
-        f.Read(&a8.b[3], 1);
-        h.SetU8(0x55, a8.b[3]);
+        f.Read(&a8.b[kTopByte], 1);
+        h.SetU8(0x54, a8.b[kTopByte]);
+        f.Read(&a8.b[kTopByte], 1);
+        h.SetU8(0x55, a8.b[kTopByte]);
         break;
-    case 4: xyz(0x48, true); break;
-    case 5: xyz(0x58, false); break;
-    case 6: xyz(0x48, false); break;
-    case 7: xyz(0x68, false); break;
-    case 10:
+    case kVictoryGrail: xyz(0x48, true); break;
+    case kVictoryDefeatHero: xyz(0x58, false); break;
+    case kVictoryCaptureTown: xyz(0x48, false); break;
+    case kVictoryDefeatMonster: xyz(0x68, false); break;
+    case kVictoryTransportArtifact:
         h.SetI32(0x34, byte());
         xyz(0x48, false);
         break;
-    case 12: h.SetI32(0x74, dword()); break;
-    default: break;  // 8, 9, 11 and the rest carry no data
+    case kVictorySurvive: h.SetI32(0x74, dword()); break;
+    default: break;  // flag dwellings / mines, all monsters and the rest carry no data
     }
     ValidateVictoryOnRead(h, ctx);
 }
@@ -180,15 +182,15 @@ int ReadLoss(MapFile& f, MapHeader& h, uint8_t type, const HeaderReadContext& ct
     Slot4 a8{type}, aC{ctx.filePointer};
     auto xyz = [&](size_t off) {
         for (size_t k = 0; k < 3; ++k) {
-            f.Read(&aC.b[0], 1);
-            h.SetI32(off + 4 * k, aC.b[0]);
+            f.Read(&aC.b[kBottomByte], 1);
+            h.SetI32(off + 4 * k, aC.b[kBottomByte]);
         }
     };
     switch (int8_t(type)) {
-    case 0: xyz(0x80); break;
-    case 1: xyz(0x8C); break;
-    case 2:
-        if (uint32_t(f.Read(&a8.b[2], 2)) < 2) return -1;
+    case kLossTown: xyz(0x80); break;
+    case kLossHero: xyz(0x8C); break;
+    case kLossTime:
+        if (uint32_t(f.Read(&a8.b[kHighWord], 2)) < 2) return -1;
         h.SetU16(0x9C, a8.U16Hi());
         break;
     default: break;
@@ -200,7 +202,7 @@ int ReadLoss(MapFile& f, MapHeader& h, uint8_t type, const HeaderReadContext& ct
 
 void ValidateVictoryOnRead(MapHeader& h, const HeaderReadContext& ctx) {
     const uint8_t type = h.U8(0x30);
-    if (type == 0 || type == 4 || type == 10) {
+    if (type == kVictoryArtifact || type == kVictoryGrail || type == kVictoryTransportArtifact) {
         int alive = 0;
         for (uint8_t d : ctx.isDead) alive += d == 0;
         const int idx = ctx.campaignMapIndex;
@@ -223,7 +225,7 @@ void ValidateVictoryOnRead(MapHeader& h, const HeaderReadContext& ctx) {
         }
         h.SetU8(0x31, allow ? 1 : 0);
     }
-    if (type == 5) h.SetU8(0x31, 1);
+    if (type == kVictoryDefeatHero) h.SetU8(0x31, 1);
 }
 
 int ReadMapHeader(MapFile& f, MapHeader& h, const HeaderReadContext& ctx) {
@@ -255,7 +257,7 @@ int ReadMapHeader(MapFile& f, MapHeader& h, const HeaderReadContext& ctx) {
     h.SetU8(0x08, 0);
     h.SetU8(0x07, 0);
     h.SetU8(0x06, 0);
-    for (size_t i = 0; i < 8; ++i) {
+    for (size_t i = 0; i < size_t(game::kPlayerCount); ++i) {
         if (!ReadPlayerSlot(f, h, i, ctx)) return kHeaderRefusedUnsafe;  // undefined behaviour in the original
         const size_t s = kSlotOffset + kSlotSize * i;
         const bool human = h.U8(s) != 0, computer = h.U8(s + 1) != 0;
@@ -275,13 +277,13 @@ int ReadMapHeader(MapFile& f, MapHeader& h, const HeaderReadContext& ctx) {
     if (t20 != 0xFF) ReadVictory(f, h, t20, ctx);
     if (ctx.campaign) {
         if (ctx.bigCampaignIndex == 10 && ctx.campaignMapArg == 2) {
-            h.SetU8(0x30, 11);
+            h.SetU8(0x30, kVictoryAllMonsters);
             h.SetU8(0x31, 0);
         } else if (ctx.bigCampaignIndex == 11 && ctx.campaignMapArg == 2) {
-            h.SetU8(0x30, 12);
+            h.SetU8(0x30, kVictorySurvive);
             h.SetI32(0x74, 0x70);
         } else if (ctx.bigCampaignIndex == 12 && ctx.campaignMapArg == 0) {
-            h.SetU8(0x30, 11);
+            h.SetU8(0x30, kVictoryAllMonsters);
             h.SetU8(0x31, 1);
         }
     }
@@ -293,27 +295,28 @@ int ReadMapHeader(MapFile& f, MapHeader& h, const HeaderReadContext& ctx) {
     if (failed(f.Read(&t20, 1), 1)) return -1;
     h.SetU8(0x0C, t20);
     if (t20) {
-        if (failed(f.Read(&h.raw[0x0D], 8), 8)) return -1;
+        if (failed(f.Read(&h.raw[0x0D], game::kPlayerCount), game::kPlayerCount)) return -1;
     } else {
-        for (uint8_t i = 0; i < 8; ++i) h.SetU8(0x0D + i, i);
+        for (uint8_t i = 0; i < game::kPlayerCount; ++i) h.SetU8(0x0D + i, i);
     }
 
     // Allowed heroes (bitset<156> at +0x2F0).
     if (version == kVersionRoE) {
         for (size_t k = 0x2F0; k < 0x304; ++k) h.raw[k] = 0;
-        uint8_t buf[16] = {};  // stack buffer: stale bytes in the original if the read is short
-        f.Read(buf, 16);
-        for (int i = 0; i < 128; ++i)
+        uint8_t buf[kRoeHeroBits / 8] = {};  // stack buffer: stale bytes in the original if the read is short
+        f.Read(buf, kRoeHeroBits / 8);
+        for (int i = 0; i < kRoeHeroBits; ++i)
             if (buf[i >> 3] >> (i & 7) & 1) h.raw[0x2F0 + size_t(i >> 3)] |= uint8_t(1 << (i & 7));
         if (!ctx.campaign)
-            for (int i = 128; i <= 143; ++i) h.raw[0x2F0 + size_t(i >> 3)] |= uint8_t(1 << (i & 7));
+            for (int i = kRoeHeroBits; i <= kLastConfluxHero; ++i) h.raw[0x2F0 + size_t(i >> 3)] |= uint8_t(1 << (i & 7));
     } else {
-        uint8_t buf[20] = {};
-        f.Read(buf, 20);
-        uint8_t bits[20] = {};
-        for (int i = 0; i < 156; ++i)
+        constexpr int kBytes = (kAllowedHeroBits + 7) / 8;  // 20
+        uint8_t buf[kBytes] = {};
+        f.Read(buf, kBytes);
+        uint8_t bits[kBytes] = {};
+        for (int i = 0; i < kAllowedHeroBits; ++i)
             if (buf[i >> 3] >> (i & 7) & 1) bits[i >> 3] |= uint8_t(1 << (i & 7));
-        std::memcpy(&h.raw[0x2F0], bits, 20);
+        std::memcpy(&h.raw[0x2F0], bits, kBytes);
     }
 
     // Hero placeholders (+0x20). The count is read into [EBP+0xc], which holds the vector::erase result (begin: NULL
@@ -356,8 +359,8 @@ int ReadMapHeader(MapFile& f, MapHeader& h, const HeaderReadContext& ctx) {
     // players byte into its top byte [EBP+0xf].
     h.customHeroes.clear();
     if (version != kVersionRoE && version != kVersionAB) {
-        f.Read(&cnt.b[0], 1);
-        uint32_t n = cnt.b[0];
+        f.Read(&cnt.b[kBottomByte], 1);
+        uint32_t n = cnt.b[kBottomByte];
         uint8_t key = 0, portrait = 0;  // [EBP-0x58], [EBP-0xa4]: uninitialized in the original
         for (; n != 0; --n) {
             f.Read(&key, 1);
@@ -367,8 +370,8 @@ int ReadMapHeader(MapFile& f, MapHeader& h, const HeaderReadContext& ctx) {
             // A length past ReadLengthPrefixedString's limit: the original's resize allocates (or fails to) and
             // zero-fills that many bytes (GOG 0x485e31): a fault or a corrupted heap.
             if (!ReadLengthPrefixedString(f, info.name, kHeaderStringLimit)) return kHeaderRefusedUnsafe;
-            f.Read(&cnt.b[3], 1);
-            info.players = cnt.b[3];
+            f.Read(&cnt.b[kTopByte], 1);
+            info.players = cnt.b[kTopByte];
             h.customHeroes.insert({int32_t(key), info});  // std::map::insert: a repeated key keeps the first entry
         }
     }

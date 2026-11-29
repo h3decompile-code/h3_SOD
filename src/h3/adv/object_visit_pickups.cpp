@@ -15,8 +15,6 @@ namespace h3::adv::visit {
 
 namespace {
 
-constexpr int kWisdom = 7, kLeadership = 6;
-constexpr int kSpellbook = 0;
 
 // sprintf into the game's text buffer.
 std::string FormatC(const char* format, ...) {
@@ -60,7 +58,7 @@ int Visit::CheckLevel() { return game::CheckLevel(h, *w.level) ? 0 : Refuse("che
 
 // hero::giveExperience(amount, check, true): the level limit's window opens for a local human (not reproduced).
 int Visit::GiveExperience(int32_t amount, bool check) {
-    if (w.level->maxHeroLevel > 0 && h.owner >= 0 && h.owner < 8 && w.level->localHuman[size_t(h.owner)])
+    if (w.level->maxHeroLevel > 0 && h.owner >= 0 && h.owner < game::kPlayerCount && w.level->localHuman[size_t(h.owner)])
         return Refuse("giveExperience: the level limit of a local human");
     return game::GiveExperience(h, amount, check, *w.level) ? 0 : Refuse("giveExperience");
 }
@@ -214,7 +212,7 @@ int Visit::Campfire() {
 // a customised pile (bit 31: doCustomResource 0x4a4780) has a message and may have guards.
 int Visit::Resource() {
     const int32_t type = cell->objectSubtype;
-    if (type < 0 || type > 6) return Refuse("resource: a type past the resources");
+    if (type < 0 || type > kLastResource) return Refuse("resource: a type past the resources");
     if (cell->setup >> 31) {
         // doCustomResource: the treasure record (bits 19..30), the amount (bits 0..18; gold ×100).
         const uint32_t ti = (cell->setup >> 19) & 0xfff;
@@ -289,7 +287,7 @@ int Visit::Flotsam() {
 // artifact (signed bits 3..12) and 1000 gold (1500 gold when the backpack is full).
 int Visit::SeaChest() {
     int32_t reward = int32_t(cell->setup << 29) >> 29;
-    if (reward == 2 && int8_t(h.backpackCount) >= 64) reward = 1;
+    if (reward == 2 && int8_t(h.backpackCount) >= game::kBackpackSize) reward = 1;
     switch (reward) {
     case 0:
         if (human && Message(Event(116)) != 0) return kNotReproduced;
@@ -314,7 +312,7 @@ int Visit::SeaChest() {
 
 // advManager::doEventSurvivor 0x4a52a0 (ENG 0x4a4f10): the artifact of the data.
 int Visit::Survivor() {
-    if (int8_t(h.backpackCount) < 64) {
+    if (int8_t(h.backpackCount) < game::kBackpackSize) {
         const int32_t art = int32_t(cell->setup);
         if (human && Message(Format(Event(125), ArtifactName(art).c_str()), 8, art) != 0) return kNotReproduced;
         if (GiveArtifact(art) != 0 || AiEquip() != 0) return kNotReproduced;
@@ -386,7 +384,7 @@ int Visit::TreasureDialog(int32_t amount) {
 int Visit::TreasureChest() {
     const uint32_t d = cell->setup;
     if ((d >> 10) & 1) {
-        if (int8_t(h.backpackCount) < 64) {
+        if (int8_t(h.backpackCount) < game::kBackpackSize) {
             const int32_t art = int32_t(d << 22) >> 22;
             if (human && Message(Format(Event(145), ArtifactName(art).c_str()), 8, art) != 0) return kNotReproduced;
             if (GiveArtifact(art) != 0 || AiEquip() != 0) return kNotReproduced;
@@ -426,7 +424,7 @@ int Visit::Sign() {
 int Visit::Corpse() {
     const uint32_t id = cell->setup & 0x1f;
     if ((cell->setup >> 16) & 1) {
-        if (int8_t(h.backpackCount) < 64) {
+        if (int8_t(h.backpackCount) < game::kBackpackSize) {
             const int32_t art = int32_t(cell->setup << 16) >> 22;
             if (human && Message(Event(37) + " " + ArtifactName(art), 8, art) != 0) return kNotReproduced;
             if (GiveArtifact(art) != 0 || AiEquip() != 0) return kNotReproduced;
@@ -457,7 +455,7 @@ int Visit::Wagon() {
         if (human) return Message(Event(156));
         return 0;
     }
-    if (((d >> 14) & 1) && int8_t(h.backpackCount) < 64) {
+    if (((d >> 14) & 1) && int8_t(h.backpackCount) < game::kBackpackSize) {
         const int32_t art = int32_t(d << 7) >> 22;
         if (human && Message(Format(Event(155), ArtifactName(art).c_str()), 8, art) != 0) return kNotReproduced;
         if (GiveArtifact(art) != 0 || AiEquip() != 0) return kNotReproduced;
@@ -480,10 +478,10 @@ int Visit::WarriorsTomb() {
         if (!r) return Refuse("tomb: a dialog without an answer");
         if (*r != kDialogAccept) return 0;
     } else {
-        if (int16_t(w.localPlayer) < 8 && ((cell->setup >> 5) & (1u << (w.localPlayer & 31)))) return 0;
-        if (int8_t(h.backpackCount) >= 64) return 0;
+        if (int16_t(w.localPlayer) < game::kPlayerCount && ((cell->setup >> 5) & (1u << (w.localPlayer & 31)))) return 0;
+        if (int8_t(h.backpackCount) >= game::kBackpackSize) return 0;
     }
-    if ((cell->setup & 1) && int8_t(h.backpackCount) < 64) {
+    if ((cell->setup & 1) && int8_t(h.backpackCount) < game::kBackpackSize) {
         const int32_t art = int32_t(cell->setup << 9) >> 22;
         if (human && Message(Format(Event(162), ArtifactName(art).c_str()), 8, art) != 0) return kNotReproduced;
         if (GiveArtifact(art) != 0 || AiEquip() != 0) return kNotReproduced;
@@ -493,8 +491,8 @@ int Visit::WarriorsTomb() {
         if (!r) return Refuse("tomb: a dialog without an answer");
     }
     SetCellVisited(g, cell->setup, h.owner);
-    if (!(h.flags & 0x200000)) {
-        h.flags |= 0x200000;
+    if (!(h.flags & hero_flag::kWarriorsTomb)) {
+        h.flags |= hero_flag::kWarriorsTomb;
         h.moraleBonus = int8_t(h.moraleBonus - 3);
     }
     return 0;
@@ -503,7 +501,7 @@ int Visit::WarriorsTomb() {
 // advManager::doEventSpellScroll 0x4a5ea0 (ENG 0x4a5b10): the scroll (artifact 1) of the spell of the data; a
 // customised one (bit 31: doCustomSpellScroll 0x4a5a80) has a message and may have guards.
 int Visit::SpellScroll() {
-    if (int8_t(h.backpackCount) >= 64) {
+    if (int8_t(h.backpackCount) >= game::kBackpackSize) {
         if (human) return Message(Event(2));
         return 0;
     }
@@ -612,7 +610,7 @@ int Visit::PayForArtifact(int textLine, int32_t goldCost, int32_t resourceCost) 
     const int32_t resource = int32_t(cell->setup << 15) >> 28;
     if (human) {
         // g_resourceNames[resource] past the seven names reads the exe's pointers beyond the table: refused.
-        if (resourceCost > 0 && (resource < 0 || resource > 6))
+        if (resourceCost > 0 && (resource < 0 || resource > kLastResource))
             return Refuse("artifact: a resource name past the resources");
         const std::string text = resourceCost > 0
                                      ? Format(Event(textLine), ArtifactName(art).c_str(), ResourceLower(resource).c_str())
@@ -625,9 +623,9 @@ int Visit::PayForArtifact(int textLine, int32_t goldCost, int32_t resourceCost) 
         if (!v) return Refuse("artifact: aiValueOfEvent");
         if (*v <= 0) return 0;
     }
-    if (h.owner < 0 || h.owner >= 8) return Refuse("artifact: the hero's owner");
-    if (resource < 0 || resource > 6) return Refuse("artifact: a resource past the resources");
-    std::array<int32_t, 7>& res = g.players[size_t(h.owner)].resources;
+    if (h.owner < 0 || h.owner >= game::kPlayerCount) return Refuse("artifact: the hero's owner");
+    if (resource < 0 || resource > kLastResource) return Refuse("artifact: a resource past the resources");
+    std::array<int32_t, game::kResourceCount>& res = g.players[size_t(h.owner)].resources;
     if (res[kGold] < goldCost || res[size_t(resource)] < resourceCost) {
         if (human) return Message(Event(12));
         return 0;
@@ -683,7 +681,7 @@ int Visit::CustomArtifact() {
 // 0..3): free (0), bought for 2000 gold (1), Wisdom (2) or Leadership (3) required, bought for 2500 gold and 3 of a
 // resource (4) or 3000 gold and 5 (5); other values nothing.
 int Visit::Artifact() {
-    if (int8_t(h.backpackCount) >= 64) {
+    if (int8_t(h.backpackCount) >= game::kBackpackSize) {
         if (human) return Message(Event(2));
         return 0;
     }

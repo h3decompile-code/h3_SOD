@@ -10,9 +10,10 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kDevil = 0x36, kArchDevil = 0x37;
+constexpr int32_t kDevil = Raw(CreatureId::Devil), kArchDevil = Raw(CreatureId::ArchDevil);
+// The obstacle bits of a cell (BattleField::obstacleBits; cast_spell.cpp names them too).
+constexpr int32_t kCellBlocked = 0x02, kCellQuicksand = 0x04;
 constexpr uint32_t kFlyer = 1u << 1;
-constexpr int32_t kGateHex = 0x60, kGateHexInner = 0x5f, kBeforeGate = 0x5e;
 constexpr size_t kOpenLimit = 500;
 constexpr int32_t kMoatGate = 5;  // the moat rows' entry in front of the gate
 
@@ -36,8 +37,8 @@ public:
     std::optional<bool> Run(int32_t side, int32_t dest, bool tactics, int32_t maxCost, int32_t speed) {
         bool avoidMoat = false;
         if (b_.field.hasTown && computer_) {  // isComputerAction(stack): always in a hidden battle
-            if (side == 1 || b_.field.siegeKind != 3) avoidMoat = true;
-            const int32_t limit = k_.siegeHitPoints[size_t(int32_t(int8_t(b_.field.townType)) + 128)];
+            if (side == 1 || b_.field.siegeKind != kDrawbridgeUp) avoidMoat = true;
+            const int32_t limit = k_.siegeHitPoints[size_t(int32_t(int8_t(b_.field.townType)) + kSignedByteBias)];
             const int32_t hp = TotalHitPoints(a_);
             bool second = true;
             if (hp <= limit * 4) avoidMoat = true;
@@ -76,7 +77,7 @@ public:
             if (!have) break;
             const int32_t curCost = cur.cost;
             const int32_t curHex = Sx10(cur.pos);
-            if (OnField(dest) && (cur.flags & 0xfc000000u) == 0) {
+            if (OnField(dest) && (cur.flags & kCombatCellStepsBits) == 0) {
                 const int32_t d = HexDistance(curHex, dest);
                 if (d < best) {
                     best = d;
@@ -84,7 +85,7 @@ public:
                     if (d == 0) break;
                 }
             }
-            for (int32_t dir = 0; dir < 6 && s_.path.empty(); ++dir) {
+            for (int32_t dir = 0; dir < kHexDirections && s_.path.empty(); ++dir) {
                 const std::optional<int32_t> next = RelativeHex(a_, b_, curHex, dir);
                 if (!next) return std::nullopt;
                 const int32_t nh = *next;
@@ -139,7 +140,7 @@ public:
                     }
                 }
                 if ((a_.info.flags & kFlyer) || a_.type == kDevil || a_.type == kArchDevil) {
-                    steps = (cur.flags >> 26) + 1;
+                    steps = (cur.flags >> kCombatCellStepsShift) + 1;
                     if (int32_t(steps) < StackSpeed(a_)) Push(nh, dir, curCost + step, steps, maxCost);
                 }
             }
@@ -158,7 +159,7 @@ public:
         for (int guard = 0; h != start; ++guard) {
             if (!OnField(h) || guard > kHexCount) return std::nullopt;
             s_.path.push_back(h);
-            const int32_t dir = int32_t((s_.cells[size_t(h)].flags >> 12) & 0xf);
+            const int32_t dir = int32_t((s_.cells[size_t(h)].flags >> kCombatCellDirShift) & kCombatCellDirMask);
             const std::optional<int32_t> prev = RelativeHex(a_, b_, h, OppositeDirection(dir));
             if (!prev) return std::nullopt;
             h = *prev;
@@ -190,8 +191,9 @@ private:
             } while (lo < h);
         }
         CombatPathCell rec;
-        rec.pos = uint32_t(hex) & 0x3ff;
-        rec.flags = (uint32_t(dir) & 0xf) << 12 | kCombatCellReached | steps << 26;
+        rec.pos = uint32_t(hex) & kCombatCellHexMask;
+        rec.flags = (uint32_t(dir) & kCombatCellDirMask) << kCombatCellDirShift | kCombatCellReached |
+                    steps << kCombatCellStepsShift;
         rec.cost = uint16_t(cost);
         s_.open.insert(s_.open.begin() + mid, rec);
         cell = rec;
@@ -219,8 +221,9 @@ private:
     }
     void Found(int32_t hex, int32_t dir, const CombatPathCell& cur) {
         CombatPathCell& cell = s_.cells[size_t(hex)];
-        cell.pos = (cell.pos & ~0x3ffu) | (uint32_t(hex) & 0x3ff);
-        cell.flags = (cell.flags & 0xffff0fffu) | (uint32_t(dir) & 0xf) << 12;
+        cell.pos = (cell.pos & ~kCombatCellHexMask) | (uint32_t(hex) & kCombatCellHexMask);
+        cell.flags = (cell.flags & ~(kCombatCellDirMask << kCombatCellDirShift)) |
+                     (uint32_t(dir) & kCombatCellDirMask) << kCombatCellDirShift;
         cell.parent = cur.pos;
         s_.path.push_back(hex);
         found_ = hex;
@@ -264,7 +267,10 @@ int32_t HexDistance(int32_t a, int32_t b) {
     return a2 + a5;
 }
 
-int32_t OppositeDirection(int32_t d) { return d < 6 ? (d + 3) % 6 : 6 + (d == 6 ? 1 : 0); }
+int32_t OppositeDirection(int32_t d) {
+    return d < kHexDirections ? (d + kHexDirections / 2) % kHexDirections
+                              : kHexDirections + (d == kHexDirections ? 1 : 0);
+}
 
 int32_t TotalHitPoints(const BattleStack& s) {
     if (s.info.flags & kClone) return 1;
@@ -273,18 +279,19 @@ int32_t TotalHitPoints(const BattleStack& s) {
 
 std::optional<bool> HexBlocked(const Battle& b, int32_t hex) {
     if (!OnField(hex)) return std::nullopt;
-    if (b.field.siege < 1 || (hex != kGateHex && hex != kGateHexInner)) return (b.field.obstacleBits[size_t(hex)] & 2) != 0;
-    if (b.field.siegeKind != 3) return false;
+    if (b.field.siege < kSiegeFort || (hex != kDrawbridgeHex && hex != kGateHex))
+        return (b.field.obstacleBits[size_t(hex)] & kCellBlocked) != 0;
+    if (b.field.siegeKind != kDrawbridgeUp) return false;
     if (b.currentActiveSide != 1) return true;
-    if (b.field.cellSide[size_t(kGateHexInner)] >= 0 || b.dead[size_t(kGateHexInner)].count != 0) return true;
-    if (b.field.cellSide[size_t(kBeforeGate)] >= 0 || b.dead[size_t(kBeforeGate)].count != 0) return true;
+    if (b.field.cellSide[size_t(kGateHex)] >= 0 || b.dead[size_t(kGateHex)].count != 0) return true;
+    if (b.field.cellSide[size_t(kFortressGateHex)] >= 0 || b.dead[size_t(kFortressGateHex)].count != 0) return true;
     return false;
 }
 
 std::optional<bool> CanFit(const Battle& b, StackRef self, int32_t hex) {
     const BattleStack& s = b.At(self);
     auto free = [&](int32_t h) -> std::optional<bool> {
-        if (!OnField(h) || h % kHexColumns == 0 || h % kHexColumns == 16) return false;
+        if (!OnField(h) || h % kHexColumns == 0 || h % kHexColumns == kHexColumns - 1) return false;
         const std::optional<bool> blocked = HexBlocked(b, h);
         if (!blocked) return std::nullopt;
         if (*blocked) return false;
@@ -302,7 +309,9 @@ std::optional<bool> CanFit(const Battle& b, StackRef self, int32_t hex) {
 std::optional<bool> CanFitShifting(const Battle& b, StackRef self, int32_t hex, int32_t& newHex) {
     newHex = hex;
     const BattleStack& s = b.At(self);
-    auto usable = [&](int32_t h) { return OnField(h) && h % kHexColumns != 0 && h % kHexColumns != 16; };
+    auto usable = [&](int32_t h) {
+        return OnField(h) && h % kHexColumns != 0 && h % kHexColumns != kHexColumns - 1;
+    };
     if (!usable(hex)) return false;
     std::optional<bool> blocked = HexBlocked(b, hex);
     if (!blocked) return std::nullopt;
@@ -338,7 +347,7 @@ bool SetMoat(const Battle& b, CombatSearch& s, StackRef self, const PathConstant
     s.moat.fill(0);
     if ((a.info.flags & kFlyer) || a.type == kArchDevil || a.type == kDevil) return true;
     if (b.field.hasMoat) {
-        for (size_t i = 0; i < 11; ++i) {
+        for (size_t i = 0; i < size_t(kHexRows); ++i) {
             if (k.moat[i] >= kHexCount) return false;
             s.moat[k.moat[i]] = 1;
             if (b.moatSecond) {
@@ -346,13 +355,13 @@ bool SetMoat(const Battle& b, CombatSearch& s, StackRef self, const PathConstant
                 s.moat[k.moatSecond[i]] = 1;
             }
         }
-        if (b.field.siegeKind != 3 || ControllingSide(a) == 1) {
+        if (b.field.siegeKind != kDrawbridgeUp || ControllingSide(a) == 1) {
             s.moat[k.moat[kMoatGate]] = 0;
             if (b.moatSecond) s.moat[k.moatSecond[kMoatGate]] = 0;
         }
     }
     for (int32_t i = 0; i < kHexCount; ++i) {
-        if (!(b.field.obstacleBits[size_t(i)] & 4)) continue;
+        if (!(b.field.obstacleBits[size_t(i)] & kCellQuicksand)) continue;
         const int32_t o = b.obstacleIndex[size_t(i)];
         if (o < 0 || size_t(o) >= b.obstacles.size()) return false;
         if (a.side == b.obstacles[size_t(o)].ownerSide || b.obstacles[size_t(o)].triggered) s.moat[size_t(i)] = 1;

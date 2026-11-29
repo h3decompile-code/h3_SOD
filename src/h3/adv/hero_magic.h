@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "h3/adv/terrain_cost.h"
+#include "h3/content/ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/map/h3m_map.h"
 #include "h3/map/h3m_objects.h"
@@ -19,7 +20,18 @@
 namespace h3::adv {
 
 // Adventure spells the search looks at.
-enum : int32_t { kSpellSummonBoat = 0, kSpellFly = 6, kSpellWaterWalk = 7, kSpellDimensionDoor = 8, kSpellTownPortal = 9 };
+enum : int32_t {
+    kSpellSummonBoat = content::Raw(content::SpellId::SummonBoat), kSpellFly = content::Raw(content::SpellId::Fly),
+    kSpellWaterWalk = content::Raw(content::SpellId::WaterWalk),
+    kSpellDimensionDoor = content::Raw(content::SpellId::DimensionDoor),
+    kSpellTownPortal = content::Raw(content::SpellId::TownPortal),
+};
+
+// The magic terrains (MagicTerrainType's results; getSpellSchoolLevel's terrain argument).
+enum : int32_t {
+    kNoMagicTerrain = -1, kMagicPlainsTerrain = 1, kLucidPoolsTerrain = 6, kFieryFieldsTerrain = 7,
+    kRocklandsTerrain = 8, kMagicCloudsTerrain = 9,
+};
 
 // NewmapCell::getMagicTerrainType GOG 0x4fcf40: the special ground of the cell (SpecialTerrain) as a magic terrain:
 // 0x2E magic plains 1, 0xE2 fiery fields 7, 0xE4 lucid pools 6, 0xE5 magic clouds 9, 0xE7 rocklands 8, anything else

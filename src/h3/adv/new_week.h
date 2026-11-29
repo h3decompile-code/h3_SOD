@@ -33,6 +33,7 @@
 #include "h3/map/h3m_map.h"
 #include "h3/map/h3m_objects.h"
 #include "h3/map/newmap.h"
+#include "h3/model/game.h"
 
 namespace h3::adv {
 
@@ -49,32 +50,38 @@ struct GrowthWorld {
     const std::vector<game::CreatureInfo>* creatures = nullptr;  // [0x6747b0] (0x6737d0): grow
     const game::TownConstants* townConstants = nullptr;          // hordes 0x6887f0, horde buildings 0x642e30
     const game::HeroTables* tables = nullptr;                    // hero::isWieldingArtifact
-    const std::vector<game::HeroState>* heroes = nullptr;        // game+0x21620
-    const std::vector<game::TownState>* towns = nullptr;         // game+0x21610 (hasGivenArtifact's garrisons)
-    const map::NewMapPlayers* players = nullptr;                 // playersInfo: heroCount (+0x01), heroes (+0x08)
-    const std::array<map::PlayerTowns, map::kPlayerCount>* playerTowns = nullptr;  // +0x3e, +0x40
-    const map::MapBody* body = nullptr;  // getLegionBonus: the hero standing in the town's entrance
+    // The heroes (game+0x21620), the towns (game+0x21610, hasGivenArtifact's garrisons) and the players' lists
+    // (playersInfo heroCount +0x01, heroes +0x08, towns +0x3e / +0x40) on the model facade: model::GameOf(g) for a
+    // classic game, model::Game::Extended for a game with more players.
+    model::Game game;
+    // getLegionBonus: the hero standing in the town's entrance. The extended storage has no map yet: null there (no
+    // hero is standing in a town's entrance).
+    const map::MapBody* body = nullptr;
 };
 
 // playerData::hasGivenArtifact(art): a hero of the player (+0x08, heroCount of them), then the garrison hero of one of
 // the player's towns (+0x40, townCount of them) wields it (hero::isWieldingArtifact). nullopt: a hero index of −1 or
 // past the heroes, a town index of −1 or past the towns (the original dereferences NULL or reads past the vectors).
+std::optional<bool> HasGivenArtifact(const model::Game& g, int32_t player, int32_t artifact, const game::HeroTables& t);
 std::optional<bool> HasGivenArtifact(int32_t player, int32_t artifact, const GrowthWorld& w);
 
 // town::getLegionBonus GOG 0x5bf900 (level): the pieces of the Statue of Legion (118..122) worn by the garrison hero
 // (+0x0c) and by the visiting hero (+0x10; when there is none, the hero standing in the town's entrance cell), each
 // giving 5, 4, 3, 2, 1 creatures for the levels whose level % 7 is 1..5 (none for 0 and 6). nullopt: a hero index past
 // the heroes, a cell outside the cells.
+std::optional<int32_t> LegionBonus(model::Town t, int32_t level, const GrowthWorld& w);
 std::optional<int32_t> LegionBonus(const game::TownState& t, int32_t level, const GrowthWorld& w);
 
 // town::getCastleGrowthBonus GOG 0x5bf570 (creature): the creature's growth with a castle (hasBuilding(9, false)),
 // half of it with a citadel (8), else 0. nullopt: a creature past the creature table (with a castle or citadel).
+std::optional<int32_t> CastleGrowthBonus(model::Town t, int32_t creature, const GrowthWorld& w);
 std::optional<int32_t> CastleGrowthBonus(const game::TownState& t, int32_t creature, const GrowthWorld& w);
 
 // town::getAssembledLegionBonus GOG 0x5bf810 (dwelling): for an owned town whose owner has the Statue of Legion
 // (playerData::hasGivenArtifact), (getCastleGrowthBonus + growth) / 2 of the dwelling's creature
 // (g_dwellingType[type][dwelling]); else 0. nullopt: a type outside 0..8 or a dwelling outside 0..13 (past the
 // table's row), what HasGivenArtifact or CastleGrowthBonus refuse.
+std::optional<int32_t> AssembledLegionBonus(model::Town t, int32_t dwelling, const GrowthWorld& w);
 std::optional<int32_t> AssembledLegionBonus(const game::TownState& t, int32_t dwelling, const GrowthWorld& w);
 
 // town::hasGarrison GOG 0x5bdfe0: a visiting hero, or a creature in town::getArmy (the garrison hero's army, else the
@@ -90,11 +97,13 @@ std::optional<bool> TownHasGarrison(const game::TownState& t, const std::vector<
 // asks for 14: the dwelling bit 44 is never set). nullopt: a level outside 0..14, a town type outside 0..8 or level 14
 // with bit 44 set (the original reads another row of the creature table), an owner past the players, what
 // HasGivenArtifact or LegionBonus do not reproduce.
+std::optional<int16_t> GrowthRate(model::Town t, int32_t level, const GrowthWorld& w);
 std::optional<int16_t> GrowthRate(const game::TownState& t, int32_t level, const GrowthWorld& w);
 
 // town::increasePopulation(creature1, creature2, bonus): for levels 0..13 with a positive growth rate the recruits of
 // the level grow by it, + bonus when the level's creature is creature1 or creature2, halved (toward zero) in a neutral
 // town (owner −1). 16-bit arithmetic. 0 or kNotReproduced (GrowthRate).
+int IncreasePopulation(model::Town t, int32_t creature1, int32_t creature2, int32_t bonus, const GrowthWorld& w);
 int IncreasePopulation(game::TownState& t, int32_t creature1, int32_t creature2, int32_t bonus, const GrowthWorld& w);
 
 // generator::grow GOG 0x4b8a60 (0): the guards are emptied; every creature (≠ −1) of the dwelling gets its growth as

@@ -1,0 +1,195 @@
+h3replay 1
+# Source of too_many_monsters_29d.h3replay: a standard map with many monsters, four weeks and a day (a month change,
+# visible battles with round hashes).
+map Too Many Monsters.h3m sha256=5eabb01417468824fba7fab3372dec52c50287cede865acd71a9c313df40ae9b
+exe sha256=47544156309af1c0f6f670a6fea21cc0f13fd610cc6fafd00608dbe78c6f35c1
+in click 620 70
+in click 650 70
+in click 495 553
+hash turn d=1 p=0 9d19a559567cccab
+in key 0x1c
+in key 0x12
+in key 0x1c
+hash turn d=2 p=0 356595efaa8e21ee
+in key 0x12
+in key 0x1c
+hash turn d=3 p=0 a80c5cbc9217bc44
+in key 0x12
+in key 0x1c
+hash turn d=4 p=0 73c52ab11caf4628
+in key 0x12
+in key 0x1c
+hash turn d=5 p=0 0e973f434a29553f
+in key 0x12
+in key 0x1c
+hash turn d=6 p=0 b5785b9c41391b78
+in key 0x12
+in key 0x1c
+hash turn d=7 p=0 2747f4f53069df18
+in key 0x12
+in key 0x1c
+hash turn d=8 p=0 6f9552ca59d198eb
+in key 0x12
+in key 0x1c
+hash turn d=9 p=0 6778f85431be8671
+in key 0x12
+in key 0x1c
+hash turn d=9 p=3 66eb28f1b925b546
+hash turn d=10 p=0 405732a34da9e093
+in key 0x12
+in key 0x1c
+hash turn d=10 p=3 75dac8b62713c8c4
+in key 0x1c
+hash battle n=1 r=0 0d95222329ec4b57
+in key 0x1e
+hash battle n=1 r=1 07d5509477d2ed29
+in idle 4
+hash battle n=1 r=2 fea680d0bb2fd786
+in idle 4
+hash battle n=1 r=3 f63d6a8061b0f56e
+in idle 3
+hash battle n=1 r=4 21aceb29d5c8e4da
+in idle 3
+hash battle n=1 r=5 db28db388ca240e3
+in idle 4
+hash battle n=1 r=6 5d0b9e2cb62313e8
+in idle 2
+hash battle n=1 r=7 30ba5e7da6533bb9
+in idle 2
+hash battle n=1 r=8 28019abf220d8d79
+in idle 2
+hash battle n=1 r=9 27b14c0db0a23390
+in idle 1
+hash turn d=11 p=0 7c2b7ad15014a6f2
+in key 0x12
+in key 0x1c
+hash turn d=11 p=3 d1e5c13f10202eb4
+hash battle n=2 r=0 0d95222329ec4b57
+in key 0x1e
+hash battle n=2 r=1 07d5509477d2ed29
+in idle 4
+hash battle n=2 r=2 d3f7a95d2e6f8339
+in idle 3
+hash battle n=2 r=3 4abd6e0001bae69c
+in idle 3
+hash battle n=2 r=4 5929c5fdcabbce98
+in idle 2
+hash battle n=2 r=5 01c6becc1d49755b
+in idle 2
+in key 0x1c
+hash turn d=12 p=0 3d6ea29851a2c97c
+in key 0x12
+in key 0x1c
+hash turn d=13 p=0 ce848683be37fbf2
+in key 0x12
+in key 0x1c
+hash turn d=14 p=0 a21be577d1af5e8b
+in key 0x12
+in key 0x1c
+hash turn d=15 p=0 760c1259d81f5569
+in key 0x12
+in key 0x1c
+hash turn d=16 p=0 a3f216d05e36ae97
+in key 0x12
+in key 0x1c
+hash turn d=17 p=0 27ac2bbe60ee5767
+in key 0x12
+in key 0x1c
+hash turn d=18 p=0 047ea0bcb8c181c5
+in key 0x12
+in key 0x1c
+hash turn d=18 p=1 51dbd1d0e82ff7ce
+hash battle n=3 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=3 r=1 989b1e4be715610e
+in idle 5
+hash turn d=19 p=0 a0f932b6750f2ea8
+in key 0x12
+in key 0x1c
+hash turn d=19 p=1 5c4a48bbdcde48ba
+hash battle n=4 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=4 r=1 989b1e4be715610e
+in idle 5
+hash turn d=20 p=0 eddf67863fb434d6
+in key 0x12
+in key 0x1c
+hash turn d=20 p=1 d6e02fe449583828
+hash battle n=5 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=5 r=1 989b1e4be715610e
+in idle 5
+hash turn d=21 p=0 c8810799a2eca154
+in key 0x12
+in key 0x1c
+hash turn d=21 p=1 3e135d3523976842
+hash battle n=6 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=6 r=1 989b1e4be715610e
+in idle 5
+hash turn d=22 p=0 8587b71b0fdb0dfd
+in key 0x12
+in key 0x1c
+hash turn d=22 p=1 f81692d87d67f649
+hash battle n=7 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=7 r=1 989b1e4be715610e
+in idle 6
+hash turn d=23 p=0 ae84976ab1c75914
+in key 0x12
+in key 0x1c
+hash turn d=23 p=1 dac9b7321089dbeb
+hash battle n=8 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=8 r=1 989b1e4be715610e
+in idle 5
+hash turn d=24 p=0 bba129d6ec427186
+in key 0x12
+in key 0x1c
+hash turn d=24 p=1 70640ceb4d72e766
+hash battle n=9 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=9 r=1 989b1e4be715610e
+in idle 5
+hash turn d=25 p=0 e8093f52ebc2d2ba
+in key 0x12
+in key 0x1c
+hash turn d=25 p=1 bfa0f77086795828
+hash battle n=10 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=10 r=1 989b1e4be715610e
+in idle 5
+hash turn d=26 p=0 750a56162efdb53e
+in key 0x12
+in key 0x1c
+hash turn d=26 p=1 fd31147407142c34
+hash battle n=11 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=11 r=1 989b1e4be715610e
+in idle 5
+hash turn d=27 p=0 9840d03004f0a97e
+in key 0x12
+in key 0x1c
+hash turn d=27 p=1 23fb713f71b251d3
+hash battle n=12 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=12 r=1 989b1e4be715610e
+in idle 6
+hash turn d=28 p=0 35a68071cfb9a734
+in key 0x12
+in key 0x1c
+hash turn d=28 p=1 b7cb03f0c9850d65
+hash battle n=13 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=13 r=1 989b1e4be715610e
+in idle 5
+hash turn d=29 p=0 d76194aa1188e480
+in key 0x12
+in key 0x1c
+hash turn d=29 p=1 9404f8a91db85b22
+hash battle n=14 r=0 b021566338a7893e
+in key 0x1e
+hash battle n=14 r=1 989b1e4be715610e
+in idle 5
+hash turn d=30 p=0 b24df813f309a3cd
+end day limit (Run returned 0)

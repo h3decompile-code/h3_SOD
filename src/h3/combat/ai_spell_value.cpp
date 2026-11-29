@@ -17,13 +17,19 @@ namespace {
 struct CurveRow {
     double castCurve, threshold, slope, intercept;
 };
-constexpr CurveRow kCurve[14] = {
+constexpr int32_t kCurveRows = 14;
+constexpr CurveRow kCurve[kCurveRows] = {
     {0.0, 4.8, 0.0, 4.0},       {0.83, 1.557, 0.5, 1.6},    {1.53, 0.752, 0.987, 0.842}, {2.11, 0.433, 1.452, 0.492},
     {2.59, 0.275, 1.888, 0.303}, {2.99, 0.186, 2.291, 0.192}, {3.33, 0.131, 2.657, 0.124}, {3.6, 0.095, 2.986, 0.081},
     {3.84, 0.071, 3.277, 0.053}, {4.03, 0.054, 3.353, 0.035}, {4.19, 0.041, 3.755, 0.023}, {4.33, 0.032, 3.947, 0.016},
     {4.44, 0.025, 4.112, 0.01},  {4.53, 0.0, 4.53, 0.0},
 };
-constexpr int kSpellbook = 0, kOrbOfInhibition = 0x7e, kRecantersCloak = 0x53, kTitansBolt = 0x39;
+constexpr int kSpellbook = Raw(ArtifactId::Spellbook), kOrbOfInhibition = Raw(ArtifactId::OrbOfInhibition),
+              kRecantersCloak = Raw(ArtifactId::RecantersCloak), kTitansBolt = Raw(SpellId::TitansLightningBolt);
+constexpr int32_t kPrimarySkillCap = 99;        // spell power and knowledge count up to 99
+constexpr int32_t kManaPerKnowledge = 10;       // spell points per knowledge point
+constexpr int32_t kEnchantmentRounds = 7;       // an enchantment's value counts at most 7 rounds
+constexpr int32_t kRecantersCloakMaxLevel = 2;  // Recanter's Cloak: spells above level 2 cannot be cast
 
 bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
     return game::WearsArtifact(h, artifact, *c.tables);
@@ -31,11 +37,11 @@ bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
 
 // The maximum spell points: trunc((1 + intelligence) * 10 * knowledge), knowledge clamped to 1..99.
 std::optional<int32_t> MaxMana(const game::HeroState& h, const CombatContext& c) {
-    const int8_t kn = h.primarySkill[3];
-    const int32_t knowledge = kn > 99 ? 99 : (kn <= 0 ? 1 : kn);
+    const int8_t kn = h.primarySkill[Raw(PrimarySkill::Knowledge)];
+    const int32_t knowledge = kn > kPrimarySkillCap ? kPrimarySkillCap : (kn <= 0 ? 1 : kn);
     const std::optional<double> factor = game::IntelligencePower(h, *c.tables);
     if (!factor) return std::nullopt;
-    return int32_t(int64_t(std::trunc(*factor * double(float(knowledge * 10)))));
+    return int32_t(int64_t(std::trunc(*factor * double(float(knowledge * kManaPerKnowledge)))));
 }
 
 // akCreatureTypeTraits[type].aiValue unchecked (UI round 22: the exe's row past the table); the callers checked the
@@ -53,9 +59,9 @@ std::optional<int32_t> DamageSpellValue(const SpellValue& v, int32_t spell, int3
     if (!modified) return std::nullopt;
     double ratio = double(*modified * 10);
     ratio /= double(combatValue);
-    if (times >= 14) times = 13;
+    if (times >= kCurveRows) times = kCurveRows - 1;
     int32_t row = 0;
-    while (row < 13 && ratio < kCurve[row].threshold) ++row;
+    while (row < kCurveRows - 1 && ratio < kCurve[row].threshold) ++row;
     const double byRatio = ratio * kCurve[row].slope + kCurve[row].intercept;
     const double byCount = ratio * kCurve[times].castCurve;
     if (byRatio > byCount) return Ftol(double(combatValue) * byCount);
@@ -65,7 +71,7 @@ std::optional<int32_t> DamageSpellValue(const SpellValue& v, int32_t spell, int3
 std::optional<int32_t> MassDamageSpellValue(const SpellValue& v, int32_t spell, int32_t mastery, int32_t times,
                                             const CombatContext& c) {
     int32_t total = 0;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kHeroArmySlots; ++i) {
         const int32_t type = v.hero->armyTypes[i];
         if (type == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, type);  // the exe's row past the table (UI round 22)
@@ -89,13 +95,13 @@ std::optional<int32_t> EnchantmentValue(const SpellValue& v, int32_t spell, int3
     int32_t totalDuration = v.duration * times;
     if (coversWholeArmy) {
         times = int32_t(v.list.size());
-        if (totalDuration > 7) totalDuration = 7;
-    } else if (totalDuration < 7) {
+        if (totalDuration > kEnchantmentRounds) totalDuration = kEnchantmentRounds;
+    } else if (totalDuration < kEnchantmentRounds) {
         times = 1;
     } else {
-        times = totalDuration / 7;
+        times = totalDuration / kEnchantmentRounds;
         if (times > v.duration) times = v.duration;
-        totalDuration = 7;
+        totalDuration = kEnchantmentRounds;
     }
     int32_t total = 0;
     for (int32_t i = 0; i < int32_t(v.list.size()) && i < times; ++i) {
@@ -110,7 +116,7 @@ int32_t SummoningValue(const SpellValue& v, int32_t damage, int32_t times) {
     double damageRatio = double(damage * 10);
     damageRatio /= double(v.stackValue);
     if (damageRatio > 0.9) damageRatio = 0.9;
-    if (times >= 14) times = 13;
+    if (times >= kCurveRows) times = kCurveRows - 1;
     double limit = damageRatio * kCurve[times].castCurve;
     if (limit > 3.9) limit = 3.9;
     return Ftol(double(v.stackValue) * limit);
@@ -123,20 +129,20 @@ std::optional<SpellValue> MakeSpellValue(const game::HeroState& hero, int32_t ma
     v.hero = &hero;
     v.magicTerrain = magicTerrain;
     if (!Wears(hero, kSpellbook, c) || Wears(hero, kOrbOfInhibition, c)) return v;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kHeroArmySlots; ++i) {
         const int32_t type = hero.armyTypes[i];
         if (type == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, type);  // the exe's row past the table (UI round 22)
         if (!row) return std::nullopt;
         v.stackValue += row->aiValue * hero.armyCounts[i];
     }
-    const int8_t p = hero.primarySkill[2];
-    v.power = p > 99 ? 99 : p > 0 ? p : 1;
+    const int8_t p = hero.primarySkill[Raw(PrimarySkill::SpellPower)];
+    v.power = p > kPrimarySkillCap ? kPrimarySkillCap : p > 0 ? p : 1;
     v.duration = v.power + SpellDurationBonus(hero, c);
     const std::optional<int32_t> mana = MaxMana(hero, c);
     if (!mana) return std::nullopt;
     v.mana = *mana;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kHeroArmySlots; ++i) {
         CreatureValue cv;
         cv.type = hero.armyTypes[i];
         if (cv.type == -1) continue;
@@ -183,11 +189,11 @@ std::optional<int32_t> BestSpellValue(const SpellValue& v, uint32_t bits, const 
     const bool capped = Wears(*v.hero, kRecantersCloak, c);
     if (v.power == 0) return 0;
     int32_t best = 0;
-    for (int32_t spell = 0; spell < 70; ++spell) {
+    for (int32_t spell = 0; spell < Raw(SpellId::Stone); ++spell) {  // the hero spells
         if (!v.hero->availableSpells[spell]) continue;
         const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
         if (!(sp.flags & bits)) continue;
-        if (capped && sp.level > 2) continue;
+        if (capped && sp.level > kRecantersCloakMaxLevel) continue;
         const std::optional<int32_t> value = RawSpellValue(v, spell, c);
         if (!value) return std::nullopt;
         if (*value > best) best = *value;
@@ -202,7 +208,7 @@ std::optional<int32_t> SchoolValue(const game::HeroState& hero, int skill, int32
     if (!base) return std::nullopt;
     game::HeroState raised = hero;
     const int8_t level = hero.secSkill[skill];
-    raised.secSkill[skill] = level == 0 ? int8_t(3) : int8_t(level + 1);
+    raised.secSkill[skill] = level == 0 ? int8_t(Raw(SecondarySkillLevel::Expert)) : int8_t(level + 1);
     v->hero = &raised;
     const std::optional<int32_t> up = BestSpellValue(*v, kSpellValueClassMask, c);
     if (!up) return std::nullopt;

@@ -128,6 +128,10 @@ struct NetGameState {
 };
 
 // The outside world.
+// A connection the host created (the original's CDPlayConnection*), opaque to the game code; 0 for none.
+// Pointer-sized: the host keeps a heap pointer in it.
+using NetConnection = uintptr_t;
+
 class NetGameHost {
 public:
     virtual ~NetGameHost() = default;
@@ -252,13 +256,13 @@ public:
     virtual void MessageBeep() = 0;         // USER32 MessageBeep(0)
     // not ported (the host's): CDPlayLobby::createTCPIPConnection GOG 0x498d80, createIPXConnection GOG 0x499150
     // not ported (the host's): createModemConnection GOG 0x4994b0, createSerialConnection GOG 0x499700
-    // (each a connection handle, 0 for none).
-    virtual uint32_t CreateTcpipConnection(const char* address, const char* name) = 0;
-    virtual uint32_t CreateIpxConnection(const char* name) = 0;
-    virtual uint32_t CreateModemConnection(const char* name, const char* phone) = 0;
-    virtual uint32_t CreateSerialConnection(const char* name, uint32_t comPortInfo) = 0;
-    virtual bool DPlayInitConnection(uint32_t connection) = 0;  // not ported (the host's): CDPlay::initConnection GOG 0x496d70
-    virtual void DeleteConnection(uint32_t connection) = 0;     // delete CDPlayConnection (its buffer)
+    // (each a connection handle, 0 for none). comPortInfo: the serial settings' pointer, passed through.
+    virtual NetConnection CreateTcpipConnection(const char* address, const char* name) = 0;
+    virtual NetConnection CreateIpxConnection(const char* name) = 0;
+    virtual NetConnection CreateModemConnection(const char* name, const char* phone) = 0;
+    virtual NetConnection CreateSerialConnection(const char* name, uintptr_t comPortInfo) = 0;
+    virtual bool DPlayInitConnection(NetConnection connection) = 0;  // not ported (the host's): CDPlay::initConnection GOG 0x496d70
+    virtual void DeleteConnection(NetConnection connection) = 0;     // delete CDPlayConnection (its buffer)
     // ADVAPI32 RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_READ) == ERROR_SUCCESS, RegCloseKey.
     virtual bool RegOpenKey(const char* key) = 0;
     virtual void RegCloseKey() = 0;
@@ -314,7 +318,7 @@ int32_t GetNextHumanPlayer(const NetGameState& s, int32_t start);
 // testIfLobbyLaunched GOG 0x555920, handleMPlayerLaunch GOG 0x555aa0, lobbyLaunchConnect GOG 0x555ef0.
 uint8_t CreateDPlayObject(NetGameState& s, NetGameHost& h);
 void Dpsd(NetGameState& s, NetGameHost& h, int line);
-uint8_t InitConnection(NetGameState& s, NetGameHost& h, const char* addressOrPhone, uint32_t comPortInfo);
+uint8_t InitConnection(NetGameState& s, NetGameHost& h, const char* addressOrPhone, uintptr_t comPortInfo);
 bool TestIfLobbyLaunched(NetGameState& s, NetGameHost& h);
 uint8_t HandleMPlayerLaunch(NetGameState& s, NetGameHost& h);
 uint8_t LobbyLaunchConnect(NetGameState& s, NetGameHost& h);

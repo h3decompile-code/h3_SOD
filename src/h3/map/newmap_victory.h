@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/map/h3m_header.h"
 #include "h3/map/h3m_map.h"
@@ -25,12 +26,12 @@ struct VictoryTown {
 
 struct VictoryLossContext {
     // The part that also runs with full = false (ValidateVictoryOnRead).
-    std::array<uint8_t, 8> isDead{};  // game+0x1f636
+    std::array<uint8_t, game::kPlayerCount> isDead{};  // game+0x1f636
     bool campaign = false;            // u8 [0x69779c] (0x6967bc)
     int32_t bigCampaignIndex = 0;     // game+0x1f45c
     int8_t campaignMapIndex = 0;      // game+0x1f45a
     // full = true:
-    std::array<uint8_t, 8> human{};   // pH3Main->playersInfo[p].is_human2 (game+0x20ad0 + p·0x168 + 0xE2)
+    std::array<uint8_t, game::kPlayerCount> human{};   // pH3Main->playersInfo[p].is_human2 (game+0x20ad0 + p·0x168 + 0xE2)
     const std::vector<game::HeroState>* heroes = nullptr;  // game+0x21620: 156 heroes (x, y, z, owner)
     const std::vector<VictoryTown>* towns = nullptr;       // game+0x21614
     const MapBody* body = nullptr;  // NewfullMap +0xD0 (cells), +0xD4 (size): the monster of "defeat monster"

@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/game/town_state.h"
 #include "h3/map/h3m_load.h"
@@ -27,6 +28,7 @@
 #include "h3/map/newmap_tail.h"
 #include "h3/map/town_setup.h"
 #include "h3/res/gzip_writer.h"
+#include "h3/save/save_ids.h"
 
 namespace h3::save {
 
@@ -156,7 +158,7 @@ struct SaveExtras {
 struct SaveGameState {
     // SavedGameHeader (built on game::save's stack by SavedGameHeader::reset 0x4bc010 (0x4bc110)).
     uint8_t campaign = 0;               // u8 [0x69779c] (0x6967bc): magic "H3SVC" instead of "H3SVG", the campaign block
-    int32_t mapKind = 2;                // game+0x1f698: 0 RoE, 1 AB, 2 SoD
+    int32_t mapKind = kSaveMapKindSod;  // game+0x1f698: 0 RoE, 1 AB, 2 SoD
     std::array<uint8_t, 0x20> headerStack{};  // stack garbage written after the map kind (undefined)
     map::MapHeader mapInfo;             // game+0x1f86c
     std::array<uint8_t, 0x1cc> setupOptions{};  // game+0x1f6a0: SGameSetupOptions (H3PlayersInfo). RAW
@@ -165,7 +167,7 @@ struct SaveGameState {
     std::array<uint8_t, 0x15f> nameBuffer{};  // the stack bytes after the name's NUL in its buffer (undefined)
     int16_t f1f454 = 0;                 // game+0x1f454 (written as a word of the sign-extended value)
     int8_t f1f635 = 0;                  // game+0x1f635
-    std::array<uint8_t, 8> isDead{};    // game+0x1f636
+    std::array<uint8_t, game::kPlayerCount> isDead{};  // game+0x1f636
     int32_t currentPlayer = 0;          // [0x69ccf4] (0x69bd18)
     // game::save GOG 0x4be3f0.
     uint8_t g69955c = 0;                // u8 [0x69955c] (0x698584)
@@ -177,7 +179,7 @@ struct SaveGameState {
     SaveExtras extras;
     uint8_t obeliskCount = 0;           // game+0x4e3e8
     std::array<uint8_t, 0x30> obeliskVisited{};  // game+0x4e3e9
-    std::array<PlayerRecord, 8> players;  // game+0x20ad0
+    std::array<PlayerRecord, game::kPlayerCount> players;  // game+0x20ad0
     std::vector<game::TownState> towns;   // game+0x21610
     std::vector<game::HeroState> heroes;  // game+0x21620: 156
     uint8_t f1f4d4 = 0;                 // game+0x1f4d4
@@ -215,7 +217,7 @@ int WriteString16(SaveFile& f, const std::string& s);
 
 // armyGroup::save 0x44a6d0 (0x44af60): types (0x1c), counts (0x1c). 0 or −1.
 int SaveArmy(SaveFile& f, const map::Army& a);
-int SaveArmy(SaveFile& f, const int32_t types[7], const int32_t counts[7]);
+int SaveArmy(SaveFile& f, const int32_t (&types)[game::kArmySlotCount], const int32_t (&counts)[game::kArmySlotCount]);
 
 // hero::save 0x4d8330 (0x4d8040) with type_obscuring_object::save 0x4d7a20 (0x4d7730). 0 or −1 (only a failure of the
 // obscuring object's part is checked).

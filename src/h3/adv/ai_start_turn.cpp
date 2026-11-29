@@ -1,6 +1,7 @@
 #include "h3/adv/ai_start_turn.h"
 #include "h3/map/player_record.h"
 
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/economy.h"
 #include "h3/adv/terrain_cost.h"
 
@@ -13,34 +14,14 @@ using game::HeroState;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr int32_t kAngelicAlliance = 0x81;
+constexpr int32_t kAngelicAlliance = Raw(content::ArtifactId::AngelicAlliance);
+constexpr int32_t kKeymasterColours = 8;  // the keymaster tents' colours (model::Limits::keymasterColours)
 
 }  // namespace
 
 std::optional<bool> HasGivenArtifact(const map::NewMapGame& g, int32_t player, int32_t artifact,
                                      const game::HeroTables& t) {
-    if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-    const map::PlayerState& p = g.players[size_t(player)];
-    for (int k = 0; k < p.heroCount; ++k) {
-        // heroes[k] / townIds[k] unchecked: a hacked count reads the record's next fields (player_record.h).
-        const std::optional<int32_t> slot = map::PlayerHeroAt(p.heroes, player, k);
-        if (!slot) return std::nullopt;
-        const int32_t id = *slot;
-        if (id < 0 || size_t(id) >= g.heroes.size()) return std::nullopt;
-        if (game::WearsArtifact(g.heroes[size_t(id)], artifact, t)) return true;
-    }
-    const map::PlayerTowns& pt = g.playerTowns[size_t(player)];
-    for (int k = 0; k < pt.count; ++k) {
-        const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, player, k);
-        if (!slot) return std::nullopt;
-        const int32_t id = *slot;
-        if (id < 0 || size_t(id) >= g.towns.size()) return std::nullopt;
-        const int32_t hero = g.towns[size_t(id)].garrisonHero;
-        if (hero < 0) continue;
-        if (size_t(hero) >= g.heroes.size()) return std::nullopt;
-        if (game::WearsArtifact(g.heroes[size_t(hero)], artifact, t)) return true;
-    }
-    return false;
+    return HasGivenArtifact(model::GameOf(g), player, artifact, t);
 }
 
 int GarrisonPurchase(map::NewMapGame& g, int32_t player, int32_t town, const game::HeroTables& t,
@@ -59,18 +40,18 @@ int GarrisonPurchase(map::NewMapGame& g, int32_t player, int32_t town, const gam
     if (tn.garrisonHero != -1) {
         if (tn.garrisonHero < 0 || size_t(tn.garrisonHero) >= g.heroes.size()) return kNotReproduced;
         hero = &g.heroes[size_t(tn.garrisonHero)];
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             army.types[size_t(i)] = hero->armyTypes[i];
             army.counts[size_t(i)] = hero->armyCounts[i];
         }
     } else {
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             army.types[size_t(i)] = tn.garrisonTypes[i];
             army.counts[size_t(i)] = tn.garrisonCounts[i];
         }
     }
     const bool ok = AiDoPurchase(p, army, 3, nullptr, g.players[size_t(player)].resources, true, uint8_t(*aa), w);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         int32_t& type = hero ? hero->armyTypes[i] : tn.garrisonTypes[i];
         int32_t& count = hero ? hero->armyCounts[i] : tn.garrisonCounts[i];
         type = army.types[size_t(i)];
@@ -81,7 +62,7 @@ int GarrisonPurchase(map::NewMapGame& g, int32_t player, int32_t town, const gam
 
 SearchWorld PlaySearchWorld(map::NewMapGame& g, const std::vector<game::ObjectTypeTraits>& types,
                             const game::HeroTables& tables, const game::HeroWorld& heroWorld,
-                            const std::array<uint8_t, 8>& keymasters, uint8_t playerBit, int32_t currentPlayer) {
+                            const std::array<uint8_t, kKeymasterColours>& keymasters, uint8_t playerBit, int32_t currentPlayer) {
     SearchWorld sw;
     sw.body = &g.map.map.body;
     sw.objects = &g.map.map.objects;
@@ -114,19 +95,19 @@ SearchWorld PlaySearchWorld(map::NewMapGame& g, const std::vector<game::ObjectTy
 std::optional<bool> CanTakeTown(const HeroState& hero, const TownState& town, const map::NewMapGame& g,
                                 const combat::CombatContext& c) {
     AiArmy attacking, defending;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         attacking.types[size_t(i)] = hero.armyTypes[i];
         attacking.counts[size_t(i)] = hero.armyCounts[i];
     }
     if (town.garrisonHero != -1) {  // town::getArmy
         if (town.garrisonHero < 0 || size_t(town.garrisonHero) >= g.heroes.size()) return std::nullopt;
         const HeroState& gh = g.heroes[size_t(town.garrisonHero)];
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             defending.types[size_t(i)] = gh.armyTypes[i];
             defending.counts[size_t(i)] = gh.armyCounts[i];
         }
     } else {
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             defending.types[size_t(i)] = town.garrisonTypes[i];
             defending.counts[size_t(i)] = town.garrisonCounts[i];
         }
@@ -179,14 +160,14 @@ int CheckTowns(map::NewMapGame& g, int32_t player, TownCheckWorld& w) {
             hero.unk11d = 0;
             SearchFlags flags;
             if (SeedPosition(*w.search, *w.sw, id, MakePoint(hero.x, hero.y, hero.z), MakePoint(-1, -1, -1), points,
-                             uint8_t((hero.flags >> 18) & 1), 3, points, 0, flags) != 0)
+                             uint8_t((hero.flags >> kHeroFlagInBoatShift) & 1), 3, points, 0, flags) != 0)
                 return kNotReproduced;
             // markTowns.
             const map::PlayerTowns& pt = g.playerTowns[size_t(player)];
             for (int i = 0; i < pt.count; ++i) {
-                const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, player, i);
-                if (!slot) return kNotReproduced;
-                const int32_t ti = *slot;
+                const std::optional<int8_t> townSlot = map::PlayerTownAt(pt.towns, player, i);
+                if (!townSlot) return kNotReproduced;
+                const int32_t ti = *townSlot;
                 if (ti < 0 || size_t(ti) >= g.towns.size()) return kNotReproduced;
                 const TownState& town = g.towns[size_t(ti)];
                 if (!w.search->allocated) return kNotReproduced;
@@ -232,18 +213,7 @@ int AiStartTurn(map::NewMapGame& g, int32_t player, StartTurnWorld& w) {
         g.heroes[size_t(id)].unk43 = 0;
         g.heroes[size_t(id)].isSleeping = 0;
     }
-    EconomyContext ec;
-    ec.players = &g.players;
-    ec.playerTowns = &g.playerTowns;
-    ec.towns = &g.towns;
-    ec.heroes = &g.heroes;
-    ec.mines = &g.map.map.objects.mines;
-    ec.specialties = w.tables->specialties;
-    ec.levels = w.turn->buy && w.turn->buy->level ? w.turn->buy->level->constants : nullptr;
-    ec.isDead = g.isDead;
-    ec.handicap = g.handicap;
-    ec.difficulty = g.difficulty;
-    ec.day = g.date.day;
+    EconomyContext ec = EconomyOf(g, w.tables->specialties, w.turn->buy && w.turn->buy->level ? w.turn->buy->level->constants : nullptr);
     if (CalculateProduction(ec) != 0) return kNotReproduced;
     AiPlayerState& ai = (*w.turn->ai)[size_t(player)];
     const std::optional<int32_t> magus = FindMagusHutValue(player, g.difficulty > 0 && pt.count > 0, g);

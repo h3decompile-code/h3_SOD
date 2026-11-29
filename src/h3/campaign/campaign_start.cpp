@@ -10,6 +10,10 @@ namespace h3::campaign {
 namespace {
 
 constexpr size_t kSetupOwner = 0x00, kSetupId = 0x04, kSetupPortrait = 0x21, kSetupLocation = 0x301;
+constexpr uint16_t kPointXMask = 0x3FF;  // type_point's x: the low 10 bits (all set: -1)
+constexpr int32_t kTanPlayer = content::Raw(content::PlayerColor::Tan);
+constexpr int32_t kInferno = content::Raw(content::TownType::Inferno);
+constexpr int32_t kDungeon = content::Raw(content::TownType::Dungeon);
 
 int32_t HeroIdOf(const HeroBytes& h) {
     int32_t v;
@@ -23,7 +27,7 @@ int32_t SetupX(const uint8_t* setup) {
     return int32_t(int16_t(uint16_t(v << 6))) >> 6;
 }
 void SetSetupXMinusOne(uint8_t* setup) {
-    const uint16_t v = uint16_t(setup[kSetupLocation] | setup[kSetupLocation + 1] << 8) | 0x3FF;
+    const uint16_t v = uint16_t(setup[kSetupLocation] | setup[kSetupLocation + 1] << 8) | kPointXMask;
     setup[kSetupLocation] = uint8_t(v);
     setup[kSetupLocation + 1] = uint8_t(v >> 8);
 }
@@ -87,7 +91,7 @@ int DoPreLoadCustomization(map::NewMapGame& g, const CampaignState& s, const Sta
 }
 
 int GiveCrossoverArtifacts(map::NewMapGame& g, const Scenario& sc, const CampaignState& s, const BonusContext& bc) {
-    if (sc.options.type == 0 || !bc.tables) return kNotReproduced;  // no start option: a null object
+    if (sc.options.type == kStartOptionNone || !bc.tables) return kNotReproduced;  // no start option: a null object
     const std::optional<int32_t> player = OptionPlayer(sc.options, s.briefingChoice);
     const std::optional<int32_t> slot = CrossoverPoolIndex(sc, s.briefingChoice, s);
     if (!player || !slot) return kNotReproduced;
@@ -98,8 +102,9 @@ int GiveCrossoverArtifacts(map::NewMapGame& g, const Scenario& sc, const Campaig
             const int32_t id = HeroIdOf(h);
             if (id < 0 || id >= game::kHeroCount) return kNotReproduced;
             if (g.map.scenario.heroOwner[size_t(id)] != kTavernPool) continue;
-            for (size_t k = 0; k < 19 + 64; ++k) {
-                const size_t off = k < 19 ? 0x12d + k * 8 : 0x1d4 + (k - 19) * 8;
+            for (size_t k = 0; k < game::kArtifactSlotCount + game::kBackpackSize; ++k) {
+                const size_t off =
+                    k < game::kArtifactSlotCount ? 0x12d + k * 8 : 0x1d4 + (k - game::kArtifactSlotCount) * 8;
                 game::HeroArtifact a;
                 std::memcpy(&a.id, h.data() + off, 4);
                 std::memcpy(&a.extra, h.data() + off + 4, 4);
@@ -116,9 +121,9 @@ int GiveCrossoverArtifacts(map::NewMapGame& g, const Scenario& sc, const Campaig
             const game::HeroWorld hw = map::HeroWorldOf(g, bc.rus);
             for (int i = 0; i < p.heroCount; ++i) {
                 // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
-                const std::optional<int32_t> slot = map::PlayerHeroAt(p.heroes, *player, i);
-                if (!slot) return kNotReproduced;
-                const int32_t id = *slot;
+                const std::optional<int32_t> heroSlot = map::PlayerHeroAt(p.heroes, *player, i);
+                if (!heroSlot) return kNotReproduced;
+                const int32_t id = *heroSlot;
                 if (id < 0 || size_t(id) >= g.heroes.size()) return kNotReproduced;
                 const game::GiveArtifactResult r = game::GiveArtifact(g.heroes[size_t(id)], a, *bc.tables, hw);
                 if (r == game::GiveArtifactResult::NotModelled) return kNotReproduced;
@@ -129,13 +134,13 @@ int GiveCrossoverArtifacts(map::NewMapGame& g, const Scenario& sc, const Campaig
     return ApplyStartOption(g, sc.options, s.briefingChoice, bc);
 }
 
-void ApplyBriefingChoice(CampaignState& s, int32_t option, std::array<int32_t, 8>& townTypes) {
+void ApplyBriefingChoice(CampaignState& s, int32_t option, std::array<int32_t, game::kPlayerCount>& townTypes) {
     s.briefingChoice = option;
     s.assigned.clear();
-    if (s.currentCampaign == 0 && s.currentMap == 2) townTypes[2] = 3;  // Inferno
+    if (s.currentCampaign == 0 && s.currentMap == 2) townTypes[kTanPlayer] = kInferno;
     if (s.currentCampaign == 4 && s.currentMap == 2) {
-        if (option == 0) townTypes[2] = 3;
-        if (option == 1) townTypes[2] = 5;  // Dungeon
+        if (option == 0) townTypes[kTanPlayer] = kInferno;
+        if (option == 1) townTypes[kTanPlayer] = kDungeon;
     }
 }
 

@@ -18,6 +18,7 @@ namespace h3::adv::visit {
 
 namespace {
 
+constexpr int kLastTextVariant = 2;  // rand() % 3
 constexpr int kQuestTextEmpty = 50;     // the column's row 1: the empty hut's format, the expired guard's text
 constexpr int kQuestTextDeadline = 51;  // the column's row 47: the time limit's format
 
@@ -34,7 +35,7 @@ bool Expired(const map::NewMapGame& g, const map::Quest& q) { return q.deadline 
 const game::SeerHutColumn* Visit::QuestColumn(const map::Quest& q) {
     if (!w.newMap || !w.newMap->questTexts || !w.newMap->questTexts->seerHut) return nullptr;
     const game::SeerHutTexts& t = *w.newMap->questTexts->seerHut;
-    if (q.textVariant < 0 || q.textVariant > 2) return nullptr;
+    if (q.textVariant < 0 || q.textVariant > kLastTextVariant) return nullptr;
     return q.seerHut ? &t.seer[size_t(q.textVariant)] : &t.guard[size_t(q.textVariant)];
 }
 
@@ -193,7 +194,7 @@ int Visit::CreatureQuestDialog(const map::Quest& q, bool proposal) {
         const int32_t type = q.creatureTypes[i], count = q.creatureCounts[i];
         if (!proposal) {
             int32_t total = 0;  // Inlined here: armyGroup::getCreatureTotal GOG 0x44adc0
-            for (int k = 0; k < 7; ++k)
+            for (int k = 0; k < game::kArmySlotCount; ++k)
                 if (h.armyTypes[k] == type) total = int32_t(uint32_t(total) + uint32_t(h.armyCounts[k]));
             if (total >= count) continue;
         }
@@ -230,7 +231,7 @@ int Visit::ResourceQuestDialog(const map::Quest& q, bool proposal) {
     const std::string& raw = proposal ? q.proposal : q.progress;
     std::vector<std::pair<int32_t, int32_t>> pictures;
     std::vector<std::string> items;
-    for (int r = 0; r < 7; ++r) {
+    for (int r = 0; r < game::kResourceCount; ++r) {
         const int32_t need = q.resources[size_t(r)];
         if (!(proposal ? need > 0 : g.players[size_t(h.owner)].resources[size_t(r)] < need)) continue;
         pictures.push_back({r, need});
@@ -250,13 +251,13 @@ int Visit::ResourceQuestDialog(const map::Quest& q, bool proposal) {
 // The quest's doProposalDialog (proposal) or doProgressDialog (vtable +0x14 / +0x10) by its class.
 int Visit::QuestDialog(const map::Quest& q, bool proposal) {
     switch (q.type) {
-    case 1: return ExperienceQuestDialog(q, proposal);
-    case 2: return SkillQuestDialog(q, proposal);
-    case 3: case 8: case 9: return PlainQuestDialog(q, proposal);
-    case 4: return MonsterQuestDialog(q, proposal);
-    case 5: return ArtifactQuestDialog(q, proposal);
-    case 6: return CreatureQuestDialog(q, proposal);
-    case 7: return ResourceQuestDialog(q, proposal);
+    case kQuestExperience: return ExperienceQuestDialog(q, proposal);
+    case kQuestPrimarySkills: return SkillQuestDialog(q, proposal);
+    case kQuestDefeatHero: case kQuestBeHero: case kQuestBePlayer: return PlainQuestDialog(q, proposal);
+    case kQuestDefeatMonster: return MonsterQuestDialog(q, proposal);
+    case kQuestArtifacts: return ArtifactQuestDialog(q, proposal);
+    case kQuestCreatures: return CreatureQuestDialog(q, proposal);
+    case kQuestResources: return ResourceQuestDialog(q, proposal);
     default: return Refuse("quest: a type past the classes");
     }
 }
@@ -267,13 +268,13 @@ int Visit::QuestDialog(const map::Quest& q, bool proposal) {
 // owner; the others nothing.
 int Visit::QuestPayment(map::Quest& q) {
     switch (q.type) {
-    case 5:
+    case kQuestArtifacts:
         for (const int32_t a : q.artifacts) combat::RemoveArtifactById(h, a, *w.own->tables);
         return 0;
-    case 6:
+    case kQuestCreatures:
         if (q.creatureTypes.size() > q.creatureCounts.size()) return Refuse("quest: more creature types than counts");
         for (size_t i = 0; i < q.creatureTypes.size(); ++i)
-            for (int k = 0; k < 7; ++k) {
+            for (int k = 0; k < game::kArmySlotCount; ++k) {
                 if (h.armyTypes[k] != q.creatureTypes[i]) continue;
                 if (h.armyCounts[k] > q.creatureCounts[i]) {
                     h.armyCounts[k] -= q.creatureCounts[i];
@@ -284,9 +285,9 @@ int Visit::QuestPayment(map::Quest& q) {
                 h.armyCounts[k] = 0;
             }
         return 0;
-    case 7:
+    case kQuestResources:
         if (h.owner < 0 || h.owner >= map::kPlayerCount) return Refuse("quest: the hero's owner");
-        for (int r = 0; r < 7; ++r) {
+        for (int r = 0; r < game::kResourceCount; ++r) {
             int32_t& have = g.players[size_t(h.owner)].resources[size_t(r)];
             have = int32_t(uint32_t(have) - uint32_t(q.resources[size_t(r)]));
         }
@@ -344,20 +345,20 @@ int Visit::QuestGuard() {
 std::optional<std::pair<int32_t, int32_t>> Visit::RewardPicture(const map::SeerHut& hut) {
     const int32_t a = hut.reward, b = hut.reward2;
     switch (hut.rewardType) {
-    case 1: {
+    case kRewardExperience: {
         const std::optional<double> factor = ExperienceBonusFactor();
         if (!factor) return std::nullopt;
         return std::pair<int32_t, int32_t>{0x11, Ftol(*factor * double(float(a)))};
     }
-    case 2: return std::pair<int32_t, int32_t>{0x23, a};
-    case 3: return std::pair<int32_t, int32_t>{0xe, int8_t(a)};
-    case 4: return std::pair<int32_t, int32_t>{0xb, int8_t(a)};
-    case 5: return std::pair<int32_t, int32_t>{a, b};
-    case 6: return std::pair<int32_t, int32_t>{uint32_t(a) <= 3 ? 0x1f + a : -1, int8_t(b)};
-    case 7: return std::pair<int32_t, int32_t>{0x14, int32_t(uint32_t(a) * 3u + uint32_t(b) + 2u)};
-    case 8: return std::pair<int32_t, int32_t>{8, a};
-    case 9: return std::pair<int32_t, int32_t>{9, a};
-    case 10: return std::pair<int32_t, int32_t>{0x15, int32_t((uint32_t(uint16_t(b)) << 16) | uint16_t(a))};
+    case kRewardSpellPoints: return std::pair<int32_t, int32_t>{0x23, a};
+    case kRewardMorale: return std::pair<int32_t, int32_t>{0xe, int8_t(a)};
+    case kRewardLuck: return std::pair<int32_t, int32_t>{0xb, int8_t(a)};
+    case kRewardResource: return std::pair<int32_t, int32_t>{a, b};
+    case kRewardPrimarySkill: return std::pair<int32_t, int32_t>{uint32_t(a) <= 3 ? 0x1f + a : -1, int8_t(b)};
+    case kRewardSecondarySkill: return std::pair<int32_t, int32_t>{0x14, int32_t(uint32_t(a) * 3u + uint32_t(b) + 2u)};
+    case kRewardArtifact: return std::pair<int32_t, int32_t>{8, a};
+    case kRewardSpell: return std::pair<int32_t, int32_t>{9, a};
+    case kRewardCreature: return std::pair<int32_t, int32_t>{0x15, int32_t((uint32_t(uint16_t(b)) << 16) | uint16_t(a))};
     default: return std::pair<int32_t, int32_t>{-1, -1};
     }
 }
@@ -371,49 +372,49 @@ std::optional<std::pair<int32_t, int32_t>> Visit::RewardPicture(const map::SeerH
 int Visit::GiveSeerReward(const map::SeerHut& hut) {
     const int32_t a = hut.reward, b = hut.reward2;
     switch (hut.rewardType) {
-    case 1: {
+    case kRewardExperience: {
         const std::optional<double> factor = ExperienceBonusFactor();
         if (!factor) return Refuse("seer hut: getExperienceBonusFactor");
         return GiveExperience(Ftol(*factor * double(float(a))), true);
     }
-    case 2: {
+    case kRewardSpellPoints: {
         const int32_t mana = h.spellPoints;
         const int32_t sum = int32_t(uint32_t(mana) + uint32_t(a));
         const int32_t amount = sum > 999 ? 999 - mana : sum < 0 ? mana : a;
         h.spellPoints = int16_t(uint16_t(h.spellPoints) + uint16_t(amount));
         return 0;
     }
-    case 3: h.moraleBonus = int8_t(h.moraleBonus + int8_t(a)); return 0;
-    case 4: h.luckBonus = int8_t(h.luckBonus + int8_t(a)); return 0;
-    case 5:
+    case kRewardMorale: h.moraleBonus = int8_t(h.moraleBonus + int8_t(a)); return 0;
+    case kRewardLuck: h.luckBonus = int8_t(h.luckBonus + int8_t(a)); return 0;
+    case kRewardResource:
         if (!GiveResource(g, h, a, b)) return Refuse("seer hut: the hero's owner");
         return 0;
-    case 6:
+    case kRewardPrimarySkill:
         if (uint32_t(a) > 3) return Refuse("seer hut: a primary skill past the four (the original writes past them)");
         AdjustPrimary(a, int8_t(b));
         return 0;
-    case 7: {
+    case kRewardSecondarySkill: {
         if (a < 0 || a >= game::kSecondarySkillCount) return Refuse("seer hut: a skill past the skills");
         const int8_t level = h.secSkill[a];
         if (level == 0) {
-            if (h.secSkillCount < 8) game::LearnSecondarySkill(h, a, b);
+            if (h.secSkillCount < game::kMaxSecondarySkills) game::LearnSecondarySkill(h, a, b);
             return 0;
         }
         if (level > 0 && int32_t(level) < b) game::LearnSecondarySkill(h, a, b - level);
         return 0;
     }
-    case 8:
-        if (game::BackpackArtifactCount(h, true) >= 64) return 0;
+    case kRewardArtifact:
+        if (game::BackpackArtifactCount(h, true) >= game::kBackpackSize) return 0;
         if (GiveArtifact(a) != 0 || AiEquip() != 0) return kNotReproduced;
         return 0;
-    case 9: {
+    case kRewardSpell: {
         if (a < 0 || a >= game::kHeroSpellCount) return Refuse("seer hut: a spell past the spells");
-        if (!game::WearsArtifact(h, 0, *w.own->tables)) return 0;
-        if (SpellLevel(a) > int32_t(h.secSkill[7]) + 2 || h.learnedSpells[a]) return 0;
+        if (!game::WearsArtifact(h, kSpellbook, *w.own->tables)) return 0;
+        if (SpellLevel(a) > int32_t(h.secSkill[kWisdom]) + 2 || h.learnedSpells[a]) return 0;
         game::AddSpell(h, a);
         return 0;
     }
-    case 10:
+    case kRewardCreature:
         return JoinOverflow(a, int16_t(b));
     default:
         return 0;

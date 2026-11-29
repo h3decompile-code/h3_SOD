@@ -261,7 +261,13 @@ Running (watchdog as always; `opts` empty runs the stand's own tests):
 | SoD_SP Vanish | 0x4ac5f5 | combatMonsterEvent's survivors: `mod::VanishCountsAll` | Diff_ObjectVisits |
 | SoD_SP Earthquake | 0x465656 | damageWall: `mod::EarthquakeKeepsStack` | the combat tests (21 changed) |
 | SoD_SP EnchantersFix | 0x447da5, 0x447e53 | castEnchanterSpell's target test (combat/next_army.cpp) | the combat loop, AI and auto-combat tests (351 changed) |
+| SoD_SP FixCreaturesOverflow (A4) | 0x4ac790 + SoD_SP's 4 direct stubs | armyGroup::swap and aiArrangeArmy's 16-bit counts: `mod::CreatureCount16`; doWhirlpool's 64-bit weakest stack: `mod::WhirlpoolWide` | HdSodSp_FixCreaturesOverflow_Swap (1959 of 5000), Diff_AiArrangeArmyForCombat (38), Diff_ObjectVisits_Crafted (4); the stubs written by the run (`hdopt::InstallSodSpStubs`) |
+| SoD_SP FixTurretBug (A4) | SoD_SP's 3 direct stubs | keepAttack and chooseBallistaTarget: `mod::TowerReducedDamage`, a product in both states (the GOG exe already multiplies; the stub makes HD's regenerated exe do it) | Diff_CombatAttack_Attacks, Diff_CombatLoop: with 1 the image's tower shots come closer (Diff_CombatLoop passes, 21 -> 18 failures), see `docs/status.md` |
 | HD.Fix.Crit.RandHeroRandCreatures | 0x4d91c0 | hero::initialize(setup)'s army (map/newmap_heroes.cpp) | Diff_NewMapHeroes_* (1056 changed) |
+| SoD_SP AnchorBug (A1) | 0x465e70, 0x4941fe, 0x494523 | setupAndLoadObstacles' HiHook: 40 shapes move the bit 0x01 from the anchor to a cell (`AnchorBugMove`, combat/battle_start.cpp; `mod::AnchorMoveOf`, the handler's jump table read from the DLL); drawFrame's two inlined obstacle draws shift such an obstacle back to the anchor's place (`DrawObstacleAt`, ui/combat/combat_screen.cpp) | Diff_CombatStart (341 changed; the same 9 arrow-tower siege cases fail in both states); the drawing half: no stand test reaches it (the combat screen tests are GOG-only) |
+| SoD_SP AIMagicMirror (A1) | SoD_SP's link of castSpell's HiHook chain 0x5a0140 | a computer hero's single-target spell at an enemy under Magic Mirror turned by the mirror's roll with SoD_SP's own rand (`mod::AiMagicMirrorRoll`) onto a TPickANumber stack of its side (`AiMagicMirror`, combat/cast_spell.cpp); HD_SOD's / HD.TE's links of the chain stay the original | the combat runs (2 changed); the stand installs SoD_SP's link alone (`hdopt::InstallSodSpCastSpellLink`) and seeds both rands from the game generator (`mod::SodSpRandFollowsGame`) |
+| SoD_SP.ini Development (A1, doVictory only) | 0x476e12 (loaded) | the "one creature kept" pass skips clones and summoned stacks (combat/battle_end.cpp) | the combat runs (527 changed) |
+| SoD_SP loaded: combat fixes (A1) | 0x43a2c0, 0x446bcd, 0x464df1, 0x476143, 0x47617b, 0x5a365d, 0x5a36a5, 0x5a37b9 (+ 0x463606, 0x475c51: SoD_SP's own state only) | Clone not considered without a free slot (ai_enchant.cpp); newTurn in the wait phase without regeneration (next_army.cpp, turn.cpp); getCommand: no path for a First Aid Tent, View Army on an own stack (human.cpp); Force Field's cells shown, as the attacker's in single player (ui/combat/combat_manager.cpp) | the combat runs (Clone 154, wait newTurn 104, own stack 5, tent 1); Force Field's cells: the combat UI is not on the stand |
 
 ### Group A, part 2 (2026-10-30, round `hd-options-a2`)
 
@@ -316,7 +322,7 @@ a boat: land * movement / sea, a division the handler does not guard). These sev
   instruction the original reaches anyway); HD+'s handler is not tied.
 - CloneBug (0x5a70c1): with the option SoD_SP calls the original target directly, past HD+'s HiHook at the same call
   site; with it off HD+'s handler runs (not tied) — an option-0 run would need HD+'s behaviour.
-- AIMagicMirror (combatManager::castSpell HiHooks of HD_SOD and SoD_SP, a chain with HD.TE), AnchorBug
+- (done in A1, see the table above) AIMagicMirror (combatManager::castSpell HiHooks of HD_SOD and SoD_SP, a chain with HD.TE), AnchorBug
   (setupAndLoadObstacles 0x465e70 and two drawFrame hooks: obstacles and drawing): combat hooks in HD's chains, next.
 - AIMinimap (game::showHeroesLogo 0x4ca440 skipped for the computer's turn; WinMain's setting): the screen only.
 - EventBug (advManager::handleMapEvent, not ported), HeroFusion (21 injections across moves, visits, newMap, the saves:

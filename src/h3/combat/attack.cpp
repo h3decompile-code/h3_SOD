@@ -4,17 +4,25 @@
 #include <string.h>
 
 #include "h3/combat/damage.h"
+#include "h3/combat/human.h"
 #include "h3/combat/movement.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/game/hero_level.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
 namespace {
 
-bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
-    return game::WearsArtifact(h, artifact, *c.tables);
+bool Wears(const game::HeroState& h, ArtifactId artifact, const CombatContext& c) {
+    return game::WearsArtifact(h, Raw(artifact), *c.tables);
 }
+
+// GENERAL_TEXT lines of the strike's messages.
+constexpr int32_t kTextGoodLuck = 46, kTextDeathBlowOne = 366, kTextDeathBlowMany = 367, kTextHateOne = 369,
+                  kTextHateMany = 370;
+constexpr int32_t kSpellEffectDelay = 100;  // BattleView::SpellEffect's delay of most effects
+constexpr int32_t kBoltEffectDelay = 10;    // the lightning bolt's
 
 bool OnGrid(int32_t hex) { return hex >= 0 && hex < kHexCount; }
 bool ValidRef(StackRef r) { return r.side >= 0 && r.side <= 1 && r.index >= 0 && r.index < kStacksPerSide; }
@@ -22,7 +30,7 @@ bool ValidRef(StackRef r) { return r.side >= 0 && r.side <= 1 && r.index >= 0 &&
 // army[2][21] by flat index side * 21 + index (the original's pointer arithmetic).
 std::optional<StackRef> FlatRef(int32_t side, int32_t index) {
     const int32_t flat = side * kStacksPerSide + index;
-    if (flat < 0 || flat >= 2 * kStacksPerSide) return std::nullopt;
+    if (flat < 0 || flat >= kSides * kStacksPerSide) return std::nullopt;
     return StackRef{int8_t(flat / kStacksPerSide), int8_t(flat % kStacksPerSide)};
 }
 
@@ -49,15 +57,16 @@ std::optional<Hit> HitStack(Battle& b, StackRef self, StackRef target, bool shoo
     if (Shown(b)) {  // computeAttackerBonus' messages: the hatred, the death blow (the ballista's double damage)
         BattleView& v = *b.view;
         if (ev.hateHint)
-            v.Message(FormatGameText(v.GeneralText(s.count == 1 ? 369 : 370).c_str(), v.StackName(self, -1).c_str(),
-                                     v.StackName(target, -1).c_str()));
+            v.Message(FormatGameText(v.GeneralText(s.count == 1 ? kTextHateOne : kTextHateMany).c_str(),
+                                     v.StackName(self, -1).c_str(), v.StackName(target, -1).c_str()));
         if (ev.deathBlowHint) {
-            if (s.type == 0x92) {
-                v.Message(FormatGameText(v.GeneralText(366).c_str(), v.StackName(self, -1).c_str()));
+            if (IsCreature(s, CreatureId::Ballista)) {
+                v.Message(FormatGameText(v.GeneralText(kTextDeathBlowOne).c_str(), v.StackName(self, -1).c_str()));
             } else {
-                v.Message(FormatGameText(v.GeneralText(s.count == 1 ? 366 : 367).c_str(), v.StackName(self, -1).c_str()));
+                v.Message(FormatGameText(v.GeneralText(s.count == 1 ? kTextDeathBlowOne : kTextDeathBlowMany).c_str(),
+                                         v.StackName(self, -1).c_str()));
                 const int32_t sound = v.PlaySound("Deathblo.wav");
-                if (!v.SpellEffect(kEffectDeathBlow, target, 100, false)) return std::nullopt;
+                if (!v.SpellEffect(kEffectDeathBlow, target, kSpellEffectDelay, false)) return std::nullopt;
                 v.WaitSound(sound);
             }
         }
@@ -140,14 +149,14 @@ std::optional<bool> CheckCombatCheatCode(Battle& b, std::string& chat, const Com
         recognized = true;
         game::HeroState& h = *c.hero;
         h.spellPoints = 999;
-        if (!game::WearsArtifact(h, 0, *c.tables)) {
+        if (!game::WearsArtifact(h, Raw(ArtifactId::Spellbook), *c.tables)) {
             game::HeroArtifact book;
-            book.id = 0;
+            book.id = Raw(ArtifactId::Spellbook);
             const game::GiveArtifactResult r = game::GiveArtifact(h, book, *c.tables, *c.heroWorld);
             if (r == game::GiveArtifactResult::NotModelled) return std::nullopt;
             if (r != game::GiveArtifactResult::None && c.artifactWin) return std::nullopt;  // checkEndGame(0)
         }
-        for (int spell = 0; spell < 70; ++spell) game::AddSpell(h, spell);
+        for (int spell = 0; spell < game::kHeroSpellCount; ++spell) game::AddSpell(h, spell);
     }
     if (recognized) {
         chat = c.cheaterText;
@@ -176,9 +185,9 @@ bool ProcessDeath(Battle& b, StackRef self, Random& rng) {
         if (!RemoveBinding(b, cur)) return false;
         if (s.spellDuration[kSpellHypnotize] == 0) {
             if (s.side < 0 || s.side > 3) return false;  // the reaction bytes are cm + 0x53dc + side / 0x53df - side
-            if (rng.Range(1, 100) < 60)
+            if (rng.Range(1, kPercentMax) < 60)
                 b.heroReaction[size_t(s.side)] = 1;
-            else if (rng.Range(1, 100) < 80)
+            else if (rng.Range(1, kPercentMax) < 80)
                 b.heroReaction[size_t(3 - s.side)] = 1;
         }
         for (int32_t spell = 0; spell < kSpellSlots; ++spell)
@@ -192,7 +201,7 @@ bool ProcessDeath(Battle& b, StackRef self, Random& rng) {
         const int32_t second = wide ? pos + (s.orientation != 0 ? 1 : -1) : -1;
         if (wide && !OnGrid(second)) return false;
         if (flags & kVanishes) {
-            const int32_t v = s.side * 20 + s.sideIndex;
+            const int32_t v = s.side * kSideStacks + s.sideIndex;
             if (v < 0 || v >= int32_t(b.vanish.size())) return false;
             b.vanish[size_t(v)] = 1;
             b.removeDeadCreatures = 1;
@@ -243,10 +252,10 @@ bool ProcessDeath(Battle& b, StackRef self, Random& rng) {
 bool MakeCreaturesVanish(Battle& b) {
     const bool shown = Shown(b);
     if (shown) b.view->VanishStart();  // the vanishing stacks' extent (the screen still shows them)
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         if (b.stackCount[size_t(side)] > kStacksPerSide) return false;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
-            if (!b.vanish[size_t(side * 20 + i)]) continue;
+            if (!b.vanish[size_t(side * kSideStacks + i)]) continue;
             const BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if (!OnGrid(s.position)) return false;
             b.field.cellSide[size_t(s.position)] = -1;
@@ -266,11 +275,11 @@ bool MakeCreaturesVanish(Battle& b) {
 // hero::destroySiegeWeaponArtifact 0x4d94d0 (0x4d91e0).
 bool DestroySiegeWeaponArtifact(game::HeroState* hero, int32_t type, const CombatContext& c) {
     int32_t artifact = type;
-    switch (type) {
-    case 0x91: return true;  // the catapult
-    case 0x92: artifact = 4; break;
-    case 0x93: artifact = 6; break;
-    case 0x94: artifact = 5; break;
+    switch (FromRaw<CreatureId>(type)) {
+    case CreatureId::Catapult: return true;
+    case CreatureId::Ballista: artifact = Raw(ArtifactId::Ballista); break;
+    case CreatureId::FirstAidTent: artifact = Raw(ArtifactId::FirstAidTent); break;
+    case CreatureId::AmmoCart: artifact = Raw(ArtifactId::AmmoCart); break;
     default: break;
     }
     if (!hero) return false;
@@ -284,7 +293,7 @@ bool AfterHit(Battle& b, const CombatContext& c, Random& rng, int32_t effect, bo
     const bool shown = Shown(b);
     if (!b.field.hidden && !shown) return false;
     if (shown && !b.view->PowFrames(effect, resetLimit)) return false;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             if (i >= kStacksPerSide) return false;
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
@@ -296,7 +305,7 @@ bool AfterHit(Battle& b, const CombatContext& c, Random& rng, int32_t effect, bo
     if (shown && !b.view->PowSettle(resetLimit)) return false;
     b.vanish.fill(0);
     b.removeDeadCreatures = 0;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             if (i >= kStacksPerSide) return false;
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
@@ -308,7 +317,7 @@ bool AfterHit(Battle& b, const CombatContext& c, Random& rng, int32_t effect, bo
         }
     }
     if (b.removeDeadCreatures && !MakeCreaturesVanish(b)) return false;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         if (b.stackCount[size_t(side)] > kStacksPerSide) return false;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
@@ -332,16 +341,16 @@ std::optional<bool> CheckSpecialAttack(Battle& b, StackRef self, StackRef target
     // A roll of Range(1, 100) <= chance, the target alive, then the resistance check; the spell goes to the target.
     auto roll = [&](int32_t chance, int32_t spell, bool living) -> std::optional<bool> {
         if (living && !(t.info.flags & kAlive)) return false;
-        if (rng.Range(1, 100) > chance) return false;
+        if (rng.Range(1, kPercentMax) > chance) return false;
         if (t.count <= 0) return false;
         const std::optional<bool> works = SpellCastWorks(b, spell, side, target, c, rng);
         if (!works) return std::nullopt;
         if (*works) t.spellToApply = spell;
         return *works;
     };
-    switch (s.type) {
-    case 0x16:
-    case 0x17: {  // dendroids: binding
+    switch (FromRaw<CreatureId>(s.type)) {
+    case CreatureId::DendroidGuard:
+    case CreatureId::DendroidSoldier: {  // binding
         StackLinks& tl = b.Links(target);
         for (const StackRef& r : tl.boundBy)
             if (r == self) return false;
@@ -353,39 +362,39 @@ std::optional<bool> CheckSpecialAttack(Battle& b, StackRef self, StackRef target
         sl.binds.push_back(target);
         return false;
     }
-    case 0x18:
-    case 0x19:  // unicorns: blind
+    case CreatureId::Unicorn:
+    case CreatureId::WarUnicorn:
         return roll(20, kSpellBlind, false);
-    case 0x3b: {  // zombies: disease
+    case CreatureId::Zombie: {
         const std::optional<bool> r = roll(20, kSpellDisease, true);
         if (!r) return std::nullopt;
         return false;
     }
-    case 0x42:
-    case 0x43:
-    case 0x8d: {  // black and dread knights, mummies: curse
+    case CreatureId::BlackKnight:
+    case CreatureId::DreadKnight:
+    case CreatureId::Mummy: {
         const std::optional<bool> r = roll(25, kSpellCurseAbility, false);
         if (!r) return std::nullopt;
         return false;
     }
-    case 0x45: {  // ghost dragons: aging
+    case CreatureId::GhostDragon: {
         const std::optional<bool> r = roll(20, kSpellAging, true);
         if (!r) return std::nullopt;
         return false;
     }
-    case 0x4c:
-    case 0x4d:
-    case 0x6a:
-    case 0x6b:  // medusas, basilisks: stone gaze
+    case CreatureId::Medusa:
+    case CreatureId::MedusaQueen:
+    case CreatureId::Basilisk:
+    case CreatureId::GreaterBasilisk:
         return roll(20, kSpellStoneGaze, false);
-    case 0x51:  // scorpicores: paralyze
+    case CreatureId::Scorpicore:
         return roll(20, kSpellParalyze, false);
-    case 0x6d: {  // wyvern monarchs: poison
+    case CreatureId::WyvernMonarch: {
         const std::optional<bool> r = roll(30, kSpellPoison, true);
         if (!r) return std::nullopt;
         return false;
     }
-    case 0x87:  // rust dragons: acid
+    case CreatureId::RustDragon:
         if (t.count > 0 && t.info.defence > 0) t.spellToApply = kSpellAcid;
         return false;
     default:
@@ -403,10 +412,13 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
     // GENERAL_TEXT_* of the messages; the effects (TSpellEffectID) of the life drain, the lightning and the acid.
     constexpr int32_t kTextStareOne = 119, kTextStareMany = 120, kTextDrainOne = 362, kTextDrainMany = 363,
                       kTextDrainRaiseOne = 364, kTextDrainRaiseMany = 365, kTextLightningStrike = 368;
-    constexpr int32_t kSpellDeathStare = 0x4f, kSpellAcidBreath = 0x50;
-    constexpr int32_t kEffectDrainLife = 74, kEffectLightning = 1, kEffectDeathStare = 80, kEffectAcidBreath = 81;
-    switch (s.type) {
-    case 0x3f: {  // vampire lords: life drain
+    constexpr int32_t kSpellDeathStare = Raw(SpellId::DeathStare), kSpellAcidBreath = Raw(SpellId::AcidBreath);
+    constexpr int32_t kEffectDrainLife = Raw(MagicAnimation::DrainLife);
+    constexpr int32_t kEffectLightning = Raw(MagicAnimation::LightningBolt);
+    constexpr int32_t kEffectDeathStare = Raw(MagicAnimation::DeathStare);
+    constexpr int32_t kEffectAcidBreath = Raw(MagicAnimation::AcidBreath);
+    switch (FromRaw<CreatureId>(s.type)) {
+    case CreatureId::VampireLord: {  // life drain
         if (!(t.info.flags & kAlive)) return true;
         const int32_t x = targetHealth < damage ? targetHealth : damage;
         const int32_t lost = Add(Mul(s.info.hitPoints, Sub(s.startCount, s.count)), s.healthLost);
@@ -433,16 +445,16 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
                                     : FormatGameText(v->GeneralText(kTextDrainRaiseMany).c_str(), raised);
             v->Message(text, true, false);
             const int32_t sound = v->PlaySound("DrainLif.wav");
-            if (!v->SpellEffect(kEffectDrainLife, self, 100, false)) return false;
+            if (!v->SpellEffect(kEffectDrainLife, self, kSpellEffectDelay, false)) return false;
             v->WaitSound(sound);
         }
         return true;
     }
-    case 0x67: {  // mighty gorgons: death stare
+    case CreatureId::MightyGorgon: {  // death stare
         if (!(t.info.flags & kAlive)) return true;
         int32_t n = 0;
         for (int32_t i = 0; i < s.count; ++i)
-            if (rng.Range(1, 100) <= 10) ++n;
+            if (rng.Range(1, kPercentMax) <= 10) ++n;
         const int32_t n2 = t.count < n ? t.count : n;
         const int32_t cap = Add(s.count, 9) / 10;
         const int32_t k = cap < n2 ? cap : n2;
@@ -456,16 +468,16 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
                                                name.c_str()),
                        true, false);
             sound = v->PlaySound(v->SpellSound(kSpellDeathStare));
-            if (!v->SpellEffect(kEffectDeathStare, target, 100, false)) return false;
+            if (!v->SpellEffect(kEffectDeathStare, target, kSpellEffectDelay, false)) return false;
         }
         if (!ApplyPhysicalDamage(t, stare)) return false;
         if (!AfterHit(b, c, rng)) return false;
         if (shown) v->WaitSound(sound);
         return true;
     }
-    case 0x5d: {  // thunderbirds: lightning
+    case CreatureId::Thunderbird: {  // lightning
         if (t.count <= 0) return true;
-        if (rng.Range(1, 100) > 20) return true;
+        if (rng.Range(1, kPercentMax) > 20) return true;
         const std::optional<bool> works = SpellCastWorks(b, kSpellLightningBolt, ControllingSide(s), target, c, rng);
         if (!works) return false;
         if (!*works) return true;
@@ -477,7 +489,7 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
             v->Message(FormatGameText(v->GeneralText(kTextLightningStrike).c_str(), v->StackName(target, -1).c_str()),
                        true, false);
             sound = v->PlaySound("LightBlt.wav");
-            if (!v->SpellEffect(kEffectLightning, target, 10, false)) return false;
+            if (!v->SpellEffect(kEffectLightning, target, kBoltEffectDelay, false)) return false;
         }
         const std::optional<int32_t> struck = ApplyPhysicalDamage(t, *d);
         if (!struck) return false;
@@ -487,21 +499,23 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
         if (shown) v->WaitSound(sound);
         return true;
     }
-    case 0x68:
-    case 0x69: {  // dragon flies, serpent flies: dispel beneficial spells, weakness
+    case CreatureId::SerpentFly:
+    case CreatureId::DragonFly: {  // dispel beneficial spells, weakness
         if (t.count <= 0) return true;
         std::optional<bool> works = SpellCastWorks(b, kSpellDispelBeneficial, ControllingSide(s), target, c, rng);
         if (!works) return false;
         if (*works && !CastCreatureSpell(b, kSpellDispelBeneficial, t.position, 0, 3, c, rng)) return false;
-        if (s.type != 0x69 || t.spellDuration[kSpellWeakness] != 0) return true;
+        if (!IsCreature(s, CreatureId::DragonFly) || t.spellDuration[kSpellWeakness] != 0) return true;
         works = SpellCastWorks(b, kSpellWeakness, ControllingSide(s), target, c, rng);
         if (!works) return false;
-        if (*works && !CastCreatureSpell(b, kSpellWeakness, t.position, 2, 3, c, rng)) return false;
+        if (*works &&
+            !CastCreatureSpell(b, kSpellWeakness, t.position, Raw(SecondarySkillLevel::Advanced), 3, c, rng))
+            return false;
         return true;
     }
-    case 0x87: {  // rust dragons: acid breath
+    case CreatureId::RustDragon: {  // acid breath
         if (t.count <= 0) return true;
-        if (rng.Range(1, 100) > 20) return true;
+        if (rng.Range(1, kPercentMax) > 20) return true;
         const int32_t d = Mul(rng.Range(s.info.damageLow, s.info.damageHigh), s.count) / 2;
         if (d <= 0) return true;
         const int32_t sound = shown ? v->PlaySound(v->SpellSound(kSpellAcidBreath)) : -1;
@@ -509,7 +523,7 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
         if (!burned) return false;
         if (shown) {
             v->DamageMessage(v->SpellName(kSpellAcidBreath), 1, d, target, *burned);
-            if (!v->SpellEffect(kEffectAcidBreath, target, 100, false)) return false;
+            if (!v->SpellEffect(kEffectAcidBreath, target, kSpellEffectDelay, false)) return false;
             v->WaitSound(sound);
         }
         return AfterHit(b, c, rng);
@@ -524,7 +538,7 @@ bool DoFireShield(Battle& b, StackRef self, int32_t damage, const CombatContext&
     BattleStack& s = b.At(self);
     ResetLimitCreature(b);
     if (!MarkRedraw(b, s.side, s.sideIndex)) return false;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < kSides; ++side) {
         if (b.stackCount[size_t(side)] > kStacksPerSide) return false;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             BattleStack& t = b.stacks[size_t(side)][size_t(i)];
@@ -533,7 +547,7 @@ bool DoFireShield(Battle& b, StackRef self, int32_t damage, const CombatContext&
             t.fireShieldAnimation = 1;
         }
     }
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) b.stacks[size_t(side)][size_t(i)].applyFireShield = 0;
     const std::optional<int32_t> killed = ApplyPhysicalDamage(s, damage);
     if (!killed) return false;
@@ -590,8 +604,8 @@ bool ShowLuck(Battle& b, StackRef self) {
     if (!Shown(b) || !b.At(self).isLucky) return true;
     BattleView& v = *b.view;
     v.LaunchSound("goodluck.82m");
-    v.Message(FormatGameText(v.GeneralText(46).c_str(), v.StackName(self, -1).c_str()));
-    return v.SpellEffect(kEffectFortune, self, 100, false);
+    v.Message(FormatGameText(v.GeneralText(kTextGoodLuck).c_str(), v.StackName(self, -1).c_str()));
+    return v.SpellEffect(kEffectFortune, self, kSpellEffectDelay, false);
 }
 
 // army::doAttack(army*, dir) 0x441330 (0x441bb0).
@@ -626,7 +640,7 @@ std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t di
             AttackMask(b, self, s.position, s.spellDuration[kSpellBerserk] != 0 ? 2 : 1, -1);
         if (!m) return std::nullopt;
         mask = *m;
-        if (s.type == 0x2f) {  // the Cerberus: only the three heads around dir
+        if (s.type == Raw(CreatureId::Cerberus)) {  // only the three heads around dir
             uint32_t keep = ~(1u << (dir & 31)) & 0xffu;
             int32_t left = 0, right = 0;
             if (s.info.flags & kDoubleWide) {
@@ -675,8 +689,8 @@ std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t di
     // rest): the special sequence for an attack through two hexes when the sprite has it, the ballista's shooting
     // ones, else the attack's; hydras and every hidden battle the level attack (12).
     int32_t sequence = kSeqAttack;
-    if (shown && s.type != 0x6e && s.type != 0x6f) {
-        const bool ballista = s.type == 0x92;
+    if (shown && s.type != Raw(CreatureId::Hydra) && s.type != Raw(CreatureId::ChaosHydra)) {
+        const bool ballista = s.type == Raw(CreatureId::Ballista);
         int32_t up = kSeqAttackUp, special = kSeqSpecialUp, shoot = kSeqShootUp;
         if (dir == 1 || dir == 4) {
             up = kSeqAttack, special = kSeqSpecial, shoot = kSeqShoot;
@@ -729,7 +743,7 @@ bool MeleeAttack(Battle& b, StackRef self, int32_t dir, const CombatContext& c, 
         b.currentMonIndex = index;
         return ok;
     };
-    if (*back < 6 && (t.orientation == 0) != (*back >= 3) && !turnTarget()) return false;
+    if (*back < kHexDirections && (t.orientation == 0) != (*back >= 3) && !turnTarget()) return false;
     if (t.spellDuration[kSpellBlind] != 0) t.blinded = 1;
     if (t.spellDuration[kSpellParalyze] != 0) t.paralyzed = 1;
     const std::optional<bool> disabled = Strike(b, self, target, dir, c, rng);
@@ -755,7 +769,7 @@ bool MeleeAttack(Battle& b, StackRef self, int32_t dir, const CombatContext& c, 
     return true;
 }
 
-constexpr int32_t kSpellFireball = 0x15, kSpellDeathCloud = 0x4c;
+constexpr int32_t kSpellFireball = Raw(SpellId::Fireball), kSpellDeathCloud = Raw(SpellId::DeathCloud);
 
 // army::rangeAttack(army*) 0x43f620 (0x43fea0).
 bool Shoot(Battle& b, StackRef self, StackRef target, const CombatContext& c, Random& rng) {
@@ -765,9 +779,10 @@ bool Shoot(Battle& b, StackRef self, StackRef target, const CombatContext& c, Ra
     if (!ShowLuck(b, self)) return false;
     if (Shown(b) && !b.view->AnimateMissile(self, target, rng)) return false;
     const game::HeroState* own = Owner(s, b.field);
-    if (!own || !Wears(*own, 5, c)) --s.info.shots;  // the ammo cart
-    if (s.type == 0x2d || s.type == 0x40 || s.type == 0x41) {  // the Magog's fireball, the Lich's cloud
-        const bool cloud = s.type != 0x2d;
+    if (!own || !Wears(*own, ArtifactId::AmmoCart, c)) --s.info.shots;
+    if (IsCreature(s, CreatureId::Magog) || IsCreature(s, CreatureId::Lich) ||
+        IsCreature(s, CreatureId::PowerLich)) {  // the Magog's fireball, the Lich's cloud
+        const bool cloud = !IsCreature(s, CreatureId::Magog);
         // Visible: the spell's sample and its effect (Fireball's, Death Cloud's) played over the target's middle,
         // 50 ms (the fireball) or 100 ms (the cloud) a frame, then a frame without it.
         const int32_t spell = cloud ? kSpellDeathCloud : kSpellFireball;
@@ -781,9 +796,9 @@ bool Shoot(Battle& b, StackRef self, StackRef target, const CombatContext& c, Ra
         int32_t total = 0, killed = 0;
         StackRef first;
         bool multiple = false;
-        for (int32_t d = 0; d < 7; ++d) {
+        for (int32_t d = 0; d < kHexDirections + 1; ++d) {  // the six neighbours, then the cell itself
             int32_t hex = s.destination;
-            if (d != 6) {
+            if (d != kHexDirections) {
                 const std::optional<int32_t> n = AdjacentHexNoArmy(b, s.destination, d);
                 if (!n) return false;
                 hex = *n;
@@ -791,8 +806,9 @@ bool Shoot(Battle& b, StackRef self, StackRef target, const CombatContext& c, Ra
             if (!OnGrid(hex) || b.field.cellSide[size_t(hex)] < 0) continue;
             const StackRef t = CellStack(b, hex);
             if (t.Bad()) return false;
-            if (cloud && d != 6 && !(b.At(t).info.flags & kAlive)) continue;  // the cloud only hurts the living
-            const int32_t mark = b.field.cellSide[size_t(hex)] * 20 + b.field.cellIndex[size_t(hex)];
+            // The cloud only hurts the living.
+            if (cloud && d != kHexDirections && !(b.At(t).info.flags & kAlive)) continue;
+            const int32_t mark = b.field.cellSide[size_t(hex)] * kSideStacks + b.field.cellIndex[size_t(hex)];
             if (mark < 0 || mark >= int32_t(b.massSpellTarget.size())) return false;
             if (b.massSpellTarget[size_t(mark)]) continue;
             b.massSpellTarget[size_t(mark)] = 1;
@@ -845,9 +861,11 @@ bool RangeAttack(Battle& b, StackRef self, const CombatContext& c, Random& rng) 
     if (tx < sx && s.orientation != 0 && !turn()) return false;
     if (!Shoot(b, self, *target, c, rng)) return false;
     if ((s.info.flags & kDoubleAttack) && t.count > 0 && !Shoot(b, self, *target, c, rng)) return false;
-    if (s.type == 0x92 && t.count > 0) {  // the ballista: a third shot with advanced Artillery
+    if (IsCreature(s, CreatureId::Ballista) && t.count > 0) {  // a third shot with advanced Artillery
         const game::HeroState* h = Controller(s, b.field);
-        if (h && h->secSkill[20] > 1 && !Shoot(b, self, *target, c, rng)) return false;
+        if (h && h->secSkill[Raw(SecondarySkill::Artillery)] > Raw(SecondarySkillLevel::Basic) &&
+            !Shoot(b, self, *target, c, rng))
+            return false;
     }
     if (s.orientation != orientation && !turn()) return false;
     return CancelIndividualSpell(b, self, kSpellBerserk);
@@ -863,9 +881,9 @@ bool TowerShot(Battle& b, int32_t targetIndex, const CombatContext& c, Random& r
     const BattleStack& tower = b.At(*towerRef);
     int32_t k = 0;
     switch (tower.position) {
-    case 0xfb: k = 1; break;
-    case 0xfe: k = 0; break;
-    case 0xff: k = 2; break;
+    case kHexLowerTower: k = 1; break;
+    case kHexKeep: k = 0; break;
+    case kHexUpperTower: k = 2; break;
     default: return false;  // an uninitialized tower index
     }
     int32_t sample = 0;
@@ -874,8 +892,8 @@ bool TowerShot(Battle& b, int32_t targetIndex, const CombatContext& c, Random& r
     for (int32_t n = tower.count; n > 0; --n) sum = Add(sum, rng.Range(2, 4));
     BattleStack& t = b.At(*target);
     // The original multiplies by the reduction (the exe HD Mod regenerates divides by it: one of its 9 changed
-    // functions, ENG 0x4656b0).
-    int32_t damage = Ftol(double(sum) * DefenderDamageReduction(t, true, c));
+    // functions, ENG 0x4656b0; SoD_SP's FixTurretBug restores the product there, 0x46593e).
+    int32_t damage = Ftol(mod::TowerReducedDamage(double(sum), DefenderDamageReduction(t, true, c)));
     if (damage < 1) damage = 1;
     const std::optional<int32_t> killed = ApplyPhysicalDamage(t, damage);
     if (!killed) return false;
@@ -883,7 +901,7 @@ bool TowerShot(Battle& b, int32_t targetIndex, const CombatContext& c, Random& r
         constexpr int32_t kTextArrowTower = 376;
         b.view->DamageMessage(b.view->GeneralText(kTextArrowTower), 1, damage, *target, *killed);
     }
-    if (!CancelSpellType(b, *target, 2)) return false;
+    if (!CancelSpellType(b, *target, kCancelDisabling)) return false;
     if (!AfterHit(b, c, rng)) return false;
     if (Shown(b) && !b.view->TowerShotEnd(k)) return false;
     TowerState& ts = b.towers[size_t(k)];  // its army slot (+0x20) stays

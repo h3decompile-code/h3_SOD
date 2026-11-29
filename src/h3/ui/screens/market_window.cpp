@@ -51,11 +51,11 @@ MarketWindow::MarketWindow(ScreenWorld& w, town::Market& market, const town::Mar
     : AdvPopup(w, 0x64, 3, 601, 593, 0x12), m(market), mw(world2) {}
 
 void MarketWindow::On(int id) {
-    BroadcastMessage(kMsgWidget, kCmdSetStatus, id, 6);
-    BroadcastMessage(kMsgWidget, kCmdClearStatus, id, 0x1000);
+    BroadcastMessage(kMsgWidget, kCmdSetStatus, id, kStActive | kStDrawn);
+    BroadcastMessage(kMsgWidget, kCmdClearStatus, id, kStDimmedNoDraw);
 }
-void MarketWindow::Off(int id) { BroadcastMessage(kMsgWidget, kCmdClearStatus, id, 0x1006); }
-void MarketWindow::Disabled(int id) { BroadcastMessage(kMsgWidget, kCmdSetStatus, id, 0x1000); }
+void MarketWindow::Off(int id) { BroadcastMessage(kMsgWidget, kCmdClearStatus, id, kStDimmedNoDraw | kStActive | kStDrawn); }
+void MarketWindow::Disabled(int id) { BroadcastMessage(kMsgWidget, kCmdSetStatus, id, kStDimmedNoDraw); }
 
 void MarketWindow::SetText(int id, const std::string& text) {
     world.G(text);
@@ -155,9 +155,9 @@ TradeResourceWindow::TradeResourceWindow(ScreenWorld& w, town::Market& market, c
     text(28, 140, 257, 20, "smalfont.fnt", 1, kLeftCaption, 1);
     text(317, 139, 257, 20, "smalfont.fnt", 1, kRightCaption, 1);
     button(306, 520, kDeal, "TPMrkB.def");
-    button(18, 521, 17, "TPMrkBu1.def");
-    button(18, 451, 18, "TPMrkBu2.def");
-    button(515, 451, 20, "TPMrkBu4.def");
+    button(18, 521, kTabGive, "TPMrkBu1.def");
+    button(18, 451, kTabBuyArtifact, "TPMrkBu2.def");
+    button(515, 451, kTabSellCreature, "TPMrkBu4.def");
     button(228, 520, kMaximum, "TPMrkBu6.def");
     static const int kColX[7] = {58, 141, 223, 58, 141, 223, 141}, kColY[7] = {190, 190, 190, 269, 269, 269, 348};
     for (int i = 0; i < 7; ++i) icon(kColX[i], kColY[i], 32, 32, kLeftIcons + i, "resource.def", i);
@@ -231,15 +231,15 @@ void TradeResourceWindow::Update(bool update) {
         }
         for (int i = 0; i < 7; ++i) {
             if (side == 0) {
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftIcons + i, 6);
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kSell0 + i, 6);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftIcons + i, kStActive | kStDrawn);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kSell0 + i, kStActive | kStDrawn);
                 BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftValues + i, 6);
                 SetText(kLeftValues + i, Num(Player().resources[size_t(i)]));
                 BroadcastMessage(kMsgWidget, kCmdSetY, kLeftValues + i, kResourceValueY[i]);
                 BroadcastMessage(kMsgWidget, m.selected == i ? kCmdSetStatus : kCmdClearStatus, kSell0 + i, kStDrawn);
             } else {
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightIcons + i, 6);
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kBuy0 + i, 6);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightIcons + i, kStActive | kStDrawn);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kBuy0 + i, kStActive | kStDrawn);
                 BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightValues + i, 6);
                 if (m.selected != -1) {
                     if (m.selected == i) {
@@ -287,17 +287,17 @@ int TradeResourceWindow::WindowHandler(Message& msg) {
             town::TradeMaximum(m);
             slider->SetState(m.maxTradeUnits);
             break;
-        case 17:
-        case 18:
-        case 20:
-            Tab(msg.codeY - 0x10);
+        case kTabGive:
+        case kTabBuyArtifact:
+        case kTabSellCreature:
+            Tab(msg.codeY - kTab0);
             exit = true;
             break;
         default:
             return 1;
         }
     } else if (msg.codeX == kEvSelect) {
-        if (msg.codeY >= kSell0 && msg.codeY < kSell0 + 7) {
+        if (msg.codeY >= kSell0 && msg.codeY < kSell0 + game::kResourceCount) {
             const int r2 = msg.codeY - kSell0;
             if (r2 == m.selected) return 1;
             if (town::TradeSelectSell(m, mw, r2) != 0) {
@@ -305,7 +305,7 @@ int TradeResourceWindow::WindowHandler(Message& msg) {
                 return 1;
             }
             if (m.left != -1) slider->SetResolution(m.maxTradeUnits + 1);
-        } else if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + 7) {
+        } else if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + game::kResourceCount) {
             const int r2 = msg.codeY - kBuy0;
             if (r2 == m.left) return 1;
             if (town::TradeSelectBuy(m, mw, r2) != 0) {
@@ -332,13 +332,13 @@ std::string TradeResourceWindow::Rollover(int codeY) {
     switch (codeY) {
     case kDeal: return HelpText(t, kHelpTrade, 0, false);
     case kMaximum: return HelpText(t, kHelpTrade, 1, false);
-    case 17: return HelpText(t, kHelpTrade, 2, false);
-    case 18: return HelpText(t, kHelpTrade, 3, false);
-    case 20: return HelpText(t, kHelpTrade, 4, false);
+    case kTabGive: return HelpText(t, kHelpTrade, 2, false);
+    case kTabBuyArtifact: return HelpText(t, kHelpTrade, 3, false);
+    case kTabSellCreature: return HelpText(t, kHelpTrade, 4, false);
     case kCommand: return HelpText(t, kHelpTrade, 5, false);
     }
-    if (codeY >= kSell0 && codeY < kSell0 + 7) return ResourceName(codeY - kSell0);
-    if (codeY >= kBuy0 && codeY < kBuy0 + 7) return ResourceName(codeY - kBuy0);
+    if (codeY >= kSell0 && codeY < kSell0 + game::kResourceCount) return ResourceName(codeY - kSell0);
+    if (codeY >= kBuy0 && codeY < kBuy0 + game::kResourceCount) return ResourceName(codeY - kBuy0);
     return "";
 }
 
@@ -377,18 +377,18 @@ GiveResourceWindow::GiveResourceWindow(ScreenWorld& w, town::Market& market, con
     text(28, 140, 257, 20, "smalfont.fnt", 1, kLeftCaption, 1);
     text(317, 48, 257, 20, "smalfont.fnt", 1, kRightCaption, 1);
     button(306, 520, kDeal, "TPMrkB.def");
-    button(515, 451, 16, "TPMrkBu5.def");
-    button(18, 451, 18, "TPMrkBu2.def");
+    button(515, 451, kTabTrade, "TPMrkBu5.def");
+    button(18, 451, kTabBuyArtifact, "TPMrkBu2.def");
     button(228, 520, kMaximum, "TPMrkBu6.def");
     static const int kColX[7] = {58, 141, 223, 58, 141, 223, 141}, kColY[7] = {190, 190, 190, 269, 269, 269, 348};
     for (int i = 0; i < 7; ++i) icon(kColX[i], kColY[i], 32, 32, kLeftIcons + i, "resource.def", i);
     for (int i = 0; i < 7; ++i) text(kLeftTextX[i], kColY[i] + 40, 66, 20, "smalfont.fnt", 1, kLeftValues + i, 1);
     for (int i = 0; i < 7; ++i) border(kLeftCellX[i], kColY[i] - 10, 74, 70, kSell0 + i, "TPMrkSe1.pcx");
     static const int kCrestX[7] = {333, 416, 499, 333, 416, 499, 416}, kCrestY[7] = {84, 84, 84, 202, 202, 202, 320};
-    for (int i = 0; i < 7; ++i) icon(kCrestX[i], kCrestY[i], 58, 64, kCrests + i, "crest58.def", i);
+    for (int i = 0; i < kRecipientCount; ++i) icon(kCrestX[i], kCrestY[i], 58, 64, kCrests + i, "crest58.def", i);
     static const int kNameY[7] = {151, 151, 151, 269, 269, 269, 387};
     for (int i = 0; i < 7; ++i) text(kCrestX[i] - 5, kNameY[i], 66, 20, "smalfont.fnt", 1, kRightValues + i, 1);
-    for (int i = 0; i < 7; ++i) border(kCrestX[i] - 7, kCrestY[i] - 3, 72, 91, kRecipients + i, "TPMrkSe2.pcx");
+    for (int i = 0; i < kRecipientCount; ++i) border(kCrestX[i] - 7, kCrestY[i] - 3, 72, 91, kRecipients + i, "TPMrkSe2.pcx");
     slider = Own(std::make_unique<Slider>(u, 231, 490, 137, 16, kSlider, 11, &GiveSlider, Slider::kBrown, 0, false));
     border(8, 568, 585, 18, kStatusBorder, "StatBar.pcx");
     text(8, 568, 585, 18, "smalfont.fnt", 1, kStatusText, 1);
@@ -447,8 +447,8 @@ void GiveResourceWindow::Update(bool update) {
         }
         for (int i = 0; i < 7; ++i) {
             if (side == 0) {
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftIcons + i, 6);
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kSell0 + i, 6);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftIcons + i, kStActive | kStDrawn);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kSell0 + i, kStActive | kStDrawn);
                 BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftValues + i, 6);
                 SetText(kLeftValues + i, Num(Player().resources[size_t(i)]));
                 BroadcastMessage(kMsgWidget, kCmdSetY, kLeftValues + i, kResourceValueY[i]);
@@ -459,11 +459,11 @@ void GiveResourceWindow::Update(bool update) {
                     SetText(kRightValues + i, color(i));
                     BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightValues + i, 6);
                     BroadcastMessage(kMsgWidget, kCmdSetIconFrame, kCrests + i, m.recipients[size_t(i)]);
-                    BroadcastMessage(kMsgWidget, kCmdSetStatus, kCrests + i, 6);
+                    BroadcastMessage(kMsgWidget, kCmdSetStatus, kCrests + i, kStActive | kStDrawn);
                     codeX = kCmdSetStatus;
                 } else {
                     BroadcastMessage(kMsgWidget, kCmdClearStatus, kRightValues + i, 6);
-                    BroadcastMessage(kMsgWidget, kCmdClearStatus, kCrests + i, 6);
+                    BroadcastMessage(kMsgWidget, kCmdClearStatus, kCrests + i, kStActive | kStDrawn);
                     codeX = kCmdClearStatus;
                 }
                 BroadcastMessage(kMsgWidget, codeX, kRecipients + i, kStActive);
@@ -480,7 +480,7 @@ int GiveResourceWindow::WindowHandler(Message& msg) {
     bool exit = false, update = false;
     if (msg.id == kMsgWidget) {
         if (msg.codeX == kEvSelect) {
-            if (msg.codeY >= kSell0 && msg.codeY < kSell0 + 7) {
+            if (msg.codeY >= kSell0 && msg.codeY < kSell0 + game::kResourceCount) {
                 const int r2 = msg.codeY - kSell0;
                 if (r2 != m.selected) {
                     update = true;
@@ -490,7 +490,7 @@ int GiveResourceWindow::WindowHandler(Message& msg) {
                     }
                     if (m.left != -1) slider->SetResolution(m.maxTradeUnits + 1);
                 }
-            } else if (msg.codeY >= kRecipients && msg.codeY < kRecipients + 7) {
+            } else if (msg.codeY >= kRecipients && msg.codeY < kRecipients + kRecipientCount) {
                 const int slot = msg.codeY - kRecipients;
                 if (slot != m.left) {
                     update = true;
@@ -516,10 +516,10 @@ int GiveResourceWindow::WindowHandler(Message& msg) {
                 town::GiveMaximum(m);
                 slider->SetState(m.maxTradeUnits);
                 break;
-            case 16:
-            case 18:
+            case kTabTrade:
+            case kTabBuyArtifact:
                 update = exit = true;
-                Tab(msg.codeY - 16);
+                Tab(msg.codeY - kTab0);
                 break;
             }
         }
@@ -540,11 +540,11 @@ std::string GiveResourceWindow::Rollover(int codeY) {
     switch (codeY) {
     case kDeal: return HelpText(t, kHelpGive, 0, false);
     case kMaximum: return HelpText(t, kHelpGive, 1, false);
-    case 16: return HelpText(t, kHelpGive, 2, false);
-    case 18: return HelpText(t, kHelpGive, 3, false);
+    case kTabTrade: return HelpText(t, kHelpGive, 2, false);
+    case kTabBuyArtifact: return HelpText(t, kHelpGive, 3, false);
     case kCommand: return HelpText(t, kHelpGive, 4, false);
     }
-    if (codeY >= kSell0 && codeY < kSell0 + 7) return ResourceName(codeY - kSell0);
+    if (codeY >= kSell0 && codeY < kSell0 + game::kResourceCount) return ResourceName(codeY - kSell0);
     if (codeY >= kRecipients && codeY < kRecipients + 7)
         return Fmt(world.General(kTextPlayerFormat),
                    TextLine(t, game::TextFileId::PlayerColors, m.recipients[size_t(codeY - kRecipients)]));
@@ -578,8 +578,8 @@ BuyArtifactWindow::BuyArtifactWindow(ScreenWorld& w, town::Market& market, const
     text(28, 140, 257, 20, "smalfont.fnt", 1, kLeftCaption, 1);
     text(317, 139, 257, 20, "smalfont.fnt", 1, kRightCaption, 1);
     button(268, 520, kDeal, "TPMrkB.def");
-    button(515, 451, 16, "TPMrkBu5.def");
-    button(18, 521, 17, "TPMrkBu1.def");
+    button(515, 451, kTabTrade, "TPMrkBu5.def");
+    button(18, 521, kTabGive, "TPMrkBu1.def");
     button(18, 451, kBuyArtifactTab3, "TPMrkBu3.def");
     static const int kColX[7] = {58, 141, 223, 58, 141, 223, 141}, kColY[7] = {190, 190, 190, 269, 269, 269, 348};
     for (int i = 0; i < 7; ++i) icon(kColX[i], kColY[i], 32, 32, kLeftIcons + i, "resource.def", i);
@@ -654,15 +654,15 @@ void BuyArtifactWindow::Update(bool update) {
         }
         for (int i = 0; i < 7; ++i) {
             if (col == 0) {
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftIcons + i, 6);
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kSell0 + i, 6);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftIcons + i, kStActive | kStDrawn);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kSell0 + i, kStActive | kStDrawn);
                 BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftValues + i, 6);
                 SetText(kLeftValues + i, Num(Player().resources[size_t(i)]));
                 BroadcastMessage(kMsgWidget, kCmdSetY, kLeftValues + i, kResourceValueY[i]);
                 BroadcastMessage(kMsgWidget, m.selected == i ? kCmdSetStatus : kCmdClearStatus, kSell0 + i, kStDrawn);
             } else {
                 if (m.artifacts[i] != kArtifactNone) {
-                    BroadcastMessage(kMsgWidget, kCmdSetStatus, kForSale + i, 6);
+                    BroadcastMessage(kMsgWidget, kCmdSetStatus, kForSale + i, kStActive | kStDrawn);
                     BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightValues + i, 6);
                     BroadcastMessage(kMsgWidget, kCmdSetStatus, kBuy0 + i, kStActive);
                     if (m.selected != -1) {
@@ -679,7 +679,7 @@ void BuyArtifactWindow::Update(bool update) {
                     SetText(kRightValues + i, text);
                     BroadcastMessage(kMsgWidget, kCmdSetIconFrame, kForSale + i, m.artifacts[i]);
                 } else {
-                    BroadcastMessage(kMsgWidget, kCmdClearStatus, kForSale + i, 6);
+                    BroadcastMessage(kMsgWidget, kCmdClearStatus, kForSale + i, kStActive | kStDrawn);
                     BroadcastMessage(kMsgWidget, kCmdClearStatus, kRightValues + i, 6);
                     BroadcastMessage(kMsgWidget, kCmdClearStatus, kBuy0 + i, kStActive);
                 }
@@ -709,24 +709,24 @@ int BuyArtifactWindow::WindowHandler(Message& msg) {
                 return 1;
             }
             break;
-        case 16:
-        case 17:
+        case kTabTrade:
+        case kTabGive:
         case kBuyArtifactTab3:
-            Tab(msg.codeY - 16);
+            Tab(msg.codeY - kTab0);
             exit = true;
             break;
         default:
             return 1;
         }
     } else if (msg.codeX == kEvSelect) {
-        if (msg.codeY >= kSell0 && msg.codeY < kSell0 + 7) {
+        if (msg.codeY >= kSell0 && msg.codeY < kSell0 + game::kResourceCount) {
             const int r2 = msg.codeY - kSell0;
             if (r2 == m.selected) return 1;
             if (town::BuySelectResource(m, mw, r2) != 0) {
                 world.Refuse(__LINE__);
                 return 1;
             }
-        } else if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + 7) {
+        } else if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + game::kResourceCount) {
             const int slot = msg.codeY - kBuy0;
             if (slot == m.left) return 1;
             if (town::BuySelectArtifact(m, mw, slot) != 0) {
@@ -737,7 +737,7 @@ int BuyArtifactWindow::WindowHandler(Message& msg) {
             return 1;
         }
     } else if (msg.codeX == kEvRightSelect) {
-        if (msg.codeY < kBuy0 || msg.codeY >= kBuy0 + 7) return 1;
+        if (msg.codeY < kBuy0 || msg.codeY >= kBuy0 + game::kResourceCount) return 1;
         ViewArtifact(world, {m.artifacts[msg.codeY - kBuy0], -1}, true);
         return 1;
     } else {
@@ -755,12 +755,12 @@ std::string BuyArtifactWindow::Rollover(int codeY) {
     const game::GameTexts& t = world.db->texts;
     switch (codeY) {
     case kDeal: return HelpText(t, kHelpBuy, 0, false);
-    case 16: return HelpText(t, kHelpBuy, 1, false);
-    case 17: return HelpText(t, kHelpBuy, 2, false);
+    case kTabTrade: return HelpText(t, kHelpBuy, 1, false);
+    case kTabGive: return HelpText(t, kHelpBuy, 2, false);
     case kBuyArtifactTab3: return HelpText(t, kHelpBuy, 3, false);
     case kCommand: return HelpText(t, kHelpBuy, 4, false);
     }
-    if (codeY >= kSell0 && codeY < kSell0 + 7) return ResourceName(codeY - kSell0);
+    if (codeY >= kSell0 && codeY < kSell0 + game::kResourceCount) return ResourceName(codeY - kSell0);
     if (codeY >= kBuy0 && codeY < kBuy0 + 7) {
         const int a = m.artifacts[codeY - kBuy0];
         if (a == kArtifactNone) return "";
@@ -799,9 +799,9 @@ SellArtifactWindow::SellArtifactWindow(ScreenWorld& w, town::Market& market, con
     text(28, 48, 257, 20, "smalfont.fnt", 1, kLeftCaption, 1);
     text(317, 139, 257, 20, "smalfont.fnt", 1, kRightCaption, 1);
     button(268, 520, kDeal, "TPMrkB.def");
-    button(515, 471, 16, "TPMrkBu5.def");
-    button(18, 521, 17, "TPMrkBu1.def");
-    button(18, 471, 18, "TPMrkBu2.def");
+    button(515, 471, kTabTrade, "TPMrkBu5.def");
+    button(18, 521, kTabGive, "TPMrkBu1.def");
+    button(18, 471, kTabBuyArtifact, "TPMrkBu2.def");
     static const int kColX[7] = {346, 429, 512, 346, 429, 512, 429}, kColY[7] = {190, 190, 190, 269, 269, 269, 348};
     for (int i = 0; i < 7; ++i) icon(kColX[i], kColY[i], 32, 32, kRightIcons + i, "resource.def", i);
     for (int i = 0; i < 7; ++i) text(kColX[i] - 18, kColY[i] + 40, 66, 20, "smalfont.fnt", 1, kRightValues + i, 1);
@@ -840,7 +840,7 @@ void SellArtifactWindow::UpdateSlotWidget(Message& msg, int slot) {
         BroadcastMessage(msg);
         msg.codeX = kCmdSetStatus;
         msg.codeY = slot + kHeroArtifacts;
-        msg.extra = 6;
+        msg.extra = kStActive | kStDrawn;
         BroadcastMessage(msg);
         msg.codeX = kCmdSetIconFrame;
         msg.extra = art.id;
@@ -916,8 +916,8 @@ void SellArtifactWindow::Update(bool update) {
         }
         if (side == 1) {
             for (int i = 0; i < 7; ++i) {
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightIcons + i, 6);
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kBuy0 + i, 6);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightIcons + i, kStActive | kStDrawn);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kBuy0 + i, kStActive | kStDrawn);
                 BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightValues + i, 6);
                 if (m.selected != -1) {
                     town::Market rate = m;
@@ -939,7 +939,7 @@ void SellArtifactWindow::Update(bool update) {
                 msg.id = kMsgWidget;
                 msg.codeX = kCmdClearStatus;
                 msg.codeY = slot + kArtifactSlots;
-                msg.extra = 6;
+                msg.extra = kStActive | kStDrawn;
                 BroadcastMessage(msg);
                 UpdateSlotWidget(msg, slot);
                 BroadcastMessage(msg);
@@ -959,7 +959,7 @@ int SellArtifactWindow::WindowHandler(Message& msg) {
         const int slot = msg.codeY - kArtifactSlots;
         const bool artifactSlot = slot >= 0 && slot < 23;
         if (msg.codeX == kEvSelect) {
-            if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + 7) {
+            if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + game::kResourceCount) {
                 const int r2 = msg.codeY - kBuy0;
                 if (r2 != m.left) {
                     update = true;
@@ -1040,10 +1040,10 @@ int SellArtifactWindow::WindowHandler(Message& msg) {
                 m.rightAmount = 1;
                 break;
             }
-            case 16:
-            case 17:
-            case 18:
-                Tab(msg.codeY - 16);
+            case kTabTrade:
+            case kTabGive:
+            case kTabBuyArtifact:
+                Tab(msg.codeY - kTab0);
                 exit = update = true;
                 break;
             }
@@ -1064,12 +1064,12 @@ std::string SellArtifactWindow::Rollover(int codeY) {
     const game::GameTexts& t = world.db->texts;
     switch (codeY) {
     case kDeal: return HelpText(t, kHelpSellArtifact, 0, false);
-    case 16: return HelpText(t, kHelpSellArtifact, 1, false);
-    case 17: return HelpText(t, kHelpSellArtifact, 2, false);
-    case 18: return HelpText(t, kHelpSellArtifact, 3, false);
+    case kTabTrade: return HelpText(t, kHelpSellArtifact, 1, false);
+    case kTabGive: return HelpText(t, kHelpSellArtifact, 2, false);
+    case kTabBuyArtifact: return HelpText(t, kHelpSellArtifact, 3, false);
     case kCommand: return HelpText(t, kHelpSellArtifact, 4, false);
     }
-    if (codeY >= kBuy0 && codeY < kBuy0 + 7) return ResourceName(codeY - kBuy0);
+    if (codeY >= kBuy0 && codeY < kBuy0 + game::kResourceCount) return ResourceName(codeY - kBuy0);
     const int slot = codeY - kArtifactSlots;
     if (slot >= 0 && slot < 23) {
         const game::HeroState* h = Hero();
@@ -1128,8 +1128,8 @@ SellCreatureWindow::SellCreatureWindow(ScreenWorld& w, town::Market& market, con
     text(28, 93, 257, 20, "smalfont.fnt", 1, kLeftCaption, 1);
     text(317, 139, 257, 20, "smalfont.fnt", 1, kRightCaption, 1);
     button(306, 520, kDeal, "TPMrkB.def");
-    button(515, 451, 16, "TPMrkBu5.def");
-    button(18, 521, 17, "TPMrkBu1.def");
+    button(515, 451, kTabTrade, "TPMrkBu5.def");
+    button(18, 521, kTabGive, "TPMrkBu1.def");
     button(228, 520, kMaximum, "TPMrkBu6.def");
     static const int kValX[7] = {41, 124, 207, 41, 124, 207, 124}, kValY[7] = {230, 230, 230, 309, 309, 309, 388};
     for (int i = 0; i < 7; ++i) text(kValX[i], kValY[i], 66, 20, "smalfont.fnt", 1, kLeftValues + i, 1);
@@ -1138,8 +1138,8 @@ SellCreatureWindow::SellCreatureWindow(ScreenWorld& w, town::Market& market, con
     for (int i = 0; i < 7; ++i) text(kColX[i] - 18, kColY[i] + 40, 66, 20, "smalfont.fnt", 1, kRightValues + i, 1);
     for (int i = 0; i < 7; ++i) border(kColX[i] - 21, kColY[i] - 10, 74, 70, kBuy0 + i, "TPMrkSe1.pcx");
     static const int kArmyX[7] = {45, 128, 211, 45, 128, 211, 128}, kArmyY[7] = {123, 123, 123, 221, 221, 221, 319};
-    for (int i = 0; i < 7; ++i) icon(kArmyX[i], kArmyY[i], 58, 64, kArmyIcons + i, "twcrport.def", 0);
-    for (int i = 0; i < 7; ++i) border(kArmyX[i] - 7, kArmyY[i] - 3, 72, 90, kArmySlots + i, "TPMrkSe4.pcx");
+    for (int i = 0; i < game::kArmySlotCount; ++i) icon(kArmyX[i], kArmyY[i], 58, 64, kArmyIcons + i, "twcrport.def", 0);
+    for (int i = 0; i < game::kArmySlotCount; ++i) border(kArmyX[i] - 7, kArmyY[i] - 3, 72, 90, kArmySlots + i, "TPMrkSe4.pcx");
     slider = Own(std::make_unique<Slider>(u, 231, 490, 137, 16, kSlider, 11, &SellCreatureSlider, Slider::kBrown, 0,
                                           false));
     border(8, 568, 585, 18, kStatusBorder, "StatBar.pcx");
@@ -1205,13 +1205,13 @@ void SellCreatureWindow::Update(bool update) {
         }
         for (int i = 0; i < 7; ++i) {
             if (side == 0) {
-                BroadcastMessage(kMsgWidget, kCmdClearStatus, kArmySlots + i, 6);
+                BroadcastMessage(kMsgWidget, kCmdClearStatus, kArmySlots + i, kStActive | kStDrawn);
                 if (h->armyCounts[i] == 0) {
-                    BroadcastMessage(kMsgWidget, kCmdClearStatus, kArmyIcons + i, 6);
+                    BroadcastMessage(kMsgWidget, kCmdClearStatus, kArmyIcons + i, kStActive | kStDrawn);
                     BroadcastMessage(kMsgWidget, kCmdClearStatus, kLeftValues + i, 6);
                 } else {
                     BroadcastMessage(kMsgWidget, kCmdSetStatus, kArmySlots + i, kStActive);
-                    BroadcastMessage(kMsgWidget, kCmdSetStatus, kArmyIcons + i, 6);
+                    BroadcastMessage(kMsgWidget, kCmdSetStatus, kArmyIcons + i, kStActive | kStDrawn);
                     BroadcastMessage(kMsgWidget, kCmdSetStatus, kLeftValues + i, 6);
                     BroadcastMessage(kMsgWidget, kCmdSetIconFrame, kArmyIcons + i, h->armyTypes[i] + 2);
                     SetText(kLeftValues + i, Num(h->armyCounts[i]));
@@ -1219,8 +1219,8 @@ void SellCreatureWindow::Update(bool update) {
                 }
                 BroadcastMessage(kMsgWidget, m.selected == i ? kCmdSetStatus : kCmdClearStatus, kArmySlots + i, kStDrawn);
             } else {
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightIcons + i, 6);
-                BroadcastMessage(kMsgWidget, kCmdSetStatus, kBuy0 + i, 6);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightIcons + i, kStActive | kStDrawn);
+                BroadcastMessage(kMsgWidget, kCmdSetStatus, kBuy0 + i, kStActive | kStDrawn);
                 BroadcastMessage(kMsgWidget, kCmdSetStatus, kRightValues + i, 6);
                 if (m.selected != -1) {
                     town::Market rate = m;
@@ -1254,7 +1254,7 @@ int SellCreatureWindow::WindowHandler(Message& msg) {
     if (msg.id != kMsgWidget) return 1;
     bool exit = false;
     if (msg.codeX == kEvRightSelect) {
-        if (msg.codeY >= kArmySlots && msg.codeY < kArmySlots + 7)
+        if (msg.codeY >= kArmySlots && msg.codeY < kArmySlots + game::kArmySlotCount)
             world.host->ViewArmyOf({world.game->heroes[size_t(m.hero)].armyTypes, world.game->heroes[size_t(m.hero)].armyCounts},
                                    msg.codeY - kArmySlots, m.hero, -1, 0x77, 0x14, false, true);
         return 1;
@@ -1272,16 +1272,16 @@ int SellCreatureWindow::WindowHandler(Message& msg) {
             town::SellCreatureMaximum(m);
             slider->SetState(m.rightAmount);
             break;
-        case 16:
-        case 17:
-            Tab(msg.codeY - 16);
+        case kTabTrade:
+        case kTabGive:
+            Tab(msg.codeY - kTab0);
             exit = true;
             break;
         default:
             return 1;
         }
     } else if (msg.codeX == kEvSelect) {
-        if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + 7) {
+        if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + game::kResourceCount) {
             const int r2 = msg.codeY - kBuy0;
             if (r2 == m.left) return 1;
             if (const int rc = town::SellCreatureSelectResource(m, mw, r2); rc != 0) {
@@ -1291,7 +1291,7 @@ int SellCreatureWindow::WindowHandler(Message& msg) {
                 return 1;
             }
             if (m.selected != -1) slider->SetResolution(m.maxTradeUnits + 1);
-        } else if (msg.codeY >= kArmySlots && msg.codeY < kArmySlots + 7) {
+        } else if (msg.codeY >= kArmySlots && msg.codeY < kArmySlots + game::kArmySlotCount) {
             const int slot = msg.codeY - kArmySlots;
             if (slot == m.selected) return 1;
             if (const int rc = town::SellCreatureSelectStack(m, mw, slot); rc != 0) {
@@ -1320,12 +1320,12 @@ std::string SellCreatureWindow::Rollover(int codeY) {
     switch (codeY) {
     case kDeal: return HelpText(t, kHelpSellCreature, 0, false);
     case kMaximum: return HelpText(t, kHelpSellCreature, 1, false);
-    case 16: return HelpText(t, kHelpSellCreature, 2, false);
-    case 17: return HelpText(t, kHelpSellCreature, 3, false);
+    case kTabTrade: return HelpText(t, kHelpSellCreature, 2, false);
+    case kTabGive: return HelpText(t, kHelpSellCreature, 3, false);
     case kCommand: return HelpText(t, kHelpSellCreature, 4, false);
     }
-    if (codeY >= kBuy0 && codeY < kBuy0 + 7) return ResourceName(codeY - kBuy0);
-    if (codeY >= kArmySlots && codeY < kArmySlots + 7) {
+    if (codeY >= kBuy0 && codeY < kBuy0 + game::kResourceCount) return ResourceName(codeY - kBuy0);
+    if (codeY >= kArmySlots && codeY < kArmySlots + game::kArmySlotCount) {
         const game::HeroState* h = Hero();
         if (!h) {
             world.Refuse(__LINE__);

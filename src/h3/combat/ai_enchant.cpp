@@ -7,12 +7,14 @@
 
 #include "h3/adv/hero_magic.h"
 #include "h3/combat/ai_melee.h"
+#include "h3/combat/ai_spell_value.h"
 #include "h3/combat/ai_spellcaster.h"
 #include "h3/combat/ai_targets.h"
 #include "h3/combat/cast_spell.h"
 #include "h3/combat/damage.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
@@ -20,19 +22,30 @@ namespace {
 
 using Value = std::optional<int32_t>;
 
-constexpr uint32_t kDoneFlag = 1u << 26;
-constexpr int32_t kGriffin = 4, kRoyalGriffin = 5, kEfreetSultan = 0x35;
+constexpr uint32_t kDoneFlag = kSkipsTurn;
+constexpr int32_t kGriffin = Raw(CreatureId::Griffin), kRoyalGriffin = Raw(CreatureId::RoyalGriffin),
+                  kEfreetSultan = Raw(CreatureId::EfreetSultan);
 enum : int32_t {
-    kSpShield = 27, kSpAirShield = 28, kSpFireShield = 29, kSpProtectAir = 30, kSpProtectFire = 31,
-    kSpProtectWater = 32, kSpProtectEarth = 33, kSpMagicMirror = 36, kSpBless = 41, kSpCurse = 42, kSpBloodlust = 43,
-    kSpPrecision = 44, kSpWeakness = 45, kSpStoneSkin = 46, kSpDisruptingRay = 47, kSpPrayer = 48, kSpMirth = 49,
-    kSpSorrow = 50, kSpFortune = 51, kSpMisfortune = 52, kSpHaste = 53, kSpSlow = 54, kSpSlayer = 55, kSpFrenzy = 56,
-    kSpCounterstrike = 58, kSpForgetfulness = 61, kSpBlind = 62, kSpClone = 65, kSpPoison = 71, kSpDisease = 73,
-    kSpParalyze = 74, kSpAge = 75, kSpAntiMagic = 34, kSpDispel = 35, kSpCure = 37, kSpBerserk = 59,
-    kSpHypnotize = 60,
+    kSpShield = Raw(SpellId::Shield), kSpAirShield = Raw(SpellId::AirShield), kSpFireShield = Raw(SpellId::FireShield),
+    kSpProtectAir = Raw(SpellId::ProtectionFromAir), kSpProtectFire = Raw(SpellId::ProtectionFromFire),
+    kSpProtectWater = Raw(SpellId::ProtectionFromWater), kSpProtectEarth = Raw(SpellId::ProtectionFromEarth),
+    kSpMagicMirror = Raw(SpellId::MagicMirror), kSpBless = Raw(SpellId::Bless), kSpCurse = Raw(SpellId::Curse),
+    kSpBloodlust = Raw(SpellId::Bloodlust), kSpPrecision = Raw(SpellId::Precision),
+    kSpWeakness = Raw(SpellId::Weakness), kSpStoneSkin = Raw(SpellId::StoneSkin),
+    kSpDisruptingRay = Raw(SpellId::DisruptingRay), kSpPrayer = Raw(SpellId::Prayer), kSpMirth = Raw(SpellId::Mirth),
+    kSpSorrow = Raw(SpellId::Sorrow), kSpFortune = Raw(SpellId::Fortune), kSpMisfortune = Raw(SpellId::Misfortune),
+    kSpHaste = Raw(SpellId::Haste), kSpSlow = Raw(SpellId::Slow), kSpSlayer = Raw(SpellId::Slayer),
+    kSpFrenzy = Raw(SpellId::Frenzy), kSpCounterstrike = Raw(SpellId::Counterstrike),
+    kSpForgetfulness = Raw(SpellId::Forgetfulness), kSpBlind = Raw(SpellId::Blind), kSpClone = Raw(SpellId::Clone),
+    kSpPoison = Raw(SpellId::Poison), kSpDisease = Raw(SpellId::Disease), kSpParalyze = Raw(SpellId::Paralyze),
+    kSpAge = Raw(SpellId::Aging), kSpAntiMagic = Raw(SpellId::AntiMagic), kSpDispel = Raw(SpellId::Dispel),
+    kSpCure = Raw(SpellId::Cure), kSpBerserk = Raw(SpellId::Berserk), kSpHypnotize = Raw(SpellId::Hypnotize),
 };
-constexpr int32_t kArrowTower = 0x95, kFaerieDragon = 0x86;
-enum : uint32_t { kSchoolAir = 1, kSchoolFire = 2, kSchoolWater = 4, kSchoolEarth = 8, kSchoolAll = 15 };
+constexpr int32_t kArrowTower = Raw(CreatureId::ArrowTower), kFaerieDragon = Raw(CreatureId::FaerieDragon);
+constexpr int32_t kLuckMoraleCap = 3;            // luck and morale count from -3 to +3
+constexpr int32_t kLuckDie = 24;                 // a luck point strikes once in 24
+constexpr int32_t kTopSpellLevel = 5;            // Magic Mirror and the protections cover spells up to level 5
+constexpr int32_t kSultanFireShieldPercent = 20;  // an Efreet Sultan's own fire shield
 
 const BattleStack& S(const Battle& b, StackRef r) { return b.At(r); }
 
@@ -40,10 +53,13 @@ bool Done(const BattleStack& s) { return (s.info.flags & kDoneFlag) != 0; }
 
 // army::cannotAttack: incapacitated, immobilized, the first aid tent or the ammo cart.
 bool CannotAttack(const BattleStack& s) {
-    return Incapacitated(s) || (s.info.flags & kStackGone) || s.type == 0x93 || s.type == 0x94;
+    return Incapacitated(s) || (s.info.flags & kStackGone) || IsCreature(s, CreatureId::FirstAidTent) ||
+           IsCreature(s, CreatureId::AmmoCart);
 }
 
-int32_t Limit3(int32_t v) { return v < -3 ? -3 : v > 3 ? 3 : v; }
+int32_t Limit3(int32_t v) {
+    return v < -kLuckMoraleCap ? -kLuckMoraleCap : v > kLuckMoraleCap ? kLuckMoraleCap : v;
+}
 
 // akSpellTraits[spell].m_mastery_bonus[mastery], unchecked (MasteryEffect). Every case of Valuer::Enchant reads its
 // own spell's bonus, which Enchant checks before (a read into a heap pointer refused there).
@@ -52,13 +68,13 @@ int32_t Bonus(const CombatContext& c, int32_t spell, int32_t mastery) {
 }
 
 // The m_bitIndex entry of a 20-entry table (the stack's sideIndex). Null: past the table (not reproduced).
-const AiEnemyData* Entry(const std::array<AiEnemyData, 20>& t, const BattleStack& s) {
-    if (s.sideIndex < 0 || s.sideIndex >= 20) return nullptr;
+const AiEnemyData* Entry(const std::array<AiEnemyData, kSideStacks>& t, const BattleStack& s) {
+    if (s.sideIndex < 0 || s.sideIndex >= kSideStacks) return nullptr;
     return &t[size_t(s.sideIndex)];
 }
 
 bool EnemyCanAttack(const AiSpellcaster& a, const BattleStack& s) {
-    return (a.enemyCanAttack & (1u << (uint32_t(s.sideIndex) & 31))) != 0;
+    return (a.enemyCanAttack & (1u << (uint32_t(s.sideIndex) & kBitIndexMask))) != 0;
 }
 
 // The stack's AI target and its time; target null when it has none. nullopt: not reproduced.
@@ -261,11 +277,11 @@ public:
         const int32_t ourHits = StackHitPoints(o, false);
         const int32_t* group =
             b_.hasArmyGroup[size_t(a_.enemySide)] ? b_.armyGroupTypes[size_t(a_.enemySide)].data() : nullptr;
-        for (int32_t i = 0; i < 70; ++i) {
+        for (int32_t i = 0; i < Raw(SpellId::Stone); ++i) {  // the hero spells
             const game::SpellInfo& sp = (*c_.spells)[size_t(i)];
             if (!(school & sp.school)) continue;
-            if (!(sp.flags & 0x200)) continue;
-            if (!(sp.flags & 1)) continue;
+            if (!(sp.flags & kSpellDamage)) continue;
+            if (!(sp.flags & kSpellBattle)) continue;
             if (sp.level > level) continue;
             if (!hero->availableSpells[size_t(i)]) continue;
             const std::optional<bool> valid = ValidSpellTarget(b_, i, a_.enemySide, ours, true, c_, 0);
@@ -312,7 +328,9 @@ public:
         case kSpCounterstrike: return Counterstrike(t, caster);
         case kSpCurse: return Curse(t, caster);
         case kSpDisruptingRay: return DisruptingRay(t, caster);
-        case 15: case 16: case 17: case 18: case 57: return AiDamageSpellValue(b_, a_, t, caster, c_);
+        case Raw(SpellId::MagicArrow): case Raw(SpellId::IceBolt): case Raw(SpellId::LightningBolt):
+        case Raw(SpellId::Implosion): case Raw(SpellId::TitansLightningBolt):
+            return AiDamageSpellValue(b_, a_, t, caster, c_);
         case kSpDisease: return Disease(t, caster);
         case kSpForgetfulness: return Forgetfulness(t, caster);
         case kSpFortune: return Fortune(t, caster);
@@ -354,23 +372,25 @@ public:
     // type_AI_spellcaster::getBacklashValue GOG 0x439de0 (Magic Mirror): every school up to level 5, the blocked share
     // (50 - bonus) * 2. Its copy of the stack (army testArmy) is unused.
     Value Backlash(StackRef ours, const SpellChoice& caster) const {
-        return Protection(ours, kSchoolAll, 5, caster.duration, (50 - Bonus(c_, caster.spell, caster.mastery)) * 2);
+        return Protection(ours, kSchoolAll, kTopSpellLevel, caster.duration,
+                          (50 - Bonus(c_, caster.spell, caster.mastery)) * 2);
     }
     // type_AI_spellcaster::getAirProtectionValue GOG 0x4399a0 (Protection from Air's own bonus row).
     Value AirProtection(StackRef ours, const SpellChoice& caster) const {
-        return Protection(ours, kSchoolAir, 5, caster.duration, Bonus(c_, kSpProtectAir, caster.mastery));
+        return Protection(ours, kSchoolAir, kTopSpellLevel, caster.duration, Bonus(c_, kSpProtectAir, caster.mastery));
     }
     // type_AI_spellcaster::getFireProtectionValue GOG 0x4399d0 (Protection from Fire's own bonus row).
     Value FireProtection(StackRef ours, const SpellChoice& caster) const {
-        return Protection(ours, kSchoolFire, 5, caster.duration, Bonus(c_, kSpProtectFire, caster.mastery));
+        return Protection(ours, kSchoolFire, kTopSpellLevel, caster.duration,
+                          Bonus(c_, kSpProtectFire, caster.mastery));
     }
     // type_AI_spellcaster::getEarthProtectionValue GOG 0x439a00 (the caster's spell row: getMasteryValue).
     Value EarthProtection(StackRef ours, const SpellChoice& caster) const {
-        return Protection(ours, kSchoolEarth, 5, caster.duration, Bonus(c_, caster.spell, caster.mastery));
+        return Protection(ours, kSchoolEarth, kTopSpellLevel, caster.duration, Bonus(c_, caster.spell, caster.mastery));
     }
     // type_AI_spellcaster::getWaterProtectionValue GOG 0x439a40 (the caster's spell row: getMasteryValue).
     Value WaterProtection(StackRef ours, const SpellChoice& caster) const {
-        return Protection(ours, kSchoolWater, 5, caster.duration, Bonus(c_, caster.spell, caster.mastery));
+        return Protection(ours, kSchoolWater, kTopSpellLevel, caster.duration, Bonus(c_, caster.spell, caster.mastery));
     }
     // type_AI_spellcaster::getDispelValue GOG 0x439bc0: getCancelValue on a copy of the stack, every spell.
     Value Dispel(StackRef ours) const { return CancelOnCopy(ours, false); }
@@ -400,7 +420,7 @@ private:
     // bad spell is on our side or a good one on theirs, else less by ours.
     Value Cancel(Battle& sb, StackRef current, bool badOnly) const {
         int32_t value = 0;
-        for (int32_t spell = 10; spell < kSpellSlots; ++spell) {
+        for (int32_t spell = Raw(SpellId::QuickSand); spell < kSpellSlots; ++spell) {
             const int32_t duration = sb.At(current).spellDuration[spell];
             if (duration == 0) continue;
             const int32_t karma = (*c_.spells)[size_t(spell)].target;
@@ -491,9 +511,9 @@ private:
         std::vector<StackRef> armies;
         const std::optional<bool> shoots = Shoots(self);
         if (!shoots) return std::nullopt;
-        if (!*shoots && !SeedCombatPosition(b_, s_, self, -1, 127, false, -1, k_, c_)) return std::nullopt;
+        if (!*shoots && !SeedCombatPosition(b_, s_, self, -1, kNoReachLimit, false, -1, k_, c_)) return std::nullopt;
         int32_t closest = 0;
-        for (int side = 0; side < 2; ++side) {
+        for (int side = 0; side < kSides; ++side) {
             if (b_.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
             for (int32_t i = 0; i < b_.stackCount[size_t(side)]; ++i) {
                 const StackRef t{int8_t(side), int8_t(i)};
@@ -657,20 +677,20 @@ private:
         if (!d) return std::nullopt;
         const int32_t damage = *d;
         int32_t strikes = 0, value = 0;
-        if (luck >= 3) return 0;
-        if (bonus + luck <= -3) return 0;
-        if (bonus + luck > 3) bonus = 3 - luck;
+        if (luck >= kLuckMoraleCap) return 0;
+        if (bonus + luck <= -kLuckMoraleCap) return 0;
+        if (bonus + luck > kLuckMoraleCap) bonus = kLuckMoraleCap - luck;
         if (luck < 0) {
             strikes = bonus + luck > 0 ? -luck : bonus;
             const Value v = AttackBoost(ours, t->target, damage / 2, caster.duration, 2.0);
             if (!v) return std::nullopt;
-            value = *v * strikes / 24;
+            value = *v * strikes / kLuckDie;
         }
         if (bonus + luck > 0) {
             strikes = luck < 0 ? bonus + luck : bonus;
             const Value v = AttackBoost(ours, t->target, damage, caster.duration, 2.0);
             if (!v) return std::nullopt;
-            value += *v * strikes / 24;
+            value += *v * strikes / kLuckDie;
         }
         return value;
     }
@@ -727,7 +747,7 @@ private:
         if (enemy.Null()) return std::nullopt;
         const int32_t m = melee->totalDamage, r = shots->totalDamage;
         const double increase =
-            double(r + m) / double(r * Bonus(c_, kSpAirShield, caster.mastery) / 100 + m);
+            double(r + m) / double(r * Bonus(c_, kSpAirShield, caster.mastery) / kPercentMax + m);
         return DefenseBoost(ours, enemy, caster.duration, increase);
     }
 
@@ -741,7 +761,7 @@ private:
         const StackRef enemy = DecodeAiTarget(melee->enemy);
         if (enemy.Null()) return std::nullopt;
         const int32_t r = shots->totalDamage, m = melee->totalDamage;
-        const double increase = double(m + r) / double(m * Bonus(c_, kSpShield, caster.mastery) / 100 + r);
+        const double increase = double(m + r) / double(m * Bonus(c_, kSpShield, caster.mastery) / kPercentMax + r);
         return DefenseBoost(ours, enemy, caster.duration, increase);
     }
 
@@ -751,7 +771,8 @@ private:
         if (!t) return std::nullopt;
         if (t->target.Null() || t->time > 1) return 0;
         const uint32_t flags = S(b_, t->target).info.flags;
-        if ((flags & kKing1) || ((flags & kKing2) && caster.mastery >= 2) || ((flags & kKing3) && caster.mastery >= 3))
+        if ((flags & kKing1) || ((flags & kKing2) && caster.mastery >= Raw(SecondarySkillLevel::Advanced)) ||
+            ((flags & kKing3) && caster.mastery >= Raw(SecondarySkillLevel::Expert)))
             return AttackSkill(ours, t->target, caster.duration, Bonus(c_, kSpSlayer, caster.mastery));
         return 0;
     }
@@ -835,7 +856,7 @@ private:
         if (turns == 0) return 0;
         int32_t value = 0;
         const int32_t speed = StackSpeed(e);
-        int32_t newSpeed = Bonus(c_, kSpSlow, caster.mastery) * speed / 100;
+        int32_t newSpeed = Bonus(c_, kSpSlow, caster.mastery) * speed / kPercentMax;
         if (newSpeed < 1) newSpeed = 1;
         if (time == 1) {
             const int32_t count = b_.stackCount[size_t(a_.side)];
@@ -927,7 +948,7 @@ private:
         if (!melee) return std::nullopt;
         const int32_t count = melee->count;
         int32_t amount = Bonus(c_, caster.spell, caster.mastery);
-        if (o.type == kEfreetSultan) amount -= 20;
+        if (o.type == kEfreetSultan) amount -= kSultanFireShieldPercent;
         if (amount <= 0) return 0;
         if (!melee->enemy) return 0;
         const StackRef target = DecodeAiTarget(melee->enemy);
@@ -936,7 +957,7 @@ private:
         if (t.info.flags & kFireImmunity) return 0;
         const Value r = AverageDamageAgainst(t, o, false, t.count, true, 0, c_);
         if (!r) return std::nullopt;
-        int32_t reflected = *r * amount / 100;
+        int32_t reflected = *r * amount / kPercentMax;
         reflected = std::min(reflected, StackHitPoints(o, false));
         const Value oldDamage = AverageDamageAgainst(o, t, false, o.count, true, 0, c_);
         if (!oldDamage) return std::nullopt;
@@ -1008,6 +1029,26 @@ std::optional<int32_t> AiEnchantValue(Battle& b, CombatSearch& s, const AiSpellc
 
 std::optional<bool> ConsiderSingleEnchantment(Battle& b, CombatSearch& s, const AiSpellcaster& a, SpellChoice& choice,
                                               int32_t group, const PathConstants& k, const CombatContext& c) {
+    // SoD_SP loaded (HiHook 0x43a2c0, handler 0x10004f90): Clone is not considered when the side to move has no slot
+    // for the clone - its first 20 slots all hold a stack and none is a gone clone (count 0, flags 0x600000). The
+    // original is skipped (nothing considered); a free slot or a gone clone first: the original runs.
+    if (choice.spell == kSpClone && mod::SodSpLoaded()) {
+        const int32_t side = b.currentActiveSide;
+        if (side < 0 || side > 1) return std::nullopt;
+        const auto& stacks = b.stacks[size_t(side)];
+        constexpr uint32_t kGoneClone = 0x600000;
+        constexpr int32_t kScanned = 20;
+        if (stacks[0].type != -1) {
+            for (int32_t i = 0;;) {
+                if (stacks[size_t(i)].count == 0 && (stacks[size_t(i)].info.flags & kGoneClone) == kGoneClone) break;
+                if (++i >= kScanned) {
+                    mod::NoteChange("SoD_SP loaded: Clone without a slot");
+                    return true;
+                }
+                if (stacks[size_t(i)].type == -1) break;
+            }
+        }
+    }
     if (group < 0 || group > 1 || b.stackCount[size_t(group)] > kStacksPerSide) return std::nullopt;
     StackRef best;
     for (int32_t i = 0; i < b.stackCount[size_t(group)]; ++i) {
@@ -1022,7 +1063,7 @@ std::optional<bool> ConsiderSingleEnchantment(Battle& b, CombatSearch& s, const 
         int32_t value = *v;
         const BattleStack& target = b.At(t);
         if (target.spellDuration[kSpMagicMirror] && group != a.side && value > 0 && choice.spell != kSpDispel)
-            value = (50 - MagicMirrorChance(target, c)) * value * 2 / 100;
+            value = (50 - MagicMirrorChance(target, c)) * value * 2 / kPercentMax;
         if (value > choice.value) {
             best = t;
             choice.value = value;
@@ -1032,7 +1073,8 @@ std::optional<bool> ConsiderSingleEnchantment(Battle& b, CombatSearch& s, const 
     if (best.Null()) return true;
     if (group == a.side) {
         const bool current = best.side == b.currentMonSide && best.index == b.currentMonIndex;
-        choice.castNow = uint8_t(current || IsLastAction(b, a) || ((*c.spells)[size_t(choice.spell)].flags & 0x4000));
+        choice.castNow =
+            uint8_t(current || IsLastAction(b, a) || ((*c.spells)[size_t(choice.spell)].flags & kSpellDefensive));
     } else {
         const std::optional<bool> now = ShouldAttackNow(b, a, best, c);
         if (!now) return std::nullopt;

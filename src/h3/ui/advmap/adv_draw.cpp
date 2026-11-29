@@ -4,12 +4,27 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "h3/content/ids.h"
 #include "h3/ui/advmap/adv_cells.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui::advmap {
 
 namespace {
+
+using content::ObjectType;
+
+// The parts of a hero or a boat drawn over its cells (scanForHeroOrBoat: 2 columns of 3 cells).
+constexpr int kHeroBoatParts = 6;
+// Boat types (map::Boat::subtype; the boats / froth / boat flag DEF rows).
+constexpr int kBoatTypeCount = 3;
+
+// NewmapCell +0x0c mirror bits (homm3-decomp mapcell.h: ground, river, road; horizontal then vertical).
+constexpr int kGroundFlipVShift = 1, kRiverFlipHShift = 2, kRiverFlipVShift = 3, kRoadFlipHShift = 4,
+              kRoadFlipVShift = 5;
+
+// getCloudLookup's neighbour bits set for a cell on the map's edge (the neighbours past the edge count as shrouded).
+constexpr int kCloudWestEdge = 0xc8, kCloudEastEdge = 0x32, kCloudNorthEdge = 0x91, kCloudSouthEdge = 0x64;
 
 // The view's drawing area: x 8..600, y 0..544 of the cells, drawn 8 pixels lower.
 struct CellClip {
@@ -42,10 +57,19 @@ bool InMap(const AdvMapWorld& w, int x, int y) { return x >= 0 && y >= 0 && x < 
 // The objects drawn only on the puzzle map (the terrain decorations).
 bool PuzzleObject(int32_t type) {
     switch (type) {  // TERRAIN_BRUSH 114 ... TERRAIN_PLANT 138 but the hole (124), TERRAIN_ROCK 147 ... TERRAIN_REEF 161
-    case 114: case 115: case 116: case 117: case 118: case 119: case 120: case 121: case 122: case 123: case 125:
-    case 126: case 127: case 128: case 129: case 130: case 131: case 132: case 133: case 134: case 135: case 136:
-    case 137: case 138: case 147: case 148: case 149: case 150: case 151: case 152: case 153: case 154: case 155:
-    case 156: case 157: case 158: case 159: case 160: case 161:
+    case Raw(ObjectType::Brush): case Raw(ObjectType::Bush): case Raw(ObjectType::Cactus):
+    case Raw(ObjectType::Canyon): case Raw(ObjectType::Crater): case Raw(ObjectType::DeadVegetation):
+    case Raw(ObjectType::Flowers): case Raw(ObjectType::FrozenLake): case Raw(ObjectType::Hedge):
+    case Raw(ObjectType::Hill): case Raw(ObjectType::Kelp): case Raw(ObjectType::Lake):
+    case Raw(ObjectType::LavaFlow): case Raw(ObjectType::LavaLake): case Raw(ObjectType::Mushrooms):
+    case Raw(ObjectType::Log): case Raw(ObjectType::Mandrake): case Raw(ObjectType::Moss):
+    case Raw(ObjectType::Mound): case Raw(ObjectType::Mountain): case Raw(ObjectType::OakTrees):
+    case Raw(ObjectType::Outcropping): case Raw(ObjectType::PineTrees): case Raw(ObjectType::Plant):
+    case Raw(ObjectType::Rock): case Raw(ObjectType::SandDune): case Raw(ObjectType::SandPit):
+    case Raw(ObjectType::Shrub): case Raw(ObjectType::Skull): case Raw(ObjectType::Stalagmite):
+    case Raw(ObjectType::Stump): case Raw(ObjectType::TarPit): case Raw(ObjectType::Trees):
+    case Raw(ObjectType::Vine): case Raw(ObjectType::VolcanicTent): case Raw(ObjectType::Volcano):
+    case Raw(ObjectType::WillowTrees): case Raw(ObjectType::YuccaTrees): case Raw(ObjectType::Reef):
         return true;
     default:
         return false;
@@ -135,7 +159,7 @@ struct DrawParts {
     int id = 0;
 };
 
-bool ScanForHeroOrBoat(const AdvMapWorld& w, int srcX, int srcY, int z, int32_t type, std::array<DrawParts, 6>& parts) {
+bool ScanForHeroOrBoat(const AdvMapWorld& w, int srcX, int srcY, int z, int32_t type, std::array<DrawParts, kHeroBoatParts>& parts) {
     if (w.drawingPuzzle) return false;
     int partNum = 0;
     bool found = false;
@@ -201,7 +225,7 @@ void DrawHeroPart(AdvMapView& v, const AdvMapWorld& w, int part, const DrawParts
 
 void DrawBoatPart(AdvMapView& v, const AdvMapWorld& w, int part, const DrawParts& dp, const CellClip& c, bool shadow) {
     const map::Boat* b = BoatById(w, dp.id);
-    if (!b || uint8_t(b->subtype) >= 3) return void(++v.undefined);
+    if (!b || uint8_t(b->subtype) >= kBoatTypeCount) return void(++v.undefined);
     const int boatCellY = part % 3, boatCellX = part / 3;
     const int sx = c.tilex + (2 - boatCellY) * 32;
     const int sy = c.tiley - boatCellX * 32 + 32;
@@ -214,8 +238,8 @@ void DrawBoatPart(AdvMapView& v, const AdvMapWorld& w, int part, const DrawParts
     DrawHeroLike(v, w, s.boats[b->subtype], seq, sx, sy, c, hflip, shadow);
 }
 
-void DrawFoundParts(AdvMapView& v, const AdvMapWorld& w, const std::array<DrawParts, 6>& heroes,
-               const std::array<DrawParts, 6>& boats, int low, int high, const CellClip& c, bool shadow) {
+void DrawFoundParts(AdvMapView& v, const AdvMapWorld& w, const std::array<DrawParts, kHeroBoatParts>& heroes,
+               const std::array<DrawParts, kHeroBoatParts>& boats, int low, int high, const CellClip& c, bool shadow) {
     for (int part = low; part <= high; ++part) {
         if (heroes[size_t(part)].valid) DrawHeroPart(v, w, part, heroes[size_t(part)], c, shadow);
         if (boats[size_t(part)].valid) DrawBoatPart(v, w, part, boats[size_t(part)], c, shadow);
@@ -245,7 +269,9 @@ Point Point::Make(int x, int y, int z) {
 
 bool HasFlag(int objType) {
     switch (objType) {
-    case 17: case 20: case 33: case 42: case 53: case 77: case 87: case 98:
+    case Raw(ObjectType::CreatureGenerator1): case Raw(ObjectType::CreatureGenerator4):
+    case Raw(ObjectType::Garrison): case Raw(ObjectType::Lighthouse): case Raw(ObjectType::Mine):
+    case Raw(ObjectType::RandomTown): case Raw(ObjectType::Shipyard): case Raw(ObjectType::Town):
         return true;
     default:
         return false;
@@ -260,7 +286,7 @@ void DrawGround(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, 
     if (InMap(w, srcX, srcY)) {
         if (!cell || cell->terrain >= kTerrainCount || !w.sprites->ground[cell->terrain]) return void(++v.undefined);
         DrawTileFrame(v, w, *w.sprites->ground[cell->terrain], int8_t(cell->terrainSprite), c.tilex, c.tiley, c.tilew,
-                      c.tileh, c.baseX, c.baseY + 8, cell->flags & 1, (cell->flags >> 1) & 1, false);
+                      c.tileh, c.baseX, c.baseY + 8, cell->flags & 1, (cell->flags >> kGroundFlipVShift) & 1, false);
         return;
     }
     int frame = -1;
@@ -300,7 +326,8 @@ void DrawRiver(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, i
     if (!Visible(c)) return;
     if (set < 1 || set > 4 || !w.sprites->river[size_t(set)]) return void(++v.undefined);
     DrawTileFrame(v, w, *w.sprites->river[size_t(set)], int8_t(cell->riverSprite), c.tilex, c.tiley, c.tilew, c.tileh,
-                  c.baseX, c.baseY + 8, (cell->flags >> 2) & 1, (cell->flags >> 3) & 1, false);
+                  c.baseX, c.baseY + 8, (cell->flags >> kRiverFlipHShift) & 1, (cell->flags >> kRiverFlipVShift) & 1,
+                  false);
 }
 
 void DrawRoad(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, int destX, int destY) {
@@ -315,7 +342,8 @@ void DrawRoad(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, in
     if (!Visible(c)) return;
     if (set < 1 || set > 3 || !w.sprites->road[size_t(set)]) return void(++v.undefined);
     DrawTileFrame(v, w, *w.sprites->road[size_t(set)], int8_t(cell->roadSprite), c.tilex, c.tiley, c.tilew, c.tileh,
-                  c.baseX, c.baseY + 8, (cell->flags >> 4) & 1, (cell->flags >> 5) & 1, false);
+                  c.baseX, c.baseY + 8, (cell->flags >> kRoadFlipHShift) & 1, (cell->flags >> kRoadFlipVShift) & 1,
+                  false);
 }
 
 void DrawUnderlay(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, int destX, int destY) {
@@ -340,7 +368,7 @@ void DrawAdvObjShadow(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, i
     CellClip c;
     Clip(v, destX, destY, 0, c);
     if (!Visible(c)) return;
-    std::array<DrawParts, 6> heroes{}, boats{};
+    std::array<DrawParts, kHeroBoatParts> heroes{}, boats{};
     const bool foundHero = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectHero, heroes);
     const bool foundBoat = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectBoat, boats);
     for (const map::ObjectDraw& d : cell->draws) {
@@ -376,7 +404,7 @@ void DrawAdvObj(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, 
     CellClip c;
     Clip(v, destX, destY, 0, c);
     if (!Visible(c)) return;
-    std::array<DrawParts, 6> heroes{}, boats{};
+    std::array<DrawParts, kHeroBoatParts> heroes{}, boats{};
     const bool foundHero = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectHero, heroes);
     const bool foundBoat = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectBoat, boats);
     if (!cell->draws.empty()) {
@@ -452,13 +480,13 @@ void DrawArrow(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, i
 int CloudLookup(const AdvMapWorld& w, int srcX, int srcY, int z) {
     int lookup = 0;
     if (srcX < 1)
-        lookup = 0xc8;
+        lookup = kCloudWestEdge;
     else if (srcX >= w.mapWidth - 1)
-        lookup = 0x32;
+        lookup = kCloudEastEdge;
     if (srcY < 1)
-        lookup |= 0x91;
+        lookup |= kCloudNorthEdge;
     else if (srcY >= w.mapHeight - 1)
-        lookup |= 0x64;
+        lookup |= kCloudSouthEdge;
     struct Neighbour {
         int bit, dx, dy;
     };
@@ -536,7 +564,7 @@ void DrawCursorShadow(AdvMapView& v, const AdvMapWorld& w, int cellX, int cellY)
     const AdvMapSprites& s = *w.sprites;
     if (h->flags & kHeroInBoat) {
         const map::Boat* b = HeroBoat(w, h->id, true);
-        if (!b || uint8_t(b->subtype) >= 3) return void(++v.undefined);
+        if (!b || uint8_t(b->subtype) >= kBoatTypeCount) return void(++v.undefined);
         DrawHeroShadowChecked(v, w, s.boats[b->subtype], v.cursorSequence, v.cursorFrameCount, cellX * 32, cellY * 32,
                               32, 32, refX, refY, hflip);
     } else {
@@ -567,7 +595,7 @@ void DrawCursorAlpha(AdvMapView& v, const AdvMapWorld& w) {
     if (h->owner < 0 || h->owner >= kPlayerCount) return void(++v.undefined);
     if (h->flags & kHeroInBoat) {
         const map::Boat* b = HeroBoat(w, h->id, true);
-        if (!b || uint8_t(b->subtype) >= 3) return void(++v.undefined);
+        if (!b || uint8_t(b->subtype) >= kBoatTypeCount) return void(++v.undefined);
         DrawHeroAlphaChecked(v, w, s.boatFlags[b->subtype][size_t(h->owner)], v.cursorSequence,
                              (v.animCtr + v.cursorFrameCount) % 8, clipx, clipy, sw, sh, refX, refY, hflip);
         DrawHeroAlphaChecked(v, w, s.boats[b->subtype], v.cursorSequence, v.cursorFrameCount, clipx, clipy, sw, sh,
@@ -632,8 +660,8 @@ void CompleteDraw(AdvMapView& v, const AdvMapWorld& w, bool forceDraw) {
 
 namespace {
 
-constexpr int32_t kObjectArtifact = 5, kObjectMine = 53, kObjectRandomHero = 70, kObjectResource = 79;
-constexpr int32_t kObjectRandomResource = 76, kObjectRandomTown = 77;
+constexpr int32_t kObjectArtifact = Raw(ObjectType::Artifact), kObjectRandomHero = Raw(ObjectType::RandomHero);
+constexpr int32_t kObjectResource = Raw(ObjectType::Resource), kObjectRandomResource = Raw(ObjectType::RandomResource);
 
 bool VwInMap(const AdvMapWorld& w, int x, int y) { return InMap(w, x, y); }
 
@@ -762,7 +790,7 @@ void VwHeroPart(AdvMapView& v, const AdvMapWorld& m, int part, const DrawParts& 
 // vwDrawBoatPart / vwDrawBoatPartShadow.
 void VwBoatPart(AdvMapView& v, const AdvMapWorld& m, int part, const DrawParts& dp, bool shadow) {
     const map::Boat* b = BoatById(m, dp.id);
-    if (!b || uint8_t(b->subtype) >= 3) return void(++v.undefined);
+    if (!b || uint8_t(b->subtype) >= kBoatTypeCount) return void(++v.undefined);
     const int boatCellY = part % 3, boatCellX = part / 3;
     const int sx = (2 - boatCellY) * 32, sy = -boatCellX * 32 + 32;
     const int seq = StandSequence(int8_t(b->unknown1b));
@@ -879,7 +907,7 @@ void VwDrawGround(AdvMapView& v, const AdvMapWorld& w, const ViewWorldState& s, 
     ClearScratch(s);
     if (!cell || cell->terrain >= kTerrainCount || !w.sprites->ground[cell->terrain]) return void(++v.undefined);
     DrawTileFrame(v, m, *w.sprites->ground[cell->terrain], int8_t(cell->terrainSprite), 0, 0, 32, 32, 0, 0,
-                  cell->flags & 1, (cell->flags >> 1) & 1, false);
+                  cell->flags & 1, (cell->flags >> kGroundFlipVShift) & 1, false);
     VwScale(w, s, baseX, baseY + 8);
 }
 
@@ -895,7 +923,8 @@ void VwDrawRiver(AdvMapView& v, const AdvMapWorld& w, const ViewWorldState& s, i
     ClearScratch(s);
     if (set < 1 || set > 4 || !w.sprites->river[size_t(set)]) return void(++v.undefined);
     DrawTileFrame(v, Scratch(w, s), *w.sprites->river[size_t(set)], int8_t(cell->riverSprite), 0, 0, 32, 32, 0, 0,
-                  (cell->flags >> 2) & 1, (cell->flags >> 3) & 1, false);
+                  (cell->flags >> kRiverFlipHShift) & 1, (cell->flags >> kRiverFlipVShift) & 1,
+                  false);
     VwScale(w, s, baseX, baseY + 8);
 }
 
@@ -911,7 +940,8 @@ void VwDrawRoad(AdvMapView& v, const AdvMapWorld& w, const ViewWorldState& s, in
     ClearScratch(s);
     if (set < 1 || set > 3 || !w.sprites->road[size_t(set)]) return void(++v.undefined);
     DrawTileFrame(v, Scratch(w, s), *w.sprites->road[size_t(set)], int8_t(cell->roadSprite), 0, 0, 32, 32, 0, 0,
-                  (cell->flags >> 4) & 1, (cell->flags >> 5) & 1, false);
+                  (cell->flags >> kRoadFlipHShift) & 1, (cell->flags >> kRoadFlipVShift) & 1,
+                  false);
     VwScale(w, s, baseX, baseY + 8);
 }
 
@@ -942,7 +972,7 @@ void VwDrawAdvObjShadow(AdvMapView& v, const AdvMapWorld& w, const ViewWorldStat
     if (!cell) return void(++v.undefined);
     const int playerBit = PlayerBit(w, srcX, srcY, z);
     const int baseY = VwBaseY(s, destY), baseX = VwBaseX(s, destX);
-    std::array<DrawParts, 6> heroes{}, boats{};
+    std::array<DrawParts, kHeroBoatParts> heroes{}, boats{};
     const bool foundHero = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectHero, heroes);
     const bool foundBoat = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectBoat, boats);
     bool drewSomething = false;
@@ -964,13 +994,13 @@ void VwDrawAdvObjShadow(AdvMapView& v, const AdvMapWorld& w, const ViewWorldStat
     if ((destY == 7 || destY == 8) && v.drawCursor && playerBit && destX >= 8 && destX <= 10)
         DrawCursorShadow(v, w, destX - 8, destY - 7);
     if (foundHero && playerBit)
-        for (int part = 0; part <= 5; ++part)
+        for (int part = 0; part <= kHeroBoatParts - 1; ++part)
             if (heroes[size_t(part)].valid) {
                 drewSomething = true;
                 VwHeroPart(v, m, part, heroes[size_t(part)], true);
             }
     if (foundBoat && playerBit)
-        for (int part = 0; part <= 5; ++part)
+        for (int part = 0; part <= kHeroBoatParts - 1; ++part)
             if (boats[size_t(part)].valid) {
                 drewSomething = true;
                 VwBoatPart(v, m, part, boats[size_t(part)], true);
@@ -985,7 +1015,7 @@ void VwDrawAdvObj(AdvMapView& v, const AdvMapWorld& w, const ViewWorldState& s, 
     if (!cell) return void(++v.undefined);
     const int playerBit = PlayerBit(w, srcX, srcY, z);
     const int baseX = VwBaseX(s, destX), baseY = VwBaseY(s, destY);
-    std::array<DrawParts, 6> heroes{}, boats{};
+    std::array<DrawParts, kHeroBoatParts> heroes{}, boats{};
     const bool foundHero = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectHero, heroes);
     const bool foundBoat = ScanForHeroOrBoat(w, srcX, srcY, z, kObjectBoat, boats);
     ClearScratch(s);
@@ -1042,13 +1072,13 @@ void VwDrawAdvObj(AdvMapView& v, const AdvMapWorld& w, const ViewWorldState& s, 
         }
     } else {
         if (foundHero && playerBit)
-            for (int part = 0; part <= 5; ++part)
+            for (int part = 0; part <= kHeroBoatParts - 1; ++part)
                 if (heroes[size_t(part)].valid) {
                     drewSomething = true;
                     VwHeroPart(v, m, part, heroes[size_t(part)], false);
                 }
         if (foundBoat && playerBit)
-            for (int part = 0; part <= 5; ++part)
+            for (int part = 0; part <= kHeroBoatParts - 1; ++part)
                 if (boats[size_t(part)].valid) {
                     drewSomething = true;
                     VwBoatPart(v, m, part, boats[size_t(part)], false);
@@ -1111,7 +1141,8 @@ void VwDrawSymbols(AdvMapView& v, const AdvMapWorld& w, const ViewWorldState& s,
     const int baseX = VwBaseX(s, destX), baseY = VwBaseY(s, destY);
     switch (cell->objectType) {
     case kObjectArtifact:
-    case 65: case 66: case 67: case 68: case 69:
+    case Raw(ObjectType::RandomArt): case Raw(ObjectType::RandomTreasureArt): case Raw(ObjectType::RandomMinorArt):
+    case Raw(ObjectType::RandomMajorArt): case Raw(ObjectType::RandomRelicArt):
         if (s.viewArtifacts || explored) VwDrawSprite(v, w, s, *cell, 2, baseX, baseY + 8);
         break;
     case kObjectHero:

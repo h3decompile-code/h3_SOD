@@ -13,7 +13,7 @@ constexpr int kTextMakeRoom = 36, kTextGarrison = 595, kTextLeaveGuards = 710;
 constexpr int kStatusLimit = 0x50;  // townManager::m_statusText
 constexpr int kAdventureSet = 1;    // mouseManager::ADVENTURE_SET
 // The town commands (doCommand).
-constexpr int kSelectSlot = 0, kViewArmy = 1, kMerge = 2, kSwap = 3, kViewHero = 4, kSplit = 5;
+constexpr int kSelectSlot = 0, kViewArmy = 1, kMerge = 2, kSwap = 3, kViewHero = 4, kSplit = 5, kHeroToGarrison = 7, kHeroFromGarrison = 8, kSwapHeroes = 9;
 
 const char* TownCommand(const ScreenWorld& w, int line) {
     return TextLine(w.db->texts, game::TextFileId::TownCommand, line);
@@ -168,14 +168,14 @@ void GarrisonBaseWindow::ArmyCommand(Strip* which, int i, int shift) {
 void GarrisonBaseWindow::SetCommandAndText(Message& msg) {
     m.command = -2;
     const int code = msg.codeY;
-    if (code >= kTopSlot0 && code < kTopSlot0 + 7) {
-        ArmyCommand(m.garrisonStrip.get(), code - kTopSlot0, msg.qualifier & 3);
+    if (code >= kTopSlot0 && code < kTopSlot0 + game::kArmySlotCount) {
+        ArmyCommand(m.garrisonStrip.get(), code - kTopSlot0, msg.qualifier & kModShiftKeys);
     } else if (code == kBottomOwner) {
         m.destStrip = m.heroStrip.get();
         m.destIndex = -1;
         m.command = kViewHero;
-    } else if (code >= kBottomSlot0 && code < kBottomSlot0 + 7) {
-        ArmyCommand(m.heroStrip.get(), code - kBottomSlot0, msg.qualifier & 3);
+    } else if (code >= kBottomSlot0 && code < kBottomSlot0 + game::kArmySlotCount) {
+        ArmyCommand(m.heroStrip.get(), code - kBottomSlot0, msg.qualifier & kModShiftKeys);
     } else if (code == kDivide) {
         if (m.srcIndex == -2) {
             SetStatus(TownCommand(world, 3));
@@ -262,9 +262,9 @@ void GarrisonBaseWindow::DoCommand(int inCommand) {
             ResetStrips();
         }
         break;
-    case 7:
-    case 8:
-    case 9:
+    case kHeroToGarrison:
+    case kHeroFromGarrison:
+    case kSwapHeroes:
         if (localHuman) world.Refuse(__LINE__);  // the town's hero moves through m_townToView NULL
         break;
     }
@@ -325,8 +325,8 @@ MonsterJoinWindow::MonsterJoinWindow(ScreenWorld& w, GarrisonManager& mgr, int h
         title = w.General(kTextLeaveGuards);
     } else {
         int i = 0;
-        while (i < 7 && monsters.types[i] == -1) ++i;
-        if (i == 7) {
+        while (i < game::kArmySlotCount && monsters.types[i] == -1) ++i;
+        if (i == game::kArmySlotCount) {
             w.Refuse(__LINE__);  // m_armies[7] reads the counts
             i = 0;
         }
@@ -361,7 +361,7 @@ void RunMonsterJoin(ScreenWorld& world, GarrisonManager& m, int hero, town::Army
 }
 
 void RunMonsterJoin(ScreenWorld& world, GarrisonManager& m, int hero, int type, int amount) {
-    int32_t types[7] = {-1, -1, -1, -1, -1, -1, -1}, counts[7] = {};
+    int32_t types[game::kArmySlotCount] = {-1, -1, -1, -1, -1, -1, -1}, counts[game::kArmySlotCount] = {};
     types[0] = type;
     counts[0] = amount;
     RunMonsterJoin(world, m, hero, town::ArmyRef{types, counts}, false);

@@ -13,6 +13,7 @@
 #include <optional>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/game/town_build.h"
 #include "h3/map/h3m_random.h"
 #include "h3/map/newmap.h"
@@ -33,8 +34,8 @@ std::optional<bool> CanEverBuild(const game::TownState& t, int32_t b, const map:
 // to count; amounts zeroed first). nullopt: BuildCost's refusals.
 struct CostList {
     int16_t count = 0;
-    std::array<int32_t, 7> types{};
-    std::array<int32_t, 7> amounts{};
+    std::array<int32_t, game::kResourceCount> types{};
+    std::array<int32_t, game::kResourceCount> amounts{};
 };
 std::optional<CostList> BuildCostList(const game::TownState& t, int32_t b, const game::BuildingCosts& costs,
                                       const game::TownConstants* constants);
@@ -63,13 +64,14 @@ int UpdateShipyard(map::NewMapGame& g, int32_t town, const game::TownConstants& 
 // built this turn), the slots the local player can pay for (canBuy: g_netLocalGamePos's resources, not the owner's),
 // and each slot's state (0 built or included, 1 not buildable now, 2 too expensive, -1 can be built) and frame (0
 // built, 1 can be built, 2 can be built later (canEverBuild), 3 never).
+constexpr int kHallMaxSlots = 18;  // the most hall slots a town type has
 struct HallView {
     int count = 0;
-    std::array<uint8_t, 18> order{};  // g_castleBuildOrder 0x694e70 (ENG 0x694ec0)
+    std::array<uint8_t, kHallMaxSlots> order{};  // g_castleBuildOrder 0x694e70 (ENG 0x694ec0)
     uint64_t canBuild = 0;            // townManager +0x1a8
     uint64_t canBuy = 0;              // townManager +0x1a0
-    std::array<int8_t, 18> state{};
-    std::array<int8_t, 18> frame{};
+    std::array<int8_t, kHallMaxSlots> state{};
+    std::array<int8_t, kHallMaxSlots> frame{};
 };
 // nullopt: a town type outside 0..8, BuildableMask's, BuildCost's and CanEverBuild's refusals, a local player outside
 // 0..7.

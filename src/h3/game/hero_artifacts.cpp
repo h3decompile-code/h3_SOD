@@ -7,9 +7,9 @@
 namespace h3::game {
 namespace {
 bool InArtifacts(int32_t id) { return uint32_t(id) < uint32_t(kArtifactCount); }
-void Clear(uint32_t (&set)[5], int32_t id) { set[id >> 5] &= ~(1u << (id & 31)); }
-bool Test(const uint32_t (&set)[5], int32_t id) { return (set[id >> 5] >> (id & 31)) & 1; }
-bool Any(const uint32_t (&set)[5]) {
+void Clear(uint32_t (&set)[kArtifactSetWords], int32_t id) { set[id >> 5] &= ~(1u << (id & 31)); }
+bool Test(const uint32_t (&set)[kArtifactSetWords], int32_t id) { return (set[id >> 5] >> (id & 31)) & 1; }
+bool Any(const uint32_t (&set)[kArtifactSetWords]) {
     for (uint32_t w : set)
         if (w) return true;
     return false;
@@ -17,7 +17,7 @@ bool Any(const uint32_t (&set)[5]) {
 }  // namespace
 
 std::optional<bool> HasCombinationParts(const HeroState& h, int combo, const HeroTables& t) {
-    uint32_t missing[5];
+    uint32_t missing[kArtifactSetWords];
     std::memcpy(missing, t.combinations[combo].parts, sizeof missing);
     for (const HeroArtifact& a : h.bodyArtifacts) {
         if (a.id == -1) continue;
@@ -28,7 +28,7 @@ std::optional<bool> HasCombinationParts(const HeroState& h, int combo, const Her
 }
 
 std::optional<bool> AssembleCombination(HeroState& h, int combo, int slot, const HeroTables& t, const HeroWorld& w) {
-    uint32_t parts[5];
+    uint32_t parts[kArtifactSetWords];
     std::memcpy(parts, t.combinations[combo].parts, sizeof parts);
     if (slot != -1) {
         const int32_t id = h.bodyArtifacts[slot].id;

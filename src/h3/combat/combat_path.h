@@ -26,7 +26,7 @@ struct PathExeData {
     static PathExeData Rus();
 };
 struct PathConstants {
-    std::array<uint8_t, 11> moat{}, moatSecond{};
+    std::array<uint8_t, kHexRows> moat{}, moatSecond{};
     std::array<int32_t, 256> siegeHitPoints{};  // index town type + 128
 };
 bool LoadPathConstants(const res::ExeImage& exe, const PathExeData& data, PathConstants& out);
@@ -41,6 +41,10 @@ struct CombatPathCell {
     uint16_t cost = 0;    // +0x18: movement points from the start
 };
 constexpr uint32_t kCombatCellReached = 0x1;
+constexpr uint32_t kCombatCellHexMask = 0x3ff;                          // pos bits 0..9
+constexpr uint32_t kCombatCellDirShift = 12, kCombatCellDirMask = 0xf;  // flags bits 12..15
+constexpr uint32_t kCombatCellStepsShift = 26;                          // flags bits 26..31: the flight steps
+constexpr uint32_t kCombatCellStepsBits = 0xfc000000u;
 
 // What findCombatPath keeps in the searchArray.
 struct CombatSearch {

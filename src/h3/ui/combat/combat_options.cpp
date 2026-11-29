@@ -30,7 +30,9 @@ enum : int32_t {
 constexpr int kHelpBlockCombatOptions = 8;  // Help.txt "Combat Options" (39 entries)
 constexpr int kHeading = 7, kPrimary = 1;   // font::TColor
 constexpr int kInfoLevelVerbose = 1, kInfoLevelCompact = 2;
-constexpr int kAcceptKey = 28, kCloseKey = 1;
+constexpr int kAcceptKey = kKeyEnter, kCloseKey = kKeyEscape;
+constexpr int kVolumeLevels = 10;  // the volume marks 0..9 (kMusicVolume0.., kEffectsVolume0..)
+constexpr int kPlayerColors = content::IdTraits<content::PlayerColor>::kOriginalCount;  // 8
 
 }  // namespace
 
@@ -46,16 +48,16 @@ CombatOptionsWindow::CombatOptionsWindow(Ui& u, const CombatOptionsInputs& in)
     BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 481, 431, kBackground, "comopbck.pcx", 0x800));
     // A side without a player (-1) would read before g_playerPalette: not reproduced (the button acts for the human's
     // side, which has one).
-    if (in.panelPlayer >= 0 && in.panelPlayer < 8)
+    if (in.panelPlayer >= 0 && in.panelPlayer < kPlayerColors)
         background->SetPlayerColors(in.panelPlayer);
     else
         refused = true;
     Own(std::make_unique<Button>(u, 246, 359, 100, 48, kDefault, "codefaul.def", 1, 0, false, 0, 2));
     Button* accept = Own(std::make_unique<Button>(u, 357, 359, 100, 48, kAccept, "soretrn.def", 1, 0, false, kAcceptKey, 2));
     accept->SetHotkey(kCloseKey);
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kVolumeLevels; ++i)
         Own(std::make_unique<IconWidget>(u, 29 + i * 19, 303, 18, 36, kMusicVolume0 + i, "syslb.def", 0, 0, false, 0, 0x10));
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kVolumeLevels; ++i)
         Own(std::make_unique<IconWidget>(u, 29 + i * 19, 369, 18, 36, kEffectsVolume0 + i, "syslb.def", 0, 0, false, 0,
                                          0x10));
     Own(std::make_unique<Button>(u, 28, 225, 62, 32, kCombatSpeed0, "sysopb9.def", 0, 1, false, 0, 2));
@@ -126,7 +128,7 @@ void CombatOptionsWindow::SetFrame(int id, int frame) {
 
 // The ten volume marks: all cleared, the volume's drawn with its frame.
 void CombatOptionsWindow::ShowVolume(int first, int volume) {
-    for (int i = first; i < first + 10; ++i)
+    for (int i = first; i < first + kVolumeLevels; ++i)
         if (Widget* w = GetWidget(i)) w->SendMessage(kCmdClearStatus, kStDrawn);
     if (Widget* w = GetWidget(volume + first)) {
         w->SendMessage(kCmdSetStatus, kStDrawn);
@@ -193,7 +195,7 @@ int CombatOptionsWindow::OptionsHandler(Message& msg) {
                     w.SetFrame(kInfoCompact, cfg.combatArmyInfoLevel == kInfoLevelCompact);
                     w.SetFrame(kAnimateSpellbook, cfg.animateSpellBook);
                     changed = true;
-                } else if (id >= kMusicVolume0 && id < kMusicVolume0 + 10) {
+                } else if (id >= kMusicVolume0 && id < kMusicVolume0 + kVolumeLevels) {
                     if (!cfg.musicVolume && !w.in_.directSound) {
                         if (w.in_.message) w.in_.message(screens::TextLine(*w.in_.texts, game::TextFileId::General,
                                                                            kTextAudioUnavailable));
@@ -203,7 +205,7 @@ int CombatOptionsWindow::OptionsHandler(Message& msg) {
                         if (w.in_.adjustMusicVolumes) w.in_.adjustMusicVolumes();
                         changed = true;
                     }
-                } else if (id >= kEffectsVolume0 && id < kEffectsVolume0 + 10) {
+                } else if (id >= kEffectsVolume0 && id < kEffectsVolume0 + kVolumeLevels) {
                     if (!cfg.soundVolume && !w.in_.directSound) {
                         if (w.in_.message) w.in_.message(screens::TextLine(*w.in_.texts, game::TextFileId::General,
                                                                            kTextAudioUnavailable));

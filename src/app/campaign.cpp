@@ -24,6 +24,7 @@
 #include "h3/ui/menu/campaign_window.h"
 #include "h3/ui/menu/custom_campaign.h"
 #include "h3/ui/menu/map_text_play.h"
+#include "h3/content/text.h"
 
 namespace app {
 
@@ -506,8 +507,8 @@ void App::StartScenario(const h3::campaign::Campaign& c, const std::vector<uint8
     if (r != 0) {
         Log(std::string("newMap (campaign) not reproduced: ") + (ctx.failedStep ? ctx.failedStep : "?"));
         h3::ui::screens::NormalDialogArgs a;
-        a.text = "This campaign scenario is not supported yet by the reimplementation (newMap: " +
-                 std::string(ctx.failedStep ? ctx.failedStep : "?") + ").";
+        a.text = h3::content::CoreGameText("newGame.campaignNotSupported",
+                                           {{"step", ctx.failedStep ? ctx.failedStep : "?"}});
         RunNormalDialog(a);
         return;
     }

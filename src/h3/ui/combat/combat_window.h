@@ -177,7 +177,8 @@ private:
     IconWidget* icon_ = nullptr;
     TextWidget *attack_ = nullptr, *defense_ = nullptr, *damage_ = nullptr, *health_ = nullptr, *count_ = nullptr;
     IconWidget *morale_ = nullptr, *luck_ = nullptr;
-    IconWidget* spells_[3] = {};
+    static constexpr int kShownSpells = 3;  // the last spells cast on the stack
+    IconWidget* spells_[kShownSpells] = {};
     TextWidget* spellText_ = nullptr;
 };
 
@@ -221,7 +222,7 @@ public:
     int32_t messageStart = 0;             // +0x68
     uint32_t messageTime = 0;             // +0x6c
     std::unique_ptr<CombatBarSubWindow> bar;  // +0x70
-    std::unique_ptr<CombatHeroSubWindow> heroPanels[2];
+    std::unique_ptr<CombatHeroSubWindow> heroPanels[combat::kSides];
     std::unique_ptr<CombatCreatureSubWindow> creaturePanels[4];
 };
 

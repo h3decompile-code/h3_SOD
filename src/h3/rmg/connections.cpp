@@ -6,17 +6,27 @@
 #include <queue>
 
 #include "h3/rmg/generator.h"
+#include "h3/rmg/rmg_ids.h"
 
 namespace h3::rmg {
 
 namespace {
 
-constexpr int32_t kTerrainSnow = 3, kTerrainWater = 8, kTerrainRock = 9;
-constexpr int32_t kObjBorderGuard = 9, kObjBorderTent = 10, kObjLithOneWayEntrance = 43, kObjLithOneWayExit = 44,
-                  kObjLithTwoWay = 45, kObjMonster = 54, kObjShipyard = 87, kObjUndergroundGate = 103;
+using O = content::ObjectType;
+constexpr int32_t kTerrainSnow = kRmgTerrainSnow, kTerrainWater = kRmgTerrainWater, kTerrainRock = kRmgTerrainRock;
+constexpr int32_t kObjBorderGuard = content::Raw(O::BorderGuard), kObjBorderTent = content::Raw(O::Keymaster),
+                  kObjLithOneWayEntrance = content::Raw(O::MonolithOneWayEntrance),
+                  kObjLithOneWayExit = content::Raw(O::MonolithOneWayExit),
+                  kObjLithTwoWay = content::Raw(O::MonolithTwoWay), kObjMonster = content::Raw(O::Monster),
+                  kObjShipyard = content::Raw(O::Shipyard), kObjUndergroundGate = content::Raw(O::SubterraneanGate);
+constexpr int32_t kMinimumGuardValue = 2000;  // weaker guards are not placed (RMG_MINIMUM_GUARD_VALUE)
+constexpr int32_t kDispositionHostile = 3;    // a monster's disposition (.h3m: 0 compliant .. 4 savage)
+// The noise region's corners, by their bounds corner (ERmgNoiseCorner).
+constexpr int kCornerMinXMinY = 0, kCornerMinXMaxY = 1, kCornerMaxXMinY = 2, kCornerMaxXMaxY = 3, kCornerCount = 4;
+constexpr int kShipyardWaterOffsetCount = 4;
 
 // g_rmgShipyardWaterOffsets 0x69ce00.
-const int32_t kShipyardWaterOffsets[4][2] = {{-3, 0}, {1, 0}, {-3, 1}, {1, 1}};
+const int32_t kShipyardWaterOffsets[kShipyardWaterOffsetCount][2] = {{-3, 0}, {1, 0}, {-3, 1}, {1, 1}};
 
 MapPosition Step(const MapPosition& p, int32_t d) {
     return {p.x + kRmgDirections[d][0], p.y + kRmgDirections[d][1], p.z};
@@ -37,7 +47,7 @@ ZoneConnection* FindConnection(TemplateZone& zone, int32_t destination) {
 // TRmgNoiseRegion (0x24) and its midpoints (0x10).
 struct NoiseRegion {
     ZoneBounds bounds;
-    int32_t corners[4];
+    int32_t corners[kCornerCount];
     int32_t variation;
 };
 struct NoiseMidpoints {
@@ -55,19 +65,23 @@ void SubdivideNoiseRegion(std::vector<NoiseRegion>& pending, const NoiseRegion& 
     };
     NoiseRegion part = region;
     part.bounds.minimumX = middleX, part.bounds.minimumY = middleY;
-    part.corners[0] = center, part.corners[1] = m.maxYValue, part.corners[2] = m.maxXValue;
+    part.corners[kCornerMinXMinY] = center, part.corners[kCornerMinXMaxY] = m.maxYValue,
+    part.corners[kCornerMaxXMinY] = m.maxXValue;
     push(part);
     part = region;
     part.bounds.minimumX = middleX, part.bounds.maximumY = middleY;
-    part.corners[0] = m.minYValue, part.corners[1] = center, part.corners[3] = m.maxXValue;
+    part.corners[kCornerMinXMinY] = m.minYValue, part.corners[kCornerMinXMaxY] = center,
+    part.corners[kCornerMaxXMaxY] = m.maxXValue;
     push(part);
     part = region;
     part.bounds.maximumX = middleX, part.bounds.minimumY = middleY;
-    part.corners[0] = m.minXValue, part.corners[2] = center, part.corners[3] = m.maxYValue;
+    part.corners[kCornerMinXMinY] = m.minXValue, part.corners[kCornerMaxXMinY] = center,
+    part.corners[kCornerMaxXMaxY] = m.maxYValue;
     push(part);
     part = region;
     part.bounds.maximumX = middleX, part.bounds.maximumY = middleY;
-    part.corners[1] = m.minXValue, part.corners[2] = m.minYValue, part.corners[3] = center;
+    part.corners[kCornerMinXMaxY] = m.minXValue, part.corners[kCornerMaxXMinY] = m.minYValue,
+    part.corners[kCornerMaxXMaxY] = center;
     push(part);
 }
 
@@ -83,16 +97,18 @@ void GenerateIslandMask(uint8_t* mask, int32_t width, int32_t height, Random& rn
         const ZoneBounds& b = patch.bounds;
         if (b.maximumY == b.minimumY + 1 && b.maximumX == b.minimumX + 1) {
             if (b.minimumX < 0 || b.minimumX >= height || b.minimumY < 0 || b.minimumY >= width) continue;
-            patch.corners[0] = std::min(std::max(patch.corners[0], 0), 255);
-            mask[b.minimumX * width + b.minimumY] = uint8_t(patch.corners[0]);
+            patch.corners[kCornerMinXMinY] = std::min(std::max(patch.corners[kCornerMinXMinY], 0), 255);
+            mask[b.minimumX * width + b.minimumY] = uint8_t(patch.corners[kCornerMinXMinY]);
             continue;
         }
         if (b.maximumX < 0 || b.maximumY < 0 || b.minimumX >= height || b.minimumY >= width) continue;
-        edges.minXValue = (patch.corners[1] + patch.corners[0]) / 2;
-        edges.minYValue = (patch.corners[2] + patch.corners[0]) / 2;
-        edges.maxXValue = (patch.corners[3] + patch.corners[2]) / 2;
-        edges.maxYValue = (patch.corners[3] + patch.corners[1]) / 2;
-        int32_t center = (patch.corners[3] + patch.corners[2] + patch.corners[1] + patch.corners[0]) / 4;
+        edges.minXValue = (patch.corners[kCornerMinXMaxY] + patch.corners[kCornerMinXMinY]) / 2;
+        edges.minYValue = (patch.corners[kCornerMaxXMinY] + patch.corners[kCornerMinXMinY]) / 2;
+        edges.maxXValue = (patch.corners[kCornerMaxXMaxY] + patch.corners[kCornerMaxXMinY]) / 2;
+        edges.maxYValue = (patch.corners[kCornerMaxXMaxY] + patch.corners[kCornerMinXMaxY]) / 2;
+        int32_t center = (patch.corners[kCornerMaxXMaxY] + patch.corners[kCornerMaxXMinY] +
+                          patch.corners[kCornerMinXMaxY] + patch.corners[kCornerMinXMinY]) /
+                         kCornerCount;
         const int32_t range = patch.variation;
         if (range > 1) {
             edges.minXValue += rng.Next() % range - range / 2;
@@ -113,15 +129,15 @@ void IslandMask(uint8_t* mask, int32_t width, int32_t height, Random& rng) { Gen
 // getRmgGuardValue 0x545e00 with g_rmgGuardThresholdLow/High 0x6823f0/0x682408, g_rmgGuardScaleLow/High
 // 0x682420/0x682438.
 int32_t RmgGuardValue(int32_t value, int32_t strength) {
-    static const int32_t kThresholdLow[6] = {50000, 2500, 1500, 1000, 500, 0};
-    static const int32_t kThresholdHigh[6] = {50000, 7500, 7500, 7500, 5000, 5000};
-    static const int32_t kScaleLow[6] = {0, 2, 3, 4, 6, 6};
-    static const int32_t kScaleHigh[6] = {0, 2, 3, 4, 4, 6};
-    if (uint32_t(strength) >= 6) throw NotReproduced{"guard strength"};
+    static const int32_t kThresholdLow[kRmgGuardStrengthCount] = {50000, 2500, 1500, 1000, 500, 0};
+    static const int32_t kThresholdHigh[kRmgGuardStrengthCount] = {50000, 7500, 7500, 7500, 5000, 5000};
+    static const int32_t kScaleLow[kRmgGuardStrengthCount] = {0, 2, 3, 4, 6, 6};
+    static const int32_t kScaleHigh[kRmgGuardStrengthCount] = {0, 2, 3, 4, 4, 6};
+    if (uint32_t(strength) >= uint32_t(kRmgGuardStrengthCount)) throw NotReproduced{"guard strength"};
     int32_t guardValue = 0;
     if (value > kThresholdLow[strength]) guardValue = (value - kThresholdLow[strength]) * kScaleLow[strength] / 4;
     if (value > kThresholdHigh[strength]) guardValue += (value - kThresholdHigh[strength]) * kScaleHigh[strength] / 4;
-    if (guardValue < 2000) return 0;
+    if (guardValue < kMinimumGuardValue) return 0;
     return guardValue;
 }
 
@@ -286,7 +302,7 @@ void Generator::FloodWaterZoneDistances(MapPosition position, int32_t zoneIndex)
         costs.pop_back();
         positions.pop_back();
         const uint32_t currentCost = Item(position).zonePathCost;
-        for (int32_t d = 0; d < 8; ++d) {
+        for (int32_t d = 0; d < kRmgDirectionCount; ++d) {
             const MapPosition next = Step(position, d);
             if (next.x < 0 || next.x >= width || next.y < 0 || next.y >= height) continue;
             MapCell& c = Item(next);
@@ -474,29 +490,29 @@ void Generator::OpenConnectionPath(MapPosition position, bool narrow) {
 }
 
 Object* Generator::CreateGuard(int32_t value, Zone& zone) {
-    uint8_t allowed[10];
+    uint8_t allowed[kRmgMonsterAlignments];
     const TemplateZone& tz = *zone.templateZone;
     if (tz.guardsMatchZone && zone.alignment != -1) {
         std::fill(std::begin(allowed), std::end(allowed), uint8_t(0));
-        if (uint32_t(zone.alignment + 1) >= 10) throw NotReproduced{"alignment"};
+        if (uint32_t(zone.alignment + 1) >= uint32_t(kRmgMonsterAlignments)) throw NotReproduced{"alignment"};
         allowed[zone.alignment + 1] = 1;
     } else {
         std::copy(std::begin(tz.allowedMonsters), std::end(tz.allowedMonsters), allowed);
     }
-    int32_t indices[145];
+    int32_t indices[kRmgCreatureCount];
     std::fill(std::begin(indices), std::end(indices), -1);
     const std::vector<Prototype*>& monsters = prototypes[kObjMonster];
     for (size_t i = 0; i < monsters.size(); ++i) {
         const int32_t subtype = monsters[i]->type->subtype;
-        if (uint32_t(subtype) >= 145) throw NotReproduced{"monster subtype"};
+        if (uint32_t(subtype) >= uint32_t(kRmgCreatureCount)) throw NotReproduced{"monster subtype"};
         indices[subtype] = int32_t(i);
     }
-    int32_t eligible = 0, creature = 145;
-    if (mapVersion < 1)
-        while (--creature >= 118) indices[creature] = -1;
+    int32_t eligible = 0, creature = kRmgCreatureCount;
+    if (mapVersion < kMapAb)
+        while (--creature >= kRmgRoeCreatureCount) indices[creature] = -1;
     for (--creature; creature >= 0; --creature) {
         const game::CreatureInfo& c = Creature(creature);
-        if (uint32_t(c.town + 1) >= 10) throw NotReproduced{"creature town"};
+        if (uint32_t(c.town + 1) >= uint32_t(kRmgMonsterAlignments)) throw NotReproduced{"creature town"};
         if ((c.advMapHigh + c.advMapLow) / 2 * c.aiValue <= value && value <= c.aiValue * 100 && c.level >= 0 &&
             allowed[c.town + 1])
             ++eligible;
@@ -505,7 +521,7 @@ Object* Generator::CreateGuard(int32_t value, Zone& zone) {
     }
     if (!eligible) return nullptr;
     int32_t chosen = rng.Next() % eligible;
-    for (creature = 144; creature >= 0; --creature)
+    for (creature = kRmgCreatureCount - 1; creature >= 0; --creature)
         if (indices[creature] >= 0 && --chosen < 0) break;
     if (creature < 0) throw NotReproduced{"guard rank past the prototypes"};
     Prototype* p = monsters[size_t(indices[creature])];
@@ -520,7 +536,7 @@ Object* Generator::CreateGuard(int32_t value, Zone& zone) {
     Object* o = NewObject(p, ObjectKind::Monster);
     o->objectId = nextObjectId++;
     o->count = count;
-    o->disposition = 3;
+    o->disposition = kDispositionHostile;
     return o;
 }
 
@@ -566,7 +582,7 @@ void Generator::MarkBorderObjectArea(MapPosition position, int32_t color) {
             MapCell& c = Item(x, y, position.z);
             if (c.objects.empty()) {
                 c.SetObstacleFill(true);
-                c.guardColor = uint8_t(color & 15);
+                c.guardColor = uint8_t(color & kRmgGuardColorMask);
                 c.connectionPresent = true;
             }
         }
@@ -651,7 +667,7 @@ void Generator::FloodConnectionRegion(MapPosition position) {
     while (!open.empty()) {
         position = open.back();
         open.pop_back();
-        for (int32_t d = 0; d < 8; d += 2) {
+        for (int32_t d = 0; d < kRmgDirectionCount; d += kRmgCardinalStep) {
             const MapPosition n = Step(position, d);
             if (n.x < 0 || n.x >= width || n.y < 0 || n.y >= height) continue;
             MapCell& c = Item(n);
@@ -673,13 +689,13 @@ bool Generator::CanPlaceShipyard(MapPosition position) {
             if (c.objectEntrance || !c.IsPassable()) return false;
         }
     int32_t offset;
-    for (offset = 0; offset < 4; ++offset) {
+    for (offset = 0; offset < kShipyardWaterOffsetCount; ++offset) {
         n = {position.x + kShipyardWaterOffsets[offset][0], position.y + kShipyardWaterOffsets[offset][1], position.z};
         if (n.x < 0 || n.x >= width) continue;
         const MapCell& c = Item(n);
         if (c.terrain == kTerrainWater && c.pathClearance) break;
     }
-    if (offset == 4) return false;
+    if (offset == kShipyardWaterOffsetCount) return false;
     n = position;
     if (kShipyardWaterOffsets[offset][0] < 0) ++n.x;
     else n.x -= 3;
@@ -691,11 +707,11 @@ void Generator::FloodShipyardWater(Object* shipyard) {
     const MapPosition s = shipyard->position;
     MapPosition water;
     int32_t offset = 0;
-    for (; offset < 4; ++offset) {
+    for (; offset < kShipyardWaterOffsetCount; ++offset) {
         water = {s.x + kShipyardWaterOffsets[offset][0], s.y + kShipyardWaterOffsets[offset][1], s.z};
         if (water.x >= 0 && water.x < width && Item(water).terrain == kTerrainWater) break;
     }
-    if (offset != 4) FloodConnectionRegion(water);
+    if (offset != kShipyardWaterOffsetCount) FloodConnectionRegion(water);
 }
 
 bool Generator::CreateShipyardConnection(Zone& source, ZoneConnection& connection) {
@@ -812,7 +828,7 @@ bool Generator::CreateSubterraneanGate(Zone& source, ZoneConnection& connection)
         MapCell& c = Item(at);
         if (!c.objects.empty()) return;
         if (!c.connectionPresent) c.pathClearance = false, c.obstacleFill = true;
-        c.guardColor = uint8_t(color & 15);
+        c.guardColor = uint8_t(color & kRmgGuardColorMask);
         c.connectionPresent = true;
     };
     if (connection.placeBorderObjects) {
@@ -882,7 +898,7 @@ bool Generator::PlaceMonolithBorderGuard(MapPosition position, Zone& zone) {
         for (const Point& o : offsets) {
             MapCell& n = Item(position.x + o.x, position.y + o.y, position.z);
             n.SetObstacleFill(true);
-            n.guardColor = uint8_t(color & 15);
+            n.guardColor = uint8_t(color & kRmgGuardColorMask);
             n.connectionPresent = true;
         }
     return color >= 0;

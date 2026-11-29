@@ -1,6 +1,7 @@
 #include "h3/map/h3m_library.h"
 
 #include "h3/core/crt.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::map {
 
@@ -120,7 +121,7 @@ private:
 
 uint64_t Bits48(const uint8_t* b) {  // bit i = byte i >> 3, bit i & 7
     uint64_t v = 0;
-    for (int i = 0; i < 6; ++i) v |= uint64_t(b[i]) << (8 * i);
+    for (int i = 0; i < kTemplateMaskHeight; ++i) v |= uint64_t(b[i]) << (8 * i);
     return v;
 }
 
@@ -181,12 +182,12 @@ int ParseObjectType(const char* line, ObjectTypeRecord& rec, ObjectImageRegistry
     // columns from the right.
     rec.entrances = entrances & ~rec.passability & kMask48;
     rec.hasEntrance = rec.entrances != 0;
-    rec.entranceX = 8;  // [0x640288], [0x64028c]
-    rec.entranceY = 6;
+    rec.entranceX = kTemplateMaskWidth;  // [0x640288], [0x64028c]
+    rec.entranceY = kTemplateMaskHeight;
     if (rec.hasEntrance)
         for (int row = 0, found = 0; !found; ++row)
-            for (int col = 0; col < 8; ++col)
-                if ((rec.entrances >> (0x2F - 8 * row - col)) & 1) {
+            for (int col = 0; col < kTemplateMaskWidth; ++col)
+                if ((rec.entrances >> (kTemplateMaskCells - 1 - kTemplateMaskWidth * row - col)) & 1) {
                     rec.entranceX = col;
                     rec.entranceY = row;
                     found = 1;
@@ -231,7 +232,7 @@ ObjectTemplate MakeLibraryTemplate(const ObjectTypeRecord& rec, const ObjectImag
     t.passability = rec.passability & kMask48;
     t.shadow = rec.shadow & kMask48;
     t.entrances = rec.entrances & kMask48;
-    t.terrains = rec.editorTerrains & 0x3FF;
+    t.terrains = rec.editorTerrains & ((1 << content::IdTraits<content::Terrain>::kOriginalCount) - 1);  // bitset<10>
     t.type = rec.type;
     t.subtype = rec.subtype;
     t.flat = rec.flat;

@@ -86,7 +86,30 @@ void VisitFields(H& h, V&& v) {
 
 constexpr int kSpellbookSlot = 17;
 constexpr int kCatapultSlot = 16;
-constexpr int kMaxSecondarySkills = 8;  // giveSS: CMP [this+0x101], 8
+constexpr int kMisc5Slot = 18;          // the fifth misc slot (SoD)
+constexpr int32_t kSoDMap = 2;          // HeroWorld::mapKind: 0 RoE, 1 AB, 2 SoD
+constexpr int8_t kMineLighthouse = 100;  // HeroWorld::Mine::type of a lighthouse
+
+using A = content::ArtifactId;
+using content::Raw;
+constexpr int kSpellbook = Raw(A::Spellbook), kSpellScroll = Raw(A::SpellScroll), kCatapult = Raw(A::Catapult),
+              kBallistaArtifact = Raw(A::Ballista), kFirstAidTentArtifact = Raw(A::FirstAidTent),
+              kEquestriansGloves = Raw(A::EquestriansGloves),
+              kNecklaceOfOceanGuidance = Raw(A::NecklaceOfOceanGuidance),
+              kBootsOfSpeed = Raw(A::BootsOfSpeed), kSeaCaptainsHat = Raw(A::SeaCaptainsHat),
+              kTitansThunder = Raw(A::TitansThunder);
+constexpr int32_t kBallista = Raw(content::CreatureId::Ballista),
+                  kFirstAidTent = Raw(content::CreatureId::FirstAidTent),
+                  kAirElemental = Raw(content::CreatureId::AirElemental),
+                  kWaterElemental = Raw(content::CreatureId::WaterElemental);
+constexpr int kLogistics = Raw(content::SecondarySkill::Logistics),
+              kNavigation = Raw(content::SecondarySkill::Navigation);
+constexpr int kExpert = Raw(content::SecondarySkillLevel::Expert);
+constexpr int kKnowledge = Raw(content::PrimarySkill::Knowledge);
+constexpr int32_t kSkillSpecialty = Raw(content::SpecialtyType::Skill),
+                  kCreatureSpecialty = Raw(content::SpecialtyType::CreatureLevel);
+constexpr int kSolmyr = Raw(content::HeroId::Solmyr), kYog = Raw(content::HeroId::Yog);
+constexpr int kCastleTown = Raw(content::TownType::Castle);
 
 // The nibble table 0x67729c (0x6762bc) that bitset::count uses: the number of set bits.
 int BitCount(uint32_t m) {
@@ -160,8 +183,8 @@ bool EquipArtifact(HeroState& h, const HeroArtifact& art, int slot, const HeroTa
         return false;
     }
     h.bodyArtifacts[slot] = art;
-    if (art.id == 135 && h.bodyArtifacts[kSpellbookSlot].id == -1)  // Titan's Thunder brings a spellbook
-        EquipArtifact(h, HeroArtifact{0, -1}, kSpellbookSlot, t, w);
+    if (art.id == kTitansThunder && h.bodyArtifacts[kSpellbookSlot].id == -1)  // Titan's Thunder brings a spellbook
+        EquipArtifact(h, HeroArtifact{kSpellbook, -1}, kSpellbookSlot, t, w);
     const ArtifactInfo& info = Art(t, art.id);
     const HeroConstants& c = *t.constants;
     bool spells = false;  // the stack byte [EBP+0xf] (the slot argument's top byte)
@@ -170,7 +193,7 @@ bool EquipArtifact(HeroState& h, const HeroArtifact& art, int slot, const HeroTa
         bool first = false;
         for (int part = 0; part < kArtifactCount; ++part) {
             if (!InCombination(combo, part)) continue;
-            for (int k = 0; k < 4; ++k)  // SoD_SP's FixPrimaryOverflow: 0x4e2d73
+            for (int k = 0; k < kPrimarySkillCount; ++k)  // SoD_SP's FixPrimaryOverflow: 0x4e2d73
                 h.primarySkill[k] = mod::AddPrimary(h.primarySkill[k], int8_t(c.artifactPrimary[part][k]));
             if (!spells) spells = Art(t, part).grantsSpells != 0;
             const int32_t pos = Art(t, part).position;
@@ -180,7 +203,7 @@ bool EquipArtifact(HeroState& h, const HeroArtifact& art, int slot, const HeroTa
                 ++h.blockedSlots[pos];
         }
     }
-    for (int k = 0; k < 4; ++k)  // SoD_SP's FixPrimaryOverflow: 0x4e2dfe
+    for (int k = 0; k < kPrimarySkillCount; ++k)  // SoD_SP's FixPrimaryOverflow: 0x4e2dfe
         h.primarySkill[k] = mod::AddPrimary(h.primarySkill[k], int8_t(c.artifactPrimary[art.id][k]));
     if (spells || info.grantsSpells) UpdateAvailableSpells(h, t);
     return true;
@@ -204,7 +227,7 @@ std::optional<double> IntelligencePower(const HeroState& h, const HeroTables& t)
     if (level > 0) {
         if (h.id < 0 || size_t(h.id) >= t.specialties->size()) return std::nullopt;
         const HeroSpecialty& sp = (*t.specialties)[size_t(h.id)];
-        if (sp.type == 0 && sp.bonusId == kIntelligenceSkill)  // the Intelligence specialty
+        if (sp.type == kSkillSpecialty && sp.bonusId == kIntelligenceSkill)  // the Intelligence specialty
             f = float((double(float(h.level)) * double(kLogisticsPerLevel) + double(kOne)) * double(f));
     }
     return double(f) + double(kOne);  // returned on the x87 stack, not rounded to a float
@@ -269,8 +292,8 @@ HeroExeData HeroExeData::Rus() {
 }
 
 bool LoadHeroConstants(const res::ExeImage& exe, const HeroExeData& data, HeroConstants& out) {
-    const uint8_t* intel = exe.At(data.intelligence - 128 * 4, 256 * 4);
-    const uint8_t* logi = exe.At(data.logistics - 128 * 4, 256 * 4);
+    const uint8_t* intel = exe.At(data.intelligence - 128 * 4, kSignedByteWindow * 4);
+    const uint8_t* logi = exe.At(data.logistics - 128 * 4, kSignedByteWindow * 4);
     const uint8_t* prim = exe.At(data.artifactPrimary, sizeof out.artifactPrimary);
     const uint8_t* up = exe.At(data.creatureUpgrades, sizeof out.creatureUpgrades);
     const uint8_t* terrain = exe.At(data.terrainCost - HeroConstants::kTerrainCostWindow * 4, sizeof out.terrainCost);
@@ -295,7 +318,7 @@ int LearnSecondarySkill(HeroState& h, int skill, int increase) {
         h.secSkillPosition[skill] = int8_t(uint8_t(h.secSkillCount) + 1);
         ++h.secSkillCount;
     }
-    if (level > 3) level = 3;
+    if (level > kExpert) level = kExpert;
     return level - old;
 }
 
@@ -326,14 +349,14 @@ void InitializeHero(HeroState& h, int16_t id, const HeroTables& t, Random& rng) 
     const char* src = info.name.c_str();
     const size_t len = strnlen(src, sizeof h.name);
     for (size_t k = 0; k < sizeof h.name; ++k) h.name[k] = k < len ? src[k] : '\0';
-    h.name[12] = '\0';
+    h.name[kHeroNameSize - 1] = '\0';
     h.heroClass = info.heroClass;
     h.secSkillCount = 0;
     const HeroClassInfo& cls = (*t.classes)[size_t(h.heroClass)];
-    for (int k = 0; k < 4; ++k) h.primarySkill[k] = int8_t(cls.primaryStart[k]);
-    for (int k = 0; k < 2; ++k)
+    for (int k = 0; k < kPrimarySkillCount; ++k) h.primarySkill[k] = int8_t(cls.primaryStart[k]);
+    for (int k = 0; k < kHeroStartingSkills; ++k)
         if (info.skill[k][0] != -1) LearnSecondarySkill(h, info.skill[k][0], info.skill[k][1]);
-    if (info.hasSpellbook) h.bodyArtifacts[kSpellbookSlot].id = 0;  // only the id: the second dword stays -1
+    if (info.hasSpellbook) h.bodyArtifacts[kSpellbookSlot].id = kSpellbook;  // only the id: the second dword stays -1
     if (info.startingSpell != -1) {
         h.learnedSpells[info.startingSpell] = 1;
         h.availableSpells[info.startingSpell] = 1;
@@ -343,19 +366,20 @@ void InitializeHero(HeroState& h, int16_t id, const HeroTables& t, Random& rng) 
     const float scaled = float(double(float(r1)) * double(cls.aggression));
     const int r2 = rng.Range(100, 125);
     h.aiAggressiveness = float(double(scaled) / double(float(r2)));
-    h.bodyArtifacts[kCatapultSlot].id = 3;  // the catapult (only the id)
+    h.bodyArtifacts[kCatapultSlot].id = kCatapult;  // only the id
     for (int32_t& type : h.armyTypes) type = -1;  // the counts stay
     h.destY = -1;
     h.destX = -1;
     h.level = 1;
     // Spell points: Knowledge (1..99) * 10 * (1 + Intelligence), the Intelligence specialty multiplies by 1.05.
-    const int8_t knowledge = h.primarySkill[3];
+    const int8_t knowledge = h.primarySkill[kKnowledge];
     const int k = knowledge > 99 ? 99 : (knowledge > 0 ? knowledge : 1);
-    const int8_t intelligence = h.secSkill[24];
+    const int8_t intelligence = h.secSkill[kIntelligenceSkill];
     float factor = t.constants->intelligence[intelligence + 128];
     if (intelligence > 0) {
         const HeroSpecialty& spec = (*t.specialties)[size_t(h.id)];
-        if (spec.type == 0 && spec.bonusId == 24) factor = float(double(factor) * double(kIntelligenceSpecialty));
+        if (spec.type == kSkillSpecialty && spec.bonusId == kIntelligenceSkill)
+            factor = float(double(factor) * double(kIntelligenceSpecialty));
     }
     h.spellPoints = int16_t(Ftol((double(factor) + double(kOne)) * double(float(k * 10))));
     h.maxMovement = 0;
@@ -378,27 +402,31 @@ void InitializeHero(HeroState& h, int16_t id, const HeroTables& t, Random& rng) 
 
 int32_t CreatureTypeCount(const HeroState& h, int32_t type) {
     int32_t count = 0;
-    for (int slot = 0; slot < 7; ++slot)
+    for (int slot = 0; slot < kArmySlotCount; ++slot)
         if (h.armyTypes[slot] == type && h.armyCounts[slot] > 0) ++count;
     return count;
 }
 
 void UpgradeCreatures(HeroState& h, int32_t from, int32_t to) {
-    for (int slot = 0; slot < 7; ++slot)
+    for (int slot = 0; slot < kArmySlotCount; ++slot)
         if (h.armyTypes[slot] == from) h.armyTypes[slot] = to;
 }
 
-bool WearsArtifact(const HeroState& h, int artifact, const HeroTables& t) {
-    if (artifact == 0) return h.bodyArtifacts[kSpellbookSlot].id == 0;
-    for (const HeroArtifact& a : h.bodyArtifacts)
-        if (a.id == artifact) return true;
+bool WearsArtifact(const HeroArtifact* body, size_t slots, int artifact, const HeroTables& t) {
+    if (artifact == kSpellbook) return body[kSpellbookSlot].id == kSpellbook;
+    for (size_t k = 0; k < slots; ++k)
+        if (body[k].id == artifact) return true;
     const int32_t combo = Art(t, artifact).partOfCombo;
     if (combo == -1) return false;
-    return WearsArtifact(h, t.combinations[combo].id, t);
+    return WearsArtifact(body, slots, t.combinations[combo].id, t);
+}
+
+bool WearsArtifact(const HeroState& h, int artifact, const HeroTables& t) {
+    return WearsArtifact(h.bodyArtifacts, std::size(h.bodyArtifacts), artifact, t);
 }
 
 bool CanPlaceArtifact(const HeroState& h, int artifact, int slot, const HeroTables& t, const HeroWorld& w) {
-    if (!w.rus && w.mapKind < 2 && slot == 18) return false;  // ENG: no fifth misc slot on RoE/AB maps
+    if (!w.rus && w.mapKind < kSoDMap && slot == kMisc5Slot) return false;  // ENG: no fifth misc slot on RoE/AB maps
     int count = 1;
     if (slot == -1) {
         slot = 0;
@@ -418,7 +446,7 @@ void UpdateAvailableSpells(HeroState& h, const HeroTables& t) {
     };
     for (const HeroArtifact& a : h.bodyArtifacts) {
         if (a.id == -1) continue;
-        if (a.id == 1) {  // a spell scroll
+        if (a.id == kSpellScroll) {
             h.availableSpells[a.extra] = 1;
             continue;
         }
@@ -432,10 +460,11 @@ void UpdateAvailableSpells(HeroState& h, const HeroTables& t) {
 }
 
 GiveArtifactResult GiveArtifact(HeroState& h, const HeroArtifact& art, const HeroTables& t, const HeroWorld& w) {
-    const bool player = h.owner >= 0 && h.owner < 8;
+    const bool player = h.owner >= 0 && h.owner < kPlayerCount;
     GiveArtifactResult result;
     if (EquipArtifact(h, art, -1, t, w)) {
-        if ((w.rus || w.mapKind >= 2) && Art(t, art.id).partOfCombo != -1 && player) return GiveArtifactResult::NotModelled;
+        if ((w.rus || w.mapKind >= kSoDMap) && Art(t, art.id).partOfCombo != -1 && player)
+            return GiveArtifactResult::NotModelled;
         result = GiveArtifactResult::Body;
     } else {
         const int added = AddToBackpack(h, art);
@@ -452,12 +481,12 @@ int32_t CreatureUpgrade(int32_t creature, const HeroTables& t) {
     if (c.town == -1) return -1;
     const int32_t* table = t.constants->creatureUpgrades;
     int32_t level = c.level;
-    if (creature != table[c.town * 14 + c.level]) {
-        level = c.level + 7;
-        if (creature != table[c.town * 14 + level]) return -1;
+    if (creature != table[c.town * kTownCreatureCount + c.level]) {
+        level = c.level + kDwellingLevelCount;
+        if (creature != table[c.town * kTownCreatureCount + level]) return -1;
     }
-    if (level < 0 || level >= 7) return -1;
-    return table[c.town * 14 + level + 7];
+    if (level < 0 || level >= kDwellingLevelCount) return -1;
+    return table[c.town * kTownCreatureCount + level + kDwellingLevelCount];
 }
 
 std::optional<int32_t> SeaMovement(const MovementTable& mv, int32_t navigation) {
@@ -470,36 +499,36 @@ std::optional<int32_t> SeaMovement(const MovementTable& mv, int32_t navigation) 
 }
 
 std::optional<int32_t> CalcMaxMovement(const HeroState& h, const HeroTables& t, const HeroWorld& w) {
-    if (h.flags & 0x1000000u) return 1000000;  // the speed cheat
+    if (h.flags & kHeroFlagSpeedCheat) return 1000000;
     const MovementTable& mv = *t.movement;
     // The specialty is read only where the original reads it (a creature in the army, a skill level above 0).
     auto spec = [&]() -> const HeroSpecialty& { return (*t.specialties)[size_t(h.id)]; };
     uint32_t total;  // 32-bit wrapping arithmetic as in the original
-    if ((h.flags >> 18) & 1) {
+    if ((h.flags >> kHeroInBoatBit) & 1) {
         // In a boat.
-        const int8_t navigation = h.secSkill[5];
+        const int8_t navigation = h.secSkill[kNavigation];
         const std::optional<int32_t> sea = SeaMovement(mv, navigation);
         if (!sea) return std::nullopt;
         uint32_t base = uint32_t(*sea);
-        if (navigation > 0 && spec().type == 0 && spec().bonusId == 5)
+        if (navigation > 0 && spec().type == kSkillSpecialty && spec().bonusId == kNavigation)
             base += uint32_t(int32_t(uint32_t(int32_t(h.level)) * uint32_t(mv.sea[0])) / 20);
         total = base;
         if (h.owner != -1) {
             // game::mineTypesOwned(owner, 100): the owner's lighthouses.
             uint32_t lighthouses = 0;
             for (const HeroWorld::Mine& m : w.mines)
-                if (m.owner == h.owner && m.type == 100) ++lighthouses;
+                if (m.owner == h.owner && m.type == kMineLighthouse) ++lighthouses;
             total = lighthouses * uint32_t(mv.bonus[5]) + base;
         }
         // getMobility inlines isWieldingArtifact for these ids (other than 0: the same result).
-        if (WearsArtifact(h, 123, t)) total += uint32_t(mv.bonus[5]);  // Sea Captain's Hat
+        if (WearsArtifact(h, kSeaCaptainsHat, t)) total += uint32_t(mv.bonus[5]);
         // Every Castle with a lighthouse, of any owner; SoD_SP's MovementBugs (LoHook 0x4e4d40): only the hero's
         // owner's.
         for (const HeroWorld::Town& town : w.towns)
-            if (town.type == 0 && mod::LighthouseCounts(town.owner, h.owner) &&
+            if (town.type == kCastleTown && mod::LighthouseCounts(town.owner, h.owner) &&
                 ((town.built[0] & kLighthouseMask[0]) | (town.built[1] & kLighthouseMask[1])) != 0)
                 total += uint32_t(mv.bonus[5]);
-        if (WearsArtifact(h, 71, t)) total += uint32_t(mv.bonus[2]);   // Necklace of Ocean Guidance
+        if (WearsArtifact(h, kNecklaceOfOceanGuidance, t)) total += uint32_t(mv.bonus[2]);
     } else {
         int32_t slowest = 20;
         for (const int32_t type : h.armyTypes) {
@@ -514,26 +543,28 @@ std::optional<int32_t> CalcMaxMovement(const HeroState& h, const HeroTables& t, 
                 if (!row) return std::nullopt;
                 speed = *row;
             }
-            if (spec().type == 1) {  // a creature specialty: +1 to the creature and its upgrade
+            if (spec().type == kCreatureSpecialty) {  // +1 to the creature and its upgrade
                 const int32_t bonus = spec().bonusId;
                 if (type == bonus) {
                     ++speed;
-                } else if (bonus != 0x92) {
-                    const int32_t up = w.mapKind == 0 && bonus >= 0x70 && bonus <= 0x73 ? -1 : CreatureUpgrade(bonus, t);
+                } else if (bonus != kBallista) {
+                    const int32_t up =
+                        w.mapKind == 0 && bonus >= kAirElemental && bonus <= kWaterElemental ? -1
+                                                                                               : CreatureUpgrade(bonus, t);
                     if (type == up) ++speed;
                 }
             }
             if (speed < slowest) slowest = speed;
         }
         if (slowest < 0) return std::nullopt;
-        const int8_t logistics = h.secSkill[2];
+        const int8_t logistics = h.secSkill[kLogistics];
         float factor = t.constants->logistics[logistics + 128];
-        if (logistics > 0 && spec().type == 0 && spec().bonusId == 2)
+        if (logistics > 0 && spec().type == kSkillSpecialty && spec().bonusId == kLogistics)
             factor = float((double(float(h.level)) * double(kLogisticsPerLevel) + double(kOne)) * double(factor));
         total = uint32_t(Ftol((double(factor) + double(kOne)) * double(float(mv.land[slowest]))));
-        if (WearsArtifact(h, 98, t)) total += uint32_t(mv.bonus[1]);  // Boots of Speed
-        if (WearsArtifact(h, 70, t)) total += uint32_t(mv.bonus[0]);  // Equestrian's Gloves
-        if (h.flags & 2) total += uint32_t(mv.bonus[4]);      // stables
+        if (WearsArtifact(h, kBootsOfSpeed, t)) total += uint32_t(mv.bonus[1]);
+        if (WearsArtifact(h, kEquestriansGloves, t)) total += uint32_t(mv.bonus[0]);
+        if (h.flags & kHeroFlagStables) total += uint32_t(mv.bonus[4]);
     }
     // Computer players 0..5 (sic) above difficulty 2.
     if (h.owner >= 0 && h.owner < 6 && !w.players[size_t(h.owner)].isHuman && w.difficulty > 2) {
@@ -545,8 +576,9 @@ std::optional<int32_t> CalcMaxMovement(const HeroState& h, const HeroTables& t, 
 
 bool SetRandomHeroArmies(HeroState& h, int hero, bool oneUnit, const HeroTables& t, const HeroWorld& w, Random& rng) {
     const HeroInfo* info = &(*t.heroes)[size_t(hero)];
-    if (w.campaign && hero == 45 && w.bigCampaignIndex == 14 && w.campaignMapIndex != 0) info = &(*t.heroes)[96];
-    for (int k = 0; k < 7; ++k) {
+    if (w.campaign && hero == kSolmyr && w.bigCampaignIndex == 14 && w.campaignMapIndex != 0)
+        info = &(*t.heroes)[kYog];
+    for (int k = 0; k < kArmySlotCount; ++k) {
         h.armyTypes[k] = -1;
         h.armyCounts[k] = 0;
     }
@@ -559,8 +591,8 @@ bool SetRandomHeroArmies(HeroState& h, int hero, bool oneUnit, const HeroTables&
     int slot = 1;
     if (rng.Range(1, 100) <= 88) {
         const int32_t type = info->armyType[1];
-        if (type == 146 || type == 147) {  // a ballista or a first aid tent: the war machine artifact
-            const HeroArtifact art{type == 146 ? 4 : 6, -1};
+        if (type == kBallista || type == kFirstAidTent) {  // a ballista or a first aid tent: the war machine artifact
+            const HeroArtifact art{type == kBallista ? kBallistaArtifact : kFirstAidTentArtifact, -1};
             if (GiveArtifact(h, art, t, w) == GiveArtifactResult::NotModelled) return false;
         } else if (type != -1) {
             h.armyTypes[1] = type;
@@ -599,12 +631,12 @@ bool GiveArmy(uint8_t* army, size_t size, int32_t type, int32_t count, int32_t s
         return true;
     }
     if (size < 0x38) return false;
-    for (uint64_t i = 0; i < 7; ++i)
+    for (uint64_t i = 0; i < kArmySlotCount; ++i)
         if (get(i * 4) == type) {
             put(kCounts + i * 4, int32_t(uint32_t(get(kCounts + i * 4)) + uint32_t(count)));
             return true;
         }
-    for (uint64_t j = 0; j < 7; ++j)
+    for (uint64_t j = 0; j < kArmySlotCount; ++j)
         if (get(j * 4) < 0) {
             put(j * 4, type);
             put(kCounts + j * 4, count);

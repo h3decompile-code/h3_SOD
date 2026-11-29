@@ -1,0 +1,32 @@
+{
+  "mod.name": "Аккуратные панели",
+  "mod.description": "Небольшие дополнения к экрану карты: дневной доход королевства в полосе ресурсов, задержка подсказок, громкость щелчка и клавиша, скрывающая дополнительные панели.",
+
+  "group.resourceBar": "Полоса ресурсов",
+  "group.hints": "Подсказки и звуки",
+  "group.keys": "Клавиши",
+
+  "option.showIncome.label": "Показывать дневной доход",
+  "option.showIncome.hint": "Полоса ресурсов показывает, сколько каждого ресурса королевство получает в день. Оригинал показывает только запасы.",
+  "option.incomeStyle.label": "Вид дохода",
+  "option.incomeStyle.hint": "«Кратко» показывает +1500 только после золота; «Полностью» — дневной доход каждого ресурса.",
+  "option.incomeStyle.value.compact": "Кратко",
+  "option.incomeStyle.value.full": "Полностью",
+  "option.extraPanels.label": "Дополнительные панели",
+  "option.extraPanels.hint": "Какие дополнительные панели показываются над полосой ресурсов.",
+  "option.extraPanels.value.income": "Доход",
+  "option.extraPanels.value.date": "Дата",
+  "option.extraPanels.value.armyStrength": "Сила армии",
+  "option.extraPanels.value.weekName": "Название недели",
+  "option.panelFadeTime.label": "Время плавного появления и исчезновения дополнительных панелей над полосой ресурсов",
+  "option.panelFadeTime.hint": "Сколько времени дополнительные панели появляются и исчезают при показе и скрытии. 0: сразу.",
+  "option.hintDelay.label": "Задержка подсказки",
+  "option.hintDelay.hint": "Сколько мышь должна простоять над объектом, прежде чем строка состояния покажет подсказку.",
+  "option.clickVolume.label": "Громкость щелчка",
+  "option.clickVolume.hint": "Громкость звука нажатия кнопки относительно громкости эффектов.",
+  "option.highlightColour.label": "Цвет выделения",
+  "option.highlightColour.hint": "Цвет чисел, изменившихся со вчерашнего дня.",
+  "option.toggleKey.label": "Скрыть доп. панели",
+  "option.toggleKey.hint": "Эта клавиша показывает или скрывает дополнительные панели на экране карты.",
+  "option.drawBounds.label": "Рамки панелей (отладка)"
+}

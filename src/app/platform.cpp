@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "h3/ui/sprite.h"
+#include "h3/content/text.h"
 
 namespace app {
 
@@ -97,7 +98,7 @@ bool Platform::Create(const char* title, int scale, bool visible) {
             if (log) log("output: " + Describe(output) + " (" + gpu_->Info() + ", dpi " + std::to_string(dpi) + ")");
         } else {
             // The fallback: the GDI output in its fixed, DPI-unaware window as without the option.
-            if (log) log("output: d3d11 unavailable (" + error + "), using gdi");
+            if (log) log(h3::content::CoreText("output.d3d11Unavailable", {{"error", error}}));
             output.mode = OutputMode::kGdi;
             if (h) DestroyWindow(h);
             hwnd_ = h = nullptr;
@@ -408,9 +409,9 @@ void Platform::Feed(unsigned winMsg, long lParam) {
     }
 }
 
-long __stdcall Platform::WndProc(void* hwnd, unsigned msg, unsigned wp, long lp) {
+intptr_t __stdcall Platform::WndProc(void* hwnd, unsigned msg, uintptr_t wp, intptr_t lp) {
     if (g_platform && g_platform->hwnd_ == hwnd) return g_platform->Handle(msg, wp, lp);
-    return long(DefWindowProcA(static_cast<HWND>(hwnd), msg, wp, lp));
+    return intptr_t(DefWindowProcA(static_cast<HWND>(hwnd), msg, wp, lp));
 }
 
 // appWndProc GOG 0x4f7c00's role: the keyboard and mouse messages go to the input manager (keyboardMessageHandler
@@ -426,13 +427,13 @@ long __stdcall Platform::WndProc(void* hwnd, unsigned msg, unsigned wp, long lp)
 // not ported: mouseManager::showSystemCursor GOG 0x50da20 — the platform hides the system cursor itself
 // not ported: WM_QUIT's shutDown — App::Run ends the game
 // WM_COMMAND: appCommand GOG 0x4f8060 (h3/ui/menubar.h), `command`'s, run by Pump after the dispatch.
-long Platform::Handle(unsigned msg, unsigned wp, long lp) {
+intptr_t Platform::Handle(unsigned msg, uintptr_t wp, intptr_t lp) {
     switch (msg) {
     case WM_CLOSE:
         closePending_ = true;
         return 0;
     case WM_COMMAND:
-        commands_.push_back(wp);
+        commands_.push_back(unsigned(wp));
         return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -488,7 +489,7 @@ long Platform::Handle(unsigned msg, unsigned wp, long lp) {
             if (!(lp & (1 << 30))) SetFullscreen(!fullscreen_);
             return 0;
         }
-        Feed(msg == WM_SYSKEYDOWN ? WM_KEYDOWN : msg == WM_SYSKEYUP ? WM_KEYUP : msg, lp);
+        Feed(msg == WM_SYSKEYDOWN ? WM_KEYDOWN : msg == WM_SYSKEYUP ? WM_KEYUP : msg, long(lp));
         return 0;
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN:
@@ -511,7 +512,7 @@ long Platform::Handle(unsigned msg, unsigned wp, long lp) {
     default:
         break;
     }
-    return long(DefWindowProcA(static_cast<HWND>(hwnd_), msg, wp, lp));
+    return intptr_t(DefWindowProcA(static_cast<HWND>(hwnd_), msg, wp, lp));
 }
 
 void Platform::RunScript() {
@@ -570,6 +571,7 @@ void Platform::RunScript() {
 void Platform::Pump() {
     if (headless) {
         if (feeder) feeder();
+        if (onPump) onPump();
         if (quit) throw QuitRequested{};
         return;
     }
@@ -591,6 +593,7 @@ void Platform::Pump() {
         closePending_ = false;  // (the question's own dialog pumps here again)
         if (!closeQuestion || closeQuestion()) quit = true;
     }
+    if (onPump) onPump();
     if (quit) throw QuitRequested{};
     // The game's loops poll; an idle round gives the processor back.
     if (!any && (!input || input->head == input->tail)) Sleep(1);

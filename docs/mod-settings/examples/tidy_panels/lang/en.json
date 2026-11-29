@@ -1,0 +1,32 @@
+{
+  "mod.name": "Tidy Panels",
+  "mod.description": "Small additions to the adventure screen: the kingdom's daily income in the resource bar, hint delay, click volume and a key to hide the extra panels.",
+
+  "group.resourceBar": "Resource bar",
+  "group.hints": "Hints and sounds",
+  "group.keys": "Keys",
+
+  "option.showIncome.label": "Show the daily income",
+  "option.showIncome.hint": "The resource bar shows how much of each resource the kingdom earns per day. The original shows only the amounts.",
+  "option.incomeStyle.label": "Income style",
+  "option.incomeStyle.hint": "Compact shows +1500 after the gold only; Full shows the daily income of every resource.",
+  "option.incomeStyle.value.compact": "Compact",
+  "option.incomeStyle.value.full": "Full",
+  "option.extraPanels.label": "Extra panels",
+  "option.extraPanels.hint": "Which extra panels appear above the resource bar.",
+  "option.extraPanels.value.income": "Income",
+  "option.extraPanels.value.date": "Date",
+  "option.extraPanels.value.armyStrength": "Army strength",
+  "option.extraPanels.value.weekName": "Week name",
+  "option.panelFadeTime.label": "Time the extra panels above the resource bar take to fade in and out",
+  "option.panelFadeTime.hint": "How long the extra panels take to appear and disappear when they are shown or hidden. 0: at once.",
+  "option.hintDelay.label": "Hint delay",
+  "option.hintDelay.hint": "How long the mouse must rest on an object before the status bar shows its hint.",
+  "option.clickVolume.label": "Click volume",
+  "option.clickVolume.hint": "Volume of the button click sound, relative to the effects volume.",
+  "option.highlightColour.label": "Highlight colour",
+  "option.highlightColour.hint": "Colour of the numbers that changed since yesterday.",
+  "option.toggleKey.label": "Hide the extra panels",
+  "option.toggleKey.hint": "This key shows or hides the extra panels on the adventure screen.",
+  "option.drawBounds.label": "Draw panel bounds (debug)"
+}

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/object_visit.h"
 #include "h3/mod/options.h"
 
@@ -14,12 +15,27 @@ using game::HeroState;
 using map::kNotReproduced;
 namespace o = object;
 
-constexpr int kGold = 6, kGems = 5, kWood = 0;
+constexpr int kGold = content::Raw(content::Resource::Gold), kGems = content::Raw(content::Resource::Gems),
+              kWood = content::Raw(content::Resource::Wood);
 constexpr int32_t kBottomViewMessage = -100;  // the recorded bvResMsg's "type"
 constexpr int32_t kShipyardWindow = -101;     // the recorded doShipyard window's "type" (its answer: OK builds)
 constexpr int32_t kRewardsWindow = -102;      // the recorded extendedDialog's "type" (object_visit_boxes.cpp)
 constexpr int32_t kTownScreen = -103;         // the recorded town::view(0) of a human (its second argument: the town)
-constexpr int kDiplomacy = 4;
+constexpr int kDiplomacy = content::Raw(content::SecondarySkill::Diplomacy);
+constexpr int kWisdom = content::Raw(content::SecondarySkill::Wisdom);
+constexpr int kLeadership = content::Raw(content::SecondarySkill::Leadership);
+constexpr int kSpellbook = content::Raw(content::ArtifactId::Spellbook);
+
+// type_quest::getType (map::Quest::type): the quest classes (H3API H3Quest).
+enum : int32_t {
+    kQuestExperience = 1, kQuestPrimarySkills, kQuestDefeatHero, kQuestDefeatMonster, kQuestArtifacts, kQuestCreatures,
+    kQuestResources, kQuestBeHero, kQuestBePlayer,
+};
+// TSeerReward's type (map::SeerHut::rewardType).
+enum : int32_t {
+    kRewardExperience = 1, kRewardSpellPoints, kRewardMorale, kRewardLuck, kRewardResource, kRewardPrimarySkill,
+    kRewardSecondarySkill, kRewardArtifact, kRewardSpell, kRewardCreature,
+};
 
 // sprintf into a string (the visits format into g_text and formatString's buffers).
 std::string FormatText(const char* format, ...);

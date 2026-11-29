@@ -382,25 +382,25 @@ public:
     }
     void MessageBeep() override { L("beep"); }
     uint32_t connections = 0;
-    uint32_t Conn(int kind, const std::string& line) {
+    NetConnection Conn(int kind, const std::string& line) {
         L(line);
         return sc.connOk[kind] ? 0x100u + uint32_t(kind) : 0u;
     }
-    uint32_t CreateTcpipConnection(const char* a, const char* n) override {
+    NetConnection CreateTcpipConnection(const char* a, const char* n) override {
         return Conn(2, std::string("tcp ") + a + " " + n);
     }
-    uint32_t CreateIpxConnection(const char* n) override { return Conn(1, std::string("ipx ") + n); }
-    uint32_t CreateModemConnection(const char* n, const char* p) override {
+    NetConnection CreateIpxConnection(const char* n) override { return Conn(1, std::string("ipx ") + n); }
+    NetConnection CreateModemConnection(const char* n, const char* p) override {
         return Conn(5, std::string("modem ") + n + " " + (p ? p : "null"));
     }
-    uint32_t CreateSerialConnection(const char* n, uint32_t c) override {
-        return Conn(4, std::string("serial ") + n + " " + N(c));
+    NetConnection CreateSerialConnection(const char* n, uintptr_t c) override {
+        return Conn(4, std::string("serial ") + n + " " + N(uint32_t(c)));
     }
-    bool DPlayInitConnection(uint32_t) override {
+    bool DPlayInitConnection(NetConnection) override {
         L("init_connection");
         return sc.initConn != 0;
     }
-    void DeleteConnection(uint32_t) override {}
+    void DeleteConnection(NetConnection) override {}
     bool RegOpenKey(const char* key) override {
         L(std::string("reg_open ") + key);
         return sc.regOk != 0;

@@ -151,12 +151,12 @@ public:
     void DPlaySetGuid() override;
     void DPlayErrorDesc(char* out) override;
     void MessageBeep() override;
-    uint32_t CreateTcpipConnection(const char* address, const char* name) override;
-    uint32_t CreateIpxConnection(const char* name) override;
-    uint32_t CreateModemConnection(const char* name, const char* phone) override;
-    uint32_t CreateSerialConnection(const char* name, uint32_t comPortInfo) override;
-    bool DPlayInitConnection(uint32_t connection) override;
-    void DeleteConnection(uint32_t connection) override;
+    h3::net::NetConnection CreateTcpipConnection(const char* address, const char* name) override;
+    h3::net::NetConnection CreateIpxConnection(const char* name) override;
+    h3::net::NetConnection CreateModemConnection(const char* name, const char* phone) override;
+    h3::net::NetConnection CreateSerialConnection(const char* name, uintptr_t comPortInfo) override;
+    bool DPlayInitConnection(h3::net::NetConnection connection) override;
+    void DeleteConnection(h3::net::NetConnection connection) override;
     bool RegOpenKey(const char* key) override;
     void RegCloseKey() override {}
     bool TestLobbied() override;

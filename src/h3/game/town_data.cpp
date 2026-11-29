@@ -8,23 +8,23 @@ bool LoadBuildingCosts(const res::TextTable& building, BuildingCosts& out) {
     if (building.Rows() < 267) return false;
     BuildingCosts c;
     auto read = [&](size_t row, ResourceCost& r) {
-        if (building.Columns(row) < 7) return false;
-        for (int k = 0; k < 7; ++k) r.r[k] = Atoi(building.Cell(row, size_t(k)));
+        if (building.Columns(row) < kResourceCount) return false;
+        for (int k = 0; k < kResourceCount; ++k) r.r[k] = Atoi(building.Cell(row, size_t(k)));
         return true;
     };
     for (int t = 0; t < kTownTypeCount; ++t)
-        for (int k = 0; k < 9; ++k)
+        for (int k = 0; k < kSpecialBuildingCount; ++k)
             if (!read(size_t(4 + 11 * t + k), c.special[t][k])) return false;
-    for (int k = 0; k < 17; ++k)
+    for (int k = 0; k < kGeneralBuildingCount; ++k)
         if (!read(size_t(104 + k), c.general[k])) return false;
     for (int t = 0; t < kTownTypeCount; ++t)
-        for (int k = 0; k < 14; ++k)
+        for (int k = 0; k < kTownCreatureCount; ++k)
             if (!read(size_t(125 + 16 * t + k), c.dwelling[t][k])) return false;
     out = c;
     return true;
 }
 
-const int32_t kTownCreatures[kTownTypeCount][14] = {
+const int32_t kTownCreatures[kTownTypeCount][kTownCreatureCount] = {
     {0, 2, 4, 6, 8, 10, 12, 1, 3, 5, 7, 9, 11, 13},
     {14, 16, 18, 20, 22, 24, 26, 15, 17, 19, 21, 23, 25, 27},
     {28, 30, 32, 34, 36, 38, 40, 29, 31, 33, 35, 37, 39, 41},

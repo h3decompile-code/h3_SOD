@@ -29,27 +29,36 @@ const uint32_t kArtifactSlotMasks[kArtifactPositionCount] = {
 };
 
 namespace {
+using A = content::ArtifactId;
 // makeArtifactComponentMask GOG 0x44c830 (count, components...): the parts' bits of a combination artifact.
-constexpr CombinationArtifact Combo(int32_t id, std::initializer_list<int> parts) {
-    CombinationArtifact c{id, {}};
-    for (int p : parts) c.parts[p / 32] |= 1u << (p % 32);
+constexpr CombinationArtifact Combo(A id, std::initializer_list<A> parts) {
+    CombinationArtifact c{static_cast<int32_t>(id), {}};
+    for (A part : parts) {
+        const int p = static_cast<int>(part);
+        c.parts[p / 32] |= 1u << (p % 32);
+    }
     return c;
 }
 }  // namespace
 
 const CombinationArtifact kCombinationArtifacts[kCombinationArtifactCount] = {
-    Combo(129, {36, 33, 35, 31, 32, 34}),
-    Combo(130, {54, 55, 56}),
-    Combo(131, {95, 96, 94}),
-    Combo(132, {20, 8, 26, 14}),
-    Combo(133, {118, 119, 120, 121, 122}),
-    Combo(134, {37, 38, 39, 40, 41, 42, 43, 44, 45}),
-    Combo(135, {24, 12, 30, 18}),
-    Combo(136, {123, 71}),
-    Combo(137, {60, 61, 62}),
-    Combo(138, {73, 74, 75}),
-    Combo(139, {76, 78, 77}),
-    Combo(140, {111, 109, 110, 113}),
+    Combo(A::AngelicAlliance, {A::HelmOfHeavenlyEnlightenment, A::CelestialNecklaceOfBliss, A::SwordOfJudgement,
+                               A::ArmorOfWonder, A::SandalsOfTheSaint, A::LionsShieldOfCourage}),
+    Combo(A::CloakOfTheUndeadKing, {A::AmuletOfTheUndertaker, A::VampiresCowl, A::DeadMansBoots}),
+    Combo(A::ElixirOfLife, {A::RingOfLife, A::VialOfLifeblood, A::RingOfVitality}),
+    Combo(A::ArmorOfTheDamned, {A::SkullHelmet, A::BlackshardOfTheDeadKnight, A::RibCage, A::ShieldOfTheYawningDead}),
+    Combo(A::StatueOfLegion, {A::LegsOfLegion, A::LoinsOfLegion, A::TorsoOfLegion, A::ArmsOfLegion, A::HeadOfLegion}),
+    Combo(A::PowerOfTheDragonFather,
+          {A::QuietEyeOfTheDragon, A::RedDragonFlameTongue, A::DragonScaleShield, A::DragonScaleArmor,
+           A::DragonboneGreaves, A::DragonWingTabard, A::NecklaceOfDragonteeth, A::CrownOfDragontooth,
+           A::StillEyeOfTheDragon}),
+    Combo(A::TitansThunder, {A::ThunderHelmet, A::TitansGladius, A::TitansCuirass, A::SentinelsShield}),
+    Combo(A::AdmiralsHat, {A::SeaCaptainsHat, A::NecklaceOfOceanGuidance}),
+    Combo(A::BowOfTheSharpshooter, {A::BowOfElvenCherrywood, A::BowstringOfTheUnicornsMane, A::AngelFeatherArrows}),
+    Combo(A::WizardsWell, {A::CharmOfMana, A::TalismanOfMana, A::MysticOrbOfMana}),
+    Combo(A::RingOfTheMagi, {A::CollarOfConjuring, A::CapeOfConjuring, A::RingOfConjuring}),
+    Combo(A::Cornucopia, {A::EverpouringVialOfMercury, A::EverflowingCrystalCloak, A::RingOfInfiniteGems,
+                          A::EversmokingRingOfSulfur}),
 };
 
 bool LoadArtifactTraits(const res::ExeImage& exe, const ArtifactExeData& data, const res::TextTable& traits,
@@ -97,10 +106,10 @@ bool LoadArtifactTraits(const res::ExeImage& exe, const ArtifactExeData& data, c
         a.partOfCombo = -1;
         a.grantsSpells = 0;
     }
-    int32_t disabled[3], spells[9];
-    for (int k = 0; k < 3; ++k)
+    int32_t disabled[kDisabledArtifactCount], spells[kSpellArtifactCount];
+    for (int k = 0; k < kDisabledArtifactCount; ++k)
         if (!i32(data.disabledList + 4u * k, disabled[k]) || disabled[k] < 0 || disabled[k] >= kArtifactCount) return false;
-    for (int k = 0; k < 9; ++k)
+    for (int k = 0; k < kSpellArtifactCount; ++k)
         if (!i32(data.spellList + 4u * k, spells[k]) || spells[k] < 0 || spells[k] >= kArtifactCount) return false;
     for (int id : disabled) table[id].disabled = 1;
     for (int id : spells) table[id].grantsSpells = 1;

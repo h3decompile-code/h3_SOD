@@ -4,6 +4,7 @@
 
 #include "h3/adv/ai_value.h"
 #include "h3/adv/new_week.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/town_data.h"
 
@@ -15,13 +16,20 @@ using map::kNotReproduced;
 
 constexpr int32_t kSourceTown = 0x62;
 constexpr uint32_t kSiegeWeapon = 0x40;
-constexpr int32_t kCatapult = 145, kBallista = 146, kFirstAidTent = 147, kAmmoCart = 148;
+using C = content::CreatureId;
+using A = content::ArtifactId;
+constexpr int32_t kCatapult = content::Raw(C::Catapult), kBallista = content::Raw(C::Ballista),
+                  kFirstAidTent = content::Raw(C::FirstAidTent), kAmmoCart = content::Raw(C::AmmoCart);
+constexpr int32_t kCatapultArtifact = content::Raw(A::Catapult), kBallistaArtifact = content::Raw(A::Ballista),
+                  kFirstAidTentArtifact = content::Raw(A::FirstAidTent), kAmmoCartArtifact = content::Raw(A::AmmoCart);
+constexpr int32_t kGoldResource = content::Raw(content::Resource::Gold);  // the last resource; 0..5 the others
+constexpr int32_t kRecruitSlots = 4;  // the dialog's creatures (monTypes / available)
 
 // akCreatureTypeTraits[type]'s cost (+0x20, 7 int32) and attributes (+0x10) as the original reads them: the table's
 // record, or for a type past it the exe's bytes there (game::CreatureRowAt). nullopt: unknown memory.
 struct CreatureCost {
     uint32_t flags = 0;
-    int32_t cost[7] = {};
+    int32_t cost[game::kResourceCount] = {};
 };
 
 std::optional<CreatureCost> Creature(const RecruitWorld& w, int32_t type) {
@@ -44,10 +52,10 @@ std::optional<CreatureCost> Creature(const RecruitWorld& w, int32_t type) {
 bool UpdateCost(RecruitUnit& u, const RecruitWorld& w) {
     const std::optional<CreatureCost> c = Creature(w, u.monsterType);
     if (!c) return false;
-    u.goldPerTroop = c->cost[6];
+    u.goldPerTroop = c->cost[kGoldResource];
     u.altResource = -1;
     u.resourcesPerTroop = 0;
-    for (int r = 0; r < 6; ++r)
+    for (int r = 0; r < kGoldResource; ++r)
         if (c->cost[r] != 0) {
             u.altResource = r;
             u.resourcesPerTroop = c->cost[r];
@@ -59,10 +67,10 @@ bool UpdateCost(RecruitUnit& u, const RecruitWorld& w) {
 // The war machine's artifact (the switch inlined into update): catapult 3, ballista 4, first aid tent 6, ammo cart 5.
 int32_t SiegeArtifact(int32_t type) {
     switch (type) {
-    case kCatapult: return 3;
-    case kBallista: return 4;
-    case kFirstAidTent: return 6;
-    case kAmmoCart: return 5;
+    case kCatapult: return kCatapultArtifact;
+    case kBallista: return kBallistaArtifact;
+    case kFirstAidTent: return kFirstAidTentArtifact;
+    case kAmmoCart: return kAmmoCartArtifact;
     default: return -1;
     }
 }
@@ -75,14 +83,14 @@ game::HeroState* HeroOf(const RecruitWorld& w, int32_t id) {
 }  // namespace
 
 bool CanJoin(const ArmyRef& a, int32_t type) {
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < game::kArmySlotCount; ++i)
         if (a.types[i] == type || a.types[i] == -1) return true;
     return false;
 }
 
 int32_t NumArmies(const ArmyRef& a) {
     int32_t n = 0;
-    for (int i = 0; i < 7; ++i) n += a.types[i] != -1;
+    for (int i = 0; i < game::kArmySlotCount; ++i) n += a.types[i] != -1;
     return n;
 }
 
@@ -98,7 +106,7 @@ std::optional<RecruitUnit> TownRecruit(const RecruitWorld& w, int32_t town, int3
     if (town < 0 || size_t(town) >= g.towns.size()) return std::nullopt;
     game::TownState& t = g.towns[size_t(town)];
     const int type = int8_t(t.type);
-    if (type < 0 || type >= game::kTownTypeCount || dwelling < 0 || dwelling >= 14) return std::nullopt;
+    if (type < 0 || type >= game::kTownTypeCount || dwelling < 0 || dwelling >= game::kTownCreatureCount) return std::nullopt;
     RecruitUnit u;
     u.inTownMainScreen = inTownMainScreen;
     u.source = kSourceTown;
@@ -113,8 +121,8 @@ std::optional<RecruitUnit> TownRecruit(const RecruitWorld& w, int32_t town, int3
     u.monTypes = {u.monsterType, -1, -1, -1};
     u.selected = 0;
     u.available = {u.numAvail, nullptr, nullptr, nullptr};
-    if (dwelling >= 7) {
-        u.monTypes[1] = game::kTownCreatures[type][dwelling - 7];
+    if (dwelling >= game::kDwellingLevelCount) {
+        u.monTypes[1] = game::kTownCreatures[type][dwelling - game::kDwellingLevelCount];
         u.available[1] = u.numAvail;
     }
     if (!UpdateCost(u, w)) return std::nullopt;
@@ -172,7 +180,7 @@ std::optional<RecruitUnit> ArmyRecruit(const RecruitWorld& w, const ArmyRef& arm
 
 int Update(RecruitUnit& u, const RecruitWorld& w, int32_t slot) {
     if (slot == -1) slot = u.selected;
-    if (slot < 0 || slot >= 4) return kNotReproduced;
+    if (slot < 0 || slot >= kRecruitSlots) return kNotReproduced;
     if (!UpdateCost(u, w)) return kNotReproduced;
     u.numAvail = u.available[size_t(slot)];
     if (!u.numAvail) return kNotReproduced;
@@ -185,7 +193,7 @@ int Update(RecruitUnit& u, const RecruitWorld& w, int32_t slot) {
     if (w.currentPlayer < 0 || w.currentPlayer >= map::kPlayerCount) return kNotReproduced;
     const map::PlayerState& p = w.game->players[size_t(w.currentPlayer)];
     if (u.goldPerTroop == 0) return kNotReproduced;
-    const int32_t byGold = p.resources[6] / u.goldPerTroop;
+    const int32_t byGold = p.resources[kGoldResource] / u.goldPerTroop;
     if (u.altResource != -1) {
         if (u.resourcesPerTroop == 0) return kNotReproduced;
         const int32_t byResource = p.resources[size_t(u.altResource)] / u.resourcesPerTroop;
@@ -202,7 +210,7 @@ int Update(RecruitUnit& u, const RecruitWorld& w, int32_t slot) {
 }
 
 int Select(RecruitUnit& u, const RecruitWorld& w, int32_t slot) {
-    if (slot < 0 || slot >= 4) return kNotReproduced;
+    if (slot < 0 || slot >= kRecruitSlots) return kNotReproduced;
     if (u.selected == slot) return 0;  // the creature's window
     u.selected = slot;
     u.monsterType = u.monTypes[size_t(slot)];
@@ -227,12 +235,12 @@ std::optional<AcceptResult> Accept(RecruitUnit& u, const RecruitWorld& w) {
     if (c->flags & kSiegeWeapon) {
         game::HeroState* h = HeroOf(w, u.hero);
         if (!h) return std::nullopt;
-        if (int8_t(h->backpackCount) + u.numberToBuy > 64) return AcceptResult::Refused;
+        if (int8_t(h->backpackCount) + u.numberToBuy > game::kBackpackSize) return AcceptResult::Refused;
         for (int32_t i = 0; i < u.numberToBuy; ++i) {
             int32_t artifact = -1;
-            if (u.monsterType == kBallista) artifact = 4;
-            else if (u.monsterType == kFirstAidTent) artifact = 6;
-            else if (u.monsterType == kAmmoCart) artifact = 5;
+            if (u.monsterType == kBallista) artifact = kBallistaArtifact;
+            else if (u.monsterType == kFirstAidTent) artifact = kFirstAidTentArtifact;
+            else if (u.monsterType == kAmmoCart) artifact = kAmmoCartArtifact;
             if (artifact == -1) continue;
             if (!w.artifacts || map::GiveArtifactToHero(*h, {artifact, -1}, true, true, *w.artifacts) != 0)
                 return std::nullopt;
@@ -246,7 +254,7 @@ std::optional<AcceptResult> Accept(RecruitUnit& u, const RecruitWorld& w) {
     }
     if (w.currentPlayer < 0 || w.currentPlayer >= map::kPlayerCount) return std::nullopt;
     map::PlayerState& p = w.game->players[size_t(w.currentPlayer)];
-    p.resources[6] -= u.goldPerTroop * u.numberToBuy;
+    p.resources[kGoldResource] -= u.goldPerTroop * u.numberToBuy;
     if (u.altResource != -1) p.resources[size_t(u.altResource)] -= u.resourcesPerTroop * u.numberToBuy;
     *u.numAvail = int16_t(*u.numAvail - int16_t(u.numberToBuy));
     u.numberToBuy = 0;

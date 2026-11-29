@@ -148,8 +148,13 @@ void VisitFields(S& s, V&& v) {
     v("aiPossibleTargets", 0x544, s.aiPossibleTargets);
 }
 
-bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
-    return game::WearsArtifact(h, artifact, *c.tables);
+// Immediates of the stat bonuses.
+constexpr int32_t kPrimarySkillCap = 99;  // a creature gets the hero's attack / defense up to 99
+constexpr int32_t kDragonBloodBonus = 5;  // the Vial of Dragon Blood's attack and defense for dragons
+
+// A cast rather than Raw(): a call here (Wears is inlined many times) changes MSVC's inlining of the callers.
+bool Wears(const game::HeroState& h, ArtifactId artifact, const CombatContext& c) {
+    return game::WearsArtifact(h, static_cast<int32_t>(artifact), *c.tables);
 }
 
 }  // namespace
@@ -222,7 +227,7 @@ void StackFromBytes(const uint8_t* in, BattleStack& s) {
 // army::army 0x43cf70 (0x43d7f0).
 void ConstructStack(BattleStack& s) {
     s.resources[0] = s.resources[1] = s.resources[2] = 0;
-    for (int k = 3; k < 11; ++k) s.resources[k] = 0;
+    for (int k = kFirstSoundResource; k < kStackResources; ++k) s.resources[k] = 0;
     s.spellQueue.clear();
     s.position = 0;
     s.targetSide = -1;
@@ -339,26 +344,29 @@ int32_t SecondHex(const BattleStack& s) {
 // hero::applyCreatureStatBonuses 0x4e6390 (0x4e6070); its two bonuses are CombatSpeedBonus and HitPointBonus.
 std::optional<bool> ApplyCreatureStatBonuses(const game::HeroState& h, int32_t creature, CreatureStats& info,
                                              const CombatContext& c) {
-    auto clamp99 = [](int8_t v) { return v > 99 ? 99 : v > 0 ? int32_t(v) : 0; };
-    info.attack += clamp99(h.primarySkill[0]);
-    info.defence += clamp99(h.primarySkill[1]);
+    auto clamp99 = [](int8_t v) { return v > kPrimarySkillCap ? kPrimarySkillCap : v > 0 ? int32_t(v) : 0; };
+    info.attack += clamp99(h.primarySkill[Raw(PrimarySkill::Attack)]);
+    info.defence += clamp99(h.primarySkill[Raw(PrimarySkill::Defense)]);
     const game::HeroSpecialty& spec = (*c.tables->specialties)[size_t(h.id)];
-    if (Wears(h, 127, c) && (info.flags & kDragon)) {  // Vial of Dragon Blood
-        info.attack += 5;
-        info.defence += 5;
+    if (Wears(h, ArtifactId::VialOfDragonBlood, c) && (info.flags & kDragon)) {
+        info.attack += kDragonBloodBonus;
+        info.defence += kDragonBloodBonus;
     }
     // akCreatureTypeTraits[creature] unchecked (UI round 22: a type outside the table reads the exe's row).
     const std::optional<CreatureStats> traits = CreatureStatsAt(c, creature);
     if (!traits) return std::nullopt;
-    if (spec.type == 1 || spec.type == 4) {  // creature specialties (by level / static)
+    if (spec.type == Raw(SpecialtyType::CreatureLevel) || spec.type == Raw(SpecialtyType::StaticCreature)) {
         int32_t bonus = spec.bonusId;
         bool match = creature == bonus;
-        if (!match && bonus != 0x92) {
-            const int32_t up = c.mapKind == 0 && bonus >= 0x70 && bonus <= 0x73 ? -1 : game::CreatureUpgrade(bonus, *c.tables);
+        if (!match && bonus != Raw(CreatureId::Ballista)) {
+            const int32_t up =
+                c.mapKind == 0 && bonus >= Raw(CreatureId::AirElemental) && bonus <= Raw(CreatureId::WaterElemental)
+                    ? -1
+                    : game::CreatureUpgrade(bonus, *c.tables);
             match = creature == up;
         }
         if (match) {
-            if (spec.type == 1) {
+            if (spec.type == Raw(SpecialtyType::CreatureLevel)) {
                 if (info.level + 1 == 0) return std::nullopt;  // IDIV by zero
                 const double factor = double(int32_t(h.level) / (info.level + 1)) * kAttackStep;
                 const CreatureStats& base = *traits;
@@ -370,10 +378,10 @@ std::optional<bool> ApplyCreatureStatBonuses(const game::HeroState& h, int32_t c
                 info.defence += spec.defenseBonus;
                 info.damageLow += spec.damageBonus;
                 info.damageHigh += spec.damageBonus;
-                if (h.id == 0x9b) ++info.speed;  // Gelu
+                if (h.id == Raw(content::HeroId::Xeron)) ++info.speed;  // Xeron (hero 155, homm3-decomp g_heroXeron)
             }
         }
-    } else if (spec.type == 7 && (traits->flags & kDragon)) {  // the dragon specialty
+    } else if (spec.type == Raw(SpecialtyType::Dragon) && (traits->flags & kDragon)) {
         info.attack += spec.attackBonus;
         info.defence += spec.defenseBonus;
         info.damageLow += spec.damageBonus;
@@ -392,29 +400,29 @@ std::optional<bool> ApplyCreatureStatBonuses(const game::HeroState& h, int32_t c
 
 std::optional<int32_t> CombatSpeedBonus(const game::HeroState& h, const CombatContext& c) {
     int32_t bonus = 0;
-    if (Wears(h, 97, c)) ++bonus;      // Necklace of Swiftness
-    if (Wears(h, 69, c)) ++bonus;      // Ring of the Wayfarer
-    if (Wears(h, 99, c)) bonus += 2;   // Cape of Velocity
+    if (Wears(h, ArtifactId::NecklaceOfSwiftness, c)) ++bonus;
+    if (Wears(h, ArtifactId::RingOfTheWayfarer, c)) ++bonus;
+    if (Wears(h, ArtifactId::CapeOfVelocity, c)) bonus += 2;
     if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
-    if ((*c.tables->specialties)[size_t(h.id)].type == 5) bonus += 2;  // the speed specialty
+    if ((*c.tables->specialties)[size_t(h.id)].type == Raw(SpecialtyType::Speed)) bonus += 2;
     return bonus;
 }
 
 std::optional<int32_t> HitPointBonus(const game::HeroState& h, int32_t creature, const CombatContext& c) {
     int32_t bonus = 0;
-    if (Wears(h, 94, c)) bonus = 1;    // Ring of Vitality
-    if (Wears(h, 95, c)) ++bonus;      // Ring of Life
-    if (Wears(h, 96, c)) bonus += 2;   // Vial of Lifeblood
+    if (Wears(h, ArtifactId::RingOfVitality, c)) bonus = 1;
+    if (Wears(h, ArtifactId::RingOfLife, c)) ++bonus;
+    if (Wears(h, ArtifactId::VialOfLifeblood, c)) bonus += 2;
     const std::optional<CreatureStats> traits = CreatureStatsAt(c, creature);  // the exe's row past the table
     if (!traits) return std::nullopt;
-    if ((traits->flags & kAlive) && Wears(h, 131, c)) bonus += traits->hitPoints / 4;  // Elixir of Life
+    if ((traits->flags & kAlive) && Wears(h, ArtifactId::ElixirOfLife, c)) bonus += traits->hitPoints / 4;
     return bonus;
 }
 
 // army::initClean 0x43d2e0 (0x43db60): the resource handles are released (resources[3..10] are the 8 sounds) and
 // cleared, the spells, the deque and the clone link reset, the time stamp taken.
 void InitCleanStack(BattleStack& s, uint32_t now) {
-    for (int k = 3; k < 11; ++k) s.resources[k] = 0;
+    for (int k = kFirstSoundResource; k < kStackResources; ++k) s.resources[k] = 0;
     s.cloneDuration = -1;
     s.activeSpellCount = 0;
     std::memset(s.spellDuration, 0, sizeof s.spellDuration);
@@ -447,13 +455,15 @@ std::optional<bool> InitializeStack(BattleStack& s, int32_t type, int32_t count,
     const std::optional<CreatureStats> traits = CreatureStatsAt(c, type);
     if (!traits) return std::nullopt;
     s.info = *traits;
-    s.info.town = c.mapKind == 0 && type >= 0x70 && type <= 0x73 ? -1 : traits->town;
+    s.info.town = c.mapKind == 0 && type >= Raw(CreatureId::AirElemental) && type <= Raw(CreatureId::WaterElemental)
+                      ? -1
+                      : traits->town;
     if (hero && !ApplyCreatureStatBonuses(*hero, type, s.info, c)) return std::nullopt;
     const BattleField& f = *c.field;
-    if (f.specialTerrain == 2) {
+    if (f.specialTerrain == kSpecialCursedGround) {
         s.onNativeTerrain = 0;
     } else {
-        if (s.info.town < -1 || s.info.town > 8) return std::nullopt;
+        if (s.info.town < Raw(TownType::Neutral) || s.info.town > Raw(TownType::Conflux)) return std::nullopt;
         s.onNativeTerrain = c.constants->nativeTerrain[s.info.town + 1] == f.landType ? 1 : 0;
     }
     if (s.onNativeTerrain) {
@@ -507,8 +517,8 @@ std::optional<bool> InitStack(BattleStack& s, int32_t type, int32_t count, const
     }
     s.slotIndex = slotIndex;
     s.retaliations = 1;
-    if (s.type == 4) s.retaliations = 2;     // Griffin
-    if (s.type == 5) s.retaliations = 5000;  // Royal Griffin
+    if (IsCreature(s, CreatureId::Griffin)) s.retaliations = kGriffinRetaliations;
+    if (IsCreature(s, CreatureId::RoyalGriffin)) s.retaliations = kRoyalGriffinRetaliations;
     if (s.spellDuration[kSpellCounterstrike] != 0) s.retaliations += s.counterstrike;
     if (s.info.flags & kSiegeWeapon) s.retaliations = 0;
     return true;
@@ -518,12 +528,15 @@ std::optional<bool> InitStack(BattleStack& s, int32_t type, int32_t count, const
 void SetLuck(BattleStack& s, const game::HeroState* hero, std::optional<int32_t> groupLuck,
              const game::HeroState* enemyHero, int32_t specialTerrain, const CombatContext& c) {
     int32_t luck = 0;
-    if (specialTerrain != 2 && !(hero && Wears(*hero, 85, c)) && !(enemyHero && Wears(*enemyHero, 85, c))) {
+    if (specialTerrain != kSpecialCursedGround && !(hero && Wears(*hero, ArtifactId::HourglassOfTheEvilHour, c)) &&
+        !(enemyHero && Wears(*enemyHero, ArtifactId::HourglassOfTheEvilHour, c))) {
         if (groupLuck) luck = *groupLuck;
         if (s.spellDuration[kSpellFortune] != 0) luck += s.fortune;
         if (s.spellDuration[kSpellMisfortune] != 0) luck -= s.misfortune;
-        if (specialTerrain == 5 && s.info.town >= 6 && s.info.town <= 8) luck += 2;  // clover field, neutral towns
-        if (s.type == 0x8a && luck < 1) luck = 1;  // Halflings
+        if (specialTerrain == kSpecialCloverField && s.info.town >= Raw(TownType::Stronghold) &&
+            s.info.town <= Raw(TownType::Conflux))
+            luck += 2;  // clover field, neutral towns
+        if (IsCreature(s, CreatureId::Halfling) && luck < 1) luck = 1;
     }
     s.luck = luck;
 }
@@ -532,22 +545,23 @@ void SetLuck(BattleStack& s, const game::HeroState* hero, std::optional<int32_t>
 void SetMorale(BattleStack& s, const game::HeroState* hero, std::optional<int32_t> groupMorale,
                const game::HeroState* enemyHero, int32_t specialTerrain, const CombatContext& c) {
     int32_t morale = 0;
-    if (specialTerrain != 2 && !(s.info.flags & kNoMorale)) {
+    if (specialTerrain != kSpecialCursedGround && !(s.info.flags & kNoMorale)) {
         if (groupMorale) morale = *groupMorale;
         if (s.spellDuration[kSpellMirth] != 0) morale += s.mirth;
         if (s.spellDuration[kSpellSorrow] != 0) morale -= s.sorrow;
         const int32_t town = s.info.town;
-        const bool good = town >= 0 && town <= 2, evil = town >= 3 && town <= 5;
-        if (specialTerrain == 3) {  // holy ground
+        const bool good = town >= Raw(TownType::Castle) && town <= Raw(TownType::Tower),
+                   evil = town >= Raw(TownType::Inferno) && town <= Raw(TownType::Dungeon);
+        if (specialTerrain == kSpecialHolyGround) {
             if (good) ++morale;
             if (evil) --morale;
-        } else if (specialTerrain == 4) {  // evil fog
+        } else if (specialTerrain == kSpecialEvilFog) {
             if (good) --morale;
             if (evil) ++morale;
         }
-        if ((s.type == 0x4e || s.type == 0x4f) && morale < 1) morale = 1;  // Minotaurs
-        if (hero && Wears(*hero, 84, c) && morale > 0) morale = 0;  // Spirit of Oppression
-        if (enemyHero && Wears(*enemyHero, 84, c) && morale > 0) morale = 0;
+        if ((IsCreature(s, CreatureId::Minotaur) || IsCreature(s, CreatureId::MinotaurKing)) && morale < 1) morale = 1;
+        if (hero && Wears(*hero, ArtifactId::SpiritOfOppression, c) && morale > 0) morale = 0;
+        if (enemyHero && Wears(*enemyHero, ArtifactId::SpiritOfOppression, c) && morale > 0) morale = 0;
     }
     s.morale = morale;
 }

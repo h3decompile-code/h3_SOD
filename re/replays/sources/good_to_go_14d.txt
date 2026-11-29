@@ -1,0 +1,6 @@
+h3replay 1
+# Source of good_to_go_14d.h3replay: a new game on the smallest standard map, then two weeks of end turns
+# (the computers' turns, perDay / perWeek, the economy).
+map Good to Go.h3m
+newgame
+auto days=14

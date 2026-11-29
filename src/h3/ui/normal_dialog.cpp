@@ -10,6 +10,7 @@ namespace {
 
 constexpr int kIconMaxTextWidth = 110;
 constexpr int kIconMaxRows = 2;
+constexpr int kDialogIconCount = 8;  // NormalDialogInfo::icons
 
 // formatString 0x50c600: sprintf into a string.
 std::string Format(const char* fmt, ...) {
@@ -175,7 +176,7 @@ NormalDialogInfo MakeNormalDialogInfo(Ui& ui, const char* text, int type, int x,
     info.icons[0].Set(ui, res1, extra1, smallFont, texts);
     info.icons[1].Set(ui, res2, extra2, smallFont, texts);
     info.icons[2].Set(ui, res3, extra3, smallFont, texts);
-    for (int i = 3; i < 8; ++i) info.icons[i].Set(ui, kResNone, -1, smallFont, texts);
+    for (int i = 3; i < kDialogIconCount; ++i) info.icons[i].Set(ui, kResNone, -1, smallFont, texts);
     return info;
 }
 
@@ -196,7 +197,7 @@ NormalDialogInfo ExtendedDialogPage(Ui& ui, const std::string& text, const std::
     info.special = -1;
     size_t icon = 0;
     for (; icon < count; ++icon, ++i) info.icons[icon].Set(ui, rewards[i].first, rewards[i].second, smallFont, texts);
-    for (; icon < 8; ++icon) info.icons[icon].Set(ui, kResNone, -1, smallFont, texts);
+    for (; icon < kDialogIconCount; ++icon) info.icons[icon].Set(ui, kResNone, -1, smallFont, texts);
     CalculateNormalDialogSize(info, mediumFont);
     return info;
 }
@@ -430,7 +431,7 @@ std::vector<DialogWidgetSpec> NormalDialogWidgets(const NormalDialogInfo& info, 
         break;
     default: break;
     }
-    for (int i = 0; i < 8 && info.icons[i].resource != kResNone; ++i) {
+    for (int i = 0; i < kDialogIconCount && info.icons[i].resource != kResNone; ++i) {
         const DialogIcon& icon = info.icons[i];
         DialogWidgetSpec im;
         im.kind = DialogWidgetSpec::kIcon;

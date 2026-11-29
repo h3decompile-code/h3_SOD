@@ -36,6 +36,13 @@ namespace h3::game {
 constexpr uint32_t kGameHeroes = 0x21620;  // game -> hero[156]
 constexpr size_t kHeroStateSize = 0x492;
 constexpr int kBackpackSize = 64;
+constexpr int kHeroNameSize = 13;       // HeroState::name: char[13] (12 characters and the NUL)
+constexpr int kMaxSecondarySkills = 8;  // giveSS: CMP [this+0x101], 8
+constexpr int kSignedByteWindow = 256;  // a table indexed by a signed char without a check: index + 128
+// HeroState::flags bits (+0x105).
+constexpr uint32_t kHeroFlagStables = 1u << 1;      // visited the stables this week
+constexpr int kHeroInBoatBit = 18;                  // in a boat
+constexpr uint32_t kHeroFlagSpeedCheat = 1u << 24;  // the movement cheat
 
 struct HeroArtifact {  // H3Artifact
     int32_t id = -1;
@@ -57,7 +64,7 @@ struct HeroState {
     int32_t id = -1;                         // +0x1a
     uint32_t number = 0;                     // +0x1e
     int8_t owner = -1;                       // +0x22
-    char name[13] = {};                      // +0x23
+    char name[kHeroNameSize] = {};           // +0x23
     int32_t heroClass = 0;                   // +0x30
     uint8_t picture = 0;                     // +0x34
     int32_t destX = 0, destY = 0;            // +0x35, +0x39
@@ -77,8 +84,8 @@ struct HeroState {
     uint32_t unk7f[4] = {};                  // +0x7f
     uint8_t levelSeed = 0;                   // +0x8f
     uint8_t unk90 = 0;                       // +0x90, cleared by game::newMap
-    int32_t armyTypes[7] = {-1, -1, -1, -1, -1, -1, -1};  // +0x91
-    int32_t armyCounts[7] = {};              // +0xad
+    int32_t armyTypes[kArmySlotCount] = {-1, -1, -1, -1, -1, -1, -1};  // +0x91
+    int32_t armyCounts[kArmySlotCount] = {};  // +0xad
     int8_t secSkill[kSecondarySkillCount] = {};          // +0xc9: level of each skill
     int8_t secSkillPosition[kSecondarySkillCount] = {};  // +0xe5: display order 1, 2, ...
     int32_t secSkillCount = 0;               // +0x101
@@ -103,7 +110,7 @@ struct HeroState {
     std::string biography;                   // +0x3da: VC6 std::string (16 bytes)
     uint8_t learnedSpells[kHeroSpellCount] = {};    // +0x3ea
     uint8_t availableSpells[kHeroSpellCount] = {};  // +0x430: learned plus granted by artifacts
-    int8_t primarySkill[4] = {};             // +0x476: attack, defense, power, knowledge
+    int8_t primarySkill[kPrimarySkillCount] = {};  // +0x476: attack, defense, power, knowledge
     float aiAggressiveness = 0;              // +0x47a (H3API: UINT; stored and read as a float)
     uint32_t aiSpellPowerEffectiveness = 0;  // +0x47e
     uint32_t aiSpellLengthEffectiveness = 0;     // +0x482
@@ -145,13 +152,13 @@ struct HeroExeData {
     uint32_t masteryMoveCost = 0x6778ac;    // int32[4]: the flying / water-walking cost by mastery (.data)
     static HeroExeData Rus();
 };
-constexpr int kCreatureUpgradeCount = 9 * 14;
+constexpr int kCreatureUpgradeCount = kTownTypeCount * kTownCreatureCount;
 // The level-indexed float tables are read as 256-entry windows (index level + 128) of .rdata: the original indexes them
 // with a signed char without a range check, so any level reads what the exe has there.
 struct HeroConstants {
-    float intelligence[256] = {};
-    float logistics[256] = {};
-    int8_t artifactPrimary[kArtifactCount][4] = {};
+    float intelligence[kSignedByteWindow] = {};
+    float logistics[kSignedByteWindow] = {};
+    int8_t artifactPrimary[kArtifactCount][kPrimarySkillCount] = {};
     int32_t creatureUpgrades[kCreatureUpgradeCount] = {};
     // calcTerrainCost's tables as the original indexes them: g_terrainCost flat at [level + 4 * row] (a Pathfinding level
     // or terrain past the table, a road row g_roadCostRow[road] reads for a road type past 0..3 — that table is entry
@@ -159,7 +166,7 @@ struct HeroConstants {
     // Walk mastery past expert; its .data neighbours are constants: a type descriptor, then strings).
     static constexpr int kTerrainCostWindow = 512;
     int32_t terrainCost[kTerrainCostWindow + 13 * 4 + kTerrainCostWindow] = {};
-    int32_t masteryMoveCost[256] = {};
+    int32_t masteryMoveCost[kSignedByteWindow] = {};
 };
 // false: an address is outside the exe's data.
 bool LoadHeroConstants(const res::ExeImage& exe, const HeroExeData& data, HeroConstants& out);
@@ -214,7 +221,7 @@ struct HeroWorld {
         uint8_t isHuman = 0;  // game+0x20ad0 + p*0x168 + 0xe2
         int32_t aiType = 0;   // ... + 0x34
     };
-    std::array<Player, 8> players{};
+    std::array<Player, kPlayerCount> players{};
     struct Mine {  // game+0x4e38c: vector of H3Mine (0x40)
         int8_t owner = -1;  // +0
         int8_t type = 0;    // +1: 100 is a lighthouse
@@ -249,6 +256,8 @@ void UpgradeCreatures(HeroState& h, int32_t from, int32_t to);
 // hero::isWieldingArtifact GOG 0x4d91f0: in a body slot (artifact 0, the spellbook, only in slot 17) or, for a part of
 // a combination, the combination artifact worn.
 bool WearsArtifact(const HeroState& h, int artifact, const HeroTables& t);
+// The same over a hero's body slots (the model facade's Hero::Body(); slot 17 the spellbook).
+bool WearsArtifact(const HeroArtifact* body, size_t slots, int artifact, const HeroTables& t);
 
 // hero::canEquipArtifactInEmptySlot GOG 0x4e2550 (artifact, slot): the slot is empty and allowed by the artifact's
 // position, the slot's position is not blocked by worn combinations, and for a combination artifact every part but one
@@ -283,7 +292,7 @@ void RemoveBackpackArtifact(HeroState& h, int16_t index);
 // hero::getIntelligencePower: 1 + the Intelligence factor (the exe's float table by the signed skill level; with the
 // Intelligence specialty × (1 + 0.05·level), rounded to a float), as the double the x87 returns. nullopt: a hero id
 // past the specialties (only read with Intelligence above 0).
-constexpr int kIntelligenceSkill = 24;
+constexpr int kIntelligenceSkill = content::Raw(content::SecondarySkill::Intelligence);
 std::optional<double> IntelligencePower(const HeroState& h, const HeroTables& t);
 
 // upgradedCreatureType GOG 0x47b1a0: the upgraded creature of a base creature (by the exe's table: entry town*14 +

@@ -21,8 +21,8 @@ using combat::StackRef;
 
 namespace {
 
-constexpr int32_t kEnchanter = 0x88, kArrowTowerType = 149;
-constexpr int32_t kArchMage = 0x23, kBeholder = 0x4a, kEvilEye = 0x4b, kPsychicElemental = 0x78, kMagicElemental = 0x79;
+using content::CreatureId;
+constexpr int32_t kEnchanter = Raw(CreatureId::Enchanter), kArrowTowerType = combat::kArrowTower;
 constexpr uint32_t kShootsRay = 0x800;
 // The enchanter's magic arrow (spells.cpp g_magicArrowSprites GOG 0x6421ec, g_magicArrowAngles 0x642200).
 const char* const kMagicArrowSprites[5] = {"c20spx0.def", "c20spx1.def", "c20spx2.def", "c20spx3.def", "c20spx4.def"};
@@ -251,8 +251,8 @@ bool WallShotFrames(CombatScreen& s, Battle& b, StackRef self, int32_t wall, int
     ResetLimitCreature(s, b);
     if (st.type == kArrowTowerType)  // markCreatureEffect
         combat::MarkTower(b, st);
-    else if (st.side >= 0 && st.side <= 1 && st.sideIndex >= 0 && st.sideIndex < 20)
-        b.redraw[size_t(st.side * 20 + st.sideIndex)] = 1;
+    else if (st.side >= 0 && st.side <= 1 && st.sideIndex >= 0 && st.sideIndex < combat::kSideStacks)
+        b.redraw[size_t(st.side * combat::kSideStacks + st.sideIndex)] = 1;
     ComputeMaxExtent(s, b);
     if (s.playSample) s.playSample(self, combat::kSampleShoot);
     const int32_t attackFrames = stackfield::FrameInfo(st, 0x40);
@@ -293,7 +293,7 @@ bool WallShotFrames(CombatScreen& s, Battle& b, StackRef self, int32_t wall, int
 bool TowerShotStart(CombatScreen& s, Battle& b, int32_t archer, StackRef target, const uint8_t* info, int32_t& armyDir,
                     int32_t& delay) {
     if (b.field.hidden) return true;
-    if (archer < 0 || archer > 2 || target.Null() || target.Bad()) {
+    if (archer < 0 || archer > kArrowTowers - 1 || target.Null() || target.Bad()) {
         Refuse(s);
         return false;
     }
@@ -320,7 +320,7 @@ bool TowerShotStart(CombatScreen& s, Battle& b, int32_t archer, StackRef target,
     }
     delay = cycle / frames;
     ResetLimitCreature(s, b);
-    b.redraw[size_t(44 + archer)] = 1;  // m_archerEffect[archer]
+    b.redraw[size_t(kRedrawArcher + archer)] = 1;  // m_archerEffect[archer]
     for (a.frame = 0; a.frame < frames; ++a.frame) DrawFrame(s, b, true, true, false, delay, true, true);
     if (a.frame > 0) --a.frame;
     float angles[12];
@@ -330,7 +330,7 @@ bool TowerShotStart(CombatScreen& s, Battle& b, int32_t archer, StackRef target,
 
 bool TowerShotEnd(CombatScreen& s, Battle& b, int32_t archer, int32_t armyDir, int32_t delay) {
     if (b.field.hidden) return true;
-    if (archer < 0 || archer > 2 || !s.archerSprites[size_t(archer)]) {
+    if (archer < 0 || archer > kArrowTowers - 1 || !s.archerSprites[size_t(archer)]) {
         Refuse(s);
         return false;
     }
@@ -354,8 +354,8 @@ bool CreatureCastFrames(CombatScreen& s, Battle& b, StackRef self, int32_t dx, i
     // markCreatureEffect(group, index): the stack's own side and slot (+0xf4, +0xf8), a tower's turret instead.
     if (st.type == kArrowTowerType)
         combat::MarkTower(b, st);
-    else if (st.side >= 0 && st.side <= 1 && st.sideIndex >= 0 && st.sideIndex < 20)
-        b.redraw[size_t(st.side * 20 + st.sideIndex)] = 1;
+    else if (st.side >= 0 && st.side <= 1 && st.sideIndex >= 0 && st.sideIndex < combat::kSideStacks)
+        b.redraw[size_t(st.side * combat::kSideStacks + st.sideIndex)] = 1;
     else {
         Refuse(s);
         return false;
@@ -400,8 +400,8 @@ bool AnimateMissile(CombatScreen& s, Battle& b, StackRef self, StackRef target, 
     ResetLimitCreature(s, b);
     if (st.type == kArrowTowerType)  // markCreatureEffect
         combat::MarkTower(b, st);
-    else if (st.side >= 0 && st.side <= 1 && st.sideIndex >= 0 && st.sideIndex < 20)
-        b.redraw[size_t(st.side * 20 + st.sideIndex)] = 1;
+    else if (st.side >= 0 && st.side <= 1 && st.sideIndex >= 0 && st.sideIndex < combat::kSideStacks)
+        b.redraw[size_t(st.side * combat::kSideStacks + st.sideIndex)] = 1;
     ComputeMaxExtent(s, b);
     const res::Def* missile = s.missileSprites[size_t(self.side)][size_t(self.index)];
     int32_t startX, startY, missileFrame;
@@ -429,12 +429,12 @@ bool AnimateMissile(CombatScreen& s, Battle& b, StackRef self, StackRef target, 
         // else a black (raw 0) bolt; 5 to 4 pixels thick, segments of a fifteenth of the way plus 15, 10 ms a pass.
         ui.DelayTil(ui.Time() + uint32_t(combat::Ftol(double(s.data.tables->speedMod[size_t(s.prefs.speed)]) * 115.0)));
         int32_t color = 0;
-        switch (st.type) {
-        case kArchMage: color = combat::kBoltGreen; break;
-        case kBeholder:
-        case kEvilEye:
-        case kPsychicElemental:
-        case kMagicElemental: color = combat::kBoltWhite; break;
+        switch (content::FromRaw<CreatureId>(st.type)) {
+        case CreatureId::ArchMage: color = combat::kBoltGreen; break;
+        case CreatureId::Beholder:
+        case CreatureId::EvilEye:
+        case CreatureId::PsychicElemental:
+        case CreatureId::MagicElemental: color = combat::kBoltWhite; break;
         default: break;
         }
         return DoBolt(s, b, rng, true, startX, startY, targetX, targetY, 0, 0, 5, 4, color, 0, 0, distance / 15 + 15, 0,

@@ -73,6 +73,31 @@ struct Options {
         // NagaBank: the Naga Bank rewards sulfur instead of gems (the bank table after crbanks.txt is read:
         // game/adventure_data.cpp; the game's own table already has sulfur, a modded one may not).
         bool nagaBank = false;
+        // FixTurretBug: the arrow tower's damage is multiplied by the target's shooting reduction
+        // (army::computeDefenderDamageReduction) instead of divided by it, in single player. SoD_SP's naked stubs
+        // (re/notes/hd-sodsp-handlers.md: chooseBallistaTarget 0x41e39e, 0x41e4da; keepAttack 0x46593e) put `fmul`
+        // where HD's regenerated exe has `fdivr`. The GOG exe we match already multiplies (docs/findings.md: keepAttack
+        // and chooseBallistaTarget are two of the regenerated exe's 9 changed functions), so here both states give
+        // the original's product: see TowerReducedDamage.
+        bool fixTurretBug = false;
+        // FixCreaturesOverflow: creature counts that the original moves through 16 bits keep their 32 bits
+        // (CreatureCount16), and advManager::doWhirlpool's weakest stack is chosen by a 64-bit count * fight value
+        // (WhirlpoolWide). Single player and multiplayer alike (in a multiplayer game SoD_SP's four stubs jump to HD+'s
+        // HD.TE hook at the site when one is installed; HD+ is not modelled).
+        bool fixCreaturesOverflow = false;
+        // AnchorBug: in single player, 40 of the 91 obstacle shapes get their "drawn here"
+        // bit (obstacleBits 0x01) moved from the anchor to one of their cells after setupAndLoadObstacles
+        // (HiHook 0x465e70, handler 0x10002f20), and drawFrame draws such an obstacle shifted back to where the
+        // anchor would have drawn it (LoHooks 0x4941fe, 0x494523, handler 0x100031d0). See AnchorMoveOf.
+        bool anchorBug = false;
+        // AIMagicMirror: in single player, a computer hero's single-target spell aimed at an enemy stack under Magic
+        // Mirror is turned onto a random stack of the caster's side by the mirror's chance, as the human's is
+        // (combatManager::castSpell HiHook 0x5a0140, handler 0x1000b0c0). See AiMagicMirror.
+        bool aiMagicMirror = false;
+        // SoD_SP.ini [other] Development (byte 0x1006666d, not one of the 40 [options]; default 0, also in SoD_SP's
+        // shipped ini): the fixes "in development". The one in a combat file: doVictory's "the winner keeps one
+        // creature" pass skips clones and summoned stacks (LoHook 0x476e12, handler 0x10010350).
+        bool development = false;
     } sodsp;
 
     // HD Mod (HD_SOD.dll) settings of _HD3_Data\Settings\sod.ini. HD installs a setting's injections at start-up
@@ -101,10 +126,20 @@ inline Options& Current() {
     return options;
 }
 
+// The HD stand's source of the game's mode for Multiplayer below: the image's own two globals, which its diff tests
+// change per case (null: none).
+using MultiplayerProbeFn = bool (*)();
+inline MultiplayerProbeFn& MultiplayerProbe() {
+    static MultiplayerProbeFn probe = nullptr;
+    return probe;
+}
+
 // game::isMultiplayer 0x4ce950 as the mod's handlers ask it: g_remoteOn, or the hot seat (g_mpNetProtocol 3). The
-// game's mode, mirrored here by whoever runs the game (the play loop; the HD stand's tests).
+// game's mode, mirrored here by whoever runs the game (the play loop; the HD stand's tests). With a probe set the value
+// is read from it on each call.
 inline bool& Multiplayer() {
     static bool multiplayer = false;
+    if (MultiplayerProbe()) multiplayer = MultiplayerProbe()();
     return multiplayer;
 }
 
@@ -319,6 +354,101 @@ inline int WeekRoll(int r) {
     if (r == 1) NoteChange("DisableWeeklyGrowth");
     return 0;
 }
+
+// The arrow tower's damage (keepAttack's sum of Range(2, 4), chooseBallistaTarget's average damage) and the target's
+// shooting reduction as the GOG exe combines them: a product. SoD_SP's FixTurretBug (stubs 0x10003f90, 0x10003fd0,
+// 0x10004010) chooses between HD's regenerated exe's `fdivr` (option 0 or multiplayer: damage / reduction) and `fmul`
+// (option 1 in single player: damage * reduction); the latter is what the GOG exe does, so the option does not change
+// our result in either state. Ftol and the minimum of 1 stay with the callers.
+inline double TowerReducedDamage(double damage, double reduction) { return damage * reduction; }
+
+// A creature count the original moves through a 16-bit register (sign-extended back): SoD_SP's FixCreaturesOverflow
+// keeps the whole count. Sites: armyGroup::swap's moved count (stub 0x1000f020 at 0x44aa4f) and aiArrangeArmy's
+// type_creature_value amount (stubs 0x1000f080 at 0x42d922, 0x1000f0d0 at 0x42da39, 0x1000f110 at 0x42dad9). `site`
+// names the change for the diagnostics.
+inline int32_t CreatureCount16(int32_t count, const char* site) {
+    const int32_t narrow = int16_t(count);
+    if (narrow == count || !SodSp(&Options::SodSp::fixCreaturesOverflow)) return narrow;
+    NoteChange(site);
+    return count;
+}
+
+// advManager::doWhirlpool through SoD_SP's HiHook 0x4ac790 (handler 0x1000f150) with FixCreaturesOverflow: no loss and
+// no message when the army has no stack (armyGroup::getNumArmies 0); the weakest stack is the first of the least
+// unsigned 64-bit count * fight value (both sign-extended) among the stacks with troops, without the original's
+// 99999999 start (none: no loss and no message); the halving as the original's.
+inline bool WhirlpoolWide() { return SodSp(&Options::SodSp::fixCreaturesOverflow); }
+
+/// --- Block A1: SoD_SP's combat options and its loaded combat fixes ---
+
+// AnchorBug's move of one obstacle (handlers 0x10002f20 and 0x100031d0, the same switch on the shape: the obstacle's
+// TObstacleInfo* minus s_obstacleInfo, over 0x14, i.e. our shape id 0..90; the spell and wall obstacles' infos lie
+// outside the cases). `cell` = anchor - (anchor row & 1) + offset gets the bit 0x01 the anchor loses; drawFrame draws
+// the obstacle from that cell at x - dx, y + dy (the anchor's place: the cell is dx pixels right, one row up when
+// dy = 42).
+struct AnchorMove {
+    int32_t offset = 0;  // the cell relative to the anchor (the row parity term added by AnchorCell)
+    bool parity = false; // whether the anchor's row parity is subtracted (the cells in the row above)
+    int32_t dx = 0, dy = 0;
+};
+// The handlers' eight cases, then each s_obstacleInfo shape's case (-1: none).
+inline constexpr AnchorMove kAnchorMoves[] = {
+    {1, false, 44, 0},     {-15, true, 66, 42},  {-16, true, 22, 42},   {2, false, 88, 0},
+    {3, false, 132, 0},    {-10, true, 286, 42}, {-13, true, 154, 42},  {-14, true, 110, 42},
+};
+inline constexpr int32_t kAnchorShapes = 91;  // s_obstacleInfo's shapes
+inline constexpr int8_t kAnchorMoveOfShape[kAnchorShapes] = {
+    -1, -1, -1, -1, -1,  0,  1, -1,  2, -1, -1, -1, -1,  0,  3,  0,  1,  0,  0, -1, -1, -1,  0,
+     0, -1,  0, -1, -1,  0,  0, -1, -1,  3,  4, -1,  5, -1, -1,  6,  2, -1,  7,  0,  2,  1, -1,
+    -1, -1,  7, -1,  6, -1,  7,  6,  6,  1,  0, -1,  0,  0, -1, -1, -1,  0, -1, -1, -1, -1, -1,
+     0,  0, -1, -1,  0, -1, -1, -1, -1,  0, -1, -1, -1,  0, -1, -1, -1, -1,  0, -1,  0, -1,
+};
+inline constexpr int32_t kAnchorRowCells = 17;  // the battlefield's cells per row
+inline bool AnchorMoveOf(int32_t shape, AnchorMove& m) {
+    if (shape < 0 || shape >= kAnchorShapes || kAnchorMoveOfShape[shape] < 0) return false;
+    m = kAnchorMoves[kAnchorMoveOfShape[shape]];
+    return true;
+}
+inline int32_t AnchorCell(int32_t anchor, const AnchorMove& m) {
+    return anchor - (m.parity ? (anchor / kAnchorRowCells) & 1 : 0) + m.offset;
+}
+// Both AnchorBug hooks act in single player with the option on.
+inline bool AnchorBugOn() { return SodSp(&Options::SodSp::anchorBug) && !Multiplayer(); }
+
+// SoD_SP's own rand() (its static CRT's, FUN_1004132a; state in its per-thread data, seeded with GetTickCount when
+// the pack is installed, FUN_1001c840): MSVC's LCG, not the game's generator. AIMagicMirror rolls the mirror with it.
+inline constexpr uint32_t kSodSpRandMultiplier = 214013u, kSodSpRandIncrement = 2531011u;
+inline constexpr int32_t kSodSpRandShift = 16, kSodSpRandMask = 0x7fff;
+inline uint32_t& SodSpRandState() {
+    static uint32_t state = 1;
+    return state;
+}
+inline int SodSpRand() {
+    uint32_t& s = SodSpRandState();
+    s = s * kSodSpRandMultiplier + kSodSpRandIncrement;
+    return int((s >> kSodSpRandShift) & kSodSpRandMask);
+}
+// Test switch (the HD stand): SoD_SP's rand state is taken from the game generator's state at each roll, on both sides
+// (the stand does the same for the image's SoD_SP), so the two games roll alike while their battles agree.
+inline bool& SodSpRandFollowsGame() {
+    static bool on = false;
+    return on;
+}
+
+// AIMagicMirror's roll (handler 0x1000b0c0, before the original castSpell): rand() redrawn while 0x7fbc or more,
+// mirrored when rand / 327 + 1 is below the target's chance (1..100; the human's roll is Range(1, 100) <= chance).
+inline constexpr int kMirrorRedrawFrom = 0x7fbc, kMirrorPercentStep = 327;
+inline bool AiMagicMirrorRoll(int32_t chance) {
+    int r;
+    do r = SodSpRand();
+    while (r >= kMirrorRedrawFrom);
+    return r / kMirrorPercentStep + 1 < chance;
+}
+
+// Whether newTurn runs for a stack whose turn comes in the wait phase: the original skips it (combatManager::nextArmy
+// tests +0x13de4); SoD_SP loaded calls it always (patch 0x464df1) and newTurn then skips its regeneration (LoHook
+// 0x446bcd, handler 0x100043b0 sets ZF on the healthLost test when +0x13de4 is set).
+inline bool WaitPhaseNewTurn() { return SodSpLoaded(); }
 
 // Whether the new owner's heroMayBeHiredBy bit is set (hero::placeInMap 0x4d7bf0, advManager::doEventPrison
 // 0x4a3d14): always in the original; with SoD_SP (LoHook handler 0x10004660 skipping the load, OR and store) only in

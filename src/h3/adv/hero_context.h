@@ -63,7 +63,7 @@ struct HeroContextWorld {
     int32_t currentPlayer = 0;      // g_currentPlayer (-1: NULL)
     int32_t localPlayer = 0;        // g_netLocalGamePos (the waiting player's record)
     uint16_t visibilityBit = 0;     // g_mapVisibilityBit [0x69ccbc] (ENG 0x69cd08): the local team's vision bits
-    std::array<uint8_t, 8> isLocal{};  // playerData +0xe1 (isLocalHuman: +0xe2 and this)
+    std::array<uint8_t, game::kPlayerCount> isLocal{};  // playerData +0xe1 (isLocalHuman: +0xe2 and this)
     const int32_t* aiHeroMoveActive = nullptr;  // g_aiHeroMoveActive [0x69ccd4] (ENG 0x69cd20); null: 0
     SearchArray* search = nullptr;  // g_searchArray (seedTo); null: seedTo is not modelled
     // demobilizeCurrHero's screen with drawChanges (not in the view world, g_completeDrawEnabled):

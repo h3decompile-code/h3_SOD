@@ -13,7 +13,7 @@ namespace {
 constexpr int kTextVisitingHeroOnly = 274, kTextBuildNew = 275, kTextBuild = 596, kTextDoNotBuild = 597,
               kTextBuildShip = 599, kTextDoNotBuildShip = 600;
 constexpr int kTownCommandBought = 31;  // TCommand.txt
-constexpr int kBlacksmithBuilding = 16;
+constexpr int kBlacksmithBuilding = Raw(content::BuildingId::Blacksmith), kGold = Raw(content::Resource::Gold);
 // g_boatDefNames 0x68a340.
 const char* const kBoatDefNames[9] = {"AB02_.def", "", "", "", "AB01_.def", "", "", "AB03_.def", "AB01_.def"};
 
@@ -82,7 +82,7 @@ BlacksmithWindow::BlacksmithWindow(ScreenWorld& w, int heroId, int type)
     BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, w.localPlayer);
     const game::TownState& viewed = w.Town();
     const map::PlayerState& local = w.game->players[size_t(w.localPlayer)];
-    bool dim = local.resources[6] < cost;
+    bool dim = local.resources[kGold] < cost;
     if (!dim) {
         // hasArtifact on getHero(visitingHeroId): no visitor reads through the record before the heroes.
         if (viewed.visitingHero < 0 || size_t(viewed.visitingHero) >= w.game->heroes.size())
@@ -156,7 +156,7 @@ void RunBlacksmith(ScreenWorld& world, int heroId, int townType, map::OwnedArtif
     }
     const game::CreatureInfo& machine = Machine(world, townType);
     map::PlayerState& p = world.game->players[size_t(world.currentPlayer)];
-    for (int r = 0; r < 7; ++r) p.resources[6] -= machine.cost[r];
+    for (int r = 0; r < game::kResourceCount; ++r) p.resources[kGold] -= machine.cost[r];
     NormalDialogArgs a;
     a.text = Fmt(TextLine(tx, game::TextFileId::TownCommand, kTownCommandBought), machine.nameSingular.c_str());
     world.G(a.text);
@@ -186,7 +186,7 @@ ShipWindow::ShipWindow(ScreenWorld& w, int type) : AdvPopup(w, 235, 106, 329, 38
     if (!w.LocalHuman(w.currentPlayer)) GetWidget(kBuy)->Enable(false);
     SetWinText(w, *this, 12);
     const map::PlayerState& local = w.game->players[size_t(w.localPlayer)];
-    if (!(local.resources[6] >= 1000 && local.resources[0] >= 10)) DimBuy(*this, kBuy);
+    if (!(local.resources[kGold] >= 1000 && local.resources[0] >= 10)) DimBuy(*this, kBuy);
 }
 
 void ShipWindow::SetRolloverText(int codeY) {

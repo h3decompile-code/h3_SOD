@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "h3/adv/ai_creatures.h"
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/economy.h"
 #include "h3/adv/new_week.h"
 #include "h3/adv/pathfinder.h"
@@ -14,6 +15,7 @@
 #include "h3/mod/options.h"
 #include "h3/core/crt.h"
 #include "h3/game/hero_skills.h"
+#include "h3/game/victory.h"
 
 namespace h3::adv {
 
@@ -24,30 +26,101 @@ using combat::CombatContext;
 using game::HeroState;
 using game::TownState;
 
+using OT = content::ObjectType;
+
 // Object types (the dispatch's cases).
 enum : int32_t {
-    kArena = 4, kArtifact = 5, kPandorasBox = 6, kBlackMarket = 7, kBorderTent = 10, kBuoy = 11, kCampfire = 12,
-    kCloverField = 14, kCreatureBank = 16, kDwelling = 17, kDwellingMulti = 20, kDeadGuy = 22, kMarlettoTower = 23,
-    kDerelictShip = 24, kDragonUtopia = 25, kFaerieRing = 28, kFlotsam = 29, kFountainOfFortune = 30,
-    kFountainOfYouth = 31, kGardenOfRevelation = 32, kGarrison = 33, kHero = 34, kHillFort = 35, kHutOfMagi = 37,
-    kIdolOfFortune = 38, kLeanTo = 39, kLibrary = 41, kLighthouse = 42, kSchoolOfMagic = 47, kMagicSpring = 48,
-    kMagicWell = 49, kMercenaryCamp = 51, kMermaid = 52, kMine = 53, kMonster = 54, kMysticalGarden = 55, kOasis = 56,
-    kObelisk = 57, kObservatory = 58, kPillarOfFire = 60, kStarAxis = 61, kPrison = 62, kPyramid = 63,
-    kRallyFlag = 64, kRefugeeCamp = 78, kResource = 79, kScholar = 81, kSeaChest = 82, kSeerHut = 83, kCrypt = 84,
-    kShipwreck = 85, kShipwreckSurvivor = 86, kShipyard = 87, kShrine1 = 88, kShrine2 = 89, kShrine3 = 90,
-    kSirens = 92, kSpellScroll = 93, kStables = 94, kTemple = 96, kTown = 98, kLearningStone = 100,
-    kTreasureChest = 101, kTreeOfKnowledge = 102, kUniversity = 104, kWagon = 105, kWarMachineFactory = 106,
-    kSchoolOfWar = 107, kWarriorsTomb = 108, kWaterWheel = 109, kWateringHole = 110, kWindmill = 112,
-    kWitchHut = 113,
+    kArena = Raw(OT::Arena), kArtifact = Raw(OT::Artifact), kPandorasBox = Raw(OT::PandorasBox),
+    kBlackMarket = Raw(OT::BlackMarket), kBorderTent = Raw(OT::Keymaster), kBuoy = Raw(OT::Buoy),
+    kCampfire = Raw(OT::Campfire), kSwanPond = Raw(OT::SwanPond), kCreatureBank = Raw(OT::CreatureBank),
+    kDwelling = Raw(OT::CreatureGenerator1), kDwellingMulti = Raw(OT::CreatureGenerator4), kDeadGuy = Raw(OT::Corpse),
+    kMarlettoTower = Raw(OT::MarlettoTower), kDerelictShip = Raw(OT::DerelictShip), kDragonUtopia = Raw(OT::DragonUtopia),
+    kFaerieRing = Raw(OT::FaerieRing), kFlotsam = Raw(OT::Flotsam), kFountainOfFortune = Raw(OT::FountainOfFortune),
+    kFountainOfYouth = Raw(OT::FountainOfYouth), kGardenOfRevelation = Raw(OT::GardenOfRevelation),
+    kGarrison = Raw(OT::Garrison), kHero = Raw(OT::Hero), kHillFort = Raw(OT::HillFort), kHutOfMagi = Raw(OT::HutOfMagi),
+    kIdolOfFortune = Raw(OT::IdolOfFortune), kLeanTo = Raw(OT::LeanTo), kLibrary = Raw(OT::LibraryOfEnlightenment),
+    kLighthouse = Raw(OT::Lighthouse), kSchoolOfMagic = Raw(OT::SchoolOfMagic), kMagicSpring = Raw(OT::MagicSpring),
+    kMagicWell = Raw(OT::MagicWell), kMercenaryCamp = Raw(OT::MercenaryCamp), kMermaid = Raw(OT::Mermaid),
+    kMine = Raw(OT::Mine), kMonster = Raw(OT::Monster), kMysticalGarden = Raw(OT::MysticalGarden), kOasis = Raw(OT::Oasis),
+    kObelisk = Raw(OT::Obelisk), kObservatory = Raw(OT::RedwoodObservatory), kPillarOfFire = Raw(OT::PillarOfFire),
+    kStarAxis = Raw(OT::StarAxis), kPrison = Raw(OT::Prison), kPyramid = Raw(OT::Pyramid),
+    kRallyFlag = Raw(OT::RallyFlag), kRefugeeCamp = Raw(OT::RefugeeCamp), kResource = Raw(OT::Resource),
+    kScholar = Raw(OT::Scholar), kSeaChest = Raw(OT::SeaChest), kSeerHut = Raw(OT::SeerHut), kCrypt = Raw(OT::Crypt),
+    kShipwreck = Raw(OT::Shipwreck), kShipwreckSurvivor = Raw(OT::ShipwreckSurvivor), kShipyard = Raw(OT::Shipyard),
+    kShrine1 = Raw(OT::ShrineOfMagicIncantation), kShrine2 = Raw(OT::ShrineOfMagicGesture),
+    kShrine3 = Raw(OT::ShrineOfMagicThought), kSirens = Raw(OT::Sirens), kSpellScroll = Raw(OT::SpellScroll),
+    kStables = Raw(OT::Stables), kTemple = Raw(OT::Temple), kTown = Raw(OT::Town), kLearningStone = Raw(OT::LearningStone),
+    kTreasureChest = Raw(OT::TreasureChest), kTreeOfKnowledge = Raw(OT::TreeOfKnowledge),
+    kUniversity = Raw(OT::University), kWagon = Raw(OT::Wagon), kWarMachineFactory = Raw(OT::WarMachineFactory),
+    kSchoolOfWar = Raw(OT::SchoolOfWar), kWarriorsTomb = Raw(OT::WarriorsTomb), kWaterWheel = Raw(OT::WaterWheel),
+    kWateringHole = Raw(OT::WateringHole), kWindmill = Raw(OT::Windmill), kWitchHut = Raw(OT::WitchHut),
 };
 
-constexpr int kWood = 0, kGems = 5, kGold = 6;
-constexpr int kLeadership = 6, kWisdom = 7, kDiplomacy = 4;
+constexpr int kWood = Raw(content::Resource::Wood), kGems = Raw(content::Resource::Gems),
+              kGold = Raw(content::Resource::Gold);
+constexpr int kLeadership = Raw(content::SecondarySkill::Leadership), kWisdom = Raw(content::SecondarySkill::Wisdom),
+              kDiplomacy = Raw(content::SecondarySkill::Diplomacy);
+// The Conflux university's skills.
+constexpr int32_t kFireMagic = Raw(content::SecondarySkill::FireMagic), kAirMagic = Raw(content::SecondarySkill::AirMagic),
+                  kWaterMagic = Raw(content::SecondarySkill::WaterMagic),
+                  kEarthMagic = Raw(content::SecondarySkill::EarthMagic);
+constexpr int32_t kAttack = Raw(content::PrimarySkill::Attack), kDefense = Raw(content::PrimarySkill::Defense),
+                  kSpellPower = Raw(content::PrimarySkill::SpellPower), kKnowledge = Raw(content::PrimarySkill::Knowledge);
 constexpr uint32_t kUndeadFlag = 0x40000;
 constexpr int32_t kHopeless = -500000000;    // aiValueOfCombat's "lost" values are at most this
 constexpr int32_t kVictoryBonus = 5000000;
-constexpr int kBackpackCapacity = 64;
-constexpr int32_t kAngelicAlliance = 0x81;
+constexpr int kBackpackCapacity = game::kBackpackSize;
+constexpr int32_t kAngelicAlliance = Raw(content::ArtifactId::AngelicAlliance);
+constexpr int32_t kArtGrail = Raw(content::ArtifactId::Grail);
+constexpr int32_t kArtCatapult = Raw(content::ArtifactId::Catapult);          // the war machines 3..6
+constexpr int32_t kArtFirstAidTent = Raw(content::ArtifactId::FirstAidTent);
+constexpr int32_t kLegsOfLegion = Raw(content::ArtifactId::LegsOfLegion);     // the statue of legion's five pieces
+constexpr int32_t kHeadOfLegion = Raw(content::ArtifactId::HeadOfLegion);
+constexpr int32_t kCavalier = Raw(content::CreatureId::Cavalier), kChampion = Raw(content::CreatureId::Champion);
+constexpr int32_t kGoldGolem = Raw(content::CreatureId::GoldGolem), kDiamondGolem = Raw(content::CreatureId::DiamondGolem);
+// Town types and buildings (town::built bits).
+constexpr int32_t kTower = Raw(content::TownType::Tower), kInferno = Raw(content::TownType::Inferno),
+                  kDungeon = Raw(content::TownType::Dungeon), kStronghold = Raw(content::TownType::Stronghold),
+                  kFortress = Raw(content::TownType::Fortress), kConflux = Raw(content::TownType::Conflux);
+constexpr int32_t kMageGuild1 = Raw(content::BuildingId::MageGuild1);
+constexpr int32_t kResourceSilo = Raw(content::BuildingId::ResourceSilo);
+constexpr int32_t kGrailBuilding = Raw(content::BuildingId::Grail);
+// The town type's own buildings 17 and 23 (the visiting hero's bonus: Tower Wall of Knowledge, Inferno Order of Fire,
+// Dungeon Battle Academy, Stronghold Hall of Valhalla (23); Fortress Cage of Warlords (17)); 21 the Conflux university.
+constexpr int32_t kSpecial17 = Raw(content::BuildingId::Special17), kSpecial23 = Raw(content::BuildingId::Special23);
+constexpr int32_t kMagicUniversity = Raw(content::BuildingId::ConfluxMagicUniversity);
+constexpr int32_t kUniversitySkills = 4;        // the skills a university offers
+constexpr int32_t kMaxSecondarySkills = 8;      // a hero learns at most eight secondary skills
+constexpr int32_t kMaxHeroesPerPlayer = 8;      // playerData's hero list
+constexpr int32_t kUpgradeCostLevels = 8;       // g_afUpgradeCostFactor by the creature level (0..7 here)
+// The cell's setup bits 5..12: the players that know the object (a bit each).
+constexpr int kCellKnownShift = 5;
+constexpr uint32_t kPlayerBits = 0xff;          // one bit per player
+// A map artifact's price (the setup's low 4 bits).
+enum : int32_t {
+    kPriceFree = 0,
+    kPriceGoldAndWood = 1,          // 2000 gold
+    kPriceNeedsWisdom = 2,
+    kPriceNeedsLeadership = 3,
+    kPriceGoldAndResource3 = 4,     // 2500 gold and 3 of the resource in setup bits 13..16
+    kPriceGoldAndResource5 = 5,     // 3000 gold and 5 of it
+    kPriceDefended = 6,             // guarded by the creatures in setup bits 4..12, their count in bits 17..30
+};
+// The seer hut's reward type (TSeerHut +0x08).
+enum : int32_t {
+    kRewardExperience = 1,
+    kRewardSpellPoints = 2,
+    kRewardMorale = 3,
+    kRewardLuck = 4,
+    kRewardResource = 5,
+    kRewardPrimarySkill = 6,
+    kRewardSecondarySkill = 7,
+    kRewardArtifact = 8,
+    kRewardSpell = 9,
+    kRewardCreature = 10,
+};
+// The tree of knowledge's price (setup bits 13..15): 0 free.
+enum : int32_t { kTreePaysGold = 1, kTreePaysGems = 2 };
 
 // The exe's constants these functions read (checked by the diff test against the image).
 constexpr double kGardenGold = 500.0, kGardenGems = 5.0, kGardenDivisor = 2.0;  // 0x63ac30, 0x63ac48, 0x63ac40
@@ -103,7 +176,7 @@ struct Eval {
     // armyGroup::getAIValue GOG 0x44ac80 (wrapping).
     std::optional<int32_t> ArmyValue(const int32_t* types, const int32_t* counts) const {
         int32_t v = 0;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             if (types[i] == -1) continue;
             const combat::CreatureStats* cr = Creature(types[i]);
             if (!cr) return std::nullopt;
@@ -114,7 +187,7 @@ struct Eval {
     std::optional<int32_t> HeroArmy(const HeroState& x) const { return ArmyValue(x.armyTypes, x.armyCounts); }
     // armyGroup::hasAllUndead GOG 0x44ab20.
     std::optional<bool> AllUndead(const HeroState& x) const {
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             if (x.armyTypes[i] == -1) continue;
             const combat::CreatureStats* cr = Creature(x.armyTypes[i]);
             if (!cr) return std::nullopt;
@@ -177,12 +250,12 @@ struct Eval {
     }
     // hero::getPlayer GOG 0x4e56b0: NULL for an owner below 0 (the caller then reads through it: not reproduced).
     const AiEventWorld::Player* PlayerOf(const HeroState& x) const {
-        if (x.owner < 0 || x.owner > 7) return nullptr;
+        if (x.owner < 0 || x.owner > kAiLastPlayer) return nullptr;
         return &w.players[size_t(x.owner)];
     }
     const AiEventWorld::Player& Current() const { return w.players[size_t(w.currentPlayer)]; }
     // ExtraInfoUnion::playerKnowsCell GOG 0x529690 (player): a player 0..7 whose bit is in bits 5..12.
-    bool Knows(int16_t player) const { return player >= 0 && player < 8 && (((setup >> 5) & Bit(player)) & 0xff) != 0; }
+    bool Knows(int16_t player) const { return player >= 0 && player < kAiPlayerCount && (((setup >> kCellKnownShift) & Bit(player)) & kPlayerBits) != 0; }
     // game::onSameTeam GOG 0x5296d0.
     bool SameTeam(int32_t a, int32_t b) const {
         if (a < 0 || b < 0) return false;
@@ -190,7 +263,7 @@ struct Eval {
         return w.teams[size_t(a)] == w.teams[size_t(b)];
     }
     // hero::isWieldingArtifact GOG 0x4d91f0 (0): the spellbook slot holds artifact 0.
-    static bool Spellbook(const HeroState& x) { return x.bodyArtifacts[17].id == 0; }
+    static bool Spellbook(const HeroState& x) { return x.bodyArtifacts[kAiSpellbookSlot].id == 0; }
     // hero::getNumberInBackpack GOG 0x4d90c0 (true).
     static int32_t Backpack(const HeroState& x) { return int8_t(x.backpackCount); }
     // aiValueOfCombat(hero, defender, army, town, cell) on this cell.
@@ -206,7 +279,7 @@ struct Eval {
     }
     std::optional<int32_t> Combat(const map::Army& a) const {
         AiArmy army;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             army.types[size_t(i)] = a.types[i];
             army.counts[size_t(i)] = a.counts[i];
         }
@@ -215,8 +288,8 @@ struct Eval {
     // armyGroup(type, count): the count spread over the seven slots (count / (7 - i) each).
     static AiArmy Split(int32_t type, int32_t count) {
         AiArmy a;
-        for (int i = 0; i < 7 && count > 0; ++i) {
-            const int32_t n = count / (7 - i);
+        for (int i = 0; i < kAiArmySlots && count > 0; ++i) {
+            const int32_t n = count / (kAiArmySlots - i);
             a.types[size_t(i)] = type;
             a.counts[size_t(i)] = n;
             count -= n;
@@ -259,7 +332,7 @@ struct Eval {
         const AiEventWorld::Player* p = PlayerOf(h);
         if (!p) return std::nullopt;
         if (p->resources[kGold] < goldCost) return 0;
-        if (resource < 0 || resource > 6) return std::nullopt;
+        if (resource < 0 || resource > kAiLastResource) return std::nullopt;
         if (p->resources[size_t(resource)] < resourceCost) return 0;
         return Ftol(double(value) - double(goldCost) * p->resourceValue[kGold] -
                     double(resourceCost) * p->resourceValue[size_t(resource)]);
@@ -290,18 +363,18 @@ struct Eval {
         int32_t value = *v < 10 ? 10 : *v;
         if (int32_t(setup) < 0) return CustomItem(value);  // customized
         const int32_t price = Field(setup, 0, 4);
-        if (price == 6) {  // defended
+        if (price == kPriceDefended) {  // defended
             const std::optional<int32_t> fight = Combat(nullptr, Split(Field(setup, 4, 9), int32_t((setup >> 17) & 0x3fff)), nullptr);
             if (!fight) return std::nullopt;
             return Add(*fight, value);
         }
         switch (price) {
-        case 0: return value;
-        case 1: return NetArtifact(value, 2000, 0, kWood);
-        case 2: return h.secSkill[kWisdom] > 0 ? value : 0;
-        case 3: return h.secSkill[kLeadership] > 0 ? value : 0;
-        case 4: return NetArtifact(value, 2500, 3, Field(setup, 13, 4));
-        case 5: return NetArtifact(value, 3000, 5, Field(setup, 13, 4));
+        case kPriceFree: return value;
+        case kPriceGoldAndWood: return NetArtifact(value, 2000, 0, kWood);
+        case kPriceNeedsWisdom: return h.secSkill[kWisdom] > 0 ? value : 0;
+        case kPriceNeedsLeadership: return h.secSkill[kLeadership] > 0 ? value : 0;
+        case kPriceGoldAndResource3: return NetArtifact(value, 2500, 3, Field(setup, 13, 4));
+        case kPriceGoldAndResource5: return NetArtifact(value, 3000, 5, Field(setup, 13, 4));
         default: return 0;
         }
     }
@@ -317,7 +390,7 @@ struct Eval {
             value = *fight;
         }
         if (b.experience > 0) value = Ftol(F(b.experience) * double(h.aiExperienceEffectiveness) + F(value));
-        if (h.owner < 0 || h.owner > 7) return std::nullopt;
+        if (h.owner < 0 || h.owner > kAiLastPlayer) return std::nullopt;
         AiPlayer ap;
         ap.resourceValue = w.players[size_t(h.owner)].resourceValue;
         value = Add(value, AiResourceCost(ap, b.resources));
@@ -342,7 +415,7 @@ struct Eval {
                 if (!l) return std::nullopt;
                 value = Add(value, *l);
             }
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < kAiArmySlots; ++k) {
             const int32_t type = b.creatures.types[k];
             if (type == -1) continue;
             bool join = false;  // armyGroup::canJoin
@@ -387,7 +460,7 @@ struct Eval {
         const std::optional<int32_t> fight = Combat(b.guards);
         if (!fight) return std::nullopt;
         if (*fight <= kHopeless) return *fight;
-        if (h.owner < 0 || h.owner > 7) return std::nullopt;
+        if (h.owner < 0 || h.owner > kAiLastPlayer) return std::nullopt;
         AiPlayer ap;
         ap.resourceValue = w.players[size_t(h.owner)].resourceValue;
         int32_t value = Add(*fight, AiResourceCost(ap, b.resources.data()));
@@ -404,7 +477,7 @@ struct Eval {
         if (!p) return std::nullopt;
         const int32_t size = int16_t(setup >> 4);
         const int32_t resource = int32_t(setup & 0xf);
-        if (resource > 6) return std::nullopt;
+        if (resource > kAiLastResource) return std::nullopt;
         return Ftol(double(Mul(size, 100)) * p->resourceValue[kGold] + double(size) * p->resourceValue[size_t(resource)]);
     }
 
@@ -422,8 +495,8 @@ struct Eval {
     }
 
     // The swapper's and purchaser's view of the game.
-    AiCreatureWorld CreatureWorld(std::array<std::array<double, 7>, 8>& values) const {
-        for (int p = 0; p < 8; ++p) values[size_t(p)] = w.players[size_t(p)].resourceValue;
+    AiCreatureWorld CreatureWorld(std::array<std::array<double, kAiResourceCount>, kAiPlayerCount>& values) const {
+        for (int p = 0; p < kAiPlayerCount; ++p) values[size_t(p)] = w.players[size_t(p)].resourceValue;
         AiCreatureWorld cw;
         cw.c = &c;
         cw.towns = w.artifacts->towns;
@@ -435,7 +508,7 @@ struct Eval {
     // playerData::hasGivenArtifact GOG 0x4bacb0 (artifact): a hero of the player or a garrison hero of one of its towns wears it.
     // nullopt: a player outside 0..7, a hero -1 in the list (a NULL hero), a town -1 or past the towns.
     std::optional<bool> HasGiven(int32_t player, int32_t artifact) const {
-        if (player < 0 || player > 7) return std::nullopt;
+        if (player < 0 || player > kAiLastPlayer) return std::nullopt;
         const AiEventWorld::Player& p = w.players[size_t(player)];
         for (int k = 0; k < p.heroCount; ++k) {
             // heroes[k] / townIds[k] unchecked: a hacked count reads the record's next fields (map::PlayerHeroAt).
@@ -459,7 +532,7 @@ struct Eval {
     }
     static AiArmy ArmyOf(const HeroState& x) {
         AiArmy a;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             a.types[size_t(i)] = x.armyTypes[i];
             a.counts[size_t(i)] = x.armyCounts[i];
         }
@@ -467,7 +540,7 @@ struct Eval {
     }
     static AiArmy ArmyOf(const map::Army& x) {
         AiArmy a;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             a.types[size_t(i)] = x.types[i];
             a.counts[size_t(i)] = x.counts[i];
         }
@@ -477,7 +550,7 @@ struct Eval {
                                      int32_t* increase = nullptr) const {
         const std::optional<bool> aa = HasGiven(who.owner, kAngelicAlliance);
         if (!aa) return std::nullopt;
-        std::array<std::array<double, 7>, 8> values;
+        std::array<std::array<double, kAiResourceCount>, kAiPlayerCount> values;
         const AiCreatureWorld cw = CreatureWorld(values);
         AiCreatureSwapper sw;
         const std::optional<int32_t> v = AiSwapValue(sw, who, source, second, uint8_t(*aa), cw);
@@ -490,7 +563,7 @@ struct Eval {
         if (!aa) return std::nullopt;
         const std::optional<int32_t> morale = Morale(h);
         if (!morale) return std::nullopt;
-        std::array<std::array<double, 7>, 8> values;
+        std::array<std::array<double, kAiResourceCount>, kAiPlayerCount> values;
         const AiCreatureWorld cw = CreatureWorld(values);
         return AiPurchaseValue(p, ArmyOf(h), int16_t(*morale), adjacent, Current().resources, uint8_t(*aa), cw);
     }
@@ -503,7 +576,7 @@ struct Eval {
             if (w.inCampaign && w.bigCampaignIndex < 7) return 0;
             return SwapValue(h, ArmyOf(g.army), nullptr);
         }
-        if (owner > 7 || h.owner > 7) return std::nullopt;
+        if (owner > kAiLastPlayer || h.owner > kAiLastPlayer) return std::nullopt;
         if (SameTeam(owner, h.owner)) return 0;
         return Combat(nullptr, ArmyOf(g.army), nullptr);
     }
@@ -513,7 +586,7 @@ struct Eval {
         if (setup >= w.heroes->size()) return std::nullopt;
         const HeroState& second = (*w.heroes)[setup];
         if (second.owner != h.owner) {
-            if (second.owner > 7 || h.owner > 7) return std::nullopt;
+            if (second.owner > kAiLastPlayer || h.owner > kAiLastPlayer) return std::nullopt;
             if (SameTeam(second.owner, h.owner)) return 0;
             int32_t townId = -1;
             for (size_t t = 0; t < w.towns->size(); ++t) {
@@ -581,7 +654,7 @@ struct Eval {
         const int32_t owner = int8_t(gen.owner), local = w.localPlayer;
         int32_t value = 0;
         if (owner != local) {
-            if (owner > 7 || local > 7) return std::nullopt;
+            if (owner > kAiLastPlayer || local > kAiLastPlayer) return std::nullopt;
             if (SameTeam(owner, local)) return 0;
             if (HasCreatures(gen.guards)) {
                 const std::optional<int32_t> fight = Combat(gen.guards);
@@ -591,7 +664,7 @@ struct Eval {
             }
         }
         AiCreatureSwapper p;
-        std::array<std::array<double, 7>, 8> values;
+        std::array<std::array<double, kAiResourceCount>, kAiPlayerCount> values;
         AiPurchaserForDwelling(p, h.owner, gen.creatures, gen.counts, CreatureWorld(values));
         int32_t increase = 0;
         std::optional<int32_t> purchase = PurchaseValue(p, nullptr);
@@ -603,9 +676,9 @@ struct Eval {
             if (increase < *army / 3) purchase = 0;
         }
         value = Add(value, *purchase);
-        if (VictoryAppliesTo(local) && w.header->VictoryType() == 8 && !SameTeam(owner, local)) {
+        if (VictoryAppliesTo(local) && w.header->VictoryType() == game::kVictoryFlagDwellings && !SameTeam(owner, local)) {
             const int32_t first = gen.creatures[0];
-            const bool elemental = w.mapKind == 0 && first >= 0x70 && first <= 0x73;
+            const bool elemental = w.mapKind == 0 && first >= kAiFirstElemental && first <= kAiLastElemental;
             const combat::CreatureStats* cr = Creature(first);
             if (!elemental) {
                 if (!cr) return std::nullopt;
@@ -624,7 +697,7 @@ struct Eval {
     std::optional<AiArmy> TownArmy(const TownState& t) const {
         if (t.garrisonHero < 0) {
             AiArmy a;
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < kAiArmySlots; ++i) {
                 a.types[size_t(i)] = t.garrisonTypes[i];
                 a.counts[size_t(i)] = t.garrisonCounts[i];
             }
@@ -668,18 +741,18 @@ struct Eval {
             if (p->townCount > 0) return combatValue;
             combatValue = -2500000;
         }
-        if (town.type > 8) return std::nullopt;
+        if (town.type > kAiLastTownType) return std::nullopt;
         const int16_t gold = int16_t(GoldIncome(town, false));
         int32_t townValue = Ftol(double(gold) * p->resourceValue[kGold] * kTreeDivisor);
         AiPlayer ap;
         ap.resourceValue = p->resourceValue;
-        if (Built(town, 15)) {
+        if (Built(town, kResourceSilo)) {
             const int32_t silo = AiResourceCost(ap, kSiloIncome[town.type].data());
             townValue = Add(Add(silo, townValue), Mul(silo, 2));
         }
         if (h.maxMovement == 0) return std::nullopt;
         const bool includeGrowth = (int32_t(moveCost) - h.movement) / h.maxMovement + int32_t(w.day) >= 7;
-        for (int d = 0; d < 14; ++d) {
+        for (int d = 0; d < kAiTownCreatureLevels; ++d) {
             int32_t population = town.recruits[d];
             if (includeGrowth) {
                 if (!w.growth) return std::nullopt;
@@ -688,7 +761,7 @@ struct Eval {
                 population = Add(population, *g);
             }
             if (population <= 0) continue;
-            const int32_t creature = c.tables->constants->creatureUpgrades[town.type * 14 + d];
+            const int32_t creature = c.tables->constants->creatureUpgrades[town.type * kAiTownCreatureLevels + d];
             const combat::CreatureStats* cr = Creature(creature);
             if (!cr) return std::nullopt;
             const int32_t profit = Sub(cr->aiValue, AiResourceCost(ap, cr->cost));
@@ -702,7 +775,7 @@ struct Eval {
             if (w.towns->empty()) return std::nullopt;
             townValue = Add(townValue, PerTown());
         }
-        if (w.header->LossType() == 0 && w.header->I32(0x80) == town.x && w.header->I32(0x84) == town.y &&
+        if (w.header->LossType() == game::kLossTown && w.header->I32(0x80) == town.x && w.header->I32(0x84) == town.y &&
             w.header->I32(0x88) == town.z)
             townValue = Add(townValue, kVictoryBonus);
         return Add(combatValue, townValue);
@@ -711,7 +784,7 @@ struct Eval {
     // valueOfReinforcing GOG 0x52b090 (hero, town, moveCost): one purchaser takes from the town's army, then buys its
     // recruits.
     std::optional<int32_t> Reinforcing(const TownState& town, int16_t moveCost) const {
-        if (h.owner < 0 || h.owner > 7) return std::nullopt;
+        if (h.owner < 0 || h.owner > kAiLastPlayer) return std::nullopt;
         AiCreatureSwapper p;
         if (!AiPurchaserForTown(p, h.owner, town.type, town.recruits, *c.tables->constants)) return std::nullopt;
         const HeroState* garrison = nullptr;
@@ -723,7 +796,7 @@ struct Eval {
         if (!aa) return std::nullopt;
         const std::optional<AiArmy> army = TownArmy(town);
         if (!army) return std::nullopt;
-        std::array<std::array<double, 7>, 8> values;
+        std::array<std::array<double, kAiResourceCount>, kAiPlayerCount> values;
         const AiCreatureWorld cw = CreatureWorld(values);
         const std::optional<int32_t> swap = AiSwapValue(p, h, *army, garrison, uint8_t(*aa), cw);
         if (!swap) return std::nullopt;
@@ -741,8 +814,8 @@ struct Eval {
     }
 
     // valueOfUniversity(hero, skills, cost): with cost the current player must have 2000 gold.
-    std::optional<int32_t> UniversityValue(const std::array<int32_t, 4>& skills, bool cost) const {
-        if (h.secSkillCount >= 8) return 0;
+    std::optional<int32_t> UniversityValue(const std::array<int32_t, kUniversitySkills>& skills, bool cost) const {
+        if (h.secSkillCount >= kMaxSecondarySkills) return 0;
         if (cost && Current().resources[kGold] < 2000) return 0;
         if (!w.level || h.heroClass < 0 || size_t(h.heroClass) >= w.level->tables->classes->size()) return std::nullopt;
         const game::HeroClassInfo& cls = (*w.level->tables->classes)[size_t(h.heroClass)];
@@ -763,12 +836,12 @@ struct Eval {
     // valueOfTownVisitBonuses GOG 0x52b1e0 (hero, town).
     std::optional<int32_t> VisitBonuses(const TownState& town) const {
         int32_t value = 0;
-        if (town.type == 8 && Included(town, 21)) {
-            const std::optional<int32_t> u = UniversityValue({14, 15, 16, 17}, true);
+        if (town.type == kConflux && Included(town, kMagicUniversity)) {
+            const std::optional<int32_t> u = UniversityValue({kFireMagic, kAirMagic, kWaterMagic, kEarthMagic}, true);
             if (!u) return std::nullopt;
             value = *u;
         }
-        if (Included(town, 0)) {
+        if (Included(town, kMageGuild1)) {
             if (!Spellbook(h)) {
                 if (Current().resources[kGold] >= 500) value = Add(value, 1000);
             } else {
@@ -791,19 +864,19 @@ struct Eval {
         if (U(number) >= 48) return std::nullopt;  // bitset<48>::test throws
         if ((h.visitedTowns[number >> 5] >> (number & 31)) & 1) return value;
         switch (town.type) {
-        case 2:
-            if (Included(town, 23)) value = Add(value, int32_t(h.aiKnowledgeEffectiveness));
+        case kTower:
+            if (Included(town, kSpecial23)) value = Add(value, int32_t(h.aiKnowledgeEffectiveness));
             break;
-        case 3:
-            if (Included(town, 23)) value = Add(value, int32_t(h.aiSpellPowerEffectiveness));
+        case kInferno:
+            if (Included(town, kSpecial23)) value = Add(value, int32_t(h.aiSpellPowerEffectiveness));
             break;
-        case 5:
-            if (Included(town, 23))
+        case kDungeon:
+            if (Included(town, kSpecial23))
                 value = Ftol(double(h.aiExperienceEffectiveness) * double(kTrainingExperience) + F(value));
             break;
-        case 6:
-        case 7:
-            if (Included(town, town.type == 6 ? 23 : 17)) {
+        case kStronghold:
+        case kFortress:
+            if (Included(town, town.type == kStronghold ? kSpecial23 : kSpecial17)) {
                 const std::optional<int32_t> inc = Increment(h.level);
                 if (!inc) return std::nullopt;
                 value = Ftol(F(*inc) * double(h.aiExperienceEffectiveness) + F(value));
@@ -822,7 +895,7 @@ struct Eval {
         const TownState& town = (*w.towns)[size_t(*id)];
         if (town.owner != h.owner) {
             if (town.owner >= 0) {
-                if (town.owner > 7 || w.localPlayer > 7) return std::nullopt;
+                if (town.owner > kAiLastPlayer || w.localPlayer > kAiLastPlayer) return std::nullopt;
                 if (w.localPlayer >= 0 && w.teams[size_t(town.owner)] == w.teams[size_t(w.localPlayer)])
                     return VisitBonuses(town);
             }
@@ -839,20 +912,20 @@ struct Eval {
         if (!bonuses) return std::nullopt;
         int32_t value = Add(*reinforcing, *bonuses);
         const int8_t victory = int8_t(w.header->VictoryType());
-        if (HasArtifact(h, 2) && game::IsLegalBuilding(town, 26) && !Built(town, 26)) {
-            if (victory == 4) {
+        if (HasArtifact(h, kArtGrail) && game::IsLegalBuilding(town, kGrailBuilding) && !Built(town, kGrailBuilding)) {
+            if (victory == game::kVictoryGrail) {
                 if (AtVictoryTown(town)) value = Add(value, kVictoryBonus);
             } else {
-                const std::optional<int32_t> grail = ArtifactForPlayer(2, h.owner);
+                const std::optional<int32_t> grail = ArtifactForPlayer(kArtGrail, h.owner);
                 if (!grail) return std::nullopt;
                 value = Add(value, *grail);
             }
         }
-        if (victory == 10 && VictoryAppliesTo(w.localPlayer) && AtVictoryTown(town) &&
+        if (victory == game::kVictoryTransportArtifact && VictoryAppliesTo(w.localPlayer) && AtVictoryTown(town) &&
             HasArtifact(h, w.header->I32(0x34)))
             value = Add(value, kVictoryBonus);
         if (town.unk03 > 0) {
-            if (victory == 6 && AtVictoryTown(town)) {
+            if (victory == game::kVictoryCaptureTown && AtVictoryTown(town)) {
                 value = Add(value, kVictoryBonus);
             } else {
                 if (w.towns->empty()) return std::nullopt;
@@ -865,18 +938,18 @@ struct Eval {
             garrison = &(*w.heroes)[size_t(town.garrisonHero)];
         }
         if (garrison)
-            for (int32_t art = 118; art <= 122; ++art) {
+            for (int32_t art = kLegsOfLegion; art <= kHeadOfLegion; ++art) {
                 if (!HasArtifact(h, art)) continue;
                 const std::optional<int32_t> v = AiEquipValue({art, -1}, *garrison, true, *w.artifacts);
                 if (!v) return std::nullopt;
                 value = Add(value, *v);
             }
         if (Current().heroCount > 1 && w.difficulty > 0 &&
-            (!garrison || int32_t(PrimaryTotal(*garrison)) * 5 / 4 < int32_t(PrimaryTotal(h))) && victory == 6) {
+            (!garrison || int32_t(PrimaryTotal(*garrison)) * 5 / 4 < int32_t(PrimaryTotal(h))) && victory == game::kVictoryCaptureTown) {
             // shouldGarrisonTown: the capture target, and the hero is not the local player's best.
             const std::optional<int32_t> target = TownIdAt(w.header->I32(0x48), w.header->I32(0x4c), w.header->I32(0x50));
             if (*target >= 0 && *target == int8_t(town.number)) {
-                if (w.localPlayer < 0 || w.localPlayer > 7) return std::nullopt;
+                if (w.localPlayer < 0 || w.localPlayer > kAiLastPlayer) return std::nullopt;
                 const AiEventWorld::Player& lp = w.players[size_t(w.localPlayer)];
                 const HeroState* best = nullptr;
                 int32_t bestSkill = 0;
@@ -903,7 +976,7 @@ struct Eval {
         if (skill < 0 || skill >= game::kSecondarySkillCount || !w.level) return std::nullopt;
         if (h.secSkill[skill] >= level) return 0;
         if (h.secSkill[skill] == 0) {
-            if (h.secSkillCount >= 8) return 0;
+            if (h.secSkillCount >= kMaxSecondarySkills) return 0;
             const std::optional<bool> wants = game::WantsSkill(h, skill, *w.level, true);
             if (!wants) return std::nullopt;
             if (!*wants) return 0;
@@ -914,13 +987,13 @@ struct Eval {
     std::optional<int32_t> SeerReward(const map::SeerHut& hut) const {
         const int32_t a = hut.reward, b = hut.reward2;
         switch (hut.rewardType) {
-        case 1:
+        case kRewardExperience:
             return Ftol(F(a) * double(h.aiExperienceEffectiveness));
-        case 2:
+        case kRewardSpellPoints:
             return Mul(int32_t(h.aiKnowledgeEffectiveness), a) / 20;
-        case 3:
+        case kRewardMorale:
             return MoraleIncrease(int8_t(a));
-        case 4:
+        case kRewardLuck:
             // SoD_SP's MovementBugs (LoHook 0x573ed2, handler 0x1000f960) returns hero::luckIncreaseValue's result.
             if (mod::SeerLuckRewardFixed()) return LuckIncrease(int8_t(a));
             // The original has no break here: hero::luckIncreaseValue GOG 0x527d80 is called and its result dropped
@@ -928,34 +1001,34 @@ struct Eval {
             // fields as a resource: the dword at +0x09 (the luck byte and what the map reader left above it) as the
             // resource, +0x0D (left as the reader had it) as the amount (uitest14, Diff_AiValueOfEvent).
             [[fallthrough]];
-        case 5: {
+        case kRewardResource: {
             const AiEventWorld::Player* p = PlayerOf(h);
-            if (!p || a < 0 || a > 6) return std::nullopt;
+            if (!p || a < 0 || a > kAiLastResource) return std::nullopt;
             return Ftol(double(b) * p->resourceValue[size_t(a)]);
         }
-        case 6:
+        case kRewardPrimarySkill:
             switch (a) {
-            case 0:
-            case 1: {
+            case kAttack:
+            case kDefense: {
                 const std::optional<int32_t> inc = Increment(h.level);
                 if (!inc) return std::nullopt;
                 return Ftol(double(float(int8_t(b))) * double(h.aiExperienceEffectiveness) * F(*inc));
             }
-            case 2:
+            case kSpellPower:
                 return Mul(int8_t(b), int32_t(h.aiSpellPowerEffectiveness));
-            case 3:
+            case kKnowledge:
                 return Mul(int8_t(b), int32_t(h.aiKnowledgeEffectiveness));
             default:
                 return 0;
             }
-        case 7:
+        case kRewardSecondarySkill:
             return SeerSkill(a, b);
-        case 8:
+        case kRewardArtifact:
             if (Backpack(h) >= kBackpackCapacity) return 0;
             return ArtifactForPlayer(a, h.owner);
-        case 9:
+        case kRewardSpell:
             return ValueOfSpell(a);
-        case 10: {
+        case kRewardCreature: {
             const combat::CreatureStats* cr = Creature(a);
             if (!cr) return std::nullopt;
             return Mul(cr->aiValue, int16_t(b));
@@ -971,21 +1044,21 @@ struct Eval {
         const map::SeerHut& hut = w.objects->seerHuts[setup];
         const std::optional<int32_t> reward = SeerReward(hut);
         if (!reward) return std::nullopt;
-        if (!(hut.visited & Bit(h.owner) & 0xff)) return *reward < 20 ? 20 : *reward;
+        if (!(hut.visited & Bit(h.owner) & kPlayerBits)) return *reward < 20 ? 20 : *reward;
         if (hut.quest < 0) return 0;
         if (size_t(hut.quest) >= w.objects->quests.size() || !w.questStates ||
             w.questStates->size() != w.objects->quests.size())
             return std::nullopt;
         const map::Quest& q = w.objects->quests[size_t(hut.quest)];
         if (QuestHasExpired(q, w.date)) return 0;
-        const std::array<int32_t, 7>* ownerResources =
-            h.owner >= 0 && h.owner < 8 ? &w.players[size_t(h.owner)].resources : nullptr;
+        const std::array<int32_t, kAiResourceCount>* ownerResources =
+            h.owner >= 0 && h.owner < kAiPlayerCount ? &w.players[size_t(h.owner)].resources : nullptr;
         const std::optional<bool> ok = QuestIsSatisfied(q, (*w.questStates)[size_t(hut.quest)], h, ownerResources);
         if (!ok) return std::nullopt;
         if (!*ok) return 0;
         AiPlayer ap;
         const AiPlayer* app = nullptr;
-        if (h.owner >= 0 && h.owner < 8) {
+        if (h.owner >= 0 && h.owner < kAiPlayerCount) {
             ap.resourceValue = w.players[size_t(h.owner)].resourceValue;
             ap.resources = w.players[size_t(h.owner)].resources;
             app = &ap;
@@ -1005,7 +1078,7 @@ struct Eval {
     std::optional<int32_t> Observatory(int32_t player, int32_t range) const {
         return AiValueOfObservatory(point, player, range, *w.body, w.mapWidth, w.mapHeight);
     }
-    static const std::array<int32_t, 232> kVisibilityValues;
+    static const std::array<int32_t, kAiObjectTypeCount> kVisibilityValues;
 
     // valueOfSirens GOG 0x52a960 (hero): the AI value the hero would sacrifice (30% of each stack above one) against
     // the experience.
@@ -1014,7 +1087,7 @@ struct Eval {
         const std::optional<int32_t> oldValue = HeroArmy(h);
         if (!oldValue) return std::nullopt;
         int32_t total = 0;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             const int32_t type = army.types[size_t(i)], count = army.counts[size_t(i)];
             if (type == -1 || count <= 1) continue;
             const combat::CreatureStats* cr = Creature(type);
@@ -1027,7 +1100,7 @@ struct Eval {
         if (!factor) return std::nullopt;
         const int32_t experience = Ftol(*factor * F(total));
         int32_t newValue = 0;
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < kAiArmySlots; ++i)
             if (army.types[size_t(i)] != -1)
                 newValue = Add(newValue, Mul(Creature(army.types[size_t(i)])->aiValue, army.counts[size_t(i)]));
         const int32_t lost = Div(Mul(int32_t(PrimaryTotal(h)) + 40, Sub(*oldValue, newValue)), 40);
@@ -1047,9 +1120,9 @@ struct Eval {
     }
 
     std::optional<int32_t> HillFort(int32_t moveCost) const {
-        std::array<int32_t, 7> funds = Current().resources;
+        std::array<int32_t, kAiResourceCount> funds = Current().resources;
         int32_t value = 0;
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < kAiArmySlots; ++k) {
             const int32_t type = h.armyTypes[k];
             if (type == -1) continue;
             const std::optional<int32_t> up = Upgraded(type);
@@ -1059,15 +1132,15 @@ struct Eval {
             const combat::CreatureStats* to = Creature(*up);
             if (!from || !to) return std::nullopt;
             // getUpgradeCost(type, upgrade, count, cost): (upgrade's cost - type's cost) * count each.
-            std::array<int32_t, 7> cost{};
-            for (int r = 0; r < 7; ++r) cost[size_t(r)] = Mul(Sub(to->cost[r], from->cost[r]), h.armyCounts[k]);
+            std::array<int32_t, kAiResourceCount> cost{};
+            for (int r = 0; r < kAiResourceCount; ++r) cost[size_t(r)] = Mul(Sub(to->cost[r], from->cost[r]), h.armyCounts[k]);
             if (from->level < 0 || from->level >= int32_t(kUpgradeCostFactor.size())) return std::nullopt;
             cost[kGold] = Ftol(F(cost[kGold]) * double(kUpgradeCostFactor[size_t(from->level)]));
             bool afford = true;
-            for (int r = 0; r < 7 && afford; ++r) afford = cost[size_t(r)] <= funds[size_t(r)];
+            for (int r = 0; r < kAiResourceCount && afford; ++r) afford = cost[size_t(r)] <= funds[size_t(r)];
             if (!afford) continue;
             value = Add(value, Mul(Sub(to->aiValue, from->aiValue), h.armyCounts[k]));
-            for (int r = 0; r < 7; ++r) funds[size_t(r)] = Sub(funds[size_t(r)], cost[size_t(r)]);
+            for (int r = 0; r < kAiResourceCount; ++r) funds[size_t(r)] = Sub(funds[size_t(r)], cost[size_t(r)]);
         }
         if (moveCost > 500) {
             const std::optional<int32_t> army = HeroArmy(h);
@@ -1078,10 +1151,10 @@ struct Eval {
     }
     // game::upgradedCreatureType 0x529710.
     std::optional<int32_t> Upgraded(int32_t type) const;
-    static const std::array<float, 8> kUpgradeCostFactor;
+    static const std::array<float, kUpgradeCostLevels> kUpgradeCostFactor;
 
     std::optional<int32_t> Library() const {
-        if (h.visitedObjects[6] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedLibrary] & Bit(int32_t(setup))) return 0;
         if (h.level + 2 * h.secSkill[kDiplomacy] < 10) return 0;
         const std::optional<int32_t> army = HeroArmy(h);
         if (!army) return std::nullopt;
@@ -1090,7 +1163,7 @@ struct Eval {
     }
 
     std::optional<int32_t> MagicSchool() const {
-        if (h.visitedObjects[8] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedSchoolOfMagic] & Bit(int32_t(setup))) return 0;
         const AiEventWorld::Player* p = PlayerOf(h);
         if (!p) return std::nullopt;
         if (p->resources[kGold] < 1000) return 0;
@@ -1116,7 +1189,7 @@ struct Eval {
         const map::Mine& m = w.objects->mines[setup];
         const int32_t owner = int8_t(m.owner), type = int8_t(m.type);
         if (owner >= 0) {
-            if (owner > 7 || w.localPlayer > 7) return std::nullopt;
+            if (owner > kAiLastPlayer || w.localPlayer > kAiLastPlayer) return std::nullopt;
             if (w.localPlayer >= 0 && w.teams[size_t(owner)] == w.teams[size_t(w.localPlayer)]) return 0;
         }
         int32_t value = 0;
@@ -1127,24 +1200,24 @@ struct Eval {
             if (value <= kHopeless) return value;
         }
         const AiEventWorld::Player* p = PlayerOf(h);
-        if (!p || type < 0 || type > 6) return std::nullopt;
+        if (!p || type < 0 || type > kAiLastResource) return std::nullopt;
         const int32_t income = Ftol(double(kMineProduction[size_t(type)]) * p->resourceValue[size_t(type)] * 2.0);
         const float bonus = combat::AttackBonus(int16_t(owner), *w.combat);
         value = Add(value, Ftol((double(bonus) + double(kOne)) * F(income)));
-        if (w.header->VictoryType() == 9) {
+        if (w.header->VictoryType() == game::kVictoryFlagMines) {
             const size_t mines = w.objects->mines.size();
             if (mines == 0) return std::nullopt;
             value = Add(value, int32_t(uint32_t(kVictoryBonus) / uint32_t(mines)));
         }
         return value;
     }
-    static constexpr std::array<int32_t, 7> kMineProduction = {2, 1, 2, 1, 1, 1, 1000};  // g_mineCharacteristics 0x678288
+    static constexpr std::array<int32_t, kAiResourceCount> kMineProduction = {2, 1, 2, 1, 1, 1, 1000};  // g_mineCharacteristics 0x678288
 
     std::optional<int32_t> Monsters() const {
         const std::optional<int32_t> fight = Combat(nullptr, Split(cell.objectSubtype, int32_t(setup & 0xfff)), nullptr);
         if (!fight) return std::nullopt;
         int32_t value = *fight;
-        if (value > kHopeless && w.header->VictoryType() == 7 && w.header->I32(0x68) == PointX(point) &&
+        if (value > kHopeless && w.header->VictoryType() == game::kVictoryDefeatMonster && w.header->I32(0x68) == PointX(point) &&
             w.header->I32(0x6c) == PointY(point) && w.header->I32(0x70) == PointZ(point))
             value = Add(value, kVictoryBonus);
         return value;
@@ -1155,19 +1228,19 @@ struct Eval {
         if (setup >= w.obeliskVisits.size()) return std::nullopt;
         if (Bit(player) & U(int32_t(w.obeliskVisits[setup]))) return 0;
         if (!w.grailPresent) return 0;
-        if (player < 0 || player > 7) return std::nullopt;
+        if (player < 0 || player > kAiLastPlayer) return std::nullopt;
         const uint32_t guess = w.players[size_t(player)].puzzleGuess;
         if (int16_t(PointX(guess)) == w.grailX && int16_t(PointY(guess)) == w.grailY &&
             int16_t(PointZ(guess)) == int16_t(w.grailZ))
             return 0;
-        const std::optional<int32_t> v = ArtifactForPlayer(2, player);
+        const std::optional<int32_t> v = ArtifactForPlayer(kArtGrail, player);
         if (!v) return std::nullopt;
         if (w.obeliskCount == 0) return std::nullopt;
         return int32_t(int64_t(*v) / w.obeliskCount);
     }
 
     std::optional<int32_t> Prison() const {
-        if (Current().heroCount >= 8) return 0;
+        if (Current().heroCount >= kMaxHeroesPerPlayer) return 0;
         if (setup >= w.heroes->size()) return std::nullopt;
         const std::optional<int32_t> army = HeroArmy((*w.heroes)[setup]);
         if (!army) return std::nullopt;
@@ -1177,11 +1250,11 @@ struct Eval {
     }
 
     std::optional<int32_t> Pyramid() const {
-        if (h.owner >= 0 && h.owner < 8 && Knows(h.owner) && !(setup & 1)) return 0;
+        if (h.owner >= 0 && h.owner < kAiPlayerCount && Knows(h.owner) && !(setup & 1)) return 0;
         AiArmy guards;
-        guards.types[0] = 0x74;
+        guards.types[0] = kGoldGolem;
         guards.counts[0] = 0x28;
-        guards.types[1] = 0x75;
+        guards.types[1] = kDiamondGolem;
         guards.counts[1] = 0x14;
         int32_t value = 0;
         if (h.secSkill[kWisdom] > 2) {
@@ -1208,7 +1281,7 @@ struct Eval {
     }
 
     std::optional<int32_t> RallyFlag(int32_t& moveCost) const {
-        if (h.flags & 0x10000) return 0;
+        if (h.flags & kHeroFlagRallyFlag) return 0;
         int32_t part;
         if (moveCost >= 200) {
             moveCost -= 200;
@@ -1249,7 +1322,7 @@ struct Eval {
         }
         if (type == kGold) amount = Mul(amount, 100);
         const AiEventWorld::Player* p = PlayerOf(h);
-        if (!p || type < 0 || type > 6) return std::nullopt;
+        if (!p || type < 0 || type > kAiLastResource) return std::nullopt;
         return Ftol(double(amount) * p->resourceValue[size_t(type)] + double(fight));
     }
 
@@ -1287,7 +1360,7 @@ struct Eval {
 
     std::optional<int32_t> Stables(int32_t& moveCost) const {
         int32_t value = 0;
-        if (!(h.flags & 2)) {
+        if (!(h.flags & kHeroFlagStables)) {
             const int16_t movement = int16_t(Div(Mul(8 - int32_t(w.day), w.stablesBonus), 2));
             if (moveCost >= movement) {
                 moveCost -= movement;
@@ -1297,13 +1370,13 @@ struct Eval {
                 value = 10000;
             }
         }
-        const int32_t slots = game::CreatureTypeCount(h, 10);  // the cavaliers' slots
+        const int32_t slots = game::CreatureTypeCount(h, kCavalier);  // the cavaliers' slots
         if (slots == 0) return value;
-        const combat::CreatureStats* cavalier = Creature(10);
-        const combat::CreatureStats* champion = Creature(11);
+        const combat::CreatureStats* cavalier = Creature(kCavalier);
+        const combat::CreatureStats* champion = Creature(kChampion);
         if (!cavalier || !champion) return std::nullopt;
         int32_t up = Mul(Sub(champion->aiValue, cavalier->aiValue), slots);
-        if (game::CreatureTypeCount(h, 11) != 0) up = Ftol(double(up) * kStablesUpgrade);
+        if (game::CreatureTypeCount(h, kChampion) != 0) up = Ftol(double(up) * kStablesUpgrade);
         return Add(up, value);
     }
 
@@ -1320,16 +1393,16 @@ struct Eval {
     }
 
     std::optional<int32_t> Tree() const {
-        if (h.visitedObjects[5] & Bit(int32_t(setup & 0x1f))) return 0;
+        if (h.visitedObjects[kVisitedTreeOfKnowledge] & Bit(int32_t(setup & 0x1f))) return 0;
         const std::optional<int32_t> lv = LevelValue();
         if (!lv) return std::nullopt;
         const AiEventWorld::Player* p = PlayerOf(h);
-        if (h.owner >= 0 && h.owner < 8 && Knows(h.owner)) {
+        if (h.owner >= 0 && h.owner < kAiPlayerCount && Knows(h.owner)) {
             switch (Field(setup, 13, 3)) {
-            case 1:
+            case kTreePaysGold:
                 if (Current().resources[kGold] < 2000) return 0;
                 return Ftol(double(*lv) - p->resourceValue[kGold] * kTreeGold);
-            case 2:
+            case kTreePaysGems:
                 if (Current().resources[kGems] < 10) return 0;
                 return Ftol(double(*lv) - p->resourceValue[kGems] * kTreeGems);
             default:
@@ -1345,14 +1418,14 @@ struct Eval {
 
     std::optional<int32_t> Wagon() const {
         const int16_t player = h.owner;
-        if (player >= 0 && player < 8 && Knows(player)) return 0;
-        if (player < 0 || player > 7) return std::nullopt;
+        if (player >= 0 && player < kAiPlayerCount && Knows(player)) return 0;
+        if (player < 0 || player > kAiLastPlayer) return std::nullopt;
         const int32_t part = Div(Mul(w.players[size_t(player)].averageResourceValue, 7), 4);
         return Ftol(double(Current().turnValueOfAvgArtifact) * 2.0 / double(kFifth) + F(part));
     }
 
     std::optional<int32_t> WarSchool() const {
-        if (h.visitedObjects[9] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedSchoolOfWar] & Bit(int32_t(setup))) return 0;
         const AiEventWorld::Player* p = PlayerOf(h);
         if (!p) return std::nullopt;
         if (p->resources[kGold] < 1000) return 0;
@@ -1362,8 +1435,8 @@ struct Eval {
     }
 
     std::optional<int32_t> WitchHut() const {
-        if (h.owner >= 0 && h.owner < 8 && Knows(h.owner)) {
-            if (h.secSkillCount >= 8) return 0;
+        if (h.owner >= 0 && h.owner < kAiPlayerCount && Knows(h.owner)) {
+            if (h.secSkillCount >= kMaxSecondarySkills) return 0;
             const int32_t skill = Field(setup, 13, 7);
             if (skill == -1) return 0;
             if (skill < 0 || skill >= game::kSecondarySkillCount) return std::nullopt;
@@ -1389,7 +1462,7 @@ struct Eval {
         if (!cr) return std::nullopt;
         const AiEventWorld::Player& p = Current();
         int32_t price = 0;
-        for (int r = 0; r < 7; ++r) {
+        for (int r = 0; r < kAiResourceCount; ++r) {
             if (p.resources[size_t(r)] < cr->cost[r]) return 0;
             price = Ftol(double(cr->cost[r]) * p.resourceValue[size_t(r)] + double(price));
         }
@@ -1408,7 +1481,7 @@ struct Eval {
     }
 
     std::optional<int32_t> University() const {
-        if (h.secSkillCount >= 8) return 0;
+        if (h.secSkillCount >= kMaxSecondarySkills) return 0;
         if (Current().resources[kGold] < 2000) return 0;
         const size_t i = (setup >> 13) & 0xfff;
         if (i >= w.lists->universities.size()) return std::nullopt;
@@ -1430,7 +1503,7 @@ struct Eval {
 };
 
 // g_aiEventVisibilityValues 0x6925ac: by object type, from the startup pairs at 0x6605d8 (type, value).
-const std::array<int32_t, 232> Eval::kVisibilityValues = {
+const std::array<int32_t, kAiObjectTypeCount> Eval::kVisibilityValues = {
     0, 0, 1, 0, 100, 200, 400, 0, 100, 0, 500, 1, 10, 1000, 1, 1, 10, 10, 0, 0, 10, 0, 1, 100,
     10, 10, 0, 0, 1, 5, 1, 1, 100, 0, 0, 1, 1000, 200, 1, 1, 0, 400, 10, 50, 0, 100, 0, 50,
     10, 10, 0, 100, 1, 20, 0, 10, 1, 10, 100, 0, 100, 100, 200, 10, 1, 0, 0, 0, 0, 0, 0, 0,
@@ -1465,7 +1538,7 @@ std::optional<int32_t> AiValueOfObservatory(uint32_t point, int32_t player, int3
             const int64_t ci = (int64_t(z) * body.size + y) * body.size + x;
             if (ci < 0 || size_t(ci) >= body.cells.size()) return std::nullopt;
             const map::MapCell& c2 = body.cells[size_t(ci)];
-            if (c2.flags & 0x1000) {
+            if (c2.flags & kCellFlagTrigger) {
                 if (c2.objectType < 0 || c2.objectType >= int32_t(Eval::kVisibilityValues.size())) return std::nullopt;
                 value = Add(value, Eval::kVisibilityValues[size_t(c2.objectType)]);
             }
@@ -1476,11 +1549,11 @@ std::optional<int32_t> AiValueOfObservatory(uint32_t point, int32_t player, int3
 namespace {
 
 // g_afUpgradeCostFactor 0x63eb4c: by the creature's level (the exe has 7 entries).
-const std::array<float, 8> Eval::kUpgradeCostFactor = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f, 0.0f};
+const std::array<float, kUpgradeCostLevels> Eval::kUpgradeCostFactor = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f, 0.0f};
 
 std::optional<int32_t> Eval::Upgraded(int32_t type) const {
-    if (w.mapKind == 0 && type >= 0x70 && type <= 0x73) return -1;
-    if (type < 0 || type >= 150) return std::nullopt;
+    if (w.mapKind == 0 && type >= kAiFirstElemental && type <= kAiLastElemental) return -1;
+    if (type < 0 || type >= kAiCreatureCount) return std::nullopt;
     return game::CreatureUpgrade(type, *c.tables);
 }
 
@@ -1514,13 +1587,13 @@ std::optional<int32_t> AiSeerHutValue(const HeroState& hero, uint32_t point, con
     const int64_t i = (int64_t(z) * w.body->size + y) * w.body->size + x;
     if (i < 0 || size_t(i) >= w.body->cells.size()) return std::nullopt;
     const map::MapCell& cell = w.body->cells[size_t(i)];
-    if (!(cell.flags & 0x1000) || cell.objectType != kSeerHut) return std::nullopt;
+    if (!(cell.flags & kCellFlagTrigger) || cell.objectType != kSeerHut) return std::nullopt;
     const Eval e{hero, w, w.artifacts->c, point, cell, cell.setup};
     return e.SeerHut();
 }
 
 std::optional<int32_t> AiWarFactoryValue(const HeroState& hero, int32_t engine, int32_t moveCost, const AiEventWorld& w) {
-    if (engine < 3 || engine > 6 || !w.artifacts || w.currentPlayer < 0 || w.currentPlayer > 7) return std::nullopt;
+    if (engine < kArtCatapult || engine > kArtFirstAidTent || !w.artifacts || w.currentPlayer < 0 || w.currentPlayer > kAiLastPlayer) return std::nullopt;
     static const map::MapCell kNoCell{};  // the engine's value does not read the cell
     const Eval e{hero, w, w.artifacts->c, 0, kNoCell, 0};
     return e.WarFactoryEngine(engine, moveCost);
@@ -1530,7 +1603,7 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     if (!w.body || !w.objects || !w.lists || !w.header || !w.heroes || !w.towns || !w.artifacts || !w.combat ||
         !w.levels)
         return std::nullopt;
-    if (w.currentPlayer < 0 || w.currentPlayer > 7) return std::nullopt;
+    if (w.currentPlayer < 0 || w.currentPlayer > kAiLastPlayer) return std::nullopt;
     // advManager::getCell: cell 0 for a point outside the map.
     size_t index = 0;
     const int32_t x = PointX(point), y = PointY(point), z = PointZ(point);
@@ -1541,13 +1614,13 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     }
     if (w.body->cells.empty()) return std::nullopt;
     const map::MapCell& cell = w.body->cells[index];
-    if (!(cell.flags & 0x1000)) return 0;
+    if (!(cell.flags & kCellFlagTrigger)) return 0;
     const Eval e{hero, w, w.artifacts->c, point, cell, cell.setup};
     const HeroState& h = hero;
     const uint32_t setup = cell.setup;
     switch (cell.objectType) {
     case kArena:
-        if (h.visitedObjects[7] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedArena] & Bit(int32_t(setup))) return 0;
         return e.LevelValue(2);
     case kArtifact:
         return e.MapArtifact();
@@ -1565,12 +1638,12 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
         return (*visited & w.playerBit) ? 0 : 5000;
     }
     case kBuoy:
-        if ((h.flags & 4) || moveCost > h.movement) return 0;
+        if ((h.flags & kHeroFlagBuoy) || moveCost > h.movement) return 0;
         return e.MoraleIncrease(1);
     case kCampfire:
         return e.Campfire();
-    case kCloverField: {
-        if ((h.flags & 8) || moveCost > h.movement || moveCost + 200 < h.movement) return 0;
+    case kSwanPond: {
+        if ((h.flags & kHeroFlagSwanPond) || moveCost > h.movement || moveCost + 200 < h.movement) return 0;
         moveCost = std::max(moveCost, h.movement);
         return e.LuckIncrease(2);
     }
@@ -1591,10 +1664,10 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
         return Ftol(p->resourceValue[kGold] * kDeadGuyGold);
     }
     case kMarlettoTower:
-        if (h.visitedObjects[1] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedMarlettoTower] & Bit(int32_t(setup))) return 0;
         return e.LevelValue();
     case kFaerieRing:
-        if ((h.flags & 0x2000) || moveCost > h.movement) return 0;
+        if ((h.flags & kHeroFlagFaerieRing) || moveCost > h.movement) return 0;
         return e.LuckIncrease(1);
     case kFlotsam: {
         const AiEventWorld::Player* p = e.PlayerOf(h);
@@ -1602,17 +1675,17 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
         return Ftol(p->resourceValue[kGold] * kFlotsamGold + p->resourceValue[kWood] * kGardenGems);
     }
     case kFountainOfFortune: {
-        if (h.flags & (0x20 | 0x8000000 | 0x10000000 | 0x20000000)) return 0;
+        if (h.flags & (kHeroFlagFountainLuckMinus1 | kHeroFlagFountainLuck1 | kHeroFlagFountainLuck2 | kHeroFlagFountainLuck3)) return 0;
         if (moveCost > h.movement) return 0;
         const std::optional<int32_t> luck = e.Luck(h);
         if (!luck) return std::nullopt;
-        const int32_t change = h.owner >= 0 && h.owner < 8 && e.Knows(h.owner) ? Field(setup, 13, 4) : 1;
+        const int32_t change = h.owner >= 0 && h.owner < kAiPlayerCount && e.Knows(h.owner) ? Field(setup, 13, 4) : 1;
         return Ftol(combat::AiValueOfLuck(*luck, change));
     }
     case kFountainOfYouth:
         return e.MoveSource(0x4000, 200, moveCost);
     case kGardenOfRevelation:
-        if (h.visitedObjects[2] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedGardenOfRevelation] & Bit(int32_t(setup))) return 0;
         return int32_t(h.aiKnowledgeEffectiveness);
     case kGarrison:
         return e.Garrison();
@@ -1621,10 +1694,10 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kHillFort:
         return e.HillFort(moveCost);
     case kHutOfMagi:
-        if (h.owner < 0 || h.owner > 7) return std::nullopt;
+        if (h.owner < 0 || h.owner > kAiLastPlayer) return std::nullopt;
         return w.magusHutValue[size_t(h.owner)];
     case kIdolOfFortune: {
-        if ((h.flags & 0x10) || (h.flags & 0x2000000) || moveCost > h.movement) return 0;
+        if ((h.flags & kHeroFlagIdolMorale) || (h.flags & kHeroFlagIdolLuck) || moveCost > h.movement) return 0;
         const std::optional<int32_t> morale = e.Morale(h), luck = e.Luck(h);
         if (!morale || !luck) return std::nullopt;
         if (w.day == 7) return Ftol(combat::AiValueOfMorale(*morale, 1) + combat::AiValueOfLuck(*luck, 1));
@@ -1642,7 +1715,7 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kLighthouse: {
         if (setup >= w.objects->mines.size()) return std::nullopt;
         const int32_t owner = int8_t(w.objects->mines[setup].owner);
-        if (owner > 7 || w.localPlayer > 7) return std::nullopt;
+        if (owner > kAiLastPlayer || w.localPlayer > kAiLastPlayer) return std::nullopt;
         return e.SameTeam(owner, w.localPlayer) ? 0 : 1000;
     }
     case kSchoolOfMagic:
@@ -1654,16 +1727,16 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
         return *elsewhere ? 0 : int32_t(h.aiDoubleSpellPointsEffectiveness);
     }
     case kMagicWell: {
-        if (h.flags & 1) return 0;
+        if (h.flags & kHeroFlagWell) return 0;
         const std::optional<bool> elsewhere = e.TargetElsewhere(uint16_t(moveCost));
         if (!elsewhere) return std::nullopt;
         return *elsewhere ? 0 : int32_t(h.aiExtraSpellPointsEffectiveness);
     }
     case kMercenaryCamp:
-        if (h.visitedObjects[3] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedMercenaryCamp] & Bit(int32_t(setup))) return 0;
         return e.LevelValue();
     case kMermaid:
-        if ((h.flags & 0x8000) || moveCost > h.movement) return 0;
+        if ((h.flags & kHeroFlagMermaid) || moveCost > h.movement) return 0;
         return e.LuckIncrease(1);
     case kMine:
         return e.Mine();
@@ -1683,7 +1756,7 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kPillarOfFire:
         return e.Observatory(h.owner, 20);
     case kStarAxis:
-        if (h.visitedObjects[4] & Bit(int32_t(setup))) return 0;
+        if (h.visitedObjects[kVisitedStarAxis] & Bit(int32_t(setup))) return 0;
         return int32_t(h.aiSpellPowerEffectiveness);
     case kPrison:
         return e.Prison();
@@ -1703,7 +1776,7 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kSeerHut:
         return e.SeerHut();
     case kShipyard:
-        if (w.localPlayer > 7) return std::nullopt;
+        if (w.localPlayer > kAiLastPlayer) return std::nullopt;
         return e.SameTeam(int8_t(setup & 0xff), w.localPlayer) ? 0 : 1000;
     case kShrine1:
     case kShrine2:
@@ -1716,12 +1789,12 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kStables:
         return e.Stables(moveCost);
     case kTemple:
-        if ((h.flags & 0x100) || (h.flags & 0x4000000) || moveCost > h.movement) return 0;
+        if ((h.flags & kHeroFlagTemple) || (h.flags & kHeroFlagTempleDay7) || moveCost > h.movement) return 0;
         return e.MoraleIncrease(2);
     case kTown:
         return e.Town(int16_t(moveCost));
     case kLearningStone:
-        if (h.visitedObjects[0] & Bit(int32_t(setup & 0x1f))) return 0;
+        if (h.visitedObjects[kVisitedLearningStone] & Bit(int32_t(setup & 0x1f))) return 0;
         return Ftol(double(h.aiExperienceEffectiveness) * double(kTrainingExperience));
     case kTreasureChest:
         return e.Treasure();

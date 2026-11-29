@@ -11,8 +11,8 @@ constexpr int kTextResourcesHelp = 243, kTextUniversity = 603, kTextIntroduction
               kTextCannotLearn = 606, kTextNoMoreSkills = 607, kTextCost = 608, kTextTuition = 609,
               kTextPurchase = 610, kTextGold = 626;
 constexpr int kHelpUniversity = 22;  // Help.txt's "University Window" block (g_universityWindowHelp)
-constexpr int kNoSkill = 28;         // kNumSecSkills: the purchase's button before a skill is chosen
-constexpr int kGold = 6;
+constexpr int kNoSkill = game::kSecondarySkillCount;         // kNumSecSkills: the purchase's button before a skill is chosen
+constexpr int kGold = Raw(content::Resource::Gold);
 // g_topBarPositions 0x643b60, g_buttonPositions 0x643b80.
 constexpr int kTopBar[4][2] = {{26, 212}, {130, 212}, {234, 212}, {338, 212}};
 constexpr int kButtonPos[4][2] = {{54, 234}, {158, 234}, {261, 234}, {365, 234}};
@@ -48,7 +48,7 @@ int CancelClick(Message& msg) {
         win.world.host->NormalDialog(a);
         return 1;
     }
-    if (msg.codeX == kEvDeselect && !(msg.qualifier & 0x200)) {
+    if (msg.codeX == kEvDeselect && !(msg.qualifier & kModRight)) {
         win.SetSelectionMode();
         win.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
         return 1;
@@ -65,7 +65,7 @@ int ExitClick(Message& msg) {
         win.world.host->NormalDialog(a);
         return 1;
     }
-    if (msg.codeX == kEvDeselect && !(msg.qualifier & 0x200)) {
+    if (msg.codeX == kEvDeselect && !(msg.qualifier & kModRight)) {
         msg.id = kMsgWidget;
         win.ui.wm->dialogReturn = 0;
         msg.codeX = msg.codeY = kEvEndDialog;
@@ -88,9 +88,9 @@ int PurchaseClick(Message& msg) {
         w.host->NormalDialog(a);
         return 1;
     }
-    if (msg.codeX == kEvDeselect && !(msg.qualifier & 0x200)) {
+    if (msg.codeX == kEvDeselect && !(msg.qualifier & kModRight)) {
         game::HeroState& h = w.game->heroes[size_t(win.hero)];
-        if (h.owner < 0 || h.owner >= 8 || skill < 0 || skill >= game::kSecondarySkillCount) {
+        if (h.owner < 0 || h.owner >= game::kPlayerCount || skill < 0 || skill >= game::kSecondarySkillCount) {
             w.Refuse(__LINE__);  // getPlayer() of no owner, giveSS past the skills
             return 1;
         }
@@ -278,7 +278,7 @@ void UniversityWindow::SkillClick(int skill) {
     text = Format(world.General(kTextPurchase), name);
     purchaseButton->SetHelpText(text.c_str(), nullptr, true);
     UpdateSkillButton(selected);
-    if (h.owner < 0 || h.owner >= 8) {
+    if (h.owner < 0 || h.owner >= game::kPlayerCount) {
         world.Refuse(__LINE__);  // getPlayer() of no owner
         return;
     }

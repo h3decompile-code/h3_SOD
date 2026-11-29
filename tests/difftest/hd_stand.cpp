@@ -1,6 +1,7 @@
 #include "difftest/hd_stand.h"
 
 #include <windows.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -622,6 +623,153 @@ std::vector<std::pair<uint32_t, uint32_t>> ImageDiffs(const std::string& exePath
         }
     }
     return out;
+}
+
+namespace {
+bool Readable(uint32_t at, uint32_t size) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!at || !VirtualQuery(reinterpret_cast<const void*>(uintptr_t(at)), &mbi, sizeof mbi)) return false;
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return at + size <= uintptr_t(mbi.BaseAddress) + mbi.RegionSize;
+}
+void PrintDwords(FILE* f, uint32_t at, int count) {
+    for (int i = 0; i < count; ++i)
+        std::fprintf(f, " %08x", *reinterpret_cast<const uint32_t*>(uintptr_t(at + 4 * i)));
+    std::fprintf(f, "\n");
+}
+}  // namespace
+
+int DumpPatchObjects(const std::string& path) {
+    HMODULE m = GetModuleHandleA("patcher_x86.dll");
+    if (!m) return -1;
+    using GetPatcher = void*(__stdcall*)();
+    auto get = reinterpret_cast<GetPatcher>(GetProcAddress(m, "_GetPatcherX86@0"));
+    void* patcher = get ? get() : nullptr;
+    if (!patcher) return -1;
+    MODULEINFO mi{};
+    GetModuleInformation(GetCurrentProcess(), m, &mi, sizeof mi);
+    const uint32_t pBegin = uint32_t(uintptr_t(mi.lpBaseOfDll)), pEnd = pBegin + mi.SizeOfImage;
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (!f) return -1;
+    // The modules, so that handler addresses can be turned into module offsets.
+    HMODULE mods[512];
+    DWORD need = 0;
+    if (EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need))
+        for (DWORD i = 0; i < need / sizeof(HMODULE) && i < 512; ++i) {
+            char name[MAX_PATH] = "?";
+            MODULEINFO info{};
+            GetModuleBaseNameA(GetCurrentProcess(), mods[i], name, MAX_PATH);
+            GetModuleInformation(GetCurrentProcess(), mods[i], &info, sizeof info);
+            std::fprintf(f, "module %s %08x %08x\n", name, unsigned(uintptr_t(info.lpBaseOfDll)),
+                         unsigned(info.SizeOfImage));
+        }
+    // Patcher's vtable: CreateInstance, GetInstance, GetLastPatchAt, ...
+    using GetLastPatchAt = void*(__stdcall*)(void*, uint32_t);
+    auto last = reinterpret_cast<GetLastPatchAt>((*reinterpret_cast<void***>(patcher))[2]);
+    std::vector<uint32_t> addresses;
+    for (const Injection& in : g_injections) addresses.push_back(in.address);
+    std::sort(addresses.begin(), addresses.end());
+    addresses.erase(std::unique(addresses.begin(), addresses.end()), addresses.end());
+    auto isObject = [&](uint32_t p) {
+        if (!Readable(p, 0x80)) return false;
+        const uint32_t vt = *reinterpret_cast<const uint32_t*>(uintptr_t(p));
+        return vt >= pBegin && vt < pEnd;
+    };
+    int found = 0;
+    for (uint32_t a : addresses) {
+        const uint32_t p = uint32_t(uintptr_t(last(patcher, a)));
+        if (!isObject(p)) continue;
+        ++found;
+        // Every other block an object's first 16 dwords point to (names, the place record, the bridge code).
+        auto blocks = [&](uint32_t o) {
+            for (int i = 1; i < 16; ++i) {
+                const uint32_t q = *reinterpret_cast<const uint32_t*>(uintptr_t(o + 4 * i));
+                if (q == o || q == a || isObject(q) || !Readable(q, 0x80)) continue;
+                std::fprintf(f, "  mem %08x %08x+%02x %08x", a, o, 4 * i, q);
+                PrintDwords(f, q, 32);
+            }
+        };
+        std::fprintf(f, "patch %08x %08x", a, p);
+        PrintDwords(f, p, 32);
+        blocks(p);
+        // The code the address jumps to now (the bridge of the last hook).
+        const uint8_t* c = reinterpret_cast<const uint8_t*>(uintptr_t(a));
+        if (c[0] == 0xe9 || c[0] == 0xe8) {
+            int32_t rel = 0;
+            std::memcpy(&rel, c + 1, 4);
+            const uint32_t to = a + 5 + uint32_t(rel);
+            if (Readable(to, 0x100)) {
+                std::fprintf(f, "  jmp %08x %08x", a, to);
+                PrintDwords(f, to, 64);
+            }
+        }
+        // The objects it points to, three levels deep (earlier patches at the address, the hook's records).
+        std::set<uint32_t> seen{p};
+        std::vector<uint32_t> level{p};
+        for (int depth = 0; depth < 3 && seen.size() < 24; ++depth) {
+            std::vector<uint32_t> next;
+            for (uint32_t o : level)
+                for (int i = 1; i < 32; ++i) {
+                    const uint32_t q = *reinterpret_cast<const uint32_t*>(uintptr_t(o + 4 * i));
+                    if (seen.count(q) || !isObject(q)) continue;
+                    seen.insert(q);
+                    next.push_back(q);
+                    std::fprintf(f, "  ref %08x %08x+%02x %08x", a, o, 4 * i, q);
+                    PrintDwords(f, q, 32);
+                    blocks(q);
+                }
+            level = next;
+        }
+    }
+    // Every hook's bridge: the bridge memory (the allocations the hooked addresses jump to) scanned for PUSH imm32 of a
+    // hook object; per object its address, id, owner and the bridge code from the push on (the handler is called or
+    // pushed right after it).
+    std::set<uint32_t> regions;
+    for (uint32_t a : addresses) {
+        const uint8_t* c = reinterpret_cast<const uint8_t*>(uintptr_t(a));
+        if (c[0] != 0xe9 && c[0] != 0xe8) continue;
+        int32_t rel = 0;
+        std::memcpy(&rel, c + 1, 4);
+        MEMORY_BASIC_INFORMATION mbi{};
+        const uint32_t to = a + 5 + uint32_t(rel);
+        if (to >= pBegin && to < pEnd) continue;
+        if (VirtualQuery(reinterpret_cast<const void*>(uintptr_t(to)), &mbi, sizeof mbi) && mbi.State == MEM_COMMIT &&
+            mbi.Type == MEM_PRIVATE)
+            regions.insert(uint32_t(uintptr_t(mbi.AllocationBase)));
+    }
+    // Each allocation once: its committed, readable ranges.
+    std::vector<std::pair<uint32_t, uint32_t>> ranges;
+    for (uint32_t base : regions) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        for (uint32_t at = base;
+             VirtualQuery(reinterpret_cast<const void*>(uintptr_t(at)), &mbi, sizeof mbi) &&
+             uint32_t(uintptr_t(mbi.AllocationBase)) == base && mbi.RegionSize;
+             at += uint32_t(mbi.RegionSize))
+            if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+                ranges.push_back({at, at + uint32_t(mbi.RegionSize)});
+    }
+    std::set<uint32_t> objects;
+    for (const auto& [r, end] : ranges) {
+        std::fprintf(f, "region %08x %08x\n", r, end);
+        for (uint32_t x = r; x + 0x48 < end; ++x) {
+            const uint8_t* c = reinterpret_cast<const uint8_t*>(uintptr_t(x));
+            if (c[0] != 0x68) continue;
+            uint32_t o = 0;
+            std::memcpy(&o, c + 1, 4);
+            if (!isObject(o)) continue;
+            const uint32_t* obj = reinterpret_cast<const uint32_t*>(uintptr_t(o));
+            const uint32_t inst = obj[5];
+            const char* owner = Readable(inst, 8) && Readable(*reinterpret_cast<const uint32_t*>(uintptr_t(inst + 4)), 4)
+                                    ? reinterpret_cast<const char*>(uintptr_t(*reinterpret_cast<const uint32_t*>(uintptr_t(inst + 4))))
+                                    : "?";
+            std::fprintf(f, "bridge %08x obj %08x at %08x id %u owner %.40s new %u code", x, o, obj[1], obj[7], owner,
+                         objects.insert(o).second ? 1u : 0u);
+            for (int i = 0; i < 0x40; ++i) std::fprintf(f, " %02x", c[i]);
+            std::fprintf(f, "\n");
+        }
+    }
+    std::fclose(f);
+    return found;
 }
 
 bool SavePatcherDump(const std::string& path) {

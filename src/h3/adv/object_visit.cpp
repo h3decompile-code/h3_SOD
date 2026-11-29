@@ -23,10 +23,20 @@ using game::HeroState;
 using map::kNotReproduced;
 namespace o = object;
 
+namespace {
+using content::CreatureId;
+constexpr int32_t kCavalier = content::Raw(CreatureId::Cavalier), kChampion = content::Raw(CreatureId::Champion);
+constexpr int32_t kBallista = content::Raw(CreatureId::Ballista), kFirstAidTent = content::Raw(CreatureId::FirstAidTent),
+                  kAmmoCart = content::Raw(CreatureId::AmmoCart);
+constexpr int32_t kArtBallista = content::Raw(content::ArtifactId::Ballista),
+                  kArtAmmoCart = content::Raw(content::ArtifactId::AmmoCart),
+                  kArtFirstAidTent = content::Raw(content::ArtifactId::FirstAidTent);
+}  // namespace
+
 void SetInfoFlag(map::NewMapGame& g, int32_t kind, int32_t player) {
-    if (player < 0 || player >= 8) return;
+    if (player < 0 || player >= game::kPlayerCount) return;
     const int8_t team = int8_t(g.map.header.U8(0x0d + uint32_t(player)));
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < game::kPlayerCount; ++i)
         if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == team) g.visits.infoFlags[size_t(kind)] |= uint8_t(1u << i);
 }
 
@@ -35,9 +45,9 @@ void SetInfoFlag(map::NewMapGame& g, int32_t kind, int32_t player) {
 // reproduced (the result says which).
 MakeTerrainResult MakeTerrainVisible(map::NewMapGame& g, int32_t player, uint16_t visMask) {
     uint16_t team = 0;
-    if (player >= 0 && player < 8) {
+    if (player >= 0 && player < game::kPlayerCount) {
         const int8_t t = int8_t(g.map.header.U8(0x0d + uint32_t(player)));
-        for (int i = 0; i < 8; ++i)
+        for (int i = 0; i < game::kPlayerCount; ++i)
             if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == t) team = uint16_t(team | (1u << i));
     }
     const uint32_t mask = visMask;
@@ -59,15 +69,15 @@ MakeTerrainResult MakeTerrainVisible(map::NewMapGame& g, int32_t player, uint16_
 }
 
 void SetCellVisited(const map::NewMapGame& g, uint32_t& data, int32_t player) {
-    if (player < 0 || player >= 8) return;
+    if (player < 0 || player >= game::kPlayerCount) return;
     const int8_t team = int8_t(g.map.header.U8(0x0d + uint32_t(player)));
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < game::kPlayerCount; ++i)
         if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == team) data |= 1u << (5 + i);
 }
 
 std::optional<bool> AiChooseResourceOrExperience(const map::NewMapGame& g, const HeroState& h, int32_t resource,
                                                  int32_t cost, int32_t experience) {
-    if (h.owner < 0 || h.owner >= map::kPlayerCount || resource < 0 || resource > 6) return std::nullopt;
+    if (h.owner < 0 || h.owner >= map::kPlayerCount || resource < 0 || resource > kLastResource) return std::nullopt;
     const int32_t experienceValue = Ftol(double(float(experience)) * double(h.aiExperienceEffectiveness));
     const int32_t resourceValue = Ftol(double(cost) * g.players[size_t(h.owner)].aiResourceValue[size_t(resource)]);
     return resourceValue > experienceValue;
@@ -246,17 +256,17 @@ int Visit::SchoolOfWar() {
 // week.
 int Visit::FountainOfFortune() {
     SetCellVisited(g, cell->setup, h.owner);
-    if ((h.flags & 0x20) || (h.flags & 0x38000000)) {
+    if ((h.flags & hero_flag::kFountainLuckMinus1) || (h.flags & (hero_flag::kFountainLuck1 | hero_flag::kFountainLuck2 | hero_flag::kFountainLuck3))) {
         if (human) return Message(Event(56));
         return 0;
     }
     const int32_t luck = int32_t(cell->setup << 15) >> 28;
     if (human && Message(Event(55), luck > 0 ? 11 : 13) != 0) return kNotReproduced;
     switch (luck) {
-    case -1: h.flags |= 0x20; break;
-    case 1: h.flags |= 0x8000000; break;
-    case 2: h.flags |= 0x10000000; break;
-    case 3: h.flags |= 0x20000000; break;
+    case -1: h.flags |= hero_flag::kFountainLuckMinus1; break;
+    case 1: h.flags |= hero_flag::kFountainLuck1; break;
+    case 2: h.flags |= hero_flag::kFountainLuck2; break;
+    case 3: h.flags |= hero_flag::kFountainLuck3; break;
     default: break;
     }
     SetInfoFlag(g, kInfoFountainOfFortune, w.localPlayer);
@@ -266,7 +276,7 @@ int Visit::FountainOfFortune() {
 
 // advManager::doEventIdol 0x4a12f0 (ENG 0x4a0f60): on day 7 luck and morale, on an odd day luck, else morale.
 int Visit::Idol() {
-    if ((h.flags & 0x10) || (h.flags & 0x2000000)) {
+    if ((h.flags & hero_flag::kIdolMorale) || (h.flags & hero_flag::kIdolLuck)) {
         if (human) return Message(Event(63));
         return 0;
     }
@@ -275,15 +285,15 @@ int Visit::Idol() {
         if (human && Message(Event(62), 0xb, 0, 0xe, 0) != 0) return kNotReproduced;
         h.luckBonus = int8_t(h.luckBonus + 1);
         h.moraleBonus = int8_t(h.moraleBonus + 1);
-        h.flags |= 0x2000010;
+        h.flags |= hero_flag::kIdolLuck | hero_flag::kIdolMorale;
     } else if (day & 1) {
         if (human && Message(Event(62), 0xb, 0) != 0) return kNotReproduced;
         h.luckBonus = int8_t(h.luckBonus + 1);
-        h.flags |= 0x10;
+        h.flags |= hero_flag::kIdolMorale;
     } else {
         if (human && Message(Event(62), 0xe, 0) != 0) return kNotReproduced;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
-        h.flags |= 0x2000000;
+        h.flags |= hero_flag::kIdolLuck;
     }
     SetInfoFlag(g, kInfoIdolOfFortune, w.localPlayer);
     return 0;
@@ -291,17 +301,17 @@ int Visit::Idol() {
 
 // advManager::doEventTemple 0x4a6200 (ENG 0x4a5e70): +1 morale, +2 on day 7.
 int Visit::Temple() {
-    if (h.flags & 0x4000100) {
+    if (h.flags & (hero_flag::kTempleDay7 | hero_flag::kTemple)) {
         if (human) return Message(Event(141));
         return 0;
     }
     SetInfoFlag(g, kInfoTemple, w.localPlayer);
     if (g.date.day == 7) {
-        h.flags |= 0x4000000;
+        h.flags |= hero_flag::kTempleDay7;
         h.moraleBonus = int8_t(h.moraleBonus + 2);
         if (human) return Message(Event(140), 14, 0, 14, 0);
     } else {
-        h.flags |= 0x100;
+        h.flags |= hero_flag::kTemple;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         if (human) return Message(Event(140), 14, 0);
     }
@@ -312,8 +322,8 @@ int Visit::Temple() {
 // Champions (11).
 int Visit::Stables() {
     int granted = 0;
-    if (!(h.flags & 2)) {
-        h.flags |= 2;
+    if (!(h.flags & hero_flag::kStables)) {
+        h.flags |= hero_flag::kStables;
         const game::HeroWorld hw = map::HeroWorldOf(g, w.own->rus);
         const std::optional<bool> toMax = mod::RecordStables(h, w.stablesBonus, *w.own->tables, hw);  // 0x4a5d32
         if (!toMax) return Refuse("stables: getMobility");
@@ -321,8 +331,8 @@ int Visit::Stables() {
         h.movement = int32_t(uint32_t(h.movement) + uint32_t(w.stablesBonus));
         granted = 1;
     }
-    if (game::CreatureTypeCount(h, 10)) {  // the cavaliers become champions
-        game::UpgradeCreatures(h, 10, 11);
+    if (game::CreatureTypeCount(h, kCavalier)) {  // the cavaliers become champions
+        game::UpgradeCreatures(h, kCavalier, kChampion);
         granted |= 2;
     }
     if (!human) return 0;
@@ -361,7 +371,7 @@ int Visit::MagicSpring() {
 // advManager::doEventMagicWell 0x4a3730 (ENG 0x4a33a0): the spell points to the maximum once a day; the cell's data
 // cleared.
 int Visit::MagicWell() {
-    if (h.flags & 1) {
+    if (h.flags & hero_flag::kWell) {
         if (human) return Message(Event(78));
         return 0;
     }
@@ -373,7 +383,7 @@ int Visit::MagicWell() {
     } else {
         if (human && Message(Event(77)) != 0) return kNotReproduced;
         h.spellPoints = int16_t(*max);
-        h.flags |= 1;
+        h.flags |= hero_flag::kWell;
     }
     SetInfoFlag(g, kInfoMagicWell, w.localPlayer);
     return 0;
@@ -517,7 +527,7 @@ int Visit::HutOfMagi() {
                 const size_t at = (size_t(b.size) * size_t(z) + size_t(y)) * size_t(b.size) + size_t(x);
                 if (at >= b.cells.size()) return Refuse("hut of magi: a cell past the map");
                 const map::MapCell& c = b.cells[at];
-                if (c.objectType != o::kEyeOfMagi || !(c.flags & 0x1000)) continue;
+                if (c.objectType != o::kEyeOfMagi || !(c.flags & cell_flag::kTrigger)) continue;
                 map::TownWorld tw = PlayTownWorld(g, *w.own);
                 if (!map::SetVisibility(x, y, z, w.localPlayer, 10, false, tw)) return Refuse("hut of magi: setVisibility");
             }
@@ -564,16 +574,16 @@ int Visit::HillFort() {
     }
     static constexpr float kFactor[7] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f};
     const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         const int32_t type = h.armyTypes[k];
         if (type == -1) continue;
-        if (g.mapKind == 0 && type >= 0x70 && type <= 0x73) continue;
+        if (g.mapKind == 0 && type >= kAirElemental && type <= kWaterElemental) continue;
         if (type < 0 || size_t(type) >= cr.size()) return Refuse("hill fort: a creature past the table");
         const int32_t upgrade = game::CreatureUpgrade(type, *w.own->tables);
         if (upgrade == -1) continue;
         if (upgrade < 0 || size_t(upgrade) >= cr.size()) return Refuse("hill fort: an upgrade past the table");
-        int32_t cost[7];
-        for (int r = 0; r < 7; ++r) {
+        int32_t cost[game::kResourceCount];
+        for (int r = 0; r < game::kResourceCount; ++r) {
             const int32_t up = cr[size_t(upgrade)].cost[r], base = cr[size_t(type)].cost[r];
             cost[r] = up > base ? int32_t(uint32_t(up - base) * uint32_t(h.armyCounts[k])) : 0;
         }
@@ -581,9 +591,9 @@ int Visit::HillFort() {
         if (level < 0 || level > 6) return Refuse("hill fort: a level past the factors");
         cost[kGold] = Ftol(double(float(cost[kGold])) * double(kFactor[level]));
         int r = 0;
-        while (r < 7 && cost[r] <= p->resources[size_t(r)]) ++r;
-        if (r < 7) continue;
-        for (r = 0; r < 7; ++r) p->resources[size_t(r)] -= cost[r];
+        while (r < game::kResourceCount && cost[r] <= p->resources[size_t(r)]) ++r;
+        if (r < game::kResourceCount) continue;
+        for (r = 0; r < game::kResourceCount; ++r) p->resources[size_t(r)] -= cost[r];
         h.armyTypes[k] = upgrade;
     }
     SetInfoFlag(g, kInfoHillFort, w.localPlayer);
@@ -604,22 +614,22 @@ int Visit::WarFactory() {
         RecruitRequest req;
         req.hero = hero;
         req.overHero = true;
-        req.types = {146, 147, 148, -1};
+        req.types = {kBallista, kFirstAidTent, kAmmoCart, -1};
         req.stocks = {&quantity, &quantity, &quantity, nullptr};
         return w.windows->Recruit(req) == 0 ? 0 : Refuse("war machine factory: the recruit window");
     }
     map::PlayerState* p = Current();
     if (!p) return Refuse("war machine factory: no current player");
-    static constexpr int32_t kEngines[3] = {4, 6, 5};
+    static constexpr int32_t kEngines[3] = {kArtBallista, kArtFirstAidTent, kArtAmmoCart};
     for (const int32_t engine : kEngines) {
         if (!w.aiWarFactoryValue) return Refuse("war machine factory: valueOfWarFactory");
         const std::optional<int32_t> v = w.aiWarFactoryValue(hero, engine);
         if (!v) return Refuse("war machine factory: valueOfWarFactory");
         if (*v <= 0) continue;
-        const int32_t creature = engine == 4 ? 0x92 : engine == 5 ? 0x94 : 0x93;
+        const int32_t creature = engine == kArtBallista ? kBallista : engine == kArtAmmoCart ? kAmmoCart : kFirstAidTent;
         const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
         if (size_t(creature) >= cr.size()) return Refuse("war machine factory: the creature");
-        for (int r = 0; r < 7; ++r) p->resources[size_t(r)] -= cr[size_t(creature)].cost[r];
+        for (int r = 0; r < game::kResourceCount; ++r) p->resources[size_t(r)] -= cr[size_t(creature)].cost[r];
         if (GiveArtifact(engine) != 0) return kNotReproduced;
     }
     return 0;
@@ -676,9 +686,9 @@ int Visit::Obelisk() {
         return 0;
     }
     uint8_t team = 0;
-    if (w.localPlayer >= 0 && w.localPlayer < 8) {
+    if (w.localPlayer >= 0 && w.localPlayer < game::kPlayerCount) {
         const int8_t t = int8_t(g.map.header.U8(0x0d + uint32_t(w.localPlayer)));
-        for (int i = 0; i < 8; ++i)
+        for (int i = 0; i < game::kPlayerCount; ++i)
             if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == t) team |= uint8_t(1u << i);
     }
     visits |= team;
@@ -686,7 +696,7 @@ int Visit::Obelisk() {
         if (Message(Event(96)) != 0) return kNotReproduced;
         return ViewPuzzle();
     }
-    if (h.owner < 0 || h.owner >= 8) return Refuse("obelisk: computeUALoc of no player");
+    if (h.owner < 0 || h.owner >= game::kPlayerCount) return Refuse("obelisk: computeUALoc of no player");
     if (!w.puzzles) return Refuse("obelisk: no puzzle tables");
     PuzzleWorld pw;
     pw.tables = w.puzzles;
@@ -784,54 +794,54 @@ int Visit::Dispatch(int32_t type) {
 
     // The boosts (the inlined ones first).
     case o::kBuoy:
-        if (h.flags & 4) return human ? Message(Event(22)) : 0;
-        h.flags |= 4;
+        if (h.flags & hero_flag::kBuoy) return human ? Message(Event(22)) : 0;
+        h.flags |= hero_flag::kBuoy;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         SetInfoFlag(g, kInfoBuoy, w.localPlayer);
         return human ? Message(Event(21), 14, 0) : 0;
     case o::kSwanPond:
-        if (h.flags & 8) return human ? Message(Event(30)) : 0;
-        h.flags |= 8;
+        if (h.flags & hero_flag::kSwanPond) return human ? Message(Event(30)) : 0;
+        h.flags |= hero_flag::kSwanPond;
         SetInfoFlag(g, kInfoSwanPond, w.localPlayer);
         h.luckBonus = int8_t(h.luckBonus + 2);
         h.movement = 0;
         return human ? Message(Event(29), 0xb, 0) : 0;
     case o::kFaerieRing:
-        if (h.flags & 0x2000) return human ? Message(Event(50)) : 0;
+        if (h.flags & hero_flag::kFaerieRing) return human ? Message(Event(50)) : 0;
         if (human && Message(Event(49), 0xb, 0) != 0) return kNotReproduced;
-        h.flags |= 0x2000;
+        h.flags |= hero_flag::kFaerieRing;
         SetInfoFlag(g, kInfoFaerieRing, w.localPlayer);
         h.luckBonus = int8_t(h.luckBonus + 1);
         return 0;
     case o::kMermaid:
-        if (h.flags & 0x8000) return human ? Message(Event(82)) : 0;
+        if (h.flags & hero_flag::kMermaid) return human ? Message(Event(82)) : 0;
         if (human && Message(Event(83), 11, 0) != 0) return kNotReproduced;
-        h.flags |= 0x8000;
+        h.flags |= hero_flag::kMermaid;
         SetInfoFlag(g, kInfoMermaid, w.localPlayer);
         h.luckBonus = int8_t(h.luckBonus + 1);
         return 0;
     case o::kFountainOfYouth:  // advManager::doEventFountainOfYouth 0x4a25f0 (ENG 0x4a2260)
-        if (h.flags & 0x4000) return human ? Message(Event(58)) : 0;
+        if (h.flags & hero_flag::kFountainOfYouth) return human ? Message(Event(58)) : 0;
         if (human && Message(Event(57), 14, 0) != 0) return kNotReproduced;
         SetInfoFlag(g, kInfoFountainOfYouth, w.localPlayer);
-        h.flags |= 0x4000;
+        h.flags |= hero_flag::kFountainOfYouth;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.maxMovement += 400;
         h.movement += 400;
         return 0;
     case o::kOasis:  // advManager::doEventOasis 0x4a3ca0 (ENG 0x4a3910)
-        if (h.flags & 0x80) return human ? Message(Event(94)) : 0;
+        if (h.flags & hero_flag::kOasis) return human ? Message(Event(94)) : 0;
         if (human && Message(Event(95), 14, 0) != 0) return kNotReproduced;
-        h.flags |= 0x80;
+        h.flags |= hero_flag::kOasis;
         SetInfoFlag(g, kInfoOasis, w.localPlayer);
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.maxMovement += 800;
         h.movement += 800;
         return 0;
     case o::kRallyFlag:  // advManager::doEventRallyFlag 0x4a44c0 (ENG 0x4a4130)
-        if (h.flags & 0x10000) return human ? Message(Event(110)) : 0;
+        if (h.flags & hero_flag::kRallyFlag) return human ? Message(Event(110)) : 0;
         if (human && Message(Event(111), 0xe, 0, 0xb, 0) != 0) return kNotReproduced;
-        h.flags |= 0x10000;
+        h.flags |= hero_flag::kRallyFlag;
         SetInfoFlag(g, kInfoRallyFlag, w.localPlayer);
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.luckBonus = int8_t(h.luckBonus + 1);
@@ -839,10 +849,10 @@ int Visit::Dispatch(int32_t type) {
         h.movement += 400;
         return 0;
     case o::kWateringHole:  // advManager::doEventWateringHole 0x4a7ea0 (ENG 0x4a7b10)
-        if (h.flags & 0x40) return human ? Message(Event(167)) : 0;
+        if (h.flags & hero_flag::kWateringHole) return human ? Message(Event(167)) : 0;
         if (human && Message(Event(166), 14, 0) != 0) return kNotReproduced;
         SetInfoFlag(g, kInfoWateringHole, w.localPlayer);
-        h.flags |= 0x40;
+        h.flags |= hero_flag::kWateringHole;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.maxMovement += 400;
         h.movement += 400;
@@ -1017,9 +1027,9 @@ bool DispatchEventPorted(int32_t type, bool human) {
     case o::kAltarOfSacrifice:
         return true;
     default:
-        return type < 2 || type > 215 || !(type <= 113 || type == 212 || type == 213 || type == 215) ||
-               (type >= 65 && type <= 77) || type == 18 || type == 19 || type == 21 || type == 26 || type == 36 ||
-               type == 40 || type == 46 || type == 50;
+        return type < o::kAltarOfSacrifice || type > o::kQuestGuard || !(type <= o::kWitchHut || type == o::kBorderGate || type == o::kFreelancersGuild || type == o::kQuestGuard) ||
+               (type >= o::kRandomArtifact && type <= o::kRandomTown) || type == o::kCreatureGenerator2 || type == o::kCreatureGenerator3 || type == o::kCursedGround || type == o::kEvent || type == o::kGrail ||
+               type == o::kDecorative || type == o::kMagicPlains || type == o::kMarketOfTime;
     }
 }
 
@@ -1033,7 +1043,7 @@ int DispatchEvent(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t poin
         // (hero::deallocate: the player's current hero -1) still visits that cell. The switch has no case for the
         // event object (type 26): only mobilizeCurrHero(1, 0, 0) runs - the next hero's or town's context.
         const int32_t type = cell->objectType;
-        if (type != 26) {
+        if (type != o::kEvent) {
             w.refused = "a visit with no current hero (the original reads the NULL hero)";
             return kNotReproduced;
         }

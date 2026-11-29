@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "h3/map/h3m_objects.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::map {
 
@@ -67,15 +68,15 @@ Quest NewQuest(int32_t type, bool seerHut, Random& rng) {
     Quest q;
     q.type = type;
     q.seerHut = seerHut ? 1 : 0;
-    q.textVariant = rng.Next() % 3;
+    q.textVariant = rng.Next() % kQuestTextVariants;
     q.deadline = -1;
-    if (type == 8) q.value = 0xFFFFFFFFu;
+    if (type == kQuestBeHero) q.value = 0xFFFFFFFFu;
     return q;
 }
 
 // createQuest 0x573610 (0x573290): the type byte (zero-extended) 1..9 makes a quest, anything else none.
 std::optional<Quest> CreateQuest(uint8_t type, bool seerHut, Random& rng) {
-    if (type < 1 || type > 9) return std::nullopt;
+    if (type < kQuestExperience || type > kQuestBePlayer) return std::nullopt;
     return NewQuest(type, seerHut, rng);
 }
 
@@ -88,8 +89,9 @@ std::optional<Quest> CreateQuest(uint8_t type, bool seerHut, Random& rng) {
 bool SetArtifactQuestText(Quest& q, const ObjectReadContext& ctx) {
     const game::SeerHutColumn& column = (q.seerHut ? ctx.seerHut->seer : ctx.seerHut->guard)[size_t(q.textVariant)];
     const std::string& names = (*ctx.artifacts)[size_t(q.artifacts[0])].name;
-    if (q.proposal.empty() && !FormatString(column[25], names, q.proposal)) return false;
-    if (q.completion.empty() && !FormatString(column[27], names, q.completion)) return false;
+    constexpr int kFormats = kQuestTextsPerType * kQuestArtifacts;  // 25
+    if (q.proposal.empty() && !FormatString(column[kFormats + kQuestTextProposal], names, q.proposal)) return false;
+    if (q.completion.empty() && !FormatString(column[kFormats + kQuestTextCompletion], names, q.completion)) return false;
     return true;
 }
 
@@ -116,7 +118,7 @@ int LoadExperienceQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ct
 
 // type_skill_quest::loadFromMap GOG 0x56de90: 4 bytes straight into +0x40 (cleared by createQuest).
 int LoadSkillQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx) {
-    f.Read(q.primary.data(), 4);
+    f.Read(q.primary.data(), game::kPrimarySkillCount);
     return LoadQuestFromMapBase(f, q, ctx);
 }
 
@@ -157,7 +159,7 @@ int LoadCreatureQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx)
 
 // type_resource_quest::loadFromMap GOG 0x571bb0: 28 bytes straight into +0x40 (cleared by createQuest).
 int LoadResourceQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx) {
-    f.Read(q.resources.data(), 28);
+    f.Read(q.resources.data(), game::kResourceCount * int(sizeof(int32_t)));
     return LoadQuestFromMapBase(f, q, ctx);
 }
 
@@ -166,19 +168,22 @@ int LoadResourceQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx)
 int LoadBeHeroQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx) {
     Slot4 a8{ctx.filePointer};
     f.Read(a8.b, 1);
-    q.value = a8.b[0];
+    q.value = a8.b[kBottomByte];
     return LoadQuestFromMapBase(f, q, ctx);
 }
 
 // The quest's loadFromMap (vtable +0x30). 0 or kNotReproduced.
 int LoadQuest(MapFile& f, Quest& q, const ObjectReadContext& ctx) {
     switch (q.type) {
-    case 1: case 3: case 4: return LoadExperienceQuestFromMap(f, q, ctx);
-    case 2: return LoadSkillQuestFromMap(f, q, ctx);
-    case 5: return LoadArtifactQuestFromMap(f, q, ctx);
-    case 6: return LoadCreatureQuestFromMap(f, q, ctx);
-    case 7: return LoadResourceQuestFromMap(f, q, ctx);
-    case 8: case 9: return LoadBeHeroQuestFromMap(f, q, ctx);
+    case kQuestExperience:
+    case kQuestDefeatHero:
+    case kQuestDefeatMonster: return LoadExperienceQuestFromMap(f, q, ctx);
+    case kQuestPrimarySkills: return LoadSkillQuestFromMap(f, q, ctx);
+    case kQuestArtifacts: return LoadArtifactQuestFromMap(f, q, ctx);
+    case kQuestCreatures: return LoadCreatureQuestFromMap(f, q, ctx);
+    case kQuestResources: return LoadResourceQuestFromMap(f, q, ctx);
+    case kQuestBeHero:
+    case kQuestBePlayer: return LoadBeHeroQuestFromMap(f, q, ctx);
     default: return LoadQuestFromMapBase(f, q, ctx);
     }
 }
@@ -189,11 +194,11 @@ int ReadSeerHut(MapFile& f, SeerHut& hut, std::optional<Quest>& quest, const std
     Slot4 a8{ctx.filePointer};
     if (ctx.version == kVersionRoE) {  // the global version
         // An artifact quest made in place (not by createQuest): rand() % 3 first, then u8 artifact (0xFF: no quest).
-        const int32_t variant = ctx.rng->Next() % 3;
-        f.Read(&a8.b[3], 1);
-        const int32_t art = int8_t(a8.b[3]);
+        const int32_t variant = ctx.rng->Next() % kQuestTextVariants;
+        f.Read(&a8.b[kTopByte], 1);
+        const int32_t art = int8_t(a8.b[kTopByte]);
         if (art != -1) {
-            Quest q = NewQuest(5, true, *ctx.rng);
+            Quest q = NewQuest(kQuestArtifacts, true, *ctx.rng);
             q.artifacts.push_back(art);
             q.textVariant = variant;
             if (art < 0) return kNotReproduced;  // artifactBanned[art] lands before the array (randomArtifacts)
@@ -202,61 +207,63 @@ int ReadSeerHut(MapFile& f, SeerHut& hut, std::optional<Quest>& quest, const std
             quest = std::move(q);
         }
     } else {
-        f.Read(&a8.b[0], 1);
-        quest = CreateQuest(a8.b[0], true, *ctx.rng);
+        f.Read(&a8.b[kBottomByte], 1);
+        quest = CreateQuest(a8.b[kBottomByte], true, *ctx.rng);
         if (quest) {
             const int r = LoadQuest(f, *quest, ctx);
             if (r != 0) return r;
         }
     }
-    f.Read(&a8.b[0], 1);
-    hut.rewardType = a8.b[0];
+    f.Read(&a8.b[kBottomByte], 1);
+    hut.rewardType = a8.b[kBottomByte];
     switch (hut.rewardType) {
-    case 1: case 2:  // experience, spell points: u32
+    case kRewardExperience:
+    case kRewardSpellPoints:  // u32
         f.Read(a8.b, 4);
         hut.reward = int32_t(a8.U32());
         break;
-    case 3: case 4:  // morale, luck: u8 into the low byte
-        f.Read(&a8.b[0], 1);
-        hut.reward = int32_t((uint32_t(hut.reward) & ~0xFFu) | a8.b[0]);
+    case kRewardMorale:
+    case kRewardLuck:  // u8 into the low byte
+        f.Read(&a8.b[kBottomByte], 1);
+        hut.reward = int32_t((uint32_t(hut.reward) & ~0xFFu) | a8.b[kBottomByte]);
         break;
-    case 5:  // resource: i8 type, u32 amount
-        f.Read(&a8.b[3], 1);
-        hut.reward = int8_t(a8.b[3]);
+    case kRewardResource:  // i8 type, u32 amount
+        f.Read(&a8.b[kTopByte], 1);
+        hut.reward = int8_t(a8.b[kTopByte]);
         f.Read(a8.b, 4);
         hut.reward2 = int32_t(a8.U32());
         break;
-    case 6:  // primary skill: i8 skill, u8 amount into the low byte of +0x0D
-        f.Read(&a8.b[3], 1);
-        hut.reward = int8_t(a8.b[3]);
-        f.Read(&a8.b[0], 1);
-        hut.reward2 = int32_t((uint32_t(hut.reward2) & ~0xFFu) | a8.b[0]);
+    case kRewardPrimarySkill:  // i8 skill, u8 amount into the low byte of +0x0D
+        f.Read(&a8.b[kTopByte], 1);
+        hut.reward = int8_t(a8.b[kTopByte]);
+        f.Read(&a8.b[kBottomByte], 1);
+        hut.reward2 = int32_t((uint32_t(hut.reward2) & ~0xFFu) | a8.b[kBottomByte]);
         break;
-    case 7:  // secondary skill: i8 skill, i8 level
-        f.Read(&a8.b[3], 1);
-        hut.reward = int8_t(a8.b[3]);
-        f.Read(&a8.b[3], 1);
-        hut.reward2 = int8_t(a8.b[3]);
+    case kRewardSecondarySkill:  // i8 skill, i8 level
+        f.Read(&a8.b[kTopByte], 1);
+        hut.reward = int8_t(a8.b[kTopByte]);
+        f.Read(&a8.b[kTopByte], 1);
+        hut.reward2 = int8_t(a8.b[kTopByte]);
         break;
-    case 8:  // artifact: global RoE u8, otherwise i16
+    case kRewardArtifact:  // global RoE u8, otherwise i16
         if (ctx.version == kVersionRoE) {
-            f.Read(&a8.b[0], 1);
-            hut.reward = a8.b[0];
+            f.Read(&a8.b[kBottomByte], 1);
+            hut.reward = a8.b[kBottomByte];
         } else {
-            f.Read(&a8.b[2], 2);
+            f.Read(&a8.b[kHighWord], 2);
             hut.reward = a8.I16Hi();
         }
         break;
-    case 9:  // spell: u8
-        f.Read(&a8.b[0], 1);
-        hut.reward = a8.b[0];
+    case kRewardSpell:  // u8
+        f.Read(&a8.b[kBottomByte], 1);
+        hut.reward = a8.b[kBottomByte];
         break;
-    case 10:  // creatures: global RoE u8, otherwise i16 type; u16 count into the low word of +0x0D
+    case kRewardCreature:  // global RoE u8, otherwise i16 type; u16 count into the low word of +0x0D
         if (ctx.version == kVersionRoE) {
-            f.Read(&a8.b[0], 1);
-            hut.reward = a8.b[0];
+            f.Read(&a8.b[kBottomByte], 1);
+            hut.reward = a8.b[kBottomByte];
         } else {
-            f.Read(&a8.b[2], 2);
+            f.Read(&a8.b[kHighWord], 2);
             hut.reward = a8.I16Hi();
         }
         f.Read(a8.b, 2);
@@ -304,8 +311,8 @@ int ReadSeerHutObject(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadC
 int ReadQuestGuardObject(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& ctx) {
     QuestGuard g;
     Slot4 a8{ctx.filePointer};
-    f.Read(&a8.b[0], 1);
-    std::optional<Quest> quest = CreateQuest(a8.b[0], false, *ctx.rng);
+    f.Read(&a8.b[kBottomByte], 1);
+    std::optional<Quest> quest = CreateQuest(a8.b[kBottomByte], false, *ctx.rng);
     if (quest) {
         const int r = LoadQuest(f, *quest, ctx);
         if (r != 0) return r;

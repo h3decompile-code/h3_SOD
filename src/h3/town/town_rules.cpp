@@ -1,36 +1,57 @@
 #include "h3/town/town_rules.h"
 #include "h3/map/player_record.h"
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/ai_player.h"
+#include "h3/content/ids.h"
 
 namespace h3::town {
 
 namespace {
 
-using game::BuildingBit;
+using content::BuildingId;
+using content::ObjectType;
+using content::Raw;
+using content::TownType;
 using game::TownState;
 using map::kNotReproduced;
+using B = BuildingId;
 
-constexpr int kShipyard = 6, kFort = 7, kCitadel = 8, kCastle = 9, kVillageHall = 10, kTownHall = 11, kCityHall = 12,
-              kCapitol = 13, kMarketplace = 14, kSilo = 15, kSpecial = 17, kHordeUpgraded = 19, kBoat = 20,
-              kExtra0 = 21, kExtra1 = 22, kHorde2Upgraded = 25, kTavern = 5, kDwelling0 = 30;
-constexpr int kStronghold = 6, kFortressType = 7;
-constexpr int32_t kBoatObject = 8, kHeroObject = 34;
-
+// Building ids stay plain ints in the public interface (any int: a hacked map's ids); these overloads take the enum.
+uint64_t BuildingBit(int b) { return game::BuildingBit(b); }
+uint64_t BuildingBit(BuildingId b) { return game::BuildingBit(Raw(b)); }
 bool Built(const TownState& t, int b) { return (t.built & BuildingBit(b)) != 0; }
+bool Built(const TownState& t, BuildingId b) { return Built(t, Raw(b)); }
 bool Included(const TownState& t, int b) { return (t.builtIncluded & BuildingBit(b)) != 0; }
+bool Included(const TownState& t, BuildingId b) { return Included(t, Raw(b)); }
+bool IsType(int type, TownType tt) { return type == Raw(tt); }
 
-// g_townSpecStructScreen 0x66cf98 and g_numOfTownSpecStrScreen 0x66d03c (the same in ENG HD).
-constexpr uint8_t kHallSlots[game::kTownTypeCount][18] = {
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 6, 14, 7, 10, 16, 18, 21, 0, 0},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 14, 7, 10, 16, 18, 24, 22, 17, 0},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 22, 14, 7, 10, 16, 18, 21, 23, 17},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 14, 7, 10, 16, 18, 21, 22, 23, 24},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 6, 14, 7, 10, 16, 18, 21, 22, 17},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 14, 7, 10, 16, 18, 17, 21, 22, 23},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 14, 7, 10, 16, 18, 21, 22, 23, 17},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 6, 14, 7, 10, 16, 18, 21, 17, 0},
-    {30, 31, 32, 33, 34, 35, 36, 0, 5, 6, 14, 7, 10, 16, 18, 17, 21, 0}};
+// A dwelling's upgraded building is 7 ids further (Dwelling1 30 -> Dwelling1Upgraded 37).
+constexpr int32_t kDwellingUpgradeStep = Raw(B::Dwelling1Upgraded) - Raw(B::Dwelling1);
+
+// g_townSpecStructScreen 0x66cf98 and g_numOfTownSpecStrScreen 0x66d03c (the same in ENG HD): the hall's buildings
+// per town type, each the first of its upgrade chain (SetupHall advances it). Slots past kHallSlotCount are unused.
+#define H3_HALL_DWELLINGS B::Dwelling1, B::Dwelling2, B::Dwelling3, B::Dwelling4, B::Dwelling5, B::Dwelling6, B::Dwelling7
+constexpr BuildingId kHallSlots[game::kTownTypeCount][kHallMaxSlots] = {
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Shipyard, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith,
+     B::Horde1, B::Special21, B::MageGuild1, B::MageGuild1},  // Castle
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith, B::Horde1,
+     B::Horde2, B::Special22, B::Special17, B::MageGuild1},  // Rampart
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Special22, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith,
+     B::Horde1, B::Special21, B::Special23, B::Special17},  // Tower
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith, B::Horde1,
+     B::Special21, B::Special22, B::Special23, B::Horde2},  // Inferno
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Shipyard, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith,
+     B::Horde1, B::Special21, B::Special22, B::Special17},  // Necropolis
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith, B::Horde1,
+     B::Special17, B::Special21, B::Special22, B::Special23},  // Dungeon
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith, B::Horde1,
+     B::Special21, B::Special22, B::Special23, B::Special17},  // Stronghold
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Shipyard, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith,
+     B::Horde1, B::Special21, B::Special17, B::MageGuild1},  // Fortress
+    {H3_HALL_DWELLINGS, B::MageGuild1, B::Tavern, B::Shipyard, B::Marketplace, B::Fort, B::VillageHall, B::Blacksmith,
+     B::Horde1, B::Special17, B::Special21, B::MageGuild1}};  // Conflux
+#undef H3_HALL_DWELLINGS
 constexpr uint8_t kHallSlotCount[game::kTownTypeCount] = {16, 17, 18, 18, 18, 18, 18, 17, 17};
 
 const TownState* ListTown(const map::NewMapGame& g, int8_t id) {
@@ -49,16 +70,16 @@ std::optional<bool> HasCapitol(const map::NewMapGame& g, int32_t player) {
         if (!slot) return std::nullopt;
         const TownState* t = ListTown(g, *slot);
         if (!t) return std::nullopt;
-        if (Built(*t, kCapitol)) return true;
+        if (Built(*t, B::Capitol)) return true;
     }
     return false;
 }
 
 std::optional<bool> CanEverBuild(const TownState& t, int32_t b, const map::NewMapGame& g, const game::TownConstants& c) {
-    if (b < 0 || b >= 64) return std::nullopt;
+    if (b < 0 || b >= game::kBuildingBitCount) return std::nullopt;
     if (!(t.buildable & BuildingBit(b))) return false;
-    if (b == kShipyard) return t.boatX != 0xff;
-    if (b == kCapitol) {
+    if (b == Raw(B::Shipyard)) return t.boatX != game::kNoDock;
+    if (b == Raw(B::Capitol)) {
         const std::optional<bool> has = HasCapitol(g, t.owner);
         if (!has) return std::nullopt;
         if (*has) return false;
@@ -74,7 +95,7 @@ std::optional<CostList> BuildCostList(const TownState& t, int32_t b, const game:
     const std::optional<game::ResourceCost> cost = game::BuildCost(t, b, costs, constants);
     if (!cost) return std::nullopt;
     CostList l;
-    for (int r = 0; r < 7; ++r)
+    for (int r = 0; r < game::kResourceCount; ++r)
         if (cost->r[r] > 0) {
             l.types[size_t(l.count)] = r;
             l.amounts[size_t(l.count)] = cost->r[r];
@@ -84,15 +105,15 @@ std::optional<CostList> BuildCostList(const TownState& t, int32_t b, const game:
 }
 
 int32_t UpgradedDwellingId(int32_t id) {
-    if (id == 18) return 19;
-    if (id == 24) return 25;
-    return id + 7;
+    if (id == Raw(B::Horde1)) return Raw(B::Horde1Upgraded);
+    if (id == Raw(B::Horde2)) return Raw(B::Horde2Upgraded);
+    return id + kDwellingUpgradeStep;
 }
 
 int DestroyExtraCapitol(map::NewMapGame& g, int32_t town, const map::RandomObjectsContext* objects) {
     if (town < 0 || size_t(town) >= g.towns.size()) return kNotReproduced;
     TownState& t = g.towns[size_t(town)];
-    if (!Built(t, kCapitol) || t.owner < 0) return 0;
+    if (!Built(t, B::Capitol) || t.owner < 0) return 0;
     if (t.owner >= map::kPlayerCount) return kNotReproduced;
     const map::PlayerTowns& pt = g.playerTowns[size_t(t.owner)];
     // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
@@ -103,9 +124,9 @@ int DestroyExtraCapitol(map::NewMapGame& g, int32_t town, const map::RandomObjec
         if (uint8_t(id) == t.number) continue;
         const TownState* other = ListTown(g, id);
         if (!other) return kNotReproduced;
-        if (!Built(*other, kCapitol)) continue;
-        t.built = (t.built & ~BuildingBit(kCapitol)) | BuildingBit(kCityHall);
-        t.builtIncluded &= ~BuildingBit(kCapitol);
+        if (!Built(*other, B::Capitol)) continue;
+        t.built = (t.built & ~BuildingBit(B::Capitol)) | BuildingBit(B::CityHall);
+        t.builtIncluded &= ~BuildingBit(B::Capitol);
         if (!objects) return kNotReproduced;
         map::MapBody& body = g.map.map.body;
         const int64_t c = (int64_t(t.z) * body.size + t.y) * body.size + t.x;
@@ -120,7 +141,7 @@ int UpdateShipyard(map::NewMapGame& g, int32_t town, const game::TownConstants& 
                    const std::vector<game::CreatureInfo>& creatures) {
     if (town < 0 || size_t(town) >= g.towns.size()) return kNotReproduced;
     TownState& t = g.towns[size_t(town)];
-    if (!Included(t, kShipyard)) return 0;
+    if (!Included(t, B::Shipyard)) return 0;
     // type_point: 10-bit signed x and y, 4-bit signed z.
     const int32_t x = int32_t(t.boatX), y = int32_t(t.boatY);
     const int32_t z = int32_t(int8_t(uint8_t((t.z & 0xf) << 4))) >> 4;
@@ -128,12 +149,13 @@ int UpdateShipyard(map::NewMapGame& g, int32_t town, const game::TownConstants& 
     const int64_t i = (int64_t(z) * body.size + y) * body.size + x;
     if (i < 0 || uint64_t(i) >= body.cells.size()) return kNotReproduced;
     const map::MapCell& cell = body.cells[size_t(i)];
-    if ((cell.flags & 0x1000) && (cell.objectType == kBoatObject || cell.objectType == kHeroObject)) {
-        if (Included(t, kBoat)) return 0;
-        return game::CreateBuilding(t, kBoat, c, creatures) ? 0 : kNotReproduced;
+    if ((cell.flags & adv::cell_flag::kTrigger) &&
+        (cell.objectType == Raw(ObjectType::Boat) || cell.objectType == Raw(ObjectType::Hero))) {
+        if (Included(t, B::Ship)) return 0;
+        return game::CreateBuilding(t, Raw(B::Ship), c, creatures) ? 0 : kNotReproduced;
     }
-    if (!Built(t, kBoat)) return 0;
-    t.built &= ~BuildingBit(kBoat);
+    if (!Built(t, B::Ship)) return 0;
+    t.built &= ~BuildingBit(B::Ship);
     if (int8_t(t.type) < 0 || t.type >= game::kTownTypeCount) return kNotReproduced;
     t.builtIncluded = t.built;
     for (int k = 0; k < game::kBuildingCount; ++k)
@@ -148,57 +170,64 @@ std::optional<HallView> SetupHall(const TownState& t, const map::NewMapGame& g, 
     HallView v;
     v.count = kHallSlotCount[type];
     for (int i = 0; i < v.count; ++i) {
-        uint8_t b = kHallSlots[type][i];
-        if (b >= kDwelling0) {
-            if (Included(t, b)) b = uint8_t(b + 7);
-        } else if (b == kFort) {
-            if (Built(t, kFort)) b = kCitadel;
-            else if (Included(t, kCitadel)) b = kCastle;
-        } else if (b == kVillageHall) {
-            if (Built(t, kVillageHall)) b = kTownHall;
-            else if (Built(t, kTownHall)) b = kCityHall;
-            else if (Included(t, kCityHall)) b = kCapitol;
-        } else if (b == 0) {  // the mage guild
-            if (Built(t, 0)) b = 1;
-            else if (Built(t, 1)) b = 2;
-            else if (Built(t, 2)) b = type == kStronghold || type == kFortressType ? 2 : 3;
-            else if (Included(t, 3)) b = type == 0 ? 3 : 4;
-        } else if (b == kMarketplace) {
-            if (Included(t, kMarketplace)) b = kSilo;
+        BuildingId b = kHallSlots[type][i];
+        if (Raw(b) >= Raw(B::Dwelling1)) {
+            if (Included(t, b)) b = content::FromRaw<BuildingId>(Raw(b) + kDwellingUpgradeStep);
+        } else if (b == B::Fort) {
+            if (Built(t, B::Fort)) b = B::Citadel;
+            else if (Included(t, B::Citadel)) b = B::Castle;
+        } else if (b == B::VillageHall) {
+            if (Built(t, B::VillageHall)) b = B::TownHall;
+            else if (Built(t, B::TownHall)) b = B::CityHall;
+            else if (Included(t, B::CityHall)) b = B::Capitol;
+        } else if (b == B::MageGuild1) {  // Stronghold and Fortress stop at level 3, Castle at level 4
+            if (Built(t, B::MageGuild1)) b = B::MageGuild2;
+            else if (Built(t, B::MageGuild2)) b = B::MageGuild3;
+            else if (Built(t, B::MageGuild3))
+                b = IsType(type, TownType::Stronghold) || IsType(type, TownType::Fortress) ? B::MageGuild3
+                                                                                          : B::MageGuild4;
+            else if (Included(t, B::MageGuild4)) b = IsType(type, TownType::Castle) ? B::MageGuild4 : B::MageGuild5;
+        } else if (b == B::Marketplace) {
+            if (Included(t, B::Marketplace)) b = B::ResourceSilo;
         }
-        v.order[size_t(i)] = b;
+        v.order[size_t(i)] = uint8_t(Raw(b));
     }
-    switch (type) {
-    case 0:
-        if (Included(t, 39)) v.order[14] = kHordeUpgraded;
-        if (Included(t, kTavern)) v.order[8] = kExtra1;
-        if (Included(t, kShipyard)) v.order[9] = kSpecial;
+    // Town-specific slots (the numbers are hall slot indices): a built dwelling shows its horde's upgrade, and the
+    // buildings that replace one another in one slot.
+    const auto put = [&v](int slot, BuildingId b) { v.order[size_t(slot)] = uint8_t(Raw(b)); };
+    switch (content::FromRaw<TownType>(type)) {
+    case TownType::Castle:
+        if (Included(t, B::Dwelling3Upgraded)) put(14, B::Horde1Upgraded);
+        if (Included(t, B::Tavern)) put(8, B::Special22);
+        if (Included(t, B::Shipyard)) put(9, B::Special17);
         break;
-    case 1:
-        if (Included(t, 38)) v.order[13] = kHordeUpgraded;
-        if (Included(t, 41)) v.order[14] = kHorde2Upgraded;
-        if (Built(t, kSpecial) || Built(t, kExtra0)) v.order[16] = kExtra0;
+    case TownType::Rampart:
+        if (Included(t, B::Dwelling2Upgraded)) put(13, B::Horde1Upgraded);
+        if (Included(t, B::Dwelling5Upgraded)) put(14, B::Horde2Upgraded);
+        if (Built(t, B::Special17) || Built(t, B::Special21)) put(16, B::Special21);
         break;
-    case 2:
-        if (Included(t, 38)) v.order[14] = kHordeUpgraded;
+    case TownType::Tower:
+        if (Included(t, B::Dwelling2Upgraded)) put(14, B::Horde1Upgraded);
         break;
-    case 3:
-        if (Included(t, 37)) v.order[13] = kHordeUpgraded;
-        if (Included(t, 39)) v.order[17] = kHorde2Upgraded;
+    case TownType::Inferno:
+        if (Included(t, B::Dwelling1Upgraded)) put(13, B::Horde1Upgraded);
+        if (Included(t, B::Dwelling3Upgraded)) put(17, B::Horde2Upgraded);
         break;
-    case 4:
-        if (Included(t, 37)) v.order[14] = kHordeUpgraded;
+    case TownType::Necropolis:
+        if (Included(t, B::Dwelling1Upgraded)) put(14, B::Horde1Upgraded);
         break;
-    case 5:
-    case 6:
-        if (Included(t, 37)) v.order[13] = kHordeUpgraded;
+    case TownType::Dungeon:
+    case TownType::Stronghold:
+        if (Included(t, B::Dwelling1Upgraded)) put(13, B::Horde1Upgraded);
         break;
-    case 7:
-        if (Included(t, 37)) v.order[14] = kHordeUpgraded;
-        if (Built(t, kExtra0) || Built(t, kExtra1)) v.order[15] = kExtra1;
+    case TownType::Fortress:
+        if (Included(t, B::Dwelling1Upgraded)) put(14, B::Horde1Upgraded);
+        if (Built(t, B::Special21) || Built(t, B::Special22)) put(15, B::Special22);
         break;
-    case 8:
-        if (Included(t, 37)) v.order[14] = kHordeUpgraded;
+    case TownType::Conflux:
+        if (Included(t, B::Dwelling1Upgraded)) put(14, B::Horde1Upgraded);
+        break;
+    default:  // checked above: 0..8 only
         break;
     }
     if (!t.builtThisTurn) {
@@ -212,7 +241,7 @@ std::optional<HallView> SetupHall(const TownState& t, const map::NewMapGame& g, 
         const std::optional<game::ResourceCost> cost = game::BuildCost(t, v.order[size_t(i)], costs, &c);
         if (!cost) return std::nullopt;
         bool can = true;
-        for (int r = 0; r < 7 && can; ++r) can = local.resources[size_t(r)] >= cost->r[r];
+        for (int r = 0; r < game::kResourceCount && can; ++r) can = local.resources[size_t(r)] >= cost->r[r];
         if (can) v.canBuy |= BuildingBit(v.order[size_t(i)]);
     }
     for (int i = 0; i < v.count; ++i) {

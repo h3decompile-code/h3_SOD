@@ -1,0 +1,48 @@
+{
+  "mod.name": "Честные армии",
+  "mod.description": "Параметры существ, прирост фракций и несколько правил экономики, настраиваемые для каждой игры. По умолчанию — значения самой игры.",
+
+  "group.creatures": "Существа",
+  "group.economy": "Экономика",
+  "group.battle": "Бой",
+  "group.display": "Отображение",
+  "page.creatureStats": "Параметры существ",
+  "page.factionGrowth": "Прирост фракций",
+
+  "preset.tournament": "Турнир",
+  "preset.light": "Лёгкий",
+
+  "option.creatureStats.label": "Параметры существ",
+  "option.creatureStats.hint": "Атака, защита, урон, здоровье, скорость, недельный прирост и цена в золоте каждого существа. Пустые клетки — значение игры.",
+  "option.creatureStats.column.attack": "Ат",
+  "option.creatureStats.column.defense": "Зщ",
+  "option.creatureStats.column.damageMin": "Урон мин",
+  "option.creatureStats.column.damageMax": "Урон макс",
+  "option.creatureStats.column.hitPoints": "Здор",
+  "option.creatureStats.column.speed": "Скор",
+  "option.creatureStats.column.growth": "Прирост",
+  "option.creatureStats.column.costGold": "Золото",
+  "option.creatureStats.check.damage": "Минимальный урон не может быть больше максимального ({creature}).",
+
+  "option.factionGrowth.label": "Прирост фракций",
+  "option.factionGrowth.hint": "Недельный прирост и цена жилищ каждой фракции в процентах от значений игры.",
+  "option.factionGrowth.column.growthPercent": "Прирост",
+  "option.factionGrowth.column.dwellingCostPercent": "Цена жилищ",
+
+  "option.diplomacyCostPercent.label": "Дипломатия: цена присоединения",
+  "option.diplomacyCostPercent.hint": "Золото, которое существа просят за присоединение, в процентах от цены игры.",
+  "option.necromancyCap.label": "Некромантия: скелетов за бой",
+  "option.necromancyCap.hint": "После одного боя поднимается не больше стольких скелетов.",
+  "option.necromancyCap.zero": "Без ограничения",
+  "option.neutralGrowth.label": "Нейтралы растут",
+  "option.neutralGrowth.hint": "Бродячие монстры растут каждую неделю, как в игре. Выкл.: их число не меняется.",
+  "option.ballista.label": "Баллиста",
+  "option.ballista.hint": "Прочная: у баллисты вдвое больше здоровья.",
+  "option.ballista.value.original": "Оригинал",
+  "option.ballista.value.sturdy": "Прочная",
+
+  "option.markChanged.label": "Выделять изменённое",
+  "option.markChanged.hint": "Окна существ показывают изменённые этим модом параметры другим цветом.",
+  "option.markColour.label": "Цвет выделения",
+  "option.markColour.hint": "Цвет изменённых параметров."
+}

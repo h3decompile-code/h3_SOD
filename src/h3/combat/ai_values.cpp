@@ -4,6 +4,7 @@
 
 #include "h3/combat/damage.h"
 #include "h3/combat/next_army.h"
+#include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
 #include "h3/game/hero_level.h"
 
@@ -13,10 +14,22 @@ namespace {
 
 constexpr double kAiGoodMorale = 0.0173, kAiBadMorale = -0.0833;  // 0x63b780, 0x63b788
 constexpr float kAiGoodLuck = 0.0173f, kAiBadLuck = -0.0122f;     // 0x63b790, 0x63b794
-constexpr double kOddsLadder[6] = {2.6, 1.9, 1.5, 1.31, 1.2, 1.13};  // 0x63b798
-constexpr int32_t kBallista = 0x92, kArrowTowerType = 0x95, kFirstAidTent = 0x93, kAmmoCart = 0x94;
-constexpr int kArtillery = 20;
-constexpr uint32_t kTwoAttacks = 1u << 15, kFreeAttack = 1u << 16, kSummonedFlag = 1u << 22;
+constexpr int32_t kOddsSteps = 6;                                    // the rounds-left ladder's steps
+constexpr double kOddsLadder[kOddsSteps] = {2.6, 1.9, 1.5, 1.31, 1.2, 1.13};  // 0x63b798
+constexpr int32_t kBallista = Raw(CreatureId::Ballista), kArrowTowerType = Raw(CreatureId::ArrowTower),
+                  kFirstAidTent = Raw(CreatureId::FirstAidTent), kAmmoCart = Raw(CreatureId::AmmoCart);
+constexpr int kArtillery = Raw(SecondarySkill::Artillery);
+constexpr uint32_t kTwoAttacks = kDoubleAttack, kFreeAttack = kNoRetaliation, kSummonedFlag = kSummoned;
+constexpr int32_t kLuckMoraleCap = 3;          // luck and morale count from -3 to +3
+constexpr double kAiStatStep = 0.05;           // the value per attack / defense point above the battle's lowest
+constexpr double kShooterMeleeFactor = 0.5;    // a shooter fighting in melee
+constexpr double kNoHitPointsValue = 0.1;      // a siege weapon / summoned stack with no hit points left
+constexpr double kCloneValueDivisor = 5.0;     // a clone: count * value / 5
+constexpr double kKillsOnlyValue = 1000.0;     // the unit value when only kills count
+constexpr int32_t kKillsOnlyRatio = 2;         // the enemy more than twice as strong: only kills count
+constexpr int32_t kMaxOddsRatio = 5;           // a stronger side more than 5 times the weaker: one round left
+constexpr int32_t kIncapacitatedDivisor = 10;  // a shot at a blind / petrified stack is worth a tenth
+constexpr int32_t kTargetTimeCap = 5;          // the rounds a shot's value is spread over at most
 
 bool CannotAttack(const BattleStack& s) {
     return Incapacitated(s) || (s.info.flags & kStackGone) || s.type == kFirstAidTent || s.type == kAmmoCart;
@@ -61,14 +74,14 @@ std::optional<int32_t> AiTargetTimeAt(const Battle& b, StackRef self, int32_t sp
 
 double ValueOfLuckAndMorale(int32_t value, int32_t change, double good, double bad) {
     if (change > 0) {
-        if (value >= 3) return 0.0;
-        if (value + change > 3) change = 3 - value;
+        if (value >= kLuckMoraleCap) return 0.0;
+        if (value + change > kLuckMoraleCap) change = kLuckMoraleCap - value;
         if (value >= 0) return double(change) * good;
         if (change <= value) return -(double(change) * bad);
         return double(value + change) * good + double(value) * bad;
     }
-    if (value <= -3) return 0.0;
-    if (value + change < -3) change = -3 - value;
+    if (value <= -kLuckMoraleCap) return 0.0;
+    if (value + change < -kLuckMoraleCap) change = -kLuckMoraleCap - value;
     if (value <= 0) return -(double(change) * bad);
     if (-change <= value) return double(change) * good;
     return -(double(value) * good) - double(value + change) * bad;
@@ -101,20 +114,20 @@ std::optional<double> UnitCombatValue(const Battle& b, StackRef self, int32_t lo
     if (!defenseModifier) return std::nullopt;
     const int32_t defenseDiff = *defenseModifier - lowestDefense;
     double defense = DefenderDamageReduction(s, ranged, c);
-    defense = (double(defenseDiff) * 0.05 + 1.0) * defense;
+    defense = (double(defenseDiff) * kAiStatStep + 1.0) * defense;
     if (ranged) {
         const std::optional<bool> shoots = CanShoot(b, self, StackRef{}, c);
         if (!shoots) return std::nullopt;
         if (!*shoots) ranged = false;
     }
-    double attack = double(attackDiff) * 0.05 + 1.0;
-    if (!ranged && (s.info.flags & kShooter)) attack = attack * 0.5;
+    double attack = double(attackDiff) * kAiStatStep + 1.0;
+    if (!ranged && (s.info.flags & kShooter)) attack = attack * kShooterMeleeFactor;
     if (s.type == kBallista) {
         const game::HeroState* h = Controller(s, b.field);
         if (h) {
             const int8_t skill = h->secSkill[kArtillery];
-            if (skill > 1) attack = attack + attack;
-            attack = attack * c.constants->artilleryValue[size_t(int(skill) + 128)];
+            if (skill > Raw(SecondarySkillLevel::Basic)) attack = attack + attack;
+            attack = attack * c.constants->artilleryValue[size_t(int(skill) + kSignedByteBias)];
         }
     }
     if (s.spellDuration[kSpellBless] != 0 || s.spellDuration[kSpellCurse] != 0) {
@@ -133,10 +146,11 @@ std::optional<double> UnitCombatValue(const Battle& b, StackRef self, int32_t lo
         int32_t sum = 0;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             const BattleStack& g = b.stacks[size_t(side)][size_t(i)];
-            if (!(g.info.flags & (kSiegeWeapon | kStackGone | kSummonedFlag))) sum += StackHitPoints(g, false);
+            if (!(g.info.flags & (uint32_t(kSiegeWeapon) | kStackGone | kSummonedFlag)))
+                sum += StackHitPoints(g, false);
         }
         if (total == 0)
-            result = 0.1;
+            result = kNoHitPointsValue;
         else
             result = double(sum) * result / double(total + sum);
     }
@@ -151,7 +165,7 @@ std::optional<int32_t> StackCombatValue(const Battle& b, StackRef self, int32_t 
     if (!ranged) return std::nullopt;
     const std::optional<double> value = UnitCombatValue(b, self, lowestAttack, lowestDefense, *ranged, c);
     if (!value) return std::nullopt;
-    if (s.info.flags & kClone) return Ftol(double(s.count) * *value / 5.0);
+    if (s.info.flags & kClone) return Ftol(double(s.count) * *value / kCloneValueDivisor);
     // A creature of 0 hit points divides by zero: masked on the x87, an infinity or NaN that _ftol makes 0.
     return Ftol(double(StackHitPoints(s, false)) * *value / double(s.info.hitPoints));
 }
@@ -161,8 +175,8 @@ std::optional<int32_t> LossCombatValue(const Battle& b, StackRef self, int32_t l
     const BattleStack& s = b.At(self);
     std::optional<double> value = UnitCombatValue(b, self, lowestAttack, lowestDefense, ranged, c);
     if (!value) return std::nullopt;
-    if (s.info.flags & kClone) return Ftol(double(s.count) * *value / 5.0);
-    if (killsOnly) value = 1000.0;
+    if (s.info.flags & kClone) return Ftol(double(s.count) * *value / kCloneValueDivisor);
+    if (killsOnly) value = double(kKillsOnlyValue);  // a prvalue, as the literal was
     if (s.info.hitPoints == 0) return std::nullopt;
     int32_t lost = 0;
     if (damage % s.info.hitPoints + s.healthLost >= s.info.hitPoints) lost = s.healthLost;
@@ -191,7 +205,7 @@ std::optional<AiParams> MakeAiParams(const Battle& b, int32_t side, int32_t diff
     p.ourGroup = side;
     p.enemyGroup = 1 - side;
     bool first = true;
-    for (int g = 0; g < 2; ++g) {
+    for (int g = 0; g < kSides; ++g) {
         if (b.stackCount[size_t(g)] > kStacksPerSide) return std::nullopt;
         for (int32_t i = 0; i < b.stackCount[size_t(g)]; ++i) {
             const StackRef r{int8_t(g), int8_t(i)};
@@ -218,15 +232,15 @@ std::optional<AiParams> MakeAiParams(const Battle& b, int32_t side, int32_t diff
     p.awakeFriendlyValue = *afv;
     p.enemyValue = *ev;
     p.awakeEnemyValue = *aev;
-    if (p.friendlyValue * 2 < p.enemyValue && (difficulty > 0 || b.notAi[size_t(side)])) p.killsOnly = 1;
+    if (p.friendlyValue * kKillsOnlyRatio < p.enemyValue && (difficulty > 0 || b.notAi[size_t(side)])) p.killsOnly = 1;
     int32_t high = p.awakeFriendlyValue, low = p.awakeEnemyValue;
     if (high < low) {
         high = p.awakeEnemyValue;
         low = p.awakeFriendlyValue;
     }
-    if (low * 5 > high && high != 0) {
+    if (low * kMaxOddsRatio > high && high != 0) {
         const double ratio = double(high) / double(low);
-        for (p.roundsLeft = 0; p.roundsLeft < 6; ++p.roundsLeft)
+        for (p.roundsLeft = 0; p.roundsLeft < kOddsSteps; ++p.roundsLeft)
             if (ratio >= kOddsLadder[p.roundsLeft]) break;
         ++p.roundsLeft;
     } else {
@@ -296,13 +310,13 @@ std::optional<int32_t> RangedAttackValue(const Battle& b, const AiParams& p, Sta
     if (!value) return std::nullopt;
     if (!difficulty && !b.notAi[size_t(p.ourGroup)]) return value;
     const BattleStack& t = b.At(enemy);
-    if (Incapacitated(t)) return *value / 10;
+    if (Incapacitated(t)) return *value / kIncapacitatedDivisor;
     if (!CannotAttack(t) && t.aiTarget != 0) {
         const std::optional<int32_t> time = AiTargetTime(b, enemy, c);
         if (!time) return std::nullopt;
-        if (*time <= 5) return *value / *time;
+        if (*time <= kTargetTimeCap) return *value / *time;
     }
-    return *value / 5;
+    return *value / kTargetTimeCap;
 }
 
 std::optional<int32_t> ExchangeEffect(const Battle& b, const AiParams& p, StackRef us, StackRef enemy, int32_t distance,

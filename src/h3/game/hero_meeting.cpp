@@ -10,7 +10,9 @@
 
 namespace h3::game {
 namespace {
-constexpr int kWisdom = 7, kScholar = 18;
+constexpr int kWisdom = content::Raw(content::SecondarySkill::Wisdom),
+              kScholar = content::Raw(content::SecondarySkill::Scholar);
+constexpr int kSpellbook = content::Raw(content::ArtifactId::Spellbook);
 constexpr int kIntro = 140, kLearns = 141, kAnd = 142, kFromHero = 143, kTeaches = 148, kToHero = 149;
 constexpr int32_t kResSpell = 9, kResSecondarySkill = 20;
 constexpr const char* kListSeparator = ", ";  // 0x66032c
@@ -38,7 +40,7 @@ std::optional<ScholarMessage> ExchangeSpells(HeroState& first, HeroState& second
     HeroState* b = &second;
     if (a->secSkill[kScholar] < b->secSkill[kScholar]) std::swap(a, b);
     std::vector<int32_t> learned, taught;
-    if (scholar > 0 && WearsArtifact(*a, 0, t) && WearsArtifact(*b, 0, t)) {
+    if (scholar > 0 && WearsArtifact(*a, kSpellbook, t) && WearsArtifact(*b, kSpellbook, t)) {
         const int firstLevel = std::min(scholar + 1, a->secSkill[kWisdom] + 2);
         const int secondLevel = std::min(scholar + 1, b->secSkill[kWisdom] + 2);
         for (int spell = 0; spell < kHeroSpellCount; ++spell) {

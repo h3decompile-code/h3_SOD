@@ -24,7 +24,7 @@ void Show(Widget* w) { w->SendMessage(kCmdSetStatus, kStActive | kStDrawn); }
 
 void ResetHighScores(const game::HighScores& defaults, HighScoreState& state) {
     state.rows = {};
-    for (int i = 0; i < 11; ++i) {
+    for (int i = 0; i < kHighScoreRows; ++i) {
         const auto copy = [](const game::HighScoreRecord& from, HighScoreRow& to) {
             std::memcpy(to.name.data(), from.name, 41);
             std::memcpy(to.land.data(), from.place, 41);
@@ -56,7 +56,7 @@ HighScoreWindow::HighScoreWindow(HighScoreWorld& w) : Window(*w.menu->screens->u
     Own(std::make_unique<Button>(ui, 31, 114, 41, 199, kCampaign, "HiScCam.def", 0, 1, false, 46, 2));
     Own(std::make_unique<Button>(ui, 31, 346, 41, 199, kStandard, "HiScSta.def", 0, 1, false, 31, 2));
     for (int type : {1, 0})
-        for (int i = 0; i < 11; ++i) {
+        for (int i = 0; i < kHighScoreRows; ++i) {
             const std::string image = CreatureImage(i, type);
             IconWidget* icon = Own(std::make_unique<IconWidget>(ui, 649, 26 + 50 * i, 64, 64, (type ? 1004 : 1015) + i,
                                                                 image.c_str(), 0, 0, false, 0, IconWidget::kPlain));
@@ -67,7 +67,7 @@ HighScoreWindow::HighScoreWindow(HighScoreWorld& w) : Window(*w.menu->screens->u
     back[0] = ui.GetBitmap816("hiscore2.pcx");
     back[1] = ui.GetBitmap816("hiscore.pcx");
     mediumFont = ui.GetFont("medfont.fnt");
-    for (int i = 0; i < 11; ++i) Show(creatures[isStandard ? 1 : 0][size_t(i)]);
+    for (int i = 0; i < kHighScoreRows; ++i) Show(creatures[isStandard ? 1 : 0][size_t(i)]);
 }
 
 HighScoreWindow::~HighScoreWindow() {
@@ -127,7 +127,7 @@ void HighScoreWindow::Update() {
 }
 
 void HighScoreWindow::UpdateCreatures() {
-    for (int row = 0; row < 11; ++row) {
+    for (int row = 0; row < kHighScoreRows; ++row) {
         Hide(creatures[isStandard ? 1 : 0][size_t(row)]);
         Hide(creatures[isStandard ? 0 : 1][size_t(row)]);
         Show(creatures[isStandard ? 1 : 0][size_t(row)]);
@@ -165,7 +165,7 @@ int HighScoreWindow::ScoreHandler(Message& msg) {
             if (ui.wm->dialogReturn != kReturnAccept) return kConsume;
             ResetHighScores(w->world.menu->screens->db->texts.highScores, *w->world.state);
             w->world.writeHighScores();
-            for (int reset = 0; reset < 11; ++reset)
+            for (int reset = 0; reset < kHighScoreRows; ++reset)
                 for (int type : {1, 0}) {
                     IconWidget* icon = w->creatures[size_t(type)][size_t(reset)];
                     icon->SetSprite(w->CreatureImage(reset, type).c_str());
@@ -181,7 +181,7 @@ int HighScoreWindow::ScoreHandler(Message& msg) {
         if (long(now - w->lastServe) <= 200) return kConsume;
         w->lastServe = now;
         const size_t t = w->isStandard ? 1 : 0;
-        for (int frame = 0; frame < 11; ++frame) {
+        for (int frame = 0; frame < kHighScoreRows; ++frame) {
             int& number = w->creatureFrames[t][size_t(frame)];
             IconWidget* creature = w->creatures[t][size_t(frame)];
             ++number;

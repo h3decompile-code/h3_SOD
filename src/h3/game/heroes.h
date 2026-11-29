@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/res/exe_image.h"
 #include "h3/res/text.h"
 
@@ -16,13 +17,15 @@ namespace h3::game {
 constexpr int kSecondarySkillCount = 28;
 constexpr int kHeroCount = 156;
 constexpr int kHeroClassCount = 18;
+constexpr int kHeroStartingSkills = 2;  // HeroInfo::skill: the secondary skills a hero starts with
+constexpr int kHeroStartingStacks = 3;  // HeroInfo::armyType: the stacks a hero starts with
 constexpr uint32_t kHeroTableEng = 0x679dd0;       // in _HD3_Data\Heroes3.exe
 constexpr uint32_t kHeroClassTableEng = 0x67d868;
 
 // H3SecondarySkillText: name and level descriptions (basic, advanced, expert) — all from the TXT.
 struct SecondarySkillText {
     std::string name;
-    std::string description[3];
+    std::string description[kSkillMasteryCount];
 };
 
 // sstraits.txt: rows 2..29 -> skills 0..27, cells 0..3. false: fewer than 30 rows (as in the original) or a needed
@@ -34,16 +37,16 @@ struct HeroInfo {
     int32_t female = 0;           // +0x00
     int32_t race = 0;             // +0x04
     int32_t heroClass = 0;        // +0x08
-    int32_t skill[2][2] = {};     // +0x0c {type, level} x 2
+    int32_t skill[kHeroStartingSkills][2] = {};  // +0x0c {type, level} x 2
     uint8_t hasSpellbook = 0;     // +0x1c
     int32_t startingSpell = 0;    // +0x20, -1 means none
-    int32_t armyType[3] = {};     // +0x24
+    int32_t armyType[kHeroStartingStacks] = {};  // +0x24
     std::string smallPortrait;    // +0x30
     std::string largePortrait;    // +0x34
     uint8_t roe = 0, expansion = 0, campaign = 0;  // +0x38..+0x3a
     int32_t unk3c = 0;            // +0x3c
     std::string name;             // +0x40 <- cell 0
-    int32_t armyLow[3] = {}, armyHigh[3] = {};  // +0x44.. {min, max} pairs <- cells 1/2, 4/5, 7/8
+    int32_t armyLow[kHeroStartingStacks] = {}, armyHigh[kHeroStartingStacks] = {};  // +0x44.. {min, max} pairs <- cells 1/2, 4/5, 7/8
 };
 
 // Static part from the exe (tableVa) and hotraits.txt: rows 2..157 -> heroes 0..155. Cells 3, 6, 9 (creature
@@ -64,11 +67,11 @@ struct HeroClassInfo {
     int32_t town = 0;                // +0x00, from the exe
     std::string name;                // +0x04 <- cell 0
     float aggression = 0;            // +0x08 <- (float)atof(cell 1)
-    uint8_t primaryStart[4] = {};    // +0x0c <- (char)atoi(cells 2..5)
-    uint8_t primaryLow[4] = {};      // +0x10 primary skill chance at levels 2..9 <- cells 6..9
-    uint8_t primaryHigh[4] = {};     // +0x14 the same at levels 10+ <- cells 10..13
-    uint8_t secondaryChance[28] = {};  // +0x18 <- cells 14..41
-    uint8_t tavernChance[9] = {};    // +0x34 per town <- cells 42..50
+    uint8_t primaryStart[kPrimarySkillCount] = {};  // +0x0c <- (char)atoi(cells 2..5)
+    uint8_t primaryLow[kPrimarySkillCount] = {};    // +0x10 primary skill chance at levels 2..9 <- cells 6..9
+    uint8_t primaryHigh[kPrimarySkillCount] = {};   // +0x14 the same at levels 10+ <- cells 10..13
+    uint8_t secondaryChance[kSecondarySkillCount] = {};  // +0x18 <- cells 14..41
+    uint8_t tavernChance[kTownTypeCount] = {};      // +0x34 per town <- cells 42..50
 };
 
 // hctraits.txt: rows 2..19 -> classes 0..17. false: fewer than 20 rows, a row with fewer than 51 cells or no exe data.

@@ -1,6 +1,7 @@
 #include "h3/adv/adv_events.h"
 #include "h3/map/player_record.h"
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/pathfinder.h"
 
 namespace h3::adv {
@@ -13,9 +14,9 @@ using map::kNotReproduced;
 constexpr int kVictoryTotalCreatures = 1, kVictoryTotalResources = 2;
 
 // armyGroup::getCreatureTotal(type).
-int32_t CreatureTotal(const int32_t types[7], const int32_t counts[7], int32_t type) {
+int32_t CreatureTotal(const int32_t types[game::kArmySlotCount], const int32_t counts[game::kArmySlotCount], int32_t type) {
     int32_t total = 0;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < game::kArmySlotCount; ++k)
         if (types[k] == type) total = int32_t(uint32_t(total) + uint32_t(counts[k]));
     return total;
 }
@@ -66,7 +67,7 @@ std::optional<bool> TotalVictory(AiEventVisitWorld& w, int type) {
         won = total >= hd.I32(0x3c);
     } else {
         const int32_t resource = hd.I32(0x40);
-        if (resource < 0 || resource > 6) return std::nullopt;
+        if (resource < 0 || resource > kLastResource) return std::nullopt;
         won = p.resources[size_t(resource)] >= hd.I32(0x44);
     }
     if (!won) return false;

@@ -7,6 +7,15 @@
 
 namespace h3::campaign {
 
+namespace {
+
+constexpr int32_t kNetHotSeat = 3;  // g_mpNetProtocol: hot seat
+constexpr int32_t kLastPlayer = game::kPlayerCount - 1;
+constexpr int kDaysPerWeek = 7, kDaysPerMonth = 28;
+constexpr int8_t kLastDifficulty = kDifficultyCount - 1;
+
+}  // namespace
+
 ScoreExeData ScoreExeData::Rus() {
     ScoreExeData d;
     d.difficultyFactors = 0x67e5d4;
@@ -24,10 +33,10 @@ bool LoadScoreConstants(const res::ExeImage& exe, const ScoreExeData& d, ScoreCo
 }
 
 int32_t LocalPlayerGamePos(const ScoreGame& g) {
-    if (g.netProtocol == 3) {
+    if (g.netProtocol == kNetHotSeat) {
         const int32_t pos = g.netLocalGamePos;
-        if (pos >= 0 && pos < 8 && g.human[size_t(pos)]) return pos;
-        for (int32_t i = 7; i >= 0; --i)
+        if (pos >= 0 && pos < game::kPlayerCount && g.human[size_t(pos)]) return pos;
+        for (int32_t i = kLastPlayer; i >= 0; --i)
             if (g.human[size_t(i)]) return i;
         return 0;
     }
@@ -35,12 +44,12 @@ int32_t LocalPlayerGamePos(const ScoreGame& g) {
 }
 
 int16_t CurrentTurn(const ScoreGame& g) {
-    return int16_t(g.day + (g.week - 1) * 7 + (g.month - 1) * 28);
+    return int16_t(g.day + (g.week - 1) * kDaysPerWeek + (g.month - 1) * kDaysPerMonth);
 }
 
 std::optional<int16_t> BaseMapScore(const ScoreGame& g) {
     const int32_t pos = LocalPlayerGamePos(g);
-    if (pos < 0 || pos > 7) return std::nullopt;  // &players[pos] outside the array
+    if (pos < 0 || pos > kLastPlayer) return std::nullopt;  // &players[pos] outside the array
     const int32_t divisor = int32_t(g.towns[size_t(pos)]) + 5;
     if (divisor == 0) return std::nullopt;
     const int32_t turn = CurrentTurn(g);
@@ -51,7 +60,7 @@ std::optional<int16_t> BaseMapScore(const ScoreGame& g) {
 std::optional<int16_t> MapScore(const ScoreGame& g, const ScoreConstants& k) {
     const std::optional<int16_t> base = BaseMapScore(g);
     if (!base) return std::nullopt;
-    if (g.difficulty < 0 || g.difficulty > 4) return std::nullopt;  // the factor read outside the table
+    if (g.difficulty < 0 || g.difficulty > kLastDifficulty) return std::nullopt;  // the factor read outside the table
     // fild / fstp float / fld / fmul float / _ftol: the product of two floats is exact in the x87's 64-bit mantissa.
     const double product = double(float(*base)) * double(k.difficultyFactors[size_t(g.difficulty)]);
     return int16_t(int32_t(std::trunc(product)));

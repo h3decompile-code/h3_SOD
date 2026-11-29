@@ -1,0 +1,105 @@
+{
+  "version": 3,
+  "options": [
+    { "key": "startingGold", "type": "int", "control": "field", "scope": "rule",
+      "min": 0, "max": 100000, "step": 500, "default": 0, "zeroLabel": true },
+    { "key": "caravans", "type": "bool", "scope": "rule", "default": false },
+    { "key": "caravanSpeed", "type": "int", "control": "slider", "scope": "rule",
+      "min": 1, "max": 5, "default": 3,
+      "enabledIf": { "option": "caravans", "eq": true } },
+    { "key": "caravanTax", "type": "int", "control": "slider", "unit": "percent", "scope": "rule",
+      "min": 0, "max": 50, "step": 5, "default": 10,
+      "enabledIf": { "option": "caravans", "eq": true }, "disabledValue": 0 },
+    { "key": "tradeResources", "type": "set", "control": "popup", "scope": "rule",
+      "values": { "domain": "resource", "filter": { "exclude": ["gold"] } },
+      "default": ["wood", "ore"], "minCount": 1,
+      "visibleIf": { "option": "caravans", "eq": true } },
+
+    { "key": "seasons", "type": "enum", "control": "radio", "scope": "rule",
+      "values": ["off", "classic", "harsh"], "default": "off" },
+    { "key": "seasonLength", "type": "enum", "control": "dropdown", "scope": "rule",
+      "values": ["week1", "week2", "week4"], "default": "week2",
+      "visibleIf": { "option": "seasons", "ne": "off" } },
+    { "key": "winterTerrains", "type": "set", "control": "popup", "scope": "rule",
+      "values": { "domain": "terrain", "filter": { "exclude": ["water", "rock"] } },
+      "default": ["grass", "dirt", "swamp"],
+      "visibleIf": { "option": "seasons", "ne": "off" } },
+    { "key": "winterMovementPenalty", "type": "int", "control": "slider", "unit": "percent", "scope": "rule",
+      "min": 0, "max": 50, "step": 5, "default": 20,
+      "visibleIf": { "option": "seasons", "ne": "off" },
+      "enabledIf": { "option": "seasons", "eq": "harsh" }, "disabledValue": 0 },
+    { "key": "calendar", "type": "file", "scope": "rule",
+      "pattern": "calendars/*.json", "default": "calendars/classic.json",
+      "visibleIf": { "option": "seasons", "ne": "off" } },
+    { "key": "seasonBanner", "type": "bool", "scope": "ui", "default": true,
+      "visibleIf": { "option": "seasons", "ne": "off" } },
+    { "key": "bannerColour", "type": "color", "scope": "ui", "default": "#36a0e0",
+      "visibleIf": { "option": "seasons", "ne": "off" },
+      "enabledIf": { "option": "seasonBanner", "eq": true } },
+
+    { "key": "tactics", "type": "enum", "control": "dropdown", "scope": "rule",
+      "values": ["original", "extended"], "default": "original" },
+    { "key": "flankingBonus", "type": "int", "control": "slider", "unit": "percent", "scope": "rule",
+      "min": 0, "max": 50, "step": 5, "default": 0,
+      "enabledIf": { "option": "tactics", "eq": "extended" }, "disabledValue": 0 },
+    { "key": "moraleCap", "type": "int", "control": "field", "unit": "signed", "scope": "rule",
+      "min": 1, "max": 3, "default": 3 },
+    { "key": "showFlanking", "type": "bool", "scope": "ui", "default": true,
+      "visibleIf": { "option": "tactics", "eq": "extended" } },
+
+    { "key": "bannerKey", "type": "key", "scope": "ui", "default": "Ctrl+M",
+      "visibleIf": { "option": "seasons", "ne": "off" } },
+    { "key": "bannerPosition", "type": "enum", "control": "radio", "scope": "ui",
+      "values": ["top", "bottom"], "default": "top" },
+    { "key": "resetTips", "type": "action", "scope": "ui" },
+
+    { "key": "aiPlansSeasons", "type": "bool", "scope": "rule", "default": true, "visibility": "advanced" },
+    { "key": "logEvents", "type": "bool", "scope": "system", "default": false, "visibility": "advanced",
+      "apply": "restart" },
+    { "key": "debugOverlay", "type": "bool", "scope": "ui", "default": false, "visibility": "hidden" }
+  ],
+
+  "layout": [
+    { "page": "economy", "items": [
+      { "group": "start", "items": ["startingGold"] },
+      { "group": "caravans", "items": ["caravans", "caravanSpeed", "caravanTax", "tradeResources"] } ] },
+    { "page": "seasons", "items": [
+      { "group": "seasons", "items": ["seasons", "seasonLength", "winterTerrains", "winterMovementPenalty", "calendar"] },
+      { "group": "seasonDisplay", "items": ["seasonBanner", "bannerColour"] } ] },
+    { "page": "interface", "items": ["bannerKey", "bannerPosition", "resetTips"] },
+    { "group": "battles", "items": ["tactics", "flankingBonus", "moraleCap", "showFlanking"] },
+    { "group": "advanced", "items": ["aiPlansSeasons", "logEvents"] }
+  ],
+
+  "presets": [
+    { "id": "classic", "values": { "seasons": "off", "caravans": false, "tactics": "original" } },
+    { "id": "recommended", "values": {
+      "seasons": "classic", "seasonLength": "week2", "caravans": true, "tradeResources": ["wood", "ore", "gems"],
+      "tactics": "extended", "flankingBonus": 20 } },
+    { "id": "hardcore", "values": {
+      "seasons": "harsh", "winterMovementPenalty": 30, "caravans": true, "caravanTax": 25,
+      "tactics": "extended", "flankingBonus": 30, "moraleCap": 2 } }
+  ],
+  "defaultPreset": "recommended",
+
+  "panels": [
+    { "id": "quick", "hotkey": "F11", "buttons": ["adventure"],
+      "options": ["seasons", "caravans", "seasonBanner", "bannerPosition", "tactics", "showFlanking",
+                  "flankingBonus", "aiPlansSeasons", "logEvents"] }
+  ],
+
+  "constraints": [
+    { "id": "harshNeedsPlague", "level": "error",
+      "when": { "option": "seasons", "eq": "harsh" },
+      "require": { "option": "rules.plague", "eq": true } },
+    { "id": "flankingVsSturdyBallista", "level": "warning",
+      "when": { "all": [ { "option": "tactics", "eq": "extended" },
+                         { "option": "fair_armies.ballista", "eq": "sturdy" } ] } }
+  ],
+
+  "migrations": [
+    { "from": 2, "to": 3,
+      "rename": { "winterPenalty": "winterMovementPenalty" },
+      "mapValues": { "seasonLength": { "short": "week1", "long": "week4" } } }
+  ]
+}

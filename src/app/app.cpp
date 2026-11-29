@@ -1,9 +1,11 @@
 #include "app/app.h"
+#include "app/control/game_control.h"
 #include "app/av.h"
 #include "app/net.h"
 #include "app/gpu_output.h"
 
 #include "h3/game/game_unsaved.h"
+#include "h3/mod/mod_capi.h"
 #include "h3/ui/screens/recruit_window.h"
 #include "h3/ui/screens/buy_build.h"
 
@@ -23,6 +25,8 @@
 #include "h3/ui/screens/split_window.h"
 #include "h3/ui/screens/skeleton_window.h"
 #include "h3/ui/screens/view_army.h"
+#include "app/texts.h"
+#include "h3/content/text.h"
 
 namespace app {
 
@@ -80,6 +84,8 @@ void App::Stub(const std::string& what) {
 }
 
 int App::Run() {
+    InitTexts(opt.gameDir, opt.userDir + "/h3_game.ini", [this](const std::string& line) { Log(line); });
+    Log("texts: language " + h3::content::Texts().Language() + " (game " + h3::content::Texts().GameLanguage() + ")");
     if (!opt.headless) {
         std::vector<std::string> warnings;
         platform.output = ResolveOutputSettings(ReadOutputIni(opt.userDir + "/h3_game.ini"), opt.output, warnings);
@@ -146,6 +152,10 @@ int App::Run() {
     menuWorld.state = &menuState;
     menuState.noCdRom = false;
     menuState.cdDriveNumber = data.early.cdDrive;
+    // The mod version's Mods window (app/mods.cpp): its buttons only in a game with a window, never in the headless
+    // stands (the end-to-end tests compare the screens with the original's).
+    menuState.modsButton = !opt.headless;
+    LoadMods();
     lobbyWorld.menu = &menuWorld;
     lobbyWorld.exe = &data.exe;
     lobbyWorld.host = this;
@@ -208,11 +218,28 @@ int App::Run() {
         std::fclose(f);
     }
 
+    if (!opt.controlPipe.empty()) {
+        controlApi = std::make_unique<control::GameControl>(*this);
+        std::string error;
+        if (!controlApi->Start(opt.controlPipe, &error)) {
+            Log("the control API: " + error);
+            controlApi.reset();
+            return 1;
+        }
+        Log("the control API serves " + control::PipePath(opt.controlPipe));
+        platform.onPump = [this] { controlApi->Service(); };
+    }
+
     int result = 0;
     try {
         result = OldMain(*this);
     } catch (const QuitRequested&) {
         Log("quit");
+    }
+    if (controlApi) {
+        platform.onPump = nullptr;
+        controlApi->Stop();
+        controlApi.reset();
     }
     for (const auto& s : stubs) Log("stub total: " + s.first + " x" + std::to_string(s.second));
     av.reset();

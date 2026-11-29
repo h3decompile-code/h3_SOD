@@ -11,11 +11,16 @@ namespace h3::combat {
 
 namespace {
 
-bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
-    return game::WearsArtifact(h, artifact, *c.tables);
+bool Wears(const game::HeroState& h, ArtifactId artifact, const CombatContext& c) {
+    return game::WearsArtifact(h, Raw(artifact), *c.tables);
 }
 
 bool Has(const BattleStack& s, int spell) { return s.spellDuration[spell] != 0; }
+
+// The first battle spell (Quicksand): spells 0..9 are the adventure map's.
+constexpr int32_t kFirstCombatSpell = Raw(SpellId::QuickSand);
+// The duration of the spells that last until removed (Disrupting Ray, Berserk, Bind).
+constexpr int32_t kLastingDuration = 0xff;
 
 bool ValidRef(StackRef r) { return r.side >= 0 && r.side <= 1 && r.index >= 0 && r.index < kStacksPerSide; }
 
@@ -60,7 +65,7 @@ void SetWalkTime(BattleStack& s, int32_t v) { std::memcpy(s.creatureAnimation + 
 bool CancelIndividualSpell(Battle& b, StackRef self, int32_t spell) {
     if (!ValidRef(self) || spell < 0 || spell >= kSpellSlots) return false;
     BattleStack& s = b.At(self);
-    if (s.spellDuration[spell] < 1 || spell == 47) return true;
+    if (s.spellDuration[spell] < 1 || spell == Raw(SpellId::DisruptingRay)) return true;
     --s.activeSpellCount;
     s.spellDuration[spell] = 0;
     StackLinks& l = b.Links(self);
@@ -68,10 +73,10 @@ bool CancelIndividualSpell(Battle& b, StackRef self, int32_t spell) {
     case kSpellWeakness:
         s.info.attack += s.weakness;
         break;
-    case 0x2e:  // stone skin
+    case Raw(SpellId::StoneSkin):
         s.info.defence -= s.stoneSkin;
         break;
-    case 0x30:  // prayer
+    case Raw(SpellId::Prayer):
         s.info.attack -= s.prayer;
         s.info.defence -= s.prayer;
         if (!(s.info.flags & kSiegeWeapon)) s.info.speed -= s.prayer;
@@ -122,8 +127,8 @@ bool CancelIndividualSpell(Battle& b, StackRef self, int32_t spell) {
 
 // army::cancelSpellType 0x4441f0 (0x444a70).
 bool CancelSpellType(Battle& b, StackRef self, int32_t kind) {
-    if (kind == 1) return CancelIndividualSpell(b, self, kSpellBerserk);
-    if (kind == 2)
+    if (kind == kCancelBerserk) return CancelIndividualSpell(b, self, kSpellBerserk);
+    if (kind == kCancelDisabling)
         return CancelIndividualSpell(b, self, kSpellBlind) && CancelIndividualSpell(b, self, kSpellStoneGaze) &&
                CancelIndividualSpell(b, self, kSpellParalyze);
     return true;
@@ -135,10 +140,10 @@ bool ApplySpell(Battle& b, StackRef self, int32_t spell, int32_t power, int32_t 
     if (!ValidRef(self) || spell < 0 || spell >= kSpellSlots) return false;
     BattleStack& s = b.At(self);
     switch (spell) {
-    case 0x2f:
+    case Raw(SpellId::DisruptingRay):
     case kSpellBerserk:
     case kSpellBinding:
-        power = 0xff;
+        power = kLastingDuration;
         break;
     case kSpellFrenzy:  // 1 on the acting stack (a pointer compare: no range check), else 2
         power = (self.side * kStacksPerSide + self.index !=
@@ -181,11 +186,11 @@ bool ApplySpell(Battle& b, StackRef self, int32_t spell, int32_t power, int32_t 
         s.antiMagic = v;
         for (int32_t i = 0; i < kSpellSlots; ++i) {
             const game::SpellInfo& sp = (*c.spells)[size_t(i)];
-            if (sp.level < s.antiMagic && sp.target < 0 && !(sp.flags & 8))
+            if (sp.level < s.antiMagic && sp.target < 0 && !(sp.flags & kSpellTraitCreatureAbility))
                 if (!CancelIndividualSpell(b, self, i)) return false;
         }
         break;
-    case 0x24:  // magic mirror
+    case Raw(SpellId::MagicMirror):
         s.magicMirror = v;
         break;
     case kSpellBless:
@@ -207,11 +212,11 @@ bool ApplySpell(Battle& b, StackRef self, int32_t spell, int32_t power, int32_t 
         if (s.info.attack < s.weakness) s.weakness = s.info.attack;
         s.info.attack -= s.weakness;
         break;
-    case 0x2e:  // stone skin
+    case Raw(SpellId::StoneSkin):
         if (!specialty(s.stoneSkin)) return false;
         s.info.defence += s.stoneSkin;
         break;
-    case 0x30:  // prayer
+    case Raw(SpellId::Prayer):
         if (!specialty(s.prayer)) return false;
         s.info.attack += s.prayer;
         s.info.defence += s.prayer;
@@ -288,21 +293,23 @@ bool ApplySpell(Battle& b, StackRef self, int32_t spell, int32_t power, int32_t 
 // H3Spell::SingleTarget 0x59e360 (0x59e4f0).
 bool SingleTarget(const game::SpellInfo& sp, int32_t level) {
     const uint32_t f = sp.flags;
-    return (f & 0x10) || ((f & 0x40) && level <= 2) || ((f & 0x20) && level <= 1);
+    return (f & kSpellTraitSingleTarget) ||
+           ((f & kSpellTraitSingleBelowExpert) && level <= Raw(SecondarySkillLevel::Advanced)) ||
+           ((f & kSpellTraitSingleBelowAdvanced) && level <= Raw(SecondarySkillLevel::Basic));
 }
 
 // hero::getMagicResistanceFactor [GetResistancePower] 0x4e4950 (0x4e4630).
 double ResistanceFactor(const game::HeroState& h, const CombatContext& c) {
-    const int8_t level = h.secSkill[26];
-    float f = c.attack->resistance[level + 128];
+    const int8_t level = h.secSkill[Raw(SecondarySkill::Resistance)];
+    float f = c.attack->resistance[level + kSignedByteBias];
     if (level > 0) {
         const game::HeroSpecialty& spec = (*c.tables->specialties)[size_t(h.id)];
-        if (spec.type == 0 && spec.bonusId == 26)
+        if (spec.type == Raw(SpecialtyType::Skill) && spec.bonusId == Raw(SecondarySkill::Resistance))
             f = float((double(float(h.level)) * double(kLevelStep) + double(kOneF)) * double(f));
     }
-    if (Wears(h, 0x39, c)) f = float(double(f) + double(kLevelStep));   // Garniture of Interference
-    if (Wears(h, 0x3a, c)) f = float(double(f) + double(kBowstring));   // Surcoat of Counterpoise
-    if (Wears(h, 0x3b, c)) f = float(double(f) + double(kAngelFeather));  // Boots of Polarity
+    if (Wears(h, ArtifactId::GarnitureOfInterference, c)) f = float(double(f) + double(kLevelStep));
+    if (Wears(h, ArtifactId::SurcoatOfCounterpoise, c)) f = float(double(f) + double(kBowstring));
+    if (Wears(h, ArtifactId::BootsOfPolarity, c)) f = float(double(f) + double(kAngelFeather));
     if (f > kOneF) f = 1.0f;
     return double(kOneF) - double(f);
 }
@@ -313,39 +320,41 @@ namespace {
 float WorkChance(int32_t spell, int32_t creature, uint32_t fl, int32_t damageHigh, const game::HeroState* caster,
                  const game::HeroState* owner, const CombatContext& c) {
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
-    if (owner && sp.level <= 4 && Wears(*owner, 0x86, c)) return 0.0f;  // Pendant of Negativity... (orb)
-    if (spell == 0x23) {
-        if (!owner || !Wears(*owner, 0x5c, c)) return 1.0f;
+    if (owner && sp.level <= 4 && Wears(*owner, ArtifactId::PowerOfTheDragonFather, c)) return 0.0f;  // levels 1..4
+    if (spell == Raw(SpellId::Dispel)) {
+        if (!owner || !Wears(*owner, ArtifactId::SphereOfPermanence, c)) return 1.0f;
         return 0.0f;
     }
-    if (((fl & kSiegeWeapon) && (sp.flags & 0x1000)) || creature == kArrowTower) return 0.0f;
-    auto protects = [&](int artifact) { return owner && Wears(*owner, artifact, c); };
+    if (((fl & kSiegeWeapon) && (sp.flags & kSpellTraitNotSiegeWeapons)) || creature == kArrowTower) return 0.0f;
+    auto protects = [&](ArtifactId artifact) { return owner && Wears(*owner, artifact, c); };
     switch (spell) {
     case kSpellBlind:
-        if (protects(0x65) || creature == 0x46 || creature == 0x47 || (fl & kUndead)) return 0.0f;
+        if (protects(ArtifactId::PendantOfSecondSight) || creature == Raw(CreatureId::Troglodyte) ||
+            creature == Raw(CreatureId::InfernalTroglodyte) || (fl & kUndead))
+            return 0.0f;
         break;
-    case 0x26:  // resurrection
+    case Raw(SpellId::Resurrection):
         if (fl & kUndead) return 0.0f;
         break;
     case kSpellBerserk:
-        if (protects(0x64)) return 0.0f;
+        if (protects(ArtifactId::PendantOfDispassion)) return 0.0f;
         break;
-    case 0x11:
-    case 0x13:  // lightning bolt, chain lightning
-        if (protects(0x6a)) return 0.0f;
+    case Raw(SpellId::LightningBolt):
+    case Raw(SpellId::ChainLightning):
+        if (protects(ArtifactId::PendantOfNegativity)) return 0.0f;
         break;
     case kSpellHypnotize:
-        if (protects(0x69)) return 0.0f;
+        if (protects(ArtifactId::PendantOfFreeWill)) return 0.0f;
         break;
     case kSpellForgetfulness:
-        if (protects(0x6b)) return 0.0f;
+        if (protects(ArtifactId::PendantOfTotalRecall)) return 0.0f;
         if (!(fl & kShooter)) return 0.0f;
         break;
     case kSpellPrecision:
         if (!(fl & kShooter)) return 0.0f;
         break;
     case kSpellCurse:
-        if ((fl & kUndead) || damageHigh == 0 || protects(0x66)) return 0.0f;
+        if ((fl & kUndead) || damageHigh == 0 || protects(ArtifactId::PendantOfHoliness)) return 0.0f;
         break;
     case kSpellBless:
         if ((fl & kUndead) || damageHigh == 0) return 0.0f;
@@ -355,62 +364,69 @@ float WorkChance(int32_t spell, int32_t creature, uint32_t fl, int32_t damageHig
     case kSpellSlayer:
         if (damageHigh == 0) return 0.0f;
         break;
-    case 0x27:  // animate dead
+    case Raw(SpellId::AnimateDead):
         if (!(fl & kUndead)) return 0.0f;
         break;
-    case 0x18:  // death ripple
-        if ((fl & kUndead) || protects(0x67)) return 0.0f;
+    case Raw(SpellId::DeathRipple):
+        if ((fl & kUndead) || protects(ArtifactId::PendantOfLife)) return 0.0f;
         break;
-    case 0x19:  // destroy undead
-        if (!(fl & kUndead) || protects(0x68)) return 0.0f;
+    case Raw(SpellId::DestroyUndead):
+        if (!(fl & kUndead) || protects(ArtifactId::PendantOfDeath)) return 0.0f;
         break;
     case kSpellMirth:
     case kSpellSorrow:
         if (fl & kNoMorale) return 0.0f;
         break;
     case kSpellStoneGaze:
-        if (creature == 0x46 || creature == 0x47) return 0.0f;
+        if (creature == Raw(CreatureId::Troglodyte) || creature == Raw(CreatureId::InfernalTroglodyte)) return 0.0f;
         break;
     case kSpellPoison:
-        if (!(fl & kAlive) || creature == 0x1e || creature == 0x1f) return 0.0f;
+        if (!(fl & kAlive) || creature == Raw(CreatureId::StoneGargoyle) ||
+            creature == Raw(CreatureId::ObsidianGargoyle))
+            return 0.0f;
         break;
     default:
         break;
     }
     float v = 1.0f;
-    if (!(caster && Wears(*caster, 0x5d, c)) && !(owner && Wears(*owner, 0x5d, c))) {  // Orb of Vulnerability
-        if ((sp.flags & 0x400) && ((fl & kMindImmunity) || (owner && Wears(*owner, 0x31, c)))) return 0.0f;
-        if ((fl & kFireImmunity) && (sp.school & 2)) return 0.0f;
-        switch (creature) {
-        case 0x10:
-        case 0x85:  // dwarves
+    if (!(caster && Wears(*caster, ArtifactId::OrbOfVulnerability, c)) &&
+        !(owner && Wears(*owner, ArtifactId::OrbOfVulnerability, c))) {
+        if ((sp.flags & kSpellTraitMind) &&
+            ((fl & kMindImmunity) || (owner && Wears(*owner, ArtifactId::BadgeOfCourage, c))))
+            return 0.0f;
+        if ((fl & kFireImmunity) && (sp.school & kSchoolFire)) return 0.0f;
+        switch (FromRaw<CreatureId>(creature)) {
+        case CreatureId::Dwarf:
+        case CreatureId::CrystalDragon:
             v = kDwarfResistance;
             break;
-        case 0x11:  // battle dwarves
+        case CreatureId::BattleDwarf:
             v = kBattleDwarfResistance;
             break;
-        case 0x70:
-        case 0x7f:  // air, storm elementals
-            if (spell == 0x17 || spell == 0x3e) return 0.0f;
+        case CreatureId::AirElemental:
+        case CreatureId::StormElemental:
+            if (spell == Raw(SpellId::MeteorShower) || spell == Raw(SpellId::Blind)) return 0.0f;
             break;
-        case 0x71:
-        case 0x7d:  // earth, magma elementals
-            if (spell == 0x1a || spell == 0x11 || spell == 0x13 || spell == 0x39) return 0.0f;
+        case CreatureId::EarthElemental:
+        case CreatureId::MagmaElemental:
+            if (spell == Raw(SpellId::Armageddon) || spell == Raw(SpellId::LightningBolt) ||
+                spell == Raw(SpellId::ChainLightning) || spell == Raw(SpellId::TitansLightningBolt))
+                return 0.0f;
             break;
-        case 0x73:
-        case 0x7b:  // water, ice elementals
-            if (spell == 0x10 || spell == 0x14) return 0.0f;
+        case CreatureId::WaterElemental:
+        case CreatureId::IceElemental:
+            if (spell == Raw(SpellId::IceBolt) || spell == Raw(SpellId::FrostRing)) return 0.0f;
             break;
-        case 0x1a:
-        case 0x52:
-        case 0x84:  // green dragons, red dragons, azure dragons: levels 1..3
+        case CreatureId::GreenDragon:
+        case CreatureId::RedDragon:
+        case CreatureId::AzureDragon:  // levels 1..3
             if (sp.level <= 3) return 0.0f;
             break;
-        case 0x1b:  // gold dragons: levels 1..4
+        case CreatureId::GoldDragon:  // levels 1..4
             if (sp.level <= 4) return 0.0f;
             break;
-        case 0x53:
-        case 0x79:  // black dragons, magic elementals
+        case CreatureId::BlackDragon:
+        case CreatureId::MagicElemental:
             return 0.0f;
         default:
             break;
@@ -459,29 +475,29 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
         if (!caster) return std::nullopt;
         return adv::SpellExpertise(*caster, s, b.field.specialTerrain, *c.tables);
     };
-    if (b.field.specialTerrain == 2 && sp.level > 1) return 0.0;  // cursed ground
-    if (sp.level > 2 && ((b.field.heroes[0] && Wears(*b.field.heroes[0], 0x53, c)) ||
-                         (b.field.heroes[1] && Wears(*b.field.heroes[1], 0x53, c))))
-        return 0.0;  // Orb of Inhibition
+    if (b.field.specialTerrain == kSpecialCursedGround && sp.level > 1) return 0.0;
+    if (sp.level > 2 && ((b.field.heroes[0] && Wears(*b.field.heroes[0], ArtifactId::RecantersCloak, c)) ||
+                         (b.field.heroes[1] && Wears(*b.field.heroes[1], ArtifactId::RecantersCloak, c))))
+        return 0.0;  // levels 3..5
     if (spell == kSpellDispel) {
-        if (owner && Wears(*owner, 0x5c, c)) return 0.0;  // Sphere of Permanence
+        if (owner && Wears(*owner, ArtifactId::SphereOfPermanence, c)) return 0.0;
         const std::optional<int32_t> m = mastery(kSpellDispel);
         if (!m) return std::nullopt;
-        if (*m < 2 && t.side != side) return 0.0;
-        if (*m < 3) {
-            for (int32_t i = 10; i < kSpellSlots; ++i)
+        if (*m < Raw(SecondarySkillLevel::Advanced) && t.side != side) return 0.0;
+        if (*m < Raw(SecondarySkillLevel::Expert)) {
+            for (int32_t i = kFirstCombatSpell; i < kSpellSlots; ++i)
                 if (t.spellDuration[i] != 0) return 1.0;
             return 0.0;
         }
         return 1.0;
     }
     if (spell == kSpellDispelBeneficial) {
-        if (owner && Wears(*owner, 0x5c, c)) return 0.0;
-        for (int32_t i = 10; i < kSpellSlots; ++i)
+        if (owner && Wears(*owner, ArtifactId::SphereOfPermanence, c)) return 0.0;
+        for (int32_t i = kFirstCombatSpell; i < kSpellSlots; ++i)
             if (t.spellDuration[i] != 0 && (*c.spells)[size_t(i)].target > 0) return 1.0;
         return 0.0;
     }
-    if (Has(t, kSpellAntiMagic) && sp.level < t.antiMagic && !(sp.flags & 8)) return 0.0;
+    if (Has(t, kSpellAntiMagic) && sp.level < t.antiMagic && !(sp.flags & kSpellTraitCreatureAbility)) return 0.0;
     if ((t.info.flags & kStackGone) && spell != kSpellResurrection && spell != kSpellAnimateDead &&
         spell != kSpellSacrifice)
         return 0.0;
@@ -502,11 +518,11 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
         const std::optional<int32_t> bonus = HeroSpellBonus(*caster, kSpellHypnotize, t.info.level, value, c);
         if (!bonus) return std::nullopt;
         value += *bonus;
-        if (t.spellDuration[36] != 0 || t.info.hitPoints * t.count > value) return 0.0;
+        if (t.spellDuration[Raw(SpellId::MagicMirror)] != 0 || t.info.hitPoints * t.count > value) return 0.0;
         break;
     }
-    case 0x1a:  // Armageddon: Armageddon's Blade
-        if (owner && Wears(*owner, 0x80, c)) return 0.0;
+    case Raw(SpellId::Armageddon):
+        if (owner && Wears(*owner, ArtifactId::ArmageddonsBlade, c)) return 0.0;
         break;
     case kSpellAntiMagic:
         if (t.info.flags & kClone) return 0.0;
@@ -526,7 +542,7 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
             const StackRef cur{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
             if (!ValidRef(cur)) return std::nullopt;
             const BattleStack& a = b.At(cur);
-            value = a.count * (a.type == 13 ? 100 : 50);  // archangels
+            value = a.count * (a.type == Raw(CreatureId::Archangel) ? 100 : 50);
         } else {
             const std::optional<int32_t> m = mastery(spell);
             const std::optional<int32_t> effect = m ? MasteryEffect(c, spell, *m) : std::nullopt;
@@ -570,14 +586,14 @@ std::optional<bool> SpellCastWorks(const Battle& b, int32_t spell, int32_t side,
     const std::optional<double> chance = CastWorkChance(b, spell, side, target, true, true, c);
     if (!chance) return std::nullopt;
     const int32_t v = Ftol(*chance * double(kChanceScale));
-    return rng.Range(1, 100) <= v;
+    return rng.Range(1, kPercentMax) <= v;
 }
 
 // combatManager::castSpell 0x5a0140 (0x5a0280) with cast type 1 (a creature) and no second hex.
 bool CastCreatureSpell(Battle& b, int32_t spell, int32_t hex, int32_t level, int32_t power, const CombatContext& c,
                        Random& rng) {
     // The siege weapons that die in a mass spell take their artifact from the side's hero (showMassSpell).
-    const std::array<game::HeroState*, 2> heroes = {const_cast<game::HeroState*>(b.field.heroes[0]),
+    const std::array<game::HeroState*, kSides> heroes = {const_cast<game::HeroState*>(b.field.heroes[0]),
                                                     const_cast<game::HeroState*>(b.field.heroes[1])};
     return CastSpell(b, spell, hex, Caster::Creature, -1, level, power, heroes, c, rng).has_value();
 }

@@ -12,6 +12,7 @@ namespace h3::game {
 
 constexpr int kWallTownCount = 9;
 constexpr int kWallSectionsPerTown = 18;
+constexpr int kWallImageCount = 5;  // WallSection::images
 constexpr uint32_t kWallTableEng = 0x66d848;  // 162 x 0x24
 
 // H3WallSection (0x24): combatManager::loadWallTraitsTable 0x462570 (0x462b20), walls.txt, table 0x66d848
@@ -21,7 +22,7 @@ constexpr uint32_t kWallTableEng = 0x66d848;  // 162 x 0x24
 struct WallSection {
     int16_t x = 0, y = 0;        // +0x00, +0x02
     int16_t hex = 0;             // +0x04, -1 means none
-    std::string images[5];       // +0x08
+    std::string images[kWallImageCount];  // +0x08
     std::string name;            // +0x1c <- cell 0
     int16_t hitPoints = 0;       // +0x20 <- (short)atoi(cell 1)
 };
@@ -38,6 +39,7 @@ struct BallisticsLevel {
     uint8_t shots = 0;
     uint8_t noDamage = 0, oneDamage = 0, twoDamage = 0;  // %
 };
+constexpr int kBallisticsLevelCount = 4;  // none, basic, advanced, expert
 // false: fewer than 6 rows or a row with fewer than 10 cells (UB in the original).
 bool LoadBallisticsTable(const res::TextTable& ballist, std::vector<BallisticsLevel>& out);
 
@@ -46,10 +48,11 @@ bool LoadBallisticsTable(const res::TextTable& ballist, std::vector<BallisticsLe
 //  sea[4]    <- cell 3 of rows 2..5 (by navigation level) -> 0x698b3c (0x697b5c);
 //  bonus[6]  <- cell 5 of rows 2..7 (items and buildings, file order) -> 0x698b4c, 0x698b50, 0x698b54, 0x698b58,
 //               0x698ae4, 0x698b5c (RUS 0x697b6c, 0x697b70, 0x697b74, 0x697b78, 0x697b04, 0x697b7c).
+constexpr int kLandMoveRows = 21, kSeaMoveRows = 4, kMoveBonusRows = 6;
 struct MovementTable {
-    int32_t land[21] = {};
-    int32_t sea[4] = {};
-    int32_t bonus[6] = {};
+    int32_t land[kLandMoveRows] = {};
+    int32_t sea[kSeaMoveRows] = {};
+    int32_t bonus[kMoveBonusRows] = {};
 };
 // false: fewer than 23 rows or a row being read lacks cells (UB in the original).
 bool LoadMovementTable(const res::TextTable& movement, MovementTable& out);

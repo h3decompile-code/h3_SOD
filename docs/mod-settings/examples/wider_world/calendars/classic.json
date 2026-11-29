@@ -1,0 +1,7 @@
+{
+  "name": "calendar.classic",
+  "events": [
+    { "season": "winter", "week": 1, "text": "event.firstSnow" },
+    { "season": "spring", "week": 1, "text": "event.thaw" }
+  ]
+}

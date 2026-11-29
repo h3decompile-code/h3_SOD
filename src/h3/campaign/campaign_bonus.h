@@ -19,8 +19,10 @@ constexpr int kNotReproduced = -1;
 struct BonusContext {
     const game::HeroTables* tables = nullptr;
     bool rus = false;                // HeroWorldOf's build (giveArtifact)
-    int32_t currentCampaign = 21;    // g_game->m_campaign: the creature bonus's town scenarios (1/0 and 3/1) and the
-    int8_t currentMap = -1;          // building bonus's every-town scenario (1/3)
+    // g_game->m_campaign and the map: the creature bonus's town scenarios (1/0 and 3/1) and the building bonus's
+    // every-town scenario (1/3).
+    int32_t currentCampaign = kNoCampaign;
+    int8_t currentMap = -1;
     // town::buildBuilding GOG 0x5bede0 (town, b, 0, 0) (h3/adv/town_buy.h's BuildBuilding with its context): 0 or
     // kNotReproduced; unset: kNotReproduced when a building bonus is applied.
     std::function<int(int32_t town, int32_t building)> buildBuilding;

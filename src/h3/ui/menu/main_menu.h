@@ -31,6 +31,8 @@ public:
     virtual void VideoDrawCurrentFrame() {}
     // videoNextFrame GOG 0x5976e0 (playFramedVideo decodes the first frame before its screen update).
     virtual void VideoNextFrame() {}
+    // The mod version's Mods window (h3/ui/mods/mods_window.h), from the main menu's Mods button (MenuState::modsButton).
+    virtual void OpenMods() {}
 };
 
 // The menus' globals (each the original's static or game field).
@@ -46,6 +48,8 @@ struct MenuState {
     bool dplayIsHost = false;     // g_dPlay && g_dPlay->isHost() (TMainMenu's constructor with lobbyLaunched)
     uint32_t lastDiskSpaceCheck = 0;  // mainmenu.cpp g_lastDiskSpaceCheck 0x699678 (the lobby's start timer)
     bool isTutorial = false;      // game +0x1f69d m_isTutorial
+    // The mod version's Mods button under the menu's buttons (not the original's: off in the diff tests).
+    bool modsButton = false;
 };
 
 struct MenuWorld {
@@ -59,6 +63,8 @@ struct MenuWorld {
 class MainMenu : public Window {
 public:
     enum : int { kNewGame = 101, kLoadGame, kHighScore, kCredits, kQuit, kSaveGame, kRestart, kMainMenu };
+    // The mod version's Mods button (MenuState::modsButton).
+    enum : int { kMods = 120 };
     explicit MainMenu(MenuWorld& world);
     ~MainMenu() override;
     // doModal: the "MainMenu" music, then the dialog; the command is the window manager's dialogReturn.

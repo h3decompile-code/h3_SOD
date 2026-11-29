@@ -14,10 +14,10 @@ namespace h3::adv::visit {
 
 namespace {
 
-constexpr uint32_t kBoatFlag = 0x40000;
+constexpr int kMaxBoats = 64;  // the game's boat records
 
 bool HasCreatures(const map::Army& a) {
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < game::kArmySlotCount; ++i)
         if (a.types[i] != -1 && a.counts[i] > 0) return true;
     return false;
 }
@@ -51,7 +51,7 @@ int Visit::Mine() {
             if (*v <= 0) return 0;
         }
         int armies = 0;
-        for (int i = 0; i < 7; ++i) armies += m.guards.types[i] != -1;
+        for (int i = 0; i < game::kArmySlotCount; ++i) armies += m.guards.types[i] != -1;
         int winner = 0;
         if (int8_t(m.owner) < 0 && armies == 1) {
             int32_t count = m.guards.counts[0];
@@ -106,9 +106,9 @@ int Visit::Dwelling() {
                 // genrltxt.txt 422: the dwelling's name, the guards' total size and the first guard (a decline
                 // ends it).
                 int first = 0;
-                while (first < 7 && d.guards.types[first] == -1) ++first;
+                while (first < game::kArmySlotCount && d.guards.types[first] == -1) ++first;
                 int32_t total = 0;
-                for (int k = 0; k < 7; ++k)
+                for (int k = 0; k < game::kArmySlotCount; ++k)
                     if (d.guards.types[k] != -1) total = int32_t(uint32_t(total) + uint32_t(d.guards.counts[k]));
                 const std::string text =
                     FormatText(General(422).c_str(), names[size_t(cell->objectSubtype)].c_str(),
@@ -270,14 +270,14 @@ int Visit::Shipyard() {
     const int64_t i = (int64_t(bz) * b.size + by) * b.size + bx;
     if (i < 0 || i >= int64_t(b.cells.size())) return Refuse("shipyard: a cell past the map");
     const map::MapCell& bc = b.cells[size_t(i)];
-    if (bc.flags & 0x1000) {
+    if (bc.flags & cell_flag::kTrigger) {
         int boats = 0;
         for (const map::Boat& boat : g.map.map.objects.boats) boats += boat.active != 0;
-        if (bc.objectType == o::kBoat || bc.objectType == o::kHero || boats >= 64)
+        if (bc.objectType == o::kBoat || bc.objectType == o::kHero || boats >= kMaxBoats)
             return Dialog(general(52), 1, -1, 0, -1, 0, -1, 0, 0xd0, 0x28) ? 0 : Refuse("a dialog without an answer");
     }
-    if (w.localPlayer < 0 || w.localPlayer >= 8) return Refuse("shipyard: the local player");
-    std::array<int32_t, 7>& res = g.players[size_t(w.localPlayer)].resources;
+    if (w.localPlayer < 0 || w.localPlayer >= game::kPlayerCount) return Refuse("shipyard: the local player");
+    std::array<int32_t, game::kResourceCount>& res = g.players[size_t(w.localPlayer)].resources;
     if (res[kGold] < 1000 || res[kWood] < 10) return Message(general(330));
     // doShipyard(0) 0x5d2720 (ENG 0x5d2b20): the window; m_dialogReturn OK (0x7802) buys.
     const std::optional<int32_t> r = DialogArgs("", {kShipyardWindow, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
@@ -333,13 +333,13 @@ int Visit::RefugeeCamp() {
 // creature keeps (short)_ftol((float)count · 0.7); the hit points lost times the experience bonus factor (as floats)
 // is the experience given.
 int Visit::Sirens() {
-    if (h.flags & 0x100000) {
+    if (h.flags & hero_flag::kSirens) {
         if (human) return Message(Event(133));
         return 0;
     }
     const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
     int32_t total = 0;
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         if (h.armyTypes[k] == -1 || h.armyCounts[k] <= 1) continue;
         if (h.armyTypes[k] < 0 || size_t(h.armyTypes[k]) >= cr.size()) return Refuse("sirens: a creature past the table");
         const int32_t troops = h.armyCounts[k];
@@ -361,7 +361,7 @@ int Visit::Sirens() {
     } else if (human && Message(Event(134)) != 0) {
         return kNotReproduced;
     }
-    h.flags |= 0x100000;
+    h.flags |= hero_flag::kSirens;
     return 0;
 }
 
@@ -397,14 +397,14 @@ int Visit::Prison() {
     r.position = point;
     r.oldPosition = MakePoint(prisoner.x, prisoner.y, prisoner.z);
     r.unk18 = 0;
-    r.inBoat = uint8_t((prisoner.flags >> 18) & 1);
+    r.inBoat = uint8_t((prisoner.flags >> hero_flag::kInBoatShift) & 1);
     map::PlayRecord pr;
     pr.kind = map::PlayRecord::kShowHero;
     pr.show = r;
     g.playRecords.push_back(pr);
     prisoner.owner = h.owner;
     available[id] = uint8_t(h.owner);
-    if (h.owner < 0 || h.owner >= 8) return Refuse("prison: an owner past the bitset (the original throws)");
+    if (h.owner < 0 || h.owner >= game::kPlayerCount) return Refuse("prison: an owner past the bitset (the original throws)");
     if (mod::MarkHeroHired()) g.map.scenario.heroMayBeHiredBy[id] |= 1 << h.owner;  // SoD_SP: 0x4a3d14
     p->heroes[size_t(p->heroCount)] = int32_t(id);
     ++p->heroCount;
@@ -418,7 +418,7 @@ int Visit::Prison() {
     if (!mobility) return Refuse("prison: getMobility");
     prisoner.movement = *mobility;
     prisoner.maxMovement = *mobility;
-    cell->flags &= 0xefff;
+    cell->flags &= uint16_t(~cell_flag::kTrigger);
     cell->objectType = 0;
     if (ObscureCell(prisoner, *w.context->sw) != 0) return Refuse("prison: obscureCell");
     return FizzleCenter(1);
@@ -453,15 +453,15 @@ int Visit::Pyramid() {
         if (human) std::snprintf(text, sizeof text, "%s'%s'.", Event(106).c_str(), SpellName(spell).c_str());
         cell->setup = (cell->setup & 0xffe01ffeu) | uint32_t(spell & 0xff) << 13;  // setPyramid(0, spell)
         if (spell < 0 || spell >= game::kHeroSpellCount) return Refuse("pyramid: a spell past the spells");
-        if (!game::WearsArtifact(h, 0, *w.own->tables))
+        if (!game::WearsArtifact(h, kSpellbook, *w.own->tables))
             return human ? Message(std::string(text) + Event(109)) : 0;
-        if (SpellLevel(spell) > int32_t(h.secSkill[7]) + 2) return human ? Message(std::string(text) + Event(108)) : 0;
+        if (SpellLevel(spell) > int32_t(h.secSkill[kWisdom]) + 2) return human ? Message(std::string(text) + Event(108)) : 0;
         game::AddSpell(h, spell);
         return human ? Message(text, 9, spell) : 0;
     }
     if (human && Message(Event(107), 0xd, 0, 0xd, 0) != 0) return kNotReproduced;
-    if (!(h.flags & 0x1000)) {
-        h.flags |= 0x1000;
+    if (!(h.flags & hero_flag::kPyramid)) {
+        h.flags |= hero_flag::kPyramid;
         h.luckBonus = int8_t(h.luckBonus - 2);
     }
     return 0;

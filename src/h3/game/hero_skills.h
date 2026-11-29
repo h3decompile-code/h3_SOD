@@ -76,8 +76,8 @@ int16_t PrimarySkillTotal(const HeroState& h);
 // grows by `amount` (wrapping), and a negative result becomes 0. Not modelled: the adventure screen's resource bar,
 // redrawn when the owner is the current player. Mod option SoD_SP FixResourcesOverflow (h3/mod/options.h): the gain
 // stops at 2^31 - 1 unless `multiplayer` (game::isMultiplayer). The visits call it through adv::GiveResource.
-void GiveResource(std::array<int32_t, 7>& resources, int resource, int32_t amount, bool multiplayer = false);
-void GiveResource(int32_t (&resources)[7], int resource, int32_t amount, bool multiplayer = false);
+void GiveResource(std::array<int32_t, kResourceCount>& resources, int resource, int32_t amount, bool multiplayer = false);
+void GiveResource(int32_t (&resources)[kResourceCount], int resource, int32_t amount, bool multiplayer = false);
 
 // armyGroup::getCreatureTotal(type): the counts of the stacks of that type, summed.
 int32_t CreatureTotal(const HeroState& h, int32_t type);
@@ -88,7 +88,7 @@ int32_t CreatureTotal(const HeroState& h, int32_t type);
 bool ArmyGroupAdd(int32_t* types, int32_t* counts, int32_t type, int32_t count, int32_t index = -1);
 
 // armyGroup::swap GOG 0x44ad60 (srcIndex, dest, destIndex): the types exchanged; the source's old count reaches the
-// destination as a short (sign-extended), the destination's whole.
+// destination as a short (sign-extended; whole with SoD_SP's FixCreaturesOverflow), the destination's whole.
 void ArmyGroupSwap(int32_t* srcTypes, int32_t* srcCounts, int32_t srcIndex, int32_t* destTypes, int32_t* destCounts,
                    int32_t destIndex);
 

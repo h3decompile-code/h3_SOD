@@ -112,7 +112,8 @@ public:
         const int before = screen_.refused;
         return ui::EarthquakeShake(screen_, battle_) && Refused(before);
     }
-    bool EarthquakeBlast(const std::array<int32_t, 8>& counts, const std::function<void(int32_t)>& damage) override {
+    bool EarthquakeBlast(const std::array<int32_t, combat::kWallTargetCount>& counts,
+                         const std::function<void(int32_t)>& damage) override {
         const int before = screen_.refused;
         return ui::EarthquakeBlast(screen_, battle_, counts, damage) && Refused(before);
     }

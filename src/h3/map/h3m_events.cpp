@@ -1,5 +1,6 @@
 #include "h3/map/h3m_events.h"
 
+#include "h3/game/game_ids.h"
 #include "h3/map/h3m_header.h"
 
 namespace h3::map {
@@ -16,8 +17,8 @@ int ReadTimedEvent(MapFile& f, TimedEvent& e, int32_t version, uint32_t filePoin
     ReadString(f, e.text, &undefined);  // not checked
     if (undefined) return kNotReproduced;
     // The fields are read in place: a short read leaves the bytes it got.
-    int r = f.Read(e.resources, 28);
-    if (Short(r, 28)) return -1;
+    int r = f.Read(e.resources, game::kResourceCount * int(sizeof(int32_t)));
+    if (Short(r, game::kResourceCount * int(sizeof(int32_t)))) return -1;
     if (r < 0) return kNotReproduced;
     r = f.Read(&e.players, 1);
     if (Short(r, 1)) return -1;

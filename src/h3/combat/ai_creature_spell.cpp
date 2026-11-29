@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "h3/combat/ai_melee.h"
+#include "h3/combat/ai_spell_value.h"
 #include "h3/combat/ai_spellcaster.h"
 #include "h3/combat/ai_values.h"
 #include "h3/combat/battle_loop.h"
@@ -15,11 +16,20 @@ namespace h3::combat {
 
 namespace {
 
-constexpr int32_t kArchangel = 0x0d, kPitLord = 0x33, kMasterGenie = 0x25, kOgreMage = 0x5b, kFaerieDragon = 0x86;
-constexpr int32_t kIceElemental = 0x7b, kMagmaElemental = 0x7d, kStormElemental = 0x7f, kEnergyElemental = 0x81;
-constexpr int32_t kDemon = 0x30, kArrowTower = 0x95, kResurrection = 38;
-constexpr int32_t kProtectionFromAir = 30, kProtectionFromFire = 31, kProtectionFromWater = 32,
-                  kProtectionFromEarth = 33, kBloodlust = 43;
+constexpr int32_t kArchangel = Raw(CreatureId::Archangel), kPitLord = Raw(CreatureId::PitLord),
+                  kMasterGenie = Raw(CreatureId::MasterGenie), kOgreMage = Raw(CreatureId::OgreMage),
+                  kFaerieDragon = Raw(CreatureId::FaerieDragon);
+constexpr int32_t kIceElemental = Raw(CreatureId::IceElemental), kMagmaElemental = Raw(CreatureId::MagmaElemental),
+                  kStormElemental = Raw(CreatureId::StormElemental),
+                  kEnergyElemental = Raw(CreatureId::EnergyElemental);
+constexpr int32_t kDemon = Raw(CreatureId::Demon), kArrowTower = Raw(CreatureId::ArrowTower),
+                  kResurrection = Raw(SpellId::Resurrection);
+constexpr int32_t kProtectionFromAir = Raw(SpellId::ProtectionFromAir),
+                  kProtectionFromFire = Raw(SpellId::ProtectionFromFire),
+                  kProtectionFromWater = Raw(SpellId::ProtectionFromWater),
+                  kProtectionFromEarth = Raw(SpellId::ProtectionFromEarth), kBloodlust = Raw(SpellId::Bloodlust);
+constexpr int32_t kCreatureSpellSkipPercent = 30;  // with a good action already found, skip the spell this often
+constexpr int32_t kFaerieDragonPower = 5;  // the faerie dragon's spell power: count * 5
 
 bool OnGrid(int32_t hex) { return hex >= 0 && hex < kHexCount; }
 
@@ -112,7 +122,7 @@ std::optional<bool> ChooseResurrectAction(Battle& b, StackRef us, int32_t& bestV
     }
     if (bestHex < 0) return false;
     b.nextActionGridIndex = bestHex;
-    b.nextAction = 10;
+    b.nextAction = Raw(BattleAction::MonsterSpell);
     return true;
 }
 
@@ -125,7 +135,7 @@ std::optional<bool> ChooseCreatureSpell(Battle& b, CombatSearch& s, StackRef us,
     if (!ourValue) return std::nullopt;
     std::optional<std::unique_ptr<AiSpellcaster>> caster = MakeAiSpellcaster(b, s, side, true, difficulty, k, c, rng);
     if (!caster) return std::nullopt;
-    if (bestValue != 0 && rng.Range(1, 100) <= 30) return false;
+    if (bestValue != 0 && rng.Range(1, kPercentMax) <= kCreatureSpellSkipPercent) return false;
     const int32_t type = b.At(us).type;
     int32_t bestHex = -1;
     for (int32_t i = b.stackCount[size_t(side)]; i-- > 0;) {
@@ -149,7 +159,7 @@ std::optional<bool> ChooseCreatureSpell(Battle& b, CombatSearch& s, StackRef us,
         bestHex = t.position;
     }
     if (bestHex < 0) return false;
-    b.nextAction = 10;
+    b.nextAction = Raw(BattleAction::MonsterSpell);
     b.nextActionGridIndex = bestHex;
     return true;
 }
@@ -163,9 +173,9 @@ std::optional<bool> ChooseFaerieDragonTarget(Battle& b, CombatSearch& s, StackRe
     const BattleStack& cur = b.At(us);
     int32_t bestHex = -1;
     for (int32_t hex = 0; hex < kHexCount; ++hex) {
-        if (hex % 17 == 0 || hex % 17 == 16) continue;
+        if (hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1) continue;
         const std::optional<int32_t> value =
-            FaerieDragonSpellValue(b, **caster, hex, cur.count * 5, cur.faerieDragonSpell, c);
+            FaerieDragonSpellValue(b, **caster, hex, cur.count * kFaerieDragonPower, cur.faerieDragonSpell, c);
         if (!value) return std::nullopt;
         if (*value <= 0) continue;
         if (bestHex >= 0 && *value <= bestValue) continue;
@@ -173,7 +183,7 @@ std::optional<bool> ChooseFaerieDragonTarget(Battle& b, CombatSearch& s, StackRe
         bestHex = hex;
     }
     if (bestHex < 0) return false;
-    b.nextAction = 10;
+    b.nextAction = Raw(BattleAction::MonsterSpell);
     b.nextActionGridIndex = bestHex;
     return true;
 }
@@ -210,8 +220,8 @@ std::optional<bool> CreatureCanCastAt(const Battle& b, StackRef self, int32_t he
     }
     case kMasterGenie: {  // getValidCaliphSpells(target) > 0
         if (target.Null()) return false;
-        for (int32_t sp = 10; sp < 70; ++sp) {
-            if (!((*c.spells)[size_t(sp)].flags & 0x800)) continue;
+        for (int32_t sp = Raw(SpellId::QuickSand); sp < Raw(SpellId::Stone); ++sp) {  // the combat spells
+            if (!((*c.spells)[size_t(sp)].flags & kSpellCaliph)) continue;
             const std::optional<bool> useful = CreatureSpellUseful(b, sp, target, c);
             if (!useful) return std::nullopt;
             if (*useful) return true;

@@ -4,6 +4,7 @@
 // that count what the original would draw from outside its arrays.
 #include <cstdint>
 
+#include "h3/content/ids.h"
 #include "h3/ui/advmap/adv_view.h"
 
 namespace h3::ui::advmap {
@@ -12,7 +13,17 @@ constexpr uint16_t kCellTrigger = 0x1000;     // NewmapCell +0x0c bit 12 (m_isTr
 constexpr uint16_t kCellPassable = 0x40;      // bit 6 (m_passable)
 constexpr uint16_t kCellBeachBorder = 0x200;  // bit 9 (m_isBeachBorder)
 constexpr uint32_t kHeroInBoat = 0x40000;     // hero +0x105 bit 18
-constexpr int32_t kObjectBoat = 8, kObjectHero = 34, kObjectTown = 98;
+constexpr int32_t kObjectBoat = content::Raw(content::ObjectType::Boat);
+constexpr int32_t kObjectHero = content::Raw(content::ObjectType::Hero);
+constexpr int32_t kObjectTown = content::Raw(content::ObjectType::Town);
+// The flagged objects (hasFlag, getFlaggedObjectOwner, the radar's owner colours).
+constexpr int32_t kObjectGenerator1 = content::Raw(content::ObjectType::CreatureGenerator1);
+constexpr int32_t kObjectGenerator4 = content::Raw(content::ObjectType::CreatureGenerator4);
+constexpr int32_t kObjectGarrison = content::Raw(content::ObjectType::Garrison);
+constexpr int32_t kObjectLighthouse = content::Raw(content::ObjectType::Lighthouse);
+constexpr int32_t kObjectMine = content::Raw(content::ObjectType::Mine);
+constexpr int32_t kObjectRandomTown = content::Raw(content::ObjectType::RandomTown);
+constexpr int32_t kObjectShipyard = content::Raw(content::ObjectType::Shipyard);
 
 // NewfullMap::cell(x, y, z): the cell (z·size + y)·size + x; null past the cells.
 const map::MapCell* CellOf(const AdvMapWorld& w, int x, int y, int z);

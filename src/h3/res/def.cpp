@@ -1,6 +1,7 @@
 #include "h3/res/def.h"
 
 #include "h3/res/hsv.h"
+#include "h3/res/res_types.h"
 
 #include <cstring>
 #include <map>
@@ -155,10 +156,11 @@ void Draw(const DefFrame& f, const DefBlit& b, Layout lay, bool mirror, bool vfl
 // CSprite::GetNumSeqs GOG 0x47c1d0.
 int DefGroupsByType(uint32_t type) {
     switch (type) {
-    case 0x40: case 0x43: case 0x45: case 0x46: case 0x47: return 1;
-    case 0x42: return 22;
-    case 0x44: return 18;
-    case 0x49: return 5;
+    case res_type::kSprite: case res_type::kAdventureObject: case res_type::kTileset: case res_type::kPointer:
+    case res_type::kInterface: return 1;
+    case res_type::kCreature: return 22;
+    case res_type::kHero: return 18;
+    case res_type::kCombatHero: return 5;
     default: return 0;
     }
 }
@@ -182,7 +184,7 @@ BlendMasks BlendMasks::FromMasks(uint32_t r, uint32_t g, uint32_t b) {
 // CSpriteFrame::CSpriteFrame GOG 0x47c360 (the cropped frame of every DEF type with sequences).
 DefFrame::DefFrame(const char* name, int32_t fullW_, int32_t fullH_, const uint8_t* src, size_t avail, uint32_t size,
                    int32_t comp_, int32_t w, int32_t h, int32_t left_, int32_t top_)
-    : ResourceItem(name, 0x40) {
+    : ResourceItem(name, res_type::kSprite) {
     comp = comp_;
     frameW = w;
     frameH = h;

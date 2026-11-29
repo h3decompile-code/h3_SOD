@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <string>
 
+#include "h3/game/victory.h"
 #include "h3/map/newmap.h"
 #include "h3/res/loader.h"
 #include "h3/save/load_game.h"
@@ -72,6 +73,10 @@ void SetSetupOptions(GameState& st, const std::array<uint8_t, 0x1cc>& setup);
 // of [0x69955c]), isCheater, the low bytes of the dwords at +0x1f644. gameWon [0x69956c] and advManager +0x20c are
 // not held by the state (the adventure's session starts with the latter 0).
 void ApplyOrigData(const map::OrigData& d, GameState& st);
+
+// The death countdowns a turn's checks changed (EndGameState::deathCountDown) back into playerData +0x3d of the
+// saved game's records (the shared model does not own the byte yet).
+void KeepDeathCountdowns(GameState& st, const game::EndGameState& es);
 
 // What NewfullMap::loadMapObjects (GOG 0x504b70) sets up besides the saved data: the library's index of the loaded
 // templates (rebuildObjectTypeIndex; setObjectType finds templates through it) and the templates' sprites

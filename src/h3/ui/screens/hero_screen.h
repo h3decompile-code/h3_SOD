@@ -12,6 +12,7 @@
 // luck descriptions, the split window) goes through ScreenHost; the spellbook is spellbook.h's.
 #include <cstdint>
 
+#include "h3/content/ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/ui/screens/adv_popup.h"
 
@@ -101,5 +102,21 @@ bool PutInBackpack(game::HeroState& h, const game::HeroArtifact& art, int slot);
 // the hero's position among the local player's heroes, setupHeroView, then doModal (doQuickView when quick) and the
 // window deleted. The adventure map's part (demobilizing, reseeding, the dismissal) stays with the caller.
 void RunHeroView(ScreenWorld& world, HeroScreenState& state, int heroId, int noDismiss, bool quickView);
+
+// The ids, flags and counts hero_screen.cpp uses (its anonymous namespace pulls them in; the .cpp's line numbers are
+// recorded by its refusals, so its new constants live here).
+namespace hero_screen_ids {
+using Art = content::ArtifactId;
+using Bld = content::BuildingId;
+constexpr int kTightFormation = 1, kTacticsFormation = 2;  // HeroState::unk48: the formation buttons' bits
+constexpr int kMapKindSod = 2;                             // NewMapGame::mapKind: 0 RoE, 1 AB, 2 SoD
+constexpr int kArtifactFrameHighlight = 0x90, kArtifactFrameLocked = 0x91;  // artifact.def past the artifacts
+// The campaign portrait whose biography is its own text row (HeroBiography), outside campaign 20.
+constexpr int kGeneralKendal = content::Raw(content::HeroId::GeneralKendal), kKendalBioCampaign = 20;
+constexpr int kVisibleBackpackSlots = 5;                   // the backpack row's cells
+constexpr int kHeroLocatorCount = 8;                       // the locator column: a player's heroes (8 at most)
+// twcrport.def / cprsmall.def: frame 2 + creature id (0 an empty cell, 1 the selector).
+constexpr int kCreatureIconFrame0 = 2;
+}  // namespace hero_screen_ids
 
 }  // namespace h3::ui::screens

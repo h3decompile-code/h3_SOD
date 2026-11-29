@@ -7,9 +7,18 @@
 
 namespace h3::game {
 namespace {
-constexpr int kRogue = 143;
-constexpr int kVisions = 2;
-bool IsWarMachine(int32_t id) { return id >= 3 && id <= 6; }
+using content::Raw;
+constexpr int kRogue = Raw(content::CreatureId::Rogue);
+constexpr int kVisions = Raw(content::SpellId::Visions);
+constexpr int32_t kSpellbook = Raw(content::ArtifactId::Spellbook), kCatapult = Raw(content::ArtifactId::Catapult),
+                  kFirstAidTent = Raw(content::ArtifactId::FirstAidTent);
+constexpr int kFireMagic = Raw(content::SecondarySkill::FireMagic), kAirMagic = Raw(content::SecondarySkill::AirMagic),
+              kWaterMagic = Raw(content::SecondarySkill::WaterMagic),
+              kEarthMagic = Raw(content::SecondarySkill::EarthMagic);
+constexpr int kSpellPower = Raw(content::PrimarySkill::SpellPower);
+constexpr int kGold = Raw(content::Resource::Gold);
+constexpr int kVisitedArena = 7;  // HeroState::visitedObjects: the arenas' bits
+bool IsWarMachine(int32_t id) { return id >= kCatapult && id <= kFirstAidTent; }
 }  // namespace
 
 int TakeSecondarySkill(HeroState& h, int skill, int levels) {
@@ -50,7 +59,7 @@ int32_t NthSecondarySkill(const HeroState& h, int n) {
 int32_t EquippedArtifactCount(const HeroState& h, bool countWarMachines) {
     int32_t n = 0;
     for (const HeroArtifact& a : h.bodyArtifacts)
-        if (a.id != -1 && a.id != 0 && !countWarMachines && !IsWarMachine(a.id)) ++n;
+        if (a.id != -1 && a.id != kSpellbook && !countWarMachines && !IsWarMachine(a.id)) ++n;
     return n;
 }
 
@@ -88,7 +97,7 @@ std::optional<uint32_t> HighestSchool(const HeroState& h, uint32_t mask) {
     static const struct {
         uint32_t school;
         int skill;
-    } kOrder[] = {{1, 15}, {2, 14}, {8, 17}, {4, 16}};
+    } kOrder[] = {{1, kAirMagic}, {2, kFireMagic}, {8, kEarthMagic}, {4, kWaterMagic}};  // spell school bits
     int best = -1;
     // No school above -1 (every level of the mask's schools negative, a hacked hero): the asm's result register
     // still holds the mask (0x4e51e6 loads it on the path past the air test), not an undefined value.
@@ -117,20 +126,20 @@ int32_t ManaFrame(const HeroState& h) {
 }
 
 bool VisitedArena(const HeroState& h, uint32_t extraInfo) {
-    return (h.visitedObjects[7] & (1u << (extraInfo & 31))) != 0;
+    return (h.visitedObjects[kVisitedArena] & (1u << (extraInfo & 31))) != 0;
 }
 
-void SetVisitedArena(HeroState& h, uint32_t extraInfo) { h.visitedObjects[7] |= 1u << (extraInfo & 31); }
+void SetVisitedArena(HeroState& h, uint32_t extraInfo) { h.visitedObjects[kVisitedArena] |= 1u << (extraInfo & 31); }
 
-void GiveResource(std::array<int32_t, 7>& resources, int resource, int32_t amount, bool multiplayer) {
-    if (resource < 0 || resource > 6) return;
+void GiveResource(std::array<int32_t, kResourceCount>& resources, int resource, int32_t amount, bool multiplayer) {
+    if (resource < 0 || resource > kGold) return;
     int32_t& v = resources[size_t(resource)];
     v = mod::AddResource(v, amount, multiplayer);
     if (v < 0) v = 0;
 }
 
-void GiveResource(int32_t (&resources)[7], int resource, int32_t amount, bool multiplayer) {
-    std::array<int32_t, 7> r;
+void GiveResource(int32_t (&resources)[kResourceCount], int resource, int32_t amount, bool multiplayer) {
+    std::array<int32_t, kResourceCount> r;
     std::copy(std::begin(resources), std::end(resources), r.begin());
     GiveResource(r, resource, amount, multiplayer);
     std::copy(r.begin(), r.end(), std::begin(resources));
@@ -138,17 +147,17 @@ void GiveResource(int32_t (&resources)[7], int resource, int32_t amount, bool mu
 
 int16_t PrimarySkillTotal(const HeroState& h) {
     int16_t total = 0;
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < kPrimarySkillCount; ++k) {
         const int8_t v = h.primarySkill[k];
-        total = int16_t(total + (v > 99 ? 99 : v > 0 ? v : k >= 2 ? 1 : 0));
+        total = int16_t(total + (v > 99 ? 99 : v > 0 ? v : k >= kSpellPower ? 1 : 0));
     }
     return total;
 }
 
 bool ArmyGroupAdd(int32_t* types, int32_t* counts, int32_t type, int32_t count, int32_t index) {
-    for (int i = 0; i < 7 && index == -1; ++i)
+    for (int i = 0; i < kArmySlotCount && index == -1; ++i)
         if (types[i] == type) index = i;
-    for (int i = 0; i < 7 && index == -1; ++i)
+    for (int i = 0; i < kArmySlotCount && index == -1; ++i)
         if (types[i] == -1) index = i;
     if (index == -1) return false;
     types[index] = type;
@@ -162,14 +171,15 @@ void ArmyGroupSwap(int32_t* srcTypes, int32_t* srcCounts, int32_t srcIndex, int3
     const int32_t type = srcTypes[srcIndex];
     srcTypes[srcIndex] = destTypes[destIndex];
     destTypes[destIndex] = type;
-    const int16_t troops = int16_t(srcCounts[srcIndex]);
+    // `mov di, word [src + 0x1c]` ... `movsx eax, di` (0x44aa4f): 16 bits, whole with SoD_SP's FixCreaturesOverflow.
+    const int32_t troops = mod::CreatureCount16(srcCounts[srcIndex], "FixCreaturesOverflow: swap");
     srcCounts[srcIndex] = destCounts[destIndex];
     destCounts[destIndex] = troops;
 }
 
 int32_t CreatureTotal(const HeroState& h, int32_t type) {
     int32_t n = 0;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < kArmySlotCount; ++k)
         if (h.armyTypes[k] == type) n += h.armyCounts[k];
     return n;
 }
@@ -184,7 +194,7 @@ std::optional<bool> InIdentifyRange(const HeroState& h, uint32_t point, const st
     // m_effect[level] unchecked: a vision power past 0..3 reads the record's next fields (SpellEffectAt).
     const std::optional<int32_t> effect = SpellEffectAt(spells, kVisions, level);
     if (!effect) return std::nullopt;
-    const int8_t p = h.primarySkill[2];
+    const int8_t p = h.primarySkill[kSpellPower];
     const int32_t power = p > 99 ? 99 : p > 0 ? p : 1;
     int32_t range = *effect * power;
     if (range < 3) range = 3;

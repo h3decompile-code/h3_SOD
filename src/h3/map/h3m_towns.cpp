@@ -2,26 +2,33 @@
 
 #include <cstring>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
 
 bool Short(int r, uint32_t n) { return uint32_t(r) < n; }  // CMP EAX,n; JC: the unsigned check of the original
 
+// The town types PickAlignment draws from: all nine, or all but the Conflux.
+constexpr int kAllTownTypes = (1 << game::kTownTypeCount) - 1;  // 0x1FF
+constexpr int kTownTypesButConflux = kAllTownTypes & ~(1 << content::Raw(content::TownType::Conflux));  // 0xFF
+constexpr int32_t kRandomTownObject = content::Raw(content::ObjectType::RandomTown);
+
 // 9 file bytes into a bitset<70>, bit by bit (bits 70 and 71 of the bytes are ignored).
-void SetSpells(std::bitset<70>& b, const uint8_t* bytes) {
-    for (size_t i = 0; i < 70; ++i) b[i] = ((bytes[i >> 3] >> (i & 7)) & 1) != 0;
+void SetSpells(std::bitset<game::kHeroSpellCount>& b, const uint8_t* bytes) {
+    for (size_t i = 0; i < size_t(game::kHeroSpellCount); ++i) b[i] = ((bytes[i >> 3] >> (i & 7)) & 1) != 0;
 }
 
 }  // namespace
 
 int32_t PickAlignment(uint32_t mask, bool noRandom, Random& rng) {
     int n = 0;
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < game::kTownTypeCount; ++i)
         if (mask & (1u << i)) ++n;
     int k = 1;
     if (!noRandom && n > 0) k = rng.Range(1, n);
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < game::kTownTypeCount; ++i)
         if ((mask & (1u << i)) && --k == 0) return i;
     return 0;
 }
@@ -50,7 +57,7 @@ int ReadTown(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& c
     if (Short(f.Read(&b, 1), 1)) return -1;
     t.customGarrison = b;
     if (b)
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             if (ctx.version == kVersionRoE) {  // the argument
                 int8_t type = 0;
                 f.Read(&type, 1);  // not checked
@@ -118,10 +125,10 @@ int ReadTown(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& c
         f.Read(&a, 1);  // not checked
         alignment = int8_t(a);
     }
-    if (tp.type == 77) {
+    if (tp.type == kRandomTownObject) {
         bool sample = false;
         if (alignment != -1) {
-            if (alignment < 0 || alignment > 7) return kNotReproduced;  // reads past the 8 player slots
+            if (alignment < 0 || alignment > game::kPlayerCount - 1) return kNotReproduced;  // past the 8 player slots
             const size_t slot = kSlotOffset + kSlotSize * size_t(alignment);
             sample = ctx.header->U8(slot) != 0 || ctx.header->U8(slot + 1) != 0;
         }
@@ -129,11 +136,11 @@ int ReadTown(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& c
             t.type = ctx.townTypes[size_t(alignment)];
         } else if (t.owner != 0xFF) {
             const int8_t owner = int8_t(t.owner);
-            if (owner < 0 || owner > 7) return kNotReproduced;  // reads past playersInfo.townType
+            if (owner < 0 || owner > game::kPlayerCount - 1) return kNotReproduced;  // reads past playersInfo.townType
             t.type = ctx.townTypes[size_t(owner)];
         } else {
             const bool conflux = (ctx.resourceMode == 1 || ctx.resourceMode == 3) && ctx.mapKind >= 1;
-            t.type = PickAlignment(conflux ? 0x1FF : 0xFF, false, *ctx.rng);
+            t.type = PickAlignment(conflux ? kAllTownTypes : kTownTypesButConflux, false, *ctx.rng);
         }
     }
     s.townSetups.push_back(std::move(t));

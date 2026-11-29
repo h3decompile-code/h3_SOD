@@ -13,6 +13,7 @@
 #include "h3/combat/siege.h"
 #include "h3/combat/damage.h"
 #include "h3/combat/next_army.h"
+#include "h3/mod/options.h"
 #include "h3/ui/combat/spell_hints.h"
 #include "h3/ui/input.h"
 #include "h3/ui/sprite.h"
@@ -22,6 +23,10 @@ namespace h3::ui {
 using combat::Battle;
 using combat::BattleStack;
 using combat::StackRef;
+using content::ArtifactId;
+using content::BattleAction;
+using content::CreatureId;
+using content::SpellId;
 
 namespace {
 
@@ -31,10 +36,15 @@ constexpr int32_t kPointerDefault = 6;  // the combat set's arrow
 // processCombatMsg's keys.
 // The log's scroll up is keypad 8 (0x48) in the exe's key table (homm3-decomp names it KEYCODE_KP_MINUS, 0x4a: that
 // key does nothing here).
-constexpr int32_t kKeyF5 = 0x3f, kKeyF6 = 0x40, kKeyF7 = 0x41, kKeyF8 = 0x42, kKeyLogUp = 0x48,
+constexpr int32_t kKeyF5 = 0x3f, kKeyF6 = 0x40, kKeyF7 = 0x41, kKeyF8 = 0x42, kKeyLogUp = kKeyKp8,
                   kKeyF = 0x21, kKeyT = 0x14;
-constexpr int32_t kFaerieDragon = 0x86;  // CREATURE_FAERIE_DRAGON
-constexpr uint32_t kImmobilized = 0x200000, kShooter = 0x4;
+constexpr int32_t kFaerieDragon = Raw(CreatureId::FaerieDragon);  // 0x86
+constexpr uint32_t kImmobilized = 0x200000, kShooter = combat::kShooter;
+// normalDialog's types (TCombatWindow's world dialog).
+constexpr int32_t kDialogMessage = 1, kDialogQuestion = 2, kDialogQuickInfo = 4;
+// combat::kWallTargets' rows: the upper tower, the lower tower, the keep.
+constexpr int32_t kWallTargetUpperTower = 0, kWallTargetLowerTower = 6, kWallTargetKeep = 7;
+constexpr int32_t kNoLastCommand = -99;  // m_lastCommand reset: the next command's hint is always shown
 // GENERAL_TEXT_* of the hint line and the buttons.
 enum : int32_t {
     kTextRetreatPrompt = 29,
@@ -142,7 +152,7 @@ int CombatManager::Main(Message& msg) {
             const int32_t side = b_.currentActiveSide;
             const game::HeroState* h = side == 0 || side == 1 ? b_.field.heroes[size_t(side)] : nullptr;
             const std::string name = h ? game::HeroNameText(*h) : std::string();
-            world_.dialog(FormatText(view_.General(text).c_str(), name.c_str()), 1);
+            world_.dialog(FormatText(view_.General(text).c_str(), name.c_str()), kDialogMessage);
         }
         loop.answers->told.clear();
     }
@@ -201,7 +211,7 @@ int CombatManager::ProcessCombatMsg(Message& msg) {
                         if (!spell) return kConsume;
                         const int32_t side = b_.currentActiveSide;
                         if (*spell >= 0 && side >= 0 && side <= 1 && b_.spellsCast[size_t(side)] && !b_.debugFlags[0]) {
-                            if (world_.dialog) world_.dialog(view_.General(kTextSpellAlreadyCast), 1);
+                            if (world_.dialog) world_.dialog(view_.General(kTextSpellAlreadyCast), kDialogMessage);
                         } else if (*spell >= 0) {
                             UnshowPanels();
                             if (world_.setPointer) world_.setPointer(kPointerDefault, kSetCombat);
@@ -262,7 +272,7 @@ void CombatManager::Deselect(int32_t id) {
         break;
     }
     case combat::kButtonDefend:
-        b_.nextAction = 3;
+        b_.nextAction = Raw(BattleAction::Defend);
         break;
     case combat::kButtonOptions:
         // combatManager::combatSystemOptions GOG 0x4686b0: the window (TCombatOptionsWindow, the host's), then the
@@ -274,7 +284,7 @@ void CombatManager::Deselect(int32_t id) {
         break;
     case combat::kButtonCastSpell: {
         if (!b_.field.heroes[size_t(side)]) {
-            if (world_.dialog) world_.dialog(view_.General(kTextNoHeroForSpell), 1);
+            if (world_.dialog) world_.dialog(view_.General(kTextNoHeroForSpell), kDialogMessage);
             break;
         }
         // initiateSpell(viewSpells(), 0); resetMouse().
@@ -285,8 +295,9 @@ void CombatManager::Deselect(int32_t id) {
         break;
     }
     case combat::kButtonRetreat:
-        if (world_.dialog && world_.dialog(view_.General(kTextRetreatPrompt), 2) == combat::kDialogAccept)
-            b_.nextAction = 4;
+        if (world_.dialog && world_.dialog(view_.General(kTextRetreatPrompt), kDialogQuestion) ==
+                                combat::kDialogAccept)
+            b_.nextAction = Raw(BattleAction::Retreat);
         combat::ResetMouse(b_);
         break;
     case combat::kButtonSurrender: {
@@ -296,13 +307,14 @@ void CombatManager::Deselect(int32_t id) {
         const game::HeroState* other = b_.field.heroes[size_t(1 - side)];
         const std::string text =
             FormatText(view_.General(kTextSurrenderOffer).c_str(), other ? game::HeroNameText(*other).c_str() : "", *cost);
-        if (world_.dialog && world_.dialog(text, 2) == combat::kDialogAccept) {
+        if (world_.dialog && world_.dialog(text, kDialogQuestion) == combat::kDialogAccept) {
             const int32_t player = b_.playerIds[size_t(side)];
-            const int32_t gold = world_.gold && player >= 0 && player < 8 ? (*world_.gold)[size_t(player)] : 0;
+            const int32_t gold =
+                world_.gold && player >= 0 && player < kPlayerColors ? (*world_.gold)[size_t(player)] : 0;
             if (gold < *cost) {
-                world_.dialog(view_.General(kTextNotEnoughGold), 1);
+                world_.dialog(view_.General(kTextNotEnoughGold), kDialogMessage);
             } else {
-                b_.nextAction = 5;
+                b_.nextAction = Raw(BattleAction::Surrender);
                 b_.nextActionExtra = *cost;
             }
         }
@@ -311,7 +323,7 @@ void CombatManager::Deselect(int32_t id) {
     }
     case combat::kButtonWait:
     case combat::kButtonPlacementWait:
-        b_.nextAction = 8;
+        b_.nextAction = Raw(BattleAction::Wait);
         break;
     case combat::kButtonEndPlacement:
         b_.activeStack = StackRef{};
@@ -347,7 +359,7 @@ std::optional<int32_t> CombatManager::ViewSpellBook() {
     if (*opens) chosen = world_.spellBook ? world_.spellBook(side) : -1;
     const std::optional<int32_t> spell = *opens ? combat::ViewSpells(b_, chosen, &log, c) : std::optional<int32_t>(-1);
     for (int32_t text : log.shown)
-        if (world_.dialog) world_.dialog(SpellBookMessage(text), 1);
+        if (world_.dialog) world_.dialog(SpellBookMessage(text), kDialogMessage);
     if (!spell) return Fail("viewSpells"), std::nullopt;
     return spell;
 }
@@ -358,7 +370,8 @@ std::optional<int32_t> CombatManager::ViewSpellBook() {
 // (0x59f65c: setPointer(6, COMBAT_SET)) - not after the early returns (a spell already cast this round, no spell) nor
 // after the messages of Teleport, Sacrifice, Remove Obstacle and Clone, which return. false: refused.
 bool CombatManager::InitiateSpell(int32_t spell, bool creatureSpell) {
-    constexpr int32_t kSacrifice = 40, kTeleport = 63, kRemoveObstacle = 64, kClone = 65;
+    constexpr int32_t kSacrifice = Raw(SpellId::Sacrifice), kTeleport = Raw(SpellId::Teleport),
+                      kRemoveObstacle = Raw(SpellId::RemoveObstacle), kClone = Raw(SpellId::Clone);
     const combat::CombatContext& c = *world_.context;
     combat::SpellClicks clicks;
     clicks.dialog = [this, spell, creatureSpell](combat::TargetDialog kind) {
@@ -369,7 +382,7 @@ bool CombatManager::InitiateSpell(int32_t spell, bool creatureSpell) {
     if (failed) return false;
     if (!done) return Fail("initiateSpell"), false;
     for (int32_t text : shown.shown)
-        if (world_.dialog) world_.dialog(view_.General(text), 1);
+        if (world_.dialog) world_.dialog(view_.General(text), kDialogMessage);
     const bool returned = !*done || (!shown.shown.empty() && (spell == kSacrifice || spell == kTeleport ||
                                                              spell == kRemoveObstacle || spell == kClone));
     if (!returned && world_.setPointer) world_.setPointer(kPointerDefault, kSetCombat);
@@ -476,7 +489,7 @@ int CombatManager::HandleCastSpell(Message& m) {
 // (g_castWallIndexToCastOn GOG 0x688328) is never reset. The pointer goes through the world's setPointer
 // (mouseManager::setPointer GOG 0x50cca0).
 int CombatManager::HandleCastWallSpell(Message& m) {
-    constexpr int32_t kForceField = 12, kTextSelectTarget = 24;
+    constexpr int32_t kForceField = Raw(SpellId::ForceField), kTextSelectTarget = 24;
     CastWait& w = *castWait_;
     CombatManager& self = *w.self;
     int32_t& held = targetStatics_.castWallIndex;
@@ -502,13 +515,19 @@ int CombatManager::HandleCastWallSpell(Message& m) {
         self.HintTexts(t, keep);
         std::optional<std::string> text;
         std::vector<int32_t> hexes;
+        // SoD_SP loaded: Force Field's cells are shown too (patches 0x5a365d, 0x5a37b9 jump over the spell test), in
+        // single player as the attacker's (LoHook 0x5a36a5, handler 0x1000ada0: the side 0 for the second row).
+        const bool sodsp = mod::SodSpLoaded();
+        const bool marked = self.screen_.prefs.showMouseHex && (w.spell != kForceField || sodsp);
+        if (marked && w.spell == kForceField) mod::NoteChange("SoD_SP loaded: Force Field's cells");
+        const int32_t rowSide = sodsp && !mod::Multiplayer() && w.spell == kForceField ? 0 : side;
         if (*valid) {
             held = hex;
             if (self.world_.setPointer) self.world_.setPointer(w.spell + 1, kSetSpell);
             text = SpellTargetMessage(self.b_, w.spell, hex, true, false, t, c);
-            if (self.screen_.prefs.showMouseHex && w.spell != kForceField)  // markWallAreaEffect
+            if (marked)  // markWallAreaEffect
                 for (int32_t row = 0; row < (*mastery < 2 ? 2 : 3); ++row)
-                    hexes.push_back(combat::SpellWallHexOf(hex, row, side));
+                    hexes.push_back(combat::SpellWallHexOf(hex, row, rowSide));
         } else {
             held = -1;
             if (self.world_.setPointer) self.world_.setPointer(0, kSetCombat);
@@ -516,8 +535,7 @@ int CombatManager::HandleCastWallSpell(Message& m) {
         }
         if (!text) return self.Fail("the spell's target hint"), w.hex = -1, EndTargetDialog(m);
         self.window_.CombatMessage(text->c_str(), false, false);
-        if (self.screen_.prefs.showMouseHex && w.spell != kForceField)
-            UpdateMouseGrid(self.screen_, self.b_, hex, hexes, false);
+        if (marked) UpdateMouseGrid(self.screen_, self.b_, hex, hexes, false);
         break;
     }
     case kMsgLeftDown:
@@ -541,7 +559,7 @@ int CombatManager::HandleCastWallSpell(Message& m) {
 // failure reason and the highlighter off; a left button press takes the valid hex; Escape or a right button press
 // cancels. Both ends reset its two hexes (GOG 0x68832c, 0x688330).
 int CombatManager::HandleCastTeleport(Message& m) {
-    constexpr int32_t kTeleport = 63, kTextSelectTarget = 24;
+    constexpr int32_t kTeleport = Raw(SpellId::Teleport), kTextSelectTarget = 24;
     CastWait& w = *castWait_;
     CombatManager& self = *w.self;
     TargetStatics& st = targetStatics_;
@@ -588,7 +606,7 @@ int CombatManager::HandleCastTeleport(Message& m) {
 // hint, or the combat pointer and "invalid destination"; a left button press takes the valid hex; Escape or a right
 // button press cancels. Both ends reset its two hexes (GOG 0x688334, 0x688338).
 int CombatManager::HandleGetTeleportDestination(Message& m) {
-    constexpr int32_t kTeleport = 63, kTextInvalidTeleport = 25;
+    constexpr int32_t kTeleport = Raw(SpellId::Teleport), kTextInvalidTeleport = 25;
     CastWait& w = *castWait_;
     CombatManager& self = *w.self;
     TargetStatics& st = targetStatics_;
@@ -644,7 +662,7 @@ int CombatManager::HandleGetTeleportDestination(Message& m) {
 // combat pointer, the failure reason and the highlighter off; a left button press takes the valid hex; Escape or a
 // right button press cancels. Both ends reset its hex and flag (GOG 0x68831c, 0x6a3cd4).
 int CombatManager::HandleSacrificeBeneficiary(Message& m) {
-    constexpr int32_t kSacrifice = 40, kTextChooseRaised = 543;
+    constexpr int32_t kSacrifice = Raw(SpellId::Sacrifice), kTextChooseRaised = 543;
     CastWait& w = *castWait_;
     CombatManager& self = *w.self;
     TargetStatics& st = targetStatics_;
@@ -692,7 +710,7 @@ int CombatManager::HandleSacrificeBeneficiary(Message& m) {
 // a stack other than the beneficiary cell's: m_cells[hex].getArmy() against m_cells[m_nextActionGridIndex]'s) - the
 // 0x12 pointer; its hex and flag GOG 0x688320, 0x6a3cd8.
 int CombatManager::HandleCastSacrifice(Message& m) {
-    constexpr int32_t kSacrifice = 40, kTextChooseSacrificed = 544;
+    constexpr int32_t kSacrifice = Raw(SpellId::Sacrifice), kTextChooseSacrificed = 544;
     CastWait& w = *castWait_;
     CombatManager& self = *w.self;
     TargetStatics& st = targetStatics_;
@@ -791,7 +809,7 @@ void CombatManager::RightClick(int32_t newIndex) {
         window_.heroPanels[side]->UnShow();
         return;
     }
-    if (newIndex == combat::kWallTargets[7].targetHex) {
+    if (newIndex == combat::kWallTargets[kWallTargetKeep].targetHex) {
         ViewCastleBallista(true);
         return;
     }
@@ -801,8 +819,9 @@ void CombatManager::RightClick(int32_t newIndex) {
         combat::ResetMouse(b_);
         return;
     }
-    if (b_.field.siege == 3 &&
-        (newIndex == combat::kWallTargets[0].targetHex || newIndex == combat::kWallTargets[6].targetHex))
+    if (b_.field.siege == combat::kSiegeCastle &&
+        (newIndex == combat::kWallTargets[kWallTargetUpperTower].targetHex ||
+         newIndex == combat::kWallTargets[kWallTargetLowerTower].targetHex))
         ViewCastleBallista(true);
 }
 
@@ -816,7 +835,7 @@ void CombatManager::ViewCastleBallista(bool quickInfo) {
     const std::optional<bool> shown =
         combat::ViewCastleBallistaText(b_, world_.db ? world_.db->walls : std::vector<game::WallSection>(), general, text);
     if (!shown) return Fail("viewCastleBallista");
-    if (*shown && world_.dialog) world_.dialog(text, quickInfo ? 4 : 1);
+    if (*shown && world_.dialog) world_.dialog(text, quickInfo ? kDialogQuickInfo : kDialogMessage);
 }
 
 void CombatManager::KeyDown(int32_t code) {
@@ -851,7 +870,7 @@ void CombatManager::KeyDown(int32_t code) {
         // (After the lottery of setNextArmy - chooseFaerieDragonSpell GOG 0x447510: eight damage spells - the order is
         // 10 or 0: 0x475cf2 is unreachable, see re/notes/uitest21-combat.md.)
         if (!InitiateSpell(cur.faerieDragonSpell, true)) return;
-        if (b_.nextAction == 1) b_.nextAction = 10;
+        if (b_.nextAction == Raw(BattleAction::CastSpell)) b_.nextAction = Raw(BattleAction::MonsterSpell);
         break;
     }
     case kKeyT:
@@ -914,7 +933,7 @@ void CombatManager::MouseMove(const Message& msg) {
         ui_.wm->ConvertToHover(hover);  // heroWindowManager::convertToHover GOG 0x602360: the bar's rollover
         if (world_.setPointer) world_.setPointer(kPointerDefault, kSetCombat);
         b_.lastCellIndex = -1;
-        b_.lastCommand = -99;
+        b_.lastCommand = kNoLastCommand;
         return;
     }
     bool pointerChanged = false;
@@ -933,7 +952,7 @@ void CombatManager::MouseMove(const Message& msg) {
             CheckChangeHighlighter(gridIndex);
         }
         b_.lastCellIndex = gridIndex;
-        b_.lastCommand = -99;
+        b_.lastCommand = kNoLastCommand;
         const std::optional<int32_t> command = combat::GetCommand(b_, *loop.search, gridIndex, *loop.path, c);
         if (!command) return Fail("getCommand");
         b_.combatCommand = *command;
@@ -992,7 +1011,8 @@ void CombatManager::ShowInfoPanels(int32_t gridIndex) {
 
 std::string CombatManager::SpellBookMessage(int32_t text) const {
     constexpr int32_t kTextAntiMagicArtifact = 684, kTextArtifactBlocksLevel = 537;
-    constexpr int32_t kOrbOfInhibition = 0x7e, kRecantersCloak = 0x53;
+    constexpr int32_t kOrbOfInhibition = Raw(ArtifactId::OrbOfInhibition),
+                      kRecantersCloak = Raw(ArtifactId::RecantersCloak);
     const std::string format = view_.General(text);
     auto artifact = [this](int32_t id) {
         return world_.db && size_t(id) < world_.db->artifacts.size() ? world_.db->artifacts[size_t(id)].name : "";
@@ -1137,12 +1157,16 @@ void CombatManager::CommandMessage(int32_t command) {
 // the ogre mage's Bloodlust on the cell's stack (28). Off the field: "". Another creature: nullopt (g_text unchanged).
 // A missing target is read through NULL in the original: refused.
 std::optional<std::string> CombatManager::CreatureSpellCursorText(StackRef cur) {
-    constexpr int32_t kArchangel = 0x0d, kMasterGenie = 0x25, kPitLord = 0x33, kOgreMage = 0x5b, kIceElemental = 0x7b,
-                      kMagmaElemental = 0x7d, kStormElemental = 0x7f, kEnergyElemental = 0x81;
+    constexpr int32_t kArchangel = Raw(CreatureId::Archangel), kMasterGenie = Raw(CreatureId::MasterGenie),
+                      kPitLord = Raw(CreatureId::PitLord), kOgreMage = Raw(CreatureId::OgreMage),
+                      kIceElemental = Raw(CreatureId::IceElemental), kMagmaElemental = Raw(CreatureId::MagmaElemental),
+                      kStormElemental = Raw(CreatureId::StormElemental),
+                      kEnergyElemental = Raw(CreatureId::EnergyElemental);
     constexpr int32_t kTextCastSpell = 27, kTextCastSpellOn = 28, kTextResurrectCursor = 300, kTextSummonDemons = 301,
                       kTextGenieCursor = 302;
-    constexpr int32_t kResurrection = 0x26, kBloodlust = 0x2b, kProtAir = 0x1e, kProtFire = 0x1f, kProtWater = 0x20,
-                      kProtEarth = 0x21;
+    constexpr int32_t kResurrection = Raw(SpellId::Resurrection), kBloodlust = Raw(SpellId::Bloodlust),
+                      kProtAir = Raw(SpellId::ProtectionFromAir), kProtFire = Raw(SpellId::ProtectionFromFire),
+                      kProtWater = Raw(SpellId::ProtectionFromWater), kProtEarth = Raw(SpellId::ProtectionFromEarth);
     const int32_t hex = b_.lastCellIndex;
     if (hex < 0 || hex >= combat::kHexCount) return std::string();
     const BattleStack& st = b_.At(cur);
@@ -1244,7 +1268,8 @@ void CombatManager::TargetRefused(int32_t spell, int32_t hex, int32_t line) {
 // accepts (Chain Lightning not on the caster's own stack): the spell's pointer, its hint, the highlighter - the hex;
 // else the combat pointer, the failure reason, the highlighter off - -1. Then markAreaHighlights for the area spells.
 int32_t CombatManager::UpdateSpellTarget(int32_t spell, bool creatureSpell, int32_t hex) {
-    constexpr int32_t kChainLightning = 19, kBerserk = 59, kTextSelectTarget = 24;
+    constexpr int32_t kChainLightning = Raw(SpellId::ChainLightning), kBerserk = Raw(SpellId::Berserk),
+                      kTextSelectTarget = 24;
     constexpr uint32_t kMarkArea = 0x280;  // SPELL_TARGET_MARK_AREA
     const combat::CombatContext& c = *world_.context;
     const int32_t side = b_.currentActiveSide;

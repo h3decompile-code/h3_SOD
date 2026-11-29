@@ -57,7 +57,14 @@ KEYWORDS = {'if', 'while', 'for', 'switch', 'return', 'sizeof', 'catch', 'static
             'typename', 'using', 'namespace', 'class', 'struct', 'union', 'enum', 'public', 'private', 'protected',
             'const', 'constexpr', 'auto', 'void', 'int', 'unsigned', 'signed', 'char', 'bool', 'short', 'long',
             'float', 'double', 'static', 'inline', 'virtual', 'explicit', 'override', 'final', 'extern'}
-SKIP_FILES = {'src/h3/res/gog_map.inc'}
+SKIP_FILES = {'src/h3/res/gog_map.inc', 'src/app/mods.cpp'}
+# Folders of our own code that port nothing (no original's addresses): left out, so that their common function names
+# (Find, Size, Start, Owner, Type, Town, Hero, At, ...) do not crowd the by-name resolution of the ports' calls
+# (Sources.callees narrows a name with more than 4 candidates to the caller's file) and cut the walks of unrelated
+# ports. src/h3/model: the model facade (re/notes/model-facade-pilot.md); src/app/control: the control API
+# (re/notes/mcp-control.md); third-party mods' settings (docs/mod-settings.md section 15): src/h3/mod/mod_*,
+# src/h3/mod/h3mod/, src/h3/ui/mods/ and src/app/mods.cpp (SKIP_FILES).
+SKIP_DIRS = ('src/h3/model/', 'src/app/control/', 'src/h3/mod/mod_', 'src/h3/mod/h3mod/', 'src/h3/ui/mods/')
 
 # Callees that are never game logic: the C runtime, the compiler's helpers, memory and exception plumbing, STL.
 IGNORE_NAME = re.compile(r'^(operator (new|delete)|_?_?(EH|eh)_|__CxxThrowException|_CxxThrow|`|__security|_chkstk|'
@@ -367,7 +374,7 @@ class Sources:
                     if f.endswith(('.cpp', '.h', '.inc')):
                         p = os.path.join(dirpath, f)
                         rel = os.path.relpath(p, root).replace('\\', '/')
-                        if rel not in SKIP_FILES:
+                        if rel not in SKIP_FILES and not rel.startswith(SKIP_DIRS):
                             files.append((p, rel))
         self.module_of = self._modules([rel for _, rel in files])
         # Modules whose header names ENG SoD 3.2 HD as the reference: their bare addresses are ENG.

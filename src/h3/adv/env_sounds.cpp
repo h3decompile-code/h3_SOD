@@ -3,6 +3,7 @@
 #include <cstring>
 #include <vector>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/terrain_cost.h"
 #include "h3/game/adventure_data.h"
 #include "h3/map/h3m_objects.h"
@@ -26,7 +27,7 @@ const std::array<int32_t, 8> kEnvSoundVolumes = {32, 28, 20, 10, 3, 2, 1, 0};
 
 namespace {
 
-constexpr int32_t kWaterTerrain = 8;           // eTerrainWater
+constexpr int32_t kWaterTerrain = kTerrainWater;  // eTerrainWater
 constexpr int32_t kShoreFrames = 21;           // water ground frames below this one border the land
 constexpr int32_t kShoreSound = 69;
 constexpr int32_t kAbandonedMineSound = 7;
@@ -38,8 +39,13 @@ constexpr int32_t kExtraLargeMapWidth = 144;
 constexpr int32_t kChannel = 3;                // memCindex
 
 // The adventure object types getSoundId switches on (TAdventureObjectType).
-constexpr int32_t kNothing = 0, kCreatureBank = 16, kCreatureGenerator1 = 17, kCreatureGenerator4 = 20,
-                  kCursedGround = 21, kGarrison = 33, kMagicPlains = 46, kMine = 53, kTerrainVolcano = 158;
+using content::ObjectType;
+using content::Raw;
+constexpr int32_t kNothing = Raw(ObjectType::Nothing), kCreatureBank = Raw(ObjectType::CreatureBank),
+                  kCreatureGenerator1 = Raw(ObjectType::CreatureGenerator1),
+                  kCreatureGenerator4 = Raw(ObjectType::CreatureGenerator4), kCursedGround = Raw(ObjectType::CursedGround),
+                  kGarrison = Raw(ObjectType::Garrison), kMagicPlains = Raw(ObjectType::MagicPlains1),
+                  kMine = Raw(ObjectType::Mine), kTerrainVolcano = Raw(ObjectType::Volcano);
 
 // The trigger objects with one sound (type, sound id): the switch's plain arms.
 struct TypeSound {
@@ -54,9 +60,10 @@ constexpr TypeSound kTriggerSounds[] = {
 };
 
 // The creature banks' sounds by subtype 0..6 (cyclops, dwarf, griffin, imp, medusa, naga, dragon fly hive).
-constexpr int8_t kBankSounds[7] = {7, 50, 19, 14, 59, 60, 23};
+constexpr int32_t kBankKinds = 7;
+constexpr int8_t kBankSounds[kBankKinds] = {7, 50, 19, 14, 59, 60, 23};
 // The mines' sounds by resource 0..6 (wood, mercury, ore, sulfur, crystal, gems, gold).
-constexpr int8_t kMineSounds[7] = {24, 39, 40, 40, 47, 17, 29};
+constexpr int8_t kMineSounds[game::kResourceCount] = {24, 39, 40, 40, 47, 17, 29};
 // The first dwellings' sounds by creature (g_creatureGenerator1Types 0x63d570 of the subtype); creatures 0..115 not
 // listed and every other value get the swordsman's.
 constexpr TypeSound kGenerator1Sounds[] = {
@@ -102,11 +109,11 @@ std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y
     const map::MapCell& c = b.cells[size_t(at)];
     // The ground frame is read as a signed byte: frames 128..255 count as shore too.
     if (c.terrain == kWaterTerrain && int8_t(c.terrainSprite) < kShoreFrames) return kShoreSound;
-    if (c.flags & 0x1000) {  // m_isTrigger
+    if (c.flags & cell_flag::kTrigger) {
         switch (c.objectType) {
         case kCreatureBank: {
             const int32_t kind = c.objectSubtype;
-            return kind >= 0 && kind < 7 ? int32_t(kBankSounds[kind]) : kNoEnvSound;
+            return kind >= 0 && kind < kBankKinds ? int32_t(kBankSounds[kind]) : kNoEnvSound;
         }
         case kMine: {
             // The mine record of the cell's data (the whole word: getMine(m_extraInfo)).
@@ -115,7 +122,7 @@ std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y
             const map::Mine& mine = mines[c.setup];
             if (mine.abandoned) return kAbandonedMineSound;
             const int32_t type = int8_t(mine.type);
-            return type >= 0 && type < 7 ? int32_t(kMineSounds[type]) : kNoEnvSound;
+            return type >= 0 && type < game::kResourceCount ? int32_t(kMineSounds[type]) : kNoEnvSound;
         }
         case kGarrison:
             if (c.objectSubtype == 0) return kGarrisonSound;
@@ -269,56 +276,62 @@ void TrimLoopingSounds(const EnvSoundWorld& w, EnvSounds& s, int32_t maxSoundsAl
 
 // advManager::eventSound GOG 0x4ab410: the switch over the object types (adventureobjecttype.h's numbers).
 std::optional<const char*> EventSoundName(const map::NewMapGame& g, int32_t eventId, uint32_t extraInfo) {
-    switch (eventId) {
+    using T = content::ObjectType;
+    switch (content::FromRaw<T>(eventId)) {
     // not ported: launchSample GOG 0x59a590 — the caller's host plays the name (HumanTurn::eventSample).
-    case 53: {  // MINE: game::getMine(extraInfo)->m_guards.hasCreatures (inlined here: armyGroup::hasCreatures GOG 0x4496a0)
+    case T::Mine: {  // game::getMine(extraInfo)->m_guards.hasCreatures (inlined here: armyGroup::hasCreatures GOG 0x4496a0)
         const std::vector<map::Mine>& mines = g.map.map.objects.mines;
         if (extraInfo >= mines.size()) return std::nullopt;
         for (int32_t t : mines[extraInfo].guards.types)
             if (t != -1) return "mystery.wav";
         return "flagmine.wav";
     }
-    case 29: case 39: case 105: case 109: case 112:  // flotsam, lean-to, wagon, water wheel, windmill
+    case T::Flotsam: case T::LeanTo: case T::Wagon: case T::WaterWheel: case T::Windmill:
         return "Genie.wav";
-    case 84: case 108:  // sepulcher (crypt), warrior's tomb
+    case T::Crypt: case T::WarriorsTomb:  // sepulcher (crypt), warrior's tomb
         return "Graveyard.wav";
-    case 2: case 6: case 7: case 22: case 57: case 63: case 97:  // altar, black box, black market, dead guy, obelisk,
-        return "Mystery.wav";                                     // pyramid, thieves' den
-    case 16: case 24: case 62: case 85:  // creature bank, derelict ship, prison, shipwreck
+    case T::AltarOfSacrifice: case T::PandorasBox: case T::BlackMarket: case T::Corpse: case T::Obelisk: case T::Pyramid:
+    case T::DenOfThieves:  // altar, black box, black market, dead guy, obelisk, pyramid, thieves' den
+        return "Mystery.wav";
+    case T::CreatureBank: case T::DerelictShip: case T::Prison: case T::Shipwreck:
         return "Rogue.wav";
-    case 9: case 10: case 103: case 212: case 215:  // border guard, border tent, subterranean gate, border gate, quest
-        return "Cavehead.wav";                       // guard
-    case 13: case 15: case 27: case 37: case 42: case 58: case 60:  // cartographer, cover of darkness, eye / hut of the
-        return "Lighthouse.wav";                                    // magi, lighthouse, observatory, pillar of fire
-    case 82: case 101:  // sea chest, treasure chest
+    case T::BorderGuard: case T::Keymaster: case T::SubterraneanGate: case T::BorderGate: case T::QuestGuard:
+        return "Cavehead.wav";
+    case T::Cartographer: case T::CoverOfDarkness: case T::EyeOfMagi: case T::HutOfMagi: case T::Lighthouse:
+    case T::RedwoodObservatory: case T::PillarOfFire:
+        return "Lighthouse.wav";
+    case T::SeaChest: case T::TreasureChest:
         return "Chest.wav";
-    case 12: case 38: case 55:  // campfire, idol of fortune, mystical garden
+    case T::Campfire: case T::IdolOfFortune: case T::MysticalGarden:
         return "Expernce.wav";
-    case 17: case 20: case 33: case 35: case 78: case 107:  // dwellings 1 and 4, garrison, hill fort, refugee camp,
-        return "Military.wav";                              // school of war
-    case 4: case 23: case 51:  // arena, defense tower (Marletto), mercenary camp
+    case T::CreatureGenerator1: case T::CreatureGenerator4: case T::Garrison: case T::HillFort: case T::RefugeeCamp:
+    case T::SchoolOfWar:
+        return "Military.wav";
+    case T::Arena: case T::MarlettoTower: case T::MercenaryCamp:  // arena, defense tower (Marletto), mercenary camp
         return "Nomad.wav";
-    case 5: case 86:  // artifact, shipwreck survivor
+    case T::Artifact: case T::ShipwreckSurvivor:
         return "Treasure.wav";
-    case 47: case 48: case 49:  // school of magic, magic spring, magic well
+    case T::SchoolOfMagic: case T::MagicSpring: case T::MagicWell:
         return "Faerie.wav";
-    case 41: case 61: case 81: case 100: case 102: case 104: case 113:  // library, star axis, scholar, learning stone,
-        return "Gazebo.wav";                                            // tree of knowledge, university, witch hut
-    case 11: case 31: case 56: case 64: case 110:  // buoy, fountain of youth, oasis, rally flag, watering hole
+    case T::LibraryOfEnlightenment: case T::StarAxis: case T::Scholar: case T::LearningStone: case T::TreeOfKnowledge:
+    case T::University: case T::WitchHut:
+        return "Gazebo.wav";
+    case T::Buoy: case T::FountainOfYouth: case T::Oasis: case T::RallyFlag: case T::WateringHole:
         return "Morale.wav";
-    case 14: case 28: case 30: case 52:  // clover field (swan pond), faerie ring, fountain of fortune, mermaid
+    case T::SwanPond: case T::FaerieRing: case T::FountainOfFortune: case T::Mermaid:  // swan pond: the clover field
         return "Luck.wav";
-    case 32: case 80:  // garden of revelation, sanctuary
+    case T::GardenOfRevelation: case T::Sanctuary:
         return "GetProtection.wav";
-    case 88: case 89: case 90: case 96:  // the three shrines, temple
+    case T::ShrineOfMagicIncantation: case T::ShrineOfMagicGesture: case T::ShrineOfMagicThought: case T::Temple:
         return "Temple.wav";
-    case 59: case 87: case 91: case 94: case 95: case 99: case 106:  // ocean bottle, shipyard, sign, stables, tavern,
-        return "Store.wav";                                          // trading post, war machine factory
-    case 25:  // dragon utopia
+    case T::OceanBottle: case T::Shipyard: case T::Sign: case T::Stables: case T::Tavern: case T::TradingPost:
+    case T::WarMachineFactory:
+        return "Store.wav";
+    case T::DragonUtopia:
         return "Dragon.wav";
-    case 83:  // seer hut
+    case T::SeerHut:
         return "Quest.wav";
-    case 92: case 111:  // sirens, whirlpool
+    case T::Sirens: case T::Whirlpool:
         return "Danger.wav";
     default:
         return nullptr;

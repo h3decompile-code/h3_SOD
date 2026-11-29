@@ -184,10 +184,7 @@ std::string CompareTownQueries(uint8_t* g, const NewMapGame& game, const nmtest:
     w.creatures = &s.db.creatures;
     w.townConstants = &s.townConsts;
     w.tables = &s.tables;
-    w.heroes = &game.heroes;
-    w.towns = &game.towns;
-    w.players = &game.players;
-    w.playerTowns = &game.playerTowns;
+    w.game = h3::model::GameOf(game);
     w.body = &game.map.map.body;
     const h3::game::TownConstants& c = s.townConsts;
     alignas(4) static uint8_t scratch[h3::game::kTownStateSize];
@@ -404,10 +401,7 @@ TEST(Diff_NewWeek_UserMaps) {
                     w.creatures = &s.db.creatures;
                     w.townConstants = &s.townConsts;
                     w.tables = &s.tables;
-                    w.heroes = &game.heroes;
-                    w.towns = &game.towns;
-                    w.players = &game.players;
-                    w.playerTowns = &game.playerTowns;
+                    w.game = h3::model::GameOf(game);
                     w.body = &game.map.map.body;
                     return w;
                 }();

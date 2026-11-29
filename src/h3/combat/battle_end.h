@@ -56,7 +56,7 @@ std::vector<VictoryPage> LootedArtifactPages(const std::vector<game::HeroArtifac
                                              Random& rng);
 
 struct BattleEndInputs {
-    std::array<game::HeroState*, 2> heroes{};  // the two heroes as mutable records
+    std::array<game::HeroState*, kSides> heroes{};  // the two heroes as mutable records
     game::HeroLevelWorld* level = nullptr;     // giveExperience's level-ups (checkLevel; inSetup 0 in a battle)
     const game::HeroWorld* heroWorld = nullptr;  // giveArtifact
     // lootDeadHero's hero::giveArtifact(art, 1, 0) owner branches for a winner of owner 0..7 (the combination bits,

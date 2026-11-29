@@ -10,18 +10,26 @@ namespace h3::town {
 
 namespace {
 
-constexpr int32_t kSkeleton = 56, kBoneDragon = 68;
+using C = content::CreatureId;
+constexpr int32_t kSkeleton = content::Raw(C::Skeleton), kBoneDragon = content::Raw(C::BoneDragon);
+constexpr int kGreenDragon = content::Raw(C::GreenDragon), kGoldDragon = content::Raw(C::GoldDragon),
+              kRedDragon = content::Raw(C::RedDragon), kBlackDragon = content::Raw(C::BlackDragon),
+              kHydra = content::Raw(C::Hydra), kChaosHydra = content::Raw(C::ChaosHydra),
+              kAzureDragon = content::Raw(C::AzureDragon), kCrystalDragon = content::Raw(C::CrystalDragon),
+              kFaerieDragon = content::Raw(C::FaerieDragon), kRustDragon = content::Raw(C::RustDragon);
 
-constexpr std::array<int32_t, 145> MakeDeathCreature() {
-    std::array<int32_t, 145> t{};
+constexpr std::array<int32_t, kDeathCreatureRows> MakeDeathCreature() {
+    std::array<int32_t, kDeathCreatureRows> t{};
     for (int32_t& v : t) v = kSkeleton;
-    for (const int dragon : {26, 27, 82, 83, 110, 111, 132, 133, 134, 135}) t[size_t(dragon)] = kBoneDragon;
+    for (const int dragon : {kGreenDragon, kGoldDragon, kRedDragon, kBlackDragon, kHydra, kChaosHydra, kAzureDragon,
+                             kCrystalDragon, kFaerieDragon, kRustDragon})
+        t[size_t(dragon)] = kBoneDragon;
     return t;
 }
 
 // moveAllArmies(source, dest).
 void MoveAll(ArmyRef source, ArmyRef dest) {
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         if (source.types[i] == -1) continue;
         const int destIndex = dest.types[i] != -1 ? -1 : i;
         game::AddStack(dest.types, dest.counts, source.types[i], source.counts[i], destIndex);
@@ -32,7 +40,7 @@ void MoveAll(ArmyRef source, ArmyRef dest) {
 
 }  // namespace
 
-const std::array<int32_t, 145> kDeathCreature = MakeDeathCreature();
+const std::array<int32_t, kDeathCreatureRows> kDeathCreature = MakeDeathCreature();
 
 std::optional<ArmyRef> TransformerArmy(map::NewMapGame& g, game::TownState& t, bool garrisonSelected) {
     std::optional<ArmyRef> a;
@@ -87,7 +95,7 @@ std::optional<int32_t> DeathCreatureAt(const game::HeroTables* tables, int32_t t
 }
 
 bool TransformerSacrifice(Transformer& t, const game::HeroTables* tables) {
-    std::array<int32_t, 7> death{};
+    std::array<int32_t, game::kArmySlotCount> death{};
     for (size_t i = 0; i < t.types.size(); ++i) {
         if (t.types[i] == -1) continue;
         const std::optional<int32_t> d = DeathCreatureAt(tables, t.types[i]);

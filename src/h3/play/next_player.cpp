@@ -45,7 +45,8 @@ constexpr uint32_t kRecordLocal = 0xe1, kRecordDeathCountDown = 0x3d;  // player
 // playerData +0xe1: the player plays on this machine (the save's record; the model does not own it).
 bool IsLocal(const GameState& st, int32_t p) { return st.rest.players[size_t(p)].raw[kRecordLocal] != 0; }
 bool IsLocalHuman(const GameState& st, int32_t p) {
-    return p >= 0 && p < map::kPlayerCount && st.game.players[size_t(p)].human && IsLocal(st, p);
+    const model::Game m = model::GameOf(st.game);
+    return m.IsPlayer(p) && m.PlayerAt(p).IsHuman() && IsLocal(st, p);
 }
 
 // The overlaid player (h3/map/overlaid_player.h): g_currentPlayer = &m_players[p] for p outside 0..7 reads the game
@@ -175,9 +176,7 @@ struct Turn {
     // sRand's seed as the turn's level world left it (a level-up of the events' buildings).
     ~Turn() { st.game.lastSeed = w.lev.lastSeed; }
     // The death countdowns the checks changed (playerData +0x3d) back into the state.
-    void Keep() {
-        for (int q = 0; q < 8; ++q) st.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
-    }
+    void Keep() { KeepDeathCountdowns(st, w.es); }
     GameState& st;
     const TurnData& data;
     AiTurnHooks& ai;
@@ -497,6 +496,40 @@ void ClearEventRecords(NewMapGame& g, int32_t player) {
 
 void TurnOnAiMusicAtOpen(map::NewMapGame& g) { TurnOnAiMusic(g); }
 
+int32_t NextOfKind(const model::Game& g, int32_t pos, bool human) {
+    const int32_t count = g.PlayerCount();
+    while (++pos < count) {
+        const model::Player p = g.PlayerAt(pos);
+        if (!p.IsDead() && p.IsHuman() == human) break;
+    }
+    return pos < count ? pos : count;
+}
+
+int AdvanceTurn(const model::Game& g, int32_t prev, const std::function<int()>& newDay, int32_t& next) {
+    const int32_t count = g.PlayerCount();
+    bool lastWasHuman = g.PlayerAt(prev).IsHuman();
+    int32_t pos = prev;
+    do {
+        pos = NextOfKind(g, pos, lastWasHuman);
+        if (pos == count) {
+            lastWasHuman = !lastWasHuman;
+            if (lastWasHuman && newDay) {
+                const int v = newDay();
+                if (v != 0) return v;
+            }
+            pos = -1;
+        }
+    } while (pos == -1);
+    next = pos;
+    return 0;
+}
+
+int32_t FirstHuman(const model::Game& g) {
+    int32_t p = 0;
+    while (p < g.PlayerCount() && !g.PlayerAt(p).IsHuman()) ++p;
+    return p;
+}
+
 std::string PlayerTurnText(GameState& st, const TurnData& data, AiSession& session, AiTurnHooks& ai, int32_t p) {
     Turn t(st, data, session, ai, p);
     const std::string name = game::GetPlayerName(st.game, p, t.w.vc);
@@ -523,9 +556,9 @@ std::optional<std::string> RecordTurnText(GameState& st, const TurnData& data, A
 }
 
 bool SetupFirstPlayer(GameState& st, const TurnData& data, AiSession& session, int32_t* playerTurn) {
-    int32_t p = 0;
-    while (p < map::kPlayerCount && !st.game.players[size_t(p)].human) ++p;
-    if (p == map::kPlayerCount) return false;
+    const model::Game m = model::GameOf(st.game);
+    const int32_t p = FirstHuman(m);
+    if (p == m.PlayerCount()) return false;
     st.currentPlayer = p;
     if (playerTurn) *playerTurn = p;
     // g_mapVisibilityBit of getLocalPlayerGamePos: in a hot seat game the new current player (human), else
@@ -970,50 +1003,45 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
         }
         g.players[size_t(prev)].currentHero = -1;
     }
-    // The next player of the same kind; past the last one the other kind, perDay before the humans again.
-    // The bound is 8 (cmp ecx, 8 at 0x4c717e and 0x4c71aa), not game +0x1f634 (homm3-decomp's g_mapHeaderPlayerCount).
-    const int32_t count = map::kPlayerCount;
-    bool lastWasHuman = g.players[size_t(prev)].human != 0;
-    int32_t pos = prev;
-    do {
-        while (++pos < count)
-            if (!g.isDead[size_t(pos)] && (g.players[size_t(pos)].human != 0) == lastWasHuman) break;
-        if (pos == count) {
-            lastWasHuman = !lastWasHuman;
-            if (lastWasHuman) {
-                dc.currentPlayer = count;  // g_netLocalGamePos stands at the player count during perDay
-                dc.activePlayer = true;
-                if (adv::PerDay(g, dc) != 0) {
-                    hooks.failed = "perDay";
+    // The next player of the same kind; past the last one the other kind, perDay before the humans again
+    // (AdvanceTurn). The bound is the player count (cmp ecx, 8 at 0x4c717e and 0x4c71aa: the classic 8), not
+    // game +0x1f634 (homm3-decomp's g_mapHeaderPlayerCount).
+    const model::Game m = model::GameOf(g);
+    const int32_t count = m.PlayerCount();
+    auto newDay = [&]() -> int {
+        dc.currentPlayer = count;  // g_netLocalGamePos stands at the player count during perDay
+        dc.activePlayer = true;
+        if (adv::PerDay(g, dc) != 0) {
+            hooks.failed = "perDay";
+            return kNotReproduced;
+        }
+        dayPassed = true;
+        if (data.remoteOn) {
+            // A network game: m_mapHeader.m_lossCondition.checkForTimeLimitExpired() and checkEndGame(0) right after
+            // perDay (g_currentPlayer is still the player whose turn ended); g_gameOver ends nextPlayer here. A host's
+            // hook replaces them (the tests' recorders).
+            if (hooks.netEndGameChecks) {
+                if (hooks.netEndGameChecks()) return kStop;
+            } else {
+                Turn t(st, data, session, ai, prev);
+                // g_netLocalGamePos is 8 here (the loop's end, 0x4c717d..0x4c71b5: the loss's loser and checkEndGame's
+                // local player); g_currentPlayer is still the old player's record.
+                t.w.oc.localPlayer = count;
+                t.w.vc.currentPlayer = prev;
+                game::CheckForTimeLimitExpired(g, t.w.vc);
+                const int ended = game::CheckEndGame(g, 0, t.w.vc);
+                t.Keep();
+                if (ended != 0) {
+                    hooks.failed = "checkEndGame after perDay";
                     return kNotReproduced;
                 }
-                dayPassed = true;
-                if (data.remoteOn) {
-                    // A network game: m_mapHeader.m_lossCondition.checkForTimeLimitExpired() and checkEndGame(0)
-                    // right after perDay (g_currentPlayer is still the player whose turn ended); g_gameOver ends
-                    // nextPlayer here. A host's hook replaces them (the tests' recorders).
-                    if (hooks.netEndGameChecks) {
-                        if (hooks.netEndGameChecks()) return kStop;
-                    } else {
-                        Turn t(st, data, session, ai, prev);
-                        // g_netLocalGamePos is 8 here (the loop's end, 0x4c717d..0x4c71b5: the loss's loser and
-                        // checkEndGame's local player); g_currentPlayer is still the old player's record.
-                        t.w.oc.localPlayer = count;
-                        t.w.vc.currentPlayer = prev;
-                        game::CheckForTimeLimitExpired(g, t.w.vc);
-                        const int ended = game::CheckEndGame(g, 0, t.w.vc);
-                        t.Keep();
-                        if (ended != 0) {
-                            hooks.failed = "checkEndGame after perDay";
-                            return kNotReproduced;
-                        }
-                        if (t.w.es.gameOver) return kStop;
-                    }
-                }
+                if (t.w.es.gameOver) return kStop;
             }
-            pos = -1;
         }
-    } while (pos == -1);
+        return 0;
+    };
+    int32_t pos = -1;
+    if (const int v = AdvanceTurn(m, prev, newDay, pos); v != 0) return v;
     // The solo mode's question (weekSave: perDay ran in this call).
     if (hooks.goSolo && *hooks.goSolo && dayPassed && (!data.remoteOn || data.numHumanPlayers == 1)) {
         if (hooks.autosave) hooks.autosave(prev);  // saveGame(the autosave's name, 1, 0, 1, 0) between the rollover texts
@@ -1022,7 +1050,7 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
         constexpr int32_t kDialogReturnDecline = 0x7806;
         if (answer == kDialogReturnDecline) {
             const int32_t solo = hooks.soloPos ? *hooks.soloPos : -1;
-            if (solo < 0 || solo >= map::kPlayerCount) {
+            if (!m.IsPlayer(solo)) {
                 hooks.failed = "nextPlayer: the solo seat past the players";
                 return kNotReproduced;
             }
@@ -1049,32 +1077,36 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
         h.maxMovement = h.movement = *m;
         return mod::RecordAfterRefill(h, *m, *data.ai->tables, hw);  // SoD_SP: 0x4c70b0, 0x4c7103, 0x4c717b
     };
-    const map::PlayerState& ps = g.players[size_t(p)];
-    // heroes[i] / townIds[i] unchecked: a hacked count reads the record's next fields (player_record.h). The loops
-    // change the heroes: an unknown slot is refused before the first.
-    if (!map::PlayerHeroesReadable(p, ps.heroCount) || !map::PlayerTownsReadable(p, g.playerTowns[size_t(p)].count)) {
+    const model::Player pl = m.PlayerAt(p);
+    // heroes[i] / townIds[i] unchecked: a count past the list's slots (a hacked save) reads playerData's next fields
+    // (model::Player::HeroAt / TownAt, player_record.h). The loops change the heroes: an unknown slot is refused before
+    // the first.
+    if (m.IsClassic() && (!map::PlayerHeroesReadable(p, pl.HeroCount()) || !map::PlayerTownsReadable(p, pl.TownCount()))) {
         hooks.failed = "nextPlayer: a hero or town slot past the known record";
         return kNotReproduced;
     }
-    for (int i = 0; i < ps.heroCount; ++i) {
-        const std::optional<int32_t> slot = map::PlayerHeroAt(ps.heroes, p, i);
-        if (!slot || !refill(*slot)) {
+    for (int i = 0; i < pl.HeroCount(); ++i) {
+        const std::optional<int32_t> id = pl.HeroAt(i);
+        if (!id) {
+            hooks.failed = "nextPlayer: a hero list entry past the slots";
+            return kNotReproduced;
+        }
+        if (!refill(*id)) {
             hooks.failed = "getMobility";
             return kNotReproduced;
         }
     }
-    for (int32_t id : ps.tavernHeroes)
+    for (int32_t id : pl.TavernHeroes())
         if (id != -1 && !refill(id)) {
             hooks.failed = "getMobility";
             return kNotReproduced;
         }
-    const map::PlayerTowns& pt = g.playerTowns[size_t(p)];
-    for (int i = 0; i < pt.count; ++i) {
+    for (int i = 0; i < pl.TownCount(); ++i) {
         // getTown(id): -1 is NULL and the garrison's read faults (GOG 0x4c7473); another id past the towns reads
         // unknown memory. A hacked save's town list: refused.
-        const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, p, i);
-        const int32_t townId = slot ? *slot : -1;
-        if (townId < 0 || size_t(townId) >= g.towns.size()) {
+        const std::optional<int32_t> entry = pl.TownAt(i);
+        const int32_t townId = entry ? *entry : -1;
+        if (!entry || !m.IsTown(townId)) {
             hooks.failed = "nextPlayer: a town list entry past the towns";
             return kNotReproduced;
         }

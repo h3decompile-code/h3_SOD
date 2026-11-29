@@ -55,11 +55,11 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
     // name is "") with the guards' total before the battle (armyGroup::getCreatureTotal: the counts of the used slots).
     int32_t leader = -1, guardTotal = 0;
     const std::vector<game::CreatureInfo>& creatures = *w.own->tables->creatures;
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < game::kArmySlotCount; ++i)
         if (bank.guards.types[i] != -1) guardTotal = int32_t(uint32_t(guardTotal) + uint32_t(bank.guards.counts[i]));
     if (humanPlayer) {
         int32_t best = 0;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < game::kArmySlotCount; ++i) {
             const int32_t type = bank.guards.types[i];
             if (type == -1) continue;
             // akCreatureTypeTraits[type] without a range check: a type past the table reads other data.
@@ -76,13 +76,13 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
     g.rng.Seed(uint32_t(seed));  // sRand
     w.level->lastSeed = uint32_t(seed);  // the visit keeps sRand's seed in the level world (DispatchEvent)
     combat::AiArmy a;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         a.types[size_t(i)] = bank.guards.types[i];
         a.counts[size_t(i)] = bank.guards.counts[i];
     }
     int winner = 0;
     if (DoCombat(-1, -1, -1, a, seed, winner, false, true) != 0) return kNotReproduced;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         bank.guards.types[i] = a.types[size_t(i)];
         bank.guards.counts[i] = a.counts[size_t(i)];
     }
@@ -104,9 +104,9 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
             list.emplace_back(8, art);
             names.push_back(FormatName(Event(45), ArtifactName(art)));
         }
-        for (int j = 0; j <= 6; ++j) {
+        for (int j = 0; j <= kLastResource; ++j) {
             if (bank.resources[size_t(j)] <= 0) continue;
-            list.emplace_back(j == 6 && !bank.artifacts.empty() ? 0x24 : j, bank.resources[size_t(j)]);
+            list.emplace_back(j == kGold && !bank.artifacts.empty() ? 0x24 : j, bank.resources[size_t(j)]);
             names.push_back(FormatCountName("%d %s", bank.resources[size_t(j)], w.texts->resources[size_t(j)]));
         }
         // rewardStrings[0] of an empty vector: the original reads through its NULL begin.
@@ -132,9 +132,9 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
         const int32_t type = bank.rewardType;
         // armyGroup::add(type, count, -1): the stack of the type, else the first empty slot.
         int slot = -1;
-        for (int k = 0; k < 7 && slot == -1; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
             if (h.armyTypes[k] == type) slot = k;
-        for (int k = 0; k < 7 && slot == -1; ++k)
+        for (int k = 0; k < game::kArmySlotCount && slot == -1; ++k)
             if (h.armyTypes[k] == -1) slot = k;
         if (slot != -1) {
             h.armyTypes[slot] = type;

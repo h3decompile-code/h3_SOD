@@ -28,6 +28,9 @@ struct SystemOptionsWorld {
     // not compressed, guaranteed.
     std::function<void(int32_t quickCombat)> setLocalQuickCombat;
     std::function<void(const uint8_t* msg, uint32_t size, int32_t toWho, bool compress, bool guaranteed)> transmit;
+    // The mod version's Mods button (not the original's): shown when set, it opens the Mods window
+    // (h3/ui/mods/mods_window.h) over this one.
+    std::function<void()> openMods;
 };
 
 class SystemOptionsWindow : public AdvPopup {
@@ -40,6 +43,7 @@ public:
         kQuickCombat = 237, kVideoSubtitles = 238, kVideoLow = 239, kVideoHigh = 240, kTownOutlines = 241,
         kAnimateSpellbook = 242,
     };
+    enum : int { kMods = 250 };  // the mod version's Mods button (SystemOptionsWorld::openMods)
     SystemOptionsWindow(ScreenWorld& world, SystemOptionsWorld& options);
     ~SystemOptionsWindow() override;
     void DoModal(bool fadeIn) override;

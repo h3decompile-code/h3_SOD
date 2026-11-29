@@ -3,6 +3,7 @@
 
 #include <memory>
 
+#include "h3/adv/adv_ids.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/game/town_data.h"
 #include "h3/map/h3m_place.h"
@@ -21,14 +22,22 @@ namespace {
 
 using map::kNotReproduced;
 
-constexpr int kFort = 7, kCitadel = 8, kCastle = 9, kGrail = 26, kSummoningPortal = 22, kFirstDwelling = 30,
-              kFirstUpgradedDwelling = 37;
-constexpr int32_t kInferno = 3, kDungeon = 5;
-constexpr int32_t kHeroObject = 34, kEvent = 26, kRandomMonster = 71, kMonster = 54, kHole = 124;
-constexpr int32_t kFountainOfFortune = 30, kMagicSpring = 48, kMysticalGarden = 55, kRefugeeCamp = 78,
-                  kWaterWheel = 109, kWindmill = 112;
-constexpr uint16_t kEntrance = 0x1000, kCanDig = 0x40;
-constexpr uint32_t kTavernKeepBit = 0x20000;  // hero flags (+0x105) bit 17: the hero stays in the tavern
+using content::BuildingId;
+using content::ObjectType;
+using content::Raw;
+constexpr int kFort = Raw(BuildingId::Fort), kCitadel = Raw(BuildingId::Citadel), kCastle = Raw(BuildingId::Castle),
+              kGrail = Raw(BuildingId::Grail), kSummoningPortal = Raw(BuildingId::DungeonPortalOfSummoning),
+              kFirstDwelling = Raw(BuildingId::Dwelling1), kFirstUpgradedDwelling = Raw(BuildingId::Dwelling1Upgraded);
+constexpr int32_t kInferno = Raw(content::TownType::Inferno), kDungeon = Raw(content::TownType::Dungeon);
+constexpr int32_t kConflux = Raw(content::TownType::Conflux);
+constexpr int32_t kHeroObject = Raw(ObjectType::Hero), kEvent = Raw(ObjectType::Event),
+                  kRandomMonster = Raw(ObjectType::RandomMonster), kMonster = Raw(ObjectType::Monster),
+                  kHole = Raw(ObjectType::Hole);
+constexpr int32_t kFountainOfFortune = Raw(ObjectType::FountainOfFortune), kMagicSpring = Raw(ObjectType::MagicSpring),
+                  kMysticalGarden = Raw(ObjectType::MysticalGarden), kRefugeeCamp = Raw(ObjectType::RefugeeCamp),
+                  kWaterWheel = Raw(ObjectType::WaterWheel), kWindmill = Raw(ObjectType::Windmill);
+constexpr uint16_t kEntrance = cell_flag::kTrigger, kCanDig = cell_flag::kPassable;
+constexpr uint32_t kTavernKeepBit = hero_flag::kInTavern;  // bit 17: the hero stays in the tavern
 
 bool Has(uint64_t mask, int bit) { return (mask >> bit) & 1; }
 
@@ -70,6 +79,7 @@ const game::CreatureInfo* Creature(const std::vector<game::CreatureInfo>& t, int
 
 // A town type 0..8 (MOVSX of +0x04): the row of the town creature table.
 bool ValidTownType(const game::TownState& t) { return int8_t(t.type) >= 0 && int8_t(t.type) < game::kTownTypeCount; }
+bool ValidTownType(model::Town t) { return int8_t(t.Type()) >= 0 && int8_t(t.Type()) < game::kTownTypeCount; }
 
 // A horde entry as getGrowthRate reads the table 0x6887f0 (0x687810): 4 records of 8 bytes per town ({creature, bonus,
 // level}), the base and upgraded halves of the two Horde records.
@@ -85,6 +95,19 @@ const game::HeroState* HeroAt(const std::vector<game::HeroState>& heroes, int32_
         return nullptr;
     }
     return &heroes[size_t(i)];
+}
+
+// The same on the facade: the game's i-th hero, nullopt (and bad) past the heroes.
+std::optional<model::Hero> HeroOf(const model::Game& g, int32_t i, bool& bad) {
+    if (!g.IsHero(i)) {
+        bad = true;
+        return std::nullopt;
+    }
+    return g.HeroAt(i);
+}
+bool Wields(model::Hero h, int32_t artifact, const game::HeroTables& t) {
+    const model::Span<game::HeroArtifact> body = h.Body();
+    return game::WearsArtifact(body.begin(), body.size(), artifact, t);
 }
 
 int Stop(WeekContext& ctx, const char* step) {
@@ -117,88 +140,95 @@ GrowthWorld GrowthOf(map::NewMapGame& g, const map::NewMapContext& nc) {
     w.creatures = nc.tables->creatures;
     w.townConstants = nc.townConstants;
     w.tables = nc.tables;
-    w.heroes = &g.heroes;
-    w.towns = &g.towns;
-    w.players = &g.players;
-    w.playerTowns = &g.playerTowns;
+    w.game = model::GameOf(g);
     w.body = &g.map.map.body;
     return w;
 }
 
 }  // namespace
 
-std::optional<bool> HasGivenArtifact(int32_t player, int32_t artifact, const GrowthWorld& w) {
-    if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-    const map::PlayerState& p = (*w.players)[size_t(player)];
-    const map::PlayerTowns& pt = (*w.playerTowns)[size_t(player)];
+std::optional<bool> HasGivenArtifact(const model::Game& g, int32_t player, int32_t artifact, const game::HeroTables& t) {
+    if (!g.IsPlayer(player)) return std::nullopt;
+    const model::Player p = g.PlayerAt(player);
     bool bad = false;
-    // Both lists up to their counts unchecked: a hacked count reads the record's next fields (player_record.h).
-    for (int i = 0; i < p.heroCount; ++i) {
-        const std::optional<int32_t> id = map::PlayerHeroAt(p.heroes, player, i);
+    for (int i = 0; i < p.HeroCount(); ++i) {
+        const std::optional<int32_t> id = p.HeroAt(i);  // past the list's slots: playerData's next fields (player_record.h)
         if (!id) return std::nullopt;
-        const game::HeroState* h = HeroAt(*w.heroes, *id, bad);
+        const std::optional<model::Hero> h = HeroOf(g, *id, bad);
         if (bad) return std::nullopt;
-        if (game::WearsArtifact(*h, artifact, *w.tables)) return true;
+        if (Wields(*h, artifact, t)) return true;
     }
-    for (int i = 0; i < pt.count; ++i) {
-        const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, player, i);
-        if (!slot) return std::nullopt;
-        const int32_t ti = *slot;
-        if (ti < 0 || size_t(ti) >= w.towns->size()) return std::nullopt;
-        const int32_t gh = (*w.towns)[size_t(ti)].garrisonHero;
+    for (int i = 0; i < p.TownCount(); ++i) {
+        const std::optional<int32_t> ti = p.TownAt(i);
+        if (!ti || !g.IsTown(*ti)) return std::nullopt;
+        const int32_t gh = g.TownAt(*ti).GarrisonHero();
         if (gh < 0) continue;
-        const game::HeroState* h = HeroAt(*w.heroes, gh, bad);
+        const std::optional<model::Hero> h = HeroOf(g, gh, bad);
         if (bad) return std::nullopt;
-        if (game::WearsArtifact(*h, artifact, *w.tables)) return true;
+        if (Wields(*h, artifact, t)) return true;
     }
     return false;
 }
 
-std::optional<int32_t> LegionBonus(const game::TownState& t, int32_t level, const GrowthWorld& w) {
+std::optional<bool> HasGivenArtifact(int32_t player, int32_t artifact, const GrowthWorld& w) {
+    return HasGivenArtifact(w.game, player, artifact, *w.tables);
+}
+
+std::optional<int32_t> LegionBonus(model::Town t, int32_t level, const GrowthWorld& w) {
     const int32_t piece = level % 7 + 1;  // 1..7: the pieces 2..6 are artifacts 118..122
     bool bad = false;
-    const game::HeroState* garrison = t.garrisonHero >= 0 ? HeroAt(*w.heroes, t.garrisonHero, bad) : nullptr;
-    const game::HeroState* visitor = nullptr;
-    if (t.visitingHero >= 0) {
-        visitor = HeroAt(*w.heroes, t.visitingHero, bad);
-    } else {
+    std::optional<model::Hero> garrison, visitor;
+    if (t.GarrisonHero() >= 0) garrison = HeroOf(w.game, t.GarrisonHero(), bad);
+    if (t.VisitingHero() >= 0) {
+        visitor = HeroOf(w.game, t.VisitingHero(), bad);
+    } else if (const game::TownState* c = t.Classic(); c && w.body) {
         // The hero standing in the entrance cell (the type_point of x, y, z & 0xf).
         const map::MapBody& m = *w.body;
-        const int64_t i = (int64_t(t.z & 0xf) * m.size + t.y) * m.size + t.x;
+        const int64_t i = (int64_t(c->z & 0xf) * m.size + c->y) * m.size + c->x;
         if (i < 0 || i >= int64_t(m.cells.size())) return std::nullopt;
-        const map::MapCell& c = m.cells[size_t(i)];
-        if (c.objectType == kHeroObject && int32_t(c.setup) != -1) visitor = HeroAt(*w.heroes, int32_t(c.setup), bad);
+        const map::MapCell& cell = m.cells[size_t(i)];
+        if (cell.objectType == kHeroObject && int32_t(cell.setup) != -1)
+            visitor = HeroOf(w.game, int32_t(cell.setup), bad);
     }
     if (piece < 2 || piece > 6) return 0;  // the hero pointers are not dereferenced
     if (bad) return std::nullopt;
     const int32_t art = 118 + piece - 2;
     const int32_t each = 7 - piece;  // 5, 4, 3, 2, 1
     int32_t n = 0;
-    if (garrison && game::WearsArtifact(*garrison, art, *w.tables)) n += each;
-    if (visitor && game::WearsArtifact(*visitor, art, *w.tables)) n += each;
+    if (garrison && Wields(*garrison, art, *w.tables)) n += each;
+    if (visitor && Wields(*visitor, art, *w.tables)) n += each;
     return n;
 }
+std::optional<int32_t> LegionBonus(const game::TownState& t, int32_t level, const GrowthWorld& w) {
+    return LegionBonus(model::Town::Of(t), level, w);
+}
 
-std::optional<int32_t> CastleGrowthBonus(const game::TownState& t, int32_t creature, const GrowthWorld& w) {
-    const bool castle = game::IsBuildingBuilt(t, kCastle, false);
-    if (!castle && !game::IsBuildingBuilt(t, kCitadel, false)) return 0;
+std::optional<int32_t> CastleGrowthBonus(model::Town t, int32_t creature, const GrowthWorld& w) {
+    const bool castle = t.BuiltBit(kCastle);
+    if (!castle && !t.BuiltBit(kCitadel)) return 0;
     const game::CreatureInfo* cr = Creature(*w.creatures, creature);
     if (!cr) return std::nullopt;
     return castle ? cr->grow : cr->grow / 2;
 }
+std::optional<int32_t> CastleGrowthBonus(const game::TownState& t, int32_t creature, const GrowthWorld& w) {
+    return CastleGrowthBonus(model::Town::Of(t), creature, w);
+}
 
-std::optional<int32_t> AssembledLegionBonus(const game::TownState& t, int32_t dwelling, const GrowthWorld& w) {
-    if (t.owner < 0) return 0;
-    const std::optional<bool> statue = HasGivenArtifact(t.owner, kStatueOfLegion, w);
+std::optional<int32_t> AssembledLegionBonus(model::Town t, int32_t dwelling, const GrowthWorld& w) {
+    if (t.Owner() < 0) return 0;
+    const std::optional<bool> statue = HasGivenArtifact(t.Owner(), kStatueOfLegion, w);
     if (!statue) return std::nullopt;
     if (!*statue) return 0;
-    if (!ValidTownType(t) || dwelling < 0 || dwelling >= 14) return std::nullopt;
-    const int32_t creature = game::kTownCreatures[t.type][dwelling];
+    if (!ValidTownType(t) || dwelling < 0 || dwelling >= game::kTownCreatureCount) return std::nullopt;
+    const int32_t creature = game::kTownCreatures[t.Type()][dwelling];
     const game::CreatureInfo* cr = Creature(*w.creatures, creature);
     if (!cr) return std::nullopt;
     const std::optional<int32_t> castle = CastleGrowthBonus(t, creature, w);
     if (!castle) return std::nullopt;
     return (*castle + cr->grow) / 2;
+}
+std::optional<int32_t> AssembledLegionBonus(const game::TownState& t, int32_t dwelling, const GrowthWorld& w) {
+    return AssembledLegionBonus(model::Town::Of(t), dwelling, w);
 }
 
 std::optional<bool> TownHasGarrison(const game::TownState& t, const std::vector<game::HeroState>& heroes) {
@@ -208,28 +238,29 @@ std::optional<bool> TownHasGarrison(const game::TownState& t, const std::vector<
         if (size_t(t.garrisonHero) >= heroes.size()) return std::nullopt;
         types = heroes[size_t(t.garrisonHero)].armyTypes;
     }
-    for (int k = 0; k < 7; ++k)  // Inlined here: armyGroup::hasCreatures GOG 0x4496a0
+    for (int k = 0; k < game::kArmySlotCount; ++k)  // Inlined here: armyGroup::hasCreatures GOG 0x4496a0
         if (types[k] != -1) return true;
     return false;
 }
 
-std::optional<int16_t> GrowthRate(const game::TownState& t, int32_t level, const GrowthWorld& w) {
-    // Inlined here: town::hasBuilding GOG 0x4305a0 (Has(t.built, ...)).
+std::optional<int16_t> GrowthRate(model::Town t, int32_t level, const GrowthWorld& w) {
+    // Inlined here: town::hasBuilding GOG 0x4305a0 (BuiltBit / BuiltIncludedBit).
     if (level < 0 || level > 14) return std::nullopt;
-    if (!Has(t.builtIncluded, kFirstDwelling + level)) return int16_t(0);
-    if (level < 7 && Has(t.builtIncluded, kFirstUpgradedDwelling + level)) return int16_t(0);
+    if (!t.BuiltIncludedBit(kFirstDwelling + level)) return int16_t(0);
+    if (level < 7 && t.BuiltIncludedBit(kFirstUpgradedDwelling + level)) return int16_t(0);
     if (level == 14 || !ValidTownType(t)) return std::nullopt;
-    const game::CreatureInfo* cr = Creature(*w.creatures, game::kTownCreatures[t.type][level]);
+    const int32_t type = t.Type();
+    const game::CreatureInfo* cr = Creature(*w.creatures, game::kTownCreatures[type][level]);
     if (!cr) return std::nullopt;
     const int32_t grow = cr->grow;
-    const int32_t extra = Has(t.built, kCastle) ? grow : Has(t.built, kCitadel) ? grow / 2 : 0;
+    const int32_t extra = t.BuiltBit(kCastle) ? grow : t.BuiltBit(kCitadel) ? grow / 2 : 0;
     uint32_t g = uint32_t(grow) + uint32_t(extra);
-    if (t.owner >= 0) {
-        const std::optional<bool> legion = HasGivenArtifact(t.owner, kStatueOfLegion, w);
+    if (t.Owner() >= 0) {
+        const std::optional<bool> legion = HasGivenArtifact(t.Owner(), kStatueOfLegion, w);
         if (!legion) return std::nullopt;
         int32_t statue = 0;
         if (*legion) {
-            const int32_t e = Has(t.built, kCastle) ? grow : game::IsBuildingBuilt(t, kCitadel, false) ? grow / 2 : 0;
+            const int32_t e = t.BuiltBit(kCastle) ? grow : t.BuiltBit(kCitadel) ? grow / 2 : 0;
             statue = (e + grow) / 2;
         }
         const std::optional<int32_t> pieces = LegionBonus(t, level, w);
@@ -239,29 +270,36 @@ std::optional<int16_t> GrowthRate(const game::TownState& t, int32_t level, const
     const game::TownConstants& c = *w.townConstants;
     for (int k = 0; k < 4; ++k) {
         int16_t bonus, hordeLevel;
-        HordeEntry(c, t.type, k, bonus, hordeLevel);
-        if (Has(t.builtIncluded, c.hordeBuildings[k]) && hordeLevel == int16_t(level)) {
+        HordeEntry(c, type, k, bonus, hordeLevel);
+        if (t.BuiltIncludedBit(c.hordeBuildings[k]) && hordeLevel == int16_t(level)) {
             g += uint32_t(uint16_t(bonus));
             break;
         }
     }
-    g += uint32_t(uint16_t(uint32_t(t.dwellingBonus[level])));
-    if (Has(t.builtIncluded, kGrail)) g += uint32_t(int32_t(int16_t(uint16_t(g))) / 2);
+    g += uint32_t(uint16_t(uint32_t(t.DwellingBonus()[size_t(level)])));
+    if (t.BuiltIncludedBit(kGrail)) g += uint32_t(int32_t(int16_t(uint16_t(g))) / 2);
     return int16_t(uint16_t(g));
 }
+std::optional<int16_t> GrowthRate(const game::TownState& t, int32_t level, const GrowthWorld& w) {
+    return GrowthRate(model::Town::Of(t), level, w);
+}
 
-int IncreasePopulation(game::TownState& t, int32_t creature1, int32_t creature2, int32_t bonus, const GrowthWorld& w) {
+int IncreasePopulation(model::Town t, int32_t creature1, int32_t creature2, int32_t bonus, const GrowthWorld& w) {
+    const model::Span<int16_t> recruits = t.Recruits();
     for (int level = 0; level < 14; ++level) {
         const std::optional<int16_t> rate = GrowthRate(t, level, w);
         if (!rate) return kNotReproduced;
         if (*rate <= 0) continue;
         uint32_t g = uint32_t(int32_t(*rate));
-        const int32_t c = game::kTownCreatures[t.type][level];  // the type is valid: GrowthRate checked it
+        const int32_t c = game::kTownCreatures[t.Type()][level];  // the type is valid: GrowthRate checked it
         if (c == creature1 || c == creature2) g += uint32_t(bonus);
-        if (t.owner == -1) g = uint32_t(int32_t(int16_t(uint16_t(g))) / 2);
-        t.recruits[level] = int16_t(uint16_t(uint32_t(uint16_t(t.recruits[level])) + g));
+        if (t.Owner() == -1) g = uint32_t(int32_t(int16_t(uint16_t(g))) / 2);
+        recruits[size_t(level)] = int16_t(uint16_t(uint32_t(uint16_t(recruits[size_t(level)])) + g));
     }
     return 0;
+}
+int IncreasePopulation(game::TownState& t, int32_t creature1, int32_t creature2, int32_t bonus, const GrowthWorld& w) {
+    return IncreasePopulation(model::Town::Of(t), creature1, creature2, bonus, w);
 }
 
 bool GrowGenerator(map::Dwelling& d, const std::vector<game::CreatureInfo>& creatures) {
@@ -330,18 +368,18 @@ int GiveTroopsToNeutralTown(game::TownState& t, const NeutralTroopsWorld& w) {
     const int32_t base = game::kTownCreatures[t.type][level];
     const int32_t upgrade = game::kTownCreatures[t.type][level + 7];
     int32_t total = 0;  // armyGroup::getCreatureTotal
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < game::kArmySlotCount; ++k)
         if (types[k] == upgrade) total = int32_t(uint32_t(total) + uint32_t(counts[k]));
     const int32_t creature = total != 0 ? upgrade : base;
     const game::CreatureInfo* cr = Creature(*w.creatures, creature);
     if (!cr) return kNotReproduced;
     const int32_t grow = cr->grow;
     bool canJoin = false;  // armyGroup::canJoin
-    for (int k = 0; k < 7 && !canJoin; ++k) canJoin = types[k] == creature || types[k] == -1;
+    for (int k = 0; k < game::kArmySlotCount && !canJoin; ++k) canJoin = types[k] == creature || types[k] == -1;
     if (!canJoin) {
         int32_t weakest = -1;
         int32_t value = int32_t(uint32_t(cr->aiValue) * uint32_t(grow));
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             const game::CreatureInfo* o = Creature(*w.creatures, types[k]);
             if (!o) return kNotReproduced;  // no slot is empty here
             const int32_t v = int32_t(uint32_t(o->aiValue) * uint32_t(counts[k]));
@@ -360,7 +398,7 @@ int GiveTroopsToNeutralTown(game::TownState& t, const NeutralTroopsWorld& w) {
         r = int32_t(r) < grow ? int16_t(0) : int16_t(uint16_t(uint32_t(uint16_t(r)) - uint32_t(grow)));
     }
     if (creature != upgrade && w.rng->Range(1, 100) <= 5)
-        for (int k = 0; k < 7; ++k)
+        for (int k = 0; k < game::kArmySlotCount; ++k)
             if (types[k] == creature) types[k] = upgrade;
     return 0;
 }
@@ -433,7 +471,7 @@ int PerWeek(map::NewMapGame& g, WeekContext& ctx) {
             for (int32_t i = last; i >= 0; --i) {
                 const game::CreatureInfo& cr = creatures[size_t(i)];
                 if (skipped(i) || cr.town == -1 || cr.level < 0) continue;
-                if (roe && cr.town == 8) continue;
+                if (roe && cr.town == kConflux) continue;
                 if (k-- <= 0) {
                     chosen = i;
                     break;
@@ -566,7 +604,7 @@ int PerWeek(map::NewMapGame& g, WeekContext& ctx) {
     }
 
     for (game::HeroState& h : g.heroes)
-        if (h.flags & 2) h.flags -= 2;
+        if (h.flags & hero_flag::kStables) h.flags -= hero_flag::kStables;
 
     // The rumour.
     {
@@ -695,7 +733,7 @@ int PerMonth(map::NewMapGame& g, WeekContext& ctx) {
                     if (i < 0 || i >= int64_t(m.cells.size())) return Stop(ctx, "new monsters");
                     {
                         const map::MapCell& c = m.cells[size_t(i)];
-                        if ((c.flags & kEntrance) || !(c.flags & kCanDig) || c.terrain == 8 || c.terrain == 9 ||
+                        if ((c.flags & kEntrance) || !(c.flags & kCanDig) || c.terrain == kTerrainWater || c.terrain == kTerrainRock ||
                             c.objectType == kEvent)
                             continue;
                     }

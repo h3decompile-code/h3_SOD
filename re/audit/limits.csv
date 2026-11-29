@@ -21,9 +21,9 @@ app,src/app/adventure.cpp,2383,Game::Run,players,Limits::players,8,literal,ui,re
 app,src/app/adventure.cpp,2592,Game::NetSync,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (int p = 0; p < 8; ++p) {
 app,src/app/adventure.cpp,2621,Game::NetSyncBack,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (int p = 0; p < 8; ++p) {
 app,src/app/adventure.cpp,2947,RunAdventure,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,"const std::array<uint8_t, 8> local = app.world.playerIsLocal;"
-app,src/app/app.cpp,154,App::Run,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (size_t p = 0; p < 8; ++p) lobbyWorld.playerRecords[p] = &state.rest.players[p].raw;
-app,src/app/app.cpp,542,App::TurnWorld,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,w.hasCurrentPlayer = gameReady && p >= 0 && p < 8;
-app,src/app/app.cpp,611,App::QuickViews,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (int p = 0; p < 8; ++p)
+app,src/app/app.cpp,155,App::Run,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (size_t p = 0; p < 8; ++p) lobbyWorld.playerRecords[p] = &state.rest.players[p].raw;
+app,src/app/app.cpp,560,App::TurnWorld,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,w.hasCurrentPlayer = gameReady && p >= 0 && p < 8;
+app,src/app/app.cpp,629,App::QuickViews,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (int p = 0; p < 8; ++p)
 app,src/app/campaign.cpp,398,App::RestartGame,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,if (!pos || *pos < 0 || *pos > 7) {
 app,src/app/campaign.cpp,409,App::RestartGame,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,"const std::array<h3::map::PlayerState, 8> saved = g.players;"
 app,src/app/campaign.cpp,410,App::RestartGame,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,"const std::array<uint8_t, 8> savedLocal = world.playerIsLocal;"
@@ -54,6 +54,15 @@ app,src/app/new_game.cpp,220,App::LoadGame,players,Limits::players,8,literal,ui,
 app,src/app/new_game.cpp,247,App::LoadGame,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,if (state.currentPlayer < 0 || state.currentPlayer > 7) {
 app,src/app/new_game.cpp,269,App::LoadGame,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (size_t p = 0; p < 8; ++p) lobby.wasHuman[p] = int32_t(lc.humanFlags[p]);
 app,src/app/oldmain.cpp,478,OldMain,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,for (size_t p = 0; p < 8; ++p) app.state.rest.players[p].raw[0xe1] = app.world.playerIsLocal[p];
+app,src/app/control/game_control.cpp,254,GameControl::HeroDetail,secondary skills,Limits::secondarySkills,28,named,ui,read Limits where the screen can grow; else classic-only,for (int s = 0; s < h3::game::kSecondarySkillCount; ++s)
+app,src/app/control/game_control.cpp,269,GameControl::HeroDetail,artifact slots / backpack,Limits::artifactSlots,19,named,ui,read Limits where the screen can grow; else classic-only,for (int s = 0; s < h3::game::kArtifactSlotCount; ++s) {
+app,src/app/control/game_control.cpp,279,GameControl::HeroDetail,artifact slots / backpack,Limits::artifactSlots,19,named,ui,read Limits where the screen can grow; else classic-only,"const int packCount = std::min<int>(h.backpackCount, h3::game::kBackpackSize);"
+app,src/app/control/game_control.cpp,289,GameControl::HeroDetail,spells,Limits::spells,70,named,ui,read Limits where the screen can grow; else classic-only,for (int s = 0; s < h3::game::kHeroSpellCount; ++s) {
+app,src/app/control/game_control.cpp,307,GameControl::TownSummary,town types,Limits::townTypes,9,literal,ui,read Limits where the screen can grow; else classic-only,"if (t.type < 9) r[""""] = kTownTypeNames[t.type];"
+app,src/app/control/game_control.cpp,329,GameControl::TownDetail,buildings,Limits::buildings,44,named,ui,read Limits where the screen can grow; else classic-only,"if (t.type < 9 && b < h3::game::kBuildingCount) e[""""] = Text(app_.BuildingName(t.type, b));"
+app,src/app/control/game_control.cpp,373,GameControl::PlayersJson,players,Limits::players,8,named,ui,read Limits where the screen can grow; else classic-only,for (int p = 0; p < h3::map::kPlayerCount; ++p) {
+app,src/app/control/game_control.cpp,444,GameControl::RegisterQueries,players,Limits::players,8,named,ui,read Limits where the screen can grow; else classic-only,if (player >= 0 ? owner != player : !(all || (owner >= 0 && owner < h3::map::kPlayerCount))) continue;
+app,src/app/control/game_control.cpp,531,GameControl::RegisterQueries,players,Limits::players,8,named,ui,read Limits where the screen can grow; else classic-only,if (h.owner < 0 || h.owner >= h3::map::kPlayerCount || h.z != z || h.x < x0 || h.x >= x1 || h.y < y0 ||
 adv,src/h3/adv/adv_cheat.cpp,19,,spells,Limits::spells,70,def,const,Limits field (classic value),constexpr int kSpellCount = 70;
 adv,src/h3/adv/adv_cheat.cpp,36,CheckAdvCheatCode,players,Limits::players,8,named,logic,read Limits,if (w.currentPlayer < 0 || w.currentPlayer >= map::kPlayerCount)
 adv,src/h3/adv/adv_cheat.cpp,67,CheckAdvCheatCode,army slots,Limits::armySlots,7,literal,logic,read Limits,for (int slot = 0; slot < 7; ++slot)
@@ -149,9 +158,9 @@ adv,src/h3/adv/ai_end_turn.cpp,392,PurchaseBuilding,buildings,Limits::buildings,
 adv,src/h3/adv/ai_end_turn.cpp,395,PurchaseBuilding,buildings,Limits::buildings,44,named,logic,read Limits,for (int b = 0; b < game::kBuildingCount; ++b)
 adv,src/h3/adv/ai_end_turn.cpp,428,MakeGift,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount || recipient < 0 || recipient >= map::kPlayerCount)
 adv,src/h3/adv/ai_end_turn.cpp,479,AiEndTurn,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
-adv,src/h3/adv/ai_end_turn.cpp,517,AiEndTurn,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
-adv,src/h3/adv/ai_end_turn.cpp,521,AiEndTurn,players,Limits::players,8,named,logic,read Limits,for (int32_t q = 0; q < map::kPlayerCount; ++q)
-adv,src/h3/adv/ai_end_turn.cpp,523,AiEndTurn,players,Limits::players,8,named,logic,read Limits,for (int32_t q = 0; q < map::kPlayerCount; ++q)
+adv,src/h3/adv/ai_end_turn.cpp,506,AiEndTurn,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
+adv,src/h3/adv/ai_end_turn.cpp,510,AiEndTurn,players,Limits::players,8,named,logic,read Limits,for (int32_t q = 0; q < map::kPlayerCount; ++q)
+adv,src/h3/adv/ai_end_turn.cpp,512,AiEndTurn,players,Limits::players,8,named,logic,read Limits,for (int32_t q = 0; q < map::kPlayerCount; ++q)
 adv,src/h3/adv/ai_equip.cpp,21,,artifact slots / backpack,Limits::artifactSlots,19,def,const,Limits field (classic value),"constexpr int kBodySlots = 19, kSwapSlots = 17;"
 adv,src/h3/adv/ai_equip.cpp,36,LastBackpackIndex,artifact slots / backpack,Limits::artifactSlots,19,named,logic,read Limits,for (int slot = game::kBackpackSize; slot--;)
 adv,src/h3/adv/ai_equip.cpp,41,BackpackFull,artifact slots / backpack,Limits::artifactSlots,19,named,logic,read Limits,bool BackpackFull(const HeroState& h) { return int8_t(h.backpackCount) >= game::kBackpackSize; }
@@ -281,16 +290,14 @@ adv,src/h3/adv/ai_player.h,32,,resources,Limits::resources,7,literal,layout,stay
 adv,src/h3/adv/ai_player.h,74,,players,Limits::players,8,literal,record,facade + dynamic in extended storage,"std::array<AiPlayerState, 8>* ai = nullptr;"
 adv,src/h3/adv/ai_player.h,101,,resources,Limits::resources,7,literal,const,read Limits,"int TradeResources(AiTurnContext& c, int32_t player, const int32_t cost[7], int32_t number);"
 adv,src/h3/adv/ai_player.h,105,,resources,Limits::resources,7,literal,const,read Limits,"int CanTradeFor(AiTurnContext& c, int32_t player, const int32_t cost[7]);"
-adv,src/h3/adv/ai_start_turn.cpp,21,HasGivenArtifact,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-adv,src/h3/adv/ai_start_turn.cpp,31,HasGivenArtifact,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (k >= map::kPlayerTownCapacity) return std::nullopt;
-adv,src/h3/adv/ai_start_turn.cpp,45,GarrisonPurchase,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
-adv,src/h3/adv/ai_start_turn.cpp,80,PlaySearchWorld,players,Limits::players,8,literal,logic,read Limits,"const std::array<uint8_t, 8>& keymasters, uint8_t playerBit, int32_t currentPlayer) {"
-adv,src/h3/adv/ai_start_turn.cpp,91,PlaySearchWorld,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) {
-adv,src/h3/adv/ai_start_turn.cpp,153,CheckTowns,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
-adv,src/h3/adv/ai_start_turn.cpp,157,CheckTowns,players,Limits::players,8,named,logic,read Limits,for (int32_t enemy = 0; enemy < map::kPlayerCount; ++enemy) {
-adv,src/h3/adv/ai_start_turn.cpp,176,CheckTowns,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
-adv,src/h3/adv/ai_start_turn.cpp,198,AiStartTurn,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
-adv,src/h3/adv/ai_start_turn.cpp,209,AiStartTurn,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
+adv,src/h3/adv/ai_start_turn.cpp,27,GarrisonPurchase,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
+adv,src/h3/adv/ai_start_turn.cpp,62,PlaySearchWorld,players,Limits::players,8,literal,logic,read Limits,"const std::array<uint8_t, 8>& keymasters, uint8_t playerBit, int32_t currentPlayer) {"
+adv,src/h3/adv/ai_start_turn.cpp,73,PlaySearchWorld,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) {
+adv,src/h3/adv/ai_start_turn.cpp,135,CheckTowns,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
+adv,src/h3/adv/ai_start_turn.cpp,139,CheckTowns,players,Limits::players,8,named,logic,read Limits,for (int32_t enemy = 0; enemy < map::kPlayerCount; ++enemy) {
+adv,src/h3/adv/ai_start_turn.cpp,158,CheckTowns,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
+adv,src/h3/adv/ai_start_turn.cpp,180,AiStartTurn,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
+adv,src/h3/adv/ai_start_turn.cpp,191,AiStartTurn,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
 adv,src/h3/adv/ai_start_turn.h,46,,players,Limits::players,8,literal,const,read Limits,"const std::array<uint8_t, 8>& keymasters, uint8_t playerBit, int32_t currentPlayer);"
 adv,src/h3/adv/ai_town_visit.cpp,59,OwnerTownsOf,players,Limits::players,8,named,logic,read Limits,if (owner < 0 || owner >= map::kPlayerCount) return o;
 adv,src/h3/adv/ai_town_visit.cpp,175,GrailBuildingWin,players,Limits::players,8,named,logic,read Limits,if (local < 0 || local >= map::kPlayerCount) return std::nullopt;
@@ -332,25 +339,7 @@ adv,src/h3/adv/ai_value.cpp,40,QuestIsSatisfied,resources,Limits::resources,7,li
 adv,src/h3/adv/ai_value.h,29,,resources,Limits::resources,7,literal,layout,stay (classic record),"std::array<int32_t, 7> resources{};"
 adv,src/h3/adv/ai_value.h,30,,resources,Limits::resources,7,literal,layout,stay (classic record),"std::array<double, 7> resourceValue{};"
 adv,src/h3/adv/ai_value.h,61,,resources,Limits::resources,7,literal,const,read Limits,"const std::array<int32_t, 7>* ownerResources);"
-adv,src/h3/adv/economy.cpp,37,CreatureTotal,army slots,Limits::armySlots,7,literal,logic,read Limits,"int32_t CreatureTotal(const int32_t (&types)[7], const int32_t (&counts)[7], int32_t creature) {"
-adv,src/h3/adv/economy.cpp,46,NumOfGivenArtifact,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-adv,src/h3/adv/economy.cpp,97,ComputeDailyGold,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-adv,src/h3/adv/economy.cpp,134,CalculateProduction,players,Limits::players,8,named,logic,read Limits,"std::array<map::PlayerState, map::kPlayerCount>& players = *ctx.players;"
-adv,src/h3/adv/economy.cpp,135,CalculateProduction,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p)
-adv,src/h3/adv/economy.cpp,140,CalculateProduction,players,Limits::players,8,named,logic,read Limits,if (owner >= map::kPlayerCount || type < 0) return map::kNotReproduced;
-adv,src/h3/adv/economy.cpp,143,CalculateProduction,players,Limits::players,8,named,logic,read Limits,"std::array<uint8_t, map::kPlayerCount> dragons{};"
-adv,src/h3/adv/economy.cpp,146,CalculateProduction,players,Limits::players,8,named,logic,read Limits,if (t.owner >= map::kPlayerCount || t.type > 8) return map::kNotReproduced;
-adv,src/h3/adv/economy.cpp,149,CalculateProduction,army slots,Limits::armySlots,7,literal,logic,read Limits,for (int k = 0; k < 7; ++k) p.income[size_t(k)] += kSiloIncome[t.type][size_t(k)];
-adv,src/h3/adv/economy.cpp,162,CalculateProduction,army slots,Limits::armySlots,7,literal,logic,read Limits,if (t.mysticPondType < 0 || t.mysticPondType > 6) return map::kNotReproduced;
-adv,src/h3/adv/economy.cpp,167,CalculateProduction,players,Limits::players,8,named,logic,read Limits,for (int i = 0; i < map::kPlayerCount; ++i) {
-adv,src/h3/adv/economy.cpp,190,CalculateProduction,players,Limits::players,8,named,logic,read Limits,if (h.owner < 0 || h.owner >= map::kPlayerCount) return map::kNotReproduced;
-adv,src/h3/adv/economy.cpp,196,CalculateProduction,players,Limits::players,8,named,logic,read Limits,for (int i = 0; i < map::kPlayerCount; ++i)
-adv,src/h3/adv/economy.cpp,209,CalculateProduction,players,Limits::players,8,named,logic,read Limits,for (int i = 0; i < map::kPlayerCount; ++i) {
-adv,src/h3/adv/economy.cpp,220,CalculateProduction,players,Limits::players,8,named,logic,read Limits,for (int i = 0; i < map::kPlayerCount; ++i) {
-adv,src/h3/adv/economy.h,43,,players,Limits::players,8,named,layout,stay (classic record),"std::array<map::PlayerState, map::kPlayerCount>* players = nullptr;"
-adv,src/h3/adv/economy.h,44,,players,Limits::players,8,named,layout,stay (classic record),"const std::array<map::PlayerTowns, map::kPlayerCount>* playerTowns = nullptr;"
-adv,src/h3/adv/economy.h,49,,players,Limits::players,8,named,layout,stay (classic record),"std::array<uint8_t, map::kPlayerCount> isDead{};"
-adv,src/h3/adv/economy.h,50,,players,Limits::players,8,named,layout,stay (classic record),"std::array<int8_t, map::kPlayerCount> handicap{};"
+adv,src/h3/adv/economy.cpp,176,CalculateProduction,army slots,Limits::armySlots,7,literal,logic,read Limits,if (t.MysticPondType() < 0 || t.MysticPondType() > 6) return map::kNotReproduced;
 adv,src/h3/adv/env_sounds.cpp,37,,map size,Limits::maxMapSize,144,def,const,Limits field (classic value),constexpr int32_t kExtraLargeMapWidth = 144;
 adv,src/h3/adv/env_sounds.cpp,118,GetSoundId,army slots,Limits::armySlots,7,literal,logic,read Limits,return type >= 0 && type < 7 ? int32_t(kMineSounds[type]) : kNoEnvSound;
 adv,src/h3/adv/env_sounds.cpp,245,TrimLoopingSounds,map size,Limits::maxMapSize,144,named,logic,read Limits,if (w.mapWidth != kExtraLargeMapWidth) ++maxSoundsAllowed;
@@ -373,20 +362,18 @@ adv,src/h3/adv/menu_cheat.cpp,191,HandleAppSpecificMenuCommands,spells,Limits::s
 adv,src/h3/adv/menu_cheat.cpp,203,HandleAppSpecificMenuCommands,spells,Limits::spells,70,named,logic,read Limits,"for (int spell = 0; spell < kSpellCount; ++spell) game::AddSpell(*hero, spell);"
 adv,src/h3/adv/menu_cheat.cpp,206,HandleAppSpecificMenuCommands,spells,Limits::spells,70,named,logic,read Limits,for (int spell = 0; spell < kSpellCount; ++spell)
 adv,src/h3/adv/menu_cheat.cpp,209,HandleAppSpecificMenuCommands,spells,Limits::spells,70,named,logic,read Limits,for (int spell = 0; spell < kSpellCount; ++spell)
-adv,src/h3/adv/new_day.cpp,38,ResetVisibility,players,Limits::players,8,literal,logic,read Limits,if (player >= 0 && player < 8) {
-adv,src/h3/adv/new_day.cpp,144,IsHumanTeam,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p)
-adv,src/h3/adv/new_day.cpp,151,SpellPointsRestored,secondary skills,Limits::secondarySkills,28,literal,logic,read Limits,const int8_t level = h.secSkill[8];
-adv,src/h3/adv/new_day.cpp,255,PerDay,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p)
-adv,src/h3/adv/new_day.cpp,271,PerDay,army slots,Limits::armySlots,7,literal,logic,read Limits,if (type < 0 || type > 6) return map::kNotReproduced;
+adv,src/h3/adv/new_day.cpp,37,ResetVisibility,players,Limits::players,8,literal,logic,read Limits,if (player >= 0 && player < 8) {
+adv,src/h3/adv/new_day.cpp,143,IsHumanTeam,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p)
+adv,src/h3/adv/new_day.cpp,150,SpellPointsRestored,secondary skills,Limits::secondarySkills,28,literal,logic,read Limits,const int8_t level = h.secSkill[8];
+adv,src/h3/adv/new_day.cpp,255,PerDay,army slots,Limits::armySlots,7,literal,logic,read Limits,if (type < 0 || type > 6) return map::kNotReproduced;
 adv,src/h3/adv/new_week.cpp,71,ValidTownType,town types,Limits::townTypes,9,named,logic,read Limits,bool ValidTownType(const game::TownState& t) { return int8_t(t.type) >= 0 && int8_t(t.type) < game::kTownTypeCount; }
-adv,src/h3/adv/new_week.cpp,130,HasGivenArtifact,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-adv,src/h3/adv/new_week.cpp,336,GiveTroopsToNeutralTown,army slots,Limits::armySlots,7,literal,logic,read Limits,for (int k = 0; k < 7 && !canJoin; ++k) canJoin = types[k] == creature || types[k] == -1;
-adv,src/h3/adv/new_week.cpp,462,PerWeek,heroes,Limits::heroes,156,named,logic,read Limits,"std::array<uint8_t, game::kHeroCount>& heroOwner = g.map.scenario.heroOwner;"
-adv,src/h3/adv/new_week.cpp,475,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) rw.recruits[size_t(p)] = g.players[size_t(p)].tavernHeroes;
-adv,src/h3/adv/new_week.cpp,479,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) {
-adv,src/h3/adv/new_week.cpp,482,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int q = 0; q < map::kPlayerCount; ++q) g.players[size_t(q)].tavernHeroes = rw.recruits[size_t(q)];
-adv,src/h3/adv/new_week.cpp,611,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) {
-adv,src/h3/adv/new_week.h,55,,players,Limits::players,8,named,layout,stay (classic record),"const std::array<map::PlayerTowns, map::kPlayerCount>* playerTowns = nullptr;"
+adv,src/h3/adv/new_week.cpp,72,ValidTownType,town types,Limits::townTypes,9,named,logic,read Limits,bool ValidTownType(model::Town t) { return int8_t(t.Type()) >= 0 && int8_t(t.Type()) < game::kTownTypeCount; }
+adv,src/h3/adv/new_week.cpp,368,GiveTroopsToNeutralTown,army slots,Limits::armySlots,7,literal,logic,read Limits,for (int k = 0; k < 7 && !canJoin; ++k) canJoin = types[k] == creature || types[k] == -1;
+adv,src/h3/adv/new_week.cpp,494,PerWeek,heroes,Limits::heroes,156,named,logic,read Limits,"std::array<uint8_t, game::kHeroCount>& heroOwner = g.map.scenario.heroOwner;"
+adv,src/h3/adv/new_week.cpp,507,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) rw.recruits[size_t(p)] = g.players[size_t(p)].tavernHeroes;
+adv,src/h3/adv/new_week.cpp,511,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) {
+adv,src/h3/adv/new_week.cpp,514,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int q = 0; q < map::kPlayerCount; ++q) g.players[size_t(q)].tavernHeroes = rw.recruits[size_t(q)];
+adv,src/h3/adv/new_week.cpp,643,PerWeek,players,Limits::players,8,named,logic,read Limits,for (int p = 0; p < map::kPlayerCount; ++p) {
 adv,src/h3/adv/object_visit.cpp,27,SetInfoFlag,players,Limits::players,8,literal,logic,read Limits,if (player < 0 || player >= 8) return;
 adv,src/h3/adv/object_visit.cpp,38,MakeTerrainVisible,players,Limits::players,8,literal,logic,read Limits,if (player >= 0 && player < 8) {
 adv,src/h3/adv/object_visit.cpp,62,SetCellVisited,players,Limits::players,8,literal,logic,read Limits,if (player < 0 || player >= 8) return;
@@ -607,8 +594,8 @@ combat,src/h3/combat/ai_targets.h,16,EncodeAiTarget,battle stacks per side,Limit
 combat,src/h3/combat/ai_targets.h,19,DecodeAiTarget,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (v == 0 || v > uint32_t(2 * kStacksPerSide)) return StackRef{};
 combat,src/h3/combat/ai_targets.h,20,DecodeAiTarget,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,"return StackRef{int8_t((v - 1) / kStacksPerSide), int8_t((v - 1) % kStacksPerSide)};"
 combat,src/h3/combat/ai_values.cpp,132,UnitCombatValue,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (side < 0 || side > 1 || b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
-combat,src/h3/combat/ai_values.cpp,174,SideCombatValue,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (side < 0 || side > 1 || b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
-combat,src/h3/combat/ai_values.cpp,195,MakeAiParams,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (b.stackCount[size_t(g)] > kStacksPerSide) return std::nullopt;
+combat,src/h3/combat/ai_values.cpp,175,SideCombatValue,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (side < 0 || side > 1 || b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
+combat,src/h3/combat/ai_values.cpp,196,MakeAiParams,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (b.stackCount[size_t(g)] > kStacksPerSide) return std::nullopt;
 combat,src/h3/combat/attack.cpp,20,ValidRef,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,bool ValidRef(StackRef r) { return r.side >= 0 && r.side <= 1 && r.index >= 0 && r.index < kStacksPerSide; }
 combat,src/h3/combat/attack.cpp,24,FlatRef,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,const int32_t flat = side * kStacksPerSide + index;
 combat,src/h3/combat/attack.cpp,25,FlatRef,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (flat < 0 || flat >= 2 * kStacksPerSide) return std::nullopt;
@@ -752,6 +739,8 @@ combat,src/h3/combat/turn.cpp,13,ValidSlot,battle stacks per side,Limits::stacks
 combat,src/h3/combat/turn.cpp,50,IsWinner,battle stacks per side,Limits::stacksPerSide,21,literal,logic,read Limits,"for (int32_t i = 0; i < 20 && !any; ++i) any = Present(b.stacks[size_t(side)][size_t(i)], true);"
 combat,src/h3/combat/turn.cpp,113,AzureDragonFear,battle stacks per side,Limits::stacksPerSide,21,named,logic,read Limits,if (i >= kStacksPerSide) return std::nullopt;
 combat,src/h3/combat/turn.cpp,193,ResetRound,spells,Limits::spells,70,named,logic,read Limits,for (int32_t spell = 0; spell < kSpellSlots; ++spell) {
+content,src/h3/content/content_db.cpp,33,ContentDb::Specialty,heroes,Limits::heroes,156,named,logic,read Limits,const int64_t past = int64_t(Raw(id)) - game::kHeroCount;
+content,src/h3/content/content_db.cpp,34,ContentDb::Specialty,heroes,Limits::heroes,156,named,logic,read Limits,if (db_->heroSpecialties.size() == size_t(game::kHeroCount) && past >= 0 &&
 core,src/h3/core/crt.cpp,281,MultTenPow12,army slots,Limits::armySlots,7,literal,logic,read Limits,const Pow10& p = table[group * 7 + last3 - 1];
 game,src/h3/game/adventure_data.cpp,49,LoadCreatureBankTable,resources,Limits::resources,7,literal,logic,read Limits,for (int k = 0; k < 7; ++k) s.resources[k] = num(13 + size_t(k));
 game,src/h3/game/adventure_data.cpp,70,LoadObjectTypeTable,object types,Limits::objectTypes,232,named,logic,read Limits,std::vector<ObjectTypeTraits> t(kObjectTypeCount);
@@ -847,10 +836,10 @@ game,src/h3/game/hero_state.cpp,191,RemoveBackpackArtifact,artifact slots / back
 game,src/h3/game/hero_state.cpp,264,LearnSecondarySkill,secondary skills,Limits::secondarySkills,28,named,logic,read Limits,} else if (h.secSkillCount < kMaxSecondarySkills) {
 game,src/h3/game/hero_state.cpp,352,CreatureTypeCount,army slots,Limits::armySlots,7,literal,logic,read Limits,for (int slot = 0; slot < 7; ++slot)
 game,src/h3/game/hero_state.cpp,358,UpgradeCreatures,army slots,Limits::armySlots,7,literal,logic,read Limits,for (int slot = 0; slot < 7; ++slot)
-game,src/h3/game/hero_state.cpp,376,CanPlaceArtifact,artifact slots / backpack,Limits::artifactSlots,19,named,logic,read Limits,count = kArtifactSlotCount;
-game,src/h3/game/hero_state.cpp,388,UpdateAvailableSpells,spells,Limits::spells,70,named,logic,read Limits,for (int i = 0; i < kHeroSpellCount; ++i) h.availableSpells[i] = (h.availableSpells[i] != 0 || s[size_t(i)]) ? 1 : 0;
-game,src/h3/game/hero_state.cpp,400,UpdateAvailableSpells,artifacts,Limits::artifacts,144,named,logic,read Limits,for (int part = 0; part < kArtifactCount; ++part)
-game,src/h3/game/hero_state.cpp,406,GiveArtifact,players,Limits::players,8,literal,logic,read Limits,const bool player = h.owner >= 0 && h.owner < 8;
+game,src/h3/game/hero_state.cpp,380,CanPlaceArtifact,artifact slots / backpack,Limits::artifactSlots,19,named,logic,read Limits,count = kArtifactSlotCount;
+game,src/h3/game/hero_state.cpp,392,UpdateAvailableSpells,spells,Limits::spells,70,named,logic,read Limits,for (int i = 0; i < kHeroSpellCount; ++i) h.availableSpells[i] = (h.availableSpells[i] != 0 || s[size_t(i)]) ? 1 : 0;
+game,src/h3/game/hero_state.cpp,404,UpdateAvailableSpells,artifacts,Limits::artifacts,144,named,logic,read Limits,for (int part = 0; part < kArtifactCount; ++part)
+game,src/h3/game/hero_state.cpp,410,GiveArtifact,players,Limits::players,8,literal,logic,read Limits,const bool player = h.owner >= 0 && h.owner < 8;
 game,src/h3/game/hero_state.h,38,,artifact slots / backpack,Limits::artifactSlots,19,def,const,Limits field (classic value),constexpr int kBackpackSize = 64;
 game,src/h3/game/hero_state.h,80,,army slots,Limits::armySlots,7,literal,layout,stay (classic record),"int32_t armyTypes[7] = {-1, -1, -1, -1, -1, -1, -1};"
 game,src/h3/game/hero_state.h,81,,army slots,Limits::armySlots,7,literal,layout,stay (classic record),int32_t armyCounts[7] = {};
@@ -952,42 +941,14 @@ game,src/h3/game/town_state.h,131,,town types,Limits::townTypes,9,named,record,f
 game,src/h3/game/town_state.h,131,,buildings,Limits::buildings,44,named,record,facade + dynamic in extended storage,int32_t mapBuildings[kTownTypeCount][kMapBuildingCount] = {};
 game,src/h3/game/town_state.h,168,,army slots,Limits::armySlots,7,literal,const,read Limits,"int AddStack(int32_t types[7], int32_t counts[7], int32_t type, int32_t amount, int slot);"
 game,src/h3/game/town_state.h,177,InitializeSpells,spells,Limits::spells,70,literal,logic,read Limits,"bool InitializeSpells(TownState& t, const std::bitset<70>& forced, const std::vector<SpellInfo>& spells,"
-game,src/h3/game/victory.cpp,54,CurrentPlayer,players,Limits::players,8,named,logic,read Limits,if (!c.own->activePlayer || p < 0 || p >= map::kPlayerCount) return nullptr;
-game,src/h3/game/victory.cpp,63,LivingCurrent,players,Limits::players,8,named,logic,read Limits,if (local < 0 || local >= map::kPlayerCount) return std::nullopt;
-game,src/h3/game/victory.cpp,74,HumanAllyOrComputer,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p)
-game,src/h3/game/victory.cpp,100,ComboIndex,artifacts,Limits::artifacts,144,named,logic,read Limits,if (i != -1 && (i < 0 || i >= kCombinationArtifactCount)) return std::nullopt;
-game,src/h3/game/victory.cpp,113,CarriesAllParts,artifacts,Limits::artifacts,144,named,logic,read Limits,for (int i = 0; i < kArtifactCount; ++i) {
-game,src/h3/game/victory.cpp,140,DwellingBonus,players,Limits::players,8,named,logic,read Limits,if (owner >= map::kPlayerCount) return kNotReproduced;
-game,src/h3/game/victory.cpp,148,DwellingBonus,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (pt.count > map::kPlayerTownCapacity) return kNotReproduced;
-game,src/h3/game/victory.cpp,510,AppliesToPlayer,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p)
-game,src/h3/game/victory.cpp,550,CheckForArtifactWin,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p)
-game,src/h3/game/victory.cpp,657,CheckForGrailBuildingWin,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p) {
+game,src/h3/game/victory.cpp,103,ComboIndex,artifacts,Limits::artifacts,144,named,logic,read Limits,if (i != -1 && (i < 0 || i >= kCombinationArtifactCount)) return std::nullopt;
+game,src/h3/game/victory.cpp,116,CarriesAllParts,artifacts,Limits::artifacts,144,named,logic,read Limits,for (int i = 0; i < kArtifactCount; ++i) {
+game,src/h3/game/victory.cpp,151,DwellingBonus,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (pt.count > map::kPlayerTownCapacity) return kNotReproduced;
 game,src/h3/game/victory.cpp,834,CheckForDefeatedHeroLoss,artifacts,Limits::artifacts,144,named,logic,read Limits,for (int32_t a = 0; a < kArtifactCount; ++a)
-game,src/h3/game/victory.cpp,899,IsLastHuman,players,Limits::players,8,named,logic,read Limits,if (i >= map::kPlayerCount) return true;
-game,src/h3/game/victory.cpp,902,IsLastHuman,players,Limits::players,8,named,logic,read Limits,} while (++i < map::kPlayerCount);
-game,src/h3/game/victory.cpp,908,IsHuman,players,Limits::players,8,named,logic,read Limits,if (p < 0 || p >= map::kPlayerCount) p = 0;
-game,src/h3/game/victory.cpp,918,IsLocalHuman,players,Limits::players,8,named,logic,read Limits,if (p < 0 || p >= map::kPlayerCount) return false;
-game,src/h3/game/victory.cpp,925,LocalPlayerGamePos,players,Limits::players,8,named,logic,read Limits,if (pos >= 0 && pos < map::kPlayerCount && g.players[size_t(pos)].human) return pos;
-game,src/h3/game/victory.cpp,940,NextHumanPlayer,players,Limits::players,8,named,logic,read Limits,if (++checked >= map::kPlayerCount) return -1;
-game,src/h3/game/victory.cpp,949,TeamNames,players,Limits::players,8,named,logic,read Limits,if (player >= 0 && player < map::kPlayerCount)
-game,src/h3/game/victory.cpp,950,TeamNames,players,Limits::players,8,named,logic,read Limits,for (int32_t i = 0; i < map::kPlayerCount; ++i)
-game,src/h3/game/victory.cpp,953,TeamNames,players,Limits::players,8,named,logic,read Limits,for (int32_t i = 0; i < map::kPlayerCount; ++i)
-game,src/h3/game/victory.cpp,961,TeamNames,players,Limits::players,8,named,logic,read Limits,for (int32_t i = 0; i < map::kPlayerCount; ++i) {
-game,src/h3/game/victory.cpp,1003,PlayerDataName,players,Limits::players,8,literal,logic,read Limits,const std::string& s = owner >= 0 && owner < 8 ? c.playerColors[size_t(owner)] : c.emptyPlayerName;
-game,src/h3/game/victory.cpp,1013,GetPlayerName,players,Limits::players,8,named,logic,read Limits,if (p < 0 || p >= map::kPlayerCount) p = 0;
-game,src/h3/game/victory.cpp,1085,ClaimShipyardInPlay,players,Limits::players,8,named,logic,read Limits,if (old >= map::kPlayerCount) return kNotReproduced;
-game,src/h3/game/victory.cpp,1094,ClaimShipyardInPlay,players,Limits::players,8,named,logic,read Limits,if (owner >= map::kPlayerCount) return kNotReproduced;
-game,src/h3/game/victory.cpp,1106,PlayerDead,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
-game,src/h3/game/victory.cpp,1140,PlayerDead,heroes,Limits::heroes,156,named,logic,read Limits,if (id < 0 || id >= kHeroCount) return kNotReproduced;
-game,src/h3/game/victory.cpp,1172,CheckEndGame,players,Limits::players,8,named,logic,read Limits,if (s.soloPos < 0 || s.soloPos >= map::kPlayerCount) return kNotReproduced;
-game,src/h3/game/victory.cpp,1179,CheckEndGame,players,Limits::players,8,named,logic,read Limits,for (int i = 0; i < map::kPlayerCount; ++i) {
-game,src/h3/game/victory.cpp,1231,CheckEndGame,players,Limits::players,8,named,logic,read Limits,if (pos >= 0 && pos < map::kPlayerCount)
-game,src/h3/game/victory.cpp,1275,CheckEndGame,players,Limits::players,8,named,logic,read Limits,for (; i < map::kPlayerCount; ++i)
-game,src/h3/game/victory.cpp,1277,CheckEndGame,players,Limits::players,8,named,logic,read Limits,if (i == map::kPlayerCount) {
-game,src/h3/game/victory.cpp,1302,BaseMapScore,players,Limits::players,8,named,logic,read Limits,if (pos < 0 || pos >= map::kPlayerCount) return std::nullopt;
-game,src/h3/game/victory.cpp,1326,EndOfTurnChecks,players,Limits::players,8,named,logic,read Limits,if (local < 0 || local >= map::kPlayerCount) return kNotReproduced;
-game,src/h3/game/victory.h,113,,players,Limits::players,8,literal,record,facade + dynamic in extended storage,"std::array<std::string, 8> playerColors;"
-game,src/h3/game/victory.h,114,,resources,Limits::resources,7,literal,record,facade + dynamic in extended storage,"std::array<std::string, 7> resourceNames;"
+game,src/h3/game/victory.cpp,1039,PlayerDataName,players,Limits::players,8,literal,logic,read Limits,const std::string& s = owner >= 0 && owner < 8 ? c.playerColors[size_t(owner)] : c.emptyPlayerName;
+game,src/h3/game/victory.cpp,1177,PlayerDead,heroes,Limits::heroes,156,named,logic,read Limits,if (id < 0 || id >= kHeroCount) return kNotReproduced;
+game,src/h3/game/victory.h,114,,players,Limits::players,8,literal,record,facade + dynamic in extended storage,"std::array<std::string, 8> playerColors;"
+game,src/h3/game/victory.h,115,,resources,Limits::resources,7,literal,record,facade + dynamic in extended storage,"std::array<std::string, 7> resourceNames;"
 map,src/h3/map/game_setup.cpp,55,SetupOrigData,heroes,Limits::heroes,156,named,logic,read Limits,for (int i = 0; i < game::kHeroCount; ++i) {
 map,src/h3/map/game_setup.cpp,66,NewMapHeroes,heroes,Limits::heroes,156,named,logic,read Limits,for (int i = 0; i < game::kHeroCount; ++i) {
 map,src/h3/map/h3m_events.h,19,,resources,Limits::resources,7,literal,codec,stay (classic format),int32_t resources[7] = {};
@@ -1223,6 +1184,8 @@ map,src/h3/map/town_setup.h,30,,town list per player / towns,Limits::townsPerPla
 map,src/h3/map/town_setup.h,126,,players,Limits::players,8,literal,layout,stay (classic record),"std::array<PlayerTowns, 8>* players = nullptr;"
 map,src/h3/map/town_setup.h,187,,town types,Limits::townTypes,9,named,layout,stay (classic record),"std::array<game::NameIndex, game::kTownTypeCount>* names = nullptr;"
 mod,src/h3/mod/sodsp_movement.cpp,64,RecordUnownedHeroes,heroes,Limits::heroes,156,named,logic,read Limits,for (size_t i = 0; i < heroes.size() && i < size_t(game::kHeroCount); ++i) {
+model,src/h3/model/game.h,39,,players,Limits::players,8,literal,layout,stay (classic record),"std::array<map::PlayerState, 8>* players = nullptr;"
+model,src/h3/model/game.h,40,,players,Limits::players,8,literal,layout,stay (classic record),"std::array<map::PlayerTowns, 8>* playerTowns = nullptr;"
 net,src/h3/net/dplay.h,190,,players,Limits::players,8,mask,codec,stay (classic format),"virtual uint8_t EnumPlayers(AutoArray<DPlayPlayer>* players, GUID* instance, uint32_t flags);"
 net,src/h3/net/dplay.h,191,,players,Limits::players,8,mask,codec,stay (classic format),"virtual uint8_t EnumGroupPlayers(AutoArray<DPlayPlayer>* players, uint32_t groupId, GUID* instance, uint32_t flags);"
 net,src/h3/net/net_combat.cpp,38,Gold,players,Limits::players,8,named,codec,stay (classic format),if (player < 0 || player >= kNumPlayers) return nullptr;
@@ -1256,40 +1219,34 @@ net,src/h3/net/save_transfer.cpp,264,TransmitSaveGame,players,Limits::players,8,
 net,src/h3/net/save_transfer.cpp,336,ReceiveSaveGame,players,Limits::players,8,named,codec,stay (classic format),if (fromWho >= kNumPlayers || fromWho < 0) fromWho = 0;
 net,src/h3/net/save_transfer.cpp,513,ReceiveSaveGame,players,Limits::players,8,named,codec,stay (classic format),if (inGame && s.netLocalGamePos >= 0 && s.netLocalGamePos < kNumPlayers &&
 play,src/h3/play/ai_turn.cpp,44,oneUse,players,Limits::players,8,literal,logic,read Limits,for (int k = 0; k < 8; ++k) ai[size_t(k)].team = int16_t(k);
-play,src/h3/play/ai_turn.cpp,123,st_,players,Limits::players,8,literal,logic,read Limits,"const char* colour = team >= 0 && team < 8 ? d.colors[size_t(team)].c_str() : """";"
-play,src/h3/play/ai_turn.cpp,171,st_,resources,Limits::resources,7,literal,logic,read Limits,"w.buy.tradeResources = [&w](int32_t owner, const int32_t cost[7]) {"
-play,src/h3/play/ai_turn.cpp,180,st_,resources,Limits::resources,7,literal,logic,read Limits,"w.cw.tradeResources = [&w](int32_t owner, const int32_t cost[7], int32_t number) {"
-play,src/h3/play/ai_turn.cpp,183,st_,players,Limits::players,8,literal,logic,read Limits,for (int k = 0; k < 8; ++k) w.values[size_t(k)] = game.players[size_t(k)].aiResourceValue;
-play,src/h3/play/ai_turn.cpp,223,st_,players,Limits::players,8,mask,logic,read Limits,ew.playerBit = uint8_t(1u << p);
-play,src/h3/play/ai_turn.cpp,266,st_,players,Limits::players,8,mask,logic,read Limits,"uint8_t(1u << p), p);"
-play,src/h3/play/ai_turn.cpp,281,st_,players,Limits::players,8,mask,logic,read Limits,"uint8_t(1u << p), p);"
-play,src/h3/play/ai_turn.cpp,296,st_,players,Limits::players,8,literal,logic,read Limits,for (size_t q = 0; q < 8; ++q) w.pw.extraPieces[q] = game.visits.players[q].extraPieces;
-play,src/h3/play/ai_turn.cpp,449,st_,players,Limits::players,8,mask,logic,read Limits,vw.curPlayerBit = uint8_t(1u << p);
-play,src/h3/play/ai_turn.cpp,546,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p) {
-play,src/h3/play/ai_turn.cpp,553,AiTurn::Refresh,town list per player / towns,Limits::townsPerPlayer,48,literal,logic,read Limits,for (int k = 0; k < 48; ++k) wp.towns[size_t(k)] = game.playerTowns[size_t(p)].towns[size_t(k)];
-play,src/h3/play/ai_turn.cpp,573,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (size_t q = 0; q < 8; ++q) w.pw.extraPieces[q] = game.visits.players[q].extraPieces;
-play,src/h3/play/ai_turn.cpp,594,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p) {
-play,src/h3/play/ai_turn.cpp,596,AiTurn::Refresh,town list per player / towns,Limits::townsPerPlayer,48,literal,logic,read Limits,for (int k = 0; k < 48; ++k) w.towns.players[size_t(p)].towns[k] = game.playerTowns[size_t(p)].towns[size_t(k)];
-play,src/h3/play/ai_turn.cpp,604,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p) {
-play,src/h3/play/ai_turn.cpp,691,AiTurn::ProcessSearch,players,Limits::players,8,named,logic,read Limits,"if (st_.currentPlayer < 0 || st_.currentPlayer >= map::kPlayerCount) return fail("""");"
-play,src/h3/play/ai_turn.cpp,805,AiTurn::ProcessSearch,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) pw.extraPieces[size_t(q)] = g.visits.players[size_t(q)].extraPieces;
-play,src/h3/play/ai_turn.cpp,809,AiTurn::ProcessSearch,players,Limits::players,8,named,logic,read Limits,for (int q = 0; q < map::kPlayerCount; ++q) {
+play,src/h3/play/ai_turn.cpp,120,st_,players,Limits::players,8,literal,logic,read Limits,"const char* colour = team >= 0 && team < 8 ? d.colors[size_t(team)].c_str() : """";"
+play,src/h3/play/ai_turn.cpp,168,st_,resources,Limits::resources,7,literal,logic,read Limits,"w.buy.tradeResources = [&w](int32_t owner, const int32_t cost[7]) {"
+play,src/h3/play/ai_turn.cpp,177,st_,resources,Limits::resources,7,literal,logic,read Limits,"w.cw.tradeResources = [&w](int32_t owner, const int32_t cost[7], int32_t number) {"
+play,src/h3/play/ai_turn.cpp,180,st_,players,Limits::players,8,literal,logic,read Limits,for (int k = 0; k < 8; ++k) w.values[size_t(k)] = game.players[size_t(k)].aiResourceValue;
+play,src/h3/play/ai_turn.cpp,220,st_,players,Limits::players,8,mask,logic,read Limits,ew.playerBit = uint8_t(1u << p);
+play,src/h3/play/ai_turn.cpp,263,st_,players,Limits::players,8,mask,logic,read Limits,"uint8_t(1u << p), p);"
+play,src/h3/play/ai_turn.cpp,278,st_,players,Limits::players,8,mask,logic,read Limits,"uint8_t(1u << p), p);"
+play,src/h3/play/ai_turn.cpp,293,st_,players,Limits::players,8,literal,logic,read Limits,for (size_t q = 0; q < 8; ++q) w.pw.extraPieces[q] = game.visits.players[q].extraPieces;
+play,src/h3/play/ai_turn.cpp,446,st_,players,Limits::players,8,mask,logic,read Limits,vw.curPlayerBit = uint8_t(1u << p);
+play,src/h3/play/ai_turn.cpp,543,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p) {
+play,src/h3/play/ai_turn.cpp,550,AiTurn::Refresh,town list per player / towns,Limits::townsPerPlayer,48,literal,logic,read Limits,for (int k = 0; k < 48; ++k) wp.towns[size_t(k)] = game.playerTowns[size_t(p)].towns[size_t(k)];
+play,src/h3/play/ai_turn.cpp,570,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (size_t q = 0; q < 8; ++q) w.pw.extraPieces[q] = game.visits.players[q].extraPieces;
+play,src/h3/play/ai_turn.cpp,591,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p) {
+play,src/h3/play/ai_turn.cpp,593,AiTurn::Refresh,town list per player / towns,Limits::townsPerPlayer,48,literal,logic,read Limits,for (int k = 0; k < 48; ++k) w.towns.players[size_t(p)].towns[k] = game.playerTowns[size_t(p)].towns[size_t(k)];
+play,src/h3/play/ai_turn.cpp,601,AiTurn::Refresh,players,Limits::players,8,literal,logic,read Limits,for (int p = 0; p < 8; ++p) {
+play,src/h3/play/ai_turn.cpp,688,AiTurn::ProcessSearch,players,Limits::players,8,named,logic,read Limits,"if (st_.currentPlayer < 0 || st_.currentPlayer >= map::kPlayerCount) return fail("""");"
+play,src/h3/play/ai_turn.cpp,802,AiTurn::ProcessSearch,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) pw.extraPieces[size_t(q)] = g.visits.players[size_t(q)].extraPieces;
+play,src/h3/play/ai_turn.cpp,806,AiTurn::ProcessSearch,players,Limits::players,8,named,logic,read Limits,for (int q = 0; q < map::kPlayerCount; ++q) {
 play,src/h3/play/ai_turn.h,69,,players,Limits::players,8,literal,record,facade + dynamic in extended storage,"std::array<std::string, 8> colors;"
 play,src/h3/play/ai_turn.h,70,,resources,Limits::resources,7,literal,record,facade + dynamic in extended storage,"std::array<std::string, 7> resourceNames;"
 play,src/h3/play/ai_turn.h,88,,players,Limits::players,8,literal,record,facade + dynamic in extended storage,"std::array<adv::AiPlayerState, 8> ai{};"
 play,src/h3/play/game_calls.cpp,17,std::function<std::optional<int32_t>,players,Limits::players,8,literal,logic,read Limits,if (player < 0 || player >= 8) return std::nullopt;
 play,src/h3/play/game_state.cpp,327,ToSaveState,players,Limits::players,8,literal,logic,read Limits,for (size_t p = 0; p < 8; ++p)
 play,src/h3/play/game_state.cpp,446,FromSaveState,players,Limits::players,8,literal,logic,read Limits,for (size_t p = 0; p < 8; ++p) {
-play,src/h3/play/headless.cpp,8,TakesTurn,players,Limits::players,8,named,logic,read Limits,if (p < 0 || p >= map::kPlayerCount || g.isDead[size_t(p)]) return false;
-play,src/h3/play/headless.cpp,15,RunDays,players,Limits::players,8,named,logic,read Limits,for (int32_t p = 0; p < map::kPlayerCount; ++p) {
-play,src/h3/play/human_turn.cpp,148,HumanTurn::CheckEndGame,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
-play,src/h3/play/human_turn.cpp,179,HumanTurn::Done,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
 play,src/h3/play/human_turn.cpp,266,HumanTurn::Sleep,players,Limits::players,8,named,logic,read Limits,"if (local < 0 || local >= map::kPlayerCount) return Refuse("""");"
-play,src/h3/play/human_turn.cpp,653,HumanTurn::TownGate,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
 play,src/h3/play/human_turn.cpp,726,HumanTurn::SetupTown,town types,Limits::townTypes,9,named,logic,read Limits,"if (t.type < 0 || t.type >= game::kTownTypeCount) return Refuse("""");"
 play,src/h3/play/human_turn.cpp,784,HumanTurn::TownBuildable,buildings,Limits::buildings,44,named,logic,read Limits,for (int32_t b = 0; b < game::kBuildingCount; ++b)
 play,src/h3/play/human_turn.cpp,973,HumanTurn::TownHeroCommand,players,Limits::players,8,named,logic,read Limits,"if (t.owner < 0 || t.owner >= map::kPlayerCount) return Refuse("""");"
-play,src/h3/play/human_turn.cpp,1048,HumanTurn::TownHall,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
 play,src/h3/play/human_turn.cpp,1076,CastleGateTowns,players,Limits::players,8,named,logic,read Limits,if (localPlayer < 0 || localPlayer >= map::kPlayerCount) return std::nullopt;
 play,src/h3/play/human_turn.cpp,1228,HumanTurn::ViewPuzzle,players,Limits::players,8,named,logic,read Limits,"if (pos < 0 || pos >= map::kPlayerCount) return Refuse("""");"
 play,src/h3/play/human_turn.cpp,1232,HumanTurn::ViewPuzzle,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) pw.extraPieces[size_t(q)] = g.visits.players[size_t(q)].extraPieces;
@@ -1299,32 +1256,24 @@ play,src/h3/play/human_turn.cpp,1371,HumanTurn::HeroPutBody,players,Limits::play
 play,src/h3/play/human_turn.cpp,1405,ArmyWindowOf,players,Limits::players,8,named,logic,read Limits,if (slot < 0 || slot >= 7 || currentPlayer < 0 || currentPlayer >= map::kPlayerCount) return std::nullopt;
 play,src/h3/play/human_turn.cpp,1405,ArmyWindowOf,army slots,Limits::armySlots,7,literal,logic,read Limits,if (slot < 0 || slot >= 7 || currentPlayer < 0 || currentPlayer >= map::kPlayerCount) return std::nullopt;
 play,src/h3/play/human_turn.cpp,1476,HumanTurn::HeroArmyMove,army slots,Limits::armySlots,7,literal,logic,read Limits,"if (selected < 0 || selected >= 7 || slot < 0 || slot >= 7 || selected == slot) return Refuse("""");"
-play,src/h3/play/human_turn.cpp,1593,HumanTurn::LocalHuman,players,Limits::players,8,named,logic,read Limits,return p >= 0 && p < map::kPlayerCount && st_.game.players[size_t(p)].human && turn_->worlds().hc.isLocal[size_t(p)];
-play,src/h3/play/human_turn.cpp,1633,HumanTurn::DoEvent,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
-play,src/h3/play/next_player.cpp,35,IsLocalHuman,players,Limits::players,8,named,logic,read Limits,"return p >= 0 && p < map::kPlayerCount && st.game.players[size_t(p)].human && IsLocal(st, p);"
-play,src/h3/play/next_player.cpp,64,ArmyName,creature types,Limits::creatureTypes,150,literal,logic,read Limits,"if (type < 0 || type > 149 || size_t(type) >= c.size()) return """";"
-play,src/h3/play/next_player.cpp,92,Keep,players,Limits::players,8,literal,logic,read Limits,for (int q = 0; q < 8; ++q) st.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
-play,src/h3/play/next_player.cpp,105,GiveTimeEventReward,resources,Limits::resources,7,literal,logic,read Limits,"int GiveTimeEventReward(Turn& t, int32_t p, const int32_t resources[7], const std::string& text, TurnHooks& hooks) {"
-play,src/h3/play/next_player.cpp,188,GiveEventReward,town types,Limits::townTypes,9,named,logic,read Limits,const bool typeInTable = type >= 0 && type < game::kTownTypeCount;
-play,src/h3/play/next_player.cpp,194,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,constexpr uint64_t kEventBuildingBits = (uint64_t(1) << game::kBuildingCount) - 1;
-play,src/h3/play/next_player.cpp,207,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,for (int i = 0; i < game::kBuildingCount; ++i) {
-play,src/h3/play/next_player.cpp,210,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,const int flat = type * game::kMapBuildingCount + i;
-play,src/h3/play/next_player.cpp,211,GiveEventReward,town types,Limits::townTypes,9,named,logic,read Limits,const int32_t id = flat < game::kTownTypeCount * game::kMapBuildingCount
-play,src/h3/play/next_player.cpp,211,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,const int32_t id = flat < game::kTownTypeCount * game::kMapBuildingCount
-play,src/h3/play/next_player.cpp,212,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,? c.mapBuildings[flat / game::kMapBuildingCount][flat % game::kMapBuildingCount]
-play,src/h3/play/next_player.cpp,213,GiveEventReward,town types,Limits::townTypes,9,named,logic,read Limits,: t.data.eventBuildingsTail[size_t(flat - game::kTownTypeCount * game::kMapBuildingCount)];
-play,src/h3/play/next_player.cpp,213,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,: t.data.eventBuildingsTail[size_t(flat - game::kTownTypeCount * game::kMapBuildingCount)];
-play,src/h3/play/next_player.cpp,221,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,for (int i = 0; i < game::kBuildingCount; ++i) {
-play,src/h3/play/next_player.cpp,223,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,if (grantable & (uint64_t(1) << i)) mask |= c.included[type * game::kBuildingCount + i];
-play,src/h3/play/next_player.cpp,231,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,for (int i = 0; i < game::kBuildingCount; ++i) {
-play,src/h3/play/next_player.cpp,271,EventDue,players,Limits::players,8,mask,logic,read Limits,"bool EventDue(const NewMapGame& g, int32_t p, uint8_t humans, uint8_t computers, uint8_t players, uint16_t first,"
-play,src/h3/play/next_player.cpp,274,EventDue,players,Limits::players,8,mask,logic,read Limits,if (!(uint8_t(1u << p) & players)) return false;
-play,src/h3/play/next_player.cpp,385,SetupFirstPlayer,players,Limits::players,8,named,logic,read Limits,while (p < map::kPlayerCount && !st.game.players[size_t(p)].human) ++p;
-play,src/h3/play/next_player.cpp,386,SetupFirstPlayer,players,Limits::players,8,named,logic,read Limits,if (p == map::kPlayerCount) return false;
-play,src/h3/play/next_player.cpp,392,SetupFirstPlayer,players,Limits::players,8,mask,logic,read Limits,session.visibilityBit = uint16_t(uint8_t(1u << (local & 31)));
-play,src/h3/play/next_player.cpp,557,NextPlayer,players,Limits::players,8,named,logic,read Limits,const int32_t count = map::kPlayerCount;
-play,src/h3/play/next_player.cpp,607,NextPlayer,players,Limits::players,8,named,logic,read Limits,if (solo < 0 || solo >= map::kPlayerCount) {
-play,src/h3/play/next_player.cpp,712,NextPlayer,players,Limits::players,8,mask,logic,read Limits,session.visibilityBit = uint16_t(1u << p);
+play,src/h3/play/next_player.cpp,65,ArmyName,creature types,Limits::creatureTypes,150,literal,logic,read Limits,"if (type < 0 || type > 149 || size_t(type) >= c.size()) return """";"
+play,src/h3/play/next_player.cpp,104,GiveTimeEventReward,resources,Limits::resources,7,literal,logic,read Limits,"int GiveTimeEventReward(Turn& t, int32_t p, const int32_t resources[7], const std::string& text, TurnHooks& hooks) {"
+play,src/h3/play/next_player.cpp,187,GiveEventReward,town types,Limits::townTypes,9,named,logic,read Limits,const bool typeInTable = type >= 0 && type < game::kTownTypeCount;
+play,src/h3/play/next_player.cpp,193,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,constexpr uint64_t kEventBuildingBits = (uint64_t(1) << game::kBuildingCount) - 1;
+play,src/h3/play/next_player.cpp,206,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,for (int i = 0; i < game::kBuildingCount; ++i) {
+play,src/h3/play/next_player.cpp,209,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,const int flat = type * game::kMapBuildingCount + i;
+play,src/h3/play/next_player.cpp,210,GiveEventReward,town types,Limits::townTypes,9,named,logic,read Limits,const int32_t id = flat < game::kTownTypeCount * game::kMapBuildingCount
+play,src/h3/play/next_player.cpp,210,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,const int32_t id = flat < game::kTownTypeCount * game::kMapBuildingCount
+play,src/h3/play/next_player.cpp,211,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,? c.mapBuildings[flat / game::kMapBuildingCount][flat % game::kMapBuildingCount]
+play,src/h3/play/next_player.cpp,212,GiveEventReward,town types,Limits::townTypes,9,named,logic,read Limits,: t.data.eventBuildingsTail[size_t(flat - game::kTownTypeCount * game::kMapBuildingCount)];
+play,src/h3/play/next_player.cpp,212,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,: t.data.eventBuildingsTail[size_t(flat - game::kTownTypeCount * game::kMapBuildingCount)];
+play,src/h3/play/next_player.cpp,220,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,for (int i = 0; i < game::kBuildingCount; ++i) {
+play,src/h3/play/next_player.cpp,222,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,if (grantable & (uint64_t(1) << i)) mask |= c.included[type * game::kBuildingCount + i];
+play,src/h3/play/next_player.cpp,230,GiveEventReward,buildings,Limits::buildings,44,named,logic,read Limits,for (int i = 0; i < game::kBuildingCount; ++i) {
+play,src/h3/play/next_player.cpp,270,EventDue,players,Limits::players,8,mask,logic,read Limits,"bool EventDue(const NewMapGame& g, int32_t p, uint8_t humans, uint8_t computers, uint8_t players, uint16_t first,"
+play,src/h3/play/next_player.cpp,273,EventDue,players,Limits::players,8,mask,logic,read Limits,if (!(uint8_t(1u << p) & players)) return false;
+play,src/h3/play/next_player.cpp,425,SetupFirstPlayer,players,Limits::players,8,mask,logic,read Limits,session.visibilityBit = uint16_t(uint8_t(1u << (local & 31)));
+play,src/h3/play/next_player.cpp,747,NextPlayer,players,Limits::players,8,mask,logic,read Limits,session.visibilityBit = uint16_t(1u << p);
 play,src/h3/play/next_player.h,59,,players,Limits::players,8,literal,layout,stay (classic record),"std::array<std::string, 8> playerColors;"
 play,src/h3/play/next_player.h,60,,resources,Limits::resources,7,literal,layout,stay (classic record),"std::array<std::string, 7> resourceNames;"
 res,src/h3/res/def.cpp,390,DefDrawSpecial,players,Limits::players,8,literal,logic,read Limits,"else if (v >= 5 && v <= 7) St16(p, color);"
@@ -1402,21 +1351,21 @@ town,src/h3/town/recruit.cpp,185,Update,players,Limits::players,8,named,logic,re
 town,src/h3/town/recruit.cpp,247,Accept,players,Limits::players,8,named,logic,read Limits,if (w.currentPlayer < 0 || w.currentPlayer >= map::kPlayerCount) return std::nullopt;
 town,src/h3/town/strips.cpp,102,MoveHeroFromGarrison,players,Limits::players,8,named,logic,read Limits,if (t.owner < 0 || t.owner >= map::kPlayerCount) return kNotReproduced;
 town,src/h3/town/strips.cpp,103,MoveHeroFromGarrison,players,Limits::players,8,literal,logic,read Limits,if (g.players[size_t(t.owner)].heroCount >= 8) {
-town,src/h3/town/town_rules.cpp,23,,town types,Limits::townTypes,9,named,const,read Limits,constexpr uint8_t kHallSlots[game::kTownTypeCount][18] = {
-town,src/h3/town/town_rules.cpp,33,,town types,Limits::townTypes,9,named,const,read Limits,"constexpr uint8_t kHallSlotCount[game::kTownTypeCount] = {16, 17, 18, 18, 18, 18, 18, 17, 17};"
-town,src/h3/town/town_rules.cpp,43,HasCapitol,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-town,src/h3/town/town_rules.cpp,46,HasCapitol,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return std::nullopt;
-town,src/h3/town/town_rules.cpp,63,CanEverBuild,buildings,Limits::buildings,44,named,logic,read Limits,const int32_t index = b + int32_t(int8_t(t.type)) * game::kBuildingCount;
-town,src/h3/town/town_rules.cpp,64,CanEverBuild,town types,Limits::townTypes,9,named,logic,read Limits,if (index < 0 || index >= game::kTownTypeCount * game::kBuildingCount) return std::nullopt;
-town,src/h3/town/town_rules.cpp,64,CanEverBuild,buildings,Limits::buildings,44,named,logic,read Limits,if (index < 0 || index >= game::kTownTypeCount * game::kBuildingCount) return std::nullopt;
-town,src/h3/town/town_rules.cpp,93,DestroyExtraCapitol,players,Limits::players,8,named,logic,read Limits,if (t.owner >= map::kPlayerCount) return kNotReproduced;
-town,src/h3/town/town_rules.cpp,96,DestroyExtraCapitol,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
-town,src/h3/town/town_rules.cpp,132,UpdateShipyard,town types,Limits::townTypes,9,named,logic,read Limits,if (int8_t(t.type) < 0 || t.type >= game::kTownTypeCount) return kNotReproduced;
-town,src/h3/town/town_rules.cpp,134,UpdateShipyard,buildings,Limits::buildings,44,named,logic,read Limits,for (int k = 0; k < game::kBuildingCount; ++k)
-town,src/h3/town/town_rules.cpp,135,UpdateShipyard,buildings,Limits::buildings,44,named,logic,read Limits,"if (Built(t, k)) t.builtIncluded |= c.included[t.type * game::kBuildingCount + k];"
-town,src/h3/town/town_rules.cpp,142,SetupHall,town types,Limits::townTypes,9,named,logic,read Limits,if (type < 0 || type >= game::kTownTypeCount) return std::nullopt;
-town,src/h3/town/town_rules.cpp,204,SetupHall,players,Limits::players,8,named,logic,read Limits,if (localPlayer < 0 || localPlayer >= map::kPlayerCount) return std::nullopt;
-town,src/h3/town/town_rules.cpp,210,SetupHall,resources,Limits::resources,7,literal,logic,read Limits,for (int r = 0; r < 7 && can; ++r) can = local.resources[size_t(r)] >= cost->r[r];
+town,src/h3/town/town_rules.cpp,33,,town types,Limits::townTypes,9,named,const,read Limits,constexpr BuildingId kHallSlots[game::kTownTypeCount][18] = {
+town,src/h3/town/town_rules.cpp,53,,town types,Limits::townTypes,9,named,const,read Limits,"constexpr uint8_t kHallSlotCount[game::kTownTypeCount] = {16, 17, 18, 18, 18, 18, 18, 17, 17};"
+town,src/h3/town/town_rules.cpp,63,HasCapitol,players,Limits::players,8,named,logic,read Limits,if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
+town,src/h3/town/town_rules.cpp,66,HasCapitol,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return std::nullopt;
+town,src/h3/town/town_rules.cpp,83,CanEverBuild,buildings,Limits::buildings,44,named,logic,read Limits,const int32_t index = b + int32_t(int8_t(t.type)) * game::kBuildingCount;
+town,src/h3/town/town_rules.cpp,84,CanEverBuild,town types,Limits::townTypes,9,named,logic,read Limits,if (index < 0 || index >= game::kTownTypeCount * game::kBuildingCount) return std::nullopt;
+town,src/h3/town/town_rules.cpp,84,CanEverBuild,buildings,Limits::buildings,44,named,logic,read Limits,if (index < 0 || index >= game::kTownTypeCount * game::kBuildingCount) return std::nullopt;
+town,src/h3/town/town_rules.cpp,113,DestroyExtraCapitol,players,Limits::players,8,named,logic,read Limits,if (t.owner >= map::kPlayerCount) return kNotReproduced;
+town,src/h3/town/town_rules.cpp,116,DestroyExtraCapitol,town list per player / towns,Limits::townsPerPlayer,48,named,logic,read Limits,if (i >= map::kPlayerTownCapacity) return kNotReproduced;
+town,src/h3/town/town_rules.cpp,153,UpdateShipyard,town types,Limits::townTypes,9,named,logic,read Limits,if (int8_t(t.type) < 0 || t.type >= game::kTownTypeCount) return kNotReproduced;
+town,src/h3/town/town_rules.cpp,155,UpdateShipyard,buildings,Limits::buildings,44,named,logic,read Limits,for (int k = 0; k < game::kBuildingCount; ++k)
+town,src/h3/town/town_rules.cpp,156,UpdateShipyard,buildings,Limits::buildings,44,named,logic,read Limits,"if (Built(t, k)) t.builtIncluded |= c.included[t.type * game::kBuildingCount + k];"
+town,src/h3/town/town_rules.cpp,163,SetupHall,town types,Limits::townTypes,9,named,logic,read Limits,if (type < 0 || type >= game::kTownTypeCount) return std::nullopt;
+town,src/h3/town/town_rules.cpp,232,SetupHall,players,Limits::players,8,named,logic,read Limits,if (localPlayer < 0 || localPlayer >= map::kPlayerCount) return std::nullopt;
+town,src/h3/town/town_rules.cpp,238,SetupHall,resources,Limits::resources,7,literal,logic,read Limits,for (int r = 0; r < 7 && can; ++r) can = local.resources[size_t(r)] >= cost->r[r];
 town,src/h3/town/town_rules.h,36,,army slots,Limits::armySlots,7,literal,record,facade + dynamic in extended storage,"std::array<int32_t, 7> types{};"
 town,src/h3/town/town_services.cpp,30,Player,players,Limits::players,8,named,logic,read Limits,if (p < 0 || p >= map::kPlayerCount) return nullptr;
 town,src/h3/town/town_services.cpp,49,GrailBuildingWin,players,Limits::players,8,named,logic,read Limits,if (local < 0 || local >= map::kPlayerCount) return std::nullopt;
@@ -1697,11 +1646,11 @@ ui/screens,src/h3/ui/screens/overview.cpp,606,Overview::TownId,town list per pla
 ui/screens,src/h3/ui/screens/overview.cpp,628,Overview::LastBackpackIndex,heroes,Limits::heroes,156,named,ui,read Limits where the screen can grow; else classic-only,p.heroes[size_t(heroNumber)] >= game::kHeroCount) {
 ui/screens,src/h3/ui/screens/overview.cpp,722,Overview::TownRow,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (t.type >= game::kTownTypeCount) {
 ui/screens,src/h3/ui/screens/overview.cpp,774,Overview::TownRow,heroes,Limits::heroes,156,named,ui,read Limits where the screen can grow; else classic-only,if (id < 0 || id >= game::kHeroCount) {
-ui/screens,src/h3/ui/screens/overview.cpp,1162,Overview::ProcessIconSelect,heroes,Limits::heroes,156,named,ui,read Limits where the screen can grow; else classic-only,if (id < 0 || id >= game::kHeroCount) {
-ui/screens,src/h3/ui/screens/overview.cpp,1220,Overview::ProcessIconSelect,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,"world.host->QuickViewRecruit(game::kTownCreatures[t->type % game::kTownTypeCount][dwelling],"
-ui/screens,src/h3/ui/screens/overview.cpp,1222,Overview::ProcessIconSelect,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (t->type >= game::kTownTypeCount) world.Refuse(__LINE__);
-ui/screens,src/h3/ui/screens/overview.cpp,1305,Overview::Run,resources,Limits::resources,7,literal,ui,read Limits where the screen can grow; else classic-only,int8_t res[7] = {};
-ui/screens,src/h3/ui/screens/overview.cpp,1307,Overview::Run,resources,Limits::resources,7,literal,ui,read Limits where the screen can grow; else classic-only,if (int8_t(m.owner) == local && !m.abandoned && m.type <= 6) ++res[m.type];
+ui/screens,src/h3/ui/screens/overview.cpp,1159,Overview::ProcessIconSelect,heroes,Limits::heroes,156,named,ui,read Limits where the screen can grow; else classic-only,if (id < 0 || id >= game::kHeroCount) {
+ui/screens,src/h3/ui/screens/overview.cpp,1217,Overview::ProcessIconSelect,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,"world.host->QuickViewRecruit(game::kTownCreatures[t->type % game::kTownTypeCount][dwelling],"
+ui/screens,src/h3/ui/screens/overview.cpp,1219,Overview::ProcessIconSelect,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (t->type >= game::kTownTypeCount) world.Refuse(__LINE__);
+ui/screens,src/h3/ui/screens/overview.cpp,1302,Overview::Run,resources,Limits::resources,7,literal,ui,read Limits where the screen can grow; else classic-only,int8_t res[7] = {};
+ui/screens,src/h3/ui/screens/overview.cpp,1304,Overview::Run,resources,Limits::resources,7,literal,ui,read Limits where the screen can grow; else classic-only,if (int8_t(m.owner) == local && !m.abandoned && m.type <= 6) ++res[m.type];
 ui/screens,src/h3/ui/screens/quick_views.cpp,23,,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,"constexpr int kArmyPos[7][2] = {{45, 84}, {81, 84}, {117, 84}, {27, 132}, {63, 132}, {99, 132}, {135, 132}};"
 ui/screens,src/h3/ui/screens/quick_views.cpp,115,Window,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,for (int slot = 0; slot < 7; ++slot) armies += hero.armyTypes[slot] != -1 ? 1 : 0;
 ui/screens,src/h3/ui/screens/quick_views.cpp,121,Window,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,for (int slot = 0; slot < 7; ++slot) {
@@ -1737,15 +1686,15 @@ ui/screens,src/h3/ui/screens/spellbook.cpp,194,SpellbookWindow::GotoPage,spells,
 ui/screens,src/h3/ui/screens/system_options.cpp,53,SystemOptionsWindow::SystemOptionsWindow,artifact slots / backpack,Limits::artifactSlots,19,literal,ui,read Limits where the screen can grow; else classic-only,"Own(std::make_unique<IconWidget>(u, 29 + slot * 19, 359, 18, 36, kMusic0 + slot, """", 0, 0, false, 0, 0x10));"
 ui/screens,src/h3/ui/screens/system_options.cpp,55,SystemOptionsWindow::SystemOptionsWindow,artifact slots / backpack,Limits::artifactSlots,19,literal,ui,read Limits where the screen can grow; else classic-only,"Own(std::make_unique<IconWidget>(u, 29 + slot * 19, 425, 18, 36, kEffects0 + slot, """", 0, 0, false, 0, 0x10));"
 ui/screens,src/h3/ui/screens/thieves_guild.cpp,119,CategoryStats,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,for (int k = 0; k < 7 && !guarded; ++k) guarded = army->types[k] != -1;
-ui/screens,src/h3/ui/screens/thieves_guild.cpp,239,ThievesGuildWindow::SetupThievesGuild,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,while (who < 8 && g.isDead[size_t(who)]) ++who;
-ui/screens,src/h3/ui/screens/thieves_guild.cpp,305,ThievesGuildWindow::SetupThievesGuild,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,for (int slot = 0; slot < 7; ++slot) {
+ui/screens,src/h3/ui/screens/thieves_guild.cpp,229,ThievesGuildWindow::SetupThievesGuild,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,while (who < 8 && g.isDead[size_t(who)]) ++who;
+ui/screens,src/h3/ui/screens/thieves_guild.cpp,295,ThievesGuildWindow::SetupThievesGuild,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,for (int slot = 0; slot < 7; ++slot) {
 ui/screens,src/h3/ui/screens/thieves_guild.h,27,,players,Limits::players,8,literal,layout,stay (classic record),"std::array<int, 8> owners{};"
 ui/screens,src/h3/ui/screens/town_screen.cpp,110,FindTown,town list per player / towns,Limits::townsPerPlayer,48,named,ui,read Limits where the screen can grow; else classic-only,if (i < map::kPlayerTownCapacity) {
-ui/screens,src/h3/ui/screens/town_screen.cpp,640,TownManager::Open,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (Town().type >= game::kTownTypeCount) {
-ui/screens,src/h3/ui/screens/town_screen.cpp,767,TownManager::SetupTown,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,for (int slot = 0; slot < 7; ++slot) {
-ui/screens,src/h3/ui/screens/town_screen.cpp,841,TownManager::ChangeTown,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (Town().type >= game::kTownTypeCount) {
-ui/screens,src/h3/ui/screens/town_screen.cpp,1405,TownManager::BuildObj,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (int8_t(t.type) < 0 || t.type >= game::kTownTypeCount) {
-ui/screens,src/h3/ui/screens/town_screen.cpp,1409,TownManager::BuildObj,buildings,Limits::buildings,44,named,ui,read Limits where the screen can grow; else classic-only,uint64_t mask = (t.built | BuildingBit(buildingId)) & ~tc.included[t.type * game::kBuildingCount + buildingId];
+ui/screens,src/h3/ui/screens/town_screen.cpp,637,TownManager::Open,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (Town().type >= game::kTownTypeCount) {
+ui/screens,src/h3/ui/screens/town_screen.cpp,764,TownManager::SetupTown,army slots,Limits::armySlots,7,literal,ui,read Limits where the screen can grow; else classic-only,for (int slot = 0; slot < 7; ++slot) {
+ui/screens,src/h3/ui/screens/town_screen.cpp,838,TownManager::ChangeTown,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (Town().type >= game::kTownTypeCount) {
+ui/screens,src/h3/ui/screens/town_screen.cpp,1402,TownManager::BuildObj,town types,Limits::townTypes,9,named,ui,read Limits where the screen can grow; else classic-only,if (int8_t(t.type) < 0 || t.type >= game::kTownTypeCount) {
+ui/screens,src/h3/ui/screens/town_screen.cpp,1406,TownManager::BuildObj,buildings,Limits::buildings,44,named,ui,read Limits where the screen can grow; else classic-only,uint64_t mask = (t.built | BuildingBit(buildingId)) & ~tc.included[t.type * game::kBuildingCount + buildingId];
 ui/screens,src/h3/ui/screens/town_screen.h,147,,resources,Limits::resources,7,literal,layout,stay (classic record),"std::array<res::Def*, 7> monPix{};"
 ui/screens,src/h3/ui/screens/town_screen_data.inc,137,,buildings,Limits::buildings,44,literal,ui,read Limits where the screen can grow; else classic-only,const char* const kTownBuildingSprites[9][44] = {
 ui/screens,src/h3/ui/screens/university_window.cpp,93,PurchaseClick,players,Limits::players,8,literal,ui,read Limits where the screen can grow; else classic-only,if (h.owner < 0 || h.owner >= 8 || skill < 0 || skill >= game::kSecondarySkillCount) {

@@ -22,15 +22,19 @@ const std::array<WallTarget, kWallTargetCount> kWallTargets = {{
     {254, -1, 762, 212, 14},
 }};
 const std::array<int32_t, kWallTargetCount> kAllWallTargets = {0, 1, 2, 3, 4, 5, 6, 7};
-const std::array<int32_t, 4> kMissWallTargets = {1, 2, 5, 4};
+const std::array<int32_t, 4> kMissWallTargets = {kTargetUpperWall, kTargetMidUpperWall, kTargetLowerWall,
+                                                  kTargetMidLowerWall};
 
 namespace {
 
-constexpr int32_t kCatapultType = 0x91, kCyclops = 0x5e, kCyclopsKing = 0x5f;
-constexpr int kBallisticsSkill = 10;
+constexpr int32_t kCatapultType = Raw(CreatureId::Catapult), kCyclops = Raw(CreatureId::Cyclops),
+                  kCyclopsKing = Raw(CreatureId::CyclopsKing);
+constexpr int kBallisticsSkill = Raw(SecondarySkill::Ballistics);
 constexpr uint8_t kHexBlocked = 2;
 constexpr uint32_t kImmobilized = 1u << 21;
 enum Archer { kArcherKeep = 0, kArcherLower = 1, kArcherUpper = 2 };
+// The wall sections (s_wallTraits columns) whose level silences a tower: the towers' covers.
+constexpr int kWallMainBuildingCover = 15, kWallLowerTowerCover = 16, kWallUpperTowerCover = 17;
 
 // chooseWallTarget (inlined into attackWall): the nearest standing target other than wall (ties: a Range(1, 100)
 // above 50 keeps the earlier one), else wall.
@@ -44,7 +48,7 @@ std::optional<int32_t> ChooseWallTarget(const Battle& b, int32_t wall, const std
         if (!*valid) continue;
         const int32_t distance = std::abs(t - wall);
         if (distance > best) continue;
-        if (distance == best && rng.Range(1, 100) > 50) continue;
+        if (distance == best && rng.Range(1, kPercentMax) > kPercentMax / 2) continue;
         best = distance;
         chosen = t;
     }
@@ -52,9 +56,9 @@ std::optional<int32_t> ChooseWallTarget(const Battle& b, int32_t wall, const std
 }
 
 // attackWall(wall, ballistics): one shot.
-bool Shot(Battle& b, StackRef self, int32_t wall, const game::BallisticsLevel& level, const uint8_t (&columns)[11],
-          Random& rng) {
-    int32_t roll = rng.Range(1, 100);
+bool Shot(Battle& b, StackRef self, int32_t wall, const game::BallisticsLevel& level,
+          const uint8_t (&columns)[kHexRows], Random& rng) {
+    int32_t roll = rng.Range(1, kPercentMax);
     int32_t levels = 0;
     const int8_t chances[2] = {int8_t(level.noDamage), int8_t(level.oneDamage)};
     for (; levels < 2; ++levels) {
@@ -63,13 +67,13 @@ bool Shot(Battle& b, StackRef self, int32_t wall, const game::BallisticsLevel& l
     }
     int32_t chance;
     switch (wall) {
-    case 0:
-    case 6: chance = int8_t(level.tower); break;
-    case 7: chance = int8_t(level.keep); break;
-    case 3: chance = int8_t(level.gate); break;
+    case kTargetUpperTower:
+    case kTargetLowerTower: chance = int8_t(level.tower); break;
+    case kTargetKeep: chance = int8_t(level.keep); break;
+    case kTargetGate: chance = int8_t(level.gate); break;
     default: chance = int8_t(level.wall); break;
     }
-    if (rng.Range(1, 100) > chance) {
+    if (rng.Range(1, kPercentMax) > chance) {
         const std::optional<int32_t> t = ChooseWallTarget(b, wall, kMissWallTargets, rng);
         if (!t) return false;
         wall = *t;
@@ -82,7 +86,7 @@ bool Shot(Battle& b, StackRef self, int32_t wall, const game::BallisticsLevel& l
     bool damaged = true;
     if (!b.view->WallShot(self, wall, levels, [&] { damaged = DamageWall(b, wall, levels, columns); })) return false;
     if (!damaged) return false;
-    return CancelSpellType(b, self, 1);
+    return CancelSpellType(b, self, kCancelBerserk);
 }
 
 }  // namespace
@@ -95,12 +99,12 @@ int32_t TargetWallIndex(int32_t hex) {
 
 std::optional<bool> ValidWallTarget(const Battle& b, int32_t wall) {
     if (wall < 0 || wall >= kWallTargetCount) return std::nullopt;
-    if ((wall == 0 || wall == 6) && b.field.siege < 3) return false;
-    if (wall == 7 && b.field.siege < 2) return false;
+    if ((wall == kTargetUpperTower || wall == kTargetLowerTower) && b.field.siege < kSiegeCastle) return false;
+    if (wall == kTargetKeep && b.field.siege < kSiegeCitadel) return false;
     return b.wallLevel[size_t(kWallTargets[size_t(wall)].wall)] > 0;
 }
 
-bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&columns)[11]) {
+bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&columns)[kHexRows]) {
     if (damage <= 0) return true;
     if (wall < 0 || wall >= kWallTargetCount) return false;
     const WallTarget& t = kWallTargets[size_t(wall)];
@@ -118,25 +122,25 @@ bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&columns
             return true;
         };
         switch (wall) {
-        case 1:
-        case 2:
-        case 4:
-        case 5: {
-            if (t.blockedRow < 0 || t.blockedRow >= 11) return false;
+        case kTargetUpperWall:
+        case kTargetMidUpperWall:
+        case kTargetMidLowerWall:
+        case kTargetLowerWall: {
+            if (t.blockedRow < 0 || t.blockedRow >= kHexRows) return false;
             const int32_t hex = columns[t.blockedRow];
             if (hex >= kHexCount) return false;
             b.field.obstacleBits[size_t(hex)] &= uint8_t(~kHexBlocked);
             break;
         }
-        case 3: b.field.siegeKind = 0; break;
-        case 0:
-            if (!silence(kArcherUpper, 17)) return false;
+        case kTargetGate: b.field.siegeKind = kDrawbridgeGone; break;
+        case kTargetUpperTower:
+            if (!silence(kArcherUpper, kWallUpperTowerCover)) return false;
             break;
-        case 6:
-            if (!silence(kArcherLower, 16)) return false;
+        case kTargetLowerTower:
+            if (!silence(kArcherLower, kWallLowerTowerCover)) return false;
             break;
-        case 7:
-            if (!silence(kArcherKeep, 15)) return false;
+        case kTargetKeep:
+            if (!silence(kArcherKeep, kWallMainBuildingCover)) return false;
             break;
         default: break;
         }
@@ -147,7 +151,7 @@ bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&columns
 }
 
 std::optional<bool> AttackWall(Battle& b, StackRef self, int32_t hex, const std::vector<game::BallisticsLevel>& ballistics,
-                               const uint8_t (&columns)[11], Random& rng) {
+                               const uint8_t (&columns)[kHexRows], Random& rng) {
     if (!Runs(b) || self.Null() || self.Bad()) return std::nullopt;
     b.activeStack = StackRef{};
     if (!TurnOffHighlighter(b)) return std::nullopt;
@@ -196,7 +200,7 @@ std::optional<bool> AttackWall(Battle& b, StackRef self, int32_t hex, const std:
 namespace {
 constexpr int32_t kWallSectionCount = 18, kWallUpperTower = 5, kWallLowerTower = 13, kWallMainBuilding = 14;
 constexpr int32_t kTextWallDestroyed = 155, kTextWallStatus = 156;
-constexpr int32_t kFortificationCitadel = 2, kFortificationCastle = 3;
+constexpr int32_t kFortificationCitadel = kSiegeCitadel, kFortificationCastle = kSiegeCastle;
 
 // formatString GOG 0x50c600: vsprintf into a string.
 std::string FormatTower(const char* format, ...) {
@@ -212,7 +216,7 @@ std::string FormatTower(const char* format, ...) {
 std::optional<std::string> TowerString(const Battle& b, int32_t wall, int32_t archers, int32_t skill,
                                        const std::vector<game::WallSection>& walls, const GeneralText& general) {
     if (!b.field.hasTown) return std::nullopt;  // m_defendingTown->m_type through a null town
-    if (wall < 0 || wall >= kWallSectionCount || b.field.townType > 8) return std::nullopt;
+    if (wall < 0 || wall >= kWallSectionCount || b.field.townType > Raw(TownType::Conflux)) return std::nullopt;
     const size_t at = size_t(b.field.townType) * kWallSectionCount + size_t(wall);
     if (at >= walls.size()) return std::nullopt;
     const std::string& name = walls[at].name;

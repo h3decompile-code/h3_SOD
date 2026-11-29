@@ -104,7 +104,7 @@ bool TownDlg::CreateWin(res::Def* town, int frame, const char* townName, const c
     Add(std::make_unique<TextWidget>(ui, 10, 127, width - 20, 36, creaturesCaption, "medfont.fnt", kPrimary, -1, 1, 0, 8));
     const int center = width / 2;
     int iconX = center - 68;
-    for (int slot = 0; slot < 7; ++slot) {
+    for (int slot = 0; slot < game::kArmySlotCount; ++slot) {
         if (slot == 3) iconX = center - 88;
         const int rowY = slot < 3 ? 159 : 235;
         IconWidget* portrait = Add(std::make_unique<IconWidget>(ui, iconX, rowY, 32, 32, slot, "cprsmall.def", 0, 0, false, 0,

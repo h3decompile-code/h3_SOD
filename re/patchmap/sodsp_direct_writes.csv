@@ -1,0 +1,101 @@
+eng,size,original,write,stub,stub_options,installer
+0x0040a6dd,5,advManager::processMapSelect+0x1ad,jmp 0x10023680,10023680,,10005b00
+0x0041b43b,4,,[0x41b43b] = 0xc35dec89,,,100050c0
+0x0041dbe9,1,advManager::teleportTo+0x139,[0x41dbe9] = 0x5c,,,100050c0
+0x0041e39e,5,combatManager::chooseBallistaTarget+0x8e,jmp 0x10003f90,10003f90,FixTurretBug,100050c0
+0x0041e4da,5,combatManager::chooseBallistaTarget+0x1ca,jmp 0x10003fd0,10003fd0,FixTurretBug,100050c0
+0x00422440,5,combatManager::berserkAttack,jmp 0x1000c7e0,1000c7e0,BerserkAI,1000d460
+0x0042d922,5,aiArrangeArmy+0x42,jmp 0x1000f080,1000f080,FixCreaturesOverflow,1000f410
+0x0042da39,5,aiArrangeArmy+0x159,jmp 0x1000f0d0,1000f0d0,FixCreaturesOverflow,1000f410
+0x0042dad9,5,aiArrangeArmy+0x1f9,jmp 0x1000f110,1000f110,FixCreaturesOverflow,1000f410
+0x004472f9,4,army::chooseFaerieDragonSpell+0xc9,[0x4472f9] = puVar1,,,10010c10
+0x00447303,4,army::chooseFaerieDragonSpell+0xd3,[0x447303] = puVar1,,,10010c10
+0x00449a41,4,TSplitWindow::TSplitWindow+0x5e1,[0x449a41] = 0x682a24,,,10004150
+0x0044aa4f,5,armyGroup::swap+0x1f,jmp 0x1000f020,1000f020,FixCreaturesOverflow,1000f410
+0x0046593e,5,combatManager::keepAttack+0x28e,jmp 0x10004010,10004010,FixTurretBug,100050c0
+0x0046e1f0,7,TCombatOptionsWindow::TCombatOptionsWindow+0x2f0,[0x46e1f0] = 0xf7e9; [0x46e1f4] = 0x9000; [0x46e1f6] = 0x90,,,10002c20
+0x0046f07a,5,TCombatOptionsWindow::TCombatOptionsWindow+0x117a,[0x46f07a] = 0x909044eb; [0x46f07e] = 0x90,,,10002c20
+0x00481cb0,5,sendMapChange,[0x481cb0] = 0x909090c3; [0x481cb4] = 0x90,,,10017120
+0x0049b970,1,type_record_shroud::load+0x70,[0x49b970] = 0xb7,,,10010c10
+0x0049baa2,1,type_record_shroud::save+0x42,[0x49baa2] = 0x74,,,10010c10
+0x0049c021,1,game::recordEraseObject+0x21,[0x49c021] = 0xb7,,,1000c820
+0x0049e4ed,1,advManager::doEventArena+0xad,[0x49e4ed] = 99,,,100050c0
+0x004a763f,1,advManager::doEventWanderingMonster+0xf,[0x4a763f] = 0xb7,,,1000c820
+0x004a9423,1,advManager::dispatchEvent+0x12c3,[0x4a9423] = 0xb7,,,1000c820
+0x004aa82e,1,advManager::eraseObj+0xe,[0x4aa82e] = 0xb7,,,1000c820
+0x004aca60,5,advManager::doNetCombat,[0x4aca60] = 0x900004c2; [0x4aca64] = 0x90,,,10017120
+0x004b37a5,5,searchArray::findCombatPath+0x645,jmp 0x1000c790,1000c790,BerserkAI,1000d460
+0x004b8dde,1,game::loadSignPool+0x6e,[0x4b8dde] = 0xb6,,,1000d460
+0x004c5d0b,4,NewSMapHeader::readString+0x3b,[0x4c5d0b] = 0,,,100050c0
+0x004c9662,1,game::convertObject+0x12,[0x4c9662] = 0xb7,,,1000c820
+0x004ce910,5,game::isLastHuman,[0x4ce910] = 0x909090c3; [0x4ce914] = 0x90,,,10017120
+0x004ddea6,2,THeroScreenWindow::windowHandler+0x966,[0x4ddea6] = 0xe990,,,10022990
+0x004ddea6,2,THeroScreenWindow::windowHandler+0x966,[0x4ddea6] = local_18,,,10022990
+0x004ddea6,2,THeroScreenWindow::windowHandler+0x966,[0x4ddea6] = uVar1,,,10023d60
+0x004ddfec,2,THeroScreenWindow::windowHandler+0xaac,[0x4ddfec] = 0xe990; [0x69ccfc] = _DAT_0069ccfc + 1,,,10022990
+0x004ddfec,2,THeroScreenWindow::windowHandler+0xaac,[0x4ddfec] = uVar3,,,10022990
+0x004ddfec,2,THeroScreenWindow::windowHandler+0xaac,[0x4ddfec] = uVar1,,,10023df0
+0x004de0cd,1,THeroScreenWindow::windowHandler+0xb8d,[0x4de0cd] = 0x3f,,,10022990
+0x004de0cd,1,THeroScreenWindow::windowHandler+0xb8d,[0x4de0cd] = local_15,,,10022990
+0x004de0cd,1,THeroScreenWindow::windowHandler+0xb8d,[0x4de0cd] = uVar1,,,10023bb0
+0x004de8b0,4,,[0x4de8b0] = uVar4,,,10022990
+0x004de8b0,4,,[0x4de8b0] = 0x4dd5b9,,,10022990
+0x004de8b0,4,,[0x4de8b0] = uVar1,,,10023c40
+0x004de8f0,4,,[0x4de8f0] = uVar5,,,10022990
+0x004de8f0,4,,[0x4de8f0] = 0x4dd5b9,,,10022990
+0x004de8f0,4,,[0x4de8f0] = uVar1,,,10023cd0
+0x004e2382,2,THeroScreenWindow::setupHeroView+0x6c2,[0x4e2382] = local_1c[0],,,10022990
+0x004e2382,2,THeroScreenWindow::setupHeroView+0x6c2,[0x4e2382] = 0,,,10023a70
+0x004e2382,2,THeroScreenWindow::setupHeroView+0x6c2,[0x4e2382] = uVar1,,,10023b20
+0x004e9fb7,4,THighScoreWindow::update+0x87,[0x4e9fb7] = 0x10c8f,,,1000fa70
+0x004e9fbc,1,THighScoreWindow::update+0x8c,[0x4e9fbc] = 0x90,,,1000fa70
+0x004ea08e,2,THighScoreWindow::update+0x15e,[0x4ea08e] = 0x9090,,,1000fa70
+0x004ea09e,4,THighScoreWindow::update+0x16e,[0x4ea09e] = 0x9090c031,,,1000fa70
+0x004ea0ac,1,THighScoreWindow::update+0x17c,[0x4ea0ac] = 0x34,,,1000fa70
+0x004ea0d4,2,THighScoreWindow::update+0x1a4,[0x4ea0d4] = 0x9090,,,1000fa70
+0x004ea1e3,2,THighScoreWindow::update+0x2b3,[0x4ea1e3] = 0x9090,,,1000fa70
+0x004ea21d,4,THighScoreWindow::update+0x2ed,[0x4ea21d] = 0x5690c931,,,1000fa70
+0x004ea223,1,THighScoreWindow::update+0x2f3,[0x4ea223] = 0x34,,,1000fa70
+0x004ea246,2,THighScoreWindow::update+0x316,[0x4ea246] = 0x9090,,,1000fa70
+0x004ec490,5,mouseMessageHandler+0x120,jmp 0x10006230,10006230,,100072e0
+0x004f0c20,5,doMultiPlayerWindow,[0x4f0c20] = 0x909090c3; [0x4f0c24] = 0x90,,,10017120
+0x004f8758,2,appCommand+0x68,[0x4f8758] = 0x63eb,,,100050c0
+0x004fd12a,2,NewmapCell::getTriggerCell+0x3a,[0x4fd12a] = 0xbf0f,,,1000c820
+0x004fd12e,2,NewmapCell::getTriggerCell+0x3e,[0x4fd12e] = 0xff83,,,1000c820
+0x004fd132,1,NewmapCell::getTriggerCell+0x42,[0x4fd132] = 0x84,,,1000c820
+0x004fd164,1,NewmapCell::getTriggerCell+0x74,[0x4fd164] = 0xb7,,,1000c820
+0x004fd496,1,NewmapCell::getSpecialTerrain+0x26,[0x4fd496] = 10,,,100050c0
+0x00500392,4,NewfullMap::readBlackBoxData+0x152,[0x500392] = 0x400,,,10010c10
+0x005010ba,4,NewfullMap::readEventData+0x1ba,[0x5010ba] = 0x400,,,10010c10
+0x00501c56,4,NewfullMap::readMonsterData+0x256,[0x501c56] = 0x1000,,,1000d0e0
+0x00501c74,4,NewfullMap::readMonsterData+0x274,[0x501c74] = 0xfff,,,1000d0e0
+0x00501d2e,4,NewfullMap::readMonsterData+0x32e,[0x501d2e] = 0xfffbffff,,,1000d0e0
+0x00505c75,2,NewfullMap::calcCellExtra+0x15,[0x505c75] = 0xbf0f,,,1000c820
+0x00505c79,4,NewfullMap::calcCellExtra+0x19,[0x505c79] = 0x74fffe83,,,1000c820
+0x00505c9f,1,NewfullMap::calcCellExtra+0x3f,[0x505c9f] = 0xb7,,,1000c820
+0x0050b558,1,checkConfigFile+0x138,[0x50b558] = 9,,,10002c20
+0x0050e250,5,TMultiPlayerWindow::TMultiPlayerWindow,[0x50e250] = 0x909090c3; [0x50e254] = 0x90,,,10017120
+0x0052cd26,2,type_AI_puzzle_tile::type_AI_puzzle_tile+0xd6,[0x52cd26] = 0xbf0f,,,1000c820
+0x0052cd2a,2,type_AI_puzzle_tile::type_AI_puzzle_tile+0xda,[0x52cd2a] = 0xff83,,,1000c820
+0x0052cd2d,1,type_AI_puzzle_tile::type_AI_puzzle_tile+0xdd,[0x52cd2d] = 0x74,,,1000c820
+0x0052cd36,1,type_AI_puzzle_tile::type_AI_puzzle_tile+0xe6,[0x52cd36] = 0xb7,,,1000c820
+0x005537d0,5,CDPlayHeroes::sendIt,[0x5537d0] = 0x90000cc2; [0x5537d4] = 0x90,,,10017120
+0x005549e0,5,transmitRemoteData,[0x5549e0] = 0x900008c2; [0x5549e4] = 0x90,,,10017120
+0x005d7aca,4,TTavernWindow::TTavernWindow+0x61a,[0x5d7aca] = 0x682a24,,,10004150
+0x005d8386,1,doTavern+0xc6,[0x5d8386] = 0xeb,,,100214f0
+0x005d8386,1,doTavern+0xc6,[0x5d8386] = uVar1,,,10021690
+0x005d8613,1,doTavern+0x353,[0x5d8613] = 0xeb,,,100214f0
+0x005d8613,1,doTavern+0x353,[0x5d8613] = uVar1,,,10021690
+0x005d8651,2,doTavern+0x391,[0x5d8651] = 0x9090,,,100214f0
+0x005d8651,2,doTavern+0x391,[0x5d8651] = uVar2,,,10021690
+0x005f3d9f,1,TViewArmyWindow::TViewArmyWindow+0x69f,[0x5f3d9f] = 0xeb,,,10004150
+0x005f3da4,1,TViewArmyWindow::TViewArmyWindow+0x6a4,[0x5f3da4] = 0x15,,,10004150
+0x005f3df5,1,TViewArmyWindow::TViewArmyWindow+0x6f5,[0x5f3df5] = 0xeb,,,10004150
+0x005f3dfa,1,TViewArmyWindow::TViewArmyWindow+0x6fa,[0x5f3dfa] = 0x15,,,10004150
+0x005f854f,1,advManager::vwDrawSymbols+0xbf,[0x5f854f] = 0x62,,,1000d460
+0x005f864e,1,,[0x5f864e] = 0,,,1000d460
+0x005f8650,1,,[0x5f8650] = 0,,,1000d460
+0x005f8686,4,,[0x5f8686] = 0x5050505,,,1000d460
+0x005f868a,1,,[0x5f868a] = 0,,,1000d460
+0x00600531,1,robAppBlit+0x101,[0x600531] = 0,,,100050c0
+0x0067448c,4,,[0x67448c] = &DAT_1005b1f0,,,100050c0

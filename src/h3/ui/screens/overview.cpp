@@ -23,18 +23,18 @@ namespace {
 using game::HeroArtifact;
 using game::HeroState;
 using game::TownState;
-
+using namespace overview_ids;  // the object, town type and building ids (overview.h)
 constexpr int kRows = 4, kRowSlots = 70, kRowStride = 200, kRowFirstId = 200;
-constexpr int kNone = -1, kSpellbook = 0;
+constexpr int kNone = -1, kSpellbook = content::Raw(content::ArtifactId::Spellbook);
 constexpr int kDialog = 1, kQuickDialog = 4;
 constexpr int kTextRed = 7;  // font::HEADING
 constexpr int kJustifyLeft = 0, kJustifyCenter = 1, kJustifyRight = 2;
-constexpr int kTownObject = 98;
-constexpr int kDungeon = 5;
-constexpr int kFortId = 7, kCitadelId = 8, kCastleId = 9, kTownHallId = 11, kCityHallId = 12, kCapitolId = 13;
-constexpr int kPortalId = 22, kDwelling0Id = 30, kDwelling0UpgId = 37;
-constexpr int kLighthouseMine = 100;
-constexpr int kGenerator1 = 17;
+using namespace hero_screen_ids;  // kCreatureIconFrame0
+// kTownObject, kDungeon, kFortId .. kDwelling0UpgId, kGenerator1: overview_ids (overview.h), from
+// h3/content/ids.h (the .cpp's line numbers are recorded by its refusals).
+constexpr int kDwellingUpgradeStep = kDwelling0UpgId - kDwelling0Id;  // 7
+constexpr int kLighthouseMine = 100;  // map::Mine::type of a lighthouse (the mines' list holds them)
+constexpr int kLastResource = game::kResourceCount - 1;  // a mine type that counts as a resource (0..6)
 
 // type_obscuring_object::getObscuredTown GOG 0x4d7490 (a hero's): valid, a town (98) under it with its entrance bit,
 // and game::getTown of its data not null (-1 gives null).
@@ -302,11 +302,11 @@ void OverviewWindow::DoRollover(int codeY) {
             } else if (codeY == kHeroPortrait || codeY == kHeroPortrait + 1) {
                 if (HeroState* h = hero())
                     text = Sprintf(world.General(kTextHeroRollover), Name(*h).c_str(), ClassName(world, *h).c_str());
-            } else if (codeY >= kHeroArmy0 && codeY < kHeroArmy0 + 14) {
+            } else if (codeY >= kHeroArmy0 && codeY < kHeroArmy0 + 2 * game::kArmySlotCount) {
                 if (HeroState* h = hero())
                     text = Format1(HeroScreenText(world, 1),
-                                   ArmyName(world, h->armyTypes[(codeY - kHeroArmy0) % 7], 2));
-            } else if (codeY >= kHeroPrimary0 && codeY < kHeroPrimary0 + 4) {
+                                   ArmyName(world, h->armyTypes[(codeY - kHeroArmy0) % game::kArmySlotCount], 2));
+            } else if (codeY >= kHeroPrimary0 && codeY < kHeroPrimary0 + game::kPrimarySkillCount) {
                 text = Format1(HeroScreenText(world, 1),
                                TextLine(world.db->texts, game::TextFileId::PrimaryStatNames, codeY - kHeroPrimary0));
             } else if (codeY == kHeroMorale) {
@@ -371,24 +371,24 @@ void OverviewWindow::DoRollover(int codeY) {
                     if (t->garrisonHero >= 0)
                         if (HeroState* h = heroOf(t->garrisonHero))
                             text = Sprintf(world.General(kTextHeroRollover), Name(*h).c_str(), ClassName(world, *h).c_str());
-            } else if (codeY >= kTownGarrisonArmy0 && codeY < kTownGarrisonArmy0 + 14) {
+            } else if (codeY >= kTownGarrisonArmy0 && codeY < kTownGarrisonArmy0 + 2 * game::kArmySlotCount) {
                 if (TownState* t = town()) {
                     // town::getArmy: the garrison hero's army when there is one.
                     if (const std::optional<town::ArmyRef> army = town::TownArmy(*world.game, *t))
-                        text = Format1(HeroScreenText(world, 1), ArmyName(world, army->types[(codeY - kTownGarrisonArmy0) % 7], 2));
+                        text = Format1(HeroScreenText(world, 1), ArmyName(world, army->types[(codeY - kTownGarrisonArmy0) % game::kArmySlotCount], 2));
                     else
                         world.Refuse(__LINE__);
                 }
-            } else if (codeY >= kTownVisitingArmy0 && codeY < kTownVisitingArmy0 + 14) {
+            } else if (codeY >= kTownVisitingArmy0 && codeY < kTownVisitingArmy0 + 2 * game::kArmySlotCount) {
                 if (TownState* t = town())
                     if (t->visitingHero >= 0)
                         if (HeroState* h = heroOf(t->visitingHero))
                             text = Format1(HeroScreenText(world, 1),
-                                           ArmyName(world, h->armyTypes[(codeY - kTownVisitingArmy0) % 7], 2));
-            } else if (codeY >= kTownRecruit0 && codeY < kTownRecruit0 + 28) {
+                                           ArmyName(world, h->armyTypes[(codeY - kTownVisitingArmy0) % game::kArmySlotCount], 2));
+            } else if (codeY >= kTownRecruit0 && codeY < kTownRecruit0 + 2 * game::kTownCreatureCount) {
                 if (TownState* t = town())
                     text = Format1(HeroScreenText(world, 1),
-                                   ArmyName(world, game::kTownCreatures[t->type][(codeY - kTownRecruit0) % 14], 1));
+                                   ArmyName(world, game::kTownCreatures[t->type][(codeY - kTownRecruit0) % game::kTownCreatureCount], 1));
             } else if (codeY >= kTownGrowthIcon0 && codeY < kTownGrowthIcon0 + 28) {
                 if (TownState* t = town())
                     text = Format1(world.General(kTextGrowthPerWeek),
@@ -407,7 +407,7 @@ void OverviewWindow::DoRollover(int codeY) {
         case kSelectTowns: text = OverviewText(world, 12); break;
         case kResourceTotal: text = world.General(kTextDailyIncome); break;
         default:
-            if (codeY >= kMine0 && codeY < kMine0 + 7) {
+            if (codeY >= kMine0 && codeY < kMine0 + game::kResourceCount) {
                 text = TextLine(world.db->texts, game::TextFileId::MineNames, codeY - kMine0);
             } else if (codeY >= kFlaggable0 && codeY < kFlaggable0 + 7) {
                 const uint32_t item = uint32_t(s.flaggableTop + codeY - kFlaggable0);
@@ -420,11 +420,11 @@ void OverviewWindow::DoRollover(int codeY) {
                             text = ArmyName(world, game::kDwellingCreatures[itemType], 2);
                     } else {
                         switch (itemType) {
-                        case 'R': text = BuildingName(world.db->texts, 0, 17); break;  // g_specialBuildingNames[0][0]
+                        case 'R': text = BuildingName(world.db->texts, kCastleTown, kLighthouseId); break;  // g_specialBuildingNames[0][0]
                         case 'P': text = "Elementals"; break;
                         case 'Q': text = "Golems"; break;
                         case 'S':
-                        case 'T': text = TextLine(world.db->texts, game::TextFileId::AdvObjNames, 33); break;
+                        case 'T': text = TextLine(world.db->texts, game::TextFileId::AdvObjNames, kGarrisonObject); break;
                         case 'U': text = TextLine(world.db->texts, game::TextFileId::MineNames, 7); break;
                         case 'W': text = BuildingName(world.db->texts, 0, 20); break;  // g_specialBuildingNames[0][3]
                         default: break;
@@ -795,10 +795,10 @@ bool Overview::TownRow(int row, int rowId) {
         world.Refuse(__LINE__);
         return false;
     }
-    for (int item = 0; item < 7; ++item) {
+    for (int item = 0; item < game::kArmySlotCount; ++item) {
         if (army->types[item] == -1 || army->counts[item] <= 0) continue;
         icon(kArmyX[item] + 336, kArmyY[item] + y + 27, 32, 32, rowId + item + kTownGarrisonArmy0, "cprsmall.def",
-             army->types[item] + 2);
+             army->types[item] + kCreatureIconFrame0);
         ++curBitmap;
         text(kArmyX[item] + 347, kArmyY[item] + y + 48, 20, 11, std::to_string(army->counts[item]), "tiny.fnt",
              kColorPrimary, rowId + item + kTownGarrisonArmy2nd0, kJustifyRight);
@@ -806,10 +806,10 @@ bool Overview::TownRow(int row, int rowId) {
     }
     if (HeroState* v = heroAt(t.visitingHero)) {
         portrait(1, 497, rowId + kTownVisitingLeft, *v);
-        for (int item = 0; item < 7; ++item) {
+        for (int item = 0; item < game::kArmySlotCount; ++item) {
             if (v->armyTypes[item] == -1 || v->armyCounts[item] <= 0) continue;
             icon(kArmyX[item] + 568, kArmyY[item] + y + 27, 32, 32, rowId + item + kTownVisitingArmy0, "cprsmall.def",
-                 v->armyTypes[item] + 2);
+                 v->armyTypes[item] + kCreatureIconFrame0);
             ++curBitmap;
             text(kArmyX[item] + 571, kArmyY[item] + y + 48, 28, 11, std::to_string(v->armyCounts[item]), "tiny.fnt",
                  kColorPrimary, rowId + item + kTownVisitingArmy2nd0, kJustifyRight);
@@ -827,18 +827,15 @@ bool Overview::TownRow(int row, int rowId) {
     gw.creatures = world.heroTables->creatures;
     gw.townConstants = world.townConstants;
     gw.tables = world.heroTables;
-    gw.heroes = &world.game->heroes;
-    gw.towns = &world.game->towns;
-    gw.players = &world.game->players;
-    gw.playerTowns = &world.game->playerTowns;
+    gw.game = model::GameOf(*world.game);
     gw.body = &world.game->map.map.body;
     int offsetToMon = 0;
-    for (int item = 0; item < 7; ++item) {
+    for (int item = 0; item < game::kDwellingLevelCount; ++item) {
         if (!Built(t, kDwelling0Id + item, true)) continue;
         lookup = item;
-        if (Built(t, kDwelling0UpgId + item, true)) lookup = item + 7;
+        if (Built(t, kDwelling0UpgId + item, true)) lookup = item + kDwellingUpgradeStep;
         const int creature = game::kTownCreatures[t.type][lookup];
-        icon(offsetToMon * 37 + 78, y + 102, 32, 32, rowId + lookup + kTownGrowthIcon0, "cprsmall.def", creature + 2);
+        icon(offsetToMon * 37 + 78, y + 102, 32, 32, rowId + lookup + kTownGrowthIcon0, "cprsmall.def", creature + kCreatureIconFrame0);
         ++curBitmap;
         const std::optional<int16_t> growth = adv::GrowthRate(t, lookup, gw);
         if (!growth) {
@@ -848,7 +845,7 @@ bool Overview::TownRow(int row, int rowId) {
         text(offsetToMon * 37 + 81, y + 123, 28, 11, "+" + std::to_string(*growth), "tiny.fnt", kColorPrimary,
              rowId + lookup + kTownGrowthText0, kJustifyRight);
         ++curText;
-        icon(offsetToMon * 37 + 431, y + 102, 32, 32, rowId + lookup + kTownRecruit0, "cprsmall.def", creature + 2);
+        icon(offsetToMon * 37 + 431, y + 102, 32, 32, rowId + lookup + kTownRecruit0, "cprsmall.def", creature + kCreatureIconFrame0);
         ++curBitmap;
         text(offsetToMon * 37 + 434, y + 123, 28, 11, std::to_string(t.recruits[lookup]), "tiny.fnt", kColorPrimary,
              rowId + lookup + kTownRecruit2nd0, kJustifyRight);
@@ -866,13 +863,13 @@ bool Overview::TownRow(int row, int rowId) {
         }
         if (t.portalCreature != -1) {
             icon(offsetToMon * 37 + 78, y + 102, 32, 32, rowId + kTownSummoningGrowthIcon, "cprsmall.def",
-                 t.portalCreature + 2);
+                 t.portalCreature + kCreatureIconFrame0);
             ++curBitmap;
             text(offsetToMon * 37 + 81, y + 123, 28, 11, "+0", "tiny.fnt", kColorPrimary, rowId + kTownSummoningGrowthText,
                  kJustifyRight);
             ++curText;
             icon(offsetToMon * 37 + 431, y + 102, 32, 32, rowId + kTownSummoningIcon, "cprsmall.def",
-                 t.portalCreature + 2);
+                 t.portalCreature + kCreatureIconFrame0);
             text(offsetToMon * 37 + 434, y + 123, 28, 11, std::to_string(t.portalCount), "tiny.fnt", kColorPrimary,
                  rowId + kTownSummoningText, kJustifyRight);
         }
@@ -923,7 +920,7 @@ bool Overview::HeroRow(int row, int rowId) {
     int offsetToMon = 39;
     for (int item = 0; item < 7; ++item) {
         if (h.armyTypes[item] == -1 || h.armyCounts[item] <= 0) continue;
-        icon(offsetToMon - 11, y + 101, 32, 32, rowId + item + kHeroArmy0, "cprsmall.def", h.armyTypes[item] + 2);
+        icon(offsetToMon - 11, y + 101, 32, 32, rowId + item + kHeroArmy0, "cprsmall.def", h.armyTypes[item] + kCreatureIconFrame0);
         text(offsetToMon, y + 122, 20, 11, std::to_string(h.armyCounts[item]), "tiny.fnt", rowId + item + kHeroArmy2nd0,
              kJustifyRight);
         offsetToMon += 36;
@@ -1078,7 +1075,7 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                     world.Unknown();
                     redraw();
                 }
-            } else if (codeY >= kHeroArmy0 && codeY < kHeroArmy0 + 14) {
+            } else if (codeY >= kHeroArmy0 && codeY < kHeroArmy0 + 2 * game::kArmySlotCount) {
                 if (HeroState* h = hero()) {
                     const int armySlot = (codeY - kHeroArmy0) % 7;
                     world.host->ViewArmyOf({h->armyTypes, h->armyCounts}, armySlot, HeroIndex(h), -1, 119, 20,
@@ -1116,7 +1113,7 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                         ShowArtifact(*h, a, rightMouse);
                     }
                 }
-            } else if (codeY >= kHeroPrimary0 && codeY < kHeroPrimary0 + 4) {
+            } else if (codeY >= kHeroPrimary0 && codeY < kHeroPrimary0 + game::kPrimarySkillCount) {
                 if (hero()) {
                     NormalDialogArgs d;
                     d.text = ArrayText(world.db->texts, 0, codeY - kHeroPrimary0);  // g_statDesc
@@ -1191,7 +1188,7 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                         }
                     }
                 }
-            } else if (codeY >= kTownGarrisonArmy0 && codeY < kTownGarrisonArmy0 + 14) {
+            } else if (codeY >= kTownGarrisonArmy0 && codeY < kTownGarrisonArmy0 + 2 * game::kArmySlotCount) {
                 if (TownState* t = town()) {
                     const int armySlot = (codeY - kTownGarrisonArmy0) % 7;
                     HeroState* garrison = t->garrisonHero == -1 ? nullptr : heroAt(t->garrisonHero);
@@ -1206,7 +1203,7 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                         if (!rightMouse) SetupDynamicStuff(true, true);
                     }
                 }
-            } else if (codeY >= kTownVisitingArmy0 && codeY < kTownVisitingArmy0 + 14) {
+            } else if (codeY >= kTownVisitingArmy0 && codeY < kTownVisitingArmy0 + 2 * game::kArmySlotCount) {
                 // viewArmy(the visitor's army, slot, hero NULL, the town, ...): no hero is passed.
                 if (TownState* t = town()) {
                     HeroState* visitor = t->visitingHero == -1 ? nullptr : heroAt(t->visitingHero);
@@ -1214,12 +1211,12 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                         world.Refuse(__LINE__);
                         return 0;
                     }
-                    world.host->ViewArmyOf({visitor->armyTypes, visitor->armyCounts}, (codeY - kTownVisitingArmy0) % 7, -1,
+                    world.host->ViewArmyOf({visitor->armyTypes, visitor->armyCounts}, (codeY - kTownVisitingArmy0) % game::kArmySlotCount, -1,
                                            int(t - world.game->towns.data()), 119, 20, true, rightMouse);
                     world.Unknown();
                     if (!rightMouse) SetupDynamicStuff(true, true);
                 }
-            } else if (codeY >= kTownRecruit0 && codeY < kTownRecruit0 + 28) {
+            } else if (codeY >= kTownRecruit0 && codeY < kTownRecruit0 + 2 * game::kTownCreatureCount) {
                 if (TownState* t = town()) {
                     const int dwelling = (codeY - kTownRecruit0) % 14;
                     if (rightMouse) {
@@ -1310,10 +1307,10 @@ void Overview::Run() {
     SetWinText(world, *window, 9);
     bank = std::make_unique<ResourceDisplay>(world, window.get(), true);
     bank->Update(true, false);
-    int8_t res[7] = {};
+    int8_t res[game::kResourceCount] = {};
     for (const map::Mine& m : g.map.map.objects.mines)
-        if (int8_t(m.owner) == local && !m.abandoned && m.type <= 6) ++res[m.type];
-    for (int r = 0; r < 7; ++r) {
+        if (int8_t(m.owner) == local && !m.abandoned && m.type <= kLastResource) ++res[m.type];
+    for (int r = 0; r < game::kResourceCount; ++r) {
         Message msg;
         msg.id = kMsgWidget;
         msg.codeX = kCmdSetText;
@@ -1324,17 +1321,7 @@ void Overview::Run() {
     s.flaggableTop = 0;
     window->UpdateFlaggableIcons();
     {
-        adv::EconomyContext ec;
-        ec.players = &g.players;
-        ec.playerTowns = &g.playerTowns;
-        ec.towns = &g.towns;
-        ec.heroes = &g.heroes;
-        ec.mines = &g.map.map.objects.mines;
-        ec.specialties = world.heroTables->specialties;
-        ec.isDead = g.isDead;
-        ec.handicap = g.handicap;
-        ec.difficulty = g.difficulty;
-        ec.day = g.date.day;
+        adv::EconomyContext ec = adv::EconomyOf(g, world.heroTables->specialties);
         const std::optional<int32_t> gold = adv::ComputeDailyGold(local, true, ec);
         if (!gold) world.Refuse(__LINE__);
         Message msg;

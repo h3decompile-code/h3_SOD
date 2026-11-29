@@ -7,6 +7,7 @@
 #include "h3/combat/turn.h"
 #include "h3/game/hero_skills.h"
 #include "h3/map/player_record.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
@@ -15,6 +16,7 @@ namespace {
 constexpr size_t kVictoryPageSize = 8;              // VICTORY_DIALOG_PAGE_SIZE
 constexpr int32_t kRowArtifact = 8, kRowSpell = 9;  // VICTORY_DIALOG_ARTIFACT_ROW / SPELL_ROW
 constexpr int32_t kTextCapturedArtifact = 31, kTextListAnd = 142, kTextEagleEyeLearns = 222;
+constexpr int32_t kPickupSounds = 7;                // pickup01..07.82M
 
 std::string General(const VictoryPageTexts& t, int32_t line) { return t.general ? t.general(line) : std::string(); }
 
@@ -59,7 +61,7 @@ std::optional<std::vector<VictoryPage>> EagleEyePages(const std::set<int32_t>& s
             page.text += ".";
             // The sample's name is formatString GOG 0x50c600 ("pickup%02d.82M"); the host plays it and shows the page.
             // not ported here: launchSample GOG 0x59a590, extendedDialog GOG 0x4f7690 — the host's (src/app/combat.cpp).
-            page.pickupSample = rng.Range(1, 7);
+            page.pickupSample = rng.Range(1, kPickupSounds);
             pages.push_back(std::move(page));
             page = VictoryPage();
         }
@@ -77,7 +79,7 @@ std::vector<VictoryPage> LootedArtifactPages(const std::vector<game::HeroArtifac
         if (k + 1 == looted.size() || page.rewards.size() == kVictoryPageSize) {
             // The sample's name is formatString GOG 0x50c600 ("pickup%02d.82M"); the host plays it and shows the page.
             // not ported here: launchSample GOG 0x59a590, extendedDialog GOG 0x4f7690 — the host's (src/app/combat.cpp).
-            page.pickupSample = rng.Range(1, 7);
+            page.pickupSample = rng.Range(1, kPickupSounds);
             page.text = General(texts, kTextCapturedArtifact);
             pages.push_back(std::move(page));
             page = VictoryPage();
@@ -103,13 +105,23 @@ bool ShowVictoryPages(const Battle& b, int32_t winner, BattleResult& result, Bat
 
 namespace {
 
-constexpr int kNecromancySkill = 12, kLearningSkill = 21, kWisdomSkill = 7;
-constexpr int32_t kSkeleton = 0x38, kWalkingDead = 0x3a, kWightType = 0x3c, kLich = 0x40;
-constexpr int kSpellScroll = 1, kGrail = 2, kCloakOfTheUndeadKing = 0x82;
-constexpr int kNecropolis = 4, kNecromancyAmplifier = 21, kGrailBuilding = 26;
+constexpr int kNecromancySkill = Raw(SecondarySkill::Necromancy), kLearningSkill = Raw(SecondarySkill::Learning),
+              kWisdomSkill = Raw(SecondarySkill::Wisdom);
+constexpr int32_t kSkeleton = Raw(CreatureId::Skeleton), kWalkingDead = Raw(CreatureId::WalkingDead),
+                  kWightType = Raw(CreatureId::Wight), kLich = Raw(CreatureId::Lich);
+constexpr int kSpellScroll = Raw(ArtifactId::SpellScroll), kGrail = Raw(ArtifactId::Grail),
+              kCloakOfTheUndeadKing = Raw(ArtifactId::CloakOfTheUndeadKing);
+constexpr int kNecropolis = Raw(TownType::Necropolis),
+              kNecromancyAmplifier = Raw(BuildingId::NecropolisNecromancyAmplifier),
+              kGrailBuilding = Raw(BuildingId::Grail);
 constexpr uint32_t kBattleTemps = 0x3e31fffc;
 constexpr uint32_t kSummoned = 1u << 22;
-constexpr uint32_t kCloned = 1u << 23;
+constexpr uint32_t kCloned = kClone;
+// The necromancy bonuses (float immediates).
+constexpr float kUndertakerBonus = 0.05f, kVampiresCowlBonus = 0.1f, kDeadMansBootsBonus = 0.15f;
+constexpr float kAmplifierBonus = 0.1f, kNecropolisGrailBonus = 0.2f, kCloakBonus = 0.3f;
+// The experience for the defeated enemy hero, taken off for a retreat or surrender, added for a won siege.
+constexpr int32_t kBattleExperienceBonus = 500;
 
 bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
     return game::WearsArtifact(h, artifact, *c.tables);
@@ -119,14 +131,17 @@ bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
 std::optional<bool> SkillSpecialty(const game::HeroState& h, int skill, const CombatContext& c) {
     if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
     const game::HeroSpecialty& sp = (*c.tables->specialties)[size_t(h.id)];
-    return sp.type == 0 && sp.bonusId == skill;
+    return sp.type == Raw(SpecialtyType::Skill) && sp.bonusId == skill;
 }
 
 float Specialty(const game::HeroState& h, float f) {
-    return float((double(float(h.level)) * double(0.05f) + double(1.0f)) * double(f));
+    return float((double(float(h.level)) * double(kLevelStep) + double(kOneF)) * double(f));
 }
 
-bool IsLoot(int32_t id) { return id != -1 && id != kGrail && id != 0 && (id < 3 || id > 6); }
+bool IsLoot(int32_t id) {
+    return id != -1 && id != kGrail && id != Raw(ArtifactId::Spellbook) &&
+           (id < Raw(ArtifactId::Catapult) || id > Raw(ArtifactId::FirstAidTent));  // not the war machines
+}
 
 // armyGroup::add(type, count, -1): the slot of that type, else the first empty one.
 bool GroupAdd(Battle& b, int32_t side, int32_t type, int32_t count) {
@@ -137,16 +152,16 @@ bool GroupAdd(Battle& b, int32_t side, int32_t type, int32_t count) {
 std::optional<int32_t> GainedExperience(const Battle& b, int32_t side, const BattleEndInputs& in,
                                         const CombatContext& c) {
     int32_t total = 0;
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < kSideStacks; ++i) {
         const BattleStack& s = b.stacks[size_t(1 - side)][size_t(i)];
         if (s.type == -1 || (s.info.flags & (kSummoned | kSiegeWeapon))) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, s.type);  // the exe's row past the table (UI round 22)
         if (!row) return std::nullopt;
         total += (s.startCount - s.count) * row->hitPoints;
     }
-    if (b.field.heroes[size_t(1 - side)]) total += 500;
-    if (in.retreated || in.surrendered) total -= 500;
-    if (b.field.hasTown && side == 0) total += 500;
+    if (b.field.heroes[size_t(1 - side)]) total += kBattleExperienceBonus;
+    if (in.retreated || in.surrendered) total -= kBattleExperienceBonus;
+    if (b.field.hasTown && side == 0) total += kBattleExperienceBonus;
     const game::HeroState* h = in.heroes[size_t(side)];
     if (!h) return total;
     const std::optional<double> f = ExperienceBonusFactor(*h, c);
@@ -158,7 +173,10 @@ void RaiseSkeletons(Battle& b, int32_t side, const CombatContext& c) {
     if (b.raisedCount > 0) {
         if (GroupAdd(b, side, b.raisedType, b.raisedCount)) return;
         const int32_t t = b.raisedType;
-        const int32_t up = c.mapKind == 0 && t >= 0x70 && t <= 0x73 ? -1 : game::CreatureUpgrade(t, *c.tables);
+        // RoE: the elementals have no upgrade.
+        const int32_t up = c.mapKind == 0 && t >= Raw(CreatureId::AirElemental) && t <= Raw(CreatureId::WaterElemental)
+                               ? -1
+                               : game::CreatureUpgrade(t, *c.tables);
         b.raisedType = up;
         b.raisedCount = (b.raisedCount * 2 + 2) / 3;
         if (GroupAdd(b, side, b.raisedType, b.raisedCount)) return;
@@ -168,7 +186,8 @@ void RaiseSkeletons(Battle& b, int32_t side, const CombatContext& c) {
 
 void LearnSpellFromEagleEye(Battle& b, int32_t side, game::HeroState& h, const CombatContext& c) {
     for (int32_t spell : b.eagleEye[size_t(side)])
-        if (Wears(h, 0, c) && (*c.spells)[size_t(spell)].level <= h.secSkill[kWisdomSkill] + 2) game::AddSpell(h, spell);
+        if (Wears(h, Raw(ArtifactId::Spellbook), c) && (*c.spells)[size_t(spell)].level <= h.secSkill[kWisdomSkill] + 2)
+            game::AddSpell(h, spell);
 }
 
 std::optional<bool> LootDeadHero(int32_t side, BattleEndInputs& in, std::vector<game::HeroArtifact>& looted,
@@ -213,9 +232,9 @@ std::optional<bool> LootDeadHero(int32_t side, BattleEndInputs& in, std::vector<
 int32_t NecromancyCreature(const game::HeroState& h, const CombatContext& c) {
     if (Wears(h, kCloakOfTheUndeadKing, c)) {
         const int8_t n = h.secSkill[kNecromancySkill];
-        if (n >= 3) return kLich;
-        if (n >= 2) return kWightType;
-        if (n >= 1) return kWalkingDead;
+        if (n >= Raw(SecondarySkillLevel::Expert)) return kLich;
+        if (n >= Raw(SecondarySkillLevel::Advanced)) return kWightType;
+        if (n >= Raw(SecondarySkillLevel::Basic)) return kWalkingDead;
     }
     return kSkeleton;
 }
@@ -223,16 +242,16 @@ int32_t NecromancyCreature(const game::HeroState& h, const CombatContext& c) {
 std::optional<float> NecromancyFactor(const game::HeroState& h, bool applyLimit, const CombatContext& c,
                                       const LuckMoraleWorld& w) {
     const int8_t skill = h.secSkill[kNecromancySkill];
-    float f = c.constants->necromancy[size_t(int(skill) + 128)];
+    float f = c.constants->necromancy[size_t(int(skill) + kSignedByteBias)];
     if (skill > 0) {
         const std::optional<bool> sp = SkillSpecialty(h, kNecromancySkill, c);
         if (!sp) return std::nullopt;
         if (*sp) f = Specialty(h, f);
-        if (Wears(h, 0x36, c)) f = float(double(f) + double(0.05f));
-        if (Wears(h, 0x37, c)) f = float(double(f) + double(0.1f));
-        if (Wears(h, 0x38, c)) f = float(double(f) + double(0.15f));
+        if (Wears(h, Raw(ArtifactId::AmuletOfTheUndertaker), c)) f = float(double(f) + double(kUndertakerBonus));
+        if (Wears(h, Raw(ArtifactId::VampiresCowl), c)) f = float(double(f) + double(kVampiresCowlBonus));
+        if (Wears(h, Raw(ArtifactId::DeadMansBoots), c)) f = float(double(f) + double(kDeadMansBootsBonus));
         if (h.owner >= 0) {
-            if (h.owner >= 8) return std::nullopt;
+            if (h.owner >= map::kPlayerCount) return std::nullopt;
             const LuckMoraleWorld::Player& p = w.players[size_t(h.owner)];
             for (int i = 0; i < p.townsCount; ++i) {
                 // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
@@ -245,26 +264,26 @@ std::optional<float> NecromancyFactor(const game::HeroState& h, bool applyLimit,
                 auto built = [&](int b) {
                     return ((t.built2[0] & w.masks->mask[b][0]) | (t.built2[1] & w.masks->mask[b][1])) != 0;
                 };
-                if (built(kNecromancyAmplifier)) f = float(double(f) + double(0.1f));
-                if (built(kGrailBuilding)) f = float(double(f) + double(0.2f));
+                if (built(kNecromancyAmplifier)) f = float(double(f) + double(kAmplifierBonus));
+                if (built(kGrailBuilding)) f = float(double(f) + double(kNecropolisGrailBonus));
             }
         }
     } else if (Wears(h, kCloakOfTheUndeadKing, c)) {
-        f = float(double(f) + double(0.3f));
+        f = float(double(f) + double(kCloakBonus));
     }
-    if (applyLimit && f > 1.0f) f = 1.0f;
+    if (applyLimit && f > kOneF) f = 1.0f;
     return f;
 }
 
 std::optional<double> ExperienceBonusFactor(const game::HeroState& h, const CombatContext& c) {
     const int8_t skill = h.secSkill[kLearningSkill];
-    float f = c.constants->learning[size_t(int(skill) + 128)];
+    float f = c.constants->learning[size_t(int(skill) + kSignedByteBias)];
     if (skill > 0) {
         const std::optional<bool> sp = SkillSpecialty(h, kLearningSkill, c);
         if (!sp) return std::nullopt;
         if (*sp) f = Specialty(h, f);
     }
-    return double(f) + double(1.0f);
+    return double(f) + double(kOneF);
 }
 
 bool RemoveArtifactById(game::HeroState& h, int32_t artifact, const game::HeroTables& t) {
@@ -300,7 +319,7 @@ bool UpdateArmyGroup(Battle& b, int32_t side) {
         if (s.count <= 0 || (s.info.flags & kStackGone)) continue;
         if (b.playerIds[size_t(side)] != -1 && (s.info.flags & kSummoned)) continue;
         if (s.info.flags & (kCloned | kSiegeWeapon)) continue;
-        if (s.slotIndex < 0 || s.slotIndex >= 7) continue;
+        if (s.slotIndex < 0 || s.slotIndex >= kHeroArmySlots) continue;
         b.armyGroupTypes[size_t(side)][size_t(s.slotIndex)] = s.type;
         b.armyGroupCounts[size_t(side)][size_t(s.slotIndex)] = s.count;
     }
@@ -319,11 +338,19 @@ std::optional<BattleResult> DoVictory(Battle& b, int32_t winner, BattleEndInputs
     if (loser == 1 || loser == 2) {
         if (in.heroes[1]) RemoveArtifactById(*in.heroes[1], kGrail, *c.tables);
     }
-    for (int side = 0; side < 2; ++side) {
+    // SoD_SP.ini [other] Development (LoHook 0x476e12, handler 0x10010350 runs this pass itself): clones and summoned
+    // stacks (flags 0xc00000) are left out, so none of them is the one creature a wiped side keeps.
+    const bool development = mod::SodSp(&mod::Options::SodSp::development);
+    constexpr uint32_t kCloneOrSummoned = 0xc00000;
+    for (int side = 0; side < kSides; ++side) {
         int32_t surviving = 0, last = -1;
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < kSideStacks; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if (s.type == -1 || s.count <= 0) continue;
+            if (development && (s.info.flags & kCloneOrSummoned)) {
+                mod::NoteChange("SoD_SP Development: doVictory");
+                continue;
+            }
             last = i;
             if (s.foreverDead > 0) s.count -= s.foreverDead;
             if (s.count < 0) s.count = 0;
@@ -340,7 +367,7 @@ std::optional<BattleResult> DoVictory(Battle& b, int32_t winner, BattleEndInputs
             b.raisedType = NecromancyCreature(h, c);
             const int32_t raisedHp = (*c.creatures)[size_t(b.raisedType)].hitPoints;
             bool died = false;
-            for (int i = 0; i < 20; ++i) {
+            for (int i = 0; i < kSideStacks; ++i) {
                 const BattleStack& s = b.stacks[size_t(loser)][size_t(i)];
                 if (s.type == -1) continue;
                 const int32_t killed = s.startCount - s.count;
@@ -360,9 +387,9 @@ std::optional<BattleResult> DoVictory(Battle& b, int32_t winner, BattleEndInputs
     UpdateArmyGroup(b, 0);
     UpdateArmyGroup(b, 1);
     if (game::HeroState* d = in.heroes[1]) {
-        d->primarySkill[0] = int8_t(b.originalAttack);
-        d->primarySkill[1] = int8_t(b.originalDefense);
-        d->primarySkill[2] = int8_t(b.originalPower);
+        d->primarySkill[Raw(PrimarySkill::Attack)] = int8_t(b.originalAttack);
+        d->primarySkill[Raw(PrimarySkill::Defense)] = int8_t(b.originalDefense);
+        d->primarySkill[Raw(PrimarySkill::SpellPower)] = int8_t(b.originalPower);
         if (b.field.hasTown && b.originalMana <= d->spellPoints) d->spellPoints = int16_t(b.originalMana);
     }
     if (winner != -1) {

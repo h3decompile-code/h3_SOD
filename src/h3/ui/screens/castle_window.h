@@ -13,6 +13,17 @@
 
 namespace h3::ui::screens {
 
+// The ids castle_window.cpp uses (its anonymous namespace pulls them in; the .cpp's line numbers are recorded by its
+// refusals, so they live here).
+namespace castle_window_ids {
+using Bld = content::BuildingId;
+constexpr int kDungeon = content::Raw(content::TownType::Dungeon), kLastTownType = content::Raw(content::TownType::Conflux);
+constexpr int kPortal = content::Raw(Bld::DungeonPortalOfSummoning), kDwelling0 = content::Raw(Bld::Dwelling1),
+              kFort = content::Raw(Bld::Fort), kCitadel = content::Raw(Bld::Citadel), kCastle = content::Raw(Bld::Castle);
+constexpr int kDwellingUpgradeStep = content::Raw(Bld::Dwelling1Upgraded) - kDwelling0;  // 7
+constexpr int kPortalRow = game::kDwellingLevelCount;  // 7: the eighth row (the Dungeon's portal of summoning)
+}  // namespace castle_window_ids
+
 class CastleWindow : public AdvPopup {
 public:
     enum : int {
@@ -27,8 +38,8 @@ public:
     town::RecruitWorld rw;
     bool use8 = false;                      // +0x60: the Dungeon's portal row
     ResourceDisplay* bank = nullptr;        // +0x64
-    std::array<IconWidget*, 8> sprites{};   // +0x68
-    int castleType = 7;                     // +0x88: the fort, citadel or castle
+    std::array<IconWidget*, castle_window_ids::kPortalRow + 1> sprites{};  // +0x68
+    int castleType = castle_window_ids::kFort;  // +0x88: the fort, citadel or castle
 
 private:
     void SetRolloverText(const Message& msg);

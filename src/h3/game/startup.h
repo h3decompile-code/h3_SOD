@@ -17,6 +17,7 @@
 #include "h3/adv/ai_artifact.h"
 #include "h3/game/command_line.h"
 #include "h3/game/database.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/prefs.h"
 #include "h3/map/h3m_library.h"
 #include "h3/res/loader.h"
@@ -94,7 +95,7 @@ struct EarlySetupState {
     GameDatabase db;
     map::ObjectImageRegistry images;
     map::ObjectLibrary library;            // g_game->worldMap's templates (game +0x1fb70)
-    std::array<int16_t, 8> aiTeams{};      // g_aiPlayers[i].m_team
+    std::array<int16_t, kPlayerCount> aiTeams{};  // g_aiPlayers[i].m_team
     adv::ArtifactEffects artifactEffects;  // g_constArtifactEffects
     CommandLineState commandLine;          // the caller sets the command line (SetCommandLine)
     int32_t cdDrive = 0;                   // g_cdDriveNumber 0x69957c

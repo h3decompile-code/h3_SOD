@@ -18,7 +18,14 @@ using game::HeroState;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr int32_t kSpellbook = 0, kGrailArtifact = 2, kGrailBuilding = 26, kBoatBuilding = 20;
+constexpr int32_t kSpellbook = content::Raw(content::ArtifactId::Spellbook);
+constexpr int32_t kGrailArtifact = content::Raw(content::ArtifactId::Grail);
+constexpr int32_t kGrailBuilding = content::Raw(content::BuildingId::Grail);
+constexpr int32_t kBoatBuilding = content::Raw(content::BuildingId::Ship);
+constexpr int32_t kGold = content::Raw(content::Resource::Gold), kWood = content::Raw(content::Resource::Wood);
+constexpr int32_t kMaxHeroesPerPlayer = 8;  // the heroes a player may own on the map
+// The mage guild refuses the spellbook to this hero in this campaign (the original's hard-coded pair).
+constexpr int32_t kNoSpellbookHero = 45, kNoSpellbookCampaign = 14;
 constexpr int32_t kSpellbookPrice = 500, kBoatGold = 1000, kBoatWood = 10;
 constexpr int kVictoryBuildGrail = 4;
 
@@ -80,7 +87,7 @@ std::optional<bool> BlacksmithCanBuy(const ServicesWorld& w, const TownState& vi
     if (!local) return std::nullopt;
     const std::vector<game::CreatureInfo>& c = *w.buy->own->tables->creatures;
     const int32_t machine = w.blacksmithMachines[size_t(townType)];
-    if (local->resources[6] < c[size_t(machine)].cost[6]) return false;
+    if (local->resources[kGold] < c[size_t(machine)].cost[kGold]) return false;
     const HeroState* visitor = HeroOf(w, viewed.visitingHero);
     if (!visitor) return std::nullopt;
     return !adv::HasArtifact(*visitor, w.blacksmithArtifacts[size_t(townType)]);
@@ -96,7 +103,7 @@ int Blacksmith(const ServicesWorld& w, int32_t hero, int32_t townType, bool boug
     if (map::GiveArtifactToHero(*h, {w.blacksmithArtifacts[size_t(townType)], -1}, true, true, *w.artifacts) != 0)
         return kNotReproduced;
     const game::CreatureInfo& c = (*w.buy->own->tables->creatures)[size_t(w.blacksmithMachines[size_t(townType)])];
-    for (int r = 0; r < 7; ++r) p->resources[6] -= c.cost[r];
+    for (int r = 0; r < game::kResourceCount; ++r) p->resources[kGold] -= c.cost[r];
     return 0;
 }
 
@@ -109,15 +116,15 @@ std::optional<SpellbookOffer> MageGuild(const ServicesWorld& w, int32_t town, bo
     if (h && !adv::HasArtifact(*h, kSpellbook) && w.currentLocalHuman) {
         map::PlayerState* p = Player(w, w.currentPlayer);
         if (!p) return std::nullopt;
-        if (w.inCampaign && h->id == 45 && g.bigCampaignIndex == 14) return SpellbookOffer::Refused;
-        if (p->resources[6] < kSpellbookPrice) {
+        if (w.inCampaign && h->id == kNoSpellbookHero && g.bigCampaignIndex == kNoSpellbookCampaign) return SpellbookOffer::Refused;
+        if (p->resources[kGold] < kSpellbookPrice) {
             offer = SpellbookOffer::CannotAfford;
         } else if (!accept) {
             offer = SpellbookOffer::Declined;
         } else {
             if (!w.artifacts || map::GiveArtifactToHero(*h, {kSpellbook, -1}, true, true, *w.artifacts) != 0)
                 return std::nullopt;
-            p->resources[6] -= kSpellbookPrice;
+            p->resources[kGold] -= kSpellbookPrice;
             offer = SpellbookOffer::Bought;
         }
     }
@@ -142,7 +149,7 @@ int32_t TavernHero(const ServicesWorld& w) {
 bool TavernCanHire(const ServicesWorld& w, const TownState& t, int32_t hero, int32_t heroGoldCost) {
     const map::PlayerState* p = Player(w, w.localPlayer);
     if (!p || !w.currentLocalHuman) return false;
-    return !(p->resources[6] < heroGoldCost || hero == -1 || p->heroCount >= 8 || t.visitingHero != -1);
+    return !(p->resources[kGold] < heroGoldCost || hero == -1 || p->heroCount >= kMaxHeroesPerPlayer || t.visitingHero != -1);
 }
 
 int TavernHire(const ServicesWorld& w, int32_t town, int32_t hero) {
@@ -163,7 +170,7 @@ int32_t BoatsBuilt(const map::NewMapGame& g) {
 bool ShipyardCanBuy(const ServicesWorld& w) {
     const map::PlayerState* p = Player(w, w.localPlayer);
     if (!p || !w.currentLocalHuman) return false;
-    return p->resources[6] >= kBoatGold && p->resources[0] >= kBoatWood;
+    return p->resources[kGold] >= kBoatGold && p->resources[kWood] >= kBoatWood;
 }
 
 int BuyBoat(const ServicesWorld& w, int32_t town) {
@@ -176,8 +183,8 @@ int BuyBoat(const ServicesWorld& w, int32_t town) {
     if (BuildObj(w, town, kBoatBuilding) != 0) return kNotReproduced;
     map::PlayerState* p = Player(w, w.localPlayer);
     if (!p) return kNotReproduced;
-    p->resources[6] -= kBoatGold;
-    p->resources[0] -= kBoatWood;
+    p->resources[kGold] -= kBoatGold;
+    p->resources[kWood] -= kBoatWood;
     return 0;
 }
 
@@ -193,7 +200,7 @@ int BuyBuild(const ServicesWorld& w, int32_t town, int32_t b) {
 
 int BuildObj(const ServicesWorld& w, int32_t town, int32_t b) {
     map::NewMapGame& g = *w.game;
-    if (town < 0 || size_t(town) >= g.towns.size() || b < 0 || b >= 64) return kNotReproduced;
+    if (town < 0 || size_t(town) >= g.towns.size() || b < 0 || b >= game::kBuildingBitCount) return kNotReproduced;
     if (g.towns[size_t(town)].builtIncluded & BuildingBit(b)) return 0;
     return adv::BuildBuilding(g, town, b, true, true, *w.buy);
 }

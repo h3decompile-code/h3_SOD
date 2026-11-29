@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "h3/core/random.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_state.h"
 #include "h3/map/h3m_scenario.h"
 
@@ -15,8 +16,8 @@ namespace h3::map {
 
 // What the two functions read and write besides the heroes, heroOwner and heroMayBeHiredBy.
 struct RecruitWorld {
-    std::array<int32_t, 8> townType{};                 // game+0x1f6b0: playersInfo.townType
-    std::array<std::array<int32_t, 2>, 8> recruits{};  // playersInfo (game+0x20ad0 + p·0x168) +0x28, +0x2c
+    std::array<int32_t, game::kPlayerCount> townType{};                 // game+0x1f6b0: playersInfo.townType
+    std::array<std::array<int32_t, 2>, game::kPlayerCount> recruits{};  // playersInfo (game+0x20ad0 + p·0x168) +0x28, +0x2c
     int32_t resourceMode = 3;                          // *[0x69928c] (0x6982b4)
     bool tutorial = false;                             // game+0x1f69d
     uint16_t day = 0;                                  // game+0x1f640

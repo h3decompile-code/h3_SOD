@@ -40,9 +40,9 @@ struct AiSpellcaster {
     AiParams estimate;                           // +0x20
     AiSpellcaster* enemyCaster = nullptr;        // +0x48: the enemy's view (owned by the main caster)
     uint8_t ownsEnemyCaster = 0;                 // +0x4c
-    std::array<AiEnemyData, 20> meleeEnemies{};  // +0x50
-    std::array<AiEnemyData, 20> attacks{};       // +0x190
-    std::array<AiEnemyData, 20> worstEnemies{};  // +0x2d0
+    std::array<AiEnemyData, kSideStacks> meleeEnemies{};  // +0x50
+    std::array<AiEnemyData, kSideStacks> attacks{};       // +0x190
+    std::array<AiEnemyData, kSideStacks> worstEnemies{};  // +0x2d0
     std::unique_ptr<AiSpellcaster> owned;        // not in the object: the enemy caster's storage
     int32_t difficulty = 0;                      // not in the object: the game's (simulateAttack, getExchangeEffect)
 

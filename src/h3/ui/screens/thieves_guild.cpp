@@ -15,7 +15,7 @@
 namespace h3::ui::screens {
 
 namespace {
-constexpr int kTavern = 5, kCastle = 0, kBrotherhood = 22;
+using namespace thieves_guild_ids;  // kTavern, kCastle, kBrotherhood, the resources, the categories (.h)
 // genrltxt.txt lines.
 constexpr int kTextPrimaryAbbreviations = 185, kTextExit = 601;
 constexpr int kArrayStatDesc = 0, kArrayPersonality = 13;
@@ -33,7 +33,7 @@ constexpr int kFlagY[8][8] = {{1, 0, 0, 0, 0, 0, 0, 0}, {1, 1, 0, 0, 0, 0, 0, 0}
 // armyGroup::getAIValue (the sum wraps as the original's long).
 int32_t ArmyAiValue(const ScreenWorld& w, const int32_t* types, const int32_t* counts) {
     uint32_t v = 0;
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < game::kArmySlotCount; ++i)
         if (types[i] != -1) v += uint32_t((*w.heroTables->creatures)[size_t(types[i])].aiValue) * uint32_t(counts[i]);
     return int32_t(v);
 }
@@ -90,7 +90,7 @@ int NumThievesGuilds(const ScreenWorld& w, int player) {
     return count;
 }
 
-bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, 8>& value, std::array<int8_t, 8>& index) {
+bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, game::kPlayerCount>& value, std::array<int8_t, game::kPlayerCount>& index) {
     map::NewMapGame& g = *w.game;
     for (int i = 0; i < int8_t(g.playerCount); ++i) {
         index[size_t(i)] = int8_t(i);
@@ -100,26 +100,26 @@ bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, 8>& v
         }
         const map::PlayerState& p = g.players[size_t(i)];
         switch (category) {
-        case 0: {
+        case kCatTowns: {
             int32_t total = 0;
             for (const game::TownState& t : g.towns) total += t.owner == i;
             value[size_t(i)] = total;
             break;
         }
-        case 1: value[size_t(i)] = p.heroCount; break;
-        case 2: value[size_t(i)] = p.resources[6]; break;
-        case 3: value[size_t(i)] = int32_t(uint32_t(p.resources[2]) + uint32_t(p.resources[0])); break;
-        case 4:
-            value[size_t(i)] = int32_t(uint32_t(p.resources[5]) + uint32_t(p.resources[4]) + uint32_t(p.resources[3]) +
-                                       uint32_t(p.resources[1]));
+        case kCatHeroes: value[size_t(i)] = p.heroCount; break;
+        case kCatGold: value[size_t(i)] = p.resources[kGold]; break;
+        case kCatWoodOre: value[size_t(i)] = int32_t(uint32_t(p.resources[kOre]) + uint32_t(p.resources[kWood])); break;
+        case kCatRareResources:
+            value[size_t(i)] = int32_t(uint32_t(p.resources[kGems]) + uint32_t(p.resources[kCrystal]) + uint32_t(p.resources[kSulfur]) +
+                                       uint32_t(p.resources[kMercury]));
             break;
-        case 5: {
+        case kCatObelisks: {
             int32_t found = 0;
             for (uint8_t flags : g.visits.obelisks) found += (flags & (1 << i)) != 0;
             value[size_t(i)] = found;
             break;
         }
-        case 6: {
+        case kCatArtifacts: {
             uint32_t total = 0;
             for (int h = 0; h < p.heroCount; ++h) {
                 const std::optional<int32_t> id = ListHero(w, i, h);
@@ -130,7 +130,7 @@ bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, 8>& v
             value[size_t(i)] = int32_t(total);
             break;
         }
-        case 7: {
+        case kCatStrength: {
             uint32_t strength = 0;
             for (int h = 0; h < p.heroCount; ++h) {
                 const std::optional<int32_t> id = ListHero(w, i, h);
@@ -144,24 +144,14 @@ bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, 8>& v
                 const std::optional<town::ArmyRef> army = town::TownArmy(g, town);
                 if (!army) return false;
                 bool guarded = town.visitingHero >= 0;
-                for (int k = 0; k < 7 && !guarded; ++k) guarded = army->types[k] != -1;
+                for (int k = 0; k < game::kArmySlotCount && !guarded; ++k) guarded = army->types[k] != -1;
                 if (guarded) strength += uint32_t(ArmyAiValue(w, army->types, army->counts));
             }
             value[size_t(i)] = int32_t(strength);
             break;
         }
-        case 8: {
-            adv::EconomyContext ec;
-            ec.players = &g.players;
-            ec.playerTowns = &g.playerTowns;
-            ec.towns = &g.towns;
-            ec.heroes = &g.heroes;
-            ec.mines = &g.map.map.objects.mines;
-            ec.specialties = w.heroTables->specialties;
-            ec.isDead = g.isDead;
-            ec.handicap = g.handicap;
-            ec.difficulty = g.difficulty;
-            ec.day = g.date.day;
+        case kCatIncome: {
+            adv::EconomyContext ec = adv::EconomyOf(g, w.heroTables->specialties);
             const std::optional<int32_t> gold = adv::ComputeDailyGold(i, true, ec);
             if (!gold) return false;
             value[size_t(i)] = *gold;
@@ -172,7 +162,7 @@ bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, 8>& v
     return true;
 }
 
-void SortStats(const ScreenWorld& w, std::array<int32_t, 8>& value, std::array<int8_t, 8>& index) {
+void SortStats(const ScreenWorld& w, std::array<int32_t, game::kPlayerCount>& value, std::array<int8_t, game::kPlayerCount>& index) {
     const int n = int8_t(w.game->playerCount);
     for (int i = 0; i < n - 1; ++i)
         for (int j = i + 1; j < n; ++j)
@@ -189,9 +179,9 @@ ThievesGuildWindow::ThievesGuildWindow(ScreenWorld& w, int numGuilds) : AdvPopup
     for (int k = 0; k < 7; ++k)
         Own(std::make_unique<IconWidget>(u, 317 + 66 * k, 7, 66, 540, kStrip0 + k, "PRStrips.def", k, 0, false, 0,
                                          IconWidget::kPlain));
-    for (int k = 0; k < 8; ++k)
+    for (int k = 0; k < game::kPlayerCount; ++k)
         Own(std::make_unique<BitmapBorder>(u, 253 + 66 * k, 334, 62, 109, kFlag0 + k, "PRRed.pcx", 0x800));
-    for (int k = 0; k < 8; ++k)
+    for (int k = 0; k < game::kPlayerCount; ++k)
         Own(std::make_unique<TextWidget>(u, 253 + 66 * k, 12, 62, 30, nullptr, "bigfont.fnt", 7, kHeading0 + k, 1, 0, 8));
     static const int kRowY[9] = {42, 74, 106, 138, 170, 202, 234, 266, 299};
     for (int k = 0; k < 9; ++k)
@@ -225,15 +215,15 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
     else
         numCategories = thievesGuilds == 2 ? 4 : 2;
     int numDisabled = 0;
-    for (int k = 0; k < 8; ++k) numDisabled += g.isDead[size_t(k)] != 0;
+    for (int k = 0; k < game::kPlayerCount; ++k) numDisabled += g.isDead[size_t(k)] != 0;
     for (int k = 7 - numDisabled; k < 7; ++k) Send(*this, kCmdClearStatus, kStrip0 + k, kStDrawn);
-    for (int k = 8 - numDisabled; k < 8; ++k) {
+    for (int k = game::kPlayerCount - numDisabled; k < game::kPlayerCount; ++k) {
         Send(*this, kCmdClearStatus, kHeading0 + k, kStDrawn);
         Send(*this, kCmdClearStatus, kFlag0 + k, kStDrawn);
     }
     const int numPlayers = int8_t(g.playerCount);
-    std::array<int32_t, 8> value{};
-    std::array<int8_t, 8> index{};
+    std::array<int32_t, game::kPlayerCount> value{};
+    std::array<int8_t, game::kPlayerCount> index{};
     for (int category = 0; category < numCategories; ++category) {
         if (!CategoryStats(w, category, value, index)) {
             w.Refuse(__LINE__);
@@ -336,8 +326,8 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
                                 if (types[slot] != -1 && counts[slot] > 0 && cr[size_t(types[slot])].aiValue > bestValue) {
                                     bestCreature = types[slot];
                                     bestValue = cr[size_t(types[slot])].aiValue;
-                                    std::copy(types, types + 7, creatureArmy[size_t(column)].begin());
-                                    std::copy(counts, counts + 7, creatureArmy[size_t(column)].begin() + 7);
+                                    std::copy(types, types + game::kArmySlotCount, creatureArmy[size_t(column)].begin());
+                                    std::copy(counts, counts + game::kArmySlotCount, creatureArmy[size_t(column)].begin() + game::kArmySlotCount);
                                     creatureSlot[size_t(column)] = slot;
                                 }
                             }
@@ -387,9 +377,9 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
 void ThievesGuildWindow::SetRolloverText(int codeY) {
     const game::GameTexts& tx = world.db->texts;
     std::string text;
-    if (codeY >= kHero0 && codeY < kHero0 + 8)
+    if (codeY >= kHero0 && codeY < kHero0 + game::kPlayerCount)
         text = world.game->heroes[size_t(heroOf[size_t(codeY - kHero0)])].name;
-    else if (codeY >= kCreature0 && codeY < kCreature0 + 8)
+    else if (codeY >= kCreature0 && codeY < kCreature0 + game::kPlayerCount)
         text = ArmyName(world, creatureArmy[size_t(codeY - kCreature0)][size_t(creatureSlot[size_t(codeY - kCreature0)])], 2);
     else if (codeY >= kRankA0 && codeY < kRankA0 + 8)
         text = TextLine(tx, game::TextFileId::PrimaryStatNames, 0);
@@ -429,13 +419,13 @@ int ThievesGuildWindow::WindowHandler(Message& msg) {
                 stat(1);
             else if (code >= kRankC0 && code < kRankC0 + 8)
                 stat(2);
-        } else if (code >= kHero0 && code < kHero0 + 8) {
+        } else if (code >= kHero0 && code < kHero0 + game::kPlayerCount) {
             if (world.localPlayer == owners[size_t(code - kHero0)])
                 world.host->HeroView(heroOf[size_t(code - kHero0)], 1, 0, true);
-        } else if (code >= kCreature0 && code < kCreature0 + 8) {
+        } else if (code >= kCreature0 && code < kCreature0 + game::kPlayerCount) {
             const int player = code - kCreature0;
             if (world.localPlayer == owners[size_t(player)])
-                world.host->ViewArmyOf({creatureArmy[size_t(player)].data(), creatureArmy[size_t(player)].data() + 7},
+                world.host->ViewArmyOf({creatureArmy[size_t(player)].data(), creatureArmy[size_t(player)].data() + game::kArmySlotCount},
                                        creatureSlot[size_t(player)], -1, -1, 0x77, 0x14, false, true);
         }
     } else if (msg.id == kMsgMouseMove) {

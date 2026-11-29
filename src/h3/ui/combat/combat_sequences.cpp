@@ -19,7 +19,7 @@ using combat::StackRef;
 namespace {
 
 constexpr uint32_t kImmobilized = 0x200000, kDefending = 0x8000000;
-constexpr int32_t kArrowTowerType = 149;
+constexpr int32_t kArrowTowerType = combat::kArrowTower;
 constexpr CombatLimits kDrawbridgeLimits{365, 211, 542, 380};  // combatManager::s_drawbridgeLimits (GOG 0x694f30)
 
 void RefuseAt(CombatScreen& s, int line) {
@@ -33,7 +33,7 @@ void MarkCreatureEffect(Battle& b, int32_t side, int32_t slot) {
     if (st.type == kArrowTowerType)
         combat::MarkTower(b, st);
     else
-        b.redraw[size_t(side * 20 + slot)] = 1;
+        b.redraw[size_t(side * combat::kSideStacks + slot)] = 1;
 }
 
 uint32_t NextFrameTime(Ui& ui, uint32_t thisFrame, int32_t interval) {
@@ -94,7 +94,7 @@ int32_t stackfield::FrameInfo(const BattleStack& st, uint32_t offset) {
 bool PowFrames(CombatScreen& s, Battle& b, int32_t effect, bool resetLimit) {
     if (b.field.hidden) return true;
     const int refused = s.refused;
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < combat::kSides; ++side) {
         int32_t n;
         if (!Count(s, b, side, n)) return false;
         for (int32_t slot = 0; slot < n; ++slot) {
@@ -126,13 +126,13 @@ bool PowFrames(CombatScreen& s, Battle& b, int32_t effect, bool resetLimit) {
     }
     bool showPow = false;
     if (effect != -1)
-        for (int side = 0; side < 2; ++side)
+        for (int side = 0; side < combat::kSides; ++side)
             for (int32_t slot = 0; slot < b.stackCount[size_t(side)]; ++slot)
                 if (stackfield::ShowPowEffect(b.stacks[size_t(side)][size_t(slot)])) showPow = true;
     if (showPow && !LoadSpellEffect(s, effect)) showPow = false;
     int32_t numFrames = showPow ? SpriteFrames(*s.powSprite, 0) : 0;
     int32_t attackFrames = 0, winceFrames = 0;
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int32_t slot = 0; slot < b.stackCount[size_t(side)]; ++slot) {
             BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
             int32_t f;
@@ -150,7 +150,7 @@ bool PowFrames(CombatScreen& s, Battle& b, int32_t effect, bool resetLimit) {
     numFrames = std::max(std::max(numFrames, winceFrames), attackFrames);
     numFrames = std::max(numFrames, winceFrames + attackFrames - 1);
     if (resetLimit) ResetLimitCreature(s, b);
-    for (int side = 0; side < 2; ++side)
+    for (int side = 0; side < combat::kSides; ++side)
         for (int32_t slot = 0; slot < b.stackCount[size_t(side)]; ++slot) {
             BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
             if (!(st.info.flags & kImmobilized) &&
@@ -158,11 +158,11 @@ bool PowFrames(CombatScreen& s, Battle& b, int32_t effect, bool resetLimit) {
                 MarkCreatureEffect(b, side, slot);
         }
     ComputeMaxExtent(s, b);
-    if (effect != -1 && s.immersion && effect >= 0 && effect < 83)
+    if (effect != -1 && s.immersion && effect >= 0 && effect < kMagicAnimations)
         s.immersion(s.data.tables->spellEffects[size_t(effect)].name.c_str());
     for (int32_t frameCount = 0; frameCount < numFrames; ++frameCount) {
         const int32_t winceStartOffset = numFrames - frameCount - 1;
-        for (int side = 0; side < 2; ++side)
+        for (int side = 0; side < combat::kSides; ++side)
             for (int32_t slot = 0; slot < b.stackCount[size_t(side)]; ++slot) {
                 BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
                 int32_t& ft = stackfield::FrameType(st);
@@ -226,7 +226,7 @@ bool PowSettle(CombatScreen& s, Battle& b, bool resetLimit) {
     const int refused = s.refused;
     for (bool changed = true; changed;) {
         changed = false;
-        for (int side = 0; side < 2; ++side)
+        for (int side = 0; side < combat::kSides; ++side)
             for (int32_t slot = 0; slot < b.stackCount[size_t(side)]; ++slot) {
                 BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
                 int32_t& ft = stackfield::FrameType(st);
@@ -303,12 +303,12 @@ void DoorFrames(CombatScreen& s, Battle& b, bool lower, int32_t* siegeKind) {
     const int32_t sound = s.playSound ? s.playSound("drawbrg.82m") : -1;
     s.extent = kDrawbridgeLimits;
     if (lower) {
-        for (int32_t state = 3; state >= 1; --state) {
+        for (int32_t state = combat::kDrawbridgeUp; state >= combat::kDrawbridgeDown; --state) {
             *siegeKind = state;
             DrawFrame(s, b, true, false, true, 100, true, true);
         }
     } else {
-        for (int32_t state = 1; state <= 3; ++state) {
+        for (int32_t state = combat::kDrawbridgeDown; state <= combat::kDrawbridgeUp; ++state) {
             *siegeKind = state;
             DrawFrame(s, b, true, false, true, 100, true, true);
         }

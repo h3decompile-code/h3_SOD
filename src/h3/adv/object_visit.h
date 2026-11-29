@@ -38,6 +38,7 @@
 #include "h3/adv/recorded_dialog.h"
 #include "h3/adv/ownership.h"
 #include "h3/combat/auto_combat.h"
+#include "h3/content/ids.h"
 #include "h3/combat/battle_end.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_state.h"
@@ -52,25 +53,60 @@ namespace h3::adv {
 
 struct AiArtifactWorld;  // ai_artifact.h
 
-// The adventure map's object types (NewmapCell +0x1e) the dispatch distinguishes.
+// The adventure map's object types (NewmapCell +0x1e) the dispatch distinguishes (content::ObjectType as raw ints).
 namespace object {
+using content::ObjectType;
+using content::Raw;
 enum : int32_t {
-    kAltarOfSacrifice = 2, kAnchorPoint = 3, kArena = 4, kArtifact = 5, kPandorasBox = 6, kBlackMarket = 7, kBoat = 8,
-    kBorderGuard = 9, kKeymaster = 10, kBuoy = 11, kCampfire = 12, kCartographer = 13, kSwanPond = 14,
-    kCoverOfDarkness = 15, kCreatureBank = 16, kDwelling = 17, kDwellingMulti = 20, kCorpse = 22, kMarlettoTower = 23,
-    kDerelictShip = 24, kDragonUtopia = 25, kEyeOfMagi = 27, kFaerieRing = 28, kFlotsam = 29, kFountainOfFortune = 30,
-    kFountainOfYouth = 31, kGardenOfRevelation = 32, kGarrison = 33, kHero = 34, kHillFort = 35, kHutOfMagi = 37,
-    kIdolOfFortune = 38, kLeanTo = 39, kLibrary = 41, kLighthouse = 42, kMonolithEntrance = 43, kMonolithExit = 44,
-    kMonolithTwoWay = 45, kSchoolOfMagic = 47, kMagicSpring = 48, kMagicWell = 49, kMercenaryCamp = 51, kMermaid = 52,
-    kMine = 53, kMonster = 54, kMysticalGarden = 55, kOasis = 56, kObelisk = 57, kObservatory = 58, kOceanBottle = 59,
-    kPillarOfFire = 60, kStarAxis = 61, kPrison = 62, kPyramid = 63, kRallyFlag = 64, kRefugeeCamp = 78,
-    kResource = 79, kSanctuary = 80, kScholar = 81, kSeaChest = 82, kSeerHut = 83, kCrypt = 84, kShipwreck = 85,
-    kShipwreckSurvivor = 86, kShipyard = 87, kShrine1 = 88, kShrine2 = 89, kShrine3 = 90, kSign = 91, kSirens = 92,
-    kSpellScroll = 93, kStables = 94, kTavern = 95, kTemple = 96, kDenOfThieves = 97, kTown = 98, kTradingPost = 99,
-    kLearningStone = 100, kTreasureChest = 101, kTreeOfKnowledge = 102, kSubterraneanGate = 103, kUniversity = 104,
-    kWagon = 105, kWarMachineFactory = 106, kSchoolOfWar = 107, kWarriorsTomb = 108, kWaterWheel = 109,
-    kWateringHole = 110, kWhirlpool = 111, kWindmill = 112, kWitchHut = 113, kBorderGate = 212,
-    kFreelancersGuild = 213, kQuestGuard = 215,
+    kAltarOfSacrifice = Raw(ObjectType::AltarOfSacrifice), kAnchorPoint = Raw(ObjectType::AnchorPoint),
+    kArena = Raw(ObjectType::Arena), kArtifact = Raw(ObjectType::Artifact),
+    kPandorasBox = Raw(ObjectType::PandorasBox), kBlackMarket = Raw(ObjectType::BlackMarket),
+    kBoat = Raw(ObjectType::Boat), kBorderGuard = Raw(ObjectType::BorderGuard),
+    kKeymaster = Raw(ObjectType::Keymaster), kBuoy = Raw(ObjectType::Buoy), kCampfire = Raw(ObjectType::Campfire),
+    kCartographer = Raw(ObjectType::Cartographer), kSwanPond = Raw(ObjectType::SwanPond),
+    kCoverOfDarkness = Raw(ObjectType::CoverOfDarkness), kCreatureBank = Raw(ObjectType::CreatureBank),
+    kDwelling = Raw(ObjectType::CreatureGenerator1), kCreatureGenerator2 = Raw(ObjectType::CreatureGenerator2),
+    kCreatureGenerator3 = Raw(ObjectType::CreatureGenerator3), kDwellingMulti = Raw(ObjectType::CreatureGenerator4),
+    kCursedGround = Raw(ObjectType::CursedGround), kCorpse = Raw(ObjectType::Corpse),
+    kMarlettoTower = Raw(ObjectType::MarlettoTower), kDerelictShip = Raw(ObjectType::DerelictShip),
+    kDragonUtopia = Raw(ObjectType::DragonUtopia), kEvent = Raw(ObjectType::Event),
+    kEyeOfMagi = Raw(ObjectType::EyeOfMagi), kFaerieRing = Raw(ObjectType::FaerieRing),
+    kFlotsam = Raw(ObjectType::Flotsam), kFountainOfFortune = Raw(ObjectType::FountainOfFortune),
+    kFountainOfYouth = Raw(ObjectType::FountainOfYouth), kGardenOfRevelation = Raw(ObjectType::GardenOfRevelation),
+    kGarrison = Raw(ObjectType::Garrison), kHero = Raw(ObjectType::Hero), kHillFort = Raw(ObjectType::HillFort),
+    kGrail = Raw(ObjectType::Grail), kHutOfMagi = Raw(ObjectType::HutOfMagi),
+    kIdolOfFortune = Raw(ObjectType::IdolOfFortune), kLeanTo = Raw(ObjectType::LeanTo),
+    kDecorative = Raw(ObjectType::Decorative), kLibrary = Raw(ObjectType::LibraryOfEnlightenment),
+    kLighthouse = Raw(ObjectType::Lighthouse), kMonolithEntrance = Raw(ObjectType::MonolithOneWayEntrance),
+    kMonolithExit = Raw(ObjectType::MonolithOneWayExit), kMonolithTwoWay = Raw(ObjectType::MonolithTwoWay),
+    kMagicPlains = Raw(ObjectType::MagicPlains1), kSchoolOfMagic = Raw(ObjectType::SchoolOfMagic),
+    kMagicSpring = Raw(ObjectType::MagicSpring), kMagicWell = Raw(ObjectType::MagicWell),
+    kMarketOfTime = Raw(ObjectType::MarketOfTime), kMercenaryCamp = Raw(ObjectType::MercenaryCamp),
+    kMermaid = Raw(ObjectType::Mermaid), kMine = Raw(ObjectType::Mine), kMonster = Raw(ObjectType::Monster),
+    kMysticalGarden = Raw(ObjectType::MysticalGarden), kOasis = Raw(ObjectType::Oasis),
+    kObelisk = Raw(ObjectType::Obelisk), kObservatory = Raw(ObjectType::RedwoodObservatory),
+    kOceanBottle = Raw(ObjectType::OceanBottle), kPillarOfFire = Raw(ObjectType::PillarOfFire),
+    kStarAxis = Raw(ObjectType::StarAxis), kPrison = Raw(ObjectType::Prison), kPyramid = Raw(ObjectType::Pyramid),
+    kRallyFlag = Raw(ObjectType::RallyFlag), kRandomArtifact = Raw(ObjectType::RandomArt),
+    kRandomTown = Raw(ObjectType::RandomTown), kRefugeeCamp = Raw(ObjectType::RefugeeCamp),
+    kResource = Raw(ObjectType::Resource), kSanctuary = Raw(ObjectType::Sanctuary),
+    kScholar = Raw(ObjectType::Scholar), kSeaChest = Raw(ObjectType::SeaChest), kSeerHut = Raw(ObjectType::SeerHut),
+    kCrypt = Raw(ObjectType::Crypt), kShipwreck = Raw(ObjectType::Shipwreck),
+    kShipwreckSurvivor = Raw(ObjectType::ShipwreckSurvivor), kShipyard = Raw(ObjectType::Shipyard),
+    kShrine1 = Raw(ObjectType::ShrineOfMagicIncantation), kShrine2 = Raw(ObjectType::ShrineOfMagicGesture),
+    kShrine3 = Raw(ObjectType::ShrineOfMagicThought), kSign = Raw(ObjectType::Sign),
+    kSirens = Raw(ObjectType::Sirens), kSpellScroll = Raw(ObjectType::SpellScroll),
+    kStables = Raw(ObjectType::Stables), kTavern = Raw(ObjectType::Tavern), kTemple = Raw(ObjectType::Temple),
+    kDenOfThieves = Raw(ObjectType::DenOfThieves), kTown = Raw(ObjectType::Town),
+    kTradingPost = Raw(ObjectType::TradingPost), kLearningStone = Raw(ObjectType::LearningStone),
+    kTreasureChest = Raw(ObjectType::TreasureChest), kTreeOfKnowledge = Raw(ObjectType::TreeOfKnowledge),
+    kSubterraneanGate = Raw(ObjectType::SubterraneanGate), kUniversity = Raw(ObjectType::University),
+    kWagon = Raw(ObjectType::Wagon), kWarMachineFactory = Raw(ObjectType::WarMachineFactory),
+    kSchoolOfWar = Raw(ObjectType::SchoolOfWar), kWarriorsTomb = Raw(ObjectType::WarriorsTomb),
+    kWaterWheel = Raw(ObjectType::WaterWheel), kWateringHole = Raw(ObjectType::WateringHole),
+    kWhirlpool = Raw(ObjectType::Whirlpool), kWindmill = Raw(ObjectType::Windmill),
+    kWitchHut = Raw(ObjectType::WitchHut), kBorderGate = Raw(ObjectType::BorderGate),
+    kFreelancersGuild = Raw(ObjectType::FreelancersGuild), kQuestGuard = Raw(ObjectType::QuestGuard),
 };
 }  // namespace object
 

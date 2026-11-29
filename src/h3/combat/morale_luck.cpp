@@ -9,8 +9,15 @@ namespace h3::combat {
 
 namespace {
 
-bool Wears(const game::HeroState& h, int artifact, const CombatContext& c) {
-    return game::WearsArtifact(h, artifact, *c.tables);
+constexpr uint32_t kCreatureUndead = 1u << 18;  // creature flag: undead (spell_effects.h kUndead)
+// Hero flags (HeroState::flags) the cheat codes set: luck / morale +500 (adv_cheat.cpp).
+constexpr uint32_t kLuckCheat = 0x400000u, kMoraleCheat = 0x800000u;
+constexpr int32_t kCheatBonus = 500;
+constexpr int32_t kMoraleLuckLimit = 3;  // h3::Clamp: luck and morale stay in -3..3
+
+// A cast rather than Raw(): a call here (Wears is inlined into its callers) could change MSVC's inlining.
+bool Wears(const game::HeroState& h, ArtifactId artifact, const CombatContext& c) {
+    return game::WearsArtifact(h, static_cast<int32_t>(artifact), *c.tables);
 }
 
 // town::hasBuilding(building, second) [H3Town::IsBuildingBuilt].
@@ -19,18 +26,20 @@ bool HasBuilding(const TownBuildings& t, int building, bool second, const Buildi
     return ((bits[0] & m.mask[building][0]) | (bits[1] & m.mask[building][1])) != 0;
 }
 
-int32_t Clamp3(int32_t v) { return v < -3 ? -3 : v > 3 ? 3 : v; }
+int32_t Clamp3(int32_t v) {
+    return v < -kMoraleLuckLimit ? -kMoraleLuckLimit : v > kMoraleLuckLimit ? kMoraleLuckLimit : v;
+}
 
 // The skill table value with the skill's specialty: ftol((float(level) * 0.05f + 1) * float(value)). A save's hero id
 // 156..255 reads the rows past the table (game::ExtendSpecialtiesPastTable); nullopt for an id outside them (a legacy
 // crossover hero's int32 id: unknown memory).
 std::optional<int32_t> SkillValue(const game::HeroState& h, const int32_t* table, int skill, const CombatContext& c) {
     const int8_t level = h.secSkill[skill];
-    int32_t v = table[level + 128];
+    int32_t v = table[level + kSignedByteBias];
     if (level > 0) {
         if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
         const game::HeroSpecialty& spec = (*c.tables->specialties)[size_t(h.id)];
-        if (spec.type == 0 && spec.bonusId == skill)
+        if (spec.type == Raw(SpecialtyType::Skill) && spec.bonusId == skill)
             v = Ftol((double(float(h.level)) * double(kLevelStep) + double(kOneF)) * double(float(v)));
     }
     return v;
@@ -54,9 +63,9 @@ std::optional<bool> OwnerHasTown(const game::HeroState& h, uint8_t type, int bui
 }
 
 bool Contains(const int32_t* types, int32_t a, int32_t b) {
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < kHeroArmySlots; ++i)
         if (types[i] == a) return true;
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < kHeroArmySlots; ++i)
         if (types[i] == b) return true;
     return false;
 }
@@ -67,13 +76,13 @@ bool TownHasBuilding(const TownBuildings& t, int building, bool second, const Bu
     return HasBuilding(t, building, second, m);
 }
 
-std::optional<bool> HasSomeUndead(const int32_t types[7], const CombatContext& c) {
-    for (int i = 0; i < 7; ++i) {
+std::optional<bool> HasSomeUndead(const int32_t types[kHeroArmySlots], const CombatContext& c) {
+    for (int i = 0; i < kHeroArmySlots; ++i) {
         const int32_t t = types[i];
         if (t == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
         if (!row) return std::nullopt;
-        if (row->flags & (1u << 18)) return true;  // undead
+        if (row->flags & kCreatureUndead) return true;
     }
     return false;
 }
@@ -88,24 +97,24 @@ bool LoadBuildingMasks(const res::ExeImage& exe, uint32_t va, BuildingMasks& out
 // H3Hero::GetLuckBonus 0x4e3930 (0x4e3610).
 std::optional<int32_t> HeroLuckBonus(const game::HeroState& h, const game::HeroState* enemy, bool cursedGround,
                                      bool clamp, const CombatContext& c, const LuckMoraleWorld& w) {
-    if (!(h.flags & 0x400000u)) {
+    if (!(h.flags & kLuckCheat)) {
         if (cursedGround) return 0;
-        if (Wears(h, 0x55, c)) return 0;  // the Hourglass of the Evil Hour
-        if (enemy && Wears(*enemy, 0x55, c)) return 0;
+        if (Wears(h, ArtifactId::HourglassOfTheEvilHour, c)) return 0;
+        if (enemy && Wears(*enemy, ArtifactId::HourglassOfTheEvilHour, c)) return 0;
     }
-    const std::optional<int32_t> skill = SkillValue(h, c.attack->luck, 9, c);
+    const std::optional<int32_t> skill = SkillValue(h, c.attack->luck, Raw(SecondarySkill::Luck), c);
     if (!skill) return std::nullopt;
     int32_t v = *skill;
-    if (Wears(h, 0x6c, c)) v += 3;
-    if (Wears(h, 0x2d, c)) ++v;
-    if (Wears(h, 0x2e, c)) ++v;
-    if (Wears(h, 0x2f, c)) ++v;
-    if (Wears(h, 0x30, c)) ++v;
-    const std::optional<bool> town = OwnerHasTown(h, 1, 26, w);  // a Rampart with building 26
+    if (Wears(h, ArtifactId::PendantOfCourage, c)) v += 3;
+    if (Wears(h, ArtifactId::StillEyeOfTheDragon, c)) ++v;
+    if (Wears(h, ArtifactId::CloverOfFortune, c)) ++v;
+    if (Wears(h, ArtifactId::CardsOfProphecy, c)) ++v;
+    if (Wears(h, ArtifactId::LadybirdOfLuck, c)) ++v;
+    const std::optional<bool> town = OwnerHasTown(h, uint8_t(Raw(TownType::Rampart)), Raw(BuildingId::Grail), w);
     if (!town) return std::nullopt;
     if (*town) v += 2;
     v += h.luckBonus;
-    if (h.flags & 0x400000u) v += 500;
+    if (h.flags & kLuckCheat) v += kCheatBonus;
     return clamp ? Clamp3(v) : v;
 }
 
@@ -114,38 +123,41 @@ std::optional<int32_t> HeroMoraleBonus(const game::HeroState& h, const game::Her
                                        bool clamp, const CombatContext& c, const LuckMoraleWorld& w) {
     (void)enemy;  // not read
     if (cursedGround) return 0;
-    const std::optional<int32_t> skill = SkillValue(h, c.attack->morale, 6, c);
+    const std::optional<int32_t> skill = SkillValue(h, c.attack->morale, Raw(SecondarySkill::Leadership), c);
     if (!skill) return std::nullopt;
     int32_t v = *skill;
-    if (Wears(h, 0x6c, c)) v += 3;
-    if (Wears(h, 0x2d, c)) ++v;
-    if (Wears(h, 0x31, c)) ++v;
-    if (Wears(h, 0x32, c)) ++v;
-    if (Wears(h, 0x33, c)) ++v;
-    const std::optional<bool> town = OwnerHasTown(h, 0, 26, w);  // a Castle with building 26
+    if (Wears(h, ArtifactId::PendantOfCourage, c)) v += 3;
+    if (Wears(h, ArtifactId::StillEyeOfTheDragon, c)) ++v;
+    if (Wears(h, ArtifactId::BadgeOfCourage, c)) ++v;
+    if (Wears(h, ArtifactId::CrestOfValor, c)) ++v;
+    if (Wears(h, ArtifactId::GlyphOfGallantry, c)) ++v;
+    const std::optional<bool> town = OwnerHasTown(h, uint8_t(Raw(TownType::Castle)), Raw(BuildingId::Grail), w);
     if (!town) return std::nullopt;
     if (*town) v += 2;
     v += h.moraleBonus;
-    if (h.flags & 0x800000u) v += 500;
+    if (h.flags & kMoraleCheat) v += kCheatBonus;
     return clamp ? Clamp3(v) : v;
 }
 
 // armyGroup::getAlignments [H3Army::NumberAlignments] 0x44a880 (0x44b110).
-std::optional<int32_t> GroupAlignments(const int32_t types[7], int8_t towns[10], const CombatContext& c,
-                                       int32_t mapKind) {
-    std::memset(towns, 0, 10);
-    for (int i = 0; i < 7; ++i) {
+std::optional<int32_t> GroupAlignments(const int32_t types[kHeroArmySlots], int8_t towns[kAlignmentTowns],
+                                       const CombatContext& c, int32_t mapKind) {
+    std::memset(towns, 0, kAlignmentTowns);
+    for (int i = 0; i < kHeroArmySlots; ++i) {
         const int32_t t = types[i];
         if (t == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
         if (!row) return std::nullopt;
         if (row->flags & kSiegeWeapon) continue;
-        const int32_t town = (mapKind == 0 && t >= 0x70 && t <= 0x73) ? -1 : row->town;
-        if (town < -1 || town > 8) return std::nullopt;
+        const int32_t town = (mapKind == 0 && t >= Raw(CreatureId::AirElemental) &&
+                              t <= Raw(CreatureId::WaterElemental))
+                                 ? -1
+                                 : row->town;
+        if (town < Raw(TownType::Neutral) || town > Raw(TownType::Conflux)) return std::nullopt;
         ++towns[town + 1];
     }
     int32_t n = 0;
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kAlignmentTowns; ++i)
         if (towns[i] != 0) ++n;
     return n;
 }
@@ -155,22 +167,27 @@ std::optional<int32_t> GroupLuck(const game::HeroState* hero, const TownBuilding
                                  const int32_t* enemyTypes, bool cursedGround, bool clamp, const CombatContext& c,
                                  const LuckMoraleWorld& w) {
     if (cursedGround) return 0;
-    if ((hero && Wears(*hero, 0x55, c)) || (enemy && Wears(*enemy, 0x55, c))) return 0;
+    if ((hero && Wears(*hero, ArtifactId::HourglassOfTheEvilHour, c)) ||
+        (enemy && Wears(*enemy, ArtifactId::HourglassOfTheEvilHour, c)))
+        return 0;
     int32_t v = 0;
     if (hero) {
         const std::optional<int32_t> b = HeroLuckBonus(*hero, enemy, false, false, c, w);
         if (!b) return std::nullopt;
         v = *b;
     }
-    if (enemyTypes && Contains(enemyTypes, 0x36, 0x37)) --v;  // devils
-    if (town && town->type == 1 && HasBuilding(*town, 21, true, *w.masks)) v += 2;
+    if (enemyTypes && Contains(enemyTypes, Raw(CreatureId::Devil), Raw(CreatureId::ArchDevil))) --v;
+    if (town && town->type == Raw(TownType::Rampart) &&
+        HasBuilding(*town, Raw(BuildingId::RampartFountainOfFortune), true, *w.masks))
+        v += 2;
     return clamp ? Clamp3(v) : v;
 }
 
 // armyGroup::getMorale 0x44ab30 (0x44b3c0).
-std::optional<int32_t> GroupMorale(const int32_t types[7], const game::HeroState* hero, const TownBuildings* town,
-                                   const game::HeroState* enemy, const int32_t* enemyTypes, bool cursedGround,
-                                   bool mixedAlignments, bool clamp, const CombatContext& c, const LuckMoraleWorld& w) {
+std::optional<int32_t> GroupMorale(const int32_t types[kHeroArmySlots], const game::HeroState* hero,
+                                   const TownBuildings* town, const game::HeroState* enemy, const int32_t* enemyTypes,
+                                   bool cursedGround, bool mixedAlignments, bool clamp, const CombatContext& c,
+                                   const LuckMoraleWorld& w) {
     if (cursedGround) return 0;
     int32_t v = 0;
     if (hero) {
@@ -178,14 +195,16 @@ std::optional<int32_t> GroupMorale(const int32_t types[7], const game::HeroState
         if (!b) return std::nullopt;
         v = *b;
     }
-    int8_t towns[10];
+    int8_t towns[kAlignmentTowns];
     std::optional<int32_t> n = GroupAlignments(types, towns, c, w.mapKind);
     if (!n) return std::nullopt;
     if (mixedAlignments) {
         // A function-local bitset<9> of the towns 0, 1, 2, 6, 7: those present count as one alignment.
-        constexpr uint32_t kOneAlignment = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 6) | (1u << 7);
+        constexpr uint32_t kOneAlignment = (1u << Raw(TownType::Castle)) | (1u << Raw(TownType::Rampart)) |
+                                           (1u << Raw(TownType::Tower)) | (1u << Raw(TownType::Stronghold)) |
+                                           (1u << Raw(TownType::Fortress));
         int32_t k = 0;
-        for (int t = 0; t < 9; ++t)
+        for (int t = 0; t < kAlignmentTowns - 1; ++t)
             if (towns[t + 1] != 0 && (kOneAlignment & (1u << t))) ++k;
         if (k > 1) *n += 1 - k;
     }
@@ -193,11 +212,16 @@ std::optional<int32_t> GroupMorale(const int32_t types[7], const game::HeroState
     const std::optional<bool> undead = HasSomeUndead(types, c);
     if (!undead) return std::nullopt;
     if (*undead) --v;
-    if (Contains(types, 0x0c, 0x0d)) ++v;  // angels
-    if (enemyTypes && Contains(enemyTypes, 0x44, 0x45)) --v;  // bone and ghost dragons
+    // Constants, not Raw() calls in the expressions: those calls change MSVC's inlining of this function.
+    constexpr int32_t kAngel = Raw(CreatureId::Angel), kArchangel = Raw(CreatureId::Archangel);
+    constexpr int32_t kTavern = Raw(BuildingId::Tavern);
+    if (Contains(types, kAngel, kArchangel)) ++v;
+    if (enemyTypes && Contains(enemyTypes, Raw(CreatureId::BoneDragon), Raw(CreatureId::GhostDragon))) --v;
     if (town) {
-        if (HasBuilding(*town, 5, false, *w.masks)) ++v;
-        if (town->type == 0 && HasBuilding(*town, 22, true, *w.masks)) v += 2;
+        if (HasBuilding(*town, kTavern, false, *w.masks)) ++v;
+        if (town->type == Raw(TownType::Castle) &&
+            HasBuilding(*town, Raw(BuildingId::CastleBrotherhoodOfTheSword), true, *w.masks))
+            v += 2;
     }
     return clamp ? Clamp3(v) : v;
 }

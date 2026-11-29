@@ -63,6 +63,14 @@ std::vector<uint32_t> InjectionsOf(const std::string& option);
 // Diagnostics: the recorded injections whose HD bytes start with a JMP or CALL rel32: {address, target}.
 std::vector<std::pair<uint32_t, uint32_t>> InjectionJumps();
 
+// Diagnostics: patcher_x86's patch objects, written to `path` as text: the loaded modules (name, base, size); per
+// recorded injection address the last patch object (Patcher::GetLastPatchAt) with the blocks it points to, the objects
+// it points to that start with a vtable inside patcher_x86.dll, and the code the address jumps to; then every PUSH
+// imm32 of a patch object in the bridge memory ("bridge" lines: the object's address, id, owner and the code from the
+// push on, which pushes or calls the hook's handler; tools/scripts/hd_hook_handlers.py reads them,
+// re/notes/hd-plus-handlers.md "How the handlers were tied"). Returns the number of addresses that hold a patch
+// object; -1 without patcher_x86.
+int DumpPatchObjects(const std::string& path);
 // Diagnostics: the ranges [begin, end) of the image's read-only sections (and the writable ones with `writable`) in
 // [from, to) whose bytes differ from the file now (the import table left out; gaps under 8 bytes merged).
 std::vector<std::pair<uint32_t, uint32_t>> ImageDiffs(const std::string& exePath, uint32_t from, uint32_t to,

@@ -50,7 +50,7 @@ EarlySetupResult EarlySetup(EarlySetupState& s, EarlySetupHost& host, Random& rn
     // g_game->worldMap.loadObjectTypeTemplates() into the new game's (empty) lists.
     if (map::LoadObjectTypeTemplates(rc, s.images, s.library) != 0) return EarlySetupResult::NotReproduced;
     // aiInitialize.
-    for (int16_t i = 0; i < 8; ++i) s.aiTeams[size_t(i)] = i;
+    for (int16_t i = 0; i < kPlayerCount; ++i) s.aiTeams[size_t(i)] = i;
     if (!adv::LoadArtifactEffects(*c.exe, c.artifactEffectsVa, s.artifactEffects)) return EarlySetupResult::NotReproduced;
     // interpretCommandLine (it always returns 1; the usage text goes to shutDown).
     const res::TextFileResource* general = s.db.texts.File(TextFileId::General).res;

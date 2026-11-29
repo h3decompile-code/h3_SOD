@@ -18,8 +18,8 @@ namespace h3::ui::screens {
 namespace {
 using game::HeroArtifact;
 using game::HeroState;
-
-constexpr int kNone = -1, kSpellbook = 0, kArmageddonsBlade = 128;
+using namespace hero_screen_ids;  // Art, the flags and counts (hero_screen.h)
+constexpr int kNone = -1, kSpellbook = Raw(Art::Spellbook), kArmageddonsBlade = Raw(Art::ArmageddonsBlade);
 constexpr int kSlotWarMachine4 = 16, kSlotSpellbook = 17;
 constexpr int kDialog = 1, kQuickDialog = 4;
 constexpr int kAccept = 0x7805;
@@ -108,7 +108,7 @@ SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) 
     icon(0x8b, 0x2d, 0x20, 0x20, 0x71, "pskil32.def", 5);
     icon(0xb0, 0x2d, 0x1e, 0x14, 0x6b, "imrl30.def", 0);
     icon(0xd4, 0x2d, 0x1e, 0x14, 0x6d, "ilck30.def", 0);
-    for (int i = 0; i < 4; ++i) text(0x14a, 0x1b + 0x24 * i, 0x2e, 0x14, "smalfont.fnt", 3 + i, 1);
+    for (int i = 0; i < game::kPrimarySkillCount; ++i) text(0x14a, 0x1b + 0x24 * i, 0x2e, 0x14, "smalfont.fnt", 3 + i, 1);
     text(0x2c, 0x11, 0xc8, 0x14, "smalfont.fnt", 0x57, 2);
     text(0x67, 0x3f, 0x20, 0x14, "smalfont.fnt", 0x51, 1);
     text(0x8b, 0x3f, 0x20, 0x14, "smalfont.fnt", 0x53, 1);
@@ -121,7 +121,7 @@ SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) 
     icon(0x275, 0x2d, 0x20, 0x20, 0x72, "pskil32.def", 5);
     icon(0x29a, 0x2d, 0x1e, 0x14, 0x6c, "imrl30.def", 0);
     icon(0x2be, 0x2d, 0x1e, 0x14, 0x6e, "ilck30.def", 0);
-    for (int i = 0; i < 4; ++i) text(0x1a8, 0x1a + 0x24 * i, 0x2e, 0x14, "smalfont.fnt", 8 + i, 1);
+    for (int i = 0; i < game::kPrimarySkillCount; ++i) text(0x1a8, 0x1a + 0x24 * i, 0x2e, 0x14, "smalfont.fnt", 8 + i, 1);
     text(0x22b, 0x11, 0xc8, 0x14, "smalfont.fnt", 0x58, 0);
     text(0x251, 0x3f, 0x20, 0x14, "smalfont.fnt", 0x52, 1);
     text(0x275, 0x3f, 0x20, 0x14, "smalfont.fnt", 0x54, 1);
@@ -132,9 +132,9 @@ SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) 
     Own(std::make_unique<BitmapBorder>(u, 0x101, 0x0d, 0x3a, 0x40, 1, nullptr, 0x800));
     Own(std::make_unique<BitmapBorder>(u, 0x1e5, 0x0d, 0x3a, 0x40, 2, nullptr, 0x800));
     for (int i = 0; i < 7; ++i) icon(0x45 + 0x24 * i, 0x83, 0x20, 0x20, 0x0d + i, "cprsmall.def", 0);
-    for (int i = 0; i < 7; ++i) text(0x46 + 0x24 * i, 0x99, 0x1d, 0x14, "tiny.fnt", 0x41 + i, 2);
+    for (int i = 0; i < game::kArmySlotCount; ++i) text(0x46 + 0x24 * i, 0x99, 0x1d, 0x14, "tiny.fnt", 0x41 + i, 2);
     for (int i = 0; i < 7; ++i) icon(0x1e7 + 0x24 * i, 0x83, 0x20, 0x20, 0x14 + i, "cprsmall.def", 0);
-    for (int i = 0; i < 7; ++i) text(0x1e8 + 0x24 * i, 0x99, 0x1d, 0x14, "tiny.fnt", 0x48 + i, 2);
+    for (int i = 0; i < game::kArmySlotCount; ++i) text(0x1e8 + 0x24 * i, 0x99, 0x1d, 0x14, "tiny.fnt", 0x48 + i, 2);
     // The equipped slots in slot order (left, then right with x + 0x1b0), the highlights first.
     static const int kSlotX[19] = {0xae, 0xe9, 0xae, 0x30, 0xe3, 0xae, 0x60, 0x113, 0xb4, 0x30,
                                    0x40, 0x50, 0x60, 0xe5, 0x113, 0x113, 0x113, 0x113, 0x2e};
@@ -144,7 +144,7 @@ SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) 
     for (int pass = 0; pass < 2; ++pass)
         for (int side = 0; side < 2; ++side)
             for (int i = 0; i < slots; ++i)
-                icon(kSlotX[i] + 0x1b0 * side, kSlotY[i], 0x2c, 0x2c, (pass ? kLeftArtifact0 : kHighlight0) + 19 * side + i,
+                icon(kSlotX[i] + 0x1b0 * side, kSlotY[i], 0x2c, 0x2c, (pass ? kLeftArtifact0 : kHighlight0) + game::kArtifactSlotCount * side + i,
                      "artifact.def", 0);
     for (int i = 0; i < 10; ++i)
         icon((i < 5 ? 0x44 : 0x1f4) + 0x2e * (i % 5), 0x203, 0x2c, 0x2c, kLeftBackpack0 + i, "artifact.def", 0);
@@ -328,8 +328,8 @@ net::NetMsg* SwapNetMsgHandler::HandleNetMsg(net::NetGameState& s, net::NetGameH
 void SwapManager::Reset() {
     sourceHero = destinationHero = selectionPending = sourceSlot = destinationSlot = -1;
     splitArmyMode = 0;
-    parent->BroadcastMessage(kMsgWidget, kCmdSetStatus, 103, kStDimmedNoDraw);
-    parent->BroadcastMessage(kMsgWidget, kCmdSetStatus, 104, kStDimmedNoDraw);
+    parent->BroadcastMessage(kMsgWidget, kCmdSetStatus, kRefreshLeft, kStDimmedNoDraw);
+    parent->BroadcastMessage(kMsgWidget, kCmdSetStatus, kRefreshRight, kStDimmedNoDraw);
     parent->BroadcastMessage(kMsgWidget, kCmdSetIconFrame, 107, world.HeroMorale(H(0)) + 3);
     parent->BroadcastMessage(kMsgWidget, kCmdSetIconFrame, 108, world.HeroMorale(H(1)) + 3);
     parent->BroadcastMessage(kMsgWidget, kCmdSetIconFrame, 109, world.HeroLuck(H(0)) + 3);
@@ -433,7 +433,7 @@ void SwapManager::DrawSelector() {
         const int selected = H(sourceHero).armyTypes[sourceSlot];
         int x = 0x43;
         for (int side = 0; side < 2; ++side) {
-            for (int slot = 0; slot < 7; ++slot, x += 0x24) {
+            for (int slot = 0; slot < game::kArmySlotCount; ++slot, x += 0x24) {
                 if (side == sourceHero && slot == sourceSlot) continue;
                 const int creature = H(side).armyTypes[slot];
                 if (creature == -1 || creature == selected) draw(x - 2, 0x81);
@@ -473,7 +473,7 @@ void SwapManager::UpdateSlot(int side, int slot) {
                 --i;
                 if (!(game::kArtifactSlotMasks[type] >> i & 1)) continue;
                 if (i == slot) {
-                    artifact = 0x91;
+                    artifact = kArtifactFrameLocked;
                     break;
                 }
                 if (h.bodyArtifacts[i].id == kNone && --remaining == 0) break;
@@ -488,11 +488,11 @@ void SwapManager::UpdateSlot(int side, int slot) {
         highlight = ok.value_or(false);
     }
     if (highlight) {
-        UpdateArtifactWidget(side * 19 + slot + kHighlight0, artifact);
-        UpdateArtifactWidget(side * 19 + slot + kLeftArtifact0, 0x90);
+        UpdateArtifactWidget(side * game::kArtifactSlotCount + slot + kHighlight0, artifact);
+        UpdateArtifactWidget(side * game::kArtifactSlotCount + slot + kLeftArtifact0, kArtifactFrameHighlight);
     } else {
-        UpdateArtifactWidget(side * 19 + slot + kHighlight0, kNone);
-        UpdateArtifactWidget(side * 19 + slot + kLeftArtifact0, artifact);
+        UpdateArtifactWidget(side * game::kArtifactSlotCount + slot + kHighlight0, kNone);
+        UpdateArtifactWidget(side * game::kArtifactSlotCount + slot + kLeftArtifact0, artifact);
     }
 }
 
@@ -519,7 +519,7 @@ void SwapManager::Update() {
             Message m;
             m.id = kMsgWidget;
             m.codeX = kCmdSetText;
-            m.codeY = 3 + side * 5 + i;
+            m.codeY = kLeftPrimary0 + side * (kRightPrimary0 - kLeftPrimary0) + i;
             m.text = t.c_str();
             parent->BroadcastMessage(m);
         }
@@ -568,8 +568,8 @@ void SwapManager::HandleMonster(int side, int slot, bool rightMouse, bool shift)
             sourceSlot = slot;
             destinationSlot = -1;
             if (H(sourceHero).owner == world.localPlayer) {
-                world.ui->wm->BroadcastMessage(kMsgWidget, kCmdClearStatus, kRefreshLeft, 0x4008);
-                world.ui->wm->BroadcastMessage(kMsgWidget, kCmdClearStatus, kRefreshRight, 0x4008);
+                world.ui->wm->BroadcastMessage(kMsgWidget, kCmdClearStatus, kRefreshLeft, kStUpdate | kStDimmed);
+                world.ui->wm->BroadcastMessage(kMsgWidget, kCmdClearStatus, kRefreshRight, kStUpdate | kStDimmed);
             }
         } else {
             Reset();
@@ -581,7 +581,7 @@ void SwapManager::HandleMonster(int side, int slot, bool rightMouse, bool shift)
     if (sourceHero == side && sourceSlot == slot) {
         // viewMon
         int armies = 0;
-        for (int k = 0; k < 7; ++k) armies += H(sourceHero).armyTypes[k] != -1;
+        for (int k = 0; k < game::kArmySlotCount; ++k) armies += H(sourceHero).armyTypes[k] != -1;
         world.host->ViewArmyOf({H(sourceHero).armyTypes, H(sourceHero).armyCounts}, destinationSlot, heroes[sourceHero],
                                -1, 0x77, 0x14, armies > 1, false);
         Other();
@@ -634,7 +634,7 @@ void SwapManager::HandleArtifactClick(int side, int slot, bool rightClick) {
                 Dialog(world.General(kTextCannotBeTraded), 4, -1, 0, 28);
                 return;
             }
-            if (world.game->mapKind >= 2) {
+            if (world.game->mapKind >= kMapKindSod) {
                 const game::ArtifactInfo& info = (*t.artifacts)[size_t(old.id)];
                 if (info.comboIndex != -1) {
                     NormalDialogArgs a;
@@ -706,9 +706,9 @@ void SwapManager::HandleArtifactClick(int side, int slot, bool rightClick) {
         return;
     }
     auto offer = [&] {
-        if (world.game->mapKind < 2) return;
+        if (world.game->mapKind < kMapKindSod) return;
         uint32_t& bits = world.game->players[size_t(h.owner)].combinations;
-        if (h.owner < 0 || h.owner >= 8) {
+        if (h.owner < 0 || h.owner >= game::kPlayerCount) {
             world.Refuse(__LINE__);
             return;
         }
@@ -874,7 +874,7 @@ void SwapManager::SetRolloverText(int codeY) {
         if (H(side).armyTypes[slot] != -1) text = Sprintf(HeroScreenText(world, 1), ArmyName(world, H(side).armyTypes[slot], 2));
     } else if (codeY >= kSkill0 && codeY < kSkill0 + 16) {
         text = skill(codeY >= kSkill0 + 8, (codeY - kSkill0) % 8);
-    } else if (codeY >= kLeftArtifact0 && codeY < kLeftArtifact0 + 38) {
+    } else if (codeY >= kLeftArtifact0 && codeY < kLeftArtifact0 + 2 * game::kArtifactSlotCount) {
         const int side = codeY >= kRightArtifact0;
         text = ArtifactRollover(world, H(side).bodyArtifacts[codeY - (side ? kRightArtifact0 : kLeftArtifact0)]);
     } else if (codeY >= kLeftBackpack0 && codeY < kLeftBackpack0 + 10) {
@@ -959,15 +959,15 @@ int SwapManager::Main(Message& msg) {
                     Reset();
                     SendHeroUpdate();
                 }
-            } else if (id >= kLeftArtifact0 && id < kLeftArtifact0 + 38) {
+            } else if (id >= kLeftArtifact0 && id < kLeftArtifact0 + 2 * game::kArtifactSlotCount) {
                 const int side = id >= kRightArtifact0;
                 HandleArtifactClick(side, id - (side ? kRightArtifact0 : kLeftArtifact0), rightMouse);
                 SendHeroUpdate();
-            } else if (id >= kLeftBackpack0 && id < kLeftBackpack0 + 10) {
+            } else if (id >= kLeftBackpack0 && id < kLeftBackpack0 + 2 * kVisibleBackpackSlots) {
                 const int side = id >= kRightBackpack0;
                 HandleBackpackClick(side, id - (side ? kRightBackpack0 : kLeftBackpack0), rightMouse);
                 SendHeroUpdate();
-            } else if (id >= kLeftArmy0 && id < kLeftArmy0 + 14) {
+            } else if (id >= kLeftArmy0 && id < kLeftArmy0 + 2 * game::kArmySlotCount) {
                 const int side = id >= kRightArmy0;
                 if (!dragging) {
                     HandleMonster(side, id - (side ? kRightArmy0 : kLeftArmy0), rightMouse, shift);
@@ -1005,8 +1005,8 @@ int SwapManager::Main(Message& msg) {
                     else
                         Dialog(G((*world.heroTables->specialties)[size_t(H(id - kText27Left).id)].description), quick());
                 }
-            } else if ((id >= kLeftPrimary0 && id < kLeftPrimary0 + 4) || (id >= kRightPrimary0 && id < kRightPrimary0 + 4) ||
-                       (id >= kStat115 && id < kStat115 + 4)) {
+            } else if ((id >= kLeftPrimary0 && id < kLeftPrimary0 + game::kPrimarySkillCount) || (id >= kRightPrimary0 && id < kRightPrimary0 + game::kPrimarySkillCount) ||
+                       (id >= kStat115 && id < kStat115 + game::kPrimarySkillCount)) {
                 if (!dragging) {
                     const int side = id >= kRightPrimary0 ? 1 : 0;
                     const int stat = id >= kStat115 ? id - kStat115 : id >= kRightPrimary0 ? id - kRightPrimary0 : id - kLeftPrimary0;
@@ -1018,7 +1018,7 @@ int SwapManager::Main(Message& msg) {
                     a.extra1 = int(uint16_t(PrimarySkill(H(side), stat))) | 0x10000;
                     world.host->NormalDialog(a);
                 }
-            } else if (id == 103 || id == 104) {
+            } else if (id == kRefreshLeft || id == kRefreshRight) {
                 if (rightMouse) Dialog(HeroScreenText(world, 32), 4);
             }
             if (!rightMouse && msg.codeY != kNoRefresh) {

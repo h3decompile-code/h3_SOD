@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/game/game_ids.h"
 #include "h3/res/exe_image.h"
 #include "h3/res/text.h"
 
@@ -17,6 +18,9 @@ namespace h3::game {
 constexpr int kSpellCount = 81;
 constexpr int kHeroSpellCount = 70;  // spells 0..69: the ones a hero can know (bitset<70> in the original)
 using SpellSet = std::bitset<kHeroSpellCount>;
+constexpr int kSpellMasteryCount = content::IdTraits<content::SecondarySkillLevel>::kOriginalCount;  // 4: none..expert
+// SpellInfo::school bits.
+constexpr uint32_t kSpellSchoolAir = 1, kSpellSchoolFire = 2, kSpellSchoolWater = 4, kSpellSchoolEarth = 8;
 constexpr uint32_t kSpellTableEng = 0x6854a0;  // in _HD3_Data\Heroes3.exe
 
 // The exe data around the spell table (ENG 0x6854a0 - kSpellEdge .. table end + kSpellEdge): what the original reads
@@ -37,12 +41,12 @@ struct SpellInfo {
     std::string shortName;       // +0x14 <- cell 1
     int32_t level = 0;           // +0x18 <- cell 2
     uint32_t school = 0;         // +0x1c: 8 earth (cell 3), 4 water (4), 2 fire (5), 1 air (6)
-    int32_t cost[4] = {};        // +0x20 per skill level <- cells 7..10
+    int32_t cost[kSpellMasteryCount] = {};  // +0x20 per skill level <- cells 7..10
     int32_t power = 0;           // +0x30 <- cell 11
-    int32_t effect[4] = {};      // +0x34 <- cells 12..15
-    int32_t chance[9] = {};      // +0x44 per town <- cells 16..24
-    int32_t aiValue[4] = {};     // +0x68 <- cells 25..28
-    std::string description[4];  // +0x78 <- cells 29..32
+    int32_t effect[kSpellMasteryCount] = {};      // +0x34 <- cells 12..15
+    int32_t chance[kTownTypeCount] = {};          // +0x44 per town <- cells 16..24
+    int32_t aiValue[kSpellMasteryCount] = {};     // +0x68 <- cells 25..28
+    std::string description[kSpellMasteryCount];  // +0x78 <- cells 29..32
     std::shared_ptr<const SpellTableEdges> edges;  // LoadSpellTable's (shared by the records); null: not loaded
 };
 

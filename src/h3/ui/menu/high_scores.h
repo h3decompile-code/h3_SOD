@@ -18,6 +18,9 @@
 
 namespace h3::ui::menu {
 
+// The rows of each high score table (m_highScores[2][11]).
+constexpr int kHighScoreRows = 11;
+
 // highScoreManager::HighScoreRec (0x64).
 struct HighScoreRow {
     std::array<char, 41> name{};  // +0x00
@@ -31,7 +34,7 @@ struct HighScoreRow {
 // highScoreManager (g_highScoreManager 0x6993cc): m_highScores[2][11] at +0x38 (0 the campaigns', 1 the scenarios'),
 // m_highScoreType +0x8d0; g_highScoreRanks 0x67f1f4: the row added last in each table (highlighted), -1 none.
 struct HighScoreState {
-    std::array<std::array<HighScoreRow, 11>, 2> rows{};
+    std::array<std::array<HighScoreRow, kHighScoreRows>, 2> rows{};
     int32_t type = 1;
     std::array<int, 2> ranks{-1, -1};
 };
@@ -95,8 +98,8 @@ public:
     static int ScoreHandler(Message& msg);
 
     HighScoreWorld& world;
-    std::array<std::array<IconWidget*, 11>, 2> creatures{};
-    std::array<std::array<int, 11>, 2> creatureFrames{};
+    std::array<std::array<IconWidget*, kHighScoreRows>, 2> creatures{};
+    std::array<std::array<int, kHighScoreRows>, 2> creatureFrames{};
     bool isStandard = false;
     uint32_t lastServe = 0;
     std::array<res::Pcx8Resource*, 2> back{};

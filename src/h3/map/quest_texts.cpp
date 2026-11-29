@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "h3/map/map_ids.h"
+
 namespace h3::map {
 
 namespace {
@@ -35,9 +37,10 @@ std::optional<std::string> CreatureName(const QuestTextContext& c, int32_t type,
 template <typename... A>
 bool FillTexts(Quest& q, const game::SeerHutColumn& column, std::initializer_list<int> which, A&&... args) {
     for (int k : which) {
-        std::string& text = k == 0 ? q.proposal : k == 1 ? q.progress : q.completion;
+        std::string& text = k == kQuestTextProposal ? q.proposal : k == kQuestTextProgress ? q.progress : q.completion;
         if (!text.empty()) continue;
-        const std::optional<std::string> s = FormatText(column[size_t(5 * q.type + k)], {FormatArg(args)...});
+        const std::optional<std::string> s =
+            FormatText(column[size_t(kQuestTextsPerType * q.type + k)], {FormatArg(args)...});
         if (!s) return false;
         text = *s;
     }
@@ -86,31 +89,36 @@ std::string JoinTextList(const std::vector<std::string>& items, const std::strin
 uint32_t MonsterLocationByIdentifier(const std::vector<MonsterIdentifier>& ids, uint32_t identifier) {
     for (size_t k = ids.size(); k-- > 0;)
         if (ids[k].id == identifier) return uint32_t(ids[k].x) | uint32_t(ids[k].y) << 16 | uint32_t(ids[k].z) << 26;
-    return identifier | 0x3fff03ffu;
+    return identifier | kPointAllBits;
 }
 
 int SetQuestDefaultText(Quest& q, const QuestTextContext& c) {
     const QuestTexts& t = *c.texts;
-    if (q.textVariant < 0 || q.textVariant > 2 || q.type < 1 || q.type > 9) return kNotReproduced;
+    if (q.textVariant < 0 || q.textVariant > kQuestTextVariants - 1 || q.type < kQuestExperience || q.type > kQuestBePlayer)
+        return kNotReproduced;
     // getTextColumn GOG 0x52e6b0 / the inlined copies: the seer columns for a seer hut's quest, the guard columns
     // otherwise.
     const game::SeerHutColumn& column = (q.seerHut ? t.seerHut->seer : t.seerHut->guard)[size_t(q.textVariant)];
     const std::string& andWord = GeneralLine(t, kAndLine);
     switch (q.type) {
-    case 1:  // type_experience_quest: the level
-        return FillTexts(q, column, {0, 1, 2}, int32_t(q.value)) ? 0 : kNotReproduced;
-    case 2: {  // type_skill_quest: skillRequirementText
+    case kQuestExperience:  // type_experience_quest: the level
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextProgress, kQuestTextCompletion}, int32_t(q.value))
+                   ? 0
+                   : kNotReproduced;
+    case kQuestPrimarySkills: {  // type_skill_quest: skillRequirementText
         std::vector<std::string> items;
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < game::kPrimarySkillCount; ++k) {
             const int8_t v = int8_t(q.primary[size_t(k)]);
             if (v <= 0) continue;
             const std::optional<std::string> s = FormatText(kTextSkillValue, {t.primarySkills[size_t(k)], int32_t(v)});
             if (!s) return kNotReproduced;
             items.push_back(*s);
         }
-        return FillTexts(q, column, {0, 2}, JoinTextList(items, andWord)) ? 0 : kNotReproduced;
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextCompletion}, JoinTextList(items, andWord))
+                   ? 0
+                   : kNotReproduced;
     }
-    case 3: {  // type_defeat_hero_quest: the hero with the quest's number, searched from 155 down
+    case kQuestDefeatHero: {  // type_defeat_hero_quest: the hero with the quest's number, searched from 155 down
         const std::vector<game::HeroState>& heroes = *c.heroes;
         if (heroes.size() != size_t(game::kHeroCount)) return kNotReproduced;
         int32_t i = game::kHeroCount - 1;
@@ -120,9 +128,11 @@ int SetQuestDefaultText(Quest& q, const QuestTextContext& c) {
         if (i < 0) return 0;
         const std::optional<std::string> name = HeroName(heroes[size_t(i)]);
         if (!name) return kNotReproduced;
-        return FillTexts(q, column, {0, 1, 2}, *name) ? 0 : kNotReproduced;
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextProgress, kQuestTextCompletion}, *name)
+                   ? 0
+                   : kNotReproduced;
     }
-    case 4: {  // type_monster_quest
+    case kQuestDefeatMonster: {  // type_monster_quest
         const uint32_t pos = MonsterLocationByIdentifier(*c.monsterIds, q.value);
         q.target = pos;
         const int32_t x = Signed10(pos), y = Signed10(pos >> 16), z = int32_t(int16_t(uint16_t(pos >> 14))) >> 12;
@@ -143,18 +153,22 @@ int SetQuestDefaultText(Quest& q, const QuestTextContext& c) {
         else
             dir = y < h / 3 ? 0 : y > 2 * h / 3 ? 4 : 8;
         std::string where = t.directions[size_t(dir)];
-        if (pos & 0x3c000000u) where += kTextUnderground;
-        return FillTexts(q, column, {0, 1, 2}, *name, where) ? 0 : kNotReproduced;
+        if (pos & kPointZField) where += kTextUnderground;
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextProgress, kQuestTextCompletion}, *name, where)
+                   ? 0
+                   : kNotReproduced;
     }
-    case 5: {  // type_artifact_quest: getRequirementText (vtable +0x18)
+    case kQuestArtifacts: {  // type_artifact_quest: getRequirementText (vtable +0x18)
         std::vector<std::string> items;
         for (int32_t a : q.artifacts) {
             if (a < 0 || size_t(a) >= c.artifacts->size()) return kNotReproduced;
             items.push_back((*c.artifacts)[size_t(a)].name);
         }
-        return FillTexts(q, column, {0, 2}, JoinTextList(items, andWord)) ? 0 : kNotReproduced;
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextCompletion}, JoinTextList(items, andWord))
+                   ? 0
+                   : kNotReproduced;
     }
-    case 6: {  // type_creature_quest: only an empty completion text, from getRequirementText (vtable +0x18)
+    case kQuestCreatures: {  // type_creature_quest: only an empty completion text, from getRequirementText (vtable +0x18)
         if (!q.completion.empty()) return 0;
         std::vector<std::string> items;
         for (size_t k = 0; k < q.creatureTypes.size(); ++k) {
@@ -165,33 +179,39 @@ int SetQuestDefaultText(Quest& q, const QuestTextContext& c) {
             if (!s) return kNotReproduced;
             items.push_back(*s);
         }
-        return FillTexts(q, column, {2}, JoinTextList(items, andWord)) ? 0 : kNotReproduced;
+        return FillTexts(q, column, {kQuestTextCompletion}, JoinTextList(items, andWord)) ? 0 : kNotReproduced;
     }
-    case 7: {  // type_resource_quest
+    case kQuestResources: {  // type_resource_quest
         std::vector<std::string> items;
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kResourceCount; ++k) {
             const int32_t v = q.resources[size_t(k)];
             if (v <= 0) continue;
             const std::optional<std::string> s = FormatText(kTextCountName, {v, t.resources[size_t(k)]});
             if (!s) return kNotReproduced;
             items.push_back(*s);
         }
-        return FillTexts(q, column, {0, 2}, JoinTextList(items, andWord)) ? 0 : kNotReproduced;
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextCompletion}, JoinTextList(items, andWord))
+                   ? 0
+                   : kNotReproduced;
     }
-    case 8: {  // type_be_hero_quest: hero +0x40 (−1: NULL)
+    case kQuestBeHero: {  // type_be_hero_quest: hero +0x40 (−1: NULL)
         const int32_t i = int32_t(q.value);
         if (i < 0 || size_t(i) >= c.heroes->size()) return kNotReproduced;
         const std::optional<std::string> name = HeroName((*c.heroes)[size_t(i)]);
         if (!name) return kNotReproduced;
-        return FillTexts(q, column, {0, 1, 2}, *name) ? 0 : kNotReproduced;
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextProgress, kQuestTextCompletion}, *name)
+                   ? 0
+                   : kNotReproduced;
     }
-    case 9: {  // type_belong_to_player_quest: the color, tolower of every byte (only A..Z change in the "C" locale)
+    case kQuestBePlayer: {  // type_belong_to_player_quest: the color, tolower of every byte (only A..Z change in "C")
         const int32_t p = int32_t(q.value);
-        if (p < 0 || p >= 8) return kNotReproduced;
+        if (p < 0 || p >= game::kPlayerCount) return kNotReproduced;
         std::string color = t.playerColors[size_t(p)];
         for (char& ch : color)
             if (ch >= 'A' && ch <= 'Z') ch = char(ch + 0x20);
-        return FillTexts(q, column, {0, 1, 2}, color) ? 0 : kNotReproduced;
+        return FillTexts(q, column, {kQuestTextProposal, kQuestTextProgress, kQuestTextCompletion}, color)
+                   ? 0
+                   : kNotReproduced;
     }
     }
     return kNotReproduced;

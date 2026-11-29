@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "h3/game/hero_artifacts.h"
+#include "h3/map/map_ids.h"
 #include "h3/map/quest_texts.h"
 #include "h3/mod/options.h"
 
@@ -34,10 +35,21 @@ std::optional<std::string> RumourCString(const RumourState& s) {
 
 namespace {
 
-constexpr int32_t kMonster = 54;
-constexpr int32_t kHeroObject = 34;
-constexpr int32_t kBoatObject = 8;
-constexpr uint8_t kWater = 8;
+using content::Raw;
+
+constexpr int32_t kMonster = Raw(content::ObjectType::Monster);
+constexpr int32_t kHeroObject = Raw(content::ObjectType::Hero);
+constexpr int32_t kBoatObject = Raw(content::ObjectType::Boat);
+constexpr uint8_t kWater = uint8_t(Raw(content::Terrain::Water));
+constexpr int kTerrainCount = content::IdTraits<content::Terrain>::kOriginalCount;  // 10
+constexpr int kMerchantSlots = 7;  // the artifact merchants' artifacts
+// The starting bonus chosen in the lobby (lobbyBonus): random draws one of the others (gold or a resource when the
+// player has no hero).
+constexpr int32_t kBonusArtifact = 0, kBonusGold = 1, kBonusResource = 2, kBonusRandom = 3;
+constexpr int kWood = Raw(content::Resource::Wood), kMercury = Raw(content::Resource::Mercury),
+              kOre = Raw(content::Resource::Ore), kSulfur = Raw(content::Resource::Sulfur),
+              kCrystal = Raw(content::Resource::Crystal), kGems = Raw(content::Resource::Gems),
+              kGold = Raw(content::Resource::Gold);
 constexpr uint16_t kEntrance = 0x1000;
 constexpr int kCombinationBits = 12;  // the player's std::bitset<12> (+0xE8)
 
@@ -136,7 +148,7 @@ int ReleaseTavernHeroes(NewMapPlayers& players, std::array<uint8_t, kPlayerCount
             if (id < 0) continue;
             if (size_t(id) >= heroes.size() || size_t(id) >= heroOwner.size()) return kNotReproduced;
             if (heroes[size_t(id)].flags & 0x20000u) continue;  // +0x107 & 2
-            heroOwner[size_t(id)] = 0xFF;
+            heroOwner[size_t(id)] = kHeroOwnerNone;
             slot = -1;
         }
     }
@@ -162,7 +174,7 @@ int GiveArtifactToHero(game::HeroState& h, const game::HeroArtifact& art, bool n
         player) {
         const int32_t combo = info.partOfCombo;
         if (combo < 0 || combo >= game::kCombinationArtifactCount) return kNotReproduced;
-        uint32_t missing[5];
+        uint32_t missing[game::kArtifactSetWords];
         std::memcpy(missing, t.combinations[combo].parts, sizeof missing);
         for (const game::HeroArtifact& a : h.bodyArtifacts) {
             if (a.id == -1) continue;
@@ -224,7 +236,7 @@ void RemoveArtifact(game::HeroState& h, int slot, const game::HeroTables& t) {
         bool first = false;
         for (int part = 0; part < game::kArtifactCount; ++part) {
             if (!InCombination(combo, part)) continue;
-            for (int s = 0; s < 4; ++s)
+            for (int s = 0; s < game::kPrimarySkillCount; ++s)
                 h.primarySkill[s] = int8_t(uint8_t(h.primarySkill[s]) - uint8_t(k.artifactPrimary[part][s]));
             if (!spells) spells = Art(t, part).grantsSpells != 0;
             const int32_t pos = Art(t, part).position;
@@ -267,34 +279,39 @@ int GiveStartingBonuses(StartingBonusContext& c) {
         std::memcpy(pl.resources.data(), row, sizeof pl.resources);
         if (!c.campaign) {
             int32_t bonus = c.lobbyBonus[size_t(p)];
-            if (bonus == 3) bonus = rng.Range(pl.heroes[0] != -1 ? 0 : 1, 2);
+            if (bonus == kBonusRandom) bonus = rng.Range(pl.heroes[0] != -1 ? kBonusArtifact : kBonusGold, kBonusResource);
             (*c.bonus)[size_t(p)] = uint8_t(bonus);
-            if (bonus == 0) {
+            if (bonus == kBonusArtifact) {
                 int32_t hero = c.startingHero[size_t(p)];
                 if (hero == -1) hero = pl.heroes[0];
                 if (hero != -1) {
                     if (hero < 0 || size_t(hero) >= c.heroes->size()) return kNotReproduced;
-                    const std::optional<int32_t> art = RandomArtifactOfLevel(2, *c.random);
+                    const std::optional<int32_t> art = RandomArtifactOfLevel(kArtClassTreasure, *c.random);
                     if (!art) return kNotReproduced;
                     if (GiveArtifactToHero((*c.heroes)[size_t(hero)], game::HeroArtifact{*art, -1}, true, true, c.give) ==
                         kNotReproduced)
                         return kNotReproduced;
                 }
-            } else if (bonus == 1) {
-                pl.resources[6] += rng.Range(5, 10) * 100;
-            } else if (bonus == 2) {
+            } else if (bonus == kBonusGold) {
+                pl.resources[kGold] += rng.Range(5, 10) * 100;
+            } else if (bonus == kBonusResource) {
                 const int32_t r = rng.Range(3, 6);
+                using TT = content::TownType;
                 switch (uint32_t(c.townType[size_t(p)])) {
-                case 0: case 4: case 6: case 7: {
+                case Raw(TT::Castle):
+                case Raw(TT::Necropolis):
+                case Raw(TT::Stronghold):
+                case Raw(TT::Fortress): {
                     const int32_t v = rng.Range(5, 10);
-                    pl.resources[0] += v;
-                    pl.resources[2] += v;
+                    pl.resources[kWood] += v;
+                    pl.resources[kOre] += v;
                     break;
                 }
-                case 1: pl.resources[4] += r; break;
-                case 2: pl.resources[5] += r; break;
-                case 3: case 8: pl.resources[1] += r; break;
-                case 5: pl.resources[3] += r; break;
+                case Raw(TT::Rampart): pl.resources[kCrystal] += r; break;
+                case Raw(TT::Tower): pl.resources[kGems] += r; break;
+                case Raw(TT::Inferno):
+                case Raw(TT::Conflux): pl.resources[kMercury] += r; break;
+                case Raw(TT::Dungeon): pl.resources[kSulfur] += r; break;
                 default: break;
                 }
             }
@@ -328,7 +345,7 @@ int FindAdjacentMonster(const CellPoint& pos, const CellPoint& ignore, const Adj
             const MapCell* cell = CellAt(*c.body, cx, cy, z);
             if (!cell) return kNotReproduced;
             if (cell->objectType != kMonster || !(cell->flags & kEntrance) || (cell->terrain == kWater) != water) continue;
-            if (cx == ignore.x && cy == ignore.y && ((z ^ ignore.z) & 0xf) == 0) continue;
+            if (cx == ignore.x && cy == ignore.y && ((z ^ ignore.z) & kPointZMask) == 0) continue;
             if (found) *found = CellPoint{cx, cy, z};
             return 1;
         }
@@ -452,7 +469,7 @@ int SetSpecialRumour(RumourContext& c) {
                     }
             if (values[0] == values[1]) continue;
             int32_t leader = order[0];
-            if (leader > 7 || leader < 0) leader = 0;
+            if (leader > kPlayerCount - 1 || leader < 0) leader = 0;
             PlayerState& pl = (*c.players)[size_t(leader)];
             if (!std::memchr(pl.name.data(), 0, pl.name.size())) return kNotReproduced;
             const bool copy = pl.human ? SameIgnoringCase(pl.name.data(), c.humanPlayerName)
@@ -481,12 +498,12 @@ int SetSpecialRumour(RumourContext& c) {
         // H3AdventureManager::GetMapItem: the position as 10-bit x, y and 4-bit z; an invalid one gives cell 0.
         const int32_t x = int32_t(int16_t(uint16_t(c.grail.x << 6))) >> 6;
         const int32_t y = int32_t(int16_t(uint16_t(c.grail.y << 6))) >> 6;
-        const int32_t z = int32_t(int16_t(uint16_t((c.grail.z & 0xf) << 12))) >> 12;
+        const int32_t z = int32_t(int16_t(uint16_t((c.grail.z & kPointZMask) << 12))) >> 12;
         const bool valid = x >= 0 && x < c.mapWidth && y >= 0 && y < c.mapHeight;
         const MapCell* cell = valid ? CellAt(*c.body, x, y, z) : (c.body->cells.empty() ? nullptr : &c.body->cells[0]);
         if (!cell) return kNotReproduced;
         const int8_t terrain = int8_t(cell->terrain);
-        if (terrain < 0 || terrain >= 10) return kNotReproduced;
+        if (terrain < 0 || terrain >= kTerrainCount) return kNotReproduced;
         text = FormatText(Line(c.general, kLineGrailTerrain), {c.terrains[size_t(terrain)]});
     }
     if (!text || !PutRumour(*c.state, *text)) return kNotReproduced;
@@ -504,8 +521,9 @@ int NewMapEnd(NewMapEndContext& c) {
     if (c.campaign && c.giveCrossoverArtifacts() == kNotReproduced) return kNotReproduced;
     if (SetupAdjacentMonsters(c.adjacent) == kNotReproduced) return kNotReproduced;
     if (SetNewMapRumour(c.rumour) == kNotReproduced) return kNotReproduced;
-    static const int32_t kLevels[7] = {2, 2, 2, 4, 4, 4, 8};
-    for (int k = 0; k < 7; ++k) {
+    static const int32_t kLevels[kMerchantSlots] = {kArtClassTreasure, kArtClassTreasure, kArtClassTreasure, kArtClassMinor,
+                                                    kArtClassMinor,    kArtClassMinor,    kArtClassMajor};
+    for (int k = 0; k < kMerchantSlots; ++k) {
         const std::optional<int32_t> art = RandomArtifactOfLevel(kLevels[k], *c.random);
         if (!art) return kNotReproduced;
         (*c.merchant)[size_t(k)] = *art;

@@ -96,26 +96,26 @@ bool FlaggedObjectOwner(const AdvMapWorld& w, const map::MapCell& cell, int& own
     }
     const map::MapObjects& o = w.game->map.map.objects;
     switch (type) {
-    case 77:
+    case kObjectRandomTown:
     case kObjectTown:
         if (extra < 0 || size_t(extra) >= w.game->towns.size()) return false;
         owner = w.game->towns[size_t(extra)].owner;
         break;
-    case 42:
-    case 53:
+    case kObjectLighthouse:
+    case kObjectMine:
         if (extra < 0 || size_t(extra) >= o.mines.size()) return false;
         owner = int8_t(o.mines[size_t(extra)].owner);
         break;
-    case 33:
+    case kObjectGarrison:
         if (extra < 0 || size_t(extra) >= o.garrisons.size()) return false;
         owner = int8_t(o.garrisons[size_t(extra)].owner);
         break;
-    case 17:
-    case 20:
+    case kObjectGenerator1:
+    case kObjectGenerator4:
         if (extra < 0 || size_t(extra) >= o.dwellings.size()) return false;
         owner = int8_t(o.dwellings[size_t(extra)].owner);
         break;
-    case 87:
+    case kObjectShipyard:
         owner = int8_t(uint8_t(extra));
         break;
     }
@@ -200,19 +200,22 @@ void CycleAdvMapColors(const AdvMapSprites& s) {
     auto cycle = [](const res::Def* d, int begin, int end) {
         if (d) SpriteColorCycle(*const_cast<res::Def*>(d), begin, end, -1);
     };
-    if (s.ground.size() > 8 && s.ground[8]) {
-        cycle(s.ground[8], 0xe5, 0xf0);
-        cycle(s.ground[8], 0xf2, 0xfd);
+    constexpr size_t kWater = size_t(content::Raw(content::Terrain::Water));
+    constexpr size_t kLava = size_t(content::Raw(content::Terrain::Lava));
+    constexpr size_t kClearRiver = 1, kMudRiver = 3;  // the river sets: [1..4] clrrvr, icyrvr, mudrvr, lavrvr
+    if (s.ground.size() > kWater && s.ground[kWater]) {
+        cycle(s.ground[kWater], 0xe5, 0xf0);
+        cycle(s.ground[kWater], 0xf2, 0xfd);
     }
-    if (s.ground.size() > 7) cycle(s.ground[7], 0xf6, 0xfe);
-    if (s.river[1]) {
-        cycle(s.river[1], 0xb7, 0xc2);
-        cycle(s.river[1], 0xc3, 0xc8);
+    if (s.ground.size() > kLava) cycle(s.ground[kLava], 0xf6, 0xfe);
+    if (s.river[kClearRiver]) {
+        cycle(s.river[kClearRiver], 0xb7, 0xc2);
+        cycle(s.river[kClearRiver], 0xc3, 0xc8);
     }
-    if (s.river[3]) {
-        cycle(s.river[3], 0xe4, 0xef);
-        cycle(s.river[3], 0xb7, 0xbc);
-        cycle(s.river[3], 0xf0, 0xf5);
+    if (s.river[kMudRiver]) {
+        cycle(s.river[kMudRiver], 0xe4, 0xef);
+        cycle(s.river[kMudRiver], 0xb7, 0xbc);
+        cycle(s.river[kMudRiver], 0xf0, 0xf5);
     }
     cycle(s.river[4], 0xf0, 0xf8);
 }

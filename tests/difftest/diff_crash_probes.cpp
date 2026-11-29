@@ -203,10 +203,7 @@ TEST(Diff_CrashProbe_NullListIds) {
             gw.creatures = &s.db.creatures;
             gw.townConstants = &s.townConsts;
             gw.tables = &s.tables;
-            gw.heroes = &game.heroes;
-            gw.towns = &game.towns;
-            gw.players = &game.players;
-            gw.playerTowns = &game.playerTowns;
+            gw.game = h3::model::GameOf(game);
             gw.body = &game.map.map.body;
             h3::adv::AiPlayerWorld w;
             w.game = &game;

@@ -16,6 +16,10 @@ constexpr int kColorWhite = 4, kColorChat = 13;
 constexpr uint32_t kJustifyLeft = 0, kJustifyCenter = 1, kJustifyRight = 2, kJustifyBottom = 8;
 constexpr int kIconPlain = 0x10;
 constexpr int kHelpBlockCombatWindow = 7;  // Help.txt "Combat Window" (11 entries)
+constexpr int kKeySpace = 0x39;            // the Defend and placement Wait buttons' hotkey (scan code)
+// The creature portrait DEF (TwCrPort): creature t is frame t + 2 (0 and 1: the empty slot, the random one).
+constexpr int32_t kPortraitFrameBias = 2;
+constexpr int32_t kPrimarySkillCap = 99;   // hero::getPrimarySkill's ceiling
 // genrltxt lines.
 constexpr int kTextAttack = 381, kTextDefense = 382, kTextPower = 383, kTextKnowledge = 384, kTextMorale = 385,
               kTextLuck = 386, kTextDamage = 387, kTextSpellPoints = 388, kTextHealth = 390, kTextNoSpells = 675;
@@ -53,7 +57,7 @@ CombatBarSubWindow::CombatBarSubWindow(Ui& ui, CombatWindow& parent, const char*
         auto* b = Add(std::make_unique<Button>(ui, s.x, 5, 48, 36, s.id, s.image, 0, 1, false, 0, 2));
         b->SetHelpText(Help(w, s.help, false), Help(w, s.help, true), true);
         b->SetHotkey(s.hotkey);
-        if (s.id == kCombatDefend) b->SetHotkey(0x39);
+        if (s.id == kCombatDefend) b->SetHotkey(kKeySpace);
     }
     AddAll(0);
     if (w.bothHuman) parent.WidgetSetStatus(kCombatAuto, kStDimmedNoDraw);
@@ -107,7 +111,8 @@ CombatPlacementSubWindow::CombatPlacementSubWindow(Ui& ui, CombatWindow& parent)
     : CombatBarSubWindow(ui, parent, "CoPlacbr.pcx") {
     const CombatWindowWorld& w = parent.world;
     const size_t first = widgets_.size();
-    auto* wait = Add(std::make_unique<Button>(ui, 213, 4, 198, 36, kCombatPlacementWait, "ICM011.def", 0, 1, false, 0x39, 2));
+    auto* wait = Add(std::make_unique<Button>(ui, 213, 4, 198, 36, kCombatPlacementWait, "ICM011.def", 0, 1, false,
+                                              int(kKeySpace), 2));
     wait->SetHelpText(Help(w, 9, false), Help(w, 9, true), true);
     auto* done = Add(std::make_unique<Button>(ui, 419, 4, 198, 36, kCombatPlacementDone, "ICM012.def", 0, 1, false, 0x1c, 2));
     done->SetHelpText(Help(w, 10, false), Help(w, 10, true), true);
@@ -124,7 +129,7 @@ void CombatPlacementSubWindow::DisableAllButtons() {
 
 std::optional<HeroPanelValues> HeroPanelValuesOf(const combat::Battle& b, int32_t side, const combat::CombatContext& c,
                                                  const combat::LuckMoraleWorld& w, const game::GameDatabase& db) {
-    constexpr int32_t kCursedGround = 2;  // COMBAT_SPELL_RESTRICTION_NO_CREATURE_SPELLS
+    constexpr int32_t kCursedGround = combat::kSpecialCursedGround;  // COMBAT_SPELL_RESTRICTION_NO_CREATURE_SPELLS
     if (side < 0 || side > 1) return std::nullopt;
     const game::HeroState* h = b.field.heroes[size_t(side)];
     if (!h) return std::nullopt;
@@ -136,12 +141,14 @@ std::optional<HeroPanelValues> HeroPanelValuesOf(const combat::Battle& b, int32_
     v.portrait = db.heroPortraits[h->picture].large;
     auto skill = [h](int i) {  // hero::getPrimarySkill 0x5bde40
         const int32_t s = h->primarySkill[i];
-        return s > 99 ? 99 : s > 0 ? s : i >= 2 ? 1 : 0;
+        return s > kPrimarySkillCap ? kPrimarySkillCap
+               : s > 0              ? s
+               : i >= Raw(content::PrimarySkill::SpellPower) ? 1 : 0;  // power and knowledge: at least 1
     };
-    v.attack = skill(0);
-    v.defense = skill(1);
-    v.power = skill(2);
-    v.knowledge = skill(3);
+    v.attack = skill(Raw(content::PrimarySkill::Attack));
+    v.defense = skill(Raw(content::PrimarySkill::Defense));
+    v.power = skill(Raw(content::PrimarySkill::SpellPower));
+    v.knowledge = skill(Raw(content::PrimarySkill::Knowledge));
     const std::optional<int32_t> morale = combat::HeroMoraleBonus(*h, other, cursed, true, c, w);
     const std::optional<int32_t> luck = combat::HeroLuckBonus(*h, other, cursed, true, c, w);
     const std::optional<int32_t> maxMana = adv::MaxSpellPoints(*h, *c.tables);
@@ -311,7 +318,7 @@ CombatCreatureSubWindow::CombatCreatureSubWindow(Ui& ui, const CombatWindowWorld
         spellY = 7;
     }
     const int textY = spellY;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kShownSpells; ++i) {
         spells_[i] = static_cast<IconWidget*>(
             add(std::make_unique<IconWidget>(ui, 15, spellY, 48, 36, 0x8a7 + i, "spellint.def", 0, 0, false, 0, kIconPlain)));
         spellY += 38;
@@ -327,7 +334,7 @@ void CombatCreatureSubWindow::Update(const CreaturePanelValues& v) {
     char buffer[64];
     background_->SetPlayerColors(v.owner);
     if (viewLevel == 1) {
-        icon_->SetIconFrame(v.type + 2);
+        icon_->SetIconFrame(v.type + kPortraitFrameBias);
         std::snprintf(buffer, sizeof buffer, "%d(%d)", v.baseAttack, v.attack);
         attack_->SetText(buffer);
         std::snprintf(buffer, sizeof buffer, "%d(%d)", v.baseDefense, v.defense);
@@ -345,8 +352,8 @@ void CombatCreatureSubWindow::Update(const CreaturePanelValues& v) {
         count_->SetText(buffer);
     }
     // The last three spells cast, oldest first.
-    size_t spell = size_t(std::max(0, int(v.spells.size()) - 3));
-    for (int icon = 0; icon < 3; ++icon, ++spell)
+    size_t spell = size_t(std::max(0, int(v.spells.size()) - kShownSpells));
+    for (int icon = 0; icon < kShownSpells; ++icon, ++spell)
         spells_[icon]->SetIconFrame(spell < v.spells.size() ? v.spells[spell] + 1 : 0);
     spellText_->SetText(v.spells.empty() ? General(world_, kTextNoSpells) : "");
 }
@@ -597,7 +604,9 @@ void CombatControlButtons(CombatWindow& w, const combat::Battle& b, bool localHu
                           const game::HeroTables& tables) {
     if (!w.bar) return;
     static constexpr int kDimmed = 0x1000, kHighlighted = 0x10;
-    constexpr int32_t kTownStronghold = 6, kEscapeTunnel = 17, kSpellBook = 0;
+    constexpr int32_t kTownStronghold = Raw(content::TownType::Stronghold);
+    constexpr int32_t kEscapeTunnel = Raw(content::BuildingId::StrongholdEscapeTunnel);
+    constexpr int32_t kSpellBook = Raw(content::ArtifactId::Spellbook);
     const int32_t side = b.currentActiveSide;
     if (side < 0 || side > 1) return;
     const std::optional<bool> computer = combat::IsComputerAction(b);

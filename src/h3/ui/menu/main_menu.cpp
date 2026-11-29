@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "h3/content/text.h"
 #include "h3/ui/normal_dialog.h"
 
 namespace h3::ui::menu {
@@ -15,6 +16,8 @@ constexpr int kTextQuit = 70, kTextCdRequired = 107, kTextLowDisk = 708, kTextWr
 // Help.txt blocks: g_mainMenuHelp, g_newGameHelp.
 constexpr int kHelpMainMenu = 0, kHelpNewGame = 1;
 constexpr uint32_t kLowDiskSpace = 5 * 1024 * 1024;
+// The mod version's Mods button (gspbut2.def, the lobby's small text button) under the Quit button.
+constexpr int kModsX = 579, kModsY = 572, kModsW = 128, kModsH = 20, kModsHotkey = 0, kModsStyle = 2;
 
 struct ButtonRect {
     int x, y, w, h;
@@ -61,6 +64,12 @@ MainMenu::MainMenu(MenuWorld& w) : Window(*w.screens->ui, 0, 0, 800, 600, 0), wo
         const ButtonRect& r = kMainMenuRects[i];
         Own(std::make_unique<Button>(ui, r.x, r.y, r.w, r.h, kNewGame + i, kMainMenuButtons[i].image, 0, 1, false,
                                      kMainMenuButtons[i].hotkey, 2));
+    }
+    if (w.state->modsButton) {
+        const std::string label = content::CoreGameText("mods.button");
+        Own(std::make_unique<TextButton>(ui, kModsX, kModsY, kModsW, kModsH, kMods, "gspbut2.def", label.c_str(),
+                                         "smalfont.fnt", 0, 1, false, kModsHotkey, kModsStyle, kColorPrimary))
+            ->SetHelpText(content::CoreGameText("mods.button.hint").c_str(), nullptr, true);
     }
     for (Widget* wd : widgets) AddWidget(wd, -1);
     if (w.state->lobbyLaunched) {
@@ -118,6 +127,13 @@ int MainMenu::MenuHandler(Message& msg) {
             if (help >= 0 && !s.lobbyLaunched)
                 Dialog(w, screens::HelpText(w.screens->db->texts, kHelpMainMenu, help, true), 4);
         }
+    } else if (msg.id == kMsgWidget && msg.codeY == kMods && s.modsButton) {
+        // The mod version's Mods window over the menu; the menu drawn again after it.
+        if (msg.codeX == kEvDeselect) {
+            w.host->OpenMods();
+            m->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+        }
+        return kConsume;
     } else if (msg.id == kMsgWidget) {
         if (msg.codeY < kNewGame || msg.codeY > kQuit) return 0;
         if (msg.codeX == kEvDeselect) {
@@ -146,12 +162,16 @@ int MainMenu::MenuHandler(Message& msg) {
             s.mainMenuHover = hover;
             for (int id = kNewGame; id <= kQuit; ++id)
                 if (Widget* wd = m->GetWidget(id)) wd->SendMessage(kCmdClearStatus, kStHighlighted);
-            if (hover != -1) m->GetWidget(hover)->SendMessage(kCmdSetStatus, kStHighlighted);
+            if (hover != -1 && hover != kMods) m->GetWidget(hover)->SendMessage(kCmdSetStatus, kStHighlighted);
         }
     }
     if (w.host->VideoNeedsUpdate() || hoverChanged) {
         m->DrawWindow(false, kNewGame, kQuit);
         ui.wm->UpdateScreen(520, 4, 250, 567);
+        if (s.modsButton) {
+            m->DrawWindow(false, kMods, kMods);
+            ui.wm->UpdateScreen(kModsX, kModsY, kModsW, kModsH);
+        }
         w.host->VideoDrawRects();
     }
     if (!updatePlease) {

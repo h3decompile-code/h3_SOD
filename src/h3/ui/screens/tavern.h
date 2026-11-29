@@ -10,7 +10,11 @@ namespace h3::ui::screens {
 
 class TavernWindow : public AdvPopup {
 public:
-    enum : int { kRecruit0 = 5, kRecruit1 = 6, kThievesGuild = 11, kHire = 12, kRumor = 15, kCancel = 0x7800 };
+    enum : int {
+        // kRecruit0 stays first: MSVC names an unnamed enum after its first enumerator (template symbols)
+        kRecruit0 = 5, kRecruit1 = 6, kThievesGuild = 11, kHire = 12, kRumor = 15, kCancel = 0x7800,
+        kRumorText = 2, kPrice = 4, kSummary = 7, kSelector0 = 8, kSelector1 = 9
+    };
     TavernWindow(ScreenWorld& world, int x, int y);
     int Open(int newPriority, bool update) override;
     void Close(bool update) override;

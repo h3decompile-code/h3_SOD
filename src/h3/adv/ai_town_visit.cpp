@@ -4,6 +4,7 @@
 #include <cmath>
 #include <optional>
 
+#include "h3/adv/ai_ids.h"
 #include "h3/adv/ai_start_turn.h"
 #include "h3/adv/ai_value.h"
 #include "h3/adv/ownership.h"
@@ -25,21 +26,39 @@ using game::HeroState;
 using game::TownState;
 using map::kNotReproduced;
 
-constexpr int32_t kGold = 6, kTowns = 9;
-constexpr int32_t kGrailArtifact = 2, kSpellbook = 0, kBallista = 4, kAngelicAlliance = 0x81;
-constexpr int kMageGuild = 0, kMarketplace = 14, kBlacksmith = 16, kSpecialBuilding = 17, kExtra0 = 21, kExtra1 = 22,
-              kExtra2 = 23, kGrailBuilding = 26, kDwelling0 = 30, kUpgradedDwelling0 = 37;
-constexpr int kTower = 2, kInferno = 3, kDungeon = 5, kStronghold = 6, kFortress = 7, kConflux = 8;
+using B = content::BuildingId;
+using T = content::TownType;
+
+constexpr int32_t kGold = Raw(content::Resource::Gold), kTowns = kAiTownTypeCount;
+constexpr int32_t kWood = Raw(content::Resource::Wood), kOre = Raw(content::Resource::Ore);
+constexpr int32_t kGrailArtifact = Raw(content::ArtifactId::Grail), kSpellbook = Raw(content::ArtifactId::Spellbook),
+                  kBallista = Raw(content::ArtifactId::Ballista), kAngelicAlliance = Raw(content::ArtifactId::AngelicAlliance);
+constexpr int kMageGuild = Raw(B::MageGuild1), kMarketplace = Raw(B::Marketplace), kBlacksmith = Raw(B::Blacksmith),
+              kSpecialBuilding = Raw(B::Special17), kExtra0 = Raw(B::Special21), kExtra1 = Raw(B::Special22),
+              kExtra2 = Raw(B::Special23), kGrailBuilding = Raw(B::Grail), kDwelling0 = Raw(B::Dwelling1),
+              kUpgradedDwelling0 = Raw(B::Dwelling1Upgraded);
+constexpr int kTower = Raw(T::Tower), kInferno = Raw(T::Inferno), kDungeon = Raw(T::Dungeon),
+              kStronghold = Raw(T::Stronghold), kFortress = Raw(T::Fortress), kConflux = Raw(T::Conflux);
 constexpr int kVictoryBuildGrail = 4, kVictoryCaptureTown = 6;
-constexpr int kWisdom = 7;
+constexpr int kWisdom = Raw(content::SecondarySkill::Wisdom);
+constexpr int kSpellPower = Raw(content::PrimarySkill::SpellPower), kKnowledge = Raw(content::PrimarySkill::Knowledge);
+constexpr int32_t kCure = Raw(content::SpellId::Cure), kDispel = Raw(content::SpellId::Dispel);
+constexpr int32_t kMerchantSlots = 7;      // an artifact merchant's / black market's artifacts (game+0x1f664)
+constexpr int32_t kMaxMarkets = 10;        // the purchase efficiency table's last row (kArtifactPurchaseEfficiency)
+constexpr int32_t kBlackMarketMarkets = 5; // a black market prices its artifacts as with five marketplaces
+constexpr int32_t kUniversitySkills = 4;   // the skills a university offers
 // g_artifactPurchaseEfficency 0x678370 (by the number of marketplaces, at most 10).
 constexpr std::array<float, 11> kArtifactPurchaseEfficiency = {0.0f, 0.2f, 0.25f, 0.3f, 0.35f, 0.4f,
                                                                 0.45f, 0.5f, 0.55f, 0.6f, 0.6f};
 // type_university::initializeMagicSkills GOG 0x5d2d80: the town university's skills, Fire, Air, Water and Earth Magic.
-constexpr std::array<int32_t, 4> InitializeMagicSkills() { return {14, 15, 16, 17}; }
-constexpr std::array<int32_t, 4> kMagicSkills = InitializeMagicSkills();
+constexpr std::array<int32_t, kUniversitySkills> InitializeMagicSkills() {
+    return {Raw(content::SecondarySkill::FireMagic), Raw(content::SecondarySkill::AirMagic),
+            Raw(content::SecondarySkill::WaterMagic), Raw(content::SecondarySkill::EarthMagic)};
+}
+constexpr std::array<int32_t, kUniversitySkills> kMagicSkills = InitializeMagicSkills();
 // siegeArtifactToCreature 0x550360: the catapult, ballista, ammo cart and first aid tent (artifacts 3..6).
-constexpr int32_t kSiegeCreature[4] = {0x91, 0x92, 0x94, 0x93};
+constexpr int32_t kSiegeCreature[4] = {Raw(content::CreatureId::Catapult), Raw(content::CreatureId::Ballista),
+                                      Raw(content::CreatureId::AmmoCart), Raw(content::CreatureId::FirstAidTent)};
 
 // _ftol: fistp to a 64-bit integer (truncating), the low dword returned; out of range or NaN the 64-bit integer
 // indefinite 0x8000000000000000, whose low dword is 0 (a price over zero markets).
@@ -82,14 +101,14 @@ struct TownArmy {
     int32_t* counts = nullptr;
     AiArmy Copy() const {
         AiArmy a;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             a.types[size_t(i)] = types[i];
             a.counts[size_t(i)] = counts[i];
         }
         return a;
     }
     void Set(const AiArmy& a) const {
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             types[i] = a.types[size_t(i)];
             counts[i] = a.counts[size_t(i)];
         }
@@ -106,14 +125,14 @@ std::optional<TownArmy> ArmyOf(map::NewMapGame& g, TownState& t) {
 
 AiArmy HeroArmy(const HeroState& h) {
     AiArmy a;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         a.types[size_t(i)] = h.armyTypes[i];
         a.counts[size_t(i)] = h.armyCounts[i];
     }
     return a;
 }
 void SetHeroArmy(HeroState& h, const AiArmy& a) {
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         h.armyTypes[i] = a.types[size_t(i)];
         h.armyCounts[i] = a.counts[size_t(i)];
     }
@@ -245,7 +264,7 @@ struct Visit {
         if (!second) {
             if (!MergeArmies(h.armyTypes, h.armyCounts, army->types, army->counts, c))
                 return Fail("mergeArmies");
-            for (int i = 0; i < 7; ++i) {  // armyGroup::initialize
+            for (int i = 0; i < kAiArmySlots; ++i) {  // armyGroup::initialize
                 army->types[i] = -1;
                 army->counts[i] = 0;
             }
@@ -301,9 +320,9 @@ struct Visit {
             if (creature < 0 || size_t(creature) >= c.creatures->size()) return Fail("buyCreatures: the creature");
             const std::optional<game::ResourceCost> cost = Cost(t, b);
             if (!cost) return Fail("buyCreatures: the cost");
-            std::array<int32_t, 7> funds;
+            std::array<int32_t, kAiResourceCount> funds;
             bool affordable = true;
-            for (int r = 0; r < 7; ++r) {
+            for (int r = 0; r < kAiResourceCount; ++r) {
                 funds[size_t(r)] = player.resources[size_t(r)] - cost->r[r];
                 if (funds[size_t(r)] < 0) affordable = false;
             }
@@ -324,7 +343,7 @@ struct Visit {
         const std::optional<game::ResourceCost> cost = Cost(t, bestBuilding);
         if (!cost) return Fail("buyCreatures: the cost");
         if (BuildBuilding(g, town, bestBuilding, true, true, buy) != 0) return Fail("buyCreatures: buildBuilding");
-        for (int r = 0; r < 7; ++r) player.resources[size_t(r)] -= cost->r[r];
+        for (int r = 0; r < kAiResourceCount; ++r) player.resources[size_t(r)] -= cost->r[r];
         Changed();
         if (!AiPurchaserForTown(p, h.owner, t.type, t.recruits, *c.tables->constants)) return Fail("buyCreatures: set");
         p.subtractCostMode = 0;
@@ -350,10 +369,10 @@ struct Visit {
         if (!*can) return 0;
         auto skill = [&](int k) {
             const int8_t v = h.primarySkill[k];
-            return v > 99 ? 99 : v > 0 ? int32_t(v) : 1;
+            return v > kAiPrimarySkillCap ? kAiPrimarySkillCap : v > 0 ? int32_t(v) : 1;
         };
-        if ((skill(2) < 3 || skill(3) < 3) && (building > 0 || h.availableSpells[37] || h.availableSpells[35])) return 0;
-        if (building > 0 || ai.resourceSupply[0] < ai.resourceDemand[0] || ai.resourceSupply[2] < ai.resourceDemand[2]) {
+        if ((skill(kSpellPower) < 3 || skill(kKnowledge) < 3) && (building > 0 || h.availableSpells[kCure] || h.availableSpells[kDispel])) return 0;
+        if (building > 0 || ai.resourceSupply[kWood] < ai.resourceDemand[kWood] || ai.resourceSupply[kOre] < ai.resourceDemand[kOre]) {
             const map::PlayerTowns& pt = g.playerTowns[size_t(team)];
             for (int i = 0; i < pt.count; ++i) {
                 const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, team, i);
@@ -390,7 +409,7 @@ struct Visit {
                 return Fail("upgradeCreatures: g_dwellingType past the town types");
             const int32_t upgrade = c.tables->constants->creatureUpgrades[t.type * 14 + d + 7];
             const int32_t base = c.tables->constants->creatureUpgrades[t.type * 14 + d];
-            for (int slot = 0; slot < 7; ++slot) {
+            for (int slot = 0; slot < kAiArmySlots; ++slot) {
                 if (h.armyTypes[slot] != base) continue;
                 const int32_t type = h.armyTypes[slot];
                 if (type < 0 || size_t(type) >= c.creatures->size() || upgrade < 0 ||
@@ -399,14 +418,14 @@ struct Visit {
                 const int32_t* baseCost = (*c.creatures)[size_t(type)].cost;
                 const int32_t* upCost = (*c.creatures)[size_t(upgrade)].cost;
                 const int32_t amount = h.armyCounts[slot];
-                int32_t difference[7];
+                int32_t difference[kAiResourceCount];
                 int r = 0;
-                for (; r < 7; ++r) {
+                for (; r < kAiResourceCount; ++r) {
                     difference[r] = int32_t(uint32_t(upCost[r] - baseCost[r]) * uint32_t(amount));
                     if (difference[r] > cur.resources[size_t(r)]) break;
                 }
-                if (r < 7) continue;
-                for (r = 0; r < 7; ++r) cur.resources[size_t(r)] -= difference[r];
+                if (r < kAiResourceCount) continue;
+                for (r = 0; r < kAiResourceCount; ++r) cur.resources[size_t(r)] -= difference[r];
                 h.armyTypes[slot] = upgrade;
                 Changed();
             }
@@ -472,7 +491,7 @@ struct Visit {
         return total;
     }
 
-    int VisitUniversity(HeroState& h, const std::array<int32_t, 4>& skills = kMagicSkills) {
+    int VisitUniversity(HeroState& h, const std::array<int32_t, kUniversitySkills>& skills = kMagicSkills) {
         if (h.secSkillCount >= 8) return 0;
         map::PlayerState& cur = Current();
         if (cur.resources[kGold] < 2000) return 0;
@@ -523,7 +542,7 @@ struct Visit {
             if (int8_t(h.backpackCount) == game::kBackpackSize) return 0;
             int best = -1;
             int32_t bestValue = 0;
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < kMerchantSlots; ++i) {
                 if (list[i] == -1) continue;
                 const std::optional<int32_t> v = PurchaseValue(list[i], markets, cur.resources.data());
                 if (!v) return Fail("buyArtifacts: getArtifactPurchaseValue");
@@ -563,13 +582,13 @@ struct Visit {
             if (!*can) return 0;
             const std::optional<game::ResourceCost> cost = Cost(t, kSpecialBuilding);
             if (!cost) return Fail("buyArtifacts: the cost");
-            int32_t funds[7];
-            for (int r = 0; r < 7; ++r) {
+            int32_t funds[kAiResourceCount];
+            for (int r = 0; r < kAiResourceCount; ++r) {
                 funds[r] = cur.resources[size_t(r)] - cost->r[r];
                 if (funds[r] < 0) return 0;
             }
             int32_t value = 0;
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < kMerchantSlots; ++i) {
                 const std::optional<int32_t> v = PurchaseValue(g.merchant[size_t(i)], markets, funds);
                 if (!v) return Fail("buyArtifacts: getArtifactPurchaseValue");
                 value = int32_t(uint32_t(value) + uint32_t(*v));
@@ -589,28 +608,28 @@ struct Visit {
         // g_blacksmithArtifacts); akCreatureTypeTraits[creature].cost is read only after the value test.
         const int32_t creature = engine >= 3 && engine <= 6 ? kSiegeCreature[engine - 3] : -1;
         if (!*value) return 0;
-        int32_t cost[7];
+        int32_t cost[kAiResourceCount];
         if (creature >= 0 && size_t(creature) < c.creatures->size()) {
-            for (int r = 0; r < 7; ++r) cost[r] = (*c.creatures)[size_t(creature)].cost[r];
+            for (int r = 0; r < kAiResourceCount; ++r) cost[r] = (*c.creatures)[size_t(creature)].cost[r];
         } else {
             // Row -1 (or another row outside the table): the exe's bytes there (game::CreatureRowAt).
-            for (int r = 0; r < 7; ++r) {
+            for (int r = 0; r < kAiResourceCount; ++r) {
                 const std::optional<int32_t> v = game::CreatureRowI32(*c.tables, creature, size_t(0x20 + 4 * r));
                 if (!v) return Fail("buySiegeEngine: the creature row (unknown memory)");
                 cost[r] = *v;
             }
         }
         map::PlayerState& cur = Current();
-        for (int r = 0; r < 7; ++r)
+        for (int r = 0; r < kAiResourceCount; ++r)
             if (cur.resources[size_t(r)] < cost[r]) return 0;
         if (!Included(g.towns[size_t(town)], building)) {
             bool bought = false;
             if (BuyBuilding(town, building, bought) != 0) return Fail("buySiegeEngine: buyBuilding");
             if (!bought) return 0;
-            for (int r = 0; r < 7; ++r)
+            for (int r = 0; r < kAiResourceCount; ++r)
                 if (cur.resources[size_t(r)] < cost[r]) return 0;
         }
-        for (int r = 0; r < 7; ++r) cur.resources[size_t(r)] -= cost[r];
+        for (int r = 0; r < kAiResourceCount; ++r) cur.resources[size_t(r)] -= cost[r];
         Changed();
         return GiveArtifact(h, engine, true, true);
     }
@@ -618,14 +637,15 @@ struct Visit {
 
 }  // namespace
 
-bool MergeArmies(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], int32_t sourceCounts[7],
+bool MergeArmies(int32_t types[kAiArmySlots], int32_t counts[kAiArmySlots], int32_t sourceTypes[kAiArmySlots],
+                 int32_t sourceCounts[kAiArmySlots],
                  const combat::CombatContext& c) {
     auto aiValue = [&](int32_t type) -> std::optional<int32_t> {
         if (type < 0 || size_t(type) >= c.creatures->size()) return std::nullopt;
         return (*c.creatures)[size_t(type)].aiValue;
     };
     auto canJoin = [&](int32_t type) {
-        for (int i = 0; i < 7; ++i)
+        for (int i = 0; i < kAiArmySlots; ++i)
             if (types[i] == type || types[i] == -1) return true;
         return false;
     };
@@ -633,7 +653,7 @@ bool MergeArmies(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], in
         if (guard > 1000) return false;
         int bestIndex = -1, weakestIndex = -1;
         int32_t bestGain = 0, weakestValue = 0;
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < kAiArmySlots; ++i) {
             if (types[i] == -1) break;
             const std::optional<int32_t> v = aiValue(types[i]);
             if (!v) return false;
@@ -671,7 +691,7 @@ bool MergeArmies(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], in
 std::optional<int32_t> ArtifactPurchasePrice(const TownVisitWorld& w, int32_t artifact, int32_t markets,
                                              int32_t& resource) {
     const auto& arts = *w.equip.artifacts->c.tables->artifacts;
-    if (artifact < 0 || size_t(artifact) >= arts.size() || markets < 0 || markets > 10) return std::nullopt;
+    if (artifact < 0 || size_t(artifact) >= arts.size() || markets < 0 || markets > kMaxMarkets) return std::nullopt;
     const map::PlayerState& p = w.game->players[size_t(w.currentPlayer)];
     resource = kGold;
     const int32_t price =
@@ -708,7 +728,7 @@ int AiTownVisitPart(TownVisitWorld& w, TownVisitPart part, int32_t hero, int32_t
     return kNotReproduced;
 }
 
-int AiVisitUniversity(TownVisitWorld& w, int32_t hero, const std::array<int32_t, 4>& skills) {
+int AiVisitUniversity(TownVisitWorld& w, int32_t hero, const std::array<int32_t, kUniversitySkills>& skills) {
     map::NewMapGame& g = *w.game;
     HeroState* h = HeroAt(g, hero);
     if (!h || h->owner < 0 || h->owner >= map::kPlayerCount) return kNotReproduced;
@@ -717,13 +737,13 @@ int AiVisitUniversity(TownVisitWorld& w, int32_t hero, const std::array<int32_t,
     return v.VisitUniversity(*h, skills);
 }
 
-int AiVisitBlackMarket(TownVisitWorld& w, int32_t hero, int32_t artifacts[7]) {
+int AiVisitBlackMarket(TownVisitWorld& w, int32_t hero, int32_t artifacts[kMerchantSlots]) {
     map::NewMapGame& g = *w.game;
     HeroState* h = HeroAt(g, hero);
     if (!h || h->owner < 0 || h->owner >= map::kPlayerCount) return kNotReproduced;
     if (w.currentPlayer < 0 || w.currentPlayer >= map::kPlayerCount) return kNotReproduced;
     Visit v{w, g, *w.buy, w.equip.artifacts->c};
-    return v.BuyArtifactList(*h, artifacts, 5);
+    return v.BuyArtifactList(*h, artifacts, kBlackMarketMarkets);
 }
 
 namespace {
@@ -799,12 +819,12 @@ int AiEnterGarrison(TownVisitWorld& w, int32_t hero, map::Garrison& garrison, bo
     if (!alliance) return Fail(w, "aiEnterGarrison: hasGivenArtifact");
     AiCreatureSwapper swapper;
     AiArmy source;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         source.types[size_t(i)] = garrison.army.types[i];
         source.counts[size_t(i)] = garrison.army.counts[i];
     }
     const bool ok = AiDoSwap(swapper, *h, source, nullptr, uint8_t(*alliance), *w.creatures);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kAiArmySlots; ++i) {
         garrison.army.types[i] = source.types[size_t(i)];
         garrison.army.counts[i] = source.counts[size_t(i)];
     }

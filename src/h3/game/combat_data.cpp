@@ -19,7 +19,7 @@ bool LoadWallTable(const res::ExeImage& exe, uint32_t tableVa, const res::TextTa
         w.x = i16(0);
         w.y = i16(2);
         w.hex = i16(4);
-        for (int k = 0; k < 5; ++k) w.images[k] = exe.CString(u32(8 + 4 * k));
+        for (int k = 0; k < kWallImageCount; ++k) w.images[k] = exe.CString(u32(8 + 4 * k));
     }
     // The original's check: ((end - begin) & ~3) > 0x2cb (at least 179 rows), but the last row read is 180.
     if (walls.Rows() < 181) return false;
@@ -37,8 +37,8 @@ bool LoadWallTable(const res::ExeImage& exe, uint32_t tableVa, const res::TextTa
 bool LoadBallisticsTable(const res::TextTable& ballist, std::vector<BallisticsLevel>& out) {
     // The original's check: ((end - begin) & ~3) >= 0x18, i.e. at least 6 rows.
     if (ballist.Rows() < 6) return false;
-    std::vector<BallisticsLevel> t(4);
-    for (int l = 0; l < 4; ++l) {
+    std::vector<BallisticsLevel> t(kBallisticsLevelCount);
+    for (int l = 0; l < kBallisticsLevelCount; ++l) {
         const size_t row = 2 + size_t(l);
         if (ballist.Columns(row) < 10) return false;
         uint8_t v[8];
@@ -53,15 +53,15 @@ bool LoadMovementTable(const res::TextTable& movement, MovementTable& out) {
     // The original's check: row count (vector::size, 0x54d2b0) > 22.
     if (movement.Rows() < 23) return false;
     MovementTable m;
-    for (int k = 0; k < 21; ++k) {
+    for (int k = 0; k < kLandMoveRows; ++k) {
         if (movement.Columns(2 + size_t(k)) < 2) return false;
         m.land[k] = Atoi(movement.Cell(2 + size_t(k), 1));
     }
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < kSeaMoveRows; ++k) {
         if (movement.Columns(2 + size_t(k)) < 4) return false;
         m.sea[k] = Atoi(movement.Cell(2 + size_t(k), 3));
     }
-    for (int k = 0; k < 6; ++k) {
+    for (int k = 0; k < kMoveBonusRows; ++k) {
         if (movement.Columns(2 + size_t(k)) < 6) return false;
         m.bonus[k] = Atoi(movement.Cell(2 + size_t(k), 5));
     }

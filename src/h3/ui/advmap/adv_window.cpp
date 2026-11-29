@@ -159,7 +159,7 @@ BottomViewHero::BottomViewHero(AdvWindowWorld& w, AdvWindow* parent) : BottomVie
     const std::string name = game::HeroNameText(*who);
     Push(std::make_unique<TextWidget>(ui, 66, 2, 107, 17, name.c_str(), "smalfont.fnt", kColorWhite, 0x7d2,
                                       kJustifyLeft, 0, 8));
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < game::kPrimarySkillCount; i++) {
         const std::string& t = w.sw->G(std::to_string(screens::PrimarySkill(*who, i)));
         Push(std::make_unique<TextWidget>(ui, kStatCoords[i][0], kStatCoords[i][1], 23, 16, t.c_str(), "smalfont.fnt",
                                           kColorWhite, 0x7d3 + i, kJustifyCenter, 0, 8));
@@ -172,11 +172,11 @@ BottomViewHero::BottomViewHero(AdvWindowWorld& w, AdvWindow* parent) : BottomVie
     Push(std::make_unique<IconWidget>(ui, 5, 91, 22, 12, 0x7d9, "ilck22.def", w.sw->HeroLuck(*who) + 3, 0, false, 0,
                                       0x10));
     int numStacks = 0;
-    for (int n = 0; n < 7; n++)
+    for (int n = 0; n < game::kArmySlotCount; n++)
         if (who->armyTypes[n] != -1) numStacks++;
     if (numStacks > 0) {
         int id = 0x7db;
-        for (int j = 0; j < 7; j++) {
+        for (int j = 0; j < game::kArmySlotCount; j++) {
             const int type = who->armyTypes[j];
             if (type == -1) continue;
             Push(std::make_unique<IconWidget>(ui, kArmyCoords[j][0], kArmyCoords[j][1], 32, 32, id++, "cprsmall.def",
@@ -232,7 +232,7 @@ BottomViewTown::BottomViewTown(AdvWindowWorld& w, AdvWindow* parent) : BottomVie
             const std::array<int32_t, 7>& income = *silo;
             int resource[3] = {};
             int found = 0;
-            for (resource[0] = 0; resource[0] <= 6; resource[0]++) {
+            for (resource[0] = 0; resource[0] <= game::kResourceCount - 1; resource[0]++) {
                 if (income[size_t(resource[0])] != 0) {
                     ++found;
                     if (found > 2) {  // resource[3] past the array
@@ -266,12 +266,12 @@ BottomViewTown::BottomViewTown(AdvWindowWorld& w, AdvWindow* parent) : BottomVie
         armyCounts = w.sw->game->heroes[size_t(which->garrisonHero)].armyCounts;
     }
     int armies = 0;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < game::kArmySlotCount; ++k)
         if (armyTypes[k] != -1) ++armies;
     if (armies > 0) {
         int id = 0x7d9;
         int displaySlot = 0;
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < game::kArmySlotCount; i++) {
             const int creature = armyTypes[i];
             if (creature == -1) continue;
             Push(std::make_unique<IconWidget>(ui, kArmyCoords[displaySlot][0], kArmyCoords[displaySlot][1], 32, 32, id++,
@@ -327,10 +327,10 @@ BottomViewKingdom::BottomViewKingdom(AdvWindowWorld& w, AdvWindow* parent) : Bot
     Push(std::make_unique<TextWidget>(ui, 10, 134, 57, 20, text.c_str(), "smalfont.fnt", kColorWhite, -1, kJustifyLeft,
                                       0, 8));
     int allyX = 67, enemyX = 67;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < game::kPlayerCount; i++) {
         if (w.isDead[size_t(i)]) continue;
         // game::onSameTeam(i, g_curWatchPlayer): false for a negative player.
-        if (sw.watchPlayer > 7) refused = true;
+        if (sw.watchPlayer > game::kPlayerCount - 1) refused = true;
         const bool same = sw.watchPlayer >= 0 && w.teams[size_t(i)] == w.teams[size_t(sw.watchPlayer & 7)];
         if (same) {
             Push(std::make_unique<IconWidget>(ui, allyX, 102, 15, 20, id++, "itgflags.def", i, 0, false, 0, 0x10));
@@ -381,7 +381,7 @@ BottomViewEnemyTurn::BottomViewEnemyTurn(AdvWindowWorld& w, AdvWindow* parent) :
     hourGlass = Push(std::make_unique<IconWidget>(ui, 98, 51, 58, 64, id++, "HourGlas.def", 0, 0, false, 0, 0x10));
     step = 0;
     lastPlayerPos = sw.NetLocalPlayer();
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < game::kPlayerCount; i++) {
         if (w.isDead[size_t(i)] || sw.game->players[size_t(i)].human)
             mobility[size_t(i)] = 0;
         else
@@ -629,7 +629,7 @@ bool AdvWindow::ProcessRightSelect(int id) {
     }
     screens::NormalDialogArgs a;
     a.text = text ? text : "";
-    a.type = 4;
+    a.type = kMbPopup;
     a.x = 592 - width;
     a.y = (600 - height) / 2 - 10;
     sw.host->NormalDialog(a);
@@ -638,7 +638,7 @@ bool AdvWindow::ProcessRightSelect(int id) {
 
 bool AdvWindow::ProcessHover(int hx, int hy) {
     screens::ScreenWorld& sw = *world.sw;
-    const map::PlayerState& player = LocalPlayer();
+    [[maybe_unused]] const map::PlayerState& player = LocalPlayer();
     if (chatEdit->hasFocus) return true;
     const int hoverId = FindWidget(hx, hy);
     if (hoverId == world.lastHover) return true;

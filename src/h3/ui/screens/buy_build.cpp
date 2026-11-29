@@ -16,8 +16,8 @@ namespace {
 // genrltxt.txt lines.
 constexpr int kTextRequires = 53, kTextPrerequisitesMet = 220, kTextBuild = 596, kTextDoNotBuild = 597;
 constexpr int kTextNoCapitol = 0, kTextNoDock = 1, kTextNever = 2;  // hallinfo.txt (g_hallInfo)
-constexpr int kBuildingTypes = 44;                                   // MAX_BUILDING_TYPE
-constexpr int kHorde = 18, kHorde2 = 24, kBlacksmith = 16, kDwelling2 = 32, kCapitol = 13, kDock = 6;
+constexpr int kBuildingTypes = game::kBuildingCount, kDwelling2 = content::Raw(content::BuildingId::Dwelling3);  // MAX_BUILDING_TYPE
+using namespace town_screen_ids;  // kHorde, kHorde2, kBlacksmith, kCapitol, kDock (town_screen.h)
 // g_townBuildingSpriteNames 0x67f578.
 const char* const kBuildingPictures[9] = {"HALLCSTL.def", "HALLRAMP.def", "HALLtowr.def", "HALLINFR.def", "HALLNECR.def",
                                           "HALLDUNG.def", "HALLSTRN.def", "HALLFORT.def", "HALLelem.def"};
@@ -113,7 +113,7 @@ void BuyBuildWindow::SetPrerequisiteText(const game::TownState& t, int building)
         }
     }
     // town::canBuildDock GOG 0x5bf4e0 on the viewed town: a boat site.
-    if (building == kDock && world.Town().boatX == 0xff) {
+    if (building == kDock && world.Town().boatX == game::kNoDock) {
         rolloverText->SetText(HallInfo(world, kTextNoDock));
         return;
     }

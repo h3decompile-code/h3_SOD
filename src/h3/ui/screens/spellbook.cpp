@@ -14,9 +14,9 @@ namespace h3::ui::screens {
 namespace {
 constexpr uint32_t kSchoolAll = 15;
 constexpr int kSchoolCount = 4;
-constexpr uint32_t kCombatMask = 1, kAdventureMask = 2;
+constexpr uint32_t kCombatMask = 1, kAdventureMask = 2, kDamageSpell = 0x200;  // SpellInfo::flags
 constexpr int kSpellCount = 70;  // hero::NUM_SPELLS
-constexpr int kHelpBlockSpellbook = 10;
+constexpr int kHelpBlockSpellbook = 10, kSpellPower = content::Raw(content::PrimarySkill::SpellPower);
 // genrltxt.txt lines.
 constexpr int kTextLevelOne = 173, kTextInsufficient = 207, kTextDamageFormat = 344, kTextSpellPoints = 388;
 // g_levelSprites 0x641d94, g_schoolToTab 0x641da4, g_tabToSchool 0x641db8.
@@ -168,14 +168,14 @@ std::string SpellbookWindow::SpellDescription(int spell, bool roll) const {
         result += " (";
         result += LevelString(world, spell);
         result += ")";
-    } else if (traits.flags & 0x200) {
+    } else if (traits.flags & kDamageSpell) {
         combat::CombatContext c;
         c.tables = world.heroTables;
         c.spells = &world.db->spells;
         c.constants = world.combatConstants;
         c.attack = world.attackConstants;
         c.mapKind = world.game->mapKind;
-        const int power = Hero().primarySkill[2] > 99 ? 99 : (Hero().primarySkill[2] > 0 ? Hero().primarySkill[2] : 1);
+        const int power = Hero().primarySkill[kSpellPower] > 99 ? 99 : (Hero().primarySkill[kSpellPower] > 0 ? Hero().primarySkill[kSpellPower] : 1);
         const std::optional<int32_t> damage =
             combat::SorceryDamage(Hero(), spell, traits.power * power + traits.effect[mastery], nullptr, c);
         if (!damage) world.Refuse(__LINE__);

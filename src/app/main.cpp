@@ -11,11 +11,15 @@
 //   h3_game [--game DIR] [--exe FILE] [--user DIR] [--scale N] [--script FILE] [--log FILE] [--hidden]
 //           [--time-limit MS] [--map FILE (the lobby's map selected first)] [--maps DIR] [--sound | --nosound] [--mute]
 //           [--first-run] [--output gdi|d3d11] [--filter nearest|linear|sharp] [--fullscreen 0|1] [--vsync 0|1]
-//           [--aspect 0|1] [--fps 0|1 (a frame counter in the corner)] [-- the game's command line]
+//           [--aspect 0|1] [--fps 0|1 (a frame counter in the corner)] [--control PIPE]
+//           [--mods DIR (the mod packages; default <game>\Mods)] [--mod-labels cut|wrap]
+//           [-- the game's command line]
 // The output options override the [Output] section of h3_game.ini in the writable folder (re/notes/gpu-output.md).
 // Sound and video play through the game folder's MSS32 / SMACKW32 / BINKW32 with a visible window (--sound: also with
 // a hidden one, then always muted; --mute: silent, the mixer still runs; --nosound: never). --first-run: the
-// original's first start (the Bink speed test, the intro unskippable).
+// original's first start (the Bink speed test, the intro unskippable). --control PIPE: the control API (queries of the
+// game's state, input as a player's) on the local named pipe \\.\pipe\PIPE, for h3_mcp and scripts
+// (re/notes/mcp-control.md); off by default.
 #include "app/win.h"
 
 #include <cstdio>
@@ -24,6 +28,8 @@
 #include <string>
 
 #include "app/app.h"
+#include "app/texts.h"
+#include "h3/content/text.h"
 
 namespace {
 std::string Env(const char* name) {
@@ -60,7 +66,8 @@ std::string FindTablesExe(const std::string& game) {
 // Errors go to the console and, unless the run is unattended, to a message box (a copy started by a double click).
 int Fail(const app::Options& o, const std::string& text) {
     std::fprintf(stderr, "%s\n", text.c_str());
-    if (!o.hidden && o.scriptFile.empty()) MessageBoxA(nullptr, text.c_str(), "h3_game", MB_OK | MB_ICONERROR);
+    if (!o.hidden && o.scriptFile.empty())
+        MessageBoxW(nullptr, app::Widen(text).c_str(), L"h3_game", MB_OK | MB_ICONERROR);
     return 1;
 }
 // A crash is reported with its address in the module (the map file gives the function).
@@ -76,7 +83,11 @@ LONG __stdcall CrashFilter(EXCEPTION_POINTERS* e) {
         a->Log(line);
         // A crude backtrace: the stack's words that point into the module's code (return addresses and leftovers).
         const uintptr_t base = uintptr_t(m);
-        const uint32_t* sp = reinterpret_cast<const uint32_t*>(uintptr_t(e->ContextRecord->Esp));
+#if defined(_M_X64)
+        const uintptr_t* sp = reinterpret_cast<const uintptr_t*>(uintptr_t(e->ContextRecord->Rsp));
+#else
+        const uintptr_t* sp = reinterpret_cast<const uintptr_t*>(uintptr_t(e->ContextRecord->Esp));
+#endif
         std::string trace = "stack:";
         int found = 0;
         for (int i = 0; i < 2048 && found < 24; ++i) {
@@ -127,6 +138,9 @@ int main(int argc, char** argv) {
         else if (a == "--aspect") o.output.aspect = next();
         else if (a == "--fps") o.output.fps = next();
         else if (a == "--maps") o.mapsDir = next();
+        else if (a == "--control") o.controlPipe = next();
+        else if (a == "--mods") o.modsDir = next();
+        else if (a == "--mod-labels") o.modLabels = next();
         else if (a == "--") {
             for (++i; i < argc; ++i) o.commandLine += std::string(o.commandLine.empty() ? "" : " ") + argv[i];
         } else {
@@ -147,19 +161,17 @@ int main(int argc, char** argv) {
 #endif
     for (char& c : o.gameDir)
         if (c == '/') c = '\\';
-    if (o.gameDir.empty() || !Exists(o.gameDir + "\\Data"))
-        return Fail(o, "Heroes of Might and Magic III was not found.\n\nPut h3_game.exe into the installed game's folder "
-                       "(the one with Data\\H3bitmap.lod) or start it with --game <folder>.");
+    if (o.gameDir.empty() || !Exists(o.gameDir + "\\Data")) {
+        app::InitTexts("", "");
+        return Fail(o, h3::content::CoreText("app.error.gameNotFound"));
+    }
+    app::InitTexts(o.gameDir, "");
     if (o.exePath.empty()) o.exePath = Env("H3_GOG_EXE");
     if (o.exePath.empty()) o.exePath = FindTablesExe(o.gameDir);
 #if defined(H3_GOG_EXE) && !defined(H3_GAME_PORTABLE)
     if (o.exePath.empty() && Exists(H3_GOG_EXE)) o.exePath = H3_GOG_EXE;
 #endif
-    if (!Exists(o.exePath))
-        return Fail(o, "The English Heroes III Complete (Shadow of Death 3.2) exe was not found in " + o.gameDir +
-                           ".\n\nh3_game reads the game's tables from the GOG Complete edition's HEROES3.EXE (or HD "
-                           "Mod's _HD3_Data\\Heroes3.exe made from it); other builds and languages are not supported "
-                           "yet. Use --exe <file> to name it.");
+    if (!Exists(o.exePath)) return Fail(o, h3::content::CoreText("app.error.exeNotFound", {{"folder", o.gameDir}}));
     // The writable folder: like the original, the game folder itself (its Games, Random_Maps, Maps, DATA), unless the
     // game folder is the build machine's reference copy (H3_ORIGINAL_DIR), which stays read only: then h3_user next to
     // the exe.

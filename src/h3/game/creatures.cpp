@@ -37,7 +37,7 @@ bool LoadCreatureTable(const res::ExeImage& exe, uint32_t tableVa, const res::Te
             CreatureInfo& c = out[id];
             c.nameSingular = cell(0);
             c.namePlural = cell(1);
-            for (int r = 0; r < 7; ++r) c.cost[r] = num(2 + r);
+            for (int r = 0; r < kResourceCount; ++r) c.cost[r] = num(2 + r);
             c.fightValue = num(9);
             c.aiValue = num(10);
             c.grow = num(11);

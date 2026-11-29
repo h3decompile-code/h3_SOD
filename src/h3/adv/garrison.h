@@ -14,6 +14,7 @@
 #include <cstdint>
 
 #include "h3/adv/ownership.h"
+#include "h3/game/game_ids.h"
 #include "h3/map/newmap.h"
 
 namespace h3::adv {
@@ -22,7 +23,8 @@ namespace h3::adv {
 // above 0 joins a stack of its type, else the first slot with count 0 (its type replaced); with neither the first pair
 // of equal types in the target is joined (the later one emptied) and the stack is tried again; no such pair: false,
 // nothing changed. Else both written back (the source emptied).
-bool ArmyMerge(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], int32_t sourceCounts[7]);
+bool ArmyMerge(int32_t types[game::kArmySlotCount], int32_t counts[game::kArmySlotCount],
+               int32_t sourceTypes[game::kArmySlotCount], int32_t sourceCounts[game::kArmySlotCount]);
 
 // playerData::addGarrisonHero(town) of the player: a visiting hero (+0x10) and no garrison hero (+0x0c), and the
 // town's army merged into the hero's (else 0); a hide-hero record (the hero's owner, not a garrison); the hero off its

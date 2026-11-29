@@ -12,6 +12,9 @@ bool Read(const std::vector<uint8_t>& f, size_t at, T& out) {
     std::memcpy(&out, f.data() + at, sizeof(T));
     return true;
 }
+// PE optional header (32-bit): the data directory count and the directories (8 bytes each) after it.
+constexpr size_t kOptDirCountOffset = 92, kOptDirsOffset = 96, kDirEntrySize = 8;
+constexpr uint32_t kDirImportAddressTable = 12;  // IMAGE_DIRECTORY_ENTRY_IAT
 }  // namespace
 
 bool ExeImage::Open(const std::string& path) {
@@ -26,8 +29,11 @@ bool ExeImage::Open(const std::string& path) {
     if (!Read(f, pe + 6, nsec) || !Read(f, pe + 20, optSize) || !Read(f, pe + 24 + 28, imageBase)) return false;
     // The import address table (data directory 12): the loader writes the DLL functions' addresses there, in .rdata.
     uint32_t iat = 0, iatSize = 0, dirCount = 0;
-    if (optSize >= 96 + 13 * 8 && Read(f, pe + 24 + 92, dirCount) && dirCount > 12) {
-        if (!Read(f, pe + 24 + 96 + 12 * 8, iat) || !Read(f, pe + 24 + 96 + 12 * 8 + 4, iatSize)) return false;
+    const size_t opt = size_t(pe) + 24;  // the optional header follows the PE signature and the file header
+    const size_t iatDir = kOptDirsOffset + kDirImportAddressTable * kDirEntrySize;
+    if (optSize >= iatDir + kDirEntrySize && Read(f, opt + kOptDirCountOffset, dirCount) &&
+        dirCount > kDirImportAddressTable) {
+        if (!Read(f, opt + iatDir, iat) || !Read(f, opt + iatDir + sizeof(uint32_t), iatSize)) return false;
         if (iat) iat += imageBase;
     }
     std::vector<Section> secs;

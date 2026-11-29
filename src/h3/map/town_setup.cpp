@@ -4,6 +4,7 @@
 #include <cstring>
 #include <optional>
 
+#include "h3/map/map_ids.h"
 #include "h3/map/player_record.h"
 
 namespace h3::map {
@@ -15,9 +16,21 @@ using game::kBuildingCount;
 using game::kTownTypeCount;
 using game::TownState;
 
-constexpr int32_t kTownObject = 98, kRandomTownObject = 77, kBoatObject = 8;
+using content::Raw;
+using B = content::BuildingId;
+
+constexpr int32_t kTownObject = Raw(content::ObjectType::Town), kRandomTownObject = Raw(content::ObjectType::RandomTown),
+                  kBoatObject = Raw(content::ObjectType::Boat);
 constexpr uint16_t kBlockedFlag = 0x100, kEntranceFlag = 0x1000;
-constexpr uint8_t kWater = 8;
+constexpr uint8_t kWater = uint8_t(Raw(content::Terrain::Water));
+constexpr int32_t kFirstElemental = Raw(content::CreatureId::AirElemental);   // 112..115: not in RoE
+constexpr int32_t kLastElemental = Raw(content::CreatureId::WaterElemental);
+constexpr int kTower = Raw(content::TownType::Tower);
+constexpr int kTavern = Raw(B::Tavern), kShipyard = Raw(B::Shipyard), kFort = Raw(B::Fort),
+              kVillageHallBuilding = Raw(B::VillageHall), kHorde1 = Raw(B::Horde1),
+              kHorde1Upgraded = Raw(B::Horde1Upgraded), kHorde2 = Raw(B::Horde2), kHorde2Upgraded = Raw(B::Horde2Upgraded),
+              kGrailBuilding = Raw(B::Grail), kDwelling1 = Raw(B::Dwelling1), kDwelling2 = Raw(B::Dwelling2),
+              kLookoutTower = Raw(B::TowerLookoutTower);
 
 // town::getArmy: the town's own army, or its garrison hero's.
 struct ArmyRef {
@@ -54,7 +67,7 @@ int OwnerDwellingBonus(int32_t oldOwner, int32_t owner, int32_t delta, TownWorld
         const int8_t o = int8_t(d.owner);
         if ((o != oldOwner && o != owner) || o < 0) continue;
         const int32_t creature = d.creatures[0];
-        if (w.mapKind == 0 && creature >= 0x70 && creature <= 0x73) continue;  // getAlignment: -1 / skipped
+        if (w.mapKind == 0 && creature >= kFirstElemental && creature <= kLastElemental) continue;  // getAlignment: -1
         if (creature < 0 || size_t(creature) >= w.creatures->size()) return kNotReproduced;
         const int32_t town = (*w.creatures)[size_t(creature)].town;
         if (town == -1) continue;
@@ -77,7 +90,7 @@ int OwnerDwellingBonus(int32_t oldOwner, int32_t owner, int32_t delta, TownWorld
 bool ClearTownArmy(TownState& t, TownWorld& w) {
     const std::optional<ArmyRef> army = ArmyOf(t, w);
     if (!army) return false;
-    for (int k = 0; k < 7; ++k) {  // armyGroup::initialize
+    for (int k = 0; k < game::kArmySlotCount; ++k) {  // armyGroup::initialize
         army->types[k] = -1;
         army->counts[k] = 0;
     }
@@ -85,11 +98,11 @@ bool ClearTownArmy(TownState& t, TownWorld& w) {
 }
 
 bool SetVisibility(int32_t x, int32_t y, int32_t z, int32_t player, int32_t radius, bool dropRecord, TownWorld& w) {
-    if (player < 0 || player >= 8) return true;
+    if (player < 0 || player >= game::kPlayerCount) return true;
     const MapHeader& h = *w.header;
     const int8_t team = int8_t(h.U8(0x0d + size_t(player)));
     uint16_t mask = 0;
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < game::kPlayerCount; ++i)
         if (int8_t(h.U8(0x0d + size_t(i))) == team) mask = uint16_t(mask | (1u << i));
     const double limit = double(radius) + w.constants->visionMargin;
     ShroudRecord record;
@@ -113,8 +126,8 @@ bool SetVisibility(int32_t x, int32_t y, int32_t z, int32_t player, int32_t radi
             const uint16_t after = uint16_t(before | mask);
             if (before == after) continue;
             ShroudEntry e;
-            e.x = uint16_t(xx & 0x3ff);
-            e.yz = uint16_t((yy & 0x3ff) | (z & 0xf) << 10);
+            e.x = uint16_t(xx & kPointCoordMask);
+            e.yz = uint16_t((yy & kPointCoordMask) | (z & kPointZMask) << kPointCoordBits);
             e.before = before;
             e.after = after;
             record.entries.push_back(e);
@@ -149,7 +162,7 @@ int ClaimTown(int32_t number, int32_t owner, TownWorld& w) {
     if (oldOwner == owner) return 0;
     if (oldOwner != -1) return kNotReproduced;  // town::deallocate and the team checks are not modelled
     if (!w.newMap) return kNotReproduced;       // game::recordClaimTown
-    if (owner < 0 || owner > 7) return kNotReproduced;  // the owner's town list is outside playersInfo
+    if (owner < 0 || owner > game::kPlayerCount - 1) return kNotReproduced;  // the town list is outside playersInfo
     t.unk32 = 0;
     if (OwnerDwellingBonus(oldOwner, owner, -1, w) == kNotReproduced) return kNotReproduced;
     t.owner = int8_t(owner);
@@ -161,9 +174,10 @@ int ClaimTown(int32_t number, int32_t owner, TownWorld& w) {
     p.towns[size_t(p.count)] = int8_t(uint8_t(number));
     ++p.count;
     if (!SetVisibility(t.x, t.y, t.z, owner, 5, false, w)) return kNotReproduced;
-    if (t.type == 2) {
-        if ((t.built & BuildingBit(21)) && !SetVisibility(t.x, t.y, t.z, owner, 20, false, w)) return kNotReproduced;
-        if (t.built & BuildingBit(26)) {
+    if (t.type == kTower) {
+        if ((t.built & BuildingBit(kLookoutTower)) && !SetVisibility(t.x, t.y, t.z, owner, 20, false, w))
+            return kNotReproduced;
+        if (t.built & BuildingBit(kGrailBuilding)) {  // the Skyship
             if (!SetVisibility(w.mapWidth / 2, w.mapHeight / 2, 0, owner, w.mapWidth, false, w)) return kNotReproduced;
             if (w.body->underground != 0 && !SetVisibility(w.mapWidth / 2, w.mapHeight / 2, 1, owner, w.mapWidth, false, w))
                 return kNotReproduced;
@@ -180,23 +194,23 @@ int InitializeBuildings(TownState& t, const TownSetup& s, TownWorld& w, Random& 
     std::memset(t.recruits, 0, sizeof t.recruits);
     t.built = 0;
     t.builtIncluded = 0;
-    if (!game::CreateBuilding(t, 10, c, cr)) return kNotReproduced;
+    if (!game::CreateBuilding(t, kVillageHallBuilding, c, cr)) return kNotReproduced;
     uint64_t forbidden = 0;
-    if (w.header->VictoryType() == 4 && !IsGrailTarget(*w.header, t)) forbidden = BuildingBit(26);
+    if (w.header->VictoryType() == kVictoryGrail && !IsGrailTarget(*w.header, t)) forbidden = BuildingBit(kGrailBuilding);
     t.boatX = t.boatY = 0xff;
     bool shipyard = false;
-    if (c.allowed[type] & BuildingBit(6)) {
+    if (c.allowed[type] & BuildingBit(kShipyard)) {
         int r = ShipyardSquare(t, int32_t(t.x) - 1, int32_t(t.y) + 2, w);
         if (r == 0) r = ShipyardSquare(t, int32_t(t.x) + 1, int32_t(t.y) + 2, w);
         if (r == kNotReproduced) return kNotReproduced;
         shipyard = r == 1;
     }
-    if (!shipyard) forbidden |= BuildingBit(6);
+    if (!shipyard) forbidden |= BuildingBit(kShipyard);
     if (s.customBuildings) {
         for (int k = 0; k < game::kMapBuildingCount; ++k)
             if ((s.disabled >> k) & 1) forbidden |= BuildingBit(c.mapBuildings[type][k]);
-        if (forbidden & BuildingBit(18)) forbidden |= BuildingBit(19);
-        if (forbidden & BuildingBit(24)) forbidden |= BuildingBit(25);
+        if (forbidden & BuildingBit(kHorde1)) forbidden |= BuildingBit(kHorde1Upgraded);
+        if (forbidden & BuildingBit(kHorde2)) forbidden |= BuildingBit(kHorde2Upgraded);
         t.buildable = c.allowed[type] & ~forbidden;
         uint64_t set = 0;
         for (int k = 0; k < game::kMapBuildingCount; ++k)
@@ -213,15 +227,16 @@ int InitializeBuildings(TownState& t, const TownSetup& s, TownWorld& w, Random& 
         return 0;
     }
     t.buildable = c.allowed[type] & ~forbidden;
-    if (s.fort && !game::CreateBuilding(t, 7, c, cr)) return kNotReproduced;
+    if (s.fort && !game::CreateBuilding(t, kFort, c, cr)) return kNotReproduced;
     if (t.owner >= 0) {
-        if (!game::CreateBuilding(t, 5, c, cr)) return kNotReproduced;
-        if (t.built & BuildingBit(7)) {
-            if (!game::CreateBuilding(t, 30, c, cr)) return kNotReproduced;
-            if (rng.Range(1, 100) <= 30 && !game::CreateBuilding(t, 31, c, cr)) return kNotReproduced;
+        if (!game::CreateBuilding(t, kTavern, c, cr)) return kNotReproduced;
+        if (t.built & BuildingBit(kFort)) {
+            if (!game::CreateBuilding(t, kDwelling1, c, cr)) return kNotReproduced;
+            if (rng.Range(1, 100) <= 30 && !game::CreateBuilding(t, kDwelling2, c, cr)) return kNotReproduced;
         }
     } else {
-        if (!game::CreateBuilding(t, 30, c, cr) || !game::CreateBuilding(t, 31, c, cr)) return kNotReproduced;
+        if (!game::CreateBuilding(t, kDwelling1, c, cr) || !game::CreateBuilding(t, kDwelling2, c, cr))
+            return kNotReproduced;
     }
     return 0;
 }
@@ -239,7 +254,7 @@ int InitializeTown(size_t index, const TownSetup& s, TownWorld& w, Random& rng) 
     const std::optional<ArmyRef> army = ArmyOf(t, w);
     if (!army) return kNotReproduced;
     if (!s.customGarrison) {
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             army->types[k] = -1;
             army->counts[k] = 0;
         }
@@ -251,7 +266,7 @@ int InitializeTown(size_t index, const TownSetup& s, TownWorld& w, Random& rng) 
                 game::AddStack(army->types, army->counts, creature, amount, -1);
             }
     } else {
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             army->counts[k] = s.garrison.counts[k];
             if (army->counts[k] < 1) {
                 army->types[k] = -1;
@@ -260,10 +275,10 @@ int InitializeTown(size_t index, const TownSetup& s, TownWorld& w, Random& rng) 
             int32_t creature = s.garrison.types[k];
             if (creature <= -2) {  // a random creature of level (-2 - type) / 2, upgraded for odd types
                 int64_t level = (-2 - int64_t(creature)) / 2;
-                if (creature & 1) level += 7;
-                const int64_t at = int64_t(type) * 14 + level;
-                if (at < 0 || at >= kTownTypeCount * 14) return kNotReproduced;  // past the creature table
-                creature = game::kTownCreatures[at / 14][at % 14];
+                if (creature & 1) level += game::kDwellingLevelCount;
+                const int64_t at = int64_t(type) * game::kTownCreatureCount + level;
+                if (at < 0 || at >= kTownTypeCount * game::kTownCreatureCount) return kNotReproduced;  // past the table
+                creature = game::kTownCreatures[at / game::kTownCreatureCount][at % game::kTownCreatureCount];
             }
             army->types[k] = creature;
         }
@@ -273,7 +288,7 @@ int InitializeTown(size_t index, const TownSetup& s, TownWorld& w, Random& rng) 
     for (int k = 0; k < kBuildingCount; ++k)
         if (t.built & BuildingBit(k)) t.builtIncluded |= c.included[type * kBuildingCount + k];
     for (int k = 0; k < 3; ++k) t.excludedSpells[k] = 0;
-    for (int i = 0; i < 70; ++i)
+    for (int i = 0; i < game::kHeroSpellCount; ++i)
         if (s.possibleSpells[size_t(i)]) t.excludedSpells[i >> 5] |= 1u << (i & 31);
     if (!game::InitializeSpells(t, s.forcedSpells, *w.spells, w.disabledSpells, c, rng)) return kNotReproduced;
     return 0;
@@ -322,7 +337,7 @@ int ProcessOnMapTowns(OnMapTowns& c) {
                         bool any = false;
                         for (const game::NameIndex& v : *c.names) any = any || v.available > 0;
                         if (!any) return kNotReproduced;  // the original draws types forever
-                        type = c.rng->Range(0, 8);
+                        type = c.rng->Range(0, kTownTypeCount - 1);
                         name = game::ChooseRandom((*c.names)[size_t(type)], *c.rng);
                     }
                     if (!name) return kNotReproduced;

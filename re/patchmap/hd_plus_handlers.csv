@@ -1,0 +1,226 @@
+eng,hook,patch_id,original,handler,fields_read,fields_written,note
+0x00402450,HiHook,1677,checkAdvCheatCode,HD_SOD.dll+0x9a2c0,,,
+0x00405dc0,HiHook,1747,CAdvMgrNetMsgHandler::handleNetMsg,HD_SOD.dll+0x83790,f12(via 2) f13(via 2),,
+0x00405dc0,HiHook,1844,CAdvMgrNetMsgHandler::handleNetMsg,HD_SOD.dll+0x98510,,,
+0x00406f60,HiHook,1678,advManager::open,HD_SOD.dll+0x9a290,,,
+0x004074bb,LoHook,1673,advManager::open,HD_SOD.dll+0x99ac0,,,
+0x00407550,LoHook,1674,advManager::open,HD_SOD.dll+0x99b00,,,
+0x00408710,HiHook,1735,advManager::main,HD_SOD.dll+0x9d7e0,,,
+0x00408710,HiHook,1749,advManager::main,HD_SOD.dll+0x83ec0,,,
+0x00408710,HiHook,1907,advManager::main,HD_SOD.dll+0x73090,,,
+0x00409c84,Patch,1781,advManager::processDeSelect,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x00409cdf,HiHook,1741,advManager::processDeSelect,HD_SOD.dll+0x84240,,,
+0x00409d68,Patch,1782,advManager::processDeSelect,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x0040cb24,LoHook,1684,advManager::setRolloverText,HD_SOD.dll+0x98e60,,,
+0x0040cba9,Patch,1765,advManager::setRolloverText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x0040cd16,Patch,1766,advManager::setRolloverText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x0040cd86,Patch,1767,advManager::setRolloverText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x0040cf6c,Patch,1768,advManager::setRolloverText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x0040d885,Patch,1769,setShrineHelpText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x0040daa0,Patch,1770,setTreeHelpText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x0040dc76,Patch,1771,setWitchHutHelpText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x0040dd81,Patch,1772,setWitchHutHelpText,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x00413f35,Patch,1773,advManager::quickInfo,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x00414699,Patch,1774,advManager::quickInfo,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x004149ef,Patch,1775,advManager::quickInfo,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x00414cd4,Patch,1776,advManager::quickInfo,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x00415478,LoHook,1683,advManager::quickInfo,HD_SOD.dll+0x98e60,,,
+0x004154e8,Patch,1777,advManager::quickInfo,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x00415655,Patch,1778,advManager::quickInfo,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x004156c5,Patch,1779,advManager::quickInfo,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x004158b2,Patch,1780,advManager::quickInfo,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x00418261,HiHook,1857,saveGame,HD_SOD.dll+0x8c410,,,
+0x00419d36,HiHook,1846,popupPlayerTurnInfo,HD_SOD.dll+0x8dab0,f6,,
+0x00419ea3,HiHook,1754,advManager::startLocalPlayerTurn,HD_SOD.dll+0x845b0,f6,,
+0x00419ea8,HiHook,1847,advManager::startLocalPlayerTurn,HD_SOD.dll+0x8daf0,f6,,
+0x00419ea8,HiHook,1849,advManager::startLocalPlayerTurn,HD_SOD.dll+0x84b00,,,
+0x00419f2d,HiHook,1740,advManager::startLocalPlayerTurn,HD_SOD.dll+0x83400,,,
+0x0041a085,HiHook,1755,advManager::loadRemote,HD_SOD.dll+0x84530,,,
+0x0041ab60,HiHook,1701,advManager::doSystemOptions,HD_SOD.dll+0x81d90,,,
+0x0041b120,HiHook,1884,CAdvPopup::windowHandler,HD_SOD.dll+0x75830,,,
+0x0041b120,HiHook,1751,CAdvPopup::windowHandler,HD_SOD.dll+0x80800,,,
+0x00422440,HiHook,1825,combatManager::berserkAttack,HD_SOD.dll+0x97b60,,,
+0x00422f20,HiHook,1840,combatManager::doSpellAI,HD_SOD.dll+0x89970,,,
+0x00426fa2,Patch,1675,type_AI_combat_data::doAftermath,,,,data patch: byte CA
+0x00426fa3,Patch,1676,type_AI_combat_data::doAftermath,,,,data patch: byte 53
+0x0042c778,LoHook,1810,type_AI_creature_swapper::chooseWeakestArmy,HD_SOD.dll+0x987e0,,,
+0x0042c830,HiHook,1820,type_AI_creature_swapper::valueOfAddingArmy,HD_SOD.dll+0x992b0,,,
+0x0042c8ad,LoHook,1811,type_AI_creature_swapper::valueOfAddingArmy,HD_SOD.dll+0x98810,,,
+0x00445305,LoHook,1826,army::getBerserkTargets,HD_SOD.dll+0x97fc0,,,
+0x004454fd,LoHook,1827,army::goBerserk,HD_SOD.dll+0x98270,,,
+0x00447270,Patch,1801,army::chooseFaerieDragonSpell,,,,data patch: WriteByte 8
+0x00447297,Patch,1802,army::chooseFaerieDragonSpell,,,,data patch: WriteByte 8
+0x00449b60,HiHook,1818,armyGroup::splitArmy,HD_SOD.dll+0x9d780,,,
+0x0045298a,Patch,1783,TBottomViewKingdom::TBottomViewKingdom,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x004529a2,Patch,1784,TBottomViewKingdom::TBottomViewKingdom,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x0046133e,Patch,1787,townManager::setupCastle,,,,data patch: WriteDword the address of the local player index 0x6977dc
+0x00466710,HiHook,1798,combatManager::removeObstacle,HD_SOD.dll+0x985c0,,,
+0x0046f300,HiHook,2947,combatOptionsWindowHandler,,,,handler not tied (not installed in the stand at start-up)
+0x0046fe20,HiHook,1833,TCombatResultsWindow::TCombatResultsWindow,HD_SOD.dll+0x895b0,f5,,
+0x00473a00,HiHook,1715,combatManager::main,HD_SOD.dll+0x84d30,,,
+0x00473a00,HiHook,1887,combatManager::main,HD_SOD.dll+0x759a0,,,
+0x00473d27,HiHook,1745,combatManager::main,HD_SOD.dll+0x83730,f12(via 2) f13(via 2),,
+0x00473d94,HiHook,1734,combatManager::main,HD_SOD.dll+0x89c20,,,
+0x00473e97,LoHook,1672,combatManager::main,HD_SOD.dll+0x99aa0,,,
+0x00477254,LoHook,1834,combatManager::doVictory,HD_SOD.dll+0x89810,f5,,
+0x00477294,LoHook,1839,combatManager::doVictory,HD_SOD.dll+0x984a0,,,
+0x004772f4,LoHook,1835,combatManager::doVictory,HD_SOD.dll+0x89810,f5,,
+0x00478813,HiHook,1732,combatManager::processNextAction,HD_SOD.dll+0x89b50,,,
+0x0047881c,HiHook,1733,combatManager::processNextAction,HD_SOD.dll+0x89c20,,,
+0x00479e30,HiHook,1832,combatManager::handleCombatPlayerDrop,HD_SOD.dll+0x8aeb0,f0,,
+0x00481930,HiHook,1908,advManager::processMapChangeNew,HD_SOD.dll+0x73050,,,
+0x0049b710,HiHook,1711,type_record_player_death::replay,HD_SOD.dll+0x85ab0,,,
+0x0049d330,HiHook,1756,game::clearEventRecords,HD_SOD.dll+0x84b50,,,
+0x0049d410,HiHook,1712,game::playRecordedEvents,HD_SOD.dll+0x85a50,,,
+0x004a2470,HiHook,1716,advManager::doEventHero,HD_SOD.dll+0x84df0,,,
+0x004a3610,HiHook,1713,advManager::doEventMine,HD_SOD.dll+0x85630,,,
+0x004aa22c,LoHook,1685,advManager::dispatchEvent,HD_SOD.dll+0x98e60,,,
+0x004aacc0,HiHook,1714,advManager::townEvent,HD_SOD.dll+0x85210,,,
+0x004abba9,HiHook,1730,advManager::creatureBankEvent,HD_SOD.dll+0x89c20,,,
+0x004ac2d6,HiHook,1731,advManager::combatMonsterEvent,HD_SOD.dll+0x89c20,,,
+0x004ad160,HiHook,2599,advManager::doCombat,HD_SOD.dll+0x84d90,,,
+0x004ad160,HiHook,2600,advManager::doCombat,HD_SOD.dll+0x89da0,f5 f11,,
+0x004ad266,LoHook,1838,advManager::doCombat,HD_SOD.dll+0x984a0,,,
+0x004ad2f7,LoHook,1836,advManager::doCombat,HD_SOD.dll+0x89810,f5,,
+0x004adf71,LoHook,1841,advManager::doCombat,HD_SOD.dll+0x89cb0,f11,,
+0x004ae121,LoHook,1837,advManager::doCombat,HD_SOD.dll+0x89810,f5,,
+0x004b352f,LoHook,1822,searchArray::findCombatPath,HD_SOD.dll+0x97b30,,,
+0x004b37a5,Patch,1823,searchArray::findCombatPath,,,,data patch: 20 NOPs (code removed)
+0x004b37bc,Patch,1824,searchArray::findCombatPath,,,,data patch: 3 NOPs (code removed)
+0x004b4b84,HiHook,1821,army::fly,HD_SOD.dll+0x97ae0,,,
+0x004b9900,LoHook,1723,game::saveBoatPool,HD_SOD.dll+0x83120,,,
+0x004bc290,HiHook,1858,SavedGameHeader::save,HD_SOD.dll+0x8bfb0,f0 f1 f2 f3 f4,,
+0x004bc3c9,LoHook,1718,SavedGameHeader::save,HD_SOD.dll+0x83120,,,
+0x004bc410,HiHook,1860,SavedGameHeader::load,HD_SOD.dll+0x8b860,,,
+0x004bc515,LoHook,1861,SavedGameHeader::load,HD_SOD.dll+0x8b890,,,
+0x004bca60,HiHook,1697,game::load,HD_SOD.dll+0x99190,,,
+0x004bca60,HiHook,1862,game::load,HD_SOD.dll+0x8bbc0,f6 f7 f8 f9,f6 f7 f8 f9,
+0x004bd8c4,LoHook,1759,game::load,HD_SOD.dll+0x98840,,,
+0x004be0b0,HiHook,1859,game::save,HD_SOD.dll+0x8c4b0,f6 f7 f8 f9,,
+0x004be1dd,LoHook,1719,game::save,HD_SOD.dll+0x83120,,,
+0x004be200,LoHook,1720,game::save,HD_SOD.dll+0x83120,,,
+0x004be2a1,LoHook,1721,game::save,HD_SOD.dll+0x83120,,,
+0x004be55d,LoHook,1724,game::save,HD_SOD.dll+0x83120,,,
+0x004be8cc,LoHook,1725,game::save,HD_SOD.dll+0x83120,,,
+0x004be9bb,LoHook,1726,game::save,HD_SOD.dll+0x83120,,,
+0x004beb60,HiHook,1736,game::saveGame,HD_SOD.dll+0x83440,,,
+0x004bee60,HiHook,1797,game::setupOrigData,HD_SOD.dll+0x98600,,,
+0x004bfb30,HiHook,1696,game::newMap,HD_SOD.dll+0x99150,,,
+0x004c0393,LoHook,1760,game::setupFirstPlayer,HD_SOD.dll+0x98840,,,
+0x004c4050,HiHook,1864,NewSMapHeader::read,HD_SOD.dll+0x8d550,,,
+0x004c4134,LoHook,1865,NewSMapHeader::read,HD_SOD.dll+0x8d5e0,,,
+0x004c6dce,HiHook,1856,game::nextPlayer,HD_SOD.dll+0x8c460,,,
+0x004c73f5,LoHook,1761,game::nextPlayer,HD_SOD.dll+0x98840,,,
+0x004c83b1,HiHook,1717,game::replaceRecruit,HD_SOD.dll+0x84be0,,,
+0x004c9e03,Patch,1671,game::createTownHeroes,,,,data patch: 8 NOPs (code removed)
+0x004cb25a,Patch,1845,FUN_004caec6,,,,data patch: WriteWord 120000
+0x004cb5ca,HiHook,1706,FUN_004caec6,HD_SOD.dll+0x85b90,,,
+0x004cc161,LoHook,1737,game::receiveSaveGame,HD_SOD.dll+0x83120,,,
+0x004cc398,LoHook,1738,FUN_004cc240,HD_SOD.dll+0x83120,,,
+0x004cc490,HiHook,1710,game::doNewTurn,HD_SOD.dll+0x7f4d0,,,
+0x004cd5d0,HiHook,1708,game::checkForTimeEvent,HD_SOD.dll+0x7f4d0,,,
+0x004cd6d0,HiHook,1709,game::checkForTownEvent,HD_SOD.dll+0x7f4d0,,,
+0x004d2ba0,LoHook,1727,saveObjectVector,HD_SOD.dll+0x83120,,,
+0x004d6eb0,HiHook,1866,TGzFile::TGzFile,HD_SOD.dll+0x77a10,,,
+0x004d6fc0,HiHook,1868,TGzFile::~TGzFile,HD_SOD.dll+0x77d50,,,
+0x004e1a70,HiHook,1794,heroView,HD_SOD.dll+0x99a20,,,
+0x004e52f0,HiHook,1842,hero::getSpellLevel,HD_SOD.dll+0x89d70,,,
+0x004ed930,HiHook,1703,incProgressBar,HD_SOD.dll+0x81e60,,,
+0x004ed9e0,HiHook,1702,showProgressBar,HD_SOD.dll+0x81e30,,,
+0x004eea70,HiHook,1889,oldmain,HD_SOD.dll+0x75250,,,
+0x004f04bf,LoHook,1739,oldmain,HD_SOD.dll+0x83120,,,
+0x004f3370,HiHook,2948,checkEndGame,,,,handler not tied (not installed in the stand at start-up)
+0x004f3d20,HiHook,1843,shutDown,HD_SOD.dll+0x89920,,,reads HD+.QuickBattle (not a field): restores the quick combat setting
+0x004f3d20,HiHook,1882,shutDown,HD_SOD.dll+0x75a10,,,
+0x004f80fe,Patch,1670,WinMain,,,,data patch: 90 90 90 90 90 90 (six NOPs)
+0x004f8290,HiHook,1873,appWndProc,HD_SOD.dll+0x56b90,,,
+0x004f8290,HiHook,1902,appWndProc,HD_SOD.dll+0x5dd80,,,
+0x004f83fa,HiHook,1879,appWndProc,HD_SOD.dll+0x76c40,,,
+0x004f8f10,HiHook,1829,TLevelUpWindow::TLevelUpWindow,HD_SOD.dll+0x8d9f0,f6,,
+0x004f9dc0,HiHook,1830,TLevelUpWindow::~TLevelUpWindow,HD_SOD.dll+0x8da80,,,
+0x004fe798,LoHook,1722,NewfullMap::save,HD_SOD.dll+0x83120,,,
+0x00503b0f,Patch,1757,NewfullMap::readObject,,,,data patch: WriteDword 0xffffef9f
+0x00505e15,LoHook,1812,NewfullMap::calcCellExtra,HD_SOD.dll+0x9d750,,,
+0x0050c7c0,HiHook,1729,random,HD_SOD.dll+0x988f0,,,
+0x0050d700,HiHook,1905,mouseManager::mouseCoords,HD_SOD.dll+0x59730,,,
+0x0050e250,HiHook,1892,TMultiPlayerWindow::TMultiPlayerWindow,HD_SOD.dll+0x75e50,,,
+0x0050f740,HiHook,1909,TMultiPlayerWindow::onWidgetDeselect,HD_SOD.dll+0x764f0,,,
+0x00528277,Patch,1805,hero::luckIncreaseValue,,,,data patch: 15 NOPs (code removed)
+0x00528288,Patch,1806,hero::luckIncreaseValue,,,,data patch: 2 NOPs (code removed)
+0x00528a95,Patch,1803,aiValueOfEvent,,,,data patch: 17 NOPs (code removed)
+0x00528d93,Patch,1804,aiValueOfEvent,,,,data patch: 17 NOPs (code removed)
+0x00534624,Patch,1758,type_witch_hut::write,,,,data patch: WriteDword 0xffffef9f
+0x00536630,HiHook,1682,t_abstract_random_generator::t_abstract_random_generator,HD_SOD.dll+0x991c0,,,
+0x0053c47f,Patch,1795,type_random_map_generator::initializeZones,,,,data patch: 74 18 (JZ +0x18 instead of the original)
+0x0053c4b0,LoHook,1796,type_random_map_generator::initializeZones,HD_SOD.dll+0x98750,,,
+0x0054a1a0,LoHook,1679,type_random_map_generator::writeMapHeader,HD_SOD.dll+0x9a190,,,
+0x0054a50c,LoHook,1680,type_random_map_generator::writeMapHeader,HD_SOD.dll+0x9a1e0,,,
+0x0054a52c,LoHook,1681,type_random_map_generator::writeMapHeader,HD_SOD.dll+0x9a270,,,
+0x0054b0e0,HiHook,1863,type_random_map_generator::writeMap,HD_SOD.dll+0x8d040,f0,,
+0x0054ec50,HiHook,1785,TRecruitWindow::TRecruitWindow,HD_SOD.dll+0x9db20,,,
+0x0055097e,Patch,1786,recruitUnit::update,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x00550d40,HiHook,1752,recruitUnit::main,HD_SOD.dll+0x808a0,,,
+0x00550d40,HiHook,1885,recruitUnit::main,HD_SOD.dll+0x758a0,,,
+0x00552f89,LoHook,1742,CDPlayHeroes::pollRemote,HD_SOD.dll+0x835a0,,,
+0x00554950,HiHook,1871,transmitRemoteDataDPID,HD_SOD.dll+0x96f30,,,
+0x005549e0,HiHook,1872,transmitRemoteData,HD_SOD.dll+0x96f30,,,
+0x005549e0,HiHook,1707,transmitRemoteData,HD_SOD.dll+0x85af0,,,
+0x00554bb0,HiHook,1891,sendChat,HD_SOD.dll+0x74e70,,,
+0x005566d0,HiHook,1888,updateCurrentPlayers,HD_SOD.dll+0x75e10,,,
+0x00556820,HiHook,1831,handlePlayerDrop,HD_SOD.dll+0x8b110,f0,,
+0x00556b19,LoHook,1762,onPlayerDropUpdateMsg,HD_SOD.dll+0x98840,,,
+0x00557e40,HiHook,1828,CTurnDuration::isExpired,HD_SOD.dll+0x8d9b0,f6,,
+0x0055b5f0,HiHook,1881,ResourceManager::GetPalette,HD_SOD.dll+0x4f890,,,
+0x0055c2b0,HiHook,1698,ResourceManager::GetSpreadsheet,HD_SOD.dll+0x96c10,,,
+0x0055ca26,LoHook,1870,ResourceManager::GetSprite,HD_SOD.dll+0x96920,,,
+0x00567540,HiHook,1855,CScenarioInfoDlg::CScenarioInfoDlg,HD_SOD.dll+0x8df10,f6,,
+0x00579ce0,HiHook,1850,TSingleSelectionWindow::TSingleSelectionWindow,HD_SOD.dll+0x8f4d0,f1(via 1) f6(via 1) f7(via 1) f8(via 1) f9(via 1),f7 f8,
+0x00579d16,HiHook,1699,TSingleSelectionWindow::TSingleSelectionWindow,HD_SOD.dll+0x81d40,,,
+0x0057cf40,HiHook,1890,CSingleSelectionChatEdit::sendChat,HD_SOD.dll+0x74db0,,,
+0x00584820,HiHook,1704,TSingleSelectionWindow::update,HD_SOD.dll+0x81e90,,,
+0x00587fd0,HiHook,1906,TSingleSelectionWindow::windowHandler,HD_SOD.dll+0x72d60,,,
+0x00587fd0,HiHook,1851,TSingleSelectionWindow::windowHandler,HD_SOD.dll+0x94b50,f6 f7 f8 f9,f6 f7 f8 f9,
+0x00588962,LoHook,1705,TSingleSelectionWindow::updatePlayerPositions,HD_SOD.dll+0x81ec0,,,
+0x00588a3b,LoHook,1763,TSingleSelectionWindow::updatePlayerPositions,HD_SOD.dll+0x98840,,,
+0x00588a70,HiHook,1748,TSingleSelectionWindow::handleNetMsg,HD_SOD.dll+0x83dc0,f12(via 2) f13(via 2),,
+0x00588a70,HiHook,1853,TSingleSelectionWindow::handleNetMsg,HD_SOD.dll+0x97a90,f0(via 1) f1(via 2) f2(via 2) f3(via 2) f4(via 2) f5(via 1) f6(via 1) f7(via 1) f8(via 1) f9(via 1) f11(via 1) f12(via 2) f13(via 2),f1 f2 f3 f4 f6 f7 f8 f9 f12 f13,
+0x00589ed2,LoHook,1764,TSingleSelectionWindow::onGameTransmitInitMsg,HD_SOD.dll+0x98840,,,
+0x0058bfb0,HiHook,1854,TSingleSelectionWindow::onBeginGame,HD_SOD.dll+0x95250,f0 f1(via 1) f2(via 1) f3(via 1) f4(via 1) f5 f6 f7 f8 f9 f11 f12(via 1) f13(via 1),f6 f13,
+0x0058c525,HiHook,1893,TSingleSelectionWindow::onBeginGame,HD_SOD.dll+0x76330,,,
+0x005a1f38,LoHook,1799,combatManager::castSpell,HD_SOD.dll+0x98780,,,
+0x005a2021,HiHook,1800,combatManager::castSpell,HD_SOD.dll+0x987b0,,,
+0x005a70c1,HiHook,1819,combatManager::mirrorImage,HD_SOD.dll+0x9d630,,,
+0x005aee50,HiHook,1746,CSwapMgrNetMsgHandler::handleNetMsg,HD_SOD.dll+0x83d80,f12(via 2) f13(via 2),,
+0x005b1aa0,HiHook,1750,TSystemOptionsWindow::TSystemOptionsWindow,HD_SOD.dll+0x83e10,,,
+0x005b3450,HiHook,2946,TSystemOptionsWindow::windowHandler,HD_SOD.dll+0x9a050,,,handler from the static install in HD+'s installer 0x0109a670 (installed later in the game: not in the stand)
+0x005bc860,HiHook,1880,textWidget::main,HD_SOD.dll+0x76000,,,
+0x005d2ddc,LoHook,1793,townManager::doPortalOfSummoning,HD_SOD.dll+0x999d0,,,
+0x005d3640,HiHook,1753,townManager::main,HD_SOD.dll+0x80900,,,
+0x005d3640,HiHook,1789,townManager::main,HD_SOD.dll+0x99400,,,
+0x005d3640,HiHook,1886,townManager::main,HD_SOD.dll+0x75920,,,
+0x005d4644,Patch,1788,townManager::main,,,,"data patch: WriteDword HD+'s pointer to the local player's record (0x01118a04, set by the game::load LoHook 0x4bd8c4)"
+0x005ebaa0,HiHook,1790,TBuyArtifactWindow::update,HD_SOD.dll+0x997e0,,,
+0x005ec280,HiHook,1791,TSellArtifactWindow::update,HD_SOD.dll+0x997e0,,,
+0x005ec7f5,LoHook,1816,TSellArtifactWindow::update,HD_SOD.dll+0x9dbc0,,,
+0x005ec950,HiHook,1792,TSellCreatureWindow::update,HD_SOD.dll+0x997e0,,,
+0x005ed1e7,LoHook,1817,TSellArtifactWindow::computeTradeRatios,HD_SOD.dll+0x9dbc0,,,
+0x005ee619,LoHook,1813,TSellArtifactWindow::windowHandler,HD_SOD.dll+0x9dbc0,,,
+0x005ee756,LoHook,1814,TSellArtifactWindow::windowHandler,HD_SOD.dll+0x9dbc0,,,
+0x005ee8c0,LoHook,1815,TSellArtifactWindow::windowHandler,HD_SOD.dll+0x9dbc0,,,
+0x005f37ea,Patch,1807,TViewArmyWindow::TViewArmyWindow,,,,data patch: 11 NOPs (code removed)
+0x005f37f8,Patch,1808,TViewArmyWindow::TViewArmyWindow,,,,data patch: 5 NOPs (code removed)
+0x005f3800,Patch,1809,TViewArmyWindow::TViewArmyWindow,,,,data patch: 5 NOPs (code removed)
+0x005ff3a0,HiHook,1883,heroWindow::broadcastMessage,HD_SOD.dll+0x75360,,,
+0x005ff3a0,HiHook,1743,heroWindow::broadcastMessage,HD_SOD.dll+0x82f10,,,
+0x005ff5e0,HiHook,1904,heroWindow::drawWindow,HD_SOD.dll+0x597e0,,,
+0x00603190,HiHook,1903,heroWindowManager::updateScreen,,,,handler not tied (not installed in the stand at start-up)
+0x0061842c,HiHook,1728,rand,HD_SOD.dll+0x98870,,,
+0x0063a0c0,HiHook,1695,,HD_SOD.dll+0x783f0,,,
+0x0063a0c8,HiHook,1694,,HD_SOD.dll+0x78380,,,
+0x0063a0ec,HiHook,1688,+0x24,HD_SOD.dll+0x78100,,,
+0x0063a0f4,HiHook,1689,+0x2c,HD_SOD.dll+0x781b0,,,
+0x0063a108,HiHook,1686,+0x8,HD_SOD.dll+0x77de0,,,
+0x0063a114,HiHook,1690,+0x14,HD_SOD.dll+0x78220,,,
+0x0063a154,HiHook,1691,+0x54,HD_SOD.dll+0x78290,,,
+0x0063a1a0,HiHook,1692,+0xa0,HD_SOD.dll+0x782d0,,,
+0x0063a244,HiHook,1693,+0x30,HD_SOD.dll+0x78330,,,

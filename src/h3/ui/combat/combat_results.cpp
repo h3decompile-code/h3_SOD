@@ -8,7 +8,7 @@
 
 namespace h3::ui {
 
-const char* const kCombatResultMusic[6] = {"win battle",     "losecombat",       "defend castle",
+const char* const kCombatResultMusic[kCombatResults] = {"win battle",     "losecombat",       "defend castle",
                                            "retreat battle", "surrender battle", "losecastle"};
 
 namespace {
@@ -34,8 +34,11 @@ enum : int32_t {
 };
 // font::TColor
 constexpr int kPrimary = 1, kWhite = 4, kHeadingHighlight = 8;
-constexpr int32_t kArrowTower = 149;  // CREATURE_ARROW_TOWER
-constexpr int kAcceptKey = 28, kCloseKey = 1;
+constexpr int32_t kArrowTower = combat::kArrowTower;  // CREATURE_ARROW_TOWER
+constexpr int32_t kNoCreature = Raw(content::CreatureId::None);  // an empty slot
+// The creature portrait DEFs (TwCrPort, cprsmall): creature t is frame t + 2 (0 and 1: the empty slot, the random one).
+constexpr int32_t kPortraitFrameBias = 2;
+constexpr int kAcceptKey = kKeyEnter, kCloseKey = kKeyEscape;
 constexpr int kMaxLossIcons = 7;
 
 std::string HeroName(const game::HeroState& h) { return game::HeroNameText(h); }
@@ -68,9 +71,9 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
     auto strongest = [&](int side, int& stacks) {
         int32_t amount = 0, slot = 0;
         stacks = 0;
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < combat::kSideStacks; ++i) {
             const combat::BattleStack& s = b.stacks[size_t(side)][size_t(i)];
-            if (s.type == -1 || s.type == kArrowTower) continue;
+            if (s.type == kNoCreature || s.type == kArrowTower) continue;
             ++stacks;
             if (s.info.aiValue > amount) {
                 amount = s.info.aiValue;
@@ -115,7 +118,7 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
                                          kAttackerName, 0, 0, 8));
         IconWidget* p = Own(std::make_unique<IconWidget>(u, 21, 38, 58, 64, kAttackerPortrait, "TwCrPort.def", 0, 0,
                                                          false, 0, 0x10));
-        p->SetIconFrame(b.stacks[0][size_t(slot)].type + 2);
+        p->SetIconFrame(b.stacks[0][size_t(slot)].type + kPortraitFrameBias);
     }
     Own(std::make_unique<TextWidget>(u, 83, 112, 65, 20, nullptr, "smalfont.fnt", kWhite, kAttackerStatus, 2, 0, 8));
     if (in.defender) {
@@ -129,7 +132,7 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
                                          kWhite, kDefenderName, 2, 0, 8));
         IconWidget* p = Own(std::make_unique<IconWidget>(u, 392, 38, 58, 64, kDefenderPortrait, "TwCrPort.def", 0, 0,
                                                          true, 0, 0x10));
-        p->SetIconFrame(b.stacks[1][size_t(slot)].type + 2);
+        p->SetIconFrame(b.stacks[1][size_t(slot)].type + kPortraitFrameBias);
     }
     // The defender's status repeats the defender name's rectangle (the original's).
     Own(std::make_unique<TextWidget>(u, 266, 38, 115, 20, nullptr, "smalfont.fnt", kWhite, kDefenderStatus, 0, 0, 8));
@@ -149,10 +152,10 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
         }
         if (in.isSiege && myHero == in.defender) {
             videoId = 4;
-            combatResult = 2;
+            combatResult = kResultDefendCastle;
         } else {
             videoId = 0;
-            combatResult = 0;
+            combatResult = kResultWin;
         }
     } else if (myHero) {
         std::snprintf(buf, sizeof buf,
@@ -161,42 +164,43 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
         text = buf;
         if (in.isSiege && myHero == in.defender) {
             videoId = 1;
-            combatResult = 5;
+            combatResult = kResultLoseCastle;
         } else if (in.surrendered) {
             videoId = 3;
-            combatResult = 4;
+            combatResult = kResultSurrender;
         } else if (in.retreated) {
             videoId = 2;
-            combatResult = 3;
+            combatResult = kResultRetreat;
         } else {
             videoId = 5;
-            combatResult = 1;
+            combatResult = kResultLose;
         }
     } else {
         text = general(in.surrendered ? kTextArmySurrendered : in.retreated ? kTextArmyFled : kTextArmyDefeated);
         if (in.isSiege) {
             videoId = 1;
-            combatResult = 5;
+            combatResult = kResultLoseCastle;
         } else if (in.surrendered) {
             videoId = 3;
-            combatResult = 4;
+            combatResult = kResultSurrender;
         } else if (in.retreated) {
             videoId = 2;
-            combatResult = 3;
+            combatResult = kResultRetreat;
         } else {
             videoId = 5;
-            combatResult = 1;
+            combatResult = kResultLose;
         }
     }
     Own(std::make_unique<TextWidget>(u, 68, 202, 332, 70, text.c_str(), "smalfont.fnt", kWhite, kResults, 5, 0, 8));
 
     // The losses: (creature, count) per side in the order the creatures first appear in the slots.
-    int32_t lossTypes[2][20] = {}, lossCounts[2][20] = {}, rows[2] = {};
-    for (int side = 0; side < 2; ++side) {
-        for (int i = 0; i < 20; ++i) {
+    int32_t lossTypes[combat::kSides][combat::kSideStacks] = {}, lossCounts[combat::kSides][combat::kSideStacks] = {},
+            rows[combat::kSides] = {};
+    for (int side = 0; side < combat::kSides; ++side) {
+        for (int i = 0; i < combat::kSideStacks; ++i) {
             const combat::BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             const int32_t amount = s.startCount - s.count;
-            if (s.type == -1 || amount <= 0) continue;
+            if (s.type == kNoCreature || amount <= 0) continue;
             int row = 0;
             while (row < rows[side] && lossTypes[side][row] != s.type) ++row;
             if (row < rows[side]) {
@@ -208,7 +212,7 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
             }
         }
     }
-    for (int side = 0; side < 2; ++side) {
+    for (int side = 0; side < combat::kSides; ++side) {
         const int rowY = side ? 440 : 343;
         if (rows[side] <= 0)
             Own(std::make_unique<TextWidget>(u, 42, rowY + 10, 384, 36, general(kTextNone), "smalfont.fnt", kPrimary,
@@ -218,7 +222,7 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
         for (int row = 0; row < shown; ++row) {
             const int x0 = firstX + 42 * row;
             Own(std::make_unique<IconWidget>(u, x0, rowY, 32, 32, kBackground, "cprsmall.def",
-                                             lossTypes[side][row] + 2, 0, false, 0, 0x10));
+                                             lossTypes[side][row] + kPortraitFrameBias, 0, false, 0, 0x10));
             std::snprintf(buf, sizeof buf, "%d", int(lossCounts[side][row]));
             Own(std::make_unique<TextWidget>(u, x0 - 5, rowY + 38, 32, 32, buf, "smalfont.fnt", kPrimary, kBackground, 1,
                                              0, 8));

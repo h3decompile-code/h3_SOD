@@ -3,10 +3,27 @@
 
 #include "h3/adv/ownership.h"
 #include "h3/game/hero_skills.h"
+#include "h3/game/spells.h"
 
 namespace h3::campaign {
 
 namespace {
+
+// The hero bonuses' selector (Bonus::hero) besides a hero id.
+constexpr int32_t kSelectStrongest = -3, kSelectFirst = -2, kSelectNone = -1;
+constexpr int32_t kSpellScroll = content::Raw(content::ArtifactId::SpellScroll);
+constexpr int32_t kFirstElemental = content::Raw(content::CreatureId::AirElemental);   // 112
+constexpr int32_t kLastElemental = content::Raw(content::CreatureId::WaterElemental);  // 115
+constexpr int32_t kRoeMap = 0;  // mapKind: Restoration of Erathia
+constexpr int32_t kFirstUpgradedDwelling = content::Raw(content::BuildingId::Dwelling1Upgraded);  // 37
+constexpr int32_t kDwellingUpgradeStep = kFirstUpgradedDwelling - content::Raw(content::BuildingId::Dwelling1);  // 7
+constexpr int kPrimarySkillCap = 99;  // hero::getPrimarySkill caps each skill at 99
+constexpr int kFirstMagicSkill = content::Raw(content::PrimarySkill::SpellPower);  // power, knowledge: at least 1
+using R = content::Resource;
+constexpr int32_t kWood = content::Raw(R::Wood), kMercury = content::Raw(R::Mercury), kOre = content::Raw(R::Ore),
+                  kSulfur = content::Raw(R::Sulfur), kCrystal = content::Raw(R::Crystal), kGems = content::Raw(R::Gems),
+                  kGold = content::Raw(R::Gold), kWoodAndOre = content::Raw(R::WoodAndOre),
+                  kRareResources = content::Raw(R::AllSpecial);
 
 // heroPower 0x483f50 on the model: getPrimarySkillTotal (each skill capped at 99; below 1: 0 for attack and defence,
 // 1 for power and knowledge; the total in 16 bits) plus the secondary skill levels.
@@ -53,7 +70,7 @@ game::HeroState* CampaignBonusHero(map::NewMapGame& g, int32_t selector, int32_t
         return &g.heroes[size_t(id)];
     };
     switch (selector) {
-    case -3: {
+    case kSelectStrongest: {
         game::HeroState* best = nullptr;
         for (int i = 0; i < p.heroCount; ++i) {
             // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
@@ -81,10 +98,10 @@ game::HeroState* CampaignBonusHero(map::NewMapGame& g, int32_t selector, int32_t
         }
         return best;
     }
-    case -2:
+    case kSelectFirst:
         if (p.heroCount == 0 || p.heroes[0] == -1) return nullptr;
         return hero(p.heroes[0]);
-    case -1:
+    case kSelectNone:
         return nullptr;
     default: {
         game::HeroState* chosen = hero(selector);
@@ -103,7 +120,7 @@ int ApplySpellBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const Bo
     game::HeroState* h = CampaignBonusHero(g, b.hero, player, ok);
     if (!ok) return kNotReproduced;
     if (!h) return 0;
-    if (b.value < 0 || b.value >= 70) return kNotReproduced;  // the spell arrays written outside
+    if (b.value < 0 || b.value >= game::kHeroSpellCount) return kNotReproduced;  // the spell arrays written outside
     game::AddSpell(*h, b.value);
     return 0;
 }
@@ -116,7 +133,7 @@ int ApplySpellScrollBonus(map::NewMapGame& g, const Bonus& b, int32_t player, co
     if (!ok) return kNotReproduced;
     if (!h) return 0;
     game::HeroArtifact scroll;
-    scroll.id = 1;
+    scroll.id = kSpellScroll;
     scroll.extra = b.value;
     return Give(g, *h, scroll, c);
 }
@@ -142,7 +159,7 @@ int ApplyCreatureBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const
     if (townScenario) {
         // game::getAlignment: RoE has no base elementals' town; else the creature's town.
         if (b.value < 0 || size_t(b.value) >= c.tables->creatures->size()) return kNotReproduced;
-        const int32_t faction = g.mapKind == 0 && b.value >= 0x70 && b.value <= 0x73
+        const int32_t faction = g.mapKind == kRoeMap && b.value >= kFirstElemental && b.value <= kLastElemental
                                     ? -1
                                     : (*c.tables->creatures)[size_t(b.value)].town;
         for (int i = 0; i < towns.count; ++i) {
@@ -177,7 +194,7 @@ int ApplyCreatureBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const
 // main town or the first town; an upgrade builds its base building first.
 int ApplyBuildingBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const BonusContext& c) {
     if (!c.tables || player < 0 || player >= map::kPlayerCount) return kNotReproduced;
-    map::PlayerState& p = g.players[size_t(player)];
+    [[maybe_unused]] map::PlayerState& p = g.players[size_t(player)];
     const map::PlayerTowns& towns = g.playerTowns[size_t(player)];
     if (towns.count == 0) return 0;
     if (!c.buildBuilding) return kNotReproduced;
@@ -206,7 +223,8 @@ int ApplyBuildingBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const
     }
     if (target < 0) target = towns.towns[0];
     if (target < 0 || size_t(target) >= g.towns.size()) return kNotReproduced;
-    if (b.value >= 0x25 && c.buildBuilding(target, b.value - 7) != 0) return kNotReproduced;
+    if (b.value >= kFirstUpgradedDwelling && c.buildBuilding(target, b.value - kDwellingUpgradeStep) != 0)
+        return kNotReproduced;
     return c.buildBuilding(target, b.value) != 0 ? kNotReproduced : 0;
 }
 
@@ -230,9 +248,10 @@ int ApplyPrimarySkillBonus(map::NewMapGame& g, const Bonus& b, int32_t player, c
     game::HeroState* h = CampaignBonusHero(g, b.hero, player, ok);
     if (!ok) return kNotReproduced;
     if (!h) return 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < game::kPrimarySkillCount; ++i) {
         const int8_t v = h->primarySkill[i];
-        const int32_t current = v > 99 ? 99 : v > 0 ? v : (i >= 2 ? 1 : 0);  // hero::getPrimarySkill
+        const int32_t current =
+            v > kPrimarySkillCap ? kPrimarySkillCap : v > 0 ? v : (i >= kFirstMagicSkill ? 1 : 0);  // hero::getPrimarySkill
         h->primarySkill[i] = int8_t(current + b.skills[size_t(i)]);
     }
     return 0;
@@ -261,15 +280,15 @@ int ApplyResourceBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const
     if (!c.tables || player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     map::PlayerState& p = g.players[size_t(player)];
     switch (b.value) {
-    case 0: case 1: case 2: case 3: case 4: case 5: case 6:
+    case kWood: case kMercury: case kOre: case kSulfur: case kCrystal: case kGems: case kGold:
         p.resources[size_t(b.value)] += b.amount;
         break;
-    case -3:
-        p.resources[0] += b.amount;
-        p.resources[2] += b.amount;
+    case kWoodAndOre:
+        p.resources[kWood] += b.amount;
+        p.resources[kOre] += b.amount;
         break;
-    case -2:
-        for (int r : {1, 3, 4, 5}) p.resources[size_t(r)] += b.amount;
+    case kRareResources:
+        for (int r : {kMercury, kSulfur, kCrystal, kGems}) p.resources[size_t(r)] += b.amount;
         break;
     default:
         break;

@@ -1,0 +1,5 @@
+h3replay 1
+# Source of a_hard_journey_8d.h3replay: the control smoke test's map, eight days (a week change).
+map A Hard Journey.h3m
+newgame
+auto days=8

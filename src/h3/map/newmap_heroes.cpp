@@ -7,6 +7,7 @@
 #include "h3/game/town_data.h"
 #include "h3/mod/options.h"
 #include "h3/mod/sodsp_movement.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::map {
 
@@ -16,10 +17,21 @@ using game::HeroArtifact;
 using game::HeroState;
 using game::kHeroCount;
 
-constexpr int32_t kTownObject = 98;
+using content::Raw;
+
+constexpr int32_t kTownObject = Raw(content::ObjectType::Town);
 constexpr uint16_t kEntranceFlag = 0x1000;
-constexpr int kSpellbookArtifact = 0;
-constexpr int kWisdom = 7;
+constexpr int kEntranceBit = 12;
+constexpr int kSpellbookArtifact = Raw(content::ArtifactId::Spellbook);
+constexpr int kSpellScrollArtifact = Raw(content::ArtifactId::SpellScroll);
+constexpr int kSpellbookSlot = 17;  // HeroState::bodyArtifacts: the spellbook's slot
+constexpr int kWisdom = Raw(content::SecondarySkill::Wisdom);
+constexpr int kKnowledge = Raw(content::PrimarySkill::Knowledge);
+constexpr int kMageGuild1 = Raw(content::BuildingId::MageGuild1);
+constexpr int kGrailBuilding = Raw(content::BuildingId::Grail);
+constexpr int32_t kConflux = Raw(content::TownType::Conflux);
+constexpr int kTitansLightningBolt = Raw(content::SpellId::TitansLightningBolt);
+constexpr int kCampaign8Hero = Raw(content::HeroId::Mutare);  // 151
 
 uint16_t U16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
 int32_t I32(const uint8_t* p) {
@@ -34,7 +46,8 @@ int16_t Z4(uint32_t w) { return int16_t(int16_t(uint16_t(w << 2)) >> 12); }
 
 // The packed position of type_obscuring_object / the records: x in bits 0..9, y in 16..25, z in 26..29.
 uint32_t Pack(int16_t x, int16_t y, int16_t z) {
-    return (uint32_t(uint16_t(x)) & 0x3ff) | (uint32_t(uint16_t(y)) & 0x3ff) << 16 | (uint32_t(uint16_t(z)) & 0xf) << 26;
+    return (uint32_t(uint16_t(x)) & kPointCoordMask) | (uint32_t(uint16_t(y)) & kPointCoordMask) << kPointYShift |
+           (uint32_t(uint16_t(z)) & kPointZMask) << kPointZShift;
 }
 
 // hero::giveSS 0x4e22d0 (0x4e2970) with a skill past 0..27 (a hacked hero setup): the same reads and writes on the
@@ -47,7 +60,7 @@ void GiveSecondarySkillBytes(HeroState& h, int32_t skill, int8_t increase) {
     uint8_t* level = b + 0xc9 + skill;
     const int8_t old = int8_t(*level);
     if (old < 1) {
-        if (I32(b + 0x101) < 8) {
+        if (I32(b + 0x101) < game::kMaxSecondarySkills) {
             *level = uint8_t(increase);
             b[0xe5 + skill] = uint8_t(b[0x101] + 1);
             const uint32_t count = uint32_t(I32(b + 0x101)) + 1;
@@ -56,7 +69,7 @@ void GiveSecondarySkillBytes(HeroState& h, int32_t skill, int8_t increase) {
     } else {
         *level = uint8_t(old + increase);
     }
-    if (int8_t(*level) > 3) *level = 3;
+    if (int8_t(*level) > game::kSkillMasteryCount) *level = game::kSkillMasteryCount;
     game::HeroFromBytes(b, h);
 }
 
@@ -77,10 +90,10 @@ std::optional<uint8_t> SetupByte(const ScenarioState& s, size_t at) {
 
 bool Campaign8Map3(const game::HeroWorld& w) { return w.campaign && w.bigCampaignIndex == 8 && w.campaignMapIndex == 3; }
 
-// The experience of hero 151's level + 5 (campaign 8, map 3).
+// The experience of hero 151's (Mutare's) level + 5 (campaign 8, map 3).
 std::optional<int32_t> Campaign8Experience(const HeroPlacement& c) {
-    if (c.heroes->size() <= 151) return std::nullopt;
-    return game::ExperienceForLevel(int32_t((*c.heroes)[151].level) + 5, *c.level.constants);
+    if (c.heroes->size() <= size_t(kCampaign8Hero)) return std::nullopt;
+    return game::ExperienceForLevel(int32_t((*c.heroes)[kCampaign8Hero].level) + 5, *c.level.constants);
 }
 
 // The player's hero list (+0x08, indexed by the signed count +0x01). false: a ninth hero (the original writes the
@@ -126,7 +139,7 @@ int InitializeHeroFromSetup(HeroState& h, int setup, HeroPlacement& c) {
     }
     if (e[0x20]) h.picture = e[0x21];
     if (e[0x32c])
-        for (int k = 0; k < 4; ++k) h.primarySkill[k] = int8_t(e[0x32d + k]);
+        for (int k = 0; k < game::kPrimarySkillCount; ++k) h.primarySkill[k] = int8_t(e[0x32d + k]);
     if (e[0x22]) {
         std::memset(h.secSkill, 0, sizeof h.secSkill);
         std::memset(h.secSkillPosition, 0, sizeof h.secSkillPosition);
@@ -145,7 +158,7 @@ int InitializeHeroFromSetup(HeroState& h, int setup, HeroPlacement& c) {
         }
     }
     if (e[0x38])
-        for (int k = 0; k < 7; ++k) {
+        for (int k = 0; k < game::kArmySlotCount; ++k) {
             const int16_t n = int16_t(U16(e + 0x58 + 2 * k));
             h.armyCounts[k] = n;
             h.armyTypes[k] = n < 1 ? -1 : I32(e + 0x3c + 4 * k);
@@ -163,7 +176,7 @@ int InitializeHeroFromSetup(HeroState& h, int setup, HeroPlacement& c) {
             const HeroArtifact art{I32(e + 0x68 + 8 * slot), I32(e + 0x6c + 8 * slot)};
             if (art.id == -1) continue;
             if (art.id < 0 || art.id >= game::kArtifactCount) return kNotReproduced;  // reads past the artifact table
-            if (art.id == 1 && (art.extra < 0 || art.extra >= game::kHeroSpellCount)) return kNotReproduced;
+            if (art.id == kSpellScrollArtifact && (art.extra < 0 || art.extra >= game::kHeroSpellCount)) return kNotReproduced;
             game::EquipArtifact(h, art, slot, t, w);
         }
         for (HeroArtifact& a : h.backpack) a = HeroArtifact{};
@@ -190,7 +203,7 @@ int InitializeHeroFromSetup(HeroState& h, int setup, HeroPlacement& c) {
     }
     // Spell points: Knowledge (1..99) * 10 * the Intelligence power (hero::getIntelligencePower inlined: the same
     // instructions), truncated.
-    const int8_t knowledge = h.primarySkill[3];
+    const int8_t knowledge = h.primarySkill[kKnowledge];
     const int32_t k = knowledge > 99 ? 99 : (knowledge > 0 ? knowledge : 1);
     const std::optional<double> power = game::IntelligencePower(h, t);
     if (!power) return kNotReproduced;
@@ -202,8 +215,10 @@ int InitializeHeroFromSetup(HeroState& h, int setup, HeroPlacement& c) {
         for (int32_t& type : h.armyTypes) {
             if (type >= -1) continue;
             const int32_t v = int32_t(0u - uint32_t(type) - 2u);
-            const int32_t index = int32_t(uint32_t(h.heroClass) >> 1) * 14 + (v % 2) * 7 + v / 2;
-            if (index < 0 || index >= game::kTownTypeCount * 14) return kNotReproduced;  // HD reads past the table
+            const int32_t index = int32_t(uint32_t(h.heroClass) >> 1) * game::kTownCreatureCount +
+                                  (v % 2) * game::kDwellingLevelCount + v / 2;
+            if (index < 0 || index >= game::kTownTypeCount * game::kTownCreatureCount)
+                return kNotReproduced;  // HD reads past the table
             type = (&game::kTownCreatures[0][0])[index];
             mod::NoteChange("HD.Fix.Crit.RandHeroRandCreatures");
         }
@@ -222,7 +237,7 @@ int ObscureHeroCell(HeroState& h, int32_t type, int32_t id, HeroPlacement& c) {
     MapCell* cell = CellAt(*c.towns->body, Low10(h.mixedPosition), Low10(h.mixedPosition >> 16), Z4(h.mixedPosition >> 16));
     if (!cell) return kNotReproduced;
     h.objectTypeUnder = cell->objectType;
-    h.objectBelowFlag = uint8_t((cell->flags >> 12) & 1);
+    h.objectBelowFlag = uint8_t((cell->flags >> kEntranceBit) & 1);
     h.objectBelowSetup = cell->setup;
     cell->flags = uint16_t(cell->flags | kEntranceFlag);
     cell->objectType = type;
@@ -246,9 +261,9 @@ int PlaceHero(int heroIndex, int32_t player, uint32_t position, bool flag, HeroP
     r.position = position;
     r.oldPosition = Pack(h.x, h.y, h.z);
     r.unk18 = 0;
-    r.inBoat = uint8_t((h.flags >> 18) & 1);
+    r.inBoat = uint8_t((h.flags >> game::kHeroInBoatBit) & 1);
     c.records->push_back(r);
-    if (player < 0 || player > 7) return kNotReproduced;  // playersInfo outside; the bitset<8> throws for 8+
+    if (player < 0 || player > game::kPlayerCount - 1) return kNotReproduced;  // playersInfo outside; bitset<8> throws
     if (!AppendHero((*c.players)[size_t(player)], h.id)) return kNotReproduced;
     if (h.id < 0 || h.id >= kHeroCount) return kNotReproduced;
     c.scenario->heroOwner[size_t(h.id)] = uint8_t(player);
@@ -271,13 +286,13 @@ int GiveTownSpells(const game::TownState& t, int hero, HeroPlacement& c) {
         if (id == -1) continue;
         if (id < 0 || size_t(id) >= c.heroes->size()) return kNotReproduced;
         HeroState& h = (*c.heroes)[size_t(id)];
-        if (h.bodyArtifacts[17].id != kSpellbookArtifact) continue;  // isWieldingArtifact(0): the spellbook slot
-        if (!(t.builtIncluded & game::BuildingBit(0))) continue;   // no mage guild
-        if (t.type == 8 && (t.builtIncluded & game::BuildingBit(26))) {  // a Conflux with the grail
+        if (h.bodyArtifacts[kSpellbookSlot].id != kSpellbookArtifact) continue;  // isWieldingArtifact(0)
+        if (!(t.builtIncluded & game::BuildingBit(kMageGuild1))) continue;     // no mage guild
+        if (t.type == kConflux && (t.builtIncluded & game::BuildingBit(kGrailBuilding))) {  // a Conflux with the grail
             if (spells.size() < size_t(game::kHeroSpellCount)) return kNotReproduced;
             for (int sp = 0; sp < game::kHeroSpellCount; ++sp) {
                 if ((t.excludedSpells[sp >> 5] >> (sp & 31)) & 1) continue;
-                if (!c.rus && !(spells[size_t(sp)].level < h.secSkill[kWisdom] + 3 && sp != 57)) continue;
+                if (!c.rus && !(spells[size_t(sp)].level < h.secSkill[kWisdom] + 3 && sp != kTitansLightningBolt)) continue;
                 game::AddSpell(h, sp);
             }
             continue;
@@ -307,7 +322,7 @@ int ProcessOnMapHeroes(HeroPlacement& c) {
         if (onMap) {
             // The cell left of the position (x - 1): a hero there in front of a town entrance moves onto it.
             const uint16_t yw = U16(e + 0x303);
-            const uint16_t left = uint16_t((xw & ~0x3ffu) | ((xw - 1u) & 0x3ffu));
+            const uint16_t left = uint16_t((xw & ~uint32_t(kPointCoordMask)) | ((xw - 1u) & uint32_t(kPointCoordMask)));
             const MapBody& body = *c.towns->body;
             const int64_t index = (int64_t(Z4(yw)) * body.size + Low10(yw)) * body.size + Low10(left);
             const MapCell* cell = CellAt(*c.towns->body, Low10(left), Low10(yw), Z4(yw));
@@ -327,7 +342,7 @@ int ProcessOnMapHeroes(HeroPlacement& c) {
         HeroState& h = (*c.heroes)[size_t(heroId)];
         if (InitializeHeroFromSetup(h, i, c) == kNotReproduced) return kNotReproduced;
         if (!onMap || s.heroOwner[size_t(heroId)] == kPrisonOwner) continue;
-        if (h.owner < 0 || h.owner > 7) return kNotReproduced;  // playersInfo outside
+        if (h.owner < 0 || h.owner > game::kPlayerCount - 1) return kNotReproduced;  // playersInfo outside
         if (!AppendHero((*c.players)[size_t(h.owner)], h.id)) return kNotReproduced;
         if (ObscureHeroCell(h, kHeroObject, h.id, c) == kNotReproduced) return kNotReproduced;
         const std::optional<int32_t> radius = game::ScoutingRadius(h, *c.level.tables, *c.level.constants);
@@ -340,7 +355,7 @@ int ProcessOnMapHeroes(HeroPlacement& c) {
 int CreateTownHeroes(HeroPlacement& c) {
     const MapHeader& header = *c.header;
     std::vector<game::TownState>& towns = *c.towns->towns;
-    for (int p = 0; p < 8; ++p) {
+    for (int p = 0; p < game::kPlayerCount; ++p) {
         const size_t slot = kSlotOffset + size_t(p) * kSlotSize;
         if (!header.U8(slot + 0x0b)) continue;  // no hero is generated
         const uint16_t xw = header.U16(slot + 0x14), yw = header.U16(slot + 0x16);
@@ -366,7 +381,8 @@ int CreateTownHeroes(HeroPlacement& c) {
         c.scenario->heroOwner[size_t(hero)] = uint8_t(p);
         if (!town) return kNotReproduced;  // town::placeInMap on NULL
         // town::placeInMap GOG 0x5c13b0 (hero, player, true): the town's entrance as the position.
-        const uint32_t position = uint32_t(town->x) | uint32_t(town->y) << 16 | (uint32_t(town->z) & 0xf) << 26;
+        const uint32_t position =
+            uint32_t(town->x) | uint32_t(town->y) << kPointYShift | (uint32_t(town->z) & kPointZMask) << kPointZShift;
         if (PlaceHero(hero, p, position, true, c) == kNotReproduced) return kNotReproduced;
         if (GiveTownSpells(*town, -1, c) == kNotReproduced) return kNotReproduced;
         if (Campaign8Map3(*c.world)) {

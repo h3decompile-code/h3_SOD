@@ -7,6 +7,7 @@
 #include "h3/combat/ai_order.h"
 #include "h3/core/crt.h"
 #include "h3/game/hero_skills.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::campaign {
 
@@ -15,10 +16,18 @@ namespace {
 using game::HeroArtifact;
 using game::HeroState;
 
-constexpr int32_t kTownObject = 98;
+constexpr int32_t kTownObject = content::Raw(content::ObjectType::Town);
 constexpr uint16_t kEntranceFlag = 0x1000;
 constexpr int kPrimaryArtifactSlots = 16;  // the slots the primary skill copy takes off (not the war machines' 3)
 constexpr int kSpellbookSlot = 17;
+constexpr int32_t kSpellbook = content::Raw(content::ArtifactId::Spellbook);
+constexpr int kPrimarySkillCap = 99;  // hero::getPrimarySkill caps each skill at 99
+constexpr int kFirstMagicSkill = content::Raw(content::PrimarySkill::SpellPower);  // power, knowledge: at least 1
+constexpr int kKnowledge = content::Raw(content::PrimarySkill::Knowledge);
+constexpr int32_t kLastPlayer = game::kPlayerCount - 1;
+constexpr uint32_t kLastCrossoverCreature = kCrossoverCreatures - 1;  // the bitset's last index (144)
+constexpr uint32_t kLastCrossoverArtifact = kCrossoverArtifacts - 1;  // 143
+constexpr int32_t kMutare = content::Raw(content::HeroId::Mutare), kXeron = content::Raw(content::HeroId::Xeron);
 
 int32_t HeroIdOf(const HeroBytes& h) {
     int32_t v;
@@ -29,7 +38,7 @@ int32_t HeroIdOf(const HeroBytes& h) {
 // hero::getPrimarySkill(i): capped at 99; below 1 it is 0 for attack and defense, 1 for power and knowledge.
 int8_t PrimarySkill(const HeroState& h, int i) {
     const int8_t v = h.primarySkill[i];
-    return v > 99 ? int8_t(99) : v > 0 ? v : int8_t(i >= 2 ? 1 : 0);
+    return v > kPrimarySkillCap ? int8_t(kPrimarySkillCap) : v > 0 ? v : int8_t(i >= kFirstMagicSkill ? 1 : 0);
 }
 
 // A cell by its signed coordinates; nullptr outside the array (the original reads outside the cells).
@@ -66,7 +75,7 @@ int PlaceTail(HeroState& h, map::HeroPlacement& hp) {
         if (!cell) return kNotReproduced;
         if (cell->objectType == kTownObject && (cell->flags & kEntranceFlag)) --h.x;
     }
-    if (h.owner < 0 || h.owner > 7) return kNotReproduced;  // playersInfo outside; the bitset<8> throws past 7
+    if (h.owner < 0 || h.owner > kLastPlayer) return kNotReproduced;  // playersInfo outside; bitset<8> throws past 7
     map::PlayerState& p = (*hp.players)[size_t(h.owner)];
     // the original writes the record's next fields (m_heroes[count] past +0x28 or before the list for a hacked count):
     // not reproduced
@@ -87,8 +96,8 @@ int PlaceTail(HeroState& h, map::HeroPlacement& hp) {
 int ManaAndMovement(HeroState& h, map::HeroPlacement& hp, bool mana) {
     const game::HeroTables& t = *hp.level.tables;
     if (mana) {
-        const int8_t knowledge = h.primarySkill[3];
-        const int32_t k = knowledge > 99 ? 99 : (knowledge > 0 ? knowledge : 1);
+        const int8_t knowledge = h.primarySkill[kKnowledge];
+        const int32_t k = knowledge > kPrimarySkillCap ? kPrimarySkillCap : (knowledge > 0 ? knowledge : 1);
         const std::optional<double> power = game::IntelligencePower(h, t);
         if (!power) return kNotReproduced;
         h.spellPoints = int16_t(Ftol(*power * double(float(k * 10))));
@@ -137,7 +146,7 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
                     return kNotReproduced;  // reads past the artifact table
                 game::EquipArtifact(h, src.bodyArtifacts[slot], slot, t, w);
             }
-        for (int i = 0; i < 4; ++i) h.primarySkill[i] = PrimarySkill(src, i);
+        for (int i = 0; i < game::kPrimarySkillCount; ++i) h.primarySkill[i] = PrimarySkill(src, i);
         for (int slot = 0; slot < kPrimaryArtifactSlots; ++slot)
             if (!Remove(h, slot, t)) return kNotReproduced;
         for (int slot = 0; slot < kPrimaryArtifactSlots; ++slot)
@@ -172,31 +181,31 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
     }
     h.picture = src.picture;
     if (g.campaign) {
-        if (s.currentCampaign == 8 && s.currentMap == 3 && src.id == 151) {
+        if (s.currentCampaign == 8 && s.currentMap == 3 && src.id == kMutare) {
             h.picture = 153;
             for (int i = 0; i < 2; ++i) {
                 const int8_t v = h.primarySkill[i];
-                h.primarySkill[i] = int8_t((v > 99 ? 99 : v > 0 ? v : 0) + 4);
+                h.primarySkill[i] = int8_t((v > kPrimarySkillCap ? kPrimarySkillCap : v > 0 ? v : 0) + 4);
             }
         }
-        if (s.currentCampaign == 7 && (s.currentMap == 6 || s.currentMap == 7) && src.id == 155) {
+        if (s.currentCampaign == 7 && (s.currentMap == 6 || s.currentMap == 7) && src.id == kXeron) {
             h.patrolRadius = 10;
             h.patrolX = uint8_t(tx);
             h.patrolY = uint8_t(ty);
         }
     }
-    for (int i = 0; i < 7; ++i) {  // armyGroup::initialize
+    for (int i = 0; i < game::kArmySlotCount; ++i) {  // armyGroup::initialize
         h.armyTypes[i] = -1;
         h.armyCounts[i] = 0;
     }
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         const int32_t type = src.armyTypes[i];
         if (type == -1) continue;
-        if (uint32_t(type) > 0x90) return kNotReproduced;  // the bitset's range check throws
+        if (uint32_t(type) > kLastCrossoverCreature) return kNotReproduced;  // the bitset's range check throws
         if (sc.crossoverCreatures[size_t(type)]) HeroArmyAdd(h, type, src.armyCounts[i]);
     }
     int32_t total = 0;
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < game::kArmySlotCount; ++i)
         if (h.armyTypes[i] != -1) total += h.armyCounts[i];
     if (total == 0 && !game::SetRandomHeroArmies(h, h.id, false, t, w, g.rng)) return kNotReproduced;
     if (sc.retainSpellbook) {
@@ -204,9 +213,9 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
         std::memset(h.availableSpells, 0, sizeof h.availableSpells);
         for (int i = 0; i < game::kHeroSpellCount; ++i)
             if (src.learnedSpells[i]) game::AddSpell(h, i);
-        if (!sc.retainArtifacts && src.bodyArtifacts[kSpellbookSlot].id == 0 &&
+        if (!sc.retainArtifacts && src.bodyArtifacts[kSpellbookSlot].id == kSpellbook &&
             h.bodyArtifacts[kSpellbookSlot].id == -1)
-            game::EquipArtifact(h, HeroArtifact{0, -1}, -1, t, w);
+            game::EquipArtifact(h, HeroArtifact{kSpellbook, -1}, -1, t, w);
     }
     if (sc.retainArtifacts) {
         for (int slot = 0; slot < game::kArtifactSlotCount; ++slot)
@@ -228,7 +237,7 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
         for (int slot = 0; slot < game::kArtifactSlotCount; ++slot) {
             const HeroArtifact a = src.bodyArtifacts[slot];
             if (a.id == -1) continue;
-            if (uint32_t(a.id) > 0x8f) return kNotReproduced;  // the bitset's range check throws
+            if (uint32_t(a.id) > kLastCrossoverArtifact) return kNotReproduced;  // the bitset's range check throws
             if (!sc.crossoverArtifacts[size_t(a.id)]) continue;
             if (!Remove(h, slot, t)) return kNotReproduced;
             game::EquipArtifact(h, a, slot, t, w);
@@ -236,7 +245,7 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
         for (int k = 0; k < game::kBackpackSize; ++k) {
             const HeroArtifact a = src.backpack[k];
             if (a.id == -1) continue;
-            if (uint32_t(a.id) > 0x8f) return kNotReproduced;
+            if (uint32_t(a.id) > kLastCrossoverArtifact) return kNotReproduced;
             if (sc.crossoverArtifacts[size_t(a.id)] && game::AddToBackpack(h, a) < 0) return kNotReproduced;
         }
     }
@@ -254,7 +263,7 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
 int PlaceStartingHero(map::NewMapGame& g, const map::HeroPlaceholder& ph, map::HeroPlacement& hp,
                       const StartContext& c) {
     const int32_t owner = int8_t(ph.owner);
-    if (owner < 0 || owner > 7) return kNotReproduced;  // the town type and heroMaybe read outside
+    if (owner < 0 || owner > kLastPlayer) return kNotReproduced;  // the town type and heroMaybe read outside
     int32_t hero = ph.hero;
     if (hero == -1) {
         for (int i = 0; i < game::kHeroCount && size_t(i) < g.heroes.size(); ++i)
@@ -281,7 +290,7 @@ int PlaceStartingHero(map::NewMapGame& g, const map::HeroPlaceholder& ph, map::H
 
 int PlaceCrossoverHeroes(map::NewMapGame& g, Scenario& sc, CampaignState& s, map::HeroPlacement& hp,
                          const StartContext& c) {
-    if (sc.options.type == 0) return kNotReproduced;  // no start option: a call through NULL
+    if (sc.options.type == kStartOptionNone) return kNotReproduced;  // no start option: a call through NULL
     const std::optional<int32_t> player = OptionPlayer(sc.options, s.briefingChoice);
     const std::optional<int32_t> slot = CrossoverPoolIndex(sc, s.briefingChoice, s);
     if (!player || !slot) return kNotReproduced;
@@ -330,7 +339,7 @@ int PlaceCrossoverHeroes(map::NewMapGame& g, Scenario& sc, CampaignState& s, map
             if (heroes.empty()) break;
         }
     const map::MapHeader& header = g.map.header;
-    if (header.LossType() == 1) {
+    if (header.LossType() == map::kLossHero) {
         const int32_t lx = int32_t(int16_t(uint16_t(header.U16(0x8c) << 6))) >> 6;
         const int32_t ly = int32_t(int16_t(uint16_t(header.U16(0x90) << 6))) >> 6;
         const int32_t lz = int32_t(int16_t(uint16_t(header.U16(0x94) << 12))) >> 12;
@@ -344,7 +353,7 @@ int PlaceCrossoverHeroes(map::NewMapGame& g, Scenario& sc, CampaignState& s, map
                 if (tx == lx && ty == ly && tz == lz) return PlaceStartingHero(g, placeholders[i], hp, c);
             }
     }
-    if (*player < 0 || *player > 7) return kNotReproduced;  // playersInfo outside
+    if (*player < 0 || *player > kLastPlayer) return kNotReproduced;  // playersInfo outside
     if (g.players[size_t(*player)].heroCount == 0) return PlaceStartingHero(g, placeholders[last], hp, c);
     return 0;
 }

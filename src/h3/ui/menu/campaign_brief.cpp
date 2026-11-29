@@ -114,7 +114,7 @@ bool LoadCampaignBriefTables(const res::ExeImage& exe, const CampaignBriefExeDat
             t.regions.push_back(rt);
         }
     }
-    for (uint32_t town = 0; town < 9; ++town)
+    for (uint32_t town = 0; town < game::kTownTypeCount; ++town)
         for (uint32_t b = 0; b < 44; ++b) {
             const uint32_t s = exe.U32(d.buildingIcons + (town * 44 + b) * 4);
             out.buildingIcons[town][b] = s ? exe.CString(s) : std::string();
@@ -1058,10 +1058,10 @@ int CampaignBrief::BriefHandler(Message& msg) {
         }
         {
             // The town types it may change are the setup's alignments (game +0x1f6b0).
-            std::array<int32_t, 8> towns;
-            for (size_t k = 0; k < 8; ++k) towns[k] = SetupI32(l.setup, setup::kAlignment + 4 * k);
+            std::array<int32_t, game::kPlayerCount> towns;
+            for (size_t k = 0; k < game::kPlayerCount; ++k) towns[k] = SetupI32(l.setup, setup::kAlignment + 4 * k);
             campaign::ApplyBriefingChoice(cs, choice, towns);
-            for (size_t k = 0; k < 8; ++k) SetSetupI32(l.setup, setup::kAlignment + 4 * k, towns[k]);
+            for (size_t k = 0; k < game::kPlayerCount; ++k) SetSetupI32(l.setup, setup::kAlignment + 4 * k, towns[k]);
         }
         l.newMapStartingBonus.fill(0x03030303);  // memset(g_newMapStartingBonus, 3, ...)
         lw.host->ProgressBar(false);

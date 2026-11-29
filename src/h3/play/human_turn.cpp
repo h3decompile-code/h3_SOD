@@ -146,7 +146,7 @@ int HumanTurn::CheckEndGame(int32_t forceWin) {
     // checkPlayerLoss's countdowns (playerData +0x3d) back into the players' records, as Done does after a command: a
     // cheat's checkEndGame that ends the game never reaches Done (the won campaign scenario's save held -1 where the
     // original's had the 7 days its "last town" warning started).
-    for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
+    KeepDeathCountdowns(st_, w.es);
     return w.es.gameOver ? kStop : 0;
 }
 
@@ -177,7 +177,7 @@ int HumanTurn::Done(int v) {
     if (v != kNotReproduced) turn_->worlds().hc.adv->lastHoverX = -1;
     // checkEndGame's countdowns (a walk's battle or visit may start one) back into the players' records.
     const AiTurn::Worlds& w = turn_->worlds();
-    for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
+    KeepDeathCountdowns(st_, w.es);
     return v;
 }
 
@@ -651,7 +651,7 @@ int HumanTurn::TownGate(const SpellWindows& c, int32_t level) {
     if (won == kNotReproduced) return Refuse("checkForArtifactTransportWin");
     if (won) {
         if (game::CheckEndGame(g, 0, w.vc) != 0) return Refuse("checkEndGame");
-        for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
+        KeepDeathCountdowns(st_, w.es);
         if (w.es.gameOver) return kStop;
     }
     return 0;
@@ -1046,7 +1046,7 @@ std::optional<bool> HumanTurn::TownHall(int32_t town) {
     std::function<int()> saved = std::move(w.oc.checkEndGame);
     w.oc.checkEndGame = [this, &g, &w] {
         if (game::CheckEndGame(g, 0, w.vc) != 0) return int(kNotReproduced);
-        for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
+        KeepDeathCountdowns(st_, w.es);
         return 0;
     };
     const std::optional<bool> hall = town::HallClick(s, town, accept);
@@ -1592,7 +1592,7 @@ int HumanTurn::HeroScreenClose() {
 
 // game::isLocalHuman(player).
 bool HumanTurn::LocalHuman(int32_t p) const {
-    return p >= 0 && p < map::kPlayerCount && st_.game.players[size_t(p)].human && turn_->worlds().hc.isLocal[size_t(p)];
+    return model::GameOf(st_.game).IsPlayer(p) && st_.game.players[size_t(p)].human && turn_->worlds().hc.isLocal[size_t(p)];
 }
 
 // checkDimHero: an immobile current hero of the local human gets its route shown again (the locators and the
@@ -1632,7 +1632,7 @@ int HumanTurn::DoEvent(MapCell* cell, uint32_t point) {
         if (met == kNotReproduced) return Refuse("doEvent's victory checks");
         if (met && game::CheckEndGame(g, 0, w.vc) != 0) return Refuse("checkEndGame");
     }
-    for (int q = 0; q < 8; ++q) st_.rest.players[size_t(q)].raw[0x3d] = uint8_t(w.es.deathCountDown[size_t(q)]);
+    KeepDeathCountdowns(st_, w.es);
     return w.es.gameOver ? kStop : 0;
 }
 

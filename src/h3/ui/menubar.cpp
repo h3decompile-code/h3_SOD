@@ -3,6 +3,12 @@
 
 namespace h3::ui {
 
+namespace {
+constexpr uint32_t kSubMenuItemId = 0xffffffffu;  // GetMenuItemID's answer for an item that opens a submenu
+constexpr uint32_t kWmInitDialog = 0x110, kWmCommand = 0x111;
+constexpr uint32_t kIdOk = 1;
+}  // namespace
+
 // g_menuEnableStatus [0x67f930]: a zero row (the scan's default), then Full Screen, Help, About and Exit.
 const MenuEnableStatus kMenuEnableStatus[5] = {
     {0, 0, 0}, {kMenuFullScreen, 1, 1}, {kMenuHelp, 1, 1}, {kMenuAbout, 1, 1}, {0x9ccc, 1, 1},
@@ -44,7 +50,7 @@ void SetMenus(uint32_t menu, int32_t enabled, const MenuBarState& s, MenuApi& ap
     const int count = api.GetMenuItemCount(menu);
     for (int index = 0; index < count; ++index) {
         const uint32_t commandId = api.GetMenuItemID(menu, index);
-        if (commandId == 0xffffffffu) {
+        if (commandId == kSubMenuItemId) {
             SetMenus(api.GetSubMenu(menu, index), enabled, s, api);
             continue;
         }
@@ -96,10 +102,10 @@ long AppCommand(uint32_t wParam, int32_t fullScreen, const AppCommandHooks& h) {
 int AppAbout(uint32_t message, uint32_t wParam, const std::function<void()>& endDialog,
              const std::function<void()>& pollSound) {
     switch (message) {
-    case 0x110:  // WM_INITDIALOG
+    case kWmInitDialog:
         return 1;
-    case 0x111:  // WM_COMMAND
-        if ((wParam & 0xffff) == 1 && endDialog) endDialog();  // IDOK: EndDialog(dialog, 1)
+    case kWmCommand:
+        if ((wParam & 0xffff) == kIdOk && endDialog) endDialog();  // IDOK: EndDialog(dialog, 1)
         return 1;
     default:
         if (pollSound) pollSound();

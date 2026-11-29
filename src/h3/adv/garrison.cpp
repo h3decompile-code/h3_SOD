@@ -61,23 +61,24 @@ bool RemoveFromList(map::PlayerState& p, int32_t id, int32_t owner, const Owners
 
 }  // namespace
 
-bool ArmyMerge(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], int32_t sourceCounts[7]) {
-    int32_t t1[7], n1[7], t2[7], n2[7];
-    for (int i = 0; i < 7; ++i) {
+bool ArmyMerge(int32_t types[game::kArmySlotCount], int32_t counts[game::kArmySlotCount],
+               int32_t sourceTypes[game::kArmySlotCount], int32_t sourceCounts[game::kArmySlotCount]) {
+    int32_t t1[game::kArmySlotCount], n1[game::kArmySlotCount], t2[game::kArmySlotCount], n2[game::kArmySlotCount];
+    for (int i = 0; i < game::kArmySlotCount; ++i) {
         t1[i] = types[i];
         n1[i] = counts[i];
         t2[i] = sourceTypes[i];
         n2[i] = sourceCounts[i];
     }
     int i = 0;
-    while (i < 7) {
+    while (i < game::kArmySlotCount) {
         if (t2[i] == -1 || n2[i] <= 0) {
             ++i;
             continue;
         }
         int j = 0;
-        while (j < 7 && t2[i] != t1[j]) ++j;
-        if (j < 7) {
+        while (j < game::kArmySlotCount && t2[i] != t1[j]) ++j;
+        if (j < game::kArmySlotCount) {
             n1[j] += n2[i];
             n2[i] = 0;
             t2[i] = -1;
@@ -85,8 +86,8 @@ bool ArmyMerge(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], int3
             continue;
         }
         j = 0;
-        while (j < 7 && n1[j] != 0) ++j;
-        if (j < 7) {
+        while (j < game::kArmySlotCount && n1[j] != 0) ++j;
+        if (j < game::kArmySlotCount) {
             n1[j] = n2[i];
             t1[j] = t2[i];
             n2[i] = 0;
@@ -95,11 +96,11 @@ bool ArmyMerge(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], int3
             continue;
         }
         bool progress = false;
-        for (int a = 0; a < 6 && !progress;) {
+        for (int a = 0; a < game::kArmySlotCount - 1 && !progress;) {
             int b = a;
-            while (++b < 7 && t1[a] != t1[b]) {
+            while (++b < game::kArmySlotCount && t1[a] != t1[b]) {
             }
-            if (b < 7) {
+            if (b < game::kArmySlotCount) {
                 n1[a] += n1[b];
                 n1[b] = 0;
                 t1[b] = -1;
@@ -110,7 +111,7 @@ bool ArmyMerge(int32_t types[7], int32_t counts[7], int32_t sourceTypes[7], int3
         }
         if (!progress) return false;
     }
-    for (int k = 0; k < 7; ++k) {
+    for (int k = 0; k < game::kArmySlotCount; ++k) {
         types[k] = t1[k];
         counts[k] = n1[k];
         sourceTypes[k] = t2[k];

@@ -13,7 +13,10 @@
 
 #include "h3/campaign/campaign_file.h"
 #include "h3/campaign/score.h"
+#include "h3/game/game_ids.h"
 #include "h3/game/hero_state.h"
+#include "h3/game/heroes.h"
+#include "h3/map/player_record.h"
 
 namespace h3::campaign {
 
@@ -28,12 +31,12 @@ struct CampaignState {
     uint8_t isCheater = 0;                 // +0x00
     uint8_t secretActive = 0;              // +0x01: the secret campaign unlocked
     int8_t currentMap = -1;                // +0x02
-    int32_t currentCampaign = 21;          // +0x04 (21: none)
+    int32_t currentCampaign = kNoCampaign;  // +0x04 (21: none)
     int32_t numMapRegions = -1;            // +0x08
     int8_t crossoverIndex = -1;            // +0x0c: the crossover pool of the scenario won last
     int32_t briefingChoice = -1;           // +0x10
     std::string fileName;                  // +0x14
-    std::array<uint8_t, 21> completed{};   // +0x24: the campaigns completed
+    std::array<uint8_t, kCampaignMapCount> completed{};  // +0x24: the campaigns completed
     std::vector<std::vector<HeroBytes>> heroPools;                  // +0x3c: the crossover heroes by pool
     std::vector<std::vector<game::HeroArtifact>> artifactPools;     // +0x4c: the crossover artifacts by pool
     std::vector<ScenarioResult> results;                            // +0x5c: by scenario
@@ -45,11 +48,11 @@ struct CampaignGame {
     ScoreGame score;  // the date and the map score (and the players' human flags)
     struct Player {
         int8_t numHeroes = 0;                 // +0x01
-        std::array<int32_t, 8> heroes{};      // +0x08
+        std::array<int32_t, map::kHeroListSize> heroes{};  // +0x08
         int8_t numTowns = 0;                  // +0x3e
-        std::array<int8_t, 48> towns{};       // +0x40
+        std::array<int8_t, map::kTownListSize> towns{};    // +0x40
     };
-    std::array<Player, 8> players;
+    std::array<Player, game::kPlayerCount> players;
     const std::vector<HeroBytes>* heroes = nullptr;  // game +0x21620: the 156 heroes
     std::vector<int32_t> townGarrisons;              // game +0x21614: each town's garrison hero (+0x0c)
 };
@@ -67,7 +70,7 @@ int32_t OptionCount(const StartOption& o);
 // or a choice outside the hero list.
 std::optional<int32_t> OptionStartingHeroId(const StartOption& o, int32_t which);
 // ScenarioStruct::markCrossoverHeroes GOG 0x487e10. false: a placeholder outside the 156 entries.
-bool MarkCrossoverHeroes(const Scenario& sc, std::array<bool, 156>& wanted);
+bool MarkCrossoverHeroes(const Scenario& sc, std::array<bool, game::kHeroCount>& wanted);
 // getCrossoverPoolIndex GOG 0x484f80 (scenario, which): the crossover option's pool of the choice's scenario; the
 // others the campaign's crossover pool (+0xc) when the scenario carries artifacts, has placeholders or crossover heroes
 // for the option's player, else -1. nullopt: an index outside the arrays.
