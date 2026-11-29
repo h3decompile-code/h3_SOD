@@ -1,0 +1,5 @@
+address,name,type,comment
+0x69c8d8,h3::g_lods,h3::H3Lod[8],"8 LOD archives: h3bitmap, h3sprite, h3ab_bmp, h3ab_spr, h3pbitma, h3psprit, h3abp_bm, h3abp_sp (the archive is an H3LodArchive object at +4)"
+0x69d5a0,h3::g_lodSearchModes,h3::H3LodSearchMode[4],"search lists by mode, filled by InitLodSearchLists 0x559760"
+0x6982b4,h3::g_lodSearchModePtr,int*,"pointer to the current search mode (set to g_resourceMode in 0x4ece90)"
+0x67e574,h3::g_resourceMode,int,"resource search mode: 2 by default, 3 if 0x4ecf80 found all files of the expansion"

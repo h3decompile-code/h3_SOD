@@ -1,0 +1,9 @@
+address,name,eng_address,convention,ret,args,argnames,nsites,conflict,source
+0x004fac50,H3Lod::Load,,__thiscall,int,h3::H3LodArchive*; char const*; int,lod; path; flags,0,False,manual: this is the archive at H3Lod+4
+0x004fae20,H3Lod::FindFileInLod,,__thiscall,char,h3::H3LodArchive*; char const*,lod; name,0,False,manual
+0x004fa9c0,H3Lod::LoadFileFromLod,,__thiscall,h3::H3LodItem*,h3::H3LodArchive*; char const*,lod; name,0,False,manual
+0x004faa10,H3Lod::FindIndex,,__thiscall,void,h3::H3LodArchive*; unsigned int; unsigned int; char const*,lod; lo; hi; name,0,False,manual
+0x004fab30,H3Lod::InitArchive,,__thiscall,h3::H3LodArchive*,h3::H3LodArchive*,lod,0,False,manual: ECX only (Ghidra saw fastcall)
+0x0055cfd0,FindLodForFile,,__fastcall,h3::H3LodArchive*,char const*,name,0,False,manual
+0x0055d060,GetLodFileSize,,__fastcall,unsigned int,char const*,name,0,False,manual
+0x00559760,InitLodSearchLists,,__cdecl,void,,,0,False,manual

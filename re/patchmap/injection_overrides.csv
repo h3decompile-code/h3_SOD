@@ -1,0 +1,71 @@
+match,module,subsystem,options,kind,point,our_port,port_status,note,basis
+# Manual decisions for tools/scripts/hd_injection_map.py (basis: where the option comes from; empty keeps the rule's). match: 0x<eng address> | fn:<regex on the homm3-decomp name> | opt:<regex on an option> | module:<patcher instance>; module column narrows the match. Empty fields keep the rule's value. Address matches beat function matches beat option/module matches; later rows win within a level.
+# --- group A (ported; hd_mod.md "Group A") ---
+0x004c8c1e,SoD_SP,game,SoD_SP.DisablePlague SoD_SP.DisableDoubleGrowth,modifier,growth.month_type,,,perMonth's Range(1 10): mod::MonthRoll
+0x004c848e,SoD_SP,game,,modifier,growth.week_type,,,perWeek's Range(1 4): mod::WeekRoll
+0x004c8872,SoD_SP,game,,modifier,growth.wandering_monsters,,,SodSpGrowMonster (always on with the pack)
+0x004d7bf0,SoD_SP,hero,,event,hero.hire,,,hero::placeInMap: mod::MarkHeroHired
+0x004a3d14,SoD_SP,adventure,,event,hero.hire,,,the prison: mod::MarkHeroHired
+0x004e4d40,SoD_SP,hero,,modifier,movement.points,,,getMobility's lighthouses: mod::LighthouseCounts
+0x004b2855,SoD_SP,adventure,,option_branch,movement.pathfinder,,,pathfinder boat step: mod::NoBoatSummonOnEvent
+0x00573ed2,SoD_SP,ai,,modifier,ai.value,,,TSeerReward::getValue case 4: mod::SeerLuckRewardFixed
+0x00480158,SoD_SP,adventure,,modifier,movement.cost,,,moveHero's next step cost: mod::AngelWingsFlyNext
+0x004ac5f5,SoD_SP,adventure,,option_branch,adventure.visit_object,,,combatMonsterEvent's survivors: mod::VanishCountsAll
+0x00465656,SoD_SP,combat,,option_branch,combat.cast_spell,,,damageWall: mod::EarthquakeKeepsStack
+0x004d91c0,HD.SoD,hero,,option_branch,hero.hire,,,hero::initialize(setup)'s army: Options::Hd::fixRandHeroRandCreatures
+0x004ccc40,HD.SoD,game,,option_branch,game.new_week,,,game::setCannedRumour: Options::Hd::fixTavernRumours
+0x0047a460,SoD_SP,adventure,,data_table,content.creature_banks,,,crbanks table after load: Naga Bank gems -> sulfur
+0x004bfcf7,SoD_SP,game,,option_branch,game.map_start,,,newMap's processOnMapHeroes flag: mod::ProcessingMapHeroesScope
+# SoD_SP movement records (h3/mod/sodsp_movement.*): written whatever the options
+0x004d91c5,SoD_SP,hero,,event,hero.hire,,,movement records written (hero::initialize)
+fn:game::nextPlayer,SoD_SP,game,,event,game.new_day,,,movement records refilled (sodsp_movement)
+0x004a5d32,SoD_SP,adventure,,modifier,movement.points,,,stables: movement records
+0x005bddde,SoD_SP,town,,modifier,movement.points,,,the Castle's stables: movement records
+0x004da26b,SoD_SP,hero,,modifier,movement.points,,,hero::deallocate in a boat: land * movement / sea
+0x004a0cfb,SoD_SP,adventure,,modifier,movement.points,,,boarding with the Admiral's Hat: mod::AdmiralShare
+0x0049e334,SoD_SP,adventure,,modifier,movement.points,,,landing with the Admiral's Hat: mod::AdmiralShare
+# --- SoD_SP options whose handler picks between the original and HD+'s replacement ---
+opt:SoD_SP\.BerserkAI,SoD_SP,,,option_branch,combat.action,,,SoD_SP's handler decides whether HD+'s LoHook at the same address runs
+opt:SoD_SP\.CloneBug,SoD_SP,,,option_branch,combat.cast_spell,,,with the option SoD_SP calls the original target past HD+'s HiHook
+opt:SoD_SP\.(OriginalRNG|CreaturesSplit|CombatObstacles),,,,option_branch,,,,chooses between the original and HD+'s replacement
+0x0061842c,,game,SoD_SP.OriginalRNG,option_branch,rng,,,rand: the RNG source (core RNG streams)
+0x0050c7c0,,game,SoD_SP.OriginalRNG,option_branch,rng,,,Range: the RNG source (core RNG streams)
+opt:SoD_SP\.AIMagicMirror,,combat,,event,combat.cast_spell,,,castSpell HiHook chain (HD_SOD / SoD_SP / HD.TE)
+opt:SoD_SP\.AnchorBug,,,,option_branch,combat.battle_start,,,obstacles set-up and drawing
+opt:SoD_SP\.HeroFusion,,,,option_branch,hero.fusion,,,SoD_SP's own hero merging across moves/visits/newMap/saves
+opt:SoD_SP\.EventBug,,adventure,,option_branch,adventure.visit_object,,,advManager::handleMapEvent
+opt:SoD_SP\.AIMinimap,,ui:adventure-map,,ui_extension,ui.adventure-map,,,game::showHeroesLogo skipped for the computer's turn
+# --- HD fixes ---
+opt:HD\.Fix\.RMG\.StartingHeroInPrison,,rmg,,option_branch,rmg.generate,,,selectPrisonHero replaced: a hero not used nor a starting hero (needs the lobby's record)
+opt:HD\.Fix\.Crit\.RMG\.AnyUnknownErrors,,rmg,,option_branch,rmg.generate,,,generator errors caught in the lobby
+opt:HD\.Fix\.Crit\.ReplayTurn\.AI7DaysExpireLose,,game,,option_branch,game.replay,,,
+opt:HD\.Fix\.Crit\.MapsOver5000,,ui:scenario-selection,,ui_extension,ui.scenario-selection,,,the map list's 5000 limit (our list has none: check)
+opt:HD\.Fix\.Crit\.DoubleDeleteNetMsg,,network,,not_needed,,,,crash guard (double delete of a network message): our messages are owned values
+opt:HD\.Fix\.DefFrame\.Draw\.ExceptionHandlerOn,,render,,not_needed,,,,SEH guard around sprite drawing: our drawing checks bounds itself
+opt:HD\.Misc\.RenameRandMap,,rmg,,option_branch,rmg.file_name,,,random map file name
+opt:HD\.UI\.Tavern\.InviteHero,,town,,ui_extension,ui.town-tavern-recruit,,,
+fn:game::setupDynamicStuff,,ui:widgets,,,,,,
+# --- modules ---
+module:wzx_HW,,,,,,,,HeroesWorld online lobby (group E); kind by location
+# --- functions the rules do not know ---
+fn:FUN_004caec6,,network,,,network.save_transfer,TransmitSaveGame (src/h3/net/save_transfer.cpp),not ported (catch funclet),the TOpenFailure catch funclet of game::transmitSaveGame (GOG 0x4cb206; not ported: refused in marked_calls.csv)
+fn:FUN_004cc240,,network,,,network.save_transfer,ReceiveSaveGame (src/h3/net/save_transfer.cpp),not ported (catch funclet),the TOpenFailure catch funclet of game::receiveSaveGame (GOG 0x4cc580; not ported: refused in marked_calls.csv)
+fn:FUN_004caec6,HD+,,,option_branch,,,,
+fn:FUN_004cc240,HD+,,,option_branch,,,,
+fn:FUN_00534590,,rmg,,event,rmg.generate:instead,Generator::ReleaseObject (src/h3/rmg/objects.cpp),,type_object::~type_object (GOG 0x5338d0; the ENG/GOG match was rejected as ambiguous)
+fn:FUN_00495590,,ui:other,,,,,,a one-instruction stub (3 bytes) HD patches for the resolution
+0x00405d4b,,ui:other,,,,,,between functions (no function in the export): HD's HiRezCore patch in a code gap or jump table
+0x00405d5f,,ui:other,,,,,,between functions (no function in the export): HD's HiRezCore patch in a code gap or jump table
+0x004c1f8b,,game,,option_branch,game.map_start,RandomizeEvents,ported,"a byte of game::randomizeEvents' switch index table (0x4c1f64 + type - 4): type 43 (one-way monolith entrance) takes case 0x15 of type 44 (exit) instead of the default 0x37: the entrances are added to the exit pools (lith_exits) too; with 0x56b270 the HeroesWorld monolith rule (to check whether it acts outside HW games: mod.HWrules.InGameFeatures = 0 here)",
+0x0056b270,,adventure,,option_branch,adventure.move,Search::EnterTrigger,ported,"a byte of searchArray::enter_trigger's switch index table (0x56b24c + type - 8): type 44 (one-way monolith exit) takes case 4 of type 43 (entrance) instead of the default 0x0c: the path search enters exits as entrances; with 0x4c1f8b the HeroesWorld monolith rule",
+fn:armyGroup::getAIValue,,ai,,,,,,
+# --- the injections the stand does not install at start-up or that sit in other DLLs (hd_stand_installs.py) ---
+0x004f3370,HD+,,HD+.On,,,,,"HD+'s HiHook on checkEndGame: installed later in the game (the reference install's patch id 2948, after start-up; not in the stand's dump)",HD+ instance (late install): the stand's HD+ instance holds no patch with <HD+> = 0
+0x005b3450,HD+,,HD+.On,,,,,"HD+'s HiHook on the system options window: installed later in the game (patch id 2946; not in the stand's dump)",HD+ instance (late install): the stand's HD+ instance holds no patch with <HD+> = 0
+0x0046f300,HD+,,HD+.On,,,,,"HD+'s HiHook on the combat options window: installed later in the game (patch id 2947; not in the stand's dump)",HD+ instance (late install): the stand's HD+ instance holds no patch with <HD+> = 0
+0x004f3d20,HD,,,not_needed,,,,"_HD3_.dll's HiHook on shutDown (first in a chain with HD+'s two): HD's own teardown; our app's exit path is its own",always on with HD (the stand installs it under every setting tried)
+0x0057a283,HD.Pack.SuperRus,,,,,,,,pack loaded (MegaPack_Rus): the stand installs it under every setting tried
+0x03244939,H3.TextColor,,,,,,,"a LoHook inside another DLL's code (the reference install's process; installed later, not in the stand's dump): not the exe",H3.TextColor loaded (SoD_SP pack)
+0x03726d56,SoD_SP,,,,,,,"a LoHook inside HD_TC2.dll (HD's 32-bit drawing module, +0x336d56): SoD_SP on HD's renderer, not the exe",SoD_SP loaded (the stand installs it under every setting tried)
+0x03727e63,SoD_SP,,HD.Option.ColorMode,,,,,"a LoHook inside HD_TC2.dll (HD's 32-bit drawing module, +0x337e63): SoD_SP on HD's renderer, not the exe",SoD_SP loaded; stand: installed only with <Graphics.Mode> 4 or 5 (32-bit colour)
+0x76efc600,SoD_SP,,,,,,,"a HiHook on user32!CreateDialogParamA (user32 +0x2c600 in the stand): SoD_SP's dialogs, not the exe",SoD_SP loaded (the stand installs it under every setting tried)

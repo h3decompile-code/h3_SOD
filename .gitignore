@@ -1,0 +1,31 @@
+# Build
+/build/
+/out/
+.vs/
+*.user
+CMakeUserPresets.json
+
+# Release archives (published in GitHub Releases, not in git)
+/dist/
+
+# Your own game and reference exe for the tests (H3_ORIGINAL_DIR / H3_GOG_EXE defaults): never published
+/Original/
+/Reference/
+*.lod
+*.snd
+*.vid
+*.exe
+
+# Ghidra projects are binary and contain the exe image; the repository holds only text exports
+*.gpr
+*.rep/
+*.lock
+*.lock~
+
+# Python
+__pycache__/
+*.pyc
+
+# Local editor and Claude Code settings
+.vscode/
+.claude/settings.local.json

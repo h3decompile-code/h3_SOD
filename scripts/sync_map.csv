@@ -1,0 +1,74 @@
+src,dst
+# Sync map from the working project, read by sync_from_workdir.py.
+# The public repository mirrors the working project's layout: a file keeps its path (the build, the audit tests and
+# the cross-references in notes and comments work unchanged).
+# src: path pattern in the working project; * matches within one folder, ** matches any nesting.
+# dst: folder in this repository; nesting below the fixed part of the pattern is preserved. Empty dst = same path.
+# A row whose src starts with ! excludes files (dst empty); exclusions apply to all rows.
+# A file is taken by the first matching row. Anything not listed here is not published.
+
+# Engine and tests
+CMakeLists.txt,
+build.cmd,
+src/**,src
+tests/**,tests
+tools/build_release.cmd,tools
+tools/build_portable.cmd,tools
+tools/ghidra-headless.cmd,tools
+
+# Analysis results
+re/notes/*.md,re/notes
+re/audit/*.csv,re/audit
+re/audit/*.md,re/audit
+re/coverage/*.csv.gz,re/coverage
+re/h3api/*.csv,re/h3api
+re/h3api/*.json,re/h3api
+re/h3api/build/*.cmd,re/h3api/build
+re/h3api/build/*.cpp,re/h3api/build
+re/h3api/build/force_names.txt,re/h3api/build
+re/h3api/sigs/*.cmd,re/h3api/sigs
+re/h3api/sigs/*.cpp,re/h3api/sigs
+re/match/*.csv,re/match
+# function hashes and call/data references of the GOG and ENG exes (no code bytes); the call-graph audit test reads them
+re/match/features_gog.jsonl,re/match
+re/match/features_eng.jsonl,re/match
+re/classes/*.csv,re/classes
+re/classes/hierarchy.txt,re/classes
+re/classes/vftables.txt,re/classes
+re/types/*.csv,re/types
+re/types/*.txt,re/types
+re/patchmap/*.csv,re/patchmap
+re/patchmap/eng_lc_to_hd3.txt,re/patchmap
+re/diff/pairs.csv,re/diff
+re/diff/learned_refs.csv,re/diff
+# Ghidra database markup export (ExportMarkup.java), one folder per program
+re/exports/markup/**,re/exports/markup
+
+# Analysis and maintenance scripts
+tools/scripts/*.py,tools/scripts
+tools/scripts/*.ps1,tools/scripts
+tools/scripts/ghidra/*.java,tools/scripts/ghidra
+
+# Documentation (docs/status.md and docs/handoff.md are internal; the public status is written here by hand)
+docs/findings.md,docs
+
+# Exclusions
+!**/*_report.txt,
+!**/*_report?.txt,
+!**/__pycache__/**,
+# Internal working logs of the porting and testing rounds (the subsystem write-ups stay)
+!re/notes/cov1*.md,
+!re/notes/cov2*.md,
+!re/notes/uitest*.md,
+!re/notes/oor-*.md,
+!re/notes/xcheck-*.md,
+!re/notes/decomp-*.md,
+!re/notes/decomp_*.md,
+!re/notes/crash_proof.md,
+!re/notes/e2e-case13.md,
+!re/notes/onepass-stab.md,
+!re/notes/scroller-flake.md,
+!re/notes/ai_refusal_sweep.md,
+!re/notes/chatline.md,
+!re/notes/net-leftovers.md,
+!re/notes/visible-battle-rows.md,

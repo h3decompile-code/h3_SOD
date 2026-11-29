@@ -1,0 +1,5 @@
+address,action,arg,reason
+0x005122d0,reset,H3DlgBasePanel,"was named H3DlgBasePanel::vFunc04 from slot 1 of 0x641334, but the panel vftable has 1 slot; 0x641338 is the vftable of another (item) class written at 0x5ab0ac"
+0x005fec90,dropcomment,also H3DlgBasePanel,"note about panel slot 2 was wrong (that address belongs to vftable 0x641338)"
+0x005bb5b0,dropcomment,ambiguous owner,"slot 3 of 0x641334 is not a panel slot; the function is H3DlgEdit::vProcessMsg (and slot 2 of vftable 0x641338)"
+0x005fec90,dropcomment,ambiguous owner,"owner is unambiguous (H3DlgItem) once the panel vftable is cut to 1 slot"

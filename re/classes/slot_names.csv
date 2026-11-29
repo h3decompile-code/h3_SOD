@@ -1,0 +1,7 @@
+class,slot,name,source
+H3Manager,0,start,"H3API H3Manager::ManagerVTable {start, stop, processMessage}"
+H3Manager,1,stop,"H3API H3Manager::ManagerVTable"
+H3Manager,2,processMessage,"H3API H3Manager::ManagerVTable"
+H3ResourceItem,0,vDestroy,"H3API H3ResourceItem::ResourceItemVTable {vdestroy, vEraseFromResourceManager, vGetSize}"
+H3ResourceItem,1,vEraseFromResourceManager,"H3API H3ResourceItem::ResourceItemVTable"
+H3ResourceItem,2,vGetSize,"H3API H3ResourceItem::ResourceItemVTable"

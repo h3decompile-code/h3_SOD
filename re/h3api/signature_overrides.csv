@@ -1,0 +1,2 @@
+address,name,eng_address,convention,ret,args,argnames,nsites,conflict,source
+0x00405dc0,H3MapItem::GetUniversity,0x00405da0,__thiscall,h3::H3University*,h3::H3MapItem*,item,0,False,manual: code reads ECX and returns with plain RET; H3API declares STDCALL_1 (wrong)

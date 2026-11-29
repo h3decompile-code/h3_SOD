@@ -1,0 +1,86 @@
+#include "h3/campaign/score.h"
+
+#include <cmath>
+#include <cstring>
+
+#include "h3/res/exe_image.h"
+
+namespace h3::campaign {
+
+ScoreExeData ScoreExeData::Rus() {
+    ScoreExeData d;
+    d.difficultyFactors = 0x67e5d4;
+    d.creatureTable = 0x67e21c;
+    return d;
+}
+
+bool LoadScoreConstants(const res::ExeImage& exe, const ScoreExeData& d, ScoreConstants& out) {
+    const uint8_t* f = exe.At(d.difficultyFactors, sizeof out.difficultyFactors);
+    const uint8_t* t = exe.At(d.creatureTable, sizeof out.creatureTable);
+    if (!f || !t) return false;
+    std::memcpy(out.difficultyFactors.data(), f, sizeof out.difficultyFactors);
+    std::memcpy(out.creatureTable.data(), t, sizeof out.creatureTable);
+    return true;
+}
+
+int32_t LocalPlayerGamePos(const ScoreGame& g) {
+    if (g.netProtocol == 3) {
+        const int32_t pos = g.netLocalGamePos;
+        if (pos >= 0 && pos < 8 && g.human[size_t(pos)]) return pos;
+        for (int32_t i = 7; i >= 0; --i)
+            if (g.human[size_t(i)]) return i;
+        return 0;
+    }
+    return g.localGamePos;
+}
+
+int16_t CurrentTurn(const ScoreGame& g) {
+    return int16_t(g.day + (g.week - 1) * 7 + (g.month - 1) * 28);
+}
+
+std::optional<int16_t> BaseMapScore(const ScoreGame& g) {
+    const int32_t pos = LocalPlayerGamePos(g);
+    if (pos < 0 || pos > 7) return std::nullopt;  // &players[pos] outside the array
+    const int32_t divisor = int32_t(g.towns[size_t(pos)]) + 5;
+    if (divisor == 0) return std::nullopt;
+    const int32_t turn = CurrentTurn(g);
+    const int32_t v = (g.grailOwner == pos ? 25 : 0) - (turn + 10) / divisor + (g.normalVictory ? 25 : 0) + 200;
+    return int16_t(v);
+}
+
+std::optional<int16_t> MapScore(const ScoreGame& g, const ScoreConstants& k) {
+    const std::optional<int16_t> base = BaseMapScore(g);
+    if (!base) return std::nullopt;
+    if (g.difficulty < 0 || g.difficulty > 4) return std::nullopt;  // the factor read outside the table
+    // fild / fstp float / fld / fmul float / _ftol: the product of two floats is exact in the x87's 64-bit mantissa.
+    const double product = double(float(*base)) * double(k.difficultyFactors[size_t(g.difficulty)]);
+    return int16_t(int32_t(std::trunc(product)));
+}
+
+std::optional<int32_t> MonType(int32_t score, int32_t type, const ScoreConstants& k) {
+    if (!type) score /= 5;
+    size_t i = 0;
+    while (score > k.creatureTable[i][0])
+        if (++i >= k.creatureTable.size()) return std::nullopt;
+    return k.creatureTable[i][1];
+}
+
+int32_t CampaignScore(const std::vector<ScenarioResult>& results) {
+    int32_t total = 0, count = 0;
+    for (const ScenarioResult& r : results)
+        if (r.completed && r.score >= 0) {
+            total += r.score;
+            ++count;
+        }
+    if (!count) return 0;
+    return (total + count / 2) / count * 5;
+}
+
+int32_t CampaignTotalTime(const std::vector<ScenarioResult>& results) {
+    int32_t total = 0;
+    for (const ScenarioResult& r : results)
+        if (r.completed) total += r.days;
+    return total;
+}
+
+}  // namespace h3::campaign

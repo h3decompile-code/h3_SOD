@@ -1,0 +1,71 @@
+action,eng,rus,method,confidence,note
+drop,0x0054d930,0x0054d920,gap_shape,medium,RUS code equals other ENG functions: 0x00423310 0x005fe4e0
+drop,0x0060fa3a,0x0060eae1,gap_shape,medium,RUS code equals other ENG functions: 0x0060fa70 0x00614da5
+drop,0x0060fa70,0x0060eb17,gap_shape,medium,RUS code equals other ENG functions: 0x0060faa6 0x00614ddb
+fix,0x0060fa3a,0x0060f12e,twin_unique,high,was 0x006100c2 (gap_shape/medium)
+add,0x005fe2d0,0x00434500,learned_ref,high,same code
+add,0x0054cac0,0x00434740,learned_ref,high,same code
+add,0x0054d4e0,0x00434a30,learned_ref,high,same code
+add,0x004d1fa0,0x00434e30,twin_unique,high,same code
+add,0x004d4e50,0x0044cb70,learned_ref,high,same code
+add,0x0041bf40,0x0044d900,twin_unique,high,same code
+add,0x0051bd60,0x00450080,learned_ref,high,same code
+add,0x00572ff0,0x0045bb50,twin_unique,high,same code
+add,0x00434600,0x0045bd50,learned_ref,high,same code
+add,0x0054d2b0,0x0045bd70,learned_ref,high,same code
+add,0x0045ae20,0x0045c0f0,learned_ref,high,same code
+add,0x0050af80,0x0045c1a0,twin_unique,high,same code
+add,0x005179a0,0x0046a8a0,learned_ref,high,same code
+add,0x005179d0,0x0046b330,learned_ref,high,same code
+add,0x00517a10,0x0046b370,learned_ref,high,same code
+add,0x004040f0,0x0047aaa0,twin_unique,high,same code
+add,0x004cf4a0,0x0048b580,learned_ref,high,same code
+add,0x004af200,0x0048d5b0,twin_unique,high,same code
+add,0x0054d930,0x0048dcb0,twin_unique,high,same code
+add,0x00522af0,0x0048dce0,twin_unique,high,same code
+add,0x00499470,0x00497fb0,twin_unique,high,same code
+add,0x005586b0,0x00499db0,twin_unique,high,same code
+add,0x0054c650,0x004af150,twin_unique,high,same code
+add,0x0055dcf0,0x004b6e90,twin_unique,high,same code
+add,0x0048ddd0,0x004d26f0,twin_unique,high,same code
+add,0x0048af80,0x004d4920,twin_unique,high,same code
+add,0x004348c0,0x004d4940,twin_unique,high,same code
+add,0x004d4640,0x004d49d0,twin_unique,high,same code
+add,0x00508d70,0x00508be0,twin_unique,high,same code
+add,0x0050c7c0,0x0050b0f0,learned_ref,high,same code
+add,0x0058ed40,0x00515310,twin_unique,high,same code
+add,0x0048cfa0,0x00522790,learned_ref,high,same code
+add,0x00499cc0,0x00524690,learned_ref,high,same code
+add,0x00532c60,0x00532740,twin_unique,high,same code
+add,0x00534590,0x00533f90,twin_unique,high,same code
+add,0x005b8340,0x0054c710,twin_unique,high,same code
+add,0x00434620,0x0054c8f0,twin_unique,high,same code
+add,0x0051b3a0,0x0054cea0,learned_ref,high,same code
+add,0x0054cdc0,0x0054d060,learned_ref,high,same code
+add,0x004cfdb0,0x0054d3d0,twin_unique,high,same code
+add,0x0041b440,0x0054d6d0,twin_unique,high,same code
+add,0x004d1e30,0x0054dd40,twin_unique,high,same code
+add,0x004d1e70,0x0054dd80,twin_unique,high,same code
+add,0x004af570,0x0054ddc0,twin_unique,high,same code
+add,0x004232e0,0x0054de80,learned_ref,high,same code
+add,0x00499b40,0x005587f0,twin_unique,high,same code
+add,0x00499be0,0x00558870,twin_unique,high,same code
+add,0x00512840,0x005588a0,twin_unique,high,same code
+add,0x00499c10,0x005588e0,twin_unique,high,same code
+add,0x0043cae0,0x00558b30,twin_unique,high,same code
+add,0x005ffe90,0x00559580,twin_unique,high,same code
+add,0x0055b680,0x0055b900,learned_ref,medium,code differs
+add,0x0055ae30,0x0055bc50,twin_unique,high,same code
+add,0x004af240,0x0055e700,learned_ref,high,same code
+add,0x004af880,0x0055ecc0,learned_ref,high,same code
+add,0x0055f570,0x0055ed90,twin_unique,high,same code
+add,0x00566970,0x005653e0,twin_unique,high,same code
+add,0x0056e7f0,0x0056ecb0,twin_unique,high,same code
+add,0x00572ab0,0x00572190,twin_unique,high,same code
+add,0x00591940,0x0058f8f0,twin_unique,high,same code
+add,0x00479fa0,0x005b80a0,twin_unique,high,same code
+add,0x0051b600,0x005b8450,twin_unique,high,same code
+add,0x004afa00,0x005b9110,twin_unique,high,same code
+add,0x0050ce90,0x005ff490,twin_unique,high,same code
+add,0x00623a29,0x0061a71e,twin_unique,high,same code
+add,0x00495590,0x004957e0,manual,high,"after the LC patch in the Reference copy was undone (re/patchmap/eng_lc_to_hd3.txt): same 471-byte function"

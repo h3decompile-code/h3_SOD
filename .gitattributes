@@ -1,0 +1,21 @@
+* text=auto
+
+# cmd breaks on LF line endings
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sh  text eol=lf
+
+# Binary game and build files
+*.exe binary
+*.dll binary
+*.lod binary
+*.snd binary
+*.vid binary
+*.pcx binary
+*.def binary
+*.h3m binary
+*.h3c binary
+*.mp3 binary
+*.png binary
+*.zip binary
+*.gz binary

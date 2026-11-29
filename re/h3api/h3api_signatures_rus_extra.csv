@@ -1,0 +1,3 @@
+address,name,eng_address,convention,ret,args,argnames,nsites,conflict,source
+0x0047aaa0,H3String::Dereference,0x004040f0,__thiscall,void,h3::H3String*,this,1,False,H3API.hpp:26040
+0x0050b0f0,H3Random::Rand_0050C7C0,0x0050c7c0,__fastcall,int,int; int,low; high,1,False,H3API.hpp:33478

@@ -1,0 +1,52 @@
+{
+  "program": "Heroes3.exe",
+  "exe_sha256": "d6dbf4ce0f88fe155bbf6472b192d0b89456cc08fda09a1eedc6d2395586b328",
+  "image_base": "00400000",
+  "language": "x86:LE:32:default",
+  "compiler": "windows",
+  "blocks": [
+    {
+      "name": "Headers",
+      "start": "00400000",
+      "size": 4096,
+      "sha256": "9d1288dd3f4c805349f95a868c01301a982c92dc692b69ea7111651d76d82e59"
+    },
+    {
+      "name": ".text",
+      "start": "00401000",
+      "size": 2326528,
+      "sha256": "6f2d360e22f4e4e29b75f329f248d7fd430e390eed4e2e18b71e000cf9a41132"
+    },
+    {
+      "name": ".rdata",
+      "start": "00639000",
+      "size": 147456,
+      "sha256": "b4f57b0e3477f1b3b95d8282ad3ac91e0005f9c92b1fca986a8e8fca09855614"
+    },
+    {
+      "name": ".data",
+      "start": "0065d000",
+      "size": 323328,
+      "sha256": "1aeafc037532b41371e3f8ab66df655dbf83e45fb521208783f3da0723edfe54"
+    },
+    {
+      "name": ".rsrc",
+      "start": "006ac000",
+      "size": 36864,
+      "sha256": "4a5988fa7225f35cbc49a4d4aca5c48648c3e4ecb895d2383de1e4fa88875a49"
+    }
+  ],
+  "counts": {
+    "comment": 6906,
+    "comment.skipped.rsrc": 12,
+    "data": 472,
+    "fn": 11742,
+    "fn.signature": 589,
+    "label": 2044,
+    "type.enum": 71,
+    "type.funcdef": 3502,
+    "type.struct": 1631,
+    "type.typedef": 283,
+    "type.union": 28
+  }
+}

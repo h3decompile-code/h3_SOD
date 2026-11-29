@@ -1,0 +1,4 @@
+# Sync profile of this branch: which revision of the working project feeds it (see docs/publishing.md).
+# main: master until the freeze, then original-freeze.
+branch=main
+rev=original-freeze

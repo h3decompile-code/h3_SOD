@@ -1,0 +1,349 @@
+vtable,slots,h3api,base,base_h3api,method,votes,margin,example,base_slots,shared_slots
+0x00639558,27,,0x0063fe20,,chain,"{""ctor"": 1}",1,0x00401510,25,22
+0x006395c4,9,H3AdventureMgrDlg,0x00642cac,H3BaseDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x00401510,9,5
+0x006395f0,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00405180,15,13
+0x00639658,3,H3AdventureManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x00406da0,3,0
+0x00639664,5,,0x0063ff04,,chain,"{""ctor"": 1}",1,0x00406f80,4,2
+0x00639688,15,H3NetworkDlg,0x00642cd0,H3ExtendedDlg,chain+h3api,"{""dtor"": 72, ""h3api_direct"": true}",72,0x00405180,14,12
+0x00639b88,3,,0x00639b94,,chain,"{""ctor"": 1}",1,0x004d6af0,3,3
+0x00639b94,3,,0x00644628,,chain,"{""ctor"": 2}",2,0x00499eb0,3,3
+0x0063a690,2,,,,,,,,,
+0x0063a698,2,,,,,,,,,
+0x0063a6a0,2,,,,,,,,,
+0x0063a6a8,2,,,,,,,,,
+0x0063a6b0,2,,,,,,,,,
+0x0063a6b8,2,,,,,,,,,
+0x0063a6c4,2,,0x0063a6a0,,chain,"{""ctor"": 1}",1,0x00433fb0,2,1
+0x0063a6cc,2,,,,,,,,,
+0x0063a6d4,2,,,,,,,,,
+0x0063a6dc,2,,,,,,,,,
+0x0063a6e4,2,,,,,,,,,
+0x0063a6ec,2,,0x0063a6a0,,chain,"{""ctor"": 1}",1,0x00433fb0,2,1
+0x0063a6f4,2,,0x0063a6a0,,chain,"{""ctor"": 1}",1,0x00433fb0,2,1
+0x0063a6fc,2,,,,,,,,,
+0x0063a704,2,,,,,,,,,
+0x0063a70c,2,,,,,,,,,
+0x0063a714,2,,,,,,,,,
+0x0063a71c,2,,,,,,,,,
+0x0063a724,2,,,,,,,,,
+0x0063a72c,2,,,,,,,,,
+0x0063a734,2,,,,,,,,,
+0x0063a73c,2,,,,,,,,,
+0x0063a744,2,,0x0063a6a0,,chain,"{""ctor"": 1}",1,0x00433fb0,2,1
+0x0063a750,2,,,,,,,,,
+0x0063a758,2,,,,,,,,,
+0x0063a7b8,1,H3SpellCastInfo,,,,,,,,
+0x0063a8d8,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x00449cf0,15,13
+0x0063a99c,3,,,,,,,,,
+0x0063a9a8,3,H3LoadedPcx16,0x0063ffec,,chain,"{""ctor"": 21, ""dtor"": 2}",23,0x0044e510,3,1
+0x0063a9d4,3,H3LoadedPcx24,0x0063ffec,,chain,"{""dtor"": 2, ""ctor"": 2}",4,0x0044f2c0,3,1
+0x0063a9f4,4,H3LoadedPcx,0x0063ffec,,chain,"{""dtor"": 2, ""ctor"": 2}",4,0x0044fbd0,3,1
+0x0063aa04,14,H3DlgTransparentItem,0x00642c78,H3DlgItem,chain,"{""ctor"": 30, ""dtor"": 8}",38,0x00401510,13,9
+0x0063aa3c,14,H3DlgFrame,0x00642c78,H3DlgItem,chain,"{""ctor"": 13}",13,0x004502f0,13,9
+0x0063aa74,14,H3DlgPcx,0x00642c78,H3DlgItem,chain,"{""ctor"": 301}",301,0x00401510,13,7
+0x0063aaac,14,H3DlgPcx16,0x00642c78,H3DlgItem,chain,"{""ctor"": 10}",10,0x00450850,13,7
+0x0063aae4,2,,0x00641334,H3DlgBasePanel,chain,"{""ctor"": 14, ""dtor"": 16}",30,0x00415fb0,1,0
+0x0063aaec,2,,0x0063aae4,,chain,"{""ctor"": 2}",2,0x00416040,2,0
+0x0063aafc,2,,0x0063aae4,,chain,"{""ctor"": 2}",2,0x004161f0,2,1
+0x0063ab04,2,,0x0063aae4,,chain,"{""ctor"": 2}",2,0x00416380,2,1
+0x0063ab0c,2,,0x0063aae4,,chain,"{""ctor"": 2}",2,0x004164e0,2,1
+0x0063ab14,2,,0x0063aae4,,chain,"{""ctor"": 2}",2,0x00416580,2,1
+0x0063ab1c,2,,0x0063aae4,,chain,"{""ctor"": 2}",2,0x00416430,2,1
+0x0063ab24,2,,0x0063aae4,,chain,"{""ctor"": 2}",2,0x00415fb0,2,0
+0x0063ab34,13,H3DlgDefButton,0x00642c78,H3DlgItem,chain,"{""ctor"": 310, ""dtor"": 6}",316,0x00401510,13,5
+0x0063ab68,13,H3DlgCaptionButton,0x0063ab34,H3DlgDefButton,chain+h3api,"{""ctor"": 10, ""h3api_direct"": true}",10,0x00456be0,13,11
+0x0063ab9c,13,H3DlgCustomButton,0x0063ab34,H3DlgDefButton,chain,"{""ctor"": 29}",29,0x00456ef0,13,11
+0x0063abe8,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00457080,9,7
+0x0063ac0c,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004591b0,9,8
+0x0063ac84,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1}",1,0x0045ebd0,9,8
+0x0063c3c8,3,H3CombatManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004628f0,3,0
+0x0063c3f0,4,,0x00641334,H3DlgBasePanel,chain,"{""ctor"": 6, ""dtor"": 6}",12,0x0046b7c0,1,0
+0x0063c400,4,,0x0063c3f0,,chain,"{""ctor"": 3}",3,0x0046bde0,4,2
+0x0063c410,4,,0x0063c3f0,,chain,"{""ctor"": 2}",2,0x0046c200,4,2
+0x0063c420,1,,0x00641334,H3DlgBasePanel,chain,"{""ctor"": 3, ""dtor"": 2}",5,0x0046c520,1,0
+0x0063c424,1,,0x00641334,H3DlgBasePanel,chain,"{""ctor"": 5, ""dtor"": 2}",7,0x0046d060,1,0
+0x0063c428,9,H3BattleOptionsDlg,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x0046e560,9,8
+0x0063c44c,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00470480,9,6
+0x0063c49c,27,,0x0063fe20,,chain,"{""ctor"": 1}",1,0x00472380,25,21
+0x0063c508,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x00462bb0,9,5
+0x0063c690,3,,0x0063ffec,,chain,"{""dtor"": 2, ""ctor"": 2}",4,0x0047b890,3,0
+0x0063c69c,3,,0x0063ffec,,chain,"{""dtor"": 2, ""ctor"": 4}",6,0x0047c220,3,1
+0x0063c6dc,14,,0x00642cac,H3BaseDlg,chain,"{""dtor"": 2}",2,0x00482e80,9,7
+0x0063c918,8,,,,,,,,,
+0x0063c938,13,,,,,,,,,
+0x0063c96c,13,H3CmpStartingBonusOption,0x0063c938,,chain,"{""dtor"": 2, ""ctor"": 1}",3,0x00485220,13,3
+0x0063c9a0,8,H3CmpBonusResources,,,,,,,,
+0x0063c9c0,8,H3CmpBonusSecondarySkill,,,,,,,,
+0x0063c9e0,8,H3CmpBonusPrimarySkill,,,,,,,,
+0x0063ca00,8,H3CmpBonusSpellScroll,,,,,,,,
+0x0063ca20,8,H3CmpBonusArtifact,,,,,,,,
+0x0063ca40,8,H3CmpBonusBuilding,,,,,,,,
+0x0063ca60,8,H3CmpBonusCreatures,,,,,,,,
+0x0063ca80,8,H3CmpBonusSpell,,,,,,,,
+0x0063caa0,3,,,,,,,,,
+0x0063caac,3,H3GzInflateBufFile,,,,,,,,
+0x0063cab8,13,H3CmpHeroCrossoverOptions,0x0063c938,,chain,"{""ctor"": 1}",1,0x00487fa0,13,1
+0x0063caec,13,H3CmpStartingHeroOption,,,,,,,,
+0x0063cb20,10,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 13, ""dtor"": 14}",27,0x004171e0,9,8
+0x0063cb48,13,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 5}",5,0x004905b0,9,8
+0x0063cb7c,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004914c0,15,12
+0x0063cbb8,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004918c0,15,12
+0x0063cc08,62,,,,,,,,,
+0x0063cd00,73,,0x0063cc08,,chain,"{""ctor"": 2, ""dtor"": 4}",6,0x00498640,62,60
+0x0063ce24,7,,,,,,,,,
+0x0063ce54,6,,,,,,,,,
+0x0063ce6c,6,,0x0063ce54,,chain,"{""ctor"": 2}",2,0x0049caf0,6,0
+0x0063ce84,6,,0x0063ce6c,,chain,"{""ctor"": 1}",1,0x0049ccf0,6,4
+0x0063ce9c,6,,0x0063ce54,,chain,"{""ctor"": 1}",1,0x0049bd30,6,0
+0x0063ceb4,6,,0x0063ce54,,chain,"{""ctor"": 1}",1,0x0049bf30,6,0
+0x0063cecc,6,,0x0063ce54,,chain,"{""ctor"": 2}",2,0x0049c300,6,0
+0x0063cee4,6,,0x0063cecc,,chain,"{""ctor"": 1}",1,0x0049c6a0,6,1
+0x0063cefc,6,,0x0063ce54,,chain,"{""ctor"": 1}",1,0x0049c130,6,0
+0x0063cf14,6,,0x0063ce54,,chain,"{""ctor"": 2}",2,0x0049c4c0,6,0
+0x0063cf2c,6,,0x0063cf14,,chain,"{""ctor"": 1}",1,0x0049c8c0,6,1
+0x0063cf44,6,,,,,,,,,
+0x0063cf5c,6,,0x0063ce54,,chain,"{""ctor"": 3}",3,0x0049b9d0,6,0
+0x0063d4e8,2,,0x0063f260,,chain,"{""ctor"": 1}",1,0x00557400,2,0
+0x0063d5d4,3,,0x0063ffec,,chain,"{""dtor"": 2, ""ctor"": 2}",4,0x004b4e70,3,1
+0x0063d5ec,3,,,,,,,,,
+0x0063d5f8,7,,,,,,,,,
+0x0063d614,3,,,,,,,,,
+0x0063d620,7,,,,,,,,,
+0x0063d6b8,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004d5430,9,8
+0x0063d6e4,3,,0x00644628,,chain,"{""ctor"": 1}",1,0x004d6550,3,3
+0x0063d6f0,13,H3GzInflateBuf,0x00644690,,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004d5fc0,13,11
+0x0063d724,2,,0x00644d18,,chain,"{""ctor"": 1}",1,0x004d6c80,2,1
+0x0063d72c,3,,0x0063caa0,,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x004bc510,3,0
+0x0063dac8,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x004de690,15,12
+0x0063db48,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004e7390,9,8
+0x0063db6c,3,H3HiScoreManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004e8e10,3,0
+0x0063db78,9,H3HiScoreDlg,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004e9670,9,8
+0x0063db9c,14,,0x00642cac,H3BaseDlg,chain,"{""dtor"": 2}",2,0x004e9530,9,7
+0x0063dbd4,21,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 2}",2,0x004e8f70,19,16
+0x0063dc28,14,H3DlgDef,0x00642c78,H3DlgItem,chain,"{""ctor"": 652, ""dtor"": 2}",654,0x00401510,13,7
+0x0063edf0,3,H3InputManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004ec240,3,0
+0x0063ee10,14,,0x0063aa3c,H3DlgFrame,chain,"{""ctor"": 1}",1,0x004f6d40,14,12
+0x0063ee48,3,H3SoundManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004eded0,3,0
+0x0063ee54,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004f8c30,15,13
+0x0063ef40,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004fb650,9,8
+0x0063f018,4,H3MouseManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004eded0,3,0
+0x0063f028,7,,,,,,,,,
+0x0063f044,19,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 1}",1,0x0050df10,19,17
+0x0063f090,14,,0x00642cac,H3BaseDlg,chain,"{""dtor"": 2}",2,0x0050eca0,9,7
+0x0063f0c8,7,,,,,,,,,
+0x0063f0e4,15,,0x00642cac,H3BaseDlg,chain,"{""dtor"": 2}",2,0x005107a0,9,7
+0x0063f120,21,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 3}",3,0x00511560,19,16
+0x0063f174,21,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 3}",3,0x0050ffb0,19,16
+0x0063f1c8,14,,0x00642cac,H3BaseDlg,chain,"{""dtor"": 2}",2,0x00512300,9,7
+0x0063f200,21,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 1}",1,0x00511d20,19,15
+0x0063f254,3,,0x0063caa0,,chain,"{""dtor"": 2}",2,0x00512960,3,0
+0x0063f260,2,,,,,,,,,
+0x0063f2b4,2,,,,,,,,,
+0x0063f2bc,2,,,,,,,,,
+0x0063f2c4,2,,,,,,,,,
+0x0063f2cc,2,,,,,,,,,
+0x0063f2e4,3,,,,,,,,,
+0x0063f310,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x0051e710,15,13
+0x0063f358,3,,0x0063ffec,,chain,"{""dtor"": 6, ""ctor"": 15}",21,0x0044fbd0,3,1
+0x0063f364,3,,0x0063ffec,,chain,"{""dtor"": 4, ""ctor"": 8}",12,0x0044fbd0,3,1
+0x0063f5f0,15,H3OracleDlg,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x0052c510,15,13
+0x0063f638,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x0052dbf0,15,13
+0x0063f698,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x0052ee00,9,8
+0x0063f6bc,10,,0x0063cb20,,chain,"{""ctor"": 3, ""dtor"": 2}",5,0x004171e0,10,9
+0x0063f6e4,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x00530450,9,8
+0x0063f9b0,3,,,,,,,,,
+0x0063f9bc,7,,,,,,,,,
+0x0063f9d8,14,,0x0063f9bc,,chain,"{""dtor"": 2, ""ctor"": 1}",3,0x005312b0,7,0
+0x0063fa10,14,,,,,,,,,
+0x0063fa48,7,,,,,,,,,
+0x0063fa64,4,,,,,,,,,
+0x0063fa74,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00540e70,4,2
+0x0063fa84,4,,0x0063fa64,,chain,"{""ctor"": 2}",2,0x005450e0,4,2
+0x0063fa94,4,,0x0063fa64,,chain,"{""ctor"": 3}",3,0x00534ad0,4,2
+0x0063faa4,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00534530,4,2
+0x0063fab4,4,,0x0063fa64,,chain,"{""ctor"": 2}",2,0x00534bb0,4,2
+0x0063fac4,4,,0x0063fa64,,chain,"{""ctor"": 4}",4,0x005346c0,4,2
+0x0063fad4,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00535320,4,2
+0x0063fae4,4,,0x0063fa64,,chain,"{""dtor"": 2, ""ctor"": 3}",5,0x00533ce0,4,1
+0x0063faf4,4,,0x0063fa64,,chain,"{""ctor"": 3}",3,0x00534ed0,4,2
+0x0063fb04,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00534c10,4,1
+0x0063fb14,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00534cb0,4,2
+0x0063fb24,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00534d40,4,2
+0x0063fb34,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00535210,4,2
+0x0063fb44,4,,0x0063fa64,,chain,"{""ctor"": 1}",1,0x00534dd0,4,2
+0x0063fb54,3,,,,,,,,,
+0x0063fb60,3,,0x0063fb54,,chain,"{""ctor"": 4}",4,0x00538e60,3,2
+0x0063fb6c,3,,,,,,,,,
+0x0063fb78,3,,0x0063fb54,,chain,"{""ctor"": 4}",4,0x00538e60,3,2
+0x0063fb84,3,,0x0063fb54,,chain,"{""ctor"": 4}",4,0x00538e60,3,2
+0x0063fb90,3,,0x0063fb54,,chain,"{""ctor"": 10}",10,0x00538e60,3,2
+0x0063fb9c,3,,0x0063fb54,,chain,"{""ctor"": 1}",1,0x00538e60,3,2
+0x0063fba8,3,,0x0063fb9c,,chain,"{""ctor"": 1}",1,0x00538e60,3,2
+0x0063fbb4,3,,0x0063fb54,,chain,"{""ctor"": 8}",8,0x00538e60,3,2
+0x0063fbc0,3,,0x0063fb54,,chain,"{""ctor"": 5}",5,0x00538e60,3,2
+0x0063fbcc,3,,0x0063fb54,,chain,"{""ctor"": 1}",1,0x00538e60,3,2
+0x0063fbd8,3,,,,,,,,,
+0x0063fbe4,3,,,,,,,,,
+0x0063fbf0,3,,0x0063fb6c,,chain,"{""ctor"": 1}",1,0x00538e60,3,0
+0x0063fbfc,3,,0x0063fb54,,chain,"{""ctor"": 4}",4,0x00538e60,3,0
+0x0063fc08,3,,0x0063fb54,,chain,"{""ctor"": 4}",4,0x00538e60,3,0
+0x0063fc14,3,,,,,,,,,
+0x0063fc20,3,,0x0063fb54,,chain,"{""ctor"": 5}",5,0x00538e60,3,0
+0x0063fc2c,2,,,,,,,,,
+0x0063fc34,2,,0x0063fc2c,,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00537e60,2,0
+0x0063fc3c,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x0054ed30,9,8
+0x0063fc60,3,H3RecruitMgr,0x0063a99c,,chain,"{""ctor"": 13}",13,0x004a8290,3,0
+0x0063fc6c,9,,0x00642cac,H3BaseDlg,chain,"{""dtor"": 2, ""ctor"": 1}",3,0x00551b90,9,8
+0x0063fcf4,73,,0x0063cd00,,chain,"{""dtor"": 2, ""ctor"": 1}",3,0x005527d0,73,68
+0x0063fe20,25,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 5}",5,0x00401510,19,16
+0x0063fe84,28,,0x0063cb20,,chain,"{""dtor"": 6, ""ctor"": 2}",8,0x004ae820,10,7
+0x0063fef4,4,,0x0063ff04,,chain,"{""dtor"": 6}",4,0x004ae820,4,1
+0x0063ff04,4,,,,,,,,,
+0x0063ff14,7,,,,,,,,,
+0x0063ff30,14,,,,,,,,,
+0x0063ff68,14,,,,,,,,,
+0x0063ffa0,3,,0x0063a9a8,H3LoadedPcx16,chain,"{""ctor"": 3}",3,0x005577c0,3,2
+0x0063ffac,13,,0x0063cb48,,chain,"{""ctor"": 1}",1,0x00557c00,13,11
+0x0063ffec,3,,,,,,,,,
+0x00640014,1,H3ResourceBarPanel,0x00641334,H3DlgBasePanel,chain,"{""ctor"": 9, ""dtor"": 2}",11,0x00401510,1,0
+0x006400dc,13,,0x00644690,,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x0055d3d0,13,7
+0x00640118,3,,,,,,,,,
+0x00640158,7,,,,,,,,,
+0x00640174,7,,0x00640158,,chain,"{""ctor"": 1}",1,0x0055ee50,7,6
+0x006401d4,7,,,,,,,,,
+0x006401f0,7,,0x006401d4,,chain,"{""ctor"": 1}",1,0x0055f390,7,6
+0x00640528,14,,,,,,,,,
+0x00640560,14,,,,,,,,,
+0x00640598,14,,0x0063dc28,H3DlgDef,chain,"{""ctor"": 1}",1,0x00560330,14,12
+0x006405d0,14,,0x0063dc28,H3DlgDef,chain,"{""ctor"": 2}",2,0x00561f20,14,12
+0x00640608,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x0055fd80,15,10
+0x00640644,14,,0x0063dc28,H3DlgDef,chain,"{""ctor"": 2}",2,0x00566760,14,12
+0x0064067c,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x005654f0,15,11
+0x006406b8,3,H3WavFile,0x0063ffec,,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x0055c4b0,3,1
+0x006406c4,13,,0x00642c78,H3DlgItem,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00567290,13,9
+0x006406f8,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00567290,15,12
+0x00640734,15,,,,,,,,,
+0x00640770,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,4
+0x006407ac,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,4
+0x006407e8,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,3
+0x00640824,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,3
+0x00640860,15,,0x00640734,,chain,"{""ctor"": 3}",3,0x00573290,15,2
+0x0064089c,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,2
+0x006408d8,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,2
+0x00640914,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,4
+0x00640950,15,,0x00640734,,chain,"{""ctor"": 1}",1,0x00573290,15,4
+0x0064098c,13,,0x00642c78,H3DlgItem,chain,"{""ctor"": 9}",9,0x00567290,13,9
+0x006409c0,10,,0x0063cb20,,chain,"{""ctor"": 1}",1,0x00575430,10,8
+0x006409e8,13,,0x00642c78,H3DlgItem,chain,"{""ctor"": 3}",3,0x00575510,13,9
+0x00640a1c,13,,0x00642c78,H3DlgItem,chain,"{""ctor"": 2}",2,0x00575810,13,9
+0x00640a50,10,,0x0063cb20,,chain,"{""ctor"": 1}",1,0x00575a90,10,8
+0x00640a78,10,H3TownAlignmentDlg,0x0063cb20,,chain,"{""ctor"": 1}",1,0x00575e60,10,8
+0x00640aa0,10,,0x0063cb20,,chain,"{""ctor"": 1}",1,0x005764f0,10,8
+0x00640afc,3,,0x0063f9b0,,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00576f20,3,0
+0x00640b08,2,,,,,,,,,
+0x00640b10,25,,0x0063fe20,,chain,"{""ctor"": 1}",1,0x00579980,25,23
+0x00640b74,17,,0x00640d38,H3DlgScrollbar,chain,"{""ctor"": 1}",1,0x00579980,17,14
+0x00640bb8,3,,0x0063a9a8,H3LoadedPcx16,chain,"{""ctor"": 1}",1,0x00579980,3,2
+0x00640bc4,14,,0x00641d98,H3DlgText,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00579980,14,12
+0x00640bfc,19,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 1}",1,0x00579980,19,16
+0x00640c48,19,,0x00641d28,H3DlgEdit,chain,"{""ctor"": 1}",1,0x00579980,19,16
+0x00640c94,15,H3SelectScenarioDialog,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x00579980,15,10
+0x00640cd0,20,,0x0063ff04,,chain,"{""ctor"": 1}",1,0x00579980,4,1
+0x00640d20,3,,,,,,,,,
+0x00640d2c,3,,,,,,,,,
+0x00640d38,17,H3DlgScrollbar,0x00642c78,H3DlgItem,chain,"{""ctor"": 17, ""dtor"": 2}",19,0x00449cf0,13,4
+0x00640db4,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x0059c280,15,11
+0x00641334,1,H3DlgBasePanel,,,,,,,,
+0x00641338,27,,0x006413a4,,chain,"{""ctor"": 1}",1,0x005aaed0,27,25
+0x006413a4,27,,0x0063fe20,,chain,"{""ctor"": 1}",1,0x005aaed0,25,23
+0x00641410,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005aaed0,9,8
+0x00641434,3,H3SwapManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004aab90,3,0
+0x00641440,4,,0x0063ff04,,chain,"{""ctor"": 1}",1,0x005aeba0,4,2
+0x00641450,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x005b1b60,15,13
+0x00641c68,6,,,,,,,,,
+0x00641c80,6,,0x00641c68,,chain,"{""ctor"": 1}",1,0x005b3b50,6,0
+0x00641c98,6,,,,,,,,,
+0x00641cb0,17,H3DlgTextScrollbar,0x00640d38,H3DlgScrollbar,chain,"{""ctor"": 1}",1,0x005ba400,17,15
+0x00641cf4,13,H3DlgScrollableText,0x00642c78,H3DlgItem,chain,"{""ctor"": 6, ""dtor"": 2}",8,0x004591b0,13,8
+0x00641d28,19,H3DlgEdit,0x00641d98,H3DlgText,chain,"{""ctor"": 21, ""dtor"": 2}",23,0x00401510,14,8
+0x00641d74,3,,0x0063a9a8,H3LoadedPcx16,chain,"{""ctor"": 1}",1,0x005bbf20,3,2
+0x00641d80,3,,0x0063ffec,,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x0055be80,3,1
+0x00641d8c,3,,0x0063ffec,,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x0055c050,3,1
+0x00641d98,14,H3DlgText,0x00642c78,H3DlgItem,chain,"{""ctor"": 783, ""dtor"": 8}",791,0x00401510,13,8
+0x00641dd0,14,H3DlgTextPcx,0x00641d98,H3DlgText,chain,"{""ctor"": 9}",9,0x00401510,14,12
+0x00641e18,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005c2290,15,13
+0x00642708,3,H3TownManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004eded0,3,0
+0x00642714,9,,0x00642cac,H3BaseDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005c3cb0,9,8
+0x00642738,5,,0x0063ff04,,chain,"{""ctor"": 1}",1,0x005c6ba0,4,2
+0x0064274c,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 3, ""dtor"": 2}",5,0x004a8290,15,13
+0x00642788,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005ca3c0,15,13
+0x006427c4,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005cd160,15,13
+0x00642800,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 3, ""dtor"": 6}",9,0x005cf010,15,13
+0x0064283c,15,,0x00642800,,chain,"{""ctor"": 1}",1,0x005d1320,15,14
+0x00642878,15,,0x00642800,,chain,"{""ctor"": 1}",1,0x005d15e0,15,14
+0x006428b4,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005d1b40,15,13
+0x006428f0,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 3, ""dtor"": 2}",5,0x005d26d0,15,13
+0x0064292c,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005d5da0,15,13
+0x00642968,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005d7890,15,11
+0x006429a4,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005d3a20,15,13
+0x006429e0,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005dfdd0,15,13
+0x00642a1c,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005e1ea0,15,13
+0x00642a58,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005e3f10,15,13
+0x00642a94,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005e5f10,15,13
+0x00642ad0,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 2, ""dtor"": 2}",4,0x005e8460,15,13
+0x00642b88,14,,,,,,,,,
+0x00642bc0,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1}",1,0x005efcf0,15,10
+0x00642bfc,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 5, ""dtor"": 2}",7,0x004689f0,15,13
+0x00642c3c,15,,0x00639688,H3NetworkDlg,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x005fadc0,15,13
+0x00642c78,13,H3DlgItem,,,,,,,,
+0x00642cac,9,H3BaseDlg,,,,,,,,
+0x00642cd0,14,H3ExtendedDlg,0x00642cac,H3BaseDlg,h3api,"{""h3api_direct"": true}",0,,9,7
+0x00642d08,11,,,,,,,,,
+0x00642d34,3,H3WindowManager,0x0063a99c,,chain,"{""ctor"": 2}",2,0x004eded0,3,0
+0x00644584,3,,0x00644d18,,chain,"{""ctor"": 1}",1,0x0060a26b,2,0
+0x006445a4,3,,0x00644d18,,chain,"{""dtor"": 2}",2,0x00404660,2,0
+0x006445b4,3,,,,,,,,,
+0x006445e4,3,,0x00644d18,,chain,"{""ctor"": 1}",1,0x0060a432,2,0
+0x00644628,3,,0x00644d18,,chain,"{""dtor"": 3, ""ctor"": 3}",6,0x0041bf60,2,0
+0x00644638,1,,,,,,,,,
+0x00644658,13,,0x00644690,,chain,"{""ctor"": 1}",1,0x004889e0,13,7
+0x00644690,13,,,,,,,,,
+0x006446c8,1,,,,,,,,,
+0x006446e0,1,,,,,,,,,
+0x006446e8,1,,,,,,,,,
+0x006446f0,7,,,,,,,,,
+0x00644710,6,,0x006446e8,,chain,"{""dtor"": 2}",2,0x00455d80,1,0
+0x0064472c,7,,,,,,,,,
+0x0064474c,10,,,,,,,,,
+0x00644778,5,,0x006446e8,,chain,"{""dtor"": 2}",2,0x00515fa0,1,0
+0x00644790,3,,0x00644d18,,chain,"{""dtor"": 2, ""ctor"": 2}",4,0x00453e30,2,1
+0x006447f8,13,,0x00644690,,chain,"{""ctor"": 1, ""dtor"": 2}",3,0x004889e0,13,4
+0x00644840,1,,,,,,,,,
+0x00644858,13,,,,,,,,,
+0x00644890,13,,,,,,,,,
+0x006448dc,3,,0x00644d18,,chain,"{""ctor"": 3}",3,0x0060d4c2,2,1
+0x006448ec,7,,,,,,,,,
+0x0064490c,2,,0x006446e8,,chain,"{""dtor"": 2}",2,0x0060f4c1,1,0
+0x00644918,7,,0x006446e8,,chain,"{""dtor"": 2}",2,0x0060f5b6,1,0
+0x00644938,10,,,,,,,,,
+0x00644964,10,,,,,,,,,
+0x00644990,3,,,,,,,,,
+0x006449a0,3,,,,,,,,,
+0x006449b0,4,,0x006446e8,,chain,"{""dtor"": 2}",2,0x0060f53f,1,0
+0x006449c4,4,,,,,,,,,
+0x006449d8,6,,0x006446e8,,chain,"{""dtor"": 2}",2,0x0060f4f7,1,0
+0x006449f4,7,,,,,,,,,
+0x00644a14,10,,,,,,,,,
+0x00644a40,13,,0x006446e8,,chain,"{""dtor"": 2}",2,0x0060f485,1,0
+0x00644aa4,10,,0x006446e8,,chain,"{""dtor"": 2}",2,0x0060f5fa,1,0
+0x00644c18,2,,0x006446e8,,chain,"{""dtor"": 2}",2,0x00614322,1,0
+0x00644c24,7,,0x006446e8,,chain,"{""dtor"": 2}",2,0x006142e3,1,0
+0x00644c44,10,,,,,,,,,
+0x00644c70,10,,,,,,,,,
+0x00644c9c,3,,,,,,,,,
+0x00644cac,3,,,,,,,,,
+0x00644cbc,4,,0x006446e8,,chain,"{""dtor"": 2}",2,0x00614288,1,0
+0x00644cd0,4,,,,,,,,,
+0x00644ce4,10,,0x006446e8,,chain,"{""dtor"": 2}",2,0x0061435d,1,0
+0x00644d10,1,,,,,,,,,
+0x00644d18,2,,,,,,,,,

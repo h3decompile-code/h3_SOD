@@ -1,0 +1,529 @@
+h3::H3ARGB888
+h3::H3ActivePlayer
+h3::H3ActivePlayerBitset
+h3::H3AdjacentSquares
+h3::H3AdventureManager
+h3::H3AdventureMgrDlg
+h3::H3AdveventText
+h3::H3Allocator
+h3::H3AnimationSpeed
+h3::H3Army
+h3::H3Army::iterator
+h3::H3Artifact
+h3::H3ArtifactCount
+h3::H3ArtifactMerchant
+h3::H3ArtifactSetup
+h3::H3AutoPtr<char>
+h3::H3AutoSolo
+h3::H3BaseDlg
+h3::H3BasePalette565
+h3::H3BasePalette888
+h3::H3BattleOptionsDlg
+h3::H3BattleShadowHexes
+h3::H3BigFont
+h3::H3BinaryLoader<struct h3::H3LoadedDef>
+h3::H3BinaryLoader<struct h3::H3LoadedPcx>
+h3::H3BinaryLoader<struct h3::H3WavFile>
+h3::H3BitMode
+h3::H3Bitfield
+h3::H3Bitfield::reference
+h3::H3Bitmap
+h3::H3Bitset<141>
+h3::H3Bitset<145>
+h3::H3Bitset<48>
+h3::H3Bitset<70>
+h3::H3BlackMarket
+h3::H3BlueMask
+h3::H3Boat
+h3::H3BootsOfSpeedBonus
+h3::H3BuildingsBitfield
+h3::H3ButtonWav
+h3::H3CalliFont
+h3::H3CastleEvent
+h3::H3CastleName
+h3::H3CmpBonusArtifact
+h3::H3CmpBonusBuilding
+h3::H3CmpBonusBuildingsNames
+h3::H3CmpBonusCreatures
+h3::H3CmpBonusPrimarySkill
+h3::H3CmpBonusResources
+h3::H3CmpBonusSecondarySkill
+h3::H3CmpBonusSpell
+h3::H3CmpBonusSpellScroll
+h3::H3CmpHeader
+h3::H3CmpHeroCrossoverOptions
+h3::H3CmpHeroCrossoverOptions::CrossoverHeroes
+h3::H3CmpInfo
+h3::H3CmpPrologue
+h3::H3CmpScenarioHeader
+h3::H3CmpScenarioInfo
+h3::H3CmpStartBoni
+h3::H3CmpStartingBonusDetails
+h3::H3CmpStartingBonusDetails::VTable
+h3::H3CmpStartingBonusOption
+h3::H3CmpStartingHeroOption
+h3::H3CmpStartingHeroOption::StartingHeroes
+h3::H3CmpStartingOptionsBase
+h3::H3CmpStartingOptionsBase::VTable
+h3::H3CmpVideo
+h3::H3CmpVoiceover
+h3::H3CombatBottomPanel
+h3::H3CombatCreature
+h3::H3CombatDlg
+h3::H3CombatHeroPanel
+h3::H3CombatManager
+h3::H3CombatManager::TownTowerLoaded
+h3::H3CombatMonsterPanel
+h3::H3CombatSquare
+h3::H3ComboArtifactSetup
+h3::H3Creature
+h3::H3CreatureAnimation
+h3::H3CreatureAnimation::H3MissileOffets
+h3::H3CreatureBank
+h3::H3CreatureBankSetup
+h3::H3CreatureBankState
+h3::H3CreatureCount
+h3::H3CreatureInfoDlg
+h3::H3CreatureInformation
+h3::H3CreatureSlot16
+h3::H3CurrentAnimationSpeed
+h3::H3CurrentPlayerID
+h3::H3CustomHeroData
+h3::H3DLL
+h3::H3DataPath
+h3::H3DefFrame
+h3::H3DialogHero
+h3::H3Diplomacy
+h3::H3DirectoryChanger
+h3::H3DirectoryTraveler
+h3::H3DirectoryTraveler::iterator
+h3::H3Dlg
+h3::H3DlgBasePanel
+h3::H3DlgCaptionButton
+h3::H3DlgCustomButton
+h3::H3DlgDef
+h3::H3DlgDefButton
+h3::H3DlgEdit
+h3::H3DlgFrame
+h3::H3DlgHighlightable
+h3::H3DlgHighlightable::Highlighter
+h3::H3DlgHintBar
+h3::H3DlgItem
+h3::H3DlgPcx
+h3::H3DlgPcx16
+h3::H3DlgScrollableText
+h3::H3DlgScrollbar
+h3::H3DlgText
+h3::H3DlgTextPcx
+h3::H3DlgTextScrollbar
+h3::H3DlgTransparentItem
+h3::H3DlgVTable
+h3::H3DwellingBuildingCosts
+h3::H3DwellingNames1
+h3::H3DwellingNames4
+h3::H3Encoding
+h3::H3EquestriansGlovesBonus
+h3::H3Event
+h3::H3ExecutiveMgr
+h3::H3ExtendedDlg
+h3::H3FastMap<struct h3::H3MapItem>
+h3::H3FastMap<struct h3::H3PathNode>
+h3::H3FastMap<struct h3::H3RmgMapItem>
+h3::H3FastMap<struct h3::H3TileVision>
+h3::H3FastMap<unsigned short>
+h3::H3File
+h3::H3Fnt
+h3::H3Fnt::FntCharacter
+h3::H3Font
+h3::H3Font::FontSpacing
+h3::H3GZStream
+h3::H3GameEdgeHorizontal
+h3::H3GameEdgeVertical
+h3::H3GameHeight
+h3::H3GamePalette
+h3::H3GameWidth
+h3::H3Garrison
+h3::H3GarrisonInterface
+h3::H3GeneralText
+h3::H3Generator
+h3::H3GlobalEvent
+h3::H3GlobalObjectSettings
+h3::H3GreenMask
+h3::H3GzFile
+h3::H3GzInflateBuf
+h3::H3GzInflateBufFile
+h3::H3HSV
+h3::H3HeldArtifact
+h3::H3Hero
+h3::H3HeroCount
+h3::H3HeroDefaultBiography
+h3::H3HeroInfo
+h3::H3HeroInfo::StartingCreatures
+h3::H3HeroPlaceholder
+h3::H3HeroRetreated
+h3::H3HeroSpecialty
+h3::H3HeroSurrendered
+h3::H3HiScoreDlg
+h3::H3HiScoreManager
+h3::H3HiScoreManager::Entry
+h3::H3HumanID
+h3::H3Hwnd
+h3::H3IndexVector
+h3::H3Ini
+h3::H3Ini::iterator
+h3::H3IniLine
+h3::H3IniSection
+h3::H3IniSection::iterator
+h3::H3InputManager
+h3::H3InputManager::InputMessages
+h3::H3Instance
+h3::H3IsCampaignGame
+h3::H3Lighthouse
+h3::H3LoadedDef
+h3::H3LoadedDef::DefGroup
+h3::H3LoadedMsk
+h3::H3LoadedPcx
+h3::H3LoadedPcx16
+h3::H3LoadedPcx16::SimpleFrameRegion::__l2::Frames
+h3::H3LoadedPcx24
+h3::H3Lod
+h3::H3LodItem
+h3::H3LossCondition
+h3::H3MagicAnimation
+h3::H3Main
+h3::H3Main::Date
+h3::H3Main::Grail
+h3::H3MainSetup
+h3::H3Manager
+h3::H3Manager::ManagerVTable
+h3::H3Map<struct h3::H3MapItem>
+h3::H3Map<struct h3::H3PathNode>
+h3::H3Map<struct h3::H3RmgMapItem>
+h3::H3Map<struct h3::H3TileVision>
+h3::H3Map<unsigned short>
+h3::H3MapArtifact
+h3::H3MapInfo
+h3::H3MapItem
+h3::H3MapResource
+h3::H3MapScroll
+h3::H3MapSize
+h3::H3MapitemArtifact
+h3::H3MapitemBlackMarket
+h3::H3MapitemBoat
+h3::H3MapitemCampfire
+h3::H3MapitemCorpse
+h3::H3MapitemCreatureBank
+h3::H3MapitemEvent
+h3::H3MapitemFlotsam
+h3::H3MapitemFountainFortune
+h3::H3MapitemGarrison
+h3::H3MapitemGenerator
+h3::H3MapitemHero
+h3::H3MapitemLeanTo
+h3::H3MapitemLearningStone
+h3::H3MapitemLighthouse
+h3::H3MapitemMagicShrine
+h3::H3MapitemMagicSpring
+h3::H3MapitemMine
+h3::H3MapitemMonolith
+h3::H3MapitemMonster
+h3::H3MapitemMysticGarden
+h3::H3MapitemObelisk
+h3::H3MapitemOceanBottle
+h3::H3MapitemPandorasBox
+h3::H3MapitemPrison
+h3::H3MapitemPyramid
+h3::H3MapitemQuestGuard
+h3::H3MapitemRefugeeCamp
+h3::H3MapitemResource
+h3::H3MapitemScholar
+h3::H3MapitemScroll
+h3::H3MapitemSeaChest
+h3::H3MapitemSeerHut
+h3::H3MapitemShipwreckSurvivor
+h3::H3MapitemShipyard
+h3::H3MapitemSign
+h3::H3MapitemTown
+h3::H3MapitemTreasureChest
+h3::H3MapitemTreeOfKnowledge
+h3::H3MapitemUniversity
+h3::H3MapitemWagon
+h3::H3MapitemWarriorsTomb
+h3::H3MapitemWaterMill
+h3::H3MapitemWindmill
+h3::H3MapitemWitchHut
+h3::H3MediumFont
+h3::H3Messagebox
+h3::H3Mine
+h3::H3MineNames
+h3::H3Module
+h3::H3Monster
+h3::H3MouseManager
+h3::H3MouseManager::Cursor
+h3::H3Msg
+h3::H3Msk
+h3::H3Msk::Msk
+h3::H3NecklaceOceanGuidanceBonus
+h3::H3Network
+h3::H3NetworkDlg
+h3::H3NeutralBuildingCosts
+h3::H3ObjectAllocator<char *>
+h3::H3ObjectAllocator<char>
+h3::H3ObjectAllocator<class h3::H3IniLine *>
+h3::H3ObjectAllocator<class h3::H3IniLine>
+h3::H3ObjectAllocator<class h3::H3IniSection>
+h3::H3ObjectAllocator<int>
+h3::H3ObjectAllocator<struct h3::H3DefFrame>
+h3::H3ObjectAllocator<struct h3::H3DlgCaptionButton>
+h3::H3ObjectAllocator<struct h3::H3DlgCustomButton>
+h3::H3ObjectAllocator<struct h3::H3DlgDef>
+h3::H3ObjectAllocator<struct h3::H3DlgDefButton>
+h3::H3ObjectAllocator<struct h3::H3DlgEdit>
+h3::H3ObjectAllocator<struct h3::H3DlgFrame>
+h3::H3ObjectAllocator<struct h3::H3DlgHighlightable::Highlighter>
+h3::H3ObjectAllocator<struct h3::H3DlgItem *>
+h3::H3ObjectAllocator<struct h3::H3DlgPcx16>
+h3::H3ObjectAllocator<struct h3::H3DlgPcx>
+h3::H3ObjectAllocator<struct h3::H3DlgScrollableText>
+h3::H3ObjectAllocator<struct h3::H3DlgScrollbar>
+h3::H3ObjectAllocator<struct h3::H3DlgText>
+h3::H3ObjectAllocator<struct h3::H3DlgTextPcx>
+h3::H3ObjectAllocator<struct h3::H3DlgTransparentItem>
+h3::H3ObjectAllocator<struct h3::H3LoadedPcx16>
+h3::H3ObjectAllocator<struct h3::H3LoadedPcx24>
+h3::H3ObjectAllocator<struct h3::H3LoadedPcx>
+h3::H3ObjectAllocator<struct h3::H3Point>
+h3::H3ObjectAllocator<struct h3::H3RmgObject *>
+h3::H3ObjectAllocator<struct h3::H3RmgObjectGenerator *>
+h3::H3ObjectAllocator<struct h3::H3RmgObjectProperties * *>
+h3::H3ObjectAllocator<struct h3::H3RmgObjectProperties>
+h3::H3ObjectAllocator<struct h3::H3RmgTemplate *>
+h3::H3ObjectAllocator<struct h3::H3RmgZoneGenerator *>
+h3::H3ObjectAllocator<struct h3::H3String>
+h3::H3ObjectAllocator<unsigned char>
+h3::H3ObjectAllocator<wchar_t>
+h3::H3ObjectAttributes
+h3::H3ObjectDetails
+h3::H3ObjectDraw
+h3::H3ObjectMask
+h3::H3ObjectMask::iterator
+h3::H3ObjectName
+h3::H3Obstacle
+h3::H3ObstacleInfo
+h3::H3OceanBottle
+h3::H3OracleDlg
+h3::H3POINT
+h3::H3Palette32
+h3::H3Palette565
+h3::H3Palette888
+h3::H3PandorasBox
+h3::H3Path
+h3::H3Path::iterator
+h3::H3PathNode
+h3::H3Pathfinder
+h3::H3Pathfinder::BattleHexes
+h3::H3PictureCategories
+h3::H3Player
+h3::H3PlayerAttributes
+h3::H3PlayerColor
+h3::H3PlayersBitfield
+h3::H3PlayersBitfield32
+h3::H3PlayersInfo
+h3::H3PlayersPalette
+h3::H3Point
+h3::H3Position
+h3::H3PrimarySkillName
+h3::H3PrimarySkills
+h3::H3Protect
+h3::H3PuzzleCoordinates
+h3::H3PuzzlePiecesOrder
+h3::H3Quest
+h3::H3Quest::QuestData
+h3::H3Quest::QuestVTable
+h3::H3Quest::QuestVector
+h3::H3QuestGuard
+h3::H3QuestsText
+h3::H3RGB555
+h3::H3RGB565
+h3::H3RGB888
+h3::H3Random
+h3::H3Random::SeedRestore
+h3::H3Random::ThreadLocalSingleton
+h3::H3RandomDwelling
+h3::H3RandomSignText
+h3::H3RecruitMgr
+h3::H3RedMask
+h3::H3ResourceBarPanel
+h3::H3ResourceItem
+h3::H3ResourceItem::ResourceItemVTable
+h3::H3ResourceItemData
+h3::H3ResourceManager
+h3::H3ResourceManager::AddItem::__l2::returnValues
+h3::H3ResourceName
+h3::H3Resources
+h3::H3RmgGroundTile
+h3::H3RmgGroundTileData
+h3::H3RmgLocalMap
+h3::H3RmgMap
+h3::H3RmgMapInfo
+h3::H3RmgMapItem
+h3::H3RmgMovementCost
+h3::H3RmgObject
+h3::H3RmgObject::VTable
+h3::H3RmgObjectGenerator
+h3::H3RmgObjectGenerator::VTable
+h3::H3RmgObjectMonster
+h3::H3RmgObjectProperties
+h3::H3RmgObjectPropsRef
+h3::H3RmgObjectSeer
+h3::H3RmgObjectTown
+h3::H3RmgParameters
+h3::H3RmgRandomMapGenerator
+h3::H3RmgTemplate
+h3::H3RmgZone
+h3::H3RmgZone::Treasure
+h3::H3RmgZoneConnection
+h3::H3RmgZoneData
+h3::H3RmgZoneGenerator
+h3::H3ScenarioHeroInfo
+h3::H3ScenarioMapInformation
+h3::H3ScenarioPlayer
+h3::H3ScreenChat
+h3::H3ScreenChat::ChatEntry
+h3::H3ScreenChat::UnkEntry
+h3::H3ScreenchatEdit
+h3::H3SeaCaptainsHatBonus
+h3::H3SecondarySkill
+h3::H3SecondarySkillLevel
+h3::H3SecondarySkillText
+h3::H3SeerHut
+h3::H3SeersText
+h3::H3SelectScenarioDialog
+h3::H3Set<char,0>
+h3::H3Set<struct h3::H3MapHeroInfo,0>
+h3::H3Set<struct h3::H3ResourceItemData,6940164>
+h3::H3Set<struct h3::H3ResourceItemData,6940164>::Node
+h3::H3Set<struct h3::H3ResourceItemData,6940164>::iterator
+h3::H3SetupHero
+h3::H3SetupTown
+h3::H3Signpost
+h3::H3SimulatedCombat
+h3::H3SimulatedCreature
+h3::H3SimulatedHero
+h3::H3SimulatedSpell
+h3::H3SmallFont
+h3::H3SoundManager
+h3::H3SpecialBuildingCosts
+h3::H3Spell
+h3::H3SpellCastInfo
+h3::H3SpellCount
+h3::H3SpellData
+h3::H3SpellbookText
+h3::H3SpellbookText::TextPair
+h3::H3SpreadSheet
+h3::H3StablesBonus
+h3::H3Stream
+h3::H3String
+h3::H3SwapManager
+h3::H3TentColors
+h3::H3TerrainBitfield
+h3::H3TerrainName
+h3::H3TextDlgMaxHeight
+h3::H3TextDlgMaxWidth
+h3::H3TextFile
+h3::H3TextTable
+h3::H3TextTable::iterator
+h3::H3TileVision
+h3::H3TinyFont
+h3::H3Town
+h3::H3TownAlignmentDlg
+h3::H3TownCount
+h3::H3TownCreatureTypes
+h3::H3TownCreatureTypes::iterator
+h3::H3TownDependencies
+h3::H3TownDialog
+h3::H3TownFortifications
+h3::H3TownManager
+h3::H3TownManager::BuildingDrawInfo
+h3::H3TownNames
+h3::H3TownsBitfield
+h3::H3TurnTimer
+h3::H3Uncopyable
+h3::H3UniquePtr<char,struct h3::H3ObjectAllocator<char> >
+h3::H3UniquePtr<unsigned char,struct h3::H3ObjectAllocator<unsigned char> >
+h3::H3UniquePtr<wchar_t,struct h3::H3ObjectAllocator<wchar_t> >
+h3::H3University
+h3::H3ValidCatapultTargets
+h3::H3Vector<char *>
+h3::H3Vector<char const *>
+h3::H3Vector<char>
+h3::H3Vector<class h3::H3IniLine *>
+h3::H3Vector<class h3::H3IniLine>
+h3::H3Vector<class h3::H3IniSection>
+h3::H3Vector<int>
+h3::H3Vector<struct h3::H3BlackMarket>
+h3::H3Vector<struct h3::H3Boat>
+h3::H3Vector<struct h3::H3CastleEvent>
+h3::H3Vector<struct h3::H3CmpHeroCrossoverOptions::CrossoverHeroes>
+h3::H3Vector<struct h3::H3CmpScenarioHeader *>
+h3::H3Vector<struct h3::H3CmpScenarioInfo>
+h3::H3Vector<struct h3::H3CmpStartingBonusDetails *>
+h3::H3Vector<struct h3::H3CmpStartingHeroOption::StartingHeroes>
+h3::H3Vector<struct h3::H3CombatCreature *>
+h3::H3Vector<struct h3::H3CreatureBank>
+h3::H3Vector<struct h3::H3CustomHeroData>
+h3::H3Vector<struct h3::H3DlgHighlightable::Highlighter>
+h3::H3Vector<struct h3::H3DlgItem *>
+h3::H3Vector<struct h3::H3DlgText *>
+h3::H3Vector<struct h3::H3Garrison>
+h3::H3Vector<struct h3::H3Generator>
+h3::H3Vector<struct h3::H3GlobalEvent>
+h3::H3Vector<struct h3::H3HeroPlaceholder *>
+h3::H3Vector<struct h3::H3LoadedDef *>
+h3::H3Vector<struct h3::H3MapArtifact>
+h3::H3Vector<struct h3::H3Mine>
+h3::H3Vector<struct h3::H3Monster>
+h3::H3Vector<struct h3::H3ObjectAttributes>
+h3::H3Vector<struct h3::H3ObjectDetails>
+h3::H3Vector<struct h3::H3ObjectDraw>
+h3::H3Vector<struct h3::H3Obstacle>
+h3::H3Vector<struct h3::H3PandorasBox>
+h3::H3Vector<struct h3::H3PictureCategories>
+h3::H3Vector<struct h3::H3Point>
+h3::H3Vector<struct h3::H3Position>
+h3::H3Vector<struct h3::H3Quest *>
+h3::H3Vector<struct h3::H3QuestGuard>
+h3::H3Vector<struct h3::H3RandomDwelling>
+h3::H3Vector<struct h3::H3RmgObject *>
+h3::H3Vector<struct h3::H3RmgObjectGenerator *>
+h3::H3Vector<struct h3::H3RmgObjectProperties * *>
+h3::H3Vector<struct h3::H3RmgObjectProperties>
+h3::H3Vector<struct h3::H3RmgTemplate *>
+h3::H3Vector<struct h3::H3RmgZone *>
+h3::H3Vector<struct h3::H3RmgZoneConnection>
+h3::H3Vector<struct h3::H3RmgZoneGenerator *>
+h3::H3Vector<struct h3::H3ScenarioMapInformation>
+h3::H3Vector<struct h3::H3SecondarySkill>
+h3::H3Vector<struct h3::H3SeerHut>
+h3::H3Vector<struct h3::H3SetupTown>
+h3::H3Vector<struct h3::H3Signpost>
+h3::H3Vector<struct h3::H3SimulatedCreature>
+h3::H3Vector<struct h3::H3String *>
+h3::H3Vector<struct h3::H3String>
+h3::H3Vector<struct h3::H3Town>
+h3::H3Vector<struct h3::H3University>
+h3::H3Vector<struct h3::H3Vector<char const *> *>
+h3::H3Vector<struct h3::H3Vector<struct h3::H3Hero> >
+h3::H3Vector<unsigned int>
+h3::H3Version
+h3::H3VictoryCondition
+h3::H3WString
+h3::H3WallSection
+h3::H3WavFile
+h3::H3WindowManager
+h3::H3ZStream
+h3::HDDlg
+h3::HDIni
+h3::HDIni::iterator
+h3::HDIniEntry
+h3::SODSP_MapMonster

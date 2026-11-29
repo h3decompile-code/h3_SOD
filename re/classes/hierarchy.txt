@@ -1,0 +1,350 @@
+0x0063a6a0 [2] 
+  0x0063a6c4 [2]    (votes 1, shared 1)
+  0x0063a6ec [2]    (votes 1, shared 1)
+  0x0063a6f4 [2]    (votes 1, shared 1)
+  0x0063a744 [2]    (votes 1, shared 1)
+0x0063a99c [3] 
+  0x00639658 [3] H3AdventureManager   (votes 2, shared 0)
+  0x0063c3c8 [3] H3CombatManager   (votes 2, shared 0)
+  0x0063db6c [3] H3HiScoreManager   (votes 2, shared 0)
+  0x0063edf0 [3] H3InputManager   (votes 2, shared 0)
+  0x0063ee48 [3] H3SoundManager   (votes 2, shared 0)
+  0x0063f018 [4] H3MouseManager   (votes 2, shared 0)
+  0x0063fc60 [3] H3RecruitMgr   (votes 13, shared 0)
+  0x00641434 [3] H3SwapManager   (votes 2, shared 0)
+  0x00642708 [3] H3TownManager   (votes 2, shared 0)
+  0x00642d34 [3] H3WindowManager   (votes 2, shared 0)
+0x0063c938 [13] 
+  0x0063c96c [13] H3CmpStartingBonusOption   (votes 3, shared 3)
+  0x0063cab8 [13] H3CmpHeroCrossoverOptions   (votes 1, shared 1)
+0x0063caa0 [3] 
+  0x0063d72c [3]    (votes 4, shared 0)
+  0x0063f254 [3]    (votes 2, shared 0)
+0x0063cc08 [62] 
+  0x0063cd00 [73]    (votes 6, shared 60)
+    0x0063fcf4 [73]    (votes 3, shared 68)
+0x0063ce54 [6] 
+  0x0063ce6c [6]    (votes 2, shared 0)
+    0x0063ce84 [6]    (votes 1, shared 4)
+  0x0063ce9c [6]    (votes 1, shared 0)
+  0x0063ceb4 [6]    (votes 1, shared 0)
+  0x0063cecc [6]    (votes 2, shared 0)
+    0x0063cee4 [6]    (votes 1, shared 1)
+  0x0063cefc [6]    (votes 1, shared 0)
+  0x0063cf14 [6]    (votes 2, shared 0)
+    0x0063cf2c [6]    (votes 1, shared 1)
+  0x0063cf5c [6]    (votes 3, shared 0)
+0x0063f260 [2] 
+  0x0063d4e8 [2]    (votes 1, shared 0)
+0x0063f9b0 [3] 
+  0x00640afc [3]    (votes 3, shared 0)
+0x0063f9bc [7] 
+  0x0063f9d8 [14]    (votes 3, shared 0)
+0x0063fa64 [4] 
+  0x0063fa74 [4]    (votes 1, shared 2)
+  0x0063fa84 [4]    (votes 2, shared 2)
+  0x0063fa94 [4]    (votes 3, shared 2)
+  0x0063faa4 [4]    (votes 1, shared 2)
+  0x0063fab4 [4]    (votes 2, shared 2)
+  0x0063fac4 [4]    (votes 4, shared 2)
+  0x0063fad4 [4]    (votes 1, shared 2)
+  0x0063fae4 [4]    (votes 5, shared 1)
+  0x0063faf4 [4]    (votes 3, shared 2)
+  0x0063fb04 [4]    (votes 1, shared 1)
+  0x0063fb14 [4]    (votes 1, shared 2)
+  0x0063fb24 [4]    (votes 1, shared 2)
+  0x0063fb34 [4]    (votes 1, shared 2)
+  0x0063fb44 [4]    (votes 1, shared 2)
+0x0063fb54 [3] 
+  0x0063fb60 [3]    (votes 4, shared 2)
+  0x0063fb78 [3]    (votes 4, shared 2)
+  0x0063fb84 [3]    (votes 4, shared 2)
+  0x0063fb90 [3]    (votes 10, shared 2)
+  0x0063fb9c [3]    (votes 1, shared 2)
+    0x0063fba8 [3]    (votes 1, shared 2)
+  0x0063fbb4 [3]    (votes 8, shared 2)
+  0x0063fbc0 [3]    (votes 5, shared 2)
+  0x0063fbcc [3]    (votes 1, shared 2)
+  0x0063fbfc [3]    (votes 4, shared 0)
+  0x0063fc08 [3]    (votes 4, shared 0)
+  0x0063fc20 [3]    (votes 5, shared 0)
+0x0063fb6c [3] 
+  0x0063fbf0 [3]    (votes 1, shared 0)
+0x0063fc2c [2] 
+  0x0063fc34 [2]    (votes 3, shared 0)
+0x0063ff04 [4] 
+  0x00639664 [5]    (votes 1, shared 2)
+  0x0063fef4 [4]    (votes 4, shared 1)
+  0x00640cd0 [20]    (votes 1, shared 1)
+  0x00641440 [4]    (votes 1, shared 2)
+  0x00642738 [5]    (votes 1, shared 2)
+0x0063ffec [3] 
+  0x0063a9a8 [3] H3LoadedPcx16   (votes 23, shared 1)
+    0x0063ffa0 [3]    (votes 3, shared 2)
+    0x00640bb8 [3]    (votes 1, shared 2)
+    0x00641d74 [3]    (votes 1, shared 2)
+  0x0063a9d4 [3] H3LoadedPcx24   (votes 4, shared 1)
+  0x0063a9f4 [4] H3LoadedPcx   (votes 4, shared 1)
+  0x0063c690 [3]    (votes 4, shared 0)
+  0x0063c69c [3]    (votes 6, shared 1)
+  0x0063d5d4 [3]    (votes 4, shared 1)
+  0x0063f358 [3]    (votes 21, shared 1)
+  0x0063f364 [3]    (votes 12, shared 1)
+  0x006406b8 [3] H3WavFile   (votes 4, shared 1)
+  0x00641d80 [3]    (votes 4, shared 1)
+  0x00641d8c [3]    (votes 4, shared 1)
+0x00640158 [7] 
+  0x00640174 [7]    (votes 1, shared 6)
+0x006401d4 [7] 
+  0x006401f0 [7]    (votes 1, shared 6)
+0x00640734 [15] 
+  0x00640770 [15]    (votes 1, shared 4)
+  0x006407ac [15]    (votes 1, shared 4)
+  0x006407e8 [15]    (votes 1, shared 3)
+  0x00640824 [15]    (votes 1, shared 3)
+  0x00640860 [15]    (votes 3, shared 2)
+  0x0064089c [15]    (votes 1, shared 2)
+  0x006408d8 [15]    (votes 1, shared 2)
+  0x00640914 [15]    (votes 1, shared 4)
+  0x00640950 [15]    (votes 1, shared 4)
+0x00641334 [1] H3DlgBasePanel
+  0x0063aae4 [2]    (votes 30, shared 0)
+    0x0063aaec [2]    (votes 2, shared 0)
+    0x0063aafc [2]    (votes 2, shared 1)
+    0x0063ab04 [2]    (votes 2, shared 1)
+    0x0063ab0c [2]    (votes 2, shared 1)
+    0x0063ab14 [2]    (votes 2, shared 1)
+    0x0063ab1c [2]    (votes 2, shared 1)
+    0x0063ab24 [2]    (votes 2, shared 0)
+  0x0063c3f0 [4]    (votes 12, shared 0)
+    0x0063c400 [4]    (votes 3, shared 2)
+    0x0063c410 [4]    (votes 2, shared 2)
+  0x0063c420 [1]    (votes 5, shared 0)
+  0x0063c424 [1]    (votes 7, shared 0)
+  0x00640014 [1] H3ResourceBarPanel   (votes 11, shared 0)
+0x00641c68 [6] 
+  0x00641c80 [6]    (votes 1, shared 0)
+0x00642c78 [13] H3DlgItem
+  0x0063aa04 [14] H3DlgTransparentItem   (votes 38, shared 9)
+  0x0063aa3c [14] H3DlgFrame   (votes 13, shared 9)
+    0x0063ee10 [14]    (votes 1, shared 12)
+  0x0063aa74 [14] H3DlgPcx   (votes 301, shared 7)
+  0x0063aaac [14] H3DlgPcx16   (votes 10, shared 7)
+  0x0063ab34 [13] H3DlgDefButton   (votes 316, shared 5)
+    0x0063ab68 [13] H3DlgCaptionButton   (votes 10, shared 11)
+    0x0063ab9c [13] H3DlgCustomButton   (votes 29, shared 11)
+  0x0063dc28 [14] H3DlgDef   (votes 654, shared 7)
+    0x00640598 [14]    (votes 1, shared 12)
+    0x006405d0 [14]    (votes 2, shared 12)
+    0x00640644 [14]    (votes 2, shared 12)
+  0x006406c4 [13]    (votes 3, shared 9)
+  0x0064098c [13]    (votes 9, shared 9)
+  0x006409e8 [13]    (votes 3, shared 9)
+  0x00640a1c [13]    (votes 2, shared 9)
+  0x00640d38 [17] H3DlgScrollbar   (votes 19, shared 4)
+    0x00640b74 [17]    (votes 1, shared 14)
+    0x00641cb0 [17] H3DlgTextScrollbar   (votes 1, shared 15)
+  0x00641cf4 [13] H3DlgScrollableText   (votes 8, shared 8)
+  0x00641d98 [14] H3DlgText   (votes 791, shared 8)
+    0x00640bc4 [14]    (votes 3, shared 12)
+    0x00641d28 [19] H3DlgEdit   (votes 23, shared 8)
+      0x0063dbd4 [21]    (votes 2, shared 16)
+      0x0063f044 [19]    (votes 1, shared 17)
+      0x0063f120 [21]    (votes 3, shared 16)
+      0x0063f174 [21]    (votes 3, shared 16)
+      0x0063f200 [21]    (votes 1, shared 15)
+      0x0063fe20 [25]    (votes 5, shared 16)
+        0x00639558 [27]    (votes 1, shared 22)
+        0x0063c49c [27]    (votes 1, shared 21)
+        0x00640b10 [25]    (votes 1, shared 23)
+        0x006413a4 [27]    (votes 1, shared 23)
+          0x00641338 [27]    (votes 1, shared 25)
+      0x00640bfc [19]    (votes 1, shared 16)
+      0x00640c48 [19]    (votes 1, shared 16)
+    0x00641dd0 [14] H3DlgTextPcx   (votes 9, shared 12)
+0x00642cac [9] H3BaseDlg
+  0x006395c4 [9] H3AdventureMgrDlg   (votes 4, shared 5)
+  0x0063abe8 [9]    (votes 3, shared 7)
+  0x0063ac0c [9]    (votes 3, shared 8)
+  0x0063ac84 [9]    (votes 1, shared 8)
+  0x0063c428 [9] H3BattleOptionsDlg   (votes 3, shared 8)
+  0x0063c44c [9]    (votes 3, shared 6)
+  0x0063c508 [9]    (votes 4, shared 5)
+  0x0063c6dc [14]    (votes 2, shared 7)
+  0x0063cb20 [10]    (votes 27, shared 8)
+    0x0063f6bc [10]    (votes 5, shared 9)
+    0x0063fe84 [28]    (votes 8, shared 7)
+    0x006409c0 [10]    (votes 1, shared 8)
+    0x00640a50 [10]    (votes 1, shared 8)
+    0x00640a78 [10] H3TownAlignmentDlg   (votes 1, shared 8)
+    0x00640aa0 [10]    (votes 1, shared 8)
+  0x0063cb48 [13]    (votes 5, shared 8)
+    0x0063ffac [13]    (votes 1, shared 11)
+  0x0063d6b8 [9]    (votes 3, shared 8)
+  0x0063db48 [9]    (votes 3, shared 8)
+  0x0063db78 [9] H3HiScoreDlg   (votes 3, shared 8)
+  0x0063db9c [14]    (votes 2, shared 7)
+  0x0063ef40 [9]    (votes 3, shared 8)
+  0x0063f090 [14]    (votes 2, shared 7)
+  0x0063f0e4 [15]    (votes 2, shared 7)
+  0x0063f1c8 [14]    (votes 2, shared 7)
+  0x0063f698 [9]    (votes 3, shared 8)
+  0x0063f6e4 [9]    (votes 4, shared 8)
+  0x0063fc3c [9]    (votes 4, shared 8)
+  0x0063fc6c [9]    (votes 3, shared 8)
+  0x00641410 [9]    (votes 4, shared 8)
+  0x00642714 [9]    (votes 4, shared 8)
+  0x00642cd0 [14] H3ExtendedDlg   (votes 0, shared 7)
+    0x00639688 [15] H3NetworkDlg   (votes 72, shared 12)
+      0x006395f0 [15]    (votes 3, shared 13)
+      0x0063a8d8 [15]    (votes 4, shared 13)
+      0x0063cb7c [15]    (votes 3, shared 12)
+      0x0063cbb8 [15]    (votes 3, shared 12)
+      0x0063dac8 [15]    (votes 4, shared 12)
+      0x0063ee54 [15]    (votes 3, shared 13)
+      0x0063f310 [15]    (votes 4, shared 13)
+      0x0063f5f0 [15] H3OracleDlg   (votes 3, shared 13)
+      0x0063f638 [15]    (votes 4, shared 13)
+      0x00640608 [15]    (votes 3, shared 10)
+      0x0064067c [15]    (votes 3, shared 11)
+      0x006406f8 [15]    (votes 3, shared 12)
+      0x00640c94 [15] H3SelectScenarioDialog   (votes 3, shared 10)
+      0x00640db4 [15]    (votes 3, shared 11)
+      0x00641450 [15]    (votes 3, shared 13)
+      0x00641e18 [15]    (votes 4, shared 13)
+      0x0064274c [15]    (votes 5, shared 13)
+      0x00642788 [15]    (votes 4, shared 13)
+      0x006427c4 [15]    (votes 4, shared 13)
+      0x00642800 [15]    (votes 9, shared 13)
+        0x0064283c [15]    (votes 1, shared 14)
+        0x00642878 [15]    (votes 1, shared 14)
+      0x006428b4 [15]    (votes 4, shared 13)
+      0x006428f0 [15]    (votes 5, shared 13)
+      0x0064292c [15]    (votes 4, shared 13)
+      0x00642968 [15]    (votes 4, shared 11)
+      0x006429a4 [15]    (votes 4, shared 13)
+      0x006429e0 [15]    (votes 4, shared 13)
+      0x00642a1c [15]    (votes 4, shared 13)
+      0x00642a58 [15]    (votes 4, shared 13)
+      0x00642a94 [15]    (votes 4, shared 13)
+      0x00642ad0 [15]    (votes 4, shared 13)
+      0x00642bc0 [15]    (votes 1, shared 10)
+      0x00642bfc [15]    (votes 7, shared 13)
+      0x00642c3c [15]    (votes 3, shared 13)
+0x00644690 [13] 
+  0x0063d6f0 [13] H3GzInflateBuf   (votes 3, shared 11)
+  0x006400dc [13]    (votes 4, shared 7)
+  0x00644658 [13]    (votes 1, shared 7)
+  0x006447f8 [13]    (votes 3, shared 4)
+0x006446e8 [1] 
+  0x00644710 [6]    (votes 2, shared 0)
+  0x00644778 [5]    (votes 2, shared 0)
+  0x0064490c [2]    (votes 2, shared 0)
+  0x00644918 [7]    (votes 2, shared 0)
+  0x006449b0 [4]    (votes 2, shared 0)
+  0x006449d8 [6]    (votes 2, shared 0)
+  0x00644a40 [13]    (votes 2, shared 0)
+  0x00644aa4 [10]    (votes 2, shared 0)
+  0x00644c18 [2]    (votes 2, shared 0)
+  0x00644c24 [7]    (votes 2, shared 0)
+  0x00644cbc [4]    (votes 2, shared 0)
+  0x00644ce4 [10]    (votes 2, shared 0)
+0x00644d18 [2] 
+  0x0063d724 [2]    (votes 1, shared 1)
+  0x00644584 [3]    (votes 1, shared 0)
+  0x006445a4 [3]    (votes 2, shared 0)
+  0x006445e4 [3]    (votes 1, shared 0)
+  0x00644628 [3]    (votes 6, shared 0)
+    0x00639b94 [3]    (votes 2, shared 3)
+      0x00639b88 [3]    (votes 1, shared 3)
+    0x0063d6e4 [3]    (votes 1, shared 3)
+  0x00644790 [3]    (votes 4, shared 1)
+  0x006448dc [3]    (votes 3, shared 1)
+
+# 86 vftables without base or children:
+0x0063a690 [2] 
+0x0063a698 [2] 
+0x0063a6a8 [2] 
+0x0063a6b0 [2] 
+0x0063a6b8 [2] 
+0x0063a6cc [2] 
+0x0063a6d4 [2] 
+0x0063a6dc [2] 
+0x0063a6e4 [2] 
+0x0063a6fc [2] 
+0x0063a704 [2] 
+0x0063a70c [2] 
+0x0063a714 [2] 
+0x0063a71c [2] 
+0x0063a724 [2] 
+0x0063a72c [2] 
+0x0063a734 [2] 
+0x0063a73c [2] 
+0x0063a750 [2] 
+0x0063a758 [2] 
+0x0063a7b8 [1] H3SpellCastInfo
+0x0063c918 [8] 
+0x0063c9a0 [8] H3CmpBonusResources
+0x0063c9c0 [8] H3CmpBonusSecondarySkill
+0x0063c9e0 [8] H3CmpBonusPrimarySkill
+0x0063ca00 [8] H3CmpBonusSpellScroll
+0x0063ca20 [8] H3CmpBonusArtifact
+0x0063ca40 [8] H3CmpBonusBuilding
+0x0063ca60 [8] H3CmpBonusCreatures
+0x0063ca80 [8] H3CmpBonusSpell
+0x0063caac [3] H3GzInflateBufFile
+0x0063caec [13] H3CmpStartingHeroOption
+0x0063ce24 [7] 
+0x0063cf44 [6] 
+0x0063d5ec [3] 
+0x0063d5f8 [7] 
+0x0063d614 [3] 
+0x0063d620 [7] 
+0x0063f028 [7] 
+0x0063f0c8 [7] 
+0x0063f2b4 [2] 
+0x0063f2bc [2] 
+0x0063f2c4 [2] 
+0x0063f2cc [2] 
+0x0063f2e4 [3] 
+0x0063fa10 [14] 
+0x0063fa48 [7] 
+0x0063fbd8 [3] 
+0x0063fbe4 [3] 
+0x0063fc14 [3] 
+0x0063ff14 [7] 
+0x0063ff30 [14] 
+0x0063ff68 [14] 
+0x00640118 [3] 
+0x00640528 [14] 
+0x00640560 [14] 
+0x00640b08 [2] 
+0x00640d20 [3] 
+0x00640d2c [3] 
+0x00641c98 [6] 
+0x00642b88 [14] 
+0x00642d08 [11] 
+0x006445b4 [3] 
+0x00644638 [1] 
+0x006446c8 [1] 
+0x006446e0 [1] 
+0x006446f0 [7] 
+0x0064472c [7] 
+0x0064474c [10] 
+0x00644840 [1] 
+0x00644858 [13] 
+0x00644890 [13] 
+0x006448ec [7] 
+0x00644938 [10] 
+0x00644964 [10] 
+0x00644990 [3] 
+0x006449a0 [3] 
+0x006449c4 [4] 
+0x006449f4 [7] 
+0x00644a14 [10] 
+0x00644c44 [10] 
+0x00644c70 [10] 
+0x00644c9c [3] 
+0x00644cac [3] 
+0x00644cd0 [4] 
+0x00644d10 [1] 

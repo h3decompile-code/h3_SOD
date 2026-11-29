@@ -1,0 +1,129 @@
+#include "h3/map/h3m_map.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+
+namespace h3::map {
+
+namespace {
+// bitset<48> from 6 bytes into bits 0..47 of an 8-byte mask (bits 48..63 are left alone).
+void SetBits48(uint64_t& mask, const uint8_t* b) {
+    uint64_t v = 0;
+    for (int i = 0; i < 6; ++i) v |= uint64_t(b[i]) << (8 * i);
+    mask = (mask & ~0xFFFFFFFFFFFFull) | v;
+}
+void StrRev(char* s) { std::reverse(s, s + std::strlen(s)); }  // _strrev
+}  // namespace
+
+bool InitMapBody(MapBody& m, int32_t size, uint8_t underground) {
+    m.size = size;
+    m.underground = underground;
+    if (size < -1024 || size > 1024) return false;
+    const size_t n = size_t(underground ? 2 : 1) * size_t(int64_t(size) * size);
+    m.cells.assign(n, MapCell{});
+    m.tileVision.assign(2 * n, 0);
+    return true;
+}
+
+int ReadMapLayer(MapFile& f, MapBody& m, int32_t level) {
+    const int32_t size = m.size;
+    if (size <= 0) return size * size;
+    MapCell* c = &m.cells[size_t(size) * size_t(size) * size_t(level)];
+    uint8_t b = uint8_t(level);  // the low byte of the level argument's stack slot
+    auto read = [&]() { return f.Read(&b, 1) != 0; };
+    for (int32_t y = 0; y < size; ++y)
+        for (int32_t x = 0; x < size; ++x, ++c) {
+            if (!read()) return -1;
+            c->terrain = b;
+            if (!read()) return -1;
+            c->terrainSprite = b;
+            if (!read()) return -1;
+            c->river = b;
+            if (!read()) return -1;
+            c->riverSprite = b;
+            if (!read()) return -1;
+            c->road = b;
+            if (!read()) return -1;
+            c->roadSprite = b;
+            if (!read()) return -1;
+            uint16_t flags = uint16_t((c->flags & 0xFFC0) | (b & 0x3F));  // mirror bits of terrain, river, road
+            if ((b & 0x40) && c->terrain != 8) {                            // coast
+                c->objectType = 3;
+                flags = uint16_t((flags & 0xEFFF) | 0x200);
+            }
+            flags = uint16_t((flags & 0xFEFF) | 0x40);  // canDig
+            if (c->terrain == 9) flags = uint16_t((flags & 0xFFBF) | 0x100);  // rock: cannotAccess
+            if (c->terrain == 8 && int8_t(c->terrainSprite) < 20) flags |= 0x200;
+            if (c->terrain == 8 || c->terrain == 7 || c->river != 0 || c->road != 0) flags |= 0x80;  // animated
+            c->flags = flags;
+        }
+    return size * size;
+}
+
+int ReadObjectTemplate(MapFile& f, ObjectTemplate& t, const TemplateContext& ctx) {
+    // Locals of the original; a read result of -1 passes the checks and leaves them as they were.
+    char name[100] = {};  // [EBP-0x7c], zeroed
+    uint32_t dword = 0;   // [EBP-8]: name length, then type and subtype
+    uint8_t six[6] = {};  // [EBP-0x10]: mask bytes
+    uint16_t word = 0;    // [EBP-0x12]
+    uint8_t byte = 0;     // [EBP-1]
+    auto failed = [](int r, uint32_t n) { return uint32_t(r) < n; };
+
+    const int r = f.Read(&dword, 4);
+    if (failed(r, 4)) return -1;
+    if (r < 0 || dword >= 100) return kNotReproduced;
+    f.Read(name, int(dword));  // not checked
+    t.defName = name;
+    // The mask name: strrev, "ksm" over the first three characters, strrev — the last three become "msk". With a name
+    // shorter than 3 the bytes after its '\0' join in, as in the original.
+    char msk[100];
+    std::memcpy(msk, name, sizeof msk);
+    StrRev(msk);
+    msk[0] = 'k';
+    msk[1] = 's';
+    msk[2] = 'm';
+    StrRev(msk);
+    bool noMask = false;
+    int entry = -1;
+    int lod = ctx.lods->Find(ctx.mode, res::LodList::Sprites, msk, &entry);
+    if (lod < 0) {
+        noMask = true;
+        lod = ctx.lods->Find(ctx.mode, res::LodList::Sprites, "default.msk", &entry);
+        if (lod < 0) return -1;
+    }
+    std::vector<uint8_t> m;
+    if (!ctx.lods->Lod(lod).Read(entry, m) || m.size() < 14) return kNotReproduced;  // read past the entry otherwise
+    t.width = m[0];
+    t.height = byte = m[1];
+    std::memcpy(six, &m[2], 6);
+    SetBits48(t.colors, six);
+    if (failed(f.Read(six, 6), 6)) return -1;
+    SetBits48(t.passability, six);
+    std::memcpy(six, &m[8], 6);
+    SetBits48(t.shadow, six);
+    if (failed(f.Read(six, 6), 6)) return -1;
+    SetBits48(t.entrances, six);
+    if (failed(f.Read(&word, 2), 2)) return -1;  // allowed terrains: dropped
+    if (failed(f.Read(&word, 2), 2)) return -1;  // editor terrain group: dropped
+    if (failed(f.Read(&dword, 4), 4)) return -1;
+    if (dword >= uint32_t(game::kObjectTypeCount) || !ctx.types || ctx.types->size() < size_t(game::kObjectTypeCount))
+        return kNotReproduced;  // GlobalObjectSettings and objnames are indexed without a check
+    if (noMask && ctx.messages) {
+        const char* typeName = ctx.objectNames && dword < ctx.objectNames->size() ? (*ctx.objectNames)[dword].c_str() : "";
+        char text[512];
+        std::snprintf(text, sizeof text, "Could not load mask file for %s! - Type: %s", t.defName.c_str(), typeName);
+        ctx.messages->push_back(text);
+    }
+    t.type = (*ctx.types)[dword].id;
+    if (failed(f.Read(&dword, 4), 4)) return -1;
+    t.subtype = int32_t(dword);
+    if (failed(f.Read(&byte, 1), 1)) return -1;  // object group: dropped
+    if (failed(f.Read(&byte, 1), 1)) return -1;
+    t.flat = byte != 0;
+    uint8_t pad[16];
+    if (failed(f.Read(pad, 16), 16)) return -1;
+    return noMask ? kTemplateNoMask : 1;
+}
+
+}  // namespace h3::map

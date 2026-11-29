@@ -1,0 +1,974 @@
+subsystem,kind,point,our_function,our_file,port_status,originals,injections,mod_done,modules,options
+adventure,option_branch,adventure,module src/h3/map/h3m_quests,src/h3/map/h3m_quests.h:2,ported (module),TSeerHut::read,2,0,SoD_SP:2,SoD_SP loaded:2
+adventure,option_branch,adventure.move,Search::CheckTownPortal,src/h3/adv/pathfinder.cpp:1026,ported,searchArray::checkTownPortal,1,1,SoD_SP:1,SoD_SP.AICheats:1
+adventure,option_branch,adventure.move,Search::EnterTrigger,,ported,0x0056b270,1,0,wzx_HW:1,HD+.On:1
+adventure,option_branch,adventure.visit_object,Visit::CombatMonsterEvent,src/h3/adv/object_visit_combat.cpp:477,ported,advManager::combatMonsterEvent,3,1,HD+:1; SoD_SP:2,HD+.On:1; SoD_SP.CreaturesSplit:2; SoD_SP.Vanish:1
+adventure,option_branch,adventure.visit_object,Visit::MapEvent,src/h3/adv/object_visit_boxes.cpp:260,ported,advManager::handleMapEvent,2,0,SoD_SP:2,SoD_SP.EventBug:2
+adventure,option_branch,combat.action,FindCombatPath,src/h3/combat/combat_path.cpp:370,ported,searchArray::findCombatPath,4,0,HD+:3; SoD_SP:1,HD+.On:4; SoD_SP.BerserkAI:2
+adventure,option_branch,hero.fusion,DispatchEvent,src/h3/adv/object_visit.cpp:1026,ported,advManager::dispatchEvent,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+adventure,option_branch,hero.fusion,DoEventShipyard,src/h3/adv/object_visit.cpp:1063,ported,advManager::doEventShipyard,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+adventure,option_branch,hero.fusion,LoadObjectTypeTable,src/h3/game/adventure_data.cpp:68,ported,InitializeAdvObjectTypeTraitsTable,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+adventure,option_branch,hero.fusion,Search::Directions,src/h3/adv/pathfinder.cpp:410,ported,searchArray::testPossibleDirections,2,0,SoD_SP:2,SoD_SP.HeroFusion:2
+adventure,option_branch,hero.fusion,SeedPosition,src/h3/adv/pathfinder.cpp:1183,ported,searchArray::seedPosition,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+adventure,option_branch,hero.fusion,SplitArmy,src/h3/ui/screens/split_window.cpp:170,ported,armyGroup::splitArmy,2,0,HD+:1; SoD_SP:1,HD+.On:1; SoD_SP.HeroFusion:2
+adventure,option_branch,hero.fusion,Step::ValidMove,src/h3/adv/adv_step.cpp:144,ported,advManager::validMove,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+adventure,option_branch,hero.fusion,Visit::Hero,src/h3/adv/object_visit_heroes.cpp:24,ported,advManager::doEventHero,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+adventure,option_branch,hero.fusion,module src/h3/adv/adv_step,src/h3/adv/adv_step.h:6,ported (module),advManager::moveHero,2,0,SoD_SP:2,SoD_SP.HeroFusion:2
+adventure,option_branch,movement.pathfinder,Search::Directions,src/h3/adv/pathfinder.cpp:410,ported,searchArray::testPossibleDirections,1,1,SoD_SP:1,SoD_SP.MovementBugs:1
+adventure,option_branch,rng,Visit::CreatureBankEvent,src/h3/adv/object_visit_banks.cpp:50,ported,advManager::creatureBankEvent,2,0,HD+:1; SoD_SP:1,HD+.On:1; SoD_SP.OriginalRNG:2
+adventure,option_branch,rng,Visit::DoCombat,src/h3/adv/object_visit_combat.cpp:114,ported,advManager::doCombat,4,0,HD+:2; SoD_SP:2,HD+.On:2; SoD_SP.BattleQueuePanel:4; SoD_SP.OriginalRNG:4
+ai,option_branch,ai.adventure_turn,AiArrangeArmy,src/h3/adv/ai_creatures.cpp:457,ported,aiArrangeArmy,4,0,HD.TE:4,HD+.On:4
+ai,option_branch,ai.adventure_turn,AiAttemptMove,src/h3/adv/ai_move.cpp:862,ported,aiAttemptMove,1,1,SoD_SP:1,SoD_SP.AICheats:1
+ai,option_branch,ai.adventure_turn,PurchaseBuilding,src/h3/adv/ai_end_turn.cpp:332,ported,type_AI_player::purchaseBuilding,1,1,SoD_SP:1,SoD_SP.AICheats:1
+ai,option_branch,ai.value,AiValueOfEvent,src/h3/adv/ai_event.cpp:1522,ported,aiValueOfEvent,2,0,HD+:2,HD+.On:2
+ai,option_branch,combat.battle_end,module src/h3/combat/auto_combat,src/h3/combat/auto_combat.h:18,ported (module),type_AI_combat_data::doAftermath,3,1,HD+:2; SoD_SP:1,HD+.On:2; SoD_SP.AINecromancy:1
+combat,option_branch,combat.action,CastEnchanterSpell,src/h3/combat/next_army.cpp:144,ported,army::castEnchanterSpell,2,2,SoD_SP:2,SoD_SP.EnchantersFix:2
+combat,option_branch,combat.action,ChooseFaerieDragonSpell,src/h3/combat/next_army.cpp:128,ported,army::chooseFaerieDragonSpell,2,0,HD+:2,HD+.On:2
+combat,option_branch,combat.battle_start,SetupAndLoadObstacles,src/h3/combat/battle_start.cpp:777,ported,combatManager::setupAndLoadObstacles,1,0,SoD_SP:1,SoD_SP.AnchorBug:1
+combat,option_branch,combat.cast_spell,CombatManager::HandleCastWallSpell,src/h3/ui/combat/combat_manager.cpp:478,ported,handleCastWallSpell,2,0,SoD_SP:2,SoD_SP loaded:2
+combat,option_branch,combat.cast_spell,DamageWall,src/h3/combat/siege.cpp:103,ported,combatManager::damageWall,1,1,SoD_SP:1,SoD_SP.Earthquake:1
+combat,option_branch,combat.cast_spell,MirrorImage,src/h3/combat/cast_spell.cpp:793,ported,combatManager::mirrorImage,2,0,HD+:1; SoD_SP:1,HD+.On:1; SoD_SP.CloneBug:2
+combat,option_branch,combat.turn,NextArmy,src/h3/combat/next_army.cpp:276,ported,combatManager::nextArmy,1,0,SoD_SP:1,SoD_SP loaded:1
+game,option_branch,game,CheckEndGame,src/h3/game/victory.cpp:1160,ported,checkEndGame,1,0,HD+:1,HD+.On:1
+game,option_branch,game,FindSummonableBoat,src/h3/adv/hero_magic.cpp:126,ported,game::getHeroBoat,1,0,HD.SoD:1,always on with the pack:1
+game,option_branch,game,IsLocalHuman,src/h3/adv/adv_manager.cpp:28,ported,playerData::isLocalHuman,1,0,HD.SoD:1,always on with the pack:1
+game,option_branch,game,Visit::RandomLith,src/h3/adv/object_visit_moves.cpp:107,ported,game::getRandomLith,3,0,SoD_SP:1; wzx_HW:2,HD+.On:2; SoD_SP loaded:1
+game,option_branch,game,module src/h3/adv/object_visit,src/h3/adv/object_visit_moves.cpp:2,ported (module),game::getRandomLithExit,2,0,wzx_HW:2,HD+.On:2
+game,option_branch,game.load,LoadSavedGameData,src/h3/save/save_read.cpp:1826,ported,SavedGameHeader::load,1,0,wzx_HW:1,HD+.On:1
+game,option_branch,game.map_start,NewMap,src/h3/map/newmap.cpp:92,ported,game::newMap,1,1,SoD_SP:1,SoD_SP loaded:1
+game,option_branch,game.map_start,RandomizeEvents,,ported,0x004c1f8b,1,0,wzx_HW:1,HD+.On:1
+game,option_branch,game.map_start,ReadMapObject,src/h3/map/h3m_objects.cpp:636,ported,NewfullMap::readObject,1,0,HD+:1,HD+.On:1
+game,option_branch,game.new_week,SetCannedRumour,src/h3/map/newmap_tail.cpp:358,ported,game::setCannedRumour,1,1,HD.SoD:1,HD.Fix.Crit.Tavern.Rumors:1
+game,option_branch,game.replay,PlayRecordedEvents,src/h3/adv/event_replay.cpp:449,ported,game::playRecordedEvents,1,0,HD.SoD:1,HD.Fix.Crit.ReplayTurn.AI7DaysExpireLose:1
+game,option_branch,hero.fusion,App::LoadGame,src/app/new_game.cpp:163,host,game::loadGame,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+game,option_branch,hero.fusion,NewMap,src/h3/map/newmap.cpp:92,ported,game::newMap,5,0,HD+:1; SoD_SP:1; wzx_HW:3,HD+.On:5; SoD_SP.HeroFusion:5
+game,option_branch,hero.fusion,ReadFullMap,src/h3/save/save_read.cpp:1278,ported,NewfullMap::load,1,0,SoD_SP:1,SoD_SP.DisablePlague:1; SoD_SP.HeroFusion:1
+game,option_branch,hero.fusion,Visit::RandomLith,src/h3/adv/object_visit_moves.cpp:107,ported,game::getRandomLith,1,0,SoD_SP:1,SoD_SP.HeroFusion:1
+game,option_branch,hero.hire,CreateTownHeroes,src/h3/map/newmap_heroes.cpp:338,ported,game::createTownHeroes,1,0,HD+:1,HD+.On:1
+game,option_branch,rng,Random::Range,src/h3/core/random.cpp:5,ported,random,2,0,HD+:1; SoD_SP:1,SoD_SP.OriginalRNG:2
+game,option_branch,rng,orig:rand,,ported (address comment),rand,2,0,HD+:1; SoD_SP:1,SoD_SP.OriginalRNG:2
+hero,option_branch,ai.value,Eval::LuckIncrease,src/h3/adv/ai_event.cpp:164,ported,hero::luckIncreaseValue,2,0,HD+:2,HD+.On:2
+hero,option_branch,hero,LearnSecondarySkill,src/h3/game/hero_state.cpp:259,ported,hero::giveSS,1,0,wzx_HW:1,HD+.On:1
+hero,option_branch,hero.hire,InitializeHeroFromSetup,src/h3/map/newmap_heroes.cpp:97,ported,hero::initialize,1,1,HD.SoD:1,HD.Fix.Crit.RandHeroRandCreatures:1
+network,option_branch,network.CAnimatedDlg,AnimatedDialog::TickAnimation,src/h3/ui/net_dialogs.cpp:120,ported,CAnimatedDlg::tickAnimation,1,0,HD.TE:1,HD+.On:1
+network,option_branch,network.CHotSeatEdit,MpInputEdit::OnKeyPress,src/h3/ui/menu/multiplayer_window.cpp:119,ported,CHotSeatEdit::onKeyPress,1,0,HD.TE:1,always on with the pack:1
+network,option_branch,network.CNewPlayerUpdateProc,NewPlayerUpdateProc::Tick,src/h3/ui/menu/lobby_net.cpp:270,ported,CNewPlayerUpdateProc::tick,1,0,HD.TE:1,HD+.On:1
+network,option_branch,network.CWaitForReadyPlayersDlg,WaitForReadyPlayersHandle,src/h3/net/net_game.cpp:1042,ported,CWaitForReadyPlayersDlg::handleMessage,2,0,HD.TE:2,HD+.On:2
+network,option_branch,network.save_transfer,ReceiveSaveGame (src/h3/net/save_transfer.cpp),,not ported (catch funclet),FUN_004cc240,2,0,HD+:1; HD.TE:1,HD+.On:2
+network,option_branch,network.save_transfer,TransmitSaveGame (src/h3/net/save_transfer.cpp),,not ported (catch funclet),FUN_004caec6,3,0,HD+:2; HD.TE:1,HD+.On:3
+render,option_branch,combat.battle_start,DrawFrame,src/h3/ui/combat/combat_screen.cpp:1178,ported,combatManager::drawFrame,2,0,SoD_SP:2,SoD_SP.AnchorBug:2
+rmg,option_branch,rmg.file_name,Generator::Generate,src/h3/rmg/generator.cpp:111,ported,TRandomMapRequest::generate,1,0,HD.TE:1,HD.Misc.RenameRandMap:1
+rmg,option_branch,rmg.file_name,Generator::WriteMapHeader,src/h3/rmg/generator.cpp:170,ported,type_random_map_generator::writeMapHeader,2,0,HD.TE:2,HD.Misc.RenameRandMap:2
+rmg,option_branch,rmg.file_name,LobbyWindow::OnBeginGame,src/h3/ui/menu/lobby.cpp:2378,ported,TSingleSelectionWindow::onBeginGame,1,0,HD.TE:1,HD.Misc.RenameRandMap:1
+rmg,option_branch,rmg.generate,GenerateToFile,src/h3/rmg/generator.cpp:534,ported,TRandomMapRequest::generateToFile,1,0,HD.SoD:1,HD.Fix.RMG.StartingHeroInPrison:1
+rmg,option_branch,rmg.generate,Generator::SelectPrisonHero,src/h3/rmg/placement.cpp:854,ported,type_random_map_generator::selectPrisonHero,1,0,HD.SoD:1,HD.Fix.RMG.StartingHeroInPrison:1
+rmg,option_branch,rmg.generate,InitializeZones,src/h3/rmg/zones.cpp:276,ported,type_random_map_generator::initializeZones,1,0,HD+:1,HD+.On:1
+rmg,option_branch,rmg.generate,LobbyWindow::GenerateRandomMap,src/h3/ui/menu/lobby.cpp:2285,ported,TSingleSelectionWindow::generateRandomMap,2,0,HD.SoD:2,HD.Fix.Crit.RMG.AnyUnknownErrors:1; HD.Fix.RMG.StartingHeroInPrison:1
+rmg,option_branch,rmg.generate,module src/h3/rmg/generator,src/h3/rmg/generator.cpp:2,ported (module),type_witch_hut::write,1,0,HD+:1,HD+.On:1
+town,option_branch,town.recruit,Update,src/h3/town/recruit.cpp:173,ported,recruitUnit::update,1,0,HD+:1,HD+.On:1
+ui:combat-screen,option_branch,ui:combat-screen,OpenBattle,src/h3/combat/battle_start.cpp:906,ported,combatManager::open,1,0,SoD_SP:1,SoD_SP.CombatObstacles:1
+adventure,modifier,hero.primary_skill,Visit::Arena,src/h3/adv/object_visit.cpp:130,ported,advManager::doEventArena,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+adventure,modifier,hero.primary_skill,Visit::GiveBlackBoxReward,src/h3/adv/object_visit_boxes.cpp:68,ported,advManager::giveBlackBoxReward,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+adventure,modifier,hero.primary_skill,Visit::GiveSeerReward,src/h3/adv/object_visit_quests.cpp:371,ported,TSeerReward::giveReward,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+adventure,modifier,hero.primary_skill,Visit::Library,src/h3/adv/object_visit.cpp:150,ported,advManager::doEventLibrary,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+adventure,modifier,hero.primary_skill,Visit::Scholar,src/h3/adv/object_visit_pickups.cpp:330,ported,advManager::doEventScholar,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+adventure,modifier,hero.primary_skill,Visit::SchoolOfMagic,src/h3/adv/object_visit.cpp:177,ported,advManager::doEventMagicSchool,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+adventure,modifier,hero.primary_skill,Visit::SchoolOfWar,src/h3/adv/object_visit.cpp:211,ported,advManager::doEventWarSchool,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+adventure,modifier,hero.primary_skill,module src/h3/adv/object_visit,src/h3/adv/object_visit.h:12,ported (module),advManager::doEventDefenseTower advManager::doEventGarden advManager::doEventMercenaryCamp advManager::doEventPowerSchool,4,4,SoD_SP:4,SoD_SP.FixPrimaryOverflow:4
+adventure,modifier,movement.cost,Search::Directions,src/h3/adv/pathfinder.cpp:410,ported,searchArray::testPossibleDirections,1,1,SoD_SP:1,SoD_SP.AICheats:1
+adventure,modifier,movement.cost,module src/h3/adv/adv_step,src/h3/adv/adv_step.h:6,ported (module),advManager::moveHero,1,1,SoD_SP:1,SoD_SP.HeroFusion:1; SoD_SP.MovementBugs:1
+adventure,modifier,movement.points,Visit::Anchor,src/h3/adv/object_visit_moves.cpp:92,ported,advManager::doEventAnchor,1,1,SoD_SP:1,SoD_SP.AdmiralBugFix:1
+adventure,modifier,movement.points,Visit::Boat,src/h3/adv/object_visit_moves.cpp:46,ported,advManager::doEventBoat,1,1,SoD_SP:1,SoD_SP.AdmiralBugFix:1
+adventure,modifier,movement.points,Visit::Stables,src/h3/adv/object_visit.cpp:313,ported,advManager::doEventStables,1,1,SoD_SP:1,SoD_SP loaded:1
+ai,modifier,ai.quick_combat,InitializeCreatures,src/h3/combat/auto_combat.cpp:568,ported,type_AI_combat_data::initializeCreatures,1,0,SoD_SP:1,SoD_SP loaded:1
+ai,modifier,ai.quick_combat,Sim::CastEnchantment,src/h3/combat/auto_combat.cpp:338,ported,type_AI_combat_data::castEnchantment,1,1,SoD_SP:1,SoD_SP.FastBattleBugs:1
+ai,modifier,ai.quick_combat,Sim::GeneralMelee,src/h3/combat/auto_combat.cpp:516,ported,type_AI_combat_data::doGeneralMelee,1,1,SoD_SP:1,SoD_SP.FastBattleBugs:1
+ai,modifier,ai.value,AiValueOfCombat,src/h3/combat/auto_combat.cpp:924,ported,aiValueOfCombat,1,0,SoD_SP:1,SoD_SP.QCoverflow:1
+ai,modifier,ai.value,Eval::ArmyValue,src/h3/adv/ai_event.cpp:103,ported,armyGroup::getAIValue,1,0,SoD_SP:1,SoD_SP.QCoverflow:1
+ai,modifier,ai.value,Eval::SeerReward,src/h3/adv/ai_event.cpp:907,ported,TSeerReward::getValue,1,1,SoD_SP:1,SoD_SP.MovementBugs:1
+ai,modifier,ai.value,InitializeCreatures,src/h3/combat/auto_combat.cpp:568,ported,type_AI_combat_data::initializeCreatures,1,0,SoD_SP:1,SoD_SP.QCoverflow:1
+ai,modifier,ai.value,Swap::ValueOfAdding,src/h3/adv/ai_creatures.cpp:148,ported,type_AI_creature_swapper::valueOfAddingArmy,2,0,HD+:2,HD+.On:2
+ai,modifier,ai.value,module src/h3/adv/ai_creatures,src/h3/adv/ai_creatures.h:8,ported (module),type_AI_creature_swapper::chooseWeakestArmy,1,0,HD+:1,HD+.On:1
+ai,modifier,ai.value,module src/h3/combat/auto_combat,src/h3/combat/auto_combat.h:13,ported (module),type_AI_combat_data::getAttack,1,0,SoD_SP:1,SoD_SP.QCoverflow:1
+combat,modifier,hero.primary_skill,InitNonVisualVars,src/h3/combat/battle_start.cpp:625,ported,combatManager::initNonVisualVars,6,6,SoD_SP:6,SoD_SP.FixPrimaryOverflow:6
+combat,modifier,movement.cost,Fly,src/h3/combat/movement.cpp:542,ported,army::fly,1,0,HD+:1,HD+.On:1
+game,modifier,growth.month,PerMonth,src/h3/adv/new_week.cpp:627,ported,game::perMonth,3,0,wzx_HW:3,HD+.On:3
+game,modifier,growth.month,ReadTreasurePrefix,src/h3/map/h3m_objects.cpp:60,ported,NewfullMap::readResourceData,1,0,SoD_SP:1,SoD_SP.DisablePlague:1
+game,modifier,growth.month_type,PerMonth,src/h3/adv/new_week.cpp:627,ported,game::perMonth,1,1,SoD_SP:1,SoD_SP.DisableDoubleGrowth:1; SoD_SP.DisablePlague:1
+game,modifier,growth.wandering_monsters,PerWeek,src/h3/adv/new_week.cpp:402,ported,game::perWeek,1,1,SoD_SP:1,SoD_SP loaded:1
+game,modifier,growth.week,PerWeek,src/h3/adv/new_week.cpp:402,ported,game::perWeek,1,0,wzx_HW:1,HD+.On:1
+game,modifier,growth.week_type,PerWeek,src/h3/adv/new_week.cpp:402,ported,game::perWeek,1,1,SoD_SP:1,SoD_SP.DisableWeeklyGrowth:1
+game,modifier,resources.gain,GiveTimeEventReward,src/h3/play/next_player.cpp:105,ported,game::giveTimeEventReward,1,1,SoD_SP:1,SoD_SP.FixResourcesOverflow:1
+game,modifier,resources.gain,PerDay,src/h3/adv/new_day.cpp:172,ported,game::perDay,1,1,SoD_SP:1,SoD_SP.FixResourcesOverflow:1
+game,modifier,resources.income,PerDay,src/h3/adv/new_day.cpp:172,ported,game::perDay,1,0,wzx_HW:1,HD+.On:1
+hero,modifier,hero.experience,GiveExperience,src/h3/game/hero_level.cpp:472,ported,hero::giveExperience,2,0,SoD_SP:1; wzx_HW:1,HD+.On:1; SoD_SP loaded:1
+hero,modifier,hero.primary_skill,CheckLevel,src/h3/game/hero_level.cpp:394,ported,hero::checkLevel,1,1,SoD_SP:1,SoD_SP.FixPrimaryOverflow:1
+hero,modifier,hero.primary_skill,EquipArtifact,src/h3/game/hero_state.cpp:153,ported,hero::equipArtifact,2,2,SoD_SP:2,SoD_SP.FixPrimaryOverflow:2
+hero,modifier,movement.points,CalcMaxMovement,src/h3/game/hero_state.cpp:443,ported,hero::getMobility,1,1,SoD_SP:1,SoD_SP.MovementBugs:1
+hero,modifier,movement.points,DeallocateHero,src/h3/adv/ownership.cpp:87,ported,hero::deallocate,1,1,SoD_SP:1,SoD_SP.MovementBugs:1
+hero,modifier,necromancy.creature,module src/h3/combat/battle_end,src/h3/combat/battle_end.h:10,ported (module),hero::getNecromancyCreature,1,0,wzx_HW:1,HD+.On:1
+hero,modifier,necromancy.factor,module src/h3/combat/battle_end,src/h3/combat/battle_end.h:10,ported (module),hero::getNecromancyFactor,1,0,wzx_HW:1,HD+.On:1
+hero,modifier,resources.gain,GiveResource,src/h3/adv/object_visit.cpp:105,ported,hero::giveResource,1,1,SoD_SP:1,SoD_SP.FixResourcesOverflow:1
+hero,modifier,spell.level,SpellExpertise,src/h3/adv/hero_magic.cpp:82,ported,hero::getSpellLevel,1,0,HD+:1,HD+.On:1
+town,modifier,hero.primary_skill,ApplySpecialBuildingEffect,src/h3/adv/town_buy.cpp:96,ported,town::applySpecialBuildingEffect,4,4,SoD_SP:4,SoD_SP.FixPrimaryOverflow:4
+town,modifier,movement.points,ApplySpecialBuildingEffect,src/h3/adv/town_buy.cpp:96,ported,town::applySpecialBuildingEffect,1,1,SoD_SP:1,SoD_SP loaded:1
+ui:market,modifier,resources.gain,FixSoldResource,src/h3/mod/options.h:200,ported,TSellArtifactWindow::windowHandler,1,1,SoD_SP:1,SoD_SP.FixResourcesOverflow:1
+ui:market,modifier,resources.gain,SellCreatureWindow::WindowHandler,src/h3/ui/screens/market_window.cpp:1247,ported,TTradeResourceWindow::windowHandler,1,1,SoD_SP:1,SoD_SP.FixResourcesOverflow:1
+adventure,event,adventure.cast_spell,HumanTurn::DimensionDoor,src/h3/play/human_turn.cpp:421,ported,advManager::dimensionDoor,3,0,SoD_SP:1; wzx_HW:2,HD+.On:2; SoD_SP loaded:1
+adventure,event,adventure.cast_spell,HumanTurn::ScuttleBoat,src/h3/play/human_turn.cpp:508,ported,advManager::skuttleBoat,1,0,SoD_SP:1,SoD_SP loaded:1
+adventure,event,adventure.cast_spell,HumanTurn::TownGate,src/h3/play/human_turn.cpp:581,ported,advManager::townGate,6,0,HD.SoD:2; SoD_SP:2; wzx_HW:2,HD+.On:2; SoD_SP loaded:2; always on with the pack:2
+adventure,event,adventure.cast_spell:instead,HumanTurn::DimensionDoor,src/h3/play/human_turn.cpp:421,ported,advManager::dimensionDoor,1,0,wzx_HW:1,HD+.On:1
+adventure,event,adventure.cast_spell:instead,HumanTurn::TownGate,src/h3/play/human_turn.cpp:581,ported,advManager::townGate,1,0,wzx_HW:1,HD+.On:1
+adventure,event,adventure.move,Search::EnterLith,src/h3/adv/pathfinder.cpp:861,ported,searchArray::enterLith,6,0,wzx_HW:6,HD+.On:6
+adventure,event,adventure.move:instead,Search::EnterLith,src/h3/adv/pathfinder.cpp:861,ported,searchArray::enterLith,3,0,SoD_SP:1; wzx_HW:2,HD+.On:2; SoD_SP loaded:1
+adventure,event,adventure.visit_object,DispatchEvent,src/h3/adv/object_visit.cpp:1026,ported,advManager::dispatchEvent,24,0,HD+:1; HD.TE:19; SoD_SP:1; wzx_HW:3,HD+.On:4; SoD_SP loaded:1; always on with the pack:19
+adventure,event,adventure.visit_object,HumanTurn::DoEvent,src/h3/play/human_turn.cpp:1610,ported,advManager::doEvent,1,0,SoD_SP:1,SoD_SP loaded:1
+adventure,event,adventure.visit_object,Visit::Anchor,src/h3/adv/object_visit_moves.cpp:92,ported,advManager::doEventAnchor,1,0,SoD_SP:1,SoD_SP loaded:1
+adventure,event,adventure.visit_object,Visit::Artifact,src/h3/adv/object_visit_pickups.cpp:685,ported,advManager::doEventArtifact,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::Campfire,src/h3/adv/object_visit_pickups.cpp:203,ported,advManager::doEventCampfire,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::CombatMonsterEvent,src/h3/adv/object_visit_combat.cpp:477,ported,advManager::combatMonsterEvent,2,0,wzx_HW:2,HD+.On:2
+adventure,event,adventure.visit_object,Visit::Corpse,src/h3/adv/object_visit_pickups.cpp:426,ported,advManager::doEventSkeleton,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::CoverOfDarkness,src/h3/adv/object_visit_moves.cpp:250,ported,advManager::doEventCoverOfDarkness,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::CreatureBank,src/h3/adv/object_visit_banks.cpp:159,ported,advManager::doEventCreatureBank,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::CreatureBankEvent,src/h3/adv/object_visit_banks.cpp:50,ported,advManager::creatureBankEvent,3,0,SoD_SP:1; wzx_HW:2,HD+.On:2; SoD_SP loaded:1
+adventure,event,adventure.visit_object,Visit::CustomArtifact,src/h3/adv/object_visit_pickups.cpp:645,ported,advManager::doCustomArtifact,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::DragonUtopia,src/h3/adv/object_visit_banks.cpp:180,ported,advManager::doEventDragonCity,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::Dwelling,src/h3/adv/object_visit_owned.cpp:89,ported,advManager::doEventCreatureGenerator,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::Flotsam,src/h3/adv/object_visit_pickups.cpp:265,ported,advManager::doEventFlotsam,4,0,HD.TE:4,always on with the pack:4
+adventure,event,adventure.visit_object,Visit::FountainOfFortune,src/h3/adv/object_visit.cpp:247,ported,advManager::doEventFountain,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::Idol,src/h3/adv/object_visit.cpp:268,ported,advManager::doEventIdol,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::LeanTo,src/h3/adv/object_visit.cpp:384,ported,advManager::doEventLeanTo,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::LearningStone,src/h3/adv/object_visit_pickups.cpp:791,ported,advManager::doEventTrainingGrounds,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::Library,src/h3/adv/object_visit.cpp:150,ported,advManager::doEventLibrary,3,0,HD.TE:3,always on with the pack:3
+adventure,event,adventure.visit_object,Visit::MagicSpring,src/h3/adv/object_visit.cpp:339,ported,advManager::doEventMagicSpring,3,0,HD.TE:3,always on with the pack:3
+adventure,event,adventure.visit_object,Visit::MagicWell,src/h3/adv/object_visit.cpp:363,ported,advManager::doEventMagicWell,3,0,HD.TE:3,always on with the pack:3
+adventure,event,adventure.visit_object,Visit::Mine,src/h3/adv/object_visit_owned.cpp:30,ported,advManager::doEventMine,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::MonstersGiveReward,src/h3/adv/object_visit_monsters.cpp:205,ported,advManager::monstersGiveReward,1,0,SoD_SP:1,SoD_SP loaded:1
+adventure,event,adventure.visit_object,Visit::MysticalGarden,src/h3/adv/object_visit.cpp:403,ported,advManager::doEventMysticalGarden,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::Prison,src/h3/adv/object_visit_owned.cpp:372,ported,advManager::doEventPrison,2,0,HD.TE:1; wzx_HW:1,HD+.On:1; always on with the pack:1
+adventure,event,adventure.visit_object,Visit::Pyramid,src/h3/adv/object_visit_owned.cpp:427,ported,advManager::doEventPyramid,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::RefugeeCamp,src/h3/adv/object_visit_owned.cpp:299,ported,advManager::doEventRefugeeCamp,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::SeaChest,src/h3/adv/object_visit_pickups.cpp:290,ported,advManager::doEventSeaChest,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::SeerHut,src/h3/adv/object_visit_quests.cpp:428,ported,TSeerHut::doSeerEvent,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::Shrine,src/h3/adv/object_visit_pickups.cpp:809,ported,advManager::doEventShrine,4,0,HD.TE:4,always on with the pack:4
+adventure,event,adventure.visit_object,Visit::Sirens,src/h3/adv/object_visit_owned.cpp:335,ported,advManager::doEventSiren,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::SpellScroll,src/h3/adv/object_visit_pickups.cpp:505,ported,advManager::doEventSpellScroll,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::Stables,src/h3/adv/object_visit.cpp:313,ported,advManager::doEventStables,3,0,HD.TE:3,always on with the pack:3
+adventure,event,adventure.visit_object,Visit::Temple,src/h3/adv/object_visit.cpp:293,ported,advManager::doEventTemple,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::TreeOfKnowledge,src/h3/adv/object_visit_pickups.cpp:751,ported,advManager::doEventTreeOfKnowledge,3,0,HD.TE:2; SoD_SP:1,SoD_SP loaded:1; always on with the pack:2
+adventure,event,adventure.visit_object,Visit::UndeadLair,src/h3/adv/object_visit_banks.cpp:205,ported,advManager::doEventUndeadLair,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::Wagon,src/h3/adv/object_visit_pickups.cpp:453,ported,advManager::doEventWagon,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::WarriorsTomb,src/h3/adv/object_visit_pickups.cpp:477,ported,advManager::doEventWarriorTomb,1,0,HD.TE:1,always on with the pack:1
+adventure,event,adventure.visit_object,Visit::WaterWheel,src/h3/adv/object_visit.cpp:420,ported,advManager::doEventWaterWheel,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::Windmill,src/h3/adv/object_visit.cpp:434,ported,advManager::doEventWindmill,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,Visit::WitchHut,src/h3/adv/object_visit_pickups.cpp:725,ported,advManager::doEventWitchHut,2,0,HD.TE:2,always on with the pack:2
+adventure,event,adventure.visit_object,module src/h3/adv/object_visit,src/h3/adv/object_visit.h:12,ported (module),advManager::doEventDefenseTower advManager::doEventFountainOfYouth advManager::doEventGarden advManager::doEventMercenaryCamp advManager::doEventOasis advManager::doEventPowerSchool advManager::doEventRallyFlag advManager::doEventWateringHole advManager::doWanderingMonsterResult,17,0,HD.TE:16; SoD_SP:1,SoD_SP loaded:1; always on with the pack:16
+adventure,event,adventure.visit_object:instead,Visit::Hero,src/h3/adv/object_visit_heroes.cpp:24,ported,advManager::doEventHero,2,0,HD+:1; SoD_SP:1,HD+.On:1; SoD_SP loaded:1
+adventure,event,adventure.visit_object:instead,Visit::Mine,src/h3/adv/object_visit_owned.cpp:30,ported,advManager::doEventMine,1,0,HD+:1,HD+.On:1
+adventure,event,adventure.visit_object:instead,Visit::Monolith,src/h3/adv/object_visit_moves.cpp:167,ported,advManager::doEventLithOneWay advManager::doEventLithTwoWay,3,0,wzx_HW:3,HD+.On:3
+adventure,event,adventure.visit_object:instead,Visit::MonstersJoin,src/h3/adv/object_visit_monsters.cpp:273,ported,advManager::monstersJoin,1,0,wzx_HW:1,HD+.On:1
+adventure,event,adventure.visit_object:instead,Visit::MonstersSellOut,src/h3/adv/object_visit_monsters.cpp:323,ported,advManager::monstersSellOut,1,0,wzx_HW:1,HD+.On:1
+adventure,event,adventure.visit_object:instead,Visit::TownEvent,src/h3/adv/object_visit_heroes.cpp:61,ported,advManager::townEvent,1,0,HD+:1,HD+.On:1
+adventure,event,adventure.visit_object:instead,Visit::Whirlpool,src/h3/adv/object_visit_moves.cpp:195,ported,advManager::doWhirlpool,2,0,SoD_SP:1; wzx_HW:1,HD+.On:1; SoD_SP loaded:1
+adventure,event,army.transfer,ArmyGroupSwap,src/h3/game/hero_skills.cpp:160,ported,armyGroup::swap,2,0,HD.TE:2,HD+.On:2
+adventure,event,army.transfer,module src/h3/adv/object_visit,src/h3/adv/object_visit.h:135,ported (module),advManager::heroSwap,1,0,HD.Plugin.ExchangeHeroesCastle:1,always on with the pack:1
+adventure,event,combat.battle_start,HumanTurn::DimensionDoor,src/h3/play/human_turn.cpp:421,ported,advManager::dimensionDoor,1,0,HD.TE:1,HD+.On:1; HD.Misc.BattleSaver:1
+adventure,event,combat.battle_start,HumanTurn::DoEvent,src/h3/play/human_turn.cpp:1610,ported,advManager::doEvent,1,0,HD.TE:1,HD+.On:1; HD.Misc.BattleSaver:1
+adventure,event,combat.battle_start,Visit::DoCombat,src/h3/adv/object_visit_combat.cpp:114,ported,advManager::doCombat,7,0,HD+:4; HD.TE:3,HD+.On:5; HD.Misc.BattleSaver:2; HD.UI.Ext.CombatMgr:2; always on with the pack:1
+adventure,event,combat.battle_start,module src/h3/adv/adv_step,src/h3/adv/adv_step.h:6,ported (module),advManager::moveHero,2,0,HD.TE:2,HD+.On:2; HD.Misc.BattleSaver:2; HD.UI.ShowTimer:2
+adventure,event,game.turn_start,PopupPlayerTurnInfo,src/h3/net/net_game.cpp:916,ported,popupPlayerTurnInfo,1,0,HD+:1,HD+.On:1
+adventure,event,game.turn_start,StartLocalPlayerTurn,src/h3/net/net_game.cpp:949,ported,advManager::startLocalPlayerTurn,5,0,HD+:4; HD.TE:1,HD+.On:5
+adventure,event,hero.hire,Visit::Prison,src/h3/adv/object_visit_owned.cpp:372,ported,advManager::doEventPrison,1,1,SoD_SP:1,SoD_SP.Hireable:1
+ai,event,ai.adventure_turn,AiArrangeArmy,src/h3/adv/ai_creatures.cpp:457,ported,aiArrangeArmy,3,0,HD.TE:3,HD+.On:3
+ai,event,army.transfer,SplitArmy,src/h3/adv/ai_creatures.cpp:489,ported,splitArmy,1,0,SoD_SP:1,SoD_SP loaded:1
+ai,event,combat.action:instead,BerserkAttack,src/h3/combat/ai_melee.cpp:1440,ported,combatManager::berserkAttack,1,0,HD+:1,HD+.On:1
+ai,event,combat.action:instead,CastSpellChoice,src/h3/combat/ai_consider.cpp:393,ported,type_AI_spellcaster::castSpell,1,0,wzx_HW:1,HD+.On:1
+ai,event,combat.action:instead,ConsiderSingleEnchantment,src/h3/combat/ai_enchant.cpp:1009,ported,type_AI_spellcaster::considerSingleEnchantment,1,0,SoD_SP:1,SoD_SP loaded:1
+ai,event,combat.action:instead,DoSpellAi,src/h3/combat/ai_retreat.cpp:195,ported,combatManager::doSpellAI,1,0,HD+:1,HD+.On:1
+ai,event,combat.battle_end:instead,module src/h3/combat/auto_combat,src/h3/combat/auto_combat.h:18,ported (module),type_AI_combat_data::doAftermath,1,1,SoD_SP:1,SoD_SP.AINecromancy:1
+combat,event,combat.action,BerserkTargets,src/h3/combat/battle_loop.cpp:271,ported,army::getBerserkTargets,1,0,HD+:1,HD+.On:1
+combat,event,combat.action,GoBerserk,src/h3/combat/battle_loop.cpp:302,ported,army::goBerserk,1,0,HD+:1,HD+.On:1
+combat,event,combat.action:instead,RemoveObstacle,src/h3/combat/movement.cpp:269,ported,combatManager::removeObstacle,1,0,HD+:1,HD+.On:1
+combat,event,combat.battle_end,CheckWin,src/h3/combat/battle_loop.cpp:94,ported,combatManager::checkWin,1,0,SoD_SP:1,SoD_SP loaded:1
+combat,event,combat.battle_end,DoVictory,src/h3/combat/battle_end.cpp:306,ported,combatManager::doVictory,4,0,HD+:3; SoD_SP:1,HD+.On:3; SoD_SP loaded:1
+combat,event,combat.battle_start,DetermineCombatTerrain,src/h3/combat/battle_start.cpp:346,ported,combatManager::determineCombatTerrain,1,0,wzx_HW:1,HD+.On:1
+combat,event,combat.battle_start,LoadArmies,src/h3/combat/battle_start.cpp:544,ported,combatManager::loadArmies,1,0,H3.CombatAnimation:1,non-setting condition::1
+combat,event,combat.battle_start,SetupCombat,src/h3/combat/battle_start.cpp:422,ported,combatManager::setupCombat,1,0,SoD_SP:1,SoD_SP loaded:1
+combat,event,combat.cast_spell,CastSpell,src/h3/combat/cast_spell.cpp:1211,ported,combatManager::castSpell,5,0,HD+:2; HD.TE:1; SoD_SP:1; wzx_HW:1,HD+.On:4; SoD_SP.AIMagicMirror:2
+combat,event,combat.cast_spell,CombatManager::HandleCastWallSpell,src/h3/ui/combat/combat_manager.cpp:478,ported,handleCastWallSpell,1,0,SoD_SP:1,SoD_SP loaded:1
+combat,event,combat.cast_spell:instead,CombatManager::HandleCastSpell,src/h3/ui/combat/combat_manager.cpp:437,ported,handleCastSpell,1,0,SoD_SP:1,SoD_SP loaded:1
+combat,event,combat.cast_spell:instead,CombatManager::HandleCastWallSpell,src/h3/ui/combat/combat_manager.cpp:478,ported,handleCastWallSpell,1,0,SoD_SP:1,SoD_SP loaded:1
+combat,event,combat.cast_spell:instead,DemonicResurrection,src/h3/combat/battle_loop.cpp:362,ported,combatManager::demonicResurrection,1,0,HD.TE:1,HD+.On:1
+combat,event,combat.cast_spell:instead,MirrorImage,src/h3/combat/cast_spell.cpp:793,ported,combatManager::mirrorImage,1,0,HD.TE:1,HD+.On:1
+combat,event,combat.turn,CombatManager::Main,src/h3/ui/combat/combat_manager.cpp:83,ported,combatManager::main,6,0,HD+:3; HD.Af:1; SoD_SP:1; wzx_HW:1,HD+.On:4; SoD_SP loaded:1; always on with the pack:1
+combat,event,combat.turn,CombatManager::ProcessCombatMsg,src/h3/ui/combat/combat_manager.cpp:177,ported,combatManager::processCombatMsg,2,0,SoD_SP:1; wzx_HW:1,HD+.On:1; HD.UI.HiRezCore:1
+combat,event,combat.turn,GetCommand,src/h3/combat/human.cpp:174,ported,combatManager::getCommand,2,0,SoD_SP:2,SoD_SP loaded:2
+combat,event,combat.turn,GetControl,src/h3/combat/human.cpp:117,ported,combatManager::getControl,1,0,wzx_HW:1,HD+.On:1
+combat,event,combat.turn,NewTurn,src/h3/combat/turn.cpp:136,ported,army::newTurn,1,0,SoD_SP:1,SoD_SP loaded:1
+combat,event,combat.turn,ProcessNextAction,src/h3/combat/battle_loop.cpp:684,ported,combatManager::processNextAction,2,0,HD+:2,HD+.On:2
+combat,event,combat.turn,module src/h3/combat/battle_loop,src/h3/combat/battle_loop.h:7,ported (module),combatManager::resetRound,2,0,wzx_HW:2,HD+.On:2
+combat,event,combat.turn:instead,CombatManager::ProcessCombatMsg,src/h3/ui/combat/combat_manager.cpp:177,ported,combatManager::processCombatMsg,1,0,wzx_HW:1,HD+.On:1; HD.UI.HiRezCore:1
+combat,event,combat.turn:instead,ProcessNextAction,src/h3/combat/battle_loop.cpp:684,ported,combatManager::processNextAction,1,0,SoD_SP:1,HD.UI.HiRezCore:1
+game,event,game.load,LoadGame,src/h3/save/load_game.cpp:144,ported,game::load,3,0,HD+:1; SoD_SP:1; wzx_HW:1,HD+.On:2; SoD_SP loaded:1
+game,event,game.load,LoadGarrisonPool,src/h3/save/save_read.cpp:1615,ported,game::loadGarrisonPool,2,0,SoD_SP:2,SoD_SP loaded:2
+game,event,game.load,LoadMapHeaderAt,src/h3/save/save_read.cpp:1861,ported,NewSMapHeader::load,1,0,HD.TE:1,HD+.On:1
+game,event,game.load,LoadMinePool,src/h3/save/save_read.cpp:1583,ported,game::loadMinePool,2,0,SoD_SP:2,SoD_SP loaded:2
+game,event,game.load,LoadSavedGameData,src/h3/save/save_read.cpp:1826,ported,SavedGameHeader::load,2,0,HD+:1; wzx_HW:1,HD+.On:2
+game,event,game.load,LoadSignPool,src/h3/save/save_read.cpp:1570,ported,game::loadSignPool,2,0,SoD_SP:2,SoD_SP loaded:2
+game,event,game.load,ReceiveSaveGame,src/h3/net/save_transfer.cpp:315,ported,game::receiveSaveGame,1,0,HD+:1,HD+.On:1
+game,event,game.load,module src/h3/map/h3m_header,src/h3/map/h3m_header.h:2,ported (module),NewSMapHeader::read,2,0,HD+:1; SoD_SP:1,HD+.On:1; SoD_SP loaded:1
+game,event,game.load:instead,LoadGame,src/h3/save/load_game.cpp:144,ported,game::load,3,0,HD+:2; wzx_HW:1,HD+.On:3
+game,event,game.load:instead,LoadSavedGameData,src/h3/save/save_read.cpp:1826,ported,SavedGameHeader::load,1,0,HD+:1,HD+.On:1
+game,event,game.load:instead,module src/h3/map/h3m_header,src/h3/map/h3m_header.h:2,ported (module),NewSMapHeader::read,1,0,HD+:1,HD+.On:1
+game,event,game.map_start,App::NewMap,src/app/new_game.cpp:114,host,game::newMap,2,0,HD.SoD:1; wzx_HW:1,HD+.On:1; always on with the pack:1
+game,event,game.map_start,BuildBuilding,src/h3/adv/town_buy.cpp:170,ported,game::convertObject,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.map_start,CalcCellExtra,src/h3/map/h3m_place.cpp:133,ported,NewfullMap::calcCellExtra,1,0,HD+:1,HD+.On:1
+game,event,game.map_start,InitNewGame,src/h3/ui/menu/lobby.cpp:180,ported,game::initNewGame,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.map_start,LoadMap,src/h3/map/h3m_load.cpp:61,ported,game::loadMap,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.map_start,NewMap,src/h3/map/newmap.cpp:92,ported,game::newMap,6,0,SoD_SP:2; wzx_HW:4,HD+.On:4; SoD_SP loaded:2
+game,event,game.map_start,ProcessRandomObjects,src/h3/map/h3m_random.cpp:304,ported,game::processRandomObjects,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.map_start,RandomizeEvents,src/h3/map/h3m_randomize.cpp:345,ported,game::randomizeEvents,2,0,SoD_SP:2,SoD_SP loaded:2
+game,event,game.map_start,ReadHeroObject,src/h3/map/h3m_heroes.cpp:60,ported,NewfullMap::readHeroData,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.map_start,SetupFirstPlayer,src/h3/play/next_player.cpp:383,ported,game::setupFirstPlayer,1,0,HD+:1,HD+.On:1
+game,event,game.map_start,module src/h3/save/load_game,src/h3/save/load_game.h:4,ported (module),game::setupShipyards,1,0,HD.SoD:1,always on with the pack:1
+game,event,game.map_start:instead,ClaimTown,src/h3/adv/ownership.cpp:246,ported,game::claimTown,1,0,wzx_HW:1,HD+.On:1
+game,event,game.map_start:instead,GiveTroopsToNeutralTown,src/h3/adv/new_week.cpp:302,ported,game::giveTroopsToNeutralTown,1,0,wzx_HW:1,HD+.On:1
+game,event,game.map_start:instead,SetupOrigData,src/h3/map/game_setup.cpp:28,ported,game::setupOrigData,1,0,HD+:1,HD+.On:1
+game,event,game.new_day,NextPlayer,src/h3/play/next_player.cpp:525,ported,game::nextPlayer,6,4,HD+:2; SoD_SP:4,HD+.On:2; SoD_SP loaded:3; SoD_SP.MovementBugs:1
+game,event,game.new_day:instead,CheckForTimeEvent,src/h3/play/next_player.cpp:282,ported,game::checkForTimeEvent,1,0,HD+:1,HD+.On:1
+game,event,game.new_day:instead,CheckForTownEvent,src/h3/play/next_player.cpp:294,ported,game::checkForTownEvent,1,0,HD+:1,HD+.On:1
+game,event,game.new_day:instead,DoNewTurn,src/h3/play/next_player.cpp:407,ported,game::doNewTurn,2,0,HD+:1; wzx_HW:1,HD+.On:2
+game,event,game.new_week,SetWeeklyRecruits,src/h3/map/newmap_recruits.cpp:89,ported,game::setWeeklyRecruits,1,0,wzx_HW:1,HD+.On:1
+game,event,game.new_week:instead,SetWeeklyRecruits,src/h3/map/newmap_recruits.cpp:89,ported,game::setWeeklyRecruits,1,0,wzx_HW:1,HD+.On:1
+game,event,game.replay:instead,ClearEventRecords,src/h3/play/next_player.cpp:355,ported,game::clearEventRecords,1,0,HD+:1,HD+.On:1
+game,event,game.replay:instead,PlayRecordedEvents,src/h3/adv/event_replay.cpp:449,ported,game::playRecordedEvents,3,0,HD+:1; HD.Af:1; HD.SoD:1,HD+.On:1; always on with the pack:2
+game,event,game.replay:instead,ReplayErase,src/h3/adv/event_replay.cpp:334,ported,type_record_erase::replay,1,0,HD.SoD:1,always on with the pack:1
+game,event,game.replay:instead,ReplayPlayerDeath,src/h3/adv/event_replay.cpp:434,ported,type_record_player_death::replay,1,0,HD+:1,HD+.On:1
+game,event,game.replay:instead,orig:type_record_hide_hero::undo,,not ported,type_record_hide_hero::undo,1,0,HD.SoD:1,always on with the pack:1
+game,event,game.save,Game::SaveGame,src/app/adventure.cpp:887,host,saveGame,2,0,HD+:1; wzx_HW:1,HD+.On:2
+game,event,game.save,SaveBoatPool,src/h3/save/save_game.cpp:485,ported,game::saveBoatPool,1,0,HD+:1,HD+.On:1
+game,event,game.save,SaveCreatureBanks,src/h3/save/save_game.cpp:514,ported,saveObjectVector,1,0,HD+:1,HD+.On:1
+game,event,game.save,SaveFullMap,src/h3/save/save_map.cpp:255,ported,NewfullMap::save,1,0,HD+:1,HD+.On:1
+game,event,game.save,SaveGarrisonPool,src/h3/save/save_game.cpp:471,ported,game::saveGarrisonPool,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.save,SaveMapHeader,src/h3/save/save_game.cpp:247,ported,NewSMapHeader::save,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.save,SaveMinePool,src/h3/save/save_game.cpp:442,ported,game::saveMinePool,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.save,SaveSavedGameHeader,src/h3/save/save_game.cpp:366,ported,SavedGameHeader::save,1,0,HD+:1,HD+.On:1
+game,event,game.save,SaveSignPool,src/h3/save/save_game.cpp:430,ported,game::saveSignPool,1,0,SoD_SP:1,SoD_SP loaded:1
+game,event,game.save,module src/h3/save/save_game,src/h3/save/save_game.h:2,ported (module),game::save,7,0,HD+:6; wzx_HW:1,HD+.On:7
+game,event,game.save:instead,SaveGame,src/h3/save/save_game.cpp:703,ported,game::saveGame,1,0,HD+:1,HD+.On:1
+game,event,game.save:instead,SaveSavedGameHeader,src/h3/save/save_game.cpp:366,ported,SavedGameHeader::save,1,0,HD+:1,HD+.On:1
+game,event,game.save:instead,module src/h3/save/save_game,src/h3/save/save_game.h:2,ported (module),game::save,3,0,HD+:1; SoD_SP:1; wzx_HW:1,HD+.On:2; SoD_SP loaded:1
+game,event,hero.hire,CreateTownHeroes,src/h3/map/newmap_heroes.cpp:338,ported,game::createTownHeroes,2,0,wzx_HW:2,HD+.On:2
+game,event,hero.hire,ReplaceRecruit,src/h3/adv/ai_hire.cpp:285,ported,game::replaceRecruit,1,0,HD+:1,HD+.On:1
+game,event,hero.hire,SetRandomHeroArmies,src/h3/game/hero_state.cpp:517,ported,game::setRandomHeroArmies,2,0,wzx_HW:2,HD+.On:2
+game,event,hero.hire,StartingHeroId,src/h3/map/h3m_heroes.cpp:40,ported,game::getStartingHeroId,1,0,wzx_HW:1,HD+.On:1
+game,event,hero.hire:instead,GetNewHeroId,src/h3/map/newmap_recruits.cpp:23,ported,game::getNewHeroId,1,0,SoD_SP:1,SoD_SP loaded:1
+hero,event,game.load:instead,ResetHeroSetup,src/h3/map/game_setup.cpp:11,ported,HeroExtra::reset,1,0,SoD_SP:1,SoD_SP loaded:1
+hero,event,hero.artifact,EquipArtifact,src/h3/game/hero_state.cpp:153,ported,hero::equipArtifact,1,0,SoD_SP:1,SoD_SP loaded:1
+hero,event,hero.artifact,RemoveArtifact,src/h3/game/hero_level.cpp:507,ported,hero::removeArtifact,1,0,SoD_SP:1,SoD_SP loaded:1
+hero,event,hero.artifact:instead,EquipArtifact,src/h3/game/hero_state.cpp:153,ported,hero::equipArtifact,1,0,wzx_HW:1,HD+.On:1
+hero,event,hero.hire,InitializeHeroFromSetup,src/h3/map/newmap_heroes.cpp:97,ported,hero::initialize,1,1,SoD_SP:1,SoD_SP loaded:1
+hero,event,hero.hire,PlaceHeroInPlay,src/h3/adv/ownership.cpp:313,ported,hero::placeInMap,2,1,SoD_SP:1; wzx_HW:1,HD+.On:1; SoD_SP.Hireable:1
+hero,event,hero.level_up,CheckLevel,src/h3/game/hero_level.cpp:394,ported,hero::checkLevel,1,0,wzx_HW:1,HD+.On:1
+network,event,network.CAdvMgrNetMsgHandler,NetMsgHandlerPause::HandleNetMsg,src/h3/net/net_game.cpp:629,ported,CAdvMgrNetMsgHandler::handleNetMsg,3,0,HD+:2; HD.Af:1,HD+.On:2; always on with the pack:1
+network,event,network.CDPlayHeroes,DPlayHeroes::PollRemote,src/h3/net/remote.cpp:91,ported,CDPlayHeroes::pollRemote,1,0,HD+:1,HD+.On:1
+network,event,network.CHotSeatDlg,HotSeatDialog::HotSeatDialog,src/h3/ui/menu/multiplayer_window.cpp:221,ported,CHotSeatDlg::CHotSeatDlg,1,0,HD.TE:1,always on with the pack:1
+network,event,network.CNetPlayerHandler,LobbyWindow::AddNewPlayer,src/h3/ui/menu/lobby.cpp:813,ported,CNetPlayerHandler::addNewPlayer,1,0,wzx_HW:1,HD+.On:1
+network,event,network.CNetPlayerHandler,LobbyWindow::SetNextPlayer,src/h3/ui/menu/lobby.cpp:1209,ported,CNetPlayerHandler::setNextPlayer,2,0,wzx_HW:2,HD+.On:2
+network,event,network.CNetPlayerHandler,orig:CNetPlayerHandler::deletePlayer,,ported,CNetPlayerHandler::deletePlayer,1,0,wzx_HW:1,HD+.On:1
+network,event,network.CNewPlayerUpdateProc,NewPlayerUpdateProc::Finish,src/h3/ui/menu/lobby_net.cpp:305,ported,CNewPlayerUpdateProc::finish,2,0,wzx_HW:2,HD+.On:2
+network,event,network.CSingleSelectionChatEdit,LobbyWindow::SendChat,src/h3/ui/menu/lobby_net.cpp:994,ported,CSingleSelectionChatEdit::sendChat,1,0,HD+:1,HD+.On:1
+network,event,network.CSwapMgrNetMsgHandler,SwapNetMsgHandler::HandleNetMsg,src/h3/ui/screens/hero_meeting.cpp:291,ported,CSwapMgrNetMsgHandler::handleNetMsg,2,0,HD+:1; HD.Af:1,HD+.On:1; always on with the pack:1
+network,event,network.CTurnDuration,TurnDuration::IsExpired,src/h3/adv/turn_duration.cpp:13,ported,CTurnDuration::isExpired,1,0,HD+:1,HD+.On:1
+network,event,network.TMultiPlayerWindow,MpInputDialog::OnWidgetDeselect,src/h3/ui/menu/multiplayer_window.cpp:193,ported,TMultiPlayerWindow::onWidgetDeselect,1,0,HD+:1,HD+.On:1
+network,event,network.TMultiPlayerWindow,MultiPlayerWindow::MultiPlayerWindow,src/h3/ui/menu/multiplayer_window.cpp:308,ported,TMultiPlayerWindow::TMultiPlayerWindow,1,0,HD+:1,HD+.On:1
+network,event,network.advManager,LoadRemote,src/h3/net/net_game.cpp:1008,ported,advManager::loadRemote,1,0,HD+:1,HD+.On:1
+network,event,network.combatManager,HandleCombatPlayerDrop,src/h3/net/net_combat.cpp:253,ported,combatManager::handleCombatPlayerDrop,1,0,HD+:1,HD+.On:1
+network,event,network.handlePlayerDrop,HandlePlayerDrop,src/h3/net/net_game.cpp:412,ported,handlePlayerDrop,2,0,HD+:1; HD.TE:1,HD+.On:2
+network,event,network.onPlayerDropUpdateMsg,OnPlayerDropUpdateMsg,src/h3/net/net_game.cpp:453,ported,onPlayerDropUpdateMsg,1,0,HD+:1,HD+.On:1
+network,event,network.sendChat,SendChat,src/h3/ui/advmap/adv_chat.cpp:402,ported,sendChat,1,0,HD+:1,HD+.On:1
+network,event,network.transmitRemoteData,TransmitRemoteData,src/h3/game/remote_local.cpp:23,ported,transmitRemoteData,2,0,HD+:2,HD+.On:2
+network,event,network.transmitRemoteDataDPID,TransmitRemoteDataDpid,src/h3/game/remote_local.cpp:30,ported,transmitRemoteDataDPID,1,0,HD+:1,HD+.On:1
+network,event,network.updateCurrentPlayers,UpdateCurrentPlayers,src/h3/net/net_game.cpp:391,ported,updateCurrentPlayers,1,0,HD+:1,HD+.On:1
+rmg,event,rmg.generate,BuildZoneBoundaries,src/h3/rmg/boundaries.cpp:560,ported,type_random_map_generator::propagateZoneDistances,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,GenerateToFile,src/h3/rmg/generator.cpp:534,ported,TRandomMapRequest::generateToFile,4,0,wzx_HW:4,HD+.On:4
+rmg,event,rmg.generate,Generator::BuildRoadCostMap,src/h3/rmg/roads_rivers.cpp:98,ported,type_random_map_generator::buildRoadCostMap,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,Generator::CalculateQuestZoneDistances,src/h3/rmg/placement.cpp:867,ported,type_random_map_generator::calculateQuestZoneDistances,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,Generator::ConnectZones,src/h3/rmg/connections.cpp:925,ported,type_random_map_generator::connectZones,2,0,wzx_HW:2,HD+.On:2
+rmg,event,rmg.generate,Generator::CreateMonolithConnection,src/h3/rmg/connections.cpp:891,ported,type_random_map_generator::createMonolithConnection,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,Generator::Generate,src/h3/rmg/generator.cpp:111,ported,type_random_map_generator::generate,2,0,wzx_HW:2,HD+.On:2
+rmg,event,rmg.generate,Generator::GeneratePrison,src/h3/rmg/objects.cpp:557,ported,type_prison_def::generate,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,Generator::MarkZoneBoundaryObstacles,src/h3/rmg/connections.cpp:213,ported,type_random_map_generator::markZoneBoundaryObstacles,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,Generator::RepairWaterZoneBorders,src/h3/rmg/connections.cpp:342,ported,type_random_map_generator::repairWaterZoneBorders,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,Generator::WriteMap,src/h3/rmg/generator.cpp:508,ported,type_random_map_generator::writeMap,6,0,wzx_HW:6,HD+.On:6
+rmg,event,rmg.generate,Generator::WriteMapHeader,src/h3/rmg/generator.cpp:170,ported,type_random_map_generator::writeMapHeader,9,0,HD+:3; SoD_SP:1; wzx_HW:5,HD+.On:8; SoD_SP loaded:1
+rmg,event,rmg.generate,InitializeZones,src/h3/rmg/zones.cpp:276,ported,type_random_map_generator::initializeZones,1,0,HD+:1,HD+.On:1
+rmg,event,rmg.generate,LoadTemplates,src/h3/rmg/rmg_template.cpp:136,ported,type_random_map_generator::loadTemplates,3,0,wzx_HW:3,HD+.On:3
+rmg,event,rmg.generate,Placer::FilterZonePositions,src/h3/rmg/zones.cpp:131,ported,type_random_map_generator::filterZonePositions,2,0,wzx_HW:2,HD+.On:2
+rmg,event,rmg.generate,Placer::PositionZone,src/h3/rmg/zones.cpp:177,ported,type_random_map_generator::positionZone,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate,module src/h3/rmg/generator,src/h3/rmg/generator.h:0,ported (module),t_abstract_random_generator::t_abstract_random_generator type_random_map_generator::type_random_map_generator,3,0,HD:1; HD+:1; wzx_HW:1,HD start-up: exe version / module gate:1; HD+.On:2
+rmg,event,rmg.generate:instead,Generator::Generate,src/h3/rmg/generator.cpp:111,ported,type_random_map_generator::generate,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate:instead,Generator::GeneratePrison,src/h3/rmg/objects.cpp:557,ported,type_prison_def::generate,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate:instead,Generator::ReleaseObject (src/h3/rmg/objects.cpp),,ported,FUN_00534590,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate:instead,Generator::SelectPrisonHero,src/h3/rmg/placement.cpp:854,ported,type_random_map_generator::selectPrisonHero,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate:instead,Generator::WriteMap,src/h3/rmg/generator.cpp:508,ported,type_random_map_generator::writeMap,1,0,HD+:1,HD+.On:1
+rmg,event,rmg.generate:instead,Generator::WriteMapHeader,src/h3/rmg/generator.cpp:170,ported,type_random_map_generator::writeMapHeader,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate:instead,Generator::WriteObjectBase,src/h3/rmg/generator.cpp:323,ported,type_object::write,1,0,wzx_HW:1,HD+.On:1
+rmg,event,rmg.generate:instead,module src/h3/rmg/generator,src/h3/rmg/generator.h:7,ported (module),type_random_map_generator::type_random_map_generator,1,0,wzx_HW:1,HD+.On:1
+system,event,combat.battle_start,module src/h3/net/save_transfer,src/h3/net/save_transfer.h:46,ported (module),TGzFile::TGzFile TGzFile::~TGzFile,2,0,HD.TE:2,HD+.On:2; HD.Misc.BattleSaver:2
+town,event,town.build,InitializeBuildings,src/h3/map/town_setup.cpp:169,ported,initializeBuildings,2,0,wzx_HW:2,HD+.On:2
+town,event,town.build:instead,CreateBuilding,src/h3/game/town_state.cpp:273,ported,town::createBuilding,1,0,SoD_SP:1,SoD_SP loaded:1
+town,event,town.recruit,RunTavern,src/h3/ui/screens/tavern.cpp:176,ported,doTavern,1,0,SoD_SP:1,SoD_SP loaded:1
+town,event,town.recruit:instead,RecruitManager::Main,src/h3/ui/screens/recruit_window.cpp:252,ported,recruitUnit::main,3,0,HD+:2; wzx_HW:1,HD+.On:3
+town,event,town.recruit:instead,RecruitManager::Open,src/h3/ui/screens/recruit_window.cpp:146,ported,recruitUnit::open,1,0,wzx_HW:1,HD+.On:1
+town,event,town.recruit:instead,Update,src/h3/town/recruit.cpp:173,ported,recruitUnit::update,1,0,wzx_HW:1,HD+.On:1
+town,event,town.visit,TownViewEnd,src/h3/adv/hero_context.cpp:114,ported,town::view,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:adventure-map,event,combat.battle_start,HumanTurn::HeroScreenOpen,src/h3/play/human_turn.cpp:1285,ported,advManager::doAdvCommand,1,0,HD.TE:1,HD+.On:1; HD.Misc.BattleSaver:1
+adventure,ui_extension,ui.adventure,HumanTurn::TownGate,src/h3/play/human_turn.cpp:581,ported,advManager::townGate,1,0,HD.SoD:1,HD.UI.Ext.TownPortalDlg:1
+adventure,ui_extension,ui.adventure,PopupPlayerTurnInfo,src/h3/net/net_game.cpp:916,ported,popupPlayerTurnInfo,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+adventure,ui_extension,ui.adventure,QuestRequirementText,src/h3/ui/advmap/adv_hover.cpp:1401,ported,type_resource_quest::getRequirementText,1,0,SoD_SP:1,SoD_SP.ResourcesFormat:1
+ai,ui_extension,ui.ai,DoSpellAi,src/h3/combat/ai_retreat.cpp:195,ported,combatManager::doSpellAI,1,0,HD.TE:1,HD.UI.Ext.CombatMgr:1
+combat,ui_extension,ui.combat,CheckWin,src/h3/combat/battle_loop.cpp:94,ported,combatManager::checkWin,1,0,HD.TE:1,HD.UI.Ext.CombatMgr:1
+combat,ui_extension,ui.combat,CombatManager::Main,src/h3/ui/combat/combat_manager.cpp:83,ported,combatManager::main,2,0,HD.TE:2,HD+.On:1; HD.UI.Ext.CombatMgr:1; HD.UI.ShowTimer:1
+combat,ui_extension,ui.combat,ProcessNextAction,src/h3/combat/battle_loop.cpp:684,ported,combatManager::processNextAction,1,0,HD.TE:1,HD.UI.Ext.CombatMgr:1
+game,ui_extension,ui.game,App::LoadGame,src/app/new_game.cpp:163,host,game::loadGame,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+game,ui_extension,ui.game,Game::SaveGame,src/app/adventure.cpp:887,host,saveGame,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+game,ui_extension,ui.game,ReceiveSaveGame,src/h3/net/save_transfer.cpp:315,ported,game::receiveSaveGame,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+game,ui_extension,ui.game,SaveGame,src/h3/save/save_game.cpp:703,ported,game::saveGame,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+game,ui_extension,ui.game,SaveSavedGameHeader,src/h3/save/save_game.cpp:366,ported,SavedGameHeader::save,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+network,ui_extension,network.save_transfer,TransmitSaveGame (src/h3/net/save_transfer.cpp),,not ported (catch funclet),FUN_004caec6,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+network,ui_extension,ui.network,DPlayHeroes::PollRemote,src/h3/net/remote.cpp:91,ported,CDPlayHeroes::pollRemote,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+network,ui_extension,ui.network,NetMsgHandlerPause::HandleNetMsg,src/h3/net/net_game.cpp:629,ported,CAdvMgrNetMsgHandler::handleNetMsg,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+network,ui_extension,ui.network,SwapNetMsgHandler::HandleNetMsg,src/h3/ui/screens/hero_meeting.cpp:291,ported,CSwapMgrNetMsgHandler::handleNetMsg,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+network,ui_extension,ui.network,TurnDuration::Clear,src/h3/adv/turn_duration.h:54,ported,CTurnDuration::clear,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+network,ui_extension,ui.network,TurnDuration::Pause,src/h3/adv/turn_duration.cpp:82,ported,CTurnDuration::pause,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+network,ui_extension,ui.network,TurnDuration::Resume,src/h3/adv/turn_duration.cpp:87,ported,CTurnDuration::resume,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+network,ui_extension,ui.network,TurnDuration::SetDuration,src/h3/adv/turn_duration.h:55,ported,CTurnDuration::setDuration,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+network,ui_extension,ui.network,TurnDuration::Start,src/h3/adv/turn_duration.cpp:74,ported,CTurnDuration::start,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+render,ui_extension,ui.render,Bitmap16::Darken,src/h3/ui/bitmap16.cpp:118,ported,Bitmap16Bit::Darken,1,0,SoD_SP:1,HD.Option.ColorMode:1; HD.UI.HiRezCore:1; SoD_SP.BattleQueuePanel:1; SoD_SP.QuickSpellPanel:1
+render,ui_extension,ui.render,DrawBackground,src/h3/ui/combat/combat_screen.cpp:1092,ported,combatManager::drawBackground,1,0,HD.TE:1,HD.UI.Ext.CombatMgr:1
+render,ui_extension,ui.render,ShowComputerScreen,src/h3/ui/advmap/computer_screen.cpp:43,ported,heroWindowManager::updateScreen,1,0,HD.TE:1,HD+.On:1; HD.UI.HiRezCore:1; HD.UI.ShowTimer:1
+render,ui_extension,ui.render,UpdateMouseGrid,src/h3/ui/combat/combat_screen.cpp:1125,ported,combatManager::updateMouseGrid,1,0,HD.TE:1,HD.UI.Ext.CombatMgr:1
+render,ui_extension,ui.render,WaitForPlayer,src/h3/ui/advmap/computer_screen.cpp:79,ported,mouseManager::setPointer,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+render,ui_extension,ui.render,module src/h3/ui/advmap/adv_view,src/h3/ui/advmap/adv_view.h:3,ported (module),advManager::completeDraw,1,0,HD.SoD:1,HD.UI.MapGrid:1
+render,ui_extension,ui.render,module src/h3/ui/combat/combat_screen,src/h3/ui/combat/combat_screen.h:22,ported (module),combatManager::spellEffect,1,0,SoD_SP:1,SoD_SP.TurboAnimation:1
+rmg,ui_extension,ui.rmg,Generator::CreateRoads,src/h3/rmg/roads_rivers.cpp:198,ported,type_random_map_generator::createRoads,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1
+rmg,ui_extension,ui.rmg,Generator::WriteMapHeader,src/h3/rmg/generator.cpp:170,ported,type_random_map_generator::writeMapHeader,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1
+system,ui_extension,ui.system,App::CloseQuestion,src/app/app.cpp:671,host,appWndProc,1,0,HD.TE:1,HD+.On:1; HD.UI.ShowTimer:1
+system,ui_extension,ui.system,InputManager::AsciiConvert,src/h3/ui/input.cpp:63,ported,inputManager::asciiConvert,1,0,HD.SoD:1,HD.UI.Ext.TextEditBox:1
+system,ui_extension,ui.system,ResourceDisplay::Update,src/h3/ui/screens/adv_popup.cpp:75,ported,TResourceDisplay::update,1,0,SoD_SP:1,SoD_SP.ResourcesFormat:1
+system,ui_extension,ui.system,StartEvents,src/h3/play/next_player.cpp:397,ported,oldmain,2,0,HD.SoD:1; HD.TE:1,HD+.On:1; HD.UI.Ext.CombatOptionsDlg:1; HD.UI.ShowTimer:1
+system,ui_extension,ui.system,TextEntry::Main,src/h3/ui/widgets.cpp:1158,ported,textEntryWidget::main,1,0,HD.SoD:1,HD.UI.Ext.TextEditBox:1
+system,ui_extension,ui.system,TextEntry::SetText,src/h3/ui/widgets.cpp:1280,ported,type_text_scroller::setText,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+system,ui_extension,ui.system,orig:_chdir,,not ported,_chdir,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+town,ui_extension,ui.town,RecruitManager::Main,src/h3/ui/screens/recruit_window.cpp:252,ported,recruitUnit::main,1,0,HD.SoD:1,HD.UI.RecruitDlg.AutoSet:1
+town,ui_extension,ui.town,RecruitManager::Open,src/h3/ui/screens/recruit_window.cpp:146,ported,recruitUnit::open,1,0,HD.SoD:1,HD.UI.RecruitDlg.AutoSet:1
+town,ui_extension,ui.town-tavern-recruit,ReplaceRecruit,src/h3/adv/ai_hire.cpp:285,ported,game::replaceRecruit,1,0,HD.TE:1,HD.UI.Tavern.InviteHero:1
+town,ui_extension,ui.town-tavern-recruit,TavernWindow::WindowHandler,src/h3/ui/screens/tavern.cpp:119,ported,TTavernWindow::windowHandler,1,0,HD.TE:1,HD.UI.Tavern.InviteHero:1
+town,ui_extension,ui.town-tavern-recruit,module src/h3/ui/screens/tavern,src/h3/ui/screens/tavern.h:2,ported (module),TTavernWindow::TTavernWindow,1,0,HD.TE:1,HD.UI.Tavern.InviteHero:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvPopup::WindowHandler,src/h3/ui/screens/adv_popup.cpp:25,ported,CAdvPopup::windowHandler,3,0,HD+:2; wzx_HW:1,HD+.On:3
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::DoTownKnob,src/h3/ui/advmap/adv_window.cpp:699,ported,TAdventureMapWindow::doTownKnob,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::HighlightLocators,src/h3/ui/advmap/adv_window.cpp:861,ported,TAdventureMapWindow::highlightLocators,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::ProcessRightSelect,src/h3/ui/advmap/adv_window.cpp:584,ported,TAdventureMapWindow::processRightSelect,3,0,HD.SoD:3,HD.Fix.Cosmetic:2; HD.UI.Ext.AdvMgr:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::UpdateButtons,src/h3/ui/advmap/adv_window.cpp:968,ported,TAdventureMapWindow::updateButtons,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::UpdateHeroLocator,src/h3/ui/advmap/adv_window.cpp:775,ported,TAdventureMapWindow::updateHeroLocator,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::UpdateHeroLocators,src/h3/ui/advmap/adv_window.cpp:709,ported,TAdventureMapWindow::updateHeroLocators,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::UpdateTownLocator,src/h3/ui/advmap/adv_window.cpp:833,ported,TAdventureMapWindow::updateTownLocator,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:adventure-map,ui_extension,ui.adventure-map,AdvWindow::UpdateTownLocators,src/h3/ui/advmap/adv_window.cpp:742,ported,TAdventureMapWindow::updateTownLocators,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:adventure-map,ui_extension,ui.adventure-map,AiTurn::ProcessSearch,src/h3/play/ai_turn.cpp:680,ported,advManager::processSearch,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1
+ui:adventure-map,ui_extension,ui.adventure-map,CheckAdvCheatCode,src/h3/adv/adv_cheat.cpp:34,ported,checkAdvCheatCode,4,0,HD:1; HD+:1; SoD_SP:2,HD start-up: exe version / module gate:1; HD+.On:2; SoD_SP loaded:1
+ui:adventure-map,ui_extension,ui.adventure-map,DoSystemOptions,src/h3/ui/advmap/adv_options.cpp:37,ported,advManager::doSystemOptions,1,0,HD+:1,HD+.On:1
+ui:adventure-map,ui_extension,ui.adventure-map,MonsterQuickView,src/h3/ui/screens/quick_views.cpp:558,ported,advManager::monsterQuickView,2,0,wzx_HW:2,HD+.On:2
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessDeSelect,src/h3/adv/adv_manager.cpp:402,ported,advManager::processDeSelect,4,0,HD+:3; HD.SoD:1,HD+.On:3; HD.UI.Ext.AdvMgr:1
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessHover,src/h3/ui/advmap/adv_hover.cpp:1215,ported,advManager::processHover,2,0,HD.SoD:1; HD.TE:1,HD.UI.Ext.AdvMgr:2
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessKeyPress,src/h3/adv/adv_manager.cpp:224,ported,advManager::processKeyPress,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessMapChangeNew,src/h3/net/net_game.cpp:806,ported,advManager::processMapChangeNew,1,0,HD+:1,HD+.On:1
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessMapSelect,src/h3/adv/adv_manager.cpp:517,ported,advManager::processMapSelect,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessRadarSelect,src/h3/adv/adv_manager.cpp:640,ported,advManager::processRadarSelect,1,0,HD.SoD:1,always on with the pack:1
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessSelect,src/h3/adv/adv_manager.cpp:363,ported,advManager::processSelect,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1
+ui:adventure-map,ui_extension,ui.adventure-map,ProcessWaitingHover,src/h3/ui/advmap/adv_hover.cpp:1162,ported,advManager::processWaitingHover,2,0,HD.SoD:1; HD.TE:1,HD.UI.Ext.AdvMgr:2
+ui:adventure-map,ui_extension,ui.adventure-map,QuickInfoText,src/h3/ui/advmap/adv_hover.cpp:987,ported,advManager::quickInfo,10,0,HD+:9; HD.TE:1,HD+.On:9; HD.UI.Ext.AdvMgr:1
+ui:adventure-map,ui_extension,ui.adventure-map,SetRolloverText,src/h3/ui/advmap/adv_hover.cpp:1039,ported,advManager::setRolloverText,8,0,HD+:5; HD.TE:1; SoD_SP:2,HD+.On:5; HD.UI.Ext.AdvMgr:1; SoD_SP loaded:1; SoD_SP.AdventureCoordinates:1
+ui:adventure-map,ui_extension,ui.adventure-map,ShowHeroesLogo,src/h3/ui/advmap/adv_radar.cpp:64,ported,game::showHeroesLogo,1,0,SoD_SP:1,SoD_SP.AIMinimap:1
+ui:adventure-map,ui_extension,ui.adventure-map,TurnOnAiMusicAtOpen,src/h3/play/next_player.cpp:371,ported,advManager::open,4,0,HD+:3; SoD_SP:1,HD+.On:3; SoD_SP loaded:1
+ui:adventure-map,ui_extension,ui.adventure-map,main,src/app/main.cpp:103,host,WinMain,1,0,SoD_SP:1,SoD_SP.AIMinimap:1
+ui:adventure-map,ui_extension,ui.adventure-map,module src/h3/adv/adv_manager,src/h3/adv/adv_manager.h:2,ported (module),advManager::main,10,0,HD+:3; HD.SoD:2; HD.Suits:1; HD.TE:1; SoD_SP:2; wzx_HW:1,HD+.On:4; HD.UI.Ext.AdvMgr:3; SoD_SP loaded:2; always on with the pack:1
+ui:adventure-map,ui_extension,ui.adventure-map,module src/h3/ui/advmap/adv_hover,src/h3/ui/advmap/adv_hover.h:4,ported (module),setShrineHelpText setTreeHelpText setWitchHutHelpText,4,0,HD+:4,HD+.On:4
+ui:adventure-map,ui_extension,ui.adventure-map,module src/h3/ui/advmap/adv_window,src/h3/ui/advmap/adv_window.h:4,ported (module),TAdventureMapWindow::TAdventureMapWindow TBottomViewEnemyTurn::TBottomViewEnemyTurn TBottomViewHero::TBottomViewHero TBottomViewKingdom::TBottomViewKingdom TBottomViewMessage::TBottomViewMessage TBottomViewNewTurn::TBottomViewNewTurn TBottomViewResourceMessage::TBottomViewResourceMessage TBottomViewTown::TBottomViewTown,18,0,HD+:2; HD.Af:1; HD.SoD:12; HD.TE:2; wzx_HW:1,HD+.On:4; HD.UI.Ext.AdvMgr:11; HD.UI.HiRezCore:9; HD.UI.ShowTimer:1; always on with the pack:2; non-setting condition::1
+ui:campaign,ui_extension,ui.campaign,CampaignSetWindow::HandleMessage,src/h3/ui/menu/campaign_window.cpp:254,ported,TCampaignSetWindow::handleMessage,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:campaign,ui_extension,ui.campaign,PlayMapText,src/h3/ui/menu/map_text_play.cpp:78,ported,TCampaignBrief::MapTextStruct::play,2,0,HD.SoD:2,always on with the pack:2
+ui:campaign,ui_extension,ui.campaign,module src/h3/ui/menu/campaign_window,src/h3/ui/menu/campaign_window.h:60,ported (module),TCampaignSetWindow::TCampaignSetWindow campaignWindowHandler,2,0,HD:1; SoD_SP:1,HD start-up: exe version / module gate:1; SoD_SP loaded:1
+ui:campaign,ui_extension,ui.campaign,orig:campaignSetArmHandler,,not ported,campaignSetArmHandler,1,0,HD.SoD:1,HD.UI.MainMenu.ShowSysMenu:1
+ui:combat-screen,ui_extension,ui.combat-screen,AddArmy,src/h3/combat/cast_spell.cpp:1175,ported,combatManager::addArmy,1,0,SoD_SP:1,SoD_SP.TurboAnimation:1
+ui:combat-screen,ui_extension,ui.combat-screen,CheckCombatCheatCode,src/h3/combat/attack.cpp:125,ported,checkCombatCheatCode,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:combat-screen,ui_extension,ui.combat-screen,CheckSetMouseDirection,src/h3/combat/human.cpp:375,ported,combatManager::checkSetMouseDirection,1,0,HD.TE:1,HD.UI.Ext.CombatMgr:1
+ui:combat-screen,ui_extension,ui.combat-screen,CombatManager::RightClick,src/h3/ui/combat/combat_manager.cpp:778,ported,combatManager::rightClick,2,0,SoD_SP:2,SoD_SP loaded:1; SoD_SP.CombatRMBTextbox:1
+ui:combat-screen,ui_extension,ui.combat-screen,CombatManager::ShowInfoPanels,src/h3/ui/combat/combat_manager.cpp:965,ported,TCombatCreatureSubWindow::update,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:combat-screen,ui_extension,ui.combat-screen,CombatManager::UpdateSpellTarget,src/h3/ui/combat/combat_manager.cpp:1246,ported,updateSpellTarget,1,0,SoD_SP:1,HD.UI.HiRezCore:1; SoD_SP.BattleQueuePanel:1
+ui:combat-screen,ui_extension,ui.combat-screen,CombatOptionsWindow::CombatOptionsWindow,src/h3/ui/combat/combat_options.cpp:39,ported,TCombatOptionsWindow::TCombatOptionsWindow,1,0,HD.SoD:1,HD.UI.Ext.CombatOptionsDlg:1
+ui:combat-screen,ui_extension,ui.combat-screen,CombatOptionsWindow::OptionsHandler,src/h3/ui/combat/combat_options.cpp:152,ported,combatOptionsWindowHandler,3,0,HD+:1; HD.SoD:1; SoD_SP:1,HD+.On:1; HD.UI.Ext.CombatOptionsDlg:1; SoD_SP loaded:1
+ui:combat-screen,ui_extension,ui.combat-screen,CombatResultsWindow::CombatResultsWindow,src/h3/ui/combat/combat_results.cpp:46,ported,TCombatResultsWindow::TCombatResultsWindow,3,0,HD+:1; SoD_SP:2,HD+.On:1; SoD_SP loaded:1; SoD_SP.RealKills:1
+ui:combat-screen,ui_extension,ui.combat-screen,CombatWindow::CombatMessage,src/h3/ui/combat/combat_window.cpp:530,ported,TCombatWindow::combatMessage,1,0,HD.SoD:1,HD.UI.Ext.CombatMgr:1; HD.UI.HiRezCore:1
+ui:combat-screen,ui_extension,ui.combat-screen,OpenBattle,src/h3/combat/battle_start.cpp:906,ported,combatManager::open,4,0,HD.SoD:3; SoD_SP:1,HD.UI.CombatMgr.CursorShadowAlwaysOn:3; HD.UI.HiRezCore:1; SoD_SP.BattleQueuePanel:1
+ui:combat-screen,ui_extension,ui.combat-screen,SpellTargetMessage,src/h3/ui/combat/spell_hints.cpp:86,ported,combatManager::spellTargetMessage,2,0,SoD_SP:2,SoD_SP.BattleQueuePanel:1; SoD_SP.CombatCoordinates:2
+ui:combat-screen,ui_extension,ui.combat-screen,ViewSpells,src/h3/combat/human.cpp:635,ported,combatManager::viewSpells,2,0,SoD_SP:1; wzx_HW:1,HD+.On:1; HD.UI.HiRezCore:1; SoD_SP.BattleQueuePanel:1; SoD_SP.QuickSpellPanel:1
+ui:combat-screen,ui_extension,ui.combat-screen,module src/h3/ui/combat/combat_manager,src/h3/ui/combat/combat_manager.h:6,ported (module),combatManager::combatMessage,1,0,SoD_SP:1,SoD_SP.CombatCoordinates:1; SoD_SP.ShowHitPoints:1; SoD_SP.ShowMoveSequence:1
+ui:combat-screen,ui_extension,ui.combat-screen,module src/h3/ui/combat/combat_window,src/h3/ui/combat/combat_window.h:11,ported (module),TCombatControlSubWindow::TCombatControlSubWindow TCombatCreatureSubWindow::TCombatCreatureSubWindow TCombatHeroSubWindow::TCombatHeroSubWindow TCombatPlacementSubWindow::TCombatPlacementSubWindow TCombatWindow::TCombatWindow type_combat_sub_window::type_combat_sub_window,32,0,HD.SoD:27; SoD_SP:5,HD.Fix.Cosmetic:24; HD.UI.Ext.CombatMgr:6; HD.UI.HiRezCore:6; SoD_SP loaded:2; SoD_SP.BattleQueuePanel:3; SoD_SP.QuickSpellPanel:3; non-setting condition::1
+ui:combat-screen,ui_extension,ui.combat-screen,orig:combatManager::combatSystemOptions,,ported,combatManager::combatSystemOptions,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:hero-meeting,ui_extension,ui.hero-meeting,SwapManager::DrawSelector,src/h3/ui/screens/hero_meeting.cpp:425,ported,swapManager::drawSelector,1,0,HD.SoD:1,always on with the pack:1
+ui:hero-meeting,ui_extension,ui.hero-meeting,SwapManager::Main,src/h3/ui/screens/hero_meeting.cpp:900,ported,swapManager::main,2,0,HD.SoD:1; SoD_SP:1,HD.UI.Ext.SwapMgr:1; SoD_SP loaded:1
+ui:hero-meeting,ui_extension,ui.hero-meeting,SwapManager::SwapMons,src/h3/ui/screens/hero_meeting.cpp:603,ported,swapManager::swapMons,1,0,HD.SoD:1,HD.UI.Ext.SwapMgr:1
+ui:hero-meeting,ui_extension,ui.hero-meeting,SwapManager::UpdateBackpack,src/h3/ui/screens/hero_meeting.cpp:504,ported,swapManager::updateBackpack,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+ui:hero-meeting,ui_extension,ui.hero-meeting,SwapManager::UpdateSlot,src/h3/ui/screens/hero_meeting.cpp:465,ported,swapManager::updateSlot,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+ui:hero-meeting,ui_extension,ui.hero-meeting,SwapWindow::UpdateArrows,src/h3/ui/screens/hero_meeting.cpp:162,ported,TSwapWindow::updateArrows,1,0,HD.SoD:1,HD.UI.Ext.SwapMgr:1
+ui:hero-meeting,ui_extension,ui.hero-meeting,module src/h3/ui/screens/hero_meeting,src/h3/ui/screens/hero_meeting.h:3,ported (module),TSwapWindow::TSwapWindow,2,0,HD.SoD:2,HD.UI.Ext.SwapMgr:2; HD.UI.HiRezCore:2
+ui:hero-screen,ui_extension,ui.hero-screen,HeroScreenWindow::UpdateBackpack,src/h3/ui/screens/hero_screen.cpp:347,ported,updateBackpack,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+ui:hero-screen,ui_extension,ui.hero-screen,HeroScreenWindow::UpdateSlot,src/h3/ui/screens/hero_screen.cpp:309,ported,THeroScreenWindow::updateSlot,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+ui:hero-screen,ui_extension,ui.hero-screen,HeroScreenWindow::WindowHandler,src/h3/ui/screens/hero_screen.cpp:779,ported,THeroScreenWindow::windowHandler,3,0,HD.SoD:1; HD.Suits:1; SoD_SP:1,HD.UI.Ext.HeroDlg:1; SoD_SP loaded:1; always on with the pack:1
+ui:hero-screen,ui_extension,ui.hero-screen,HumanTurn::HeroScreenOpen,src/h3/play/human_turn.cpp:1285,ported,heroView,2,0,HD+:1; SoD_SP:1,HD+.On:1; SoD_SP loaded:1
+ui:hero-screen,ui_extension,ui.hero-screen,Overview::UpdateBackpack,src/h3/ui/screens/overview.cpp:636,ported,updateBackpack,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+ui:hero-screen,ui_extension,ui.hero-screen,module src/h3/ui/screens/hero_screen,src/h3/ui/screens/hero_screen.h:2,ported (module),THeroScreenWindow::THeroScreenWindow,1,0,HD.SoD:1,HD.UI.Ext.HeroDlg:1
+ui:kingdom-overview,ui_extension,ui.kingdom-overview,OverviewWindow::OverviewWindow,src/h3/ui/screens/overview.cpp:132,ported,TOverviewWindow::TOverviewWindow,3,0,HD.SoD:2; wzx_HW:1,HD+.On:1; HD.Fix.KingdomOverview.MultiDwelling:2
+ui:level-up,ui_extension,ui.level-up,LevelUpDeadline,src/h3/ui/screens/level_up.cpp:104,ported,TLevelUpWindow::TLevelUpWindow,2,0,HD+:1; HD.SoD:1,HD+.On:1; HD.UI.Ext.LvlUpDlg:1
+ui:level-up,ui_extension,ui.level-up,LevelUpWindow::WindowHandler,src/h3/ui/screens/level_up.cpp:128,ported,TLevelUpWindow::windowHandler,1,0,HD.SoD:1,HD.UI.Ext.LvlUpDlg:1
+ui:level-up,ui_extension,ui.level-up,LevelUpWindow::~LevelUpWindow,src/h3/ui/screens/level_up.cpp:97,ported,TLevelUpWindow::~TLevelUpWindow,1,0,HD+:1,HD+.On:1
+ui:main-menu,ui_extension,ui.main-menu,LostGameWait,src/h3/ui/menu/main_menu.cpp:390,ported,lostGame,2,0,HD.SoD:2,always on with the pack:2
+ui:main-menu,ui_extension,ui.main-menu,MainMenu::MenuHandler,src/h3/ui/menu/main_menu.cpp:86,ported,mainMenuHandler,2,0,HD.SoD:1; SoD_SP:1,HD.UI.MainMenu.ShowSysMenu:1; SoD_SP loaded:1
+ui:main-menu,ui_extension,ui.main-menu,module src/h3/ui/menu/high_scores,src/h3/ui/menu/high_scores.h:4,ported (module),highScoreWindowHandler,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:main-menu,ui_extension,ui.main-menu,module src/h3/ui/menu/main_menu,src/h3/ui/menu/main_menu.h:4,ported (module),TGameTypeWindow::TGameTypeWindow gameTypeWindowHandler,7,0,HD:4; HD.SoD:1; SoD_SP:2,HD start-up: exe version / module gate:4; HD.UI.MainMenu.ShowSysMenu:1; SoD_SP loaded:2
+ui:market,ui_extension,ui.market,FixSoldResource,src/h3/mod/options.h:200,ported,TSellArtifactWindow::windowHandler,7,2,HD+:3; HD.SoD:2; SoD_SP:2,HD+.On:3; HD.UI.Ext.ArtMerchantDlg:2; SoD_SP loaded:2
+ui:market,ui_extension,ui.market,SacrificeWindow::UpdateSlot,src/h3/ui/screens/sacrifice_window.cpp:515,ported,type_sacrifice_window::updateSlot,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+ui:market,ui_extension,ui.market,SellArtifactRates,src/h3/town/market.cpp:55,ported,TSellArtifactWindow::computeTradeRatios,1,0,HD+:1,HD+.On:1
+ui:market,ui_extension,ui.market,SellCreatureWindow::Update,src/h3/ui/screens/market_window.cpp:1152,ported,TBuyArtifactWindow::update TSellArtifactWindow::update TSellCreatureWindow::update,5,0,HD+:4; HD.SoD:1,HD+.On:4; HD.UI.Ext.ArtMerchantDlg:1
+ui:market,ui_extension,ui.market,SellCreatureWindow::WindowHandler,src/h3/ui/screens/market_window.cpp:1247,ported,TGiveResourceWindow::windowHandler,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:market,ui_extension,ui.market,module src/h3/ui/screens/market_window,src/h3/ui/screens/market_window.h:6,ported (module),TSellArtifactWindow::TSellArtifactWindow TSellArtifactWindow::updateSellArtifactWidget,3,0,HD.SoD:3,HD.Fix.Crit.ArtMerchantDlg.Backpack:2; HD.UI.Ext.ArtMerchantDlg:2; HD.UI.Ext.SpellScroll:1
+ui:message-box,ui_extension,ui.message-box,BattleView::NoticeDialog,src/h3/combat/battle_view.h:109,ported,normalDialog,2,0,HD.SoD:1; HD.TE:1,HD.UI.MsgBox.DblClickSelect:1; always on with the pack:1
+ui:message-box,ui_extension,ui.message-box,CalculateNormalDialogSize,src/h3/ui/normal_dialog.cpp:204,ported,calculateNormalDialogSize,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:message-box,ui_extension,ui.message-box,DialogIcon::Set,src/h3/ui/normal_dialog.cpp:38,ported,type_dialog_icon::set,2,0,HD.SoD:1; SoD_SP:1,HD.UI.Ext.SpellScroll:1; SoD_SP.ResourcesFormat:1
+ui:options,ui_extension,ui.options,AdventureOptionsWindow::AdventureOptionsWindow,src/h3/ui/screens/adventure_options.cpp:28,ported,TAdventureOptionsWindow::TAdventureOptionsWindow,1,0,wzx_HW:1,HD+.On:1
+ui:options,ui_extension,ui.options,SystemOptionsWindow::SystemOptionsWindow,src/h3/ui/screens/system_options.cpp:36,ported,TSystemOptionsWindow::TSystemOptionsWindow,4,0,HD+:1; HD.TE:3,HD+.On:2; always on with the pack:2
+ui:options,ui_extension,ui.options,SystemOptionsWindow::WindowHandler,src/h3/ui/screens/system_options.cpp:162,ported,TSystemOptionsWindow::windowHandler,3,0,HD+:1; HD.TE:2,HD+.On:2; always on with the pack:1
+ui:other,ui_extension,ui.other,LobbyWindow::SaveValid,src/h3/ui/menu/lobby.cpp:3395,ported,saveValid,1,0,wzx_HW:1,HD+.On:1
+ui:progress-bar,ui_extension,ui.progress-bar,IncProgressBar,src/h3/ui/menu/progress_bar.cpp:18,ported,incProgressBar,1,0,HD+:1,HD+.On:1
+ui:progress-bar,ui_extension,ui.progress-bar,ShowProgressBar,src/h3/ui/menu/progress_bar.cpp:26,ported,showProgressBar,1,0,HD+:1,HD+.On:1; HD.UI.HiRezCore:1
+ui:quest-log,ui_extension,ui.quest-log,DoQuestLog,src/h3/ui/screens/quest_log.cpp:104,ported,doQuestLog,2,0,HD.SoD:1; SoD_SP:1,SoD_SP loaded:1; always on with the pack:1
+ui:quest-log,ui_extension,ui.quest-log,QuestLogWindow::QuestLogWindow,src/h3/ui/screens/quest_log.cpp:22,ported,TQuestLogWindow::TQuestLogWindow,1,0,wzx_HW:1,HD+.On:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::BeginNewGame,src/h3/ui/menu/lobby.cpp:2646,ported,TSingleSelectionWindow::beginNewGame,1,0,HD.TE:1,always on with the pack:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::CanChooseHero,src/h3/ui/menu/lobby.cpp:1844,ported,TSingleSelectionWindow::canChooseHero,1,0,wzx_HW:1,HD+.On:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::CheckFaces,src/h3/ui/menu/lobby.cpp:1776,ported,TSingleSelectionWindow::checkFaces,2,0,wzx_HW:2,HD+.On:2
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::CreateRandomMapOptionWidgets,src/h3/ui/menu/lobby.cpp:670,ported,TSingleSelectionWindow::createRandomMapOptionWidgets,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::DisplayChat,src/h3/ui/menu/lobby_net.cpp:1022,ported,TSingleSelectionWindow::displayChat,1,0,wzx_HW:1,HD+.On:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::DrawBasicMapInfo,src/h3/ui/menu/lobby.cpp:1528,ported,TSingleSelectionWindow::drawBasicMapInfo,5,0,HD.SoD:2; HD.TE:3,HD.Fix.Crit.ScenarioMgr.MapTime:2; HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1; always on with the pack:2
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::DrawHeroAdvancedOption,src/h3/ui/menu/lobby.cpp:1919,ported,TSingleSelectionWindow::drawHeroAdvancedOption,3,0,wzx_HW:3,HD+.On:3
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::GenerateRandomMap,src/h3/ui/menu/lobby.cpp:2285,ported,TSingleSelectionWindow::generateRandomMap,3,0,wzx_HW:3,HD+.On:3
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::GetHeader,src/h3/ui/menu/lobby.cpp:961,ported,TSingleSelectionWindow::getHeader,2,0,HD.TE:1; SoD_SP:1,HD.UI.Ext.ScenarioMgr:1; SoD_SP loaded:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::GetHeaders,src/h3/ui/menu/lobby.cpp:919,ported,TSingleSelectionWindow::getHeaders,7,0,HD.SoD:5; HD.TE:2,HD.Fix.Crit.MapsOver5000:5; HD.UI.Ext.ScenarioMgr:2; HD.UI.Ext.ScenarioMgr.Folders:2
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::GetHeroFace,src/h3/ui/menu/lobby.cpp:1783,ported,TSingleSelectionWindow::getHeroFace,4,0,wzx_HW:4,HD+.On:4
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::HandleNetMsg,src/h3/ui/menu/lobby_net.cpp:544,ported,TSingleSelectionWindow::handleNetMsg,8,0,HD+:2; HD.TE:1; wzx_HW:5,HD+.On:7; HD.UI.Ext.ScenarioMgr:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::HideRandomMapOptions,src/h3/ui/menu/lobby.cpp:3157,ported,TSingleSelectionWindow::hideRandomMapOptions,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::HighlightFile,src/h3/ui/menu/lobby.cpp:1131,ported,TSingleSelectionWindow::highlightFile,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::MakeHeroFilter,src/h3/ui/menu/lobby.cpp:1323,ported,TSingleSelectionWindow::makeHeroFilter,5,0,wzx_HW:5,HD+.On:5
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::OnBeginGame,src/h3/ui/menu/lobby.cpp:2378,ported,TSingleSelectionWindow::onBeginGame,6,0,HD+:2; HD.TE:1; SoD_SP:1; wzx_HW:2,HD+.On:4; SoD_SP loaded:1; always on with the pack:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::OnGameTransmitInitMsg,src/h3/ui/menu/lobby_net.cpp:869,ported,TSingleSelectionWindow::onGameTransmitInitMsg,1,0,HD+:1,HD+.On:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::OnNewPlayerMsg,src/h3/ui/menu/lobby_net.cpp:923,ported,TSingleSelectionWindow::onNewPlayerMsg,1,0,wzx_HW:1,HD+.On:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::OnPlayerPosClick,src/h3/ui/menu/lobby.cpp:2052,ported,TSingleSelectionWindow::onPlayerPosClick,3,0,wzx_HW:3,HD+.On:3
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::OnRequestHeroFaceReplyMsg,src/h3/ui/menu/lobby_net.cpp:1049,ported,TSingleSelectionWindow::onRequestHeroFaceReplyMsg,1,0,wzx_HW:1,HD+.On:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::OnWidgetDeselect,src/h3/ui/menu/lobby.cpp:2907,ported,TSingleSelectionWindow::onWidgetDeselect,12,0,HD.TE:1; SoD_SP:1; wzx_HW:10,HD+.On:11; SoD_SP loaded:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::ProcessRightSelect,src/h3/ui/menu/lobby.cpp:3190,ported,TSingleSelectionWindow::processRightSelect,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::SetCurrentMap,src/h3/ui/menu/lobby.cpp:1394,ported,TSingleSelectionWindow::setCurrentMap,2,0,HD.TE:1; SoD_SP:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1; SoD_SP loaded:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::SetFilter,src/h3/ui/menu/lobby.cpp:2757,ported,TSingleSelectionWindow::setFilter,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::SetMapHeaders,src/h3/ui/menu/lobby.cpp:939,ported,TSingleSelectionWindow::setMapHeaders,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::SetupAdvancedOptions,src/h3/ui/menu/lobby.cpp:1653,ported,TSingleSelectionWindow::setupAdvancedOptions,3,0,wzx_HW:3,HD+.On:3
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::SortMaps,src/h3/ui/menu/lobby.cpp:1058,ported,TSingleSelectionWindow::sortMaps,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1; HD.UI.Ext.ScenarioMgr.Folders:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::ToggleRandomMapOptions,src/h3/ui/menu/lobby.cpp:2142,ported,TSingleSelectionWindow::toggleRandomMapOptions,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::TurnOffAdvancedOptions,src/h3/ui/menu/lobby.cpp:3134,ported,TSingleSelectionWindow::turnOffAdvancedOptions,1,0,wzx_HW:1,HD+.On:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::Update,src/h3/ui/menu/lobby.cpp:1576,ported,TSingleSelectionWindow::update,10,0,HD+:1; HD.TE:8; SoD_SP:1,HD+.On:4; HD.UI.Ext.ScenarioMgr:5; HD.UI.Ext.ScenarioMgr.Folders:3; HD.UI.ShowTimer:1; SoD_SP loaded:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::UpdateAllyEnemyFlags,src/h3/ui/menu/lobby.cpp:1349,ported,TSingleSelectionWindow::updateAllyEnemyFlags,1,0,HD.TE:1,HD.UI.Ext.ScenarioMgr:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::UpdatePlayerPositions,src/h3/ui/menu/lobby.cpp:2564,ported,TSingleSelectionWindow::updatePlayerPositions,3,0,HD+:2; HD.TE:1,HD+.On:3; HD.UI.ShowTimer:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::UpdateTown,src/h3/ui/menu/lobby.cpp:1813,ported,TSingleSelectionWindow::updateTown,2,0,wzx_HW:2,HD+.On:2
+ui:scenario-selection,ui_extension,ui.scenario-selection,LobbyWindow::WindowHandler,src/h3/ui/menu/lobby.cpp:2792,ported,TSingleSelectionWindow::windowHandler,6,0,HD+:2; HD.TE:1; SoD_SP:1; wzx_HW:2,HD+.On:5; HD.UI.Ext.ScenarioMgr:1; SoD_SP loaded:1
+ui:scenario-selection,ui_extension,ui.scenario-selection,ScenarioInfoDlg::ScenarioInfoDlg,src/h3/ui/screens/scenario_info.cpp:130,ported,CScenarioInfoDlg::CScenarioInfoDlg,3,0,HD+:1; HD.TE:2,HD+.On:1; always on with the pack:2
+ui:scenario-selection,ui_extension,ui.scenario-selection,module src/h3/ui/menu/lobby,src/h3/ui/menu/lobby.h:4,ported (module),TSingleSelectionWindow::TSingleSelectionWindow,12,0,HD+:2; HD.SoD:4; HD.TE:3; wzx_HW:3,HD+.On:6; HD.Fix.Cosmetic:3; HD.UI.Ext.ScenarioMgr:2; always on with the pack:1
+ui:spellbook,ui_extension,ui.spellbook,SpellbookWindow::GotoPage,src/h3/ui/screens/spellbook.cpp:189,ported,TSpellbookWindow::gotoPage,18,0,HD.SoD:18,HD.UI.Ext.SpellBook:18
+ui:spellbook,ui_extension,ui.spellbook,SpellbookWindow::WindowHandler,src/h3/ui/screens/spellbook.cpp:285,ported,TSpellbookWindow::windowHandler,60,0,HD.SoD:58; SoD_SP:2,HD.UI.Ext.SpellBook:58; SoD_SP loaded:2
+ui:spellbook,ui_extension,ui.spellbook,module src/h3/ui/screens/spellbook,src/h3/ui/screens/spellbook.h:4,ported (module),TSpellbookWindow::TSpellbookWindow TSpellbookWindow::getSpellDescription,48,0,HD.SoD:46; SoD_SP:2,HD.UI.Ext.SpellBook:46; SoD_SP.SpellDetails:2
+ui:town-dialogs,ui_extension,ui.town-dialogs,BuyBuildWindow::WindowHandler,src/h3/ui/screens/buy_build.cpp:151,ported,TBuyBuildWindow::windowHandler,3,0,wzx_HW:3,HD+.On:3
+ui:town-dialogs,ui_extension,ui.town-dialogs,VisitWindows::HillFort,src/h3/adv/object_visit.h:158,ported,THillFortWindow::THillFortWindow,1,0,HD.SoD:1,HD.Fix.Cosmetic:1
+ui:town-dialogs,ui_extension,ui.town-dialogs,VisitWindows::University,src/h3/adv/object_visit.h:161,ported,type_university_window::type_university_window,1,0,HD.SoD:1,HD.Fix.Cosmetic:1
+ui:town-screen,ui_extension,ui.town-screen,BuildObj,src/h3/town/town_services.cpp:190,ported,townManager::buildObj,1,0,wzx_HW:1,HD+.On:1
+ui:town-screen,ui_extension,ui.town-screen,BuyBuild,src/h3/town/town_services.cpp:180,ported,townManager::buyBuild,1,0,wzx_HW:1,HD+.On:1
+ui:town-screen,ui_extension,ui.town-screen,CastleGateTowns,src/h3/play/human_turn.cpp:1075,ported,townManager::doTownGate,1,0,HD.SoD:1,HD.UI.Ext.TownPortalDlg:1
+ui:town-screen,ui_extension,ui.town-screen,GarrisonBaseWindow::DoCommand,src/h3/ui/screens/garrison_window.cpp:207,ported,townManager::doCommand,3,0,HD.SoD:2; SoD_SP:1,HD.Fix.Cosmetic:1; HD.UI.Ext.TownMgr:1; SoD_SP loaded:1
+ui:town-screen,ui_extension,ui.town-screen,GarrisonBaseWindow::SetArmyCommand,src/h3/ui/screens/garrison_window.cpp:104,ported,townManager::setArmyCommand,1,0,HD.SoD:1,HD.UI.Ext.TownMgr:1
+ui:town-screen,ui_extension,ui.town-screen,GarrisonBaseWindow::WindowHandler,src/h3/ui/screens/garrison_window.cpp:274,ported,type_garrison_base_window::windowHandler,1,0,HD.SoD:1,HD.UI.Ext.TownMgr:1
+ui:town-screen,ui_extension,ui.town-screen,HallWindow::WindowHandler,src/h3/ui/screens/hall.cpp:102,ported,THallWindow::windowHandler,1,0,wzx_HW:1,HD+.On:1
+ui:town-screen,ui_extension,ui.town-screen,HumanTurn::SetupTown,src/h3/play/human_turn.cpp:718,ported,townManager::setupExtraStuff,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:town-screen,ui_extension,ui.town-screen,QuickTownWindow::QuickTownWindow,src/h3/ui/screens/quick_views.cpp:159,ported,TQuickTownWindow::TQuickTownWindow,3,0,HD.SoD:2; SoD_SP:1,HD.Fix.Cosmetic:2; SoD_SP loaded:1
+ui:town-screen,ui_extension,ui.town-screen,SetupCastle,src/h3/ui/screens/hall.cpp:68,ported,townManager::setupCastle,1,0,HD+:1,HD+.On:1
+ui:town-screen,ui_extension,ui.town-screen,TownManager::DoPortalOfSummoning,src/h3/ui/screens/town_screen.cpp:1598,ported,townManager::doPortalOfSummoning,1,0,HD+:1,HD+.On:1
+ui:town-screen,ui_extension,ui.town-screen,TownManager::Main,src/h3/ui/screens/town_screen.cpp:1738,ported,townManager::main,13,0,HD+:4; HD.Plugin.ExchangeHeroesCastle:1; HD.SoD:2; HD.TE:2; SoD_SP:2; wzx_HW:2,HD+.On:6; HD.Fix.Crit.MpNotMeTownQV:1; HD.UI.Ext.TownMgr:3; SoD_SP loaded:2; always on with the pack:1
+ui:town-screen,ui_extension,ui.town-screen,TownManager::RedrawTownScreen,src/h3/ui/screens/town_screen.cpp:897,ported,townManager::redrawTownScreen,1,0,HD.TE:1,HD.UI.Ext.TownMgr:1
+ui:town-screen,ui_extension,ui.town-screen,TownScreenWindow::SetBonusDisplay,src/h3/ui/screens/town_screen.cpp:425,ported,TTownScreenWindow::setBonusDisplay,1,0,HD.SoD:1,HD.Town.ShowAvailableCreatures:1; HD.UI.Ext.TownMgr:1
+ui:town-screen,ui_extension,ui.town-screen,module src/h3/town/town_services,src/h3/town/town_services.h:9,ported (module),townManager::handleMageGuildClick,2,0,SoD_SP:2,SoD_SP loaded:2
+ui:town-screen,ui_extension,ui.town-screen,module src/h3/ui/screens/garrison_window,src/h3/ui/screens/garrison_window.h:4,ported (module),type_garrison_base_window::type_garrison_base_window,1,0,HD.SoD:1,HD.Fix.Cosmetic:1
+ui:town-screen,ui_extension,ui.town-screen,module src/h3/ui/screens/town_screen,src/h3/ui/screens/town_screen.h:7,ported (module),TTownScreenWindow::TTownScreenWindow,2,0,HD.SoD:1; HD.TE:1,HD.Town.ShowAvailableCreatures:1; HD.UI.Ext.TownMgr:2
+ui:town-tavern-recruit,ui_extension,ui.town-tavern-recruit,TavernWindow::WindowHandler,src/h3/ui/screens/tavern.cpp:119,ported,TTavernWindow::windowHandler,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:town-tavern-recruit,ui_extension,ui.town-tavern-recruit,module src/h3/ui/screens/recruit_window,src/h3/ui/screens/recruit_window.h:2,ported (module),TRecruitWindow::TRecruitWindow,1,0,HD+:1,HD+.On:1
+ui:town-tavern-recruit,ui_extension,ui.town-tavern-recruit,module src/h3/ui/screens/tavern,src/h3/ui/screens/tavern.h:2,ported (module),TTavernWindow::TTavernWindow,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:view-army,ui_extension,ui.view-army,QuickCreatureWindow::QuickCreatureWindow,src/h3/ui/screens/quick_views.cpp:295,ported,TQuickCreatureWindow::TQuickCreatureWindow,1,0,HD.SoD:1,HD.Fix.Cosmetic:1
+ui:view-army,ui_extension,ui.view-army,QuickHeroWindow::QuickHeroWindow,src/h3/ui/screens/quick_views.cpp:84,ported,TQuickHeroWindow::TQuickHeroWindow,1,0,HD.SoD:1,HD.Fix.Cosmetic:1
+ui:view-army,ui_extension,ui.view-army,ScreenHost::ViewArmyOf,src/h3/ui/screens/screen.h:83,ported,game::viewArmy,1,0,HD.SoD:1,always on with the pack:1
+ui:view-army,ui_extension,ui.view-army,ViewArmyWindow::CreateSpellInfluence,src/h3/ui/screens/view_army.cpp:228,ported,TViewArmyWindow::createSpellInfluenceWidgets,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:view-army,ui_extension,ui.view-army,ViewArmyWindow::HelpId,src/h3/ui/screens/view_army.cpp:506,ported,TViewArmyWindow::convertID2HelpID,1,0,SoD_SP:1,SoD_SP loaded:1
+ui:view-army,ui_extension,ui.view-army,ViewArmyWindow::ViewArmyWindow,src/h3/ui/screens/view_army.cpp:294,ported,TViewArmyWindow::TViewArmyWindow,8,0,HD+:3; SoD_SP:4; wzx_HW:1,HD+.On:4; SoD_SP loaded:4
+ui:view-army,ui_extension,ui.view-army,ViewArmyWindow::WindowHandler,src/h3/ui/screens/view_army.cpp:548,ported,TViewArmyWindow::windowHandler,5,0,SoD_SP:4; wzx_HW:1,HD+.On:1; SoD_SP loaded:4
+ui:view-world,ui_extension,ui.view-world,ViewWorldWindow::RadarMove,src/h3/ui/screens/view_world.cpp:132,ported,TViewWorldWindow::updateRadar,2,0,HD.SoD:2,always on with the pack:2
+ui:view-world,ui_extension,ui.view-world,ViewWorldWindow::ViewWorldWindow,src/h3/ui/screens/view_world.cpp:32,ported,TViewWorldWindow::TViewWorldWindow,1,0,HD.SoD:1,HD.UI.Ext.AdvMgr:1; HD.UI.HiRezCore:1
+ui:view-world,ui_extension,ui.view-world,ViewWorldWindow::WindowHandler,src/h3/ui/screens/view_world.cpp:151,ported,TViewWorldWindow::windowHandler,1,0,HD.SoD:1,always on with the pack:1
+ui:widgets,ui_extension,ui.widgets,IconWidget::SetIconFrame,src/h3/ui/widgets.cpp:438,ported,iconWidget::setIconFrame,1,0,HD.SoD:1,HD.UI.Ext.SpellScroll:1
+ui:widgets,ui_extension,ui.widgets,Overview::SetupDynamicStuff,src/h3/ui/screens/overview.cpp:683,ported,game::setupDynamicStuff,4,0,HD.SoD:4,HD.UI.Ext.SpellScroll:4
+ui:widgets,ui_extension,ui.widgets,Slider::KeyAccel,src/h3/ui/widgets.cpp:770,ported,slider::keyAccel,4,0,SoD_SP:4,SoD_SP loaded:4
+ui:widgets,ui_extension,ui.widgets,Window::BroadcastMessage,src/h3/ui/window.cpp:300,ported,heroWindow::broadcastMessage,3,0,HD+:2; HD.SoD:1,HD+.On:3; HD.UI.Ext.SpellScroll:1
+ui:widgets,ui_extension,ui.widgets,Window::DrawWindow,src/h3/ui/window.cpp:332,ported,heroWindow::drawWindow,2,0,HD+:1; HD.Af:1,HD+.On:1; HD.UI.HiRezCore:1
+ui:widgets,ui_extension,ui.widgets,orig:textWidget::setText,,ported,textWidget::setText,2,0,wzx_HW:2,HD+.On:2
+adventure,render,layout.adventure,AnimateMove,src/h3/adv/adv_step.cpp:359,ported,advManager::animateMove,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+adventure,render,layout.adventure,DispatchEvent,src/h3/adv/object_visit.cpp:1026,ported,advManager::dispatchEvent,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+adventure,render,layout.adventure,EraseObj,src/h3/adv/object_visit_pickups.cpp:115,ported,advManager::eraseObj,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+adventure,render,layout.adventure,HeroLoses,src/h3/adv/ownership.cpp:209,ported,advManager::heroLoses,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,HumanTurn::DimensionDoor,src/h3/play/human_turn.cpp:421,ported,advManager::dimensionDoor,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+adventure,render,layout.adventure,HumanTurn::ScuttleBoat,src/h3/play/human_turn.cpp:508,ported,advManager::skuttleBoat,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+adventure,render,layout.adventure,SummonBoat,src/h3/adv/adv_spells.cpp:80,ported,advManager::summonBoat,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+adventure,render,layout.adventure,TeleportTo,src/h3/adv/adv_spells.cpp:162,ported,advManager::teleportTo,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+adventure,render,layout.adventure,Visit::Anchor,src/h3/adv/object_visit_moves.cpp:92,ported,advManager::doEventAnchor,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::Campfire,src/h3/adv/object_visit_pickups.cpp:203,ported,advManager::doEventCampfire,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::CustomArtifact,src/h3/adv/object_visit_pickups.cpp:645,ported,advManager::doCustomArtifact,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::FightForArtifact,src/h3/adv/object_visit_pickups.cpp:577,ported,advManager::fightForArtifact,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::Flotsam,src/h3/adv/object_visit_pickups.cpp:265,ported,advManager::doEventFlotsam,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::GiveCellArtifact,src/h3/adv/object_visit_pickups.cpp:562,ported,advManager::giveArtifact,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::MonstersFight,src/h3/adv/object_visit_monsters.cpp:239,ported,advManager::monstersFight,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::MonstersFlee,src/h3/adv/object_visit_monsters.cpp:254,ported,advManager::monstersFlee,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::MonstersJoin,src/h3/adv/object_visit_monsters.cpp:273,ported,advManager::monstersJoin,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::MonstersSellOut,src/h3/adv/object_visit_monsters.cpp:323,ported,advManager::monstersSellOut,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+adventure,render,layout.adventure,Visit::PandorasBox,src/h3/adv/object_visit_boxes.cpp:223,ported,advManager::doEventBlackBox,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::PayForArtifact,src/h3/adv/object_visit_pickups.cpp:609,ported,advManager::payForArtifact,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::Prison,src/h3/adv/object_visit_owned.cpp:372,ported,advManager::doEventPrison,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::Resource,src/h3/adv/object_visit_pickups.cpp:215,ported,advManager::doCustomResource advManager::doEventResource,12,0,HD.SoD:12,HD.UI.HiRezCore:12
+adventure,render,layout.adventure,Visit::Scholar,src/h3/adv/object_visit_pickups.cpp:330,ported,advManager::doEventScholar,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::SeaChest,src/h3/adv/object_visit_pickups.cpp:290,ported,advManager::doEventSeaChest,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::SpellScroll,src/h3/adv/object_visit_pickups.cpp:505,ported,advManager::doCustomSpellScroll advManager::doEventSpellScroll,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+adventure,render,layout.adventure,Visit::Survivor,src/h3/adv/object_visit_pickups.cpp:316,ported,advManager::doEventSurvivor,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,Visit::TreasureChest,src/h3/adv/object_visit_pickups.cpp:386,ported,advManager::doEventTreasure,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+adventure,render,layout.adventure,module src/h3/adv/adv_step,src/h3/adv/adv_step.h:8,ported (module),advManager::handleStopOnTrigger advManager::moveHero,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+adventure,render,layout.adventure,module src/h3/ui/advmap/adv_view,src/h3/ui/advmap/adv_view.h:218,ported (module),advManager::vwCompleteDraw,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+combat,render,layout.combat,AttackWall,src/h3/combat/siege.cpp:149,ported,army::attackWall,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+combat,render,layout.combat,CastSpell,src/h3/combat/cast_spell.cpp:1211,ported,combatManager::castSpell,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+combat,render,layout.combat,CombatManager::HandleCastSpell,src/h3/ui/combat/combat_manager.cpp:437,ported,handleCastSpell,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+combat,render,layout.combat,CombatManager::HandleCastWallSpell,src/h3/ui/combat/combat_manager.cpp:478,ported,handleCastWallSpell,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+combat,render,layout.combat,CombatManager::Main,src/h3/ui/combat/combat_manager.cpp:83,ported,combatManager::main,5,0,HD+:2; HD.SoD:2; SoD_SP:1,HD+.On:2; HD.Rez.X:3; HD.UI.HiRezCore:5
+combat,render,layout.combat,CombatManager::ProcessCombatMsg,src/h3/ui/combat/combat_manager.cpp:177,ported,combatManager::processCombatMsg,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+combat,render,layout.combat,DoVictory,src/h3/combat/battle_end.cpp:306,ported,combatManager::doVictory,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+combat,render,layout.combat,Fly,src/h3/combat/movement.cpp:542,ported,army::fly,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+combat,render,layout.combat,GetControl,src/h3/combat/human.cpp:117,ported,combatManager::getControl,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+combat,render,layout.combat,UpdateCombatArea,src/h3/ui/combat/combat_screen.cpp:781,ported,combatManager::updateCombatArea,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+combat,render,layout.combat,orig:handleCastSacrifice,,not ported,handleCastSacrifice,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+combat,render,layout.combat,orig:handleCastTeleport,,not ported,handleCastTeleport,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+data,render,render.tables,data tables (HD.MCR),,data,+0x58 +0xbc +0xc0,3,0,HD.MCR:3,HD.MCR:3; HD.Option.ColorMode:3
+data,render,render.tables,data tables (HD.SoD),,data,0x00683cac H3BattleOptionsDlg::vftable+0xf0,2,0,HD.SoD:2,HD.Misc.Misc:1; HD.UI.Ext.CombatMgr:1; HD.UI.HiRezCore:1
+data,render,render.tables,data tables (HD.True32),,data,0x0063a454 0x0063a458,2,0,HD.True32:2,HD.Option.ColorMode:2
+game,render,layout.game,DoNewTurn,src/h3/play/next_player.cpp:407,ported,game::doNewTurn,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+game,render,layout.game,LuckInfoBox,src/h3/ui/screens/morale_texts.cpp:400,ported,game::showLuckInfo,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+game,render,layout.game,MoraleInfoBox,src/h3/ui/screens/morale_texts.cpp:383,ported,game::showMoraleInfo,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+game,render,layout.game,Overview::ProcessIconSelect,src/h3/ui/screens/overview.cpp:1041,ported,game::processIconSelect,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+game,render,layout.game,PuzzleOrigin,src/h3/adv/puzzle.cpp:362,ported,game::getPuzzleOrigin,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+game,render,layout.game,ReadPrefsFromRegistry,src/h3/game/prefs.cpp:162,ported,readPrefsFromRegistry,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+game,render,layout.game,ReceiveSaveGame,src/h3/net/save_transfer.cpp:315,ported,game::receiveSaveGame,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+game,render,layout.game,ShowComputerScreen,src/h3/play/next_player.cpp:331,ported,game::showComputerScreen,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+game,render,layout.game,WaitForPlayer,src/h3/play/next_player.cpp:345,ported,game::waitForPlayer,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+network,render,layout.network,AnimatedDialog::CalcDims,src/h3/ui/net_dialogs.cpp:85,ported,CAnimatedDlg::calcDimensions,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+network,render,layout.network,GameTransferDialog::CalcDims,src/h3/ui/net_dialogs.cpp:316,ported,CGameTransferDlg::calcDimensions,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+network,render,layout.network,HotSeatDialog::HotSeatDialog,src/h3/ui/menu/multiplayer_window.cpp:221,ported,CHotSeatDlg::CHotSeatDlg,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+network,render,layout.network,MpInputDialog::MpInputDialog,src/h3/ui/menu/multiplayer_window.cpp:158,ported,CMPInputDlg::CMPInputDlg,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+network,render,layout.network,MultiPlayerWindow::MultiPlayerWindow,src/h3/ui/menu/multiplayer_window.cpp:308,ported,TMultiPlayerWindow::TMultiPlayerWindow,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+network,render,layout.network,MultiPlayerWindow::OnDirectJoin,src/h3/ui/menu/multiplayer_window.cpp:666,ported,TMultiPlayerWindow::onDirectJoin,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+network,render,layout.network,MultiPlayerWindow::OnModemJoin,src/h3/ui/menu/multiplayer_window.cpp:632,ported,TMultiPlayerWindow::onModemJoin,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+network,render,layout.network,MultiPlayerWindow::OnSearch,src/h3/ui/menu/multiplayer_window.cpp:797,ported,TMultiPlayerWindow::onSearch,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+network,render,layout.network,NetMsgHandlerPause::HandleNetMsg,src/h3/net/net_game.cpp:629,ported,CAdvMgrNetMsgHandler::handleNetMsg,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+network,render,layout.network,SwapNetMsgHandler::HandleNetMsg,src/h3/ui/screens/hero_meeting.cpp:291,ported,CSwapMgrNetMsgHandler::handleNetMsg,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+network,render,network.save_transfer,TransmitSaveGame (src/h3/net/save_transfer.cpp),,not ported (catch funclet),FUN_004caec6,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,AfterHit,src/h3/combat/attack.cpp:283,ported,combatManager::powEffect,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,BitmapBorder16::Draw2,src/h3/ui/widgets.cpp:173,ported,bitmapBorder16::draw2,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,Bolts::Draw,src/h3/ui/combat/combat_bolts.cpp:144,ported,combatManager::drawBolt,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,CheckScreenScroll,src/h3/ui/advmap/adv_control.cpp:144,ported,advManager::checkScreenScroll,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+render,render,layout.render,DoBolt,src/h3/ui/combat/combat_bolts.cpp:264,ported,combatManager::doBolt,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,DrawAdvObjFrame,src/h3/ui/advmap/adv_cells.cpp:241,ported,CSprite::DrawAdvObjWithFlag,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,DrawAdvObjShadowFrame,src/h3/ui/advmap/adv_cells.cpp:249,ported,CSprite::DrawAdvObjShadow,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,DrawArcher,src/h3/ui/combat/combat_screen.cpp:116,ported,combatManager::drawArcher,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,DrawBackground,src/h3/ui/combat/combat_screen.cpp:1092,ported,combatManager::drawBackground,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,DrawCombatHero,src/h3/ui/combat/combat_screen.cpp:132,ported,combatManager::drawCombatHero,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,DrawCreature,src/h3/ui/combat/combat_screen.cpp:124,ported,combatManager::drawCreature,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,DrawFrame,src/h3/ui/combat/combat_screen.cpp:1178,ported,combatManager::drawFrame,5,0,HD.SoD:5,HD.UI.HiRezCore:5
+render,render,layout.render,DrawHeroAlphaChecked,src/h3/ui/advmap/adv_cells.cpp:285,ported,CSprite::DrawHeroAlpha,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,DrawHeroFrame,src/h3/ui/advmap/adv_cells.cpp:257,ported,CSprite::DrawHero,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,DrawHeroShadowFrame,src/h3/ui/advmap/adv_cells.cpp:265,ported,CSprite::DrawHeroShadow,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,DrawObject,src/h3/ui/combat/combat_screen.cpp:188,ported,combatManager::drawObject,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,DrawShroudFrame,src/h3/ui/advmap/adv_cells.cpp:232,ported,CSprite::DrawShroudTile,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,DrawSpriteObject,src/h3/ui/combat/combat_screen.cpp:172,ported,combatManager::drawSpriteObject,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,DrawTileFrame,src/h3/ui/advmap/adv_cells.cpp:221,ported,CSprite::DrawTile,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,DrawWall,src/h3/ui/combat/combat_screen.cpp:181,ported,combatManager::drawWall,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,Earthquake,src/h3/combat/cast_spell.cpp:971,ported,combatManager::earthquake,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,Font::DrawBoundedString,src/h3/res/font.cpp:241,ported,font::DrawBoundedString,3,0,HD.SoD:3,HD.Fix.Font.HighlightedText:1; HD.Fix.Font.NegativeShift:2
+render,render,layout.render,Font::DrawCharacter,src/h3/res/font.cpp:186,ported,font::DrawCharacter,1,0,HD.SoD:1,HD.Fix.Font.HighlightedText:1; HD.Option.ColorMode:1
+render,render,layout.render,Font::DrawStringExecute,src/h3/res/font.cpp:204,ported,font::DrawStringExecute,2,0,HD.SoD:2,HD.Fix.Font.HighlightedText:2
+render,render,layout.render,HideRoute,src/h3/adv/adv_manager.cpp:115,ported,advManager::hideRoute,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,MakeCreaturesVanish,src/h3/combat/attack.cpp:243,ported,combatManager::makeCreaturesVanish,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,MissileStart,src/h3/ui/combat/combat_missiles.cpp:102,ported,army::animateMissile combatManager::shootAnimatedMissile combatManager::shootMissile,18,0,HD.SoD:18,HD.UI.HiRezCore:18
+render,render,layout.render,MouseManager::CheckUpdate,src/h3/ui/advmap/mouse_manager.cpp:237,ported,mouseManager::checkUpdate,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,MouseManager::Update,src/h3/ui/advmap/mouse_manager.cpp:120,ported,mouseManager::update,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,PlayAnimation,src/h3/ui/combat/combat_screen.cpp:1581,ported,army::playAnimation,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,RedrawAdvScreen,src/h3/ui/advmap/adv_control.cpp:184,ported,advManager::redrawAdvScreen,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,ScreenScroll,src/h3/ui/advmap/adv_control.cpp:112,ported,advManager::screenScroll,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+render,render,layout.render,SetupAnimation,src/h3/ui/combat/combat_screen.cpp:1561,ported,army::setupAnimation,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,ShootBallisticMissile,src/h3/ui/combat/combat_missiles.cpp:165,ported,combatManager::shootBallisticMissile,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,ShowComputerScreen,src/h3/ui/advmap/computer_screen.cpp:43,ported,heroWindowManager::updateScreen,5,0,HD.SoD:5,HD.UI.HiRezCore:5
+render,render,layout.render,SpriteDrawAdvObj,src/h3/ui/sprite.cpp:55,ported,CSprite::DrawAdvObj,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,SpriteDrawCreature,src/h3/ui/sprite.cpp:48,ported,CSprite::DrawCreature,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,SpriteDrawInterface,src/h3/ui/sprite.cpp:42,ported,CSprite::DrawInterface,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,SpriteDrawPointer,src/h3/ui/sprite.cpp:76,ported,CSprite::DrawPointer,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,UpdateMouseGrid,src/h3/ui/combat/combat_screen.cpp:1125,ported,combatManager::updateMouseGrid,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,UpdateScreen,src/h3/adv/adv_manager.cpp:104,ported,advManager::updateScreen,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,VideoPlayer::NextBinkFrame,src/h3/av/video.cpp:573,ported,BinkManager::nextBinkFrame,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,VideoPlayer::NextSmackerFrame,src/h3/av/video.cpp:460,ported,SmackManager::nextSmackerFrame,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,layout.render,Visit::EraseAndFizzle,src/h3/adv/object_visit_pickups.cpp:193,ported,advManager::eraseAndFizzle,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,Visit::FizzleCenter,src/h3/adv/object_visit_pickups.cpp:187,ported,advManager::fizzleCenter,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,WallShotFrames,src/h3/ui/combat/combat_missiles.cpp:209,ported,CSprite::Draw,1,0,HD.SoD:1,HD.Misc.Misc:1
+render,render,layout.render,WindowManager::FizzleForwardX,src/h3/ui/window.cpp:864,ported,heroWindowManager::fizzleForwardX,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,module src/h3/ui/advmap/adv_view,src/h3/ui/advmap/adv_view.h:10,ported (module),advManager::completeDraw advManager::drawAdvObj advManager::drawAdvObjShadow advManager::drawAdventureMapGems advManager::drawArrow advManager::drawArrowShadow advManager::drawCursor advManager::drawCursorAlpha advManager::drawCursorShadow advManager::drawGround advManager::drawRiver advManager::drawRoad advManager::drawShroud advManager::drawUnderlay advManager::vwDrawAdvObj advManager::vwDrawAdvObjShadow advManager::vwDrawGround advManager::vwDrawRiver advManager::vwDrawRoad advManager::vwDrawShroud advManager::vwDrawUnderlay vwClipScaleToScreenBuffer vwDrawSprite,145,0,HD.SoD:145,HD.UI.HiRezCore:145
+render,render,layout.render,module src/h3/ui/combat/combat_screen,src/h3/ui/combat/combat_screen.h:16,ported (module),army::drawToBuffer combatManager::spellEffect,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+render,render,layout.render,orig:Bitmap16Bit::Draw,,ported,Bitmap16Bit::Draw,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+render,render,layout.render,orig:CSprite::DrawSpellEffect,,ported,CSprite::DrawSpellEffect,2,0,HD.SoD:2,HD.Misc.Misc:2; HD.UI.HiRezCore:2
+render,render,layout.render,orig:ddInitGraphics,,host,ddInitGraphics,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+render,render,layout.render,orig:ddRestoreFrontBuffer,,host,ddRestoreFrontBuffer,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+render,render,layout.render,orig:ddSetFullScreenStatus,,host,ddSetFullScreenStatus,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+render,render,layout.render,orig:setFullScreenStatus,,host,setFullScreenStatus,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+render,render,render.CSpriteFrame,DefDraw02,src/h3/res/def.cpp:407,ported,CSpriteFrame::DrawTile,1,0,SoD_SP:1,SoD_SP loaded:1
+render,render,render.CSpriteFrame,DefDraw3,src/h3/res/def.cpp:431,ported,CSpriteFrame::DrawAdvObjImpl,1,0,SoD_SP:1,SoD_SP loaded:1
+render,render,render.advManager,UpdateRadar,src/h3/ui/advmap/adv_radar.cpp:77,ported,advManager::updateRadar,1,0,HD.SoD:1,always on with the pack:1
+render,render,render.advManager,module src/h3/ui/advmap/adv_view,src/h3/ui/advmap/adv_view.h:7,ported (module),advManager::drawAdvObj advManager::drawCursor advManager::drawCursorAlpha advManager::drawCursorShadow advManager::drawHeroPart advManager::drawHeroPartShadow advManager::vwDrawAdvObj advManager::vwDrawAdvObjShadow advManager::vwDrawGround advManager::vwDrawRiver advManager::vwDrawRoad advManager::vwDrawShroud advManager::vwDrawSymbols advManager::vwDrawUnderlay,37,0,HD.SoD:31; SoD_SP:6,SoD_SP loaded:6; always on with the pack:31
+render,render,render.combatManager,CycleCombatScreen,src/h3/ui/combat/combat_screen.cpp:1390,ported,combatManager::cycleCombatScreen,1,0,H3.CombatAnimation:1,non-setting condition::1
+render,render,render.ddSetFullScreenStatus,orig:ddSetFullScreenStatus,,host,ddSetFullScreenStatus,4,0,HD.SoD:4,always on with the pack:4
+render,render,render.font,Font::DrawBoundedString,src/h3/res/font.cpp:241,ported,font::DrawBoundedString,2,0,H3.TextColor:2,always on with the pack:2
+render,render,render.font,Font::DrawCharacter,src/h3/res/font.cpp:186,ported,font::DrawCharacter,1,0,HD.SoD:1,always on with the pack:1
+render,render,render.font,Font::DrawStringExecute,src/h3/res/font.cpp:204,ported,font::DrawStringExecute,1,0,H3.TextColor:1,always on with the pack:1
+render,render,render.getEstimatedDamage,DamagePreview,src/h3/combat/damage.cpp:567,ported,getEstimatedDamage,2,0,SoD_SP:2,SoD_SP loaded:2
+render,render,render.heroWindowManager,ShowComputerScreen,src/h3/ui/advmap/computer_screen.cpp:43,ported,heroWindowManager::updateScreen,1,0,HD+:1,HD+.On:1
+render,render,render.heroWindowManager,WindowManager::FadeFromBlack,src/h3/ui/window.cpp:819,ported,heroWindowManager::fadeFromBlack,11,0,HD.SoD:11,always on with the pack:11
+render,render,render.heroWindowManager,WindowManager::FadeScreen,src/h3/ui/window.cpp:774,ported,heroWindowManager::fadeScreen,1,0,HD.SoD:1,always on with the pack:1
+render,render,render.heroWindowManager,WindowManager::FadeToBlack,src/h3/ui/window.cpp:791,ported,heroWindowManager::fadeToBlack,12,0,HD.SoD:12,always on with the pack:12
+render,render,render.mouseManager,MouseManager::MouseCoords,src/h3/ui/advmap/mouse_manager.cpp:111,ported,mouseManager::mouseCoords,1,0,HD+:1,HD+.On:1
+render,render,render.output,App::CloseQuestion,src/app/app.cpp:671,host,appWndProc,2,0,HD.MCR:1; HD.scx2:1,HD.MCR:1; HD.Option.ColorMode:1; non-setting condition::1
+render,render,render.output,AppCommand,src/h3/ui/menubar.cpp:73,ported,appCommand,1,0,HD.MCR:1,HD.MCR:1; HD.Option.ColorMode:1; HD.UI.HiRezCore:1
+render,render,render.output,CombatManager::RightClick,src/h3/ui/combat/combat_manager.cpp:778,ported,heroWindowManager::doQuickView,2,0,HD.MCR:1; HD.scx2:1,HD.MCR:1; HD.Option.ColorMode:1; always on with the pack:1
+render,render,render.output,EarlySetup,src/h3/game/startup.cpp:30,ported,earlySetup,1,0,HD.MCR:1,HD.MCR:1; HD.Option.ColorMode:1
+render,render,render.output,MouseManager::LoadFrame,src/h3/ui/advmap/mouse_manager.cpp:282,ported,mouseManager::loadFrame,1,0,HD.scx2:1,always on with the pack:1
+render,render,render.output,MouseManager::ShowPointer,src/h3/ui/advmap/mouse_manager.cpp:227,ported,mouseManager::showPointer,1,0,HD.scx2:1,always on with the pack:1
+render,render,render.output,MouseManager::Update,src/h3/ui/advmap/mouse_manager.cpp:120,ported,mouseManager::update,2,0,HD.scx2:2,always on with the pack:2
+render,render,render.output,UiHost::Blit,src/h3/ui/window.h:65,ported,robAppBlit,1,0,HD.scx2:1,always on with the pack:1
+render,render,render.output,WaitForPlayer,src/h3/ui/advmap/computer_screen.cpp:79,ported,mouseManager::setPointer,1,0,HD.scx2:1,always on with the pack:1
+render,render,render.output,main,src/app/main.cpp:103,host,WinMain,3,0,HD.MCR:3,HD.MCR:2; HD.Option.ColorMode:3
+render,render,render.output,orig:ddInitGraphics,,host,ddInitGraphics,2,0,HD.MCR:2,HD.MCR:2; HD.Option.ColorMode:2
+render,render,render.output,orig:ddSetFullScreenStatus,,host,ddSetFullScreenStatus,4,0,HD.MCR:4,HD.MCR:4; HD.Option.ColorMode:4
+render,render,render.surface32,AdjustSaturation16,src/h3/res/hsv.cpp:163,ported,TPalette16::AdjustSaturation,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bitmap16::Bitmap16,src/h3/ui/bitmap16.cpp:19,ported,Bitmap16Bit::Bitmap16Bit,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bitmap16::Colorize,src/h3/ui/bitmap16.cpp:144,ported,Bitmap16Bit::Colorize,2,0,HD.True32:2,HD.Option.ColorMode:2
+render,render,render.surface32,Bitmap16::Darken,src/h3/ui/bitmap16.cpp:118,ported,Bitmap16Bit::Darken,2,0,HD.True32:2,HD.Option.ColorMode:2; SoD_SP.BattleQueuePanel:1; SoD_SP.QuickSpellPanel:1
+render,render,render.surface32,Bitmap16::Draw,src/h3/ui/bitmap16.cpp:35,ported,Bitmap16Bit::Draw,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bitmap16::FillRect,src/h3/ui/bitmap16.cpp:91,ported,Bitmap16Bit::FillRect,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bitmap16::FrameRect,src/h3/ui/bitmap16.cpp:102,ported,Bitmap16Bit::FrameRect,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bitmap16::Grab,src/h3/ui/bitmap16.cpp:66,ported,Bitmap16Bit::Grab,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bitmap16::Reference,src/h3/ui/bitmap16.cpp:26,ported,Bitmap16Bit::reference,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bitmap16::Remap,src/h3/ui/bitmap16.cpp:212,ported,Bitmap16Bit::Remap,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Bolts::Draw,src/h3/ui/combat/combat_bolts.cpp:144,ported,combatManager::drawBolt,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,CyclePalette16,src/h3/res/pcx.cpp:74,ported,TPalette16::Cycle,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DefDraw02,src/h3/res/def.cpp:407,ported,CSpriteFrame::DrawTile,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DefDraw3,src/h3/res/def.cpp:431,ported,CSpriteFrame::DrawAdvObjImpl,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DefDraw3Half,src/h3/res/def.cpp:446,ported,CSpriteFrame::DrawAdvObjWithFlagAlpha,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DefDrawSpecial,src/h3/res/def.cpp:375,ported,CSpriteFrame::DrawCreatureImpl,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DefDrawTransparent,src/h3/res/def.cpp:396,ported,CSpriteFrame::DrawSpellEffect,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DefShadow2,src/h3/res/def.cpp:421,ported,CSpriteFrame::DrawTileShadow,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DefShadow3,src/h3/res/def.cpp:455,ported,CSpriteFrame::DrawAdvObjShadowImpl,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Draw,src/h3/res/def.cpp:111,ported,CSpriteFrame::Draw,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DrawPcx24To16,src/h3/res/pcx.cpp:166,ported,Bitmap24Bit::Draw,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,DrawPcx8To16,src/h3/res/pcx.cpp:144,ported,Bitmap816::Draw,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Font::DrawCharacter,src/h3/res/font.cpp:186,ported,font::DrawCharacter,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Font::SetPalette,src/h3/res/font.h:63,ported,TPalette16::operator=,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,GetDesktopInfo,src/h3/game/prefs.cpp:300,ported,getDesktopInfo,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Gray16,src/h3/res/hsv.cpp:181,ported,TPalette16::Gray,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,ImportPcx8,src/h3/res/victor.cpp:394,ported,Bitmap816::importPCXFile,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,LoadPaletteResource,src/h3/res/loader.cpp:255,ported,TPalette16::TPalette16,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,PaletteFromBits,src/h3/res/pcx.cpp:46,ported,TPalette16::TPalette16,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,PaletteFromMasks,src/h3/res/pcx.cpp:65,ported,TPalette16::TPalette16,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,Pcx8SetPalette,src/h3/ui/sprite.cpp:92,ported,Bitmap816::ResetPalette Bitmap816::SetPalette,2,0,HD.True32:2,HD.Option.ColorMode:2
+render,render,render.surface32,PixelFormat::FromMasks,src/h3/res/pcx.cpp:29,ported,ResourceManager::SetPixelFormat,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,SetPlayerPaletteColors,src/h3/ui/widgets.cpp:10,ported,setPlayerPaletteColors,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,SpriteSetPalette,src/h3/ui/sprite.cpp:82,ported,TPalette16::TPalette16,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,VideoPlayer::DrawRects,src/h3/av/video.cpp:333,ported,videoDrawRects,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,VideoPlayer::OpenBink,src/h3/av/video.cpp:512,ported,BinkManager::openBink,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,VideoPlayer::PlayBink,src/h3/av/video.cpp:632,ported,BinkManager::playBink,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,VideoPlayer::RealignBuffers,src/h3/av/video.cpp:174,ported,videoRealignBuffers,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,WindowManager::FadeFromBlack,src/h3/ui/window.cpp:819,ported,heroWindowManager::fadeFromBlack,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,WindowManager::FadeToBlack,src/h3/ui/window.cpp:791,ported,heroWindowManager::fadeToBlack,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,WindowManager::FizzleForwardX,src/h3/ui/window.cpp:864,ported,heroWindowManager::fizzleForwardX,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,module src/h3/res/hsv,src/h3/res/hsv.h:4,ported (module),TPalette16::AdjustHSV,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,module src/h3/ui/advmap/adv_view,src/h3/ui/advmap/adv_view.h:214,ported (module),advManager::vwDrawAdvObj advManager::vwDrawAdvObjShadow advManager::vwDrawGround advManager::vwDrawRiver advManager::vwDrawRoad advManager::vwDrawShroud advManager::vwDrawUnderlay vwClipScaleToScreenBuffer,110,0,HD.True32:110,HD.Option.ColorMode:110
+render,render,render.surface32,module src/h3/ui/bitmap16,src/h3/ui/bitmap16.h:4,ported (module),Bitmap16Bit::Bitmap16Bit,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,module src/h3/ui/combat/combat_screen,src/h3/ui/combat/combat_screen.h:16,ported (module),army::drawToBuffer,9,0,HD.True32:9,HD.Option.ColorMode:9
+render,render,render.surface32,orig:Bitmap16Bit::GetMap,,ported,Bitmap16Bit::GetMap,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,orig:TPalette16::TPalette16,,ported,TPalette16::TPalette16,2,0,HD.True32:2,HD.Option.ColorMode:2
+render,render,render.surface32,orig:TPalette16::~TPalette16,,ported,TPalette16::~TPalette16,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,orig:ddInitGraphics,,host,ddInitGraphics,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.surface32,orig:ddRestoreFrontBuffer,,host,ddRestoreFrontBuffer,3,0,HD.True32:3,HD.Option.ColorMode:3
+render,render,render.surface32,orig:ddSetFullScreenStatus,,host,ddSetFullScreenStatus,1,0,HD.True32:1,HD.Option.ColorMode:1
+render,render,render.type_obscuring_object,ObscureCell,src/h3/adv/pathfinder.cpp:1155,ported,type_obscuring_object::obscureCell,1,0,HD.SoD:1,always on with the pack:1
+render,render,render.type_obscuring_object,RestoreHeroCell,src/h3/adv/ownership.cpp:54,ported,type_obscuring_object::restoreCell,1,0,HD.SoD:1,always on with the pack:1
+render,render,render.vwClipScaleToScreenBuffer,module src/h3/ui/advmap/adv_view,src/h3/ui/advmap/adv_view.h:217,ported (module),vwClipScaleToScreenBuffer,2,0,HD.SoD:2,always on with the pack:2
+render,render,render.vwDrawSprite,module src/h3/ui/advmap/adv_view,src/h3/ui/advmap/adv_view.h:216,ported (module),vwDrawSprite,1,0,SoD_SP:1,SoD_SP loaded:1
+sound,render,layout.sound,VideoPlayer::Open,src/h3/av/video.cpp:245,ported,videoOpen,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+sound,render,layout.sound,VideoPlayer::Play,src/h3/av/video.cpp:236,ported,videoPlay,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+system,render,layout.system,AddScoreToHighScore,src/h3/ui/menu/high_scores.cpp:239,ported,highScoreManager::addScoreToHighScore,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+system,render,layout.system,App::CloseQuestion,src/app/app.cpp:671,host,appWndProc,2,0,HD.SoD:2,HD.Misc.Misc:2
+system,render,layout.system,App::DoCampaignWindow,src/app/campaign.cpp:528,host,doCampaignWindow,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+system,render,layout.system,App::ShowCongrats,src/app/campaign.cpp:605,host,showCongrats,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+system,render,layout.system,AppCommand,src/h3/ui/menubar.cpp:73,ported,appCommand,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+system,render,layout.system,CongratsWait,src/h3/ui/menu/main_menu.cpp:318,ported,congratsWait,5,0,HD.SoD:5,HD.UI.HiRezCore:5
+system,render,layout.system,CreditsWait,src/h3/ui/menu/main_menu.cpp:253,ported,creditsWait,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+system,render,layout.system,HighScoreWindow::Update,src/h3/ui/menu/high_scores.cpp:85,ported,THighScoreWindow::update,11,0,HD.SoD:11,HD.UI.HiRezCore:11
+system,render,layout.system,ParseDef,src/h3/res/def.cpp:276,ported,ResourceManager::GetSprite,3,0,HD.SoD:3,HD.Misc.Misc:3
+system,render,layout.system,PlayFramedVideo,src/h3/ui/menu/main_menu.cpp:363,ported,playFramedVideo,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+system,render,layout.system,Rewards::Show,src/h3/adv/object_visit_boxes.cpp:37,ported,extendedDialog,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+system,render,layout.system,SetGameDefaults,src/h3/game/prefs.cpp:92,ported,setGameDefaults,1,0,HD.SoD:1,HD.Misc.Misc:1
+system,render,layout.system,StartEvents,src/h3/play/next_player.cpp:397,ported,oldmain,24,0,HD.SoD:24,HD.UI.HiRezCore:24
+system,render,layout.system,main,src/app/main.cpp:103,host,WinMain,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+system,render,layout.system,module src/h3/ui/menu/high_scores,src/h3/ui/menu/high_scores.h:2,ported (module),THighScoreWindow::THighScoreWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+system,render,layout.system,module src/h3/ui/menu/main_menu,src/h3/ui/menu/main_menu.h:3,ported (module),TMainMenu::TMainMenu,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+system,render,layout.system,module src/h3/ui/screens/adv_popup,src/h3/ui/screens/adv_popup.h:8,ported (module),TResourceDisplay::TResourceDisplay,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+town,render,layout.town,QuickViewRecruit,src/h3/ui/screens/recruit_window.cpp:383,ported,quickViewRecruit,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+town,render,layout.town,RunMarket,src/h3/ui/screens/market_window.cpp:1341,ported,doMarket,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+town,render,layout.town,TownGateWindow::TownGateWindow,src/h3/ui/screens/map_pick.cpp:153,ported,TTownGateWindow::TTownGateWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+town,render,layout.town,TownObject::Draw,src/h3/ui/screens/town_screen.cpp:173,ported,townObject::draw,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+town,render,layout.town,module src/h3/town/town_services,src/h3/town/town_services.h:7,ported (module),TBlacksmithWindow::TBlacksmithWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+town,render,layout.town,module src/h3/ui/screens/blacksmith,src/h3/ui/screens/blacksmith.h:6,ported (module),TShipWindow::TShipWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:adventure-map,render,layout.adventure-map,AdjustedCell,src/h3/ui/advmap/adv_hover.cpp:890,ported,type_cell_adjuster::getTriggerCell,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,AdvWindow::ProcessRightSelect,src/h3/ui/advmap/adv_window.cpp:584,ported,TAdventureMapWindow::processRightSelect,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,AdvWindow::UpdateHeroLocator,src/h3/ui/advmap/adv_window.cpp:775,ported,TAdventureMapWindow::updateHeroLocator,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:adventure-map,render,layout.adventure-map,AdvWindow::UpdateHeroLocators,src/h3/ui/advmap/adv_window.cpp:709,ported,TAdventureMapWindow::updateHeroLocators,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,AdvWindow::UpdateTownLocators,src/h3/ui/advmap/adv_window.cpp:742,ported,TAdventureMapWindow::updateTownLocators,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,DemobilizeCurrHero,src/h3/adv/hero_context.cpp:88,ported,advManager::demobilizeCurrHero,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,HeroQuickView,src/h3/ui/screens/quick_views.cpp:431,ported,advManager::heroQuickView,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,HumanTurn::HeroScreenOpen,src/h3/play/human_turn.cpp:1285,ported,advManager::doAdvCommand,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,MonsterQuickView,src/h3/ui/screens/quick_views.cpp:558,ported,advManager::monsterQuickView,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,ProcessDeSelect,src/h3/adv/adv_manager.cpp:402,ported,advManager::processDeSelect,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,ProcessHover,src/h3/ui/advmap/adv_hover.cpp:1215,ported,advManager::processHover,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:adventure-map,render,layout.adventure-map,ProcessKeyPress,src/h3/adv/adv_manager.cpp:224,ported,advManager::processKeyPress,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,ProcessMapSelect,src/h3/adv/adv_manager.cpp:517,ported,advManager::processMapSelect,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,ProcessRadarSelect,src/h3/adv/adv_manager.cpp:640,ported,advManager::processRadarSelect,14,0,HD.SoD:14,HD.UI.HiRezCore:14
+ui:adventure-map,render,layout.adventure-map,ProcessSelect,src/h3/adv/adv_manager.cpp:363,ported,advManager::processSelect,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,ProcessWaitingHover,src/h3/ui/advmap/adv_hover.cpp:1162,ported,advManager::processWaitingHover,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:adventure-map,render,layout.adventure-map,QuickInfoText,src/h3/ui/advmap/adv_hover.cpp:987,ported,advManager::quickInfo,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:adventure-map,render,layout.adventure-map,SetHeroContext,src/h3/adv/hero_context.cpp:122,ported,advManager::setHeroContext,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+ui:adventure-map,render,layout.adventure-map,SetInitialMapOrigin,src/h3/ui/advmap/adv_control.cpp:205,ported,advManager::setInitialMapOrigin,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+ui:adventure-map,render,layout.adventure-map,SetTownContext,src/h3/adv/hero_context.cpp:169,ported,advManager::setTownContext,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:adventure-map,render,layout.adventure-map,TownDebugText,src/h3/ui/screens/quick_views.cpp:451,ported,advManager::townQuickView,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:adventure-map,render,layout.adventure-map,Visit::ViewPuzzle,src/h3/adv/object_visit.cpp:711,ported,advManager::viewPuzzle,9,0,HD.SoD:9,HD.UI.HiRezCore:9
+ui:adventure-map,render,layout.adventure-map,module src/h3/adv/adv_manager,src/h3/adv/adv_manager.h:2,ported (module),advManager::main,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:adventure-map,render,layout.adventure-map,module src/h3/ui/advmap/adv_window,src/h3/ui/advmap/adv_window.h:4,ported (module),TAdventureMapWindow::open TBottomViewEnemyTurn::TBottomViewEnemyTurn TBottomViewHero::TBottomViewHero TBottomViewKingdom::TBottomViewKingdom TBottomViewMessage::TBottomViewMessage TBottomViewNewTurn::TBottomViewNewTurn TBottomViewResourceMessage::TBottomViewResourceMessage TBottomViewTown::TBottomViewTown,9,0,HD.SoD:9,HD.UI.HiRezCore:9
+ui:campaign,render,layout.campaign,CampaignBrief::CampaignBrief,src/h3/ui/menu/campaign_brief.cpp:498,ported,TCampaignBrief::TCampaignBrief,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:campaign,render,layout.campaign,CampaignSetWindow::HandleMessage,src/h3/ui/menu/campaign_window.cpp:254,ported,TCampaignSetWindow::handleMessage,5,0,HD.SoD:5,HD.UI.HiRezCore:5
+ui:campaign,render,layout.campaign,PlayMapText,src/h3/ui/menu/map_text_play.cpp:78,ported,TCampaignBrief::MapTextStruct::play,5,0,HD.SoD:5,HD.UI.HiRezCore:5
+ui:campaign,render,layout.campaign,module src/h3/ui/menu/campaign_brief,src/h3/ui/menu/campaign_brief.h:6,ported (module),campaignBriefHandler,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:campaign,render,layout.campaign,module src/h3/ui/menu/campaign_window,src/h3/ui/menu/campaign_window.h:60,ported (module),TCampaignSetWindow::TCampaignSetWindow TCampaignWindow::TCampaignWindow campaignWindowHandler,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+ui:campaign,render,layout.campaign,module src/h3/ui/menu/custom_campaign,src/h3/ui/menu/custom_campaign.h:3,ported (module),TCustomCampaignWindow::TCustomCampaignWindow,11,0,HD.SoD:11,HD.UI.HiRezCore:11
+ui:combat-screen,render,layout.combat-screen,AddArmy,src/h3/combat/cast_spell.cpp:1175,ported,combatManager::addArmy,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,BattleView::PlacementEnded,src/h3/combat/battle_view.h:243,ported,TCombatWindow::endPlacementPhase,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,CombatHeroSubWindow::UnShow,src/h3/ui/combat/combat_window.cpp:271,ported,TCombatHeroSubWindow::unShow,1,0,HD.SoD:1,HD.Rez.X:1; HD.UI.HiRezCore:1
+ui:combat-screen,render,layout.combat-screen,CombatOptionsWindow::CombatOptionsWindow,src/h3/ui/combat/combat_options.cpp:39,ported,TCombatOptionsWindow::TCombatOptionsWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:combat-screen,render,layout.combat-screen,CombatPlacementSubWindow::DisableAllButtons,src/h3/ui/combat/combat_window.cpp:117,ported,TCombatPlacementSubWindow::disableAllButtons type_combat_sub_window::disableAllButtons,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,CombatResultsWindow::CombatResultsWindow,src/h3/ui/combat/combat_results.cpp:46,ported,TCombatResultsWindow::TCombatResultsWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:combat-screen,render,layout.combat-screen,CombatResultsWindow::Open,src/h3/ui/combat/combat_results.cpp:243,ported,TCombatResultsWindow::open,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,CombatWindow::ProcessRightSelect,src/h3/ui/combat/combat_window.cpp:454,ported,TCombatWindow::processRightSelect,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,InitiateSpell,src/h3/combat/human.cpp:655,ported,combatManager::initiateSpell,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,OpenBattle,src/h3/combat/battle_start.cpp:906,ported,combatManager::open,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,ViewArmy,src/h3/ui/screens/view_army.cpp:688,ported,combatManager::viewArmy,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:combat-screen,render,layout.combat-screen,module src/h3/ui/combat/combat_window,src/h3/ui/combat/combat_window.h:13,ported (module),TCombatCreatureSubWindow::TCombatCreatureSubWindow TCombatHeroSubWindow::TCombatHeroSubWindow,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:combat-screen,render,layout.combat-screen,orig:handleGetTeleportDestination,,not ported,handleGetTeleportDestination,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:combat-screen,render,layout.combat-screen,orig:handleSacrificeBeneficiary,,not ported,handleSacrificeBeneficiary,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:hero-meeting,render,layout.hero-meeting,SwapManager::HandleArtifactClick,src/h3/ui/screens/hero_meeting.cpp:625,ported,swapManager::handleArtifactClick,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+ui:hero-meeting,render,layout.hero-meeting,SwapManager::Main,src/h3/ui/screens/hero_meeting.cpp:900,ported,swapManager::main,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+ui:hero-meeting,render,layout.hero-meeting,SwapManager::OnWidgetDeselect,src/h3/ui/screens/hero_meeting.cpp:784,ported,swapManager::onWidgetDeselect,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+ui:hero-meeting,render,layout.hero-meeting,SwapManager::Open,src/h3/ui/screens/hero_meeting.cpp:344,ported,swapManager::open,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:hero-meeting,render,layout.hero-meeting,SwapManager::SetRolloverText,src/h3/ui/screens/hero_meeting.cpp:834,ported,swapManager::setRolloverText,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:hero-meeting,render,layout.hero-meeting,module src/h3/ui/screens/hero_meeting,src/h3/ui/screens/hero_meeting.h:3,ported (module),TSwapWindow::TSwapWindow,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:hero-screen,render,layout.hero-screen,HeroScreenWindow::ViewArtifact,src/h3/ui/screens/hero_screen.cpp:626,ported,hero::viewArtifact,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:hero-screen,render,layout.hero-screen,HeroScreenWindow::ViewStat,src/h3/ui/screens/hero_screen.cpp:616,ported,hero::viewStat,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:hero-screen,render,layout.hero-screen,HeroScreenWindow::WindowHandler,src/h3/ui/screens/hero_screen.cpp:779,ported,THeroScreenWindow::windowHandler,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+ui:hero-screen,render,layout.hero-screen,module src/h3/ui/screens/hero_screen,src/h3/ui/screens/hero_screen.h:7,ported (module),THeroScreenWindow::THeroScreenWindow hero::showAssembleArtifactDialog hero::showDisassembleArtifactDialog,7,0,HD.SoD:7,HD.Misc.Misc:4; HD.UI.HiRezCore:3
+ui:kingdom-overview,render,layout.kingdom-overview,OverviewWindow::DoFlaggableButtons,src/h3/ui/screens/overview.cpp:263,ported,TOverviewWindow::doFlaggableButtons,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:kingdom-overview,render,layout.kingdom-overview,OverviewWindow::OverviewWindow,src/h3/ui/screens/overview.cpp:132,ported,TOverviewWindow::TOverviewWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:kingdom-overview,render,layout.kingdom-overview,OverviewWindow::WindowHandler,src/h3/ui/screens/overview.cpp:453,ported,TOverviewWindow::windowHandler,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+ui:level-up,render,layout.level-up,LevelUpDeadline,src/h3/ui/screens/level_up.cpp:104,ported,TLevelUpWindow::TLevelUpWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:main-menu,render,layout.main-menu,LostGameWait,src/h3/ui/menu/main_menu.cpp:390,ported,lostGame,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:main-menu,render,layout.main-menu,MainMenu::MenuHandler,src/h3/ui/menu/main_menu.cpp:86,ported,mainMenuHandler,5,0,HD.SoD:5,HD.UI.HiRezCore:5
+ui:main-menu,render,layout.main-menu,module src/h3/ui/menu/main_menu,src/h3/ui/menu/main_menu.h:4,ported (module),TGameTypeWindow::TGameTypeWindow gameTypeWindowHandler,7,0,HD.SoD:7,HD.UI.HiRezCore:7
+ui:message-box,render,layout.message-box,CalculateNormalDialogSize,src/h3/ui/normal_dialog.cpp:204,ported,calculateNormalDialogSize,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+ui:message-box,render,layout.message-box,LevelPickWaitDialog::LevelPickWaitDialog,src/h3/ui/net_dialogs.cpp:192,ported,CTextDialog::CTextDialog,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:message-box,render,layout.message-box,TextDialog::CalcDimensions,src/h3/ui/dialog.cpp:71,ported,CTextDialog::calcDimensions,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:options,render,layout.options,AdventureOptionsWindow::AdventureOptionsWindow,src/h3/ui/screens/adventure_options.cpp:28,ported,TAdventureOptionsWindow::TAdventureOptionsWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:options,render,layout.options,SystemOptionsWindow::SystemOptionsWindow,src/h3/ui/screens/system_options.cpp:36,ported,TSystemOptionsWindow::TSystemOptionsWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:options,render,layout.options,SystemOptionsWindow::WindowHandler,src/h3/ui/screens/system_options.cpp:162,ported,TSystemOptionsWindow::windowHandler,1,0,HD.SoD:1,HD.Misc.Misc:1
+ui:other,render,layout.other,Guess::Match,src/h3/adv/puzzle.cpp:168,ported,matchPuzzle,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:other,render,layout.other,MapPickWindow::MapPickWindow,src/h3/ui/screens/map_pick.cpp:35,ported,TDimensionDoorWindow::TDimensionDoorWindow TSkuttleBoatWindow::TSkuttleBoatWindow,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:other,render,layout.other,PuzzleWindow::UpdatePuzzle,src/h3/ui/screens/puzzle_window.cpp:41,ported,TPuzzleWindow::updatePuzzle,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:other,render,layout.other,SkeletonWindow::SkeletonWindow,src/h3/ui/screens/skeleton_window.cpp:145,ported,type_skeleton_window::type_skeleton_window,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:other,render,layout.other,TeamAlignmentDlg::CreateWin,src/h3/ui/menu/lobby_popups.cpp:120,ported,CBonusDlg::createWin CHeroDlg::createWin CTeamAlignmentDlg::createWin CTownDlg::createWin,10,0,HD.SoD:10,HD.UI.HiRezCore:10
+ui:other,render,layout.other,TownGateWindow::WindowHandler,src/h3/ui/screens/map_pick.cpp:259,ported,TDimensionDoorWindow::windowHandler TSkuttleBoatWindow::windowHandler,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:other,render,layout.other,VisitWindows::Puzzle,src/h3/adv/object_visit.h:165,ported,TPuzzleWindow::TPuzzleWindow,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:other,render,layout.other,module src/h3/ui/menu/lobby,src/h3/ui/menu/lobby.h:264,ported (module),TRandomMapProgress::TRandomMapProgress,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:other,render,layout.other,orig:viewWorldSurfaceHandler,,not ported,viewWorldSurfaceHandler,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:other,render,layout.other,orig:viewWorldUndergroundHandler,,not ported,viewWorldUndergroundHandler,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:other,render,layout.unknown,0x00405d4b,,outside the exe code,0x00405d4b,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:other,render,layout.unknown,0x00405d5f,,outside the exe code,0x00405d5f,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:other,render,layout.unknown,orig:FUN_00495590,,not ported,FUN_00495590,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:progress-bar,render,layout.progress-bar,DrawProgressCount,src/h3/ui/menu/progress_bar.cpp:11,ported,drawProgressCount,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:progress-bar,render,layout.progress-bar,IncProgressBar,src/h3/ui/menu/progress_bar.cpp:18,ported,incProgressBar,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:progress-bar,render,layout.progress-bar,ShowProgressBar,src/h3/ui/menu/progress_bar.cpp:26,ported,showProgressBar,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:quest-log,render,layout.quest-log,QuestLogWindow::QuestLogWindow,src/h3/ui/screens/quest_log.cpp:22,ported,TQuestLogWindow::TQuestLogWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:scenario-selection,render,layout.scenario-selection,LobbyWindow::DrawBasicMapInfo,src/h3/ui/menu/lobby.cpp:1528,ported,TSingleSelectionWindow::drawBasicMapInfo,9,0,HD.SoD:9,HD.UI.HiRezCore:9
+ui:scenario-selection,render,layout.scenario-selection,LobbyWindow::DrawHeroAdvancedOption,src/h3/ui/menu/lobby.cpp:1919,ported,TSingleSelectionWindow::drawHeroAdvancedOption,33,0,HD.SoD:33,HD.UI.HiRezCore:33
+ui:scenario-selection,render,layout.scenario-selection,LobbyWindow::OnNameClick,src/h3/ui/menu/lobby.cpp:3493,ported,TSingleSelectionWindow::onNameClick,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:scenario-selection,render,layout.scenario-selection,LobbyWindow::SetupAdvancedOptions,src/h3/ui/menu/lobby.cpp:1653,ported,TSingleSelectionWindow::setupAdvancedOptions,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:scenario-selection,render,layout.scenario-selection,LobbyWindow::SetupScenarioOptions,src/h3/ui/menu/lobby.cpp:2700,ported,TSingleSelectionWindow::setupScenarioOptions,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:scenario-selection,render,layout.scenario-selection,LobbyWindow::Update,src/h3/ui/menu/lobby.cpp:1576,ported,TSingleSelectionWindow::update,15,0,HD.SoD:15,HD.UI.HiRezCore:15
+ui:scenario-selection,render,layout.scenario-selection,LobbyWindow::UpdateAllyEnemyFlags,src/h3/ui/menu/lobby.cpp:1349,ported,TSingleSelectionWindow::updateAllyEnemyFlags,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:scenario-selection,render,layout.scenario-selection,ScenarioInfoDlg::ScenarioInfoDlg,src/h3/ui/screens/scenario_info.cpp:130,ported,CScenarioInfoDlg::CScenarioInfoDlg,5,0,HD.SoD:5,HD.UI.HiRezCore:5
+ui:scenario-selection,render,layout.scenario-selection,module src/h3/ui/menu/lobby,src/h3/ui/menu/lobby.h:4,ported (module),TSingleSelectionWindow::TSingleSelectionWindow,16,0,HD.SoD:16,HD.UI.HiRezCore:16
+ui:spellbook,render,layout.spellbook,module src/h3/ui/screens/spellbook,src/h3/ui/screens/spellbook.h:2,ported (module),TSpellbookWindow::TSpellbookWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-dialogs,render,layout.town-dialogs,BuyBuildWindow::BuyBuildWindow,src/h3/ui/screens/buy_build.cpp:35,ported,TBuyBuildWindow::TBuyBuildWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-dialogs,render,layout.town-dialogs,SplitWindow::SplitWindow,src/h3/ui/screens/split_window.cpp:50,ported,TSplitWindow::TSplitWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-dialogs,render,layout.town-dialogs,VisitWindows::HillFort,src/h3/adv/object_visit.h:158,ported,THillFortWindow::THillFortWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-dialogs,render,layout.town-dialogs,VisitWindows::University,src/h3/adv/object_visit.h:161,ported,type_university_window::type_university_window,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,BuildObj,src/h3/town/town_services.cpp:190,ported,townManager::buildObj,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:town-screen,render,layout.town-screen,CastleWindow::SetRolloverText,src/h3/ui/screens/castle_window.cpp:183,ported,TCastleWindow::setRolloverText,2,0,HD.SoD:2,HD.Rez.X:1; HD.Rez.Y:1; HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,HallWindow::WindowHandler,src/h3/ui/screens/hall.cpp:102,ported,THallWindow::windowHandler,2,0,HD.SoD:2,HD.Rez.X:1; HD.Rez.Y:1; HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,MageGuildWindow::SetRolloverText,src/h3/ui/screens/mage_guild.cpp:53,ported,TMageGuildWindow::setRolloverText,2,0,HD.SoD:2,HD.Rez.X:1; HD.Rez.Y:1; HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,QuickTownWindow::Center,src/h3/ui/screens/quick_views.cpp:287,ported,TQuickTownWindow::center,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,ThievesGuildWindow::SetRolloverText,src/h3/ui/screens/thieves_guild.cpp:354,ported,TThievesGuildWindow::setRolloverText,1,0,HD.SoD:1,HD.Rez.X:1; HD.Rez.Y:1; HD.UI.HiRezCore:1
+ui:town-screen,render,layout.town-screen,TownManager::CycleOutline,src/h3/ui/screens/town_screen.cpp:1368,ported,townManager::cycleOutline,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,TownManager::DoHall,src/h3/ui/screens/town_screen.cpp:1504,ported,townManager::doHall,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,TownManager::Main,src/h3/ui/screens/town_screen.cpp:1738,ported,townManager::main,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+ui:town-screen,render,layout.town-screen,TownManager::RedrawTownScreen,src/h3/ui/screens/town_screen.cpp:897,ported,townManager::redrawTownScreen,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,TownManager::SetCommandAndText,src/h3/ui/screens/town_screen.cpp:1087,ported,townManager::setCommandAndText,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-screen,render,layout.town-screen,module src/h3/adv/object_visit,src/h3/adv/object_visit.h:138,ported (module),TThievesGuildWindow::TThievesGuildWindow,10,0,HD.SoD:10,HD.Rez.X:9; HD.Rez.Y:9; HD.UI.HiRezCore:10
+ui:town-screen,render,layout.town-screen,module src/h3/town/town_services,src/h3/town/town_services.h:9,ported (module),townManager::doTownTavern townManager::handleMageGuildClick,8,0,HD.SoD:8,HD.UI.HiRezCore:8
+ui:town-screen,render,layout.town-screen,module src/h3/ui/screens/castle_window,src/h3/ui/screens/castle_window.h:2,ported (module),TCastleWindow::TCastleWindow,6,0,HD.SoD:6,HD.Rez.X:5; HD.Rez.Y:5; HD.UI.HiRezCore:6
+ui:town-screen,render,layout.town-screen,module src/h3/ui/screens/garrison_window,src/h3/ui/screens/garrison_window.h:4,ported (module),type_garrison_base_window::type_garrison_base_window,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:town-screen,render,layout.town-screen,module src/h3/ui/screens/hall,src/h3/ui/screens/hall.h:3,ported (module),THallWindow::THallWindow,13,0,HD.SoD:13,HD.Rez.X:12; HD.Rez.Y:12; HD.UI.HiRezCore:13
+ui:town-screen,render,layout.town-screen,module src/h3/ui/screens/mage_guild,src/h3/ui/screens/mage_guild.h:2,ported (module),TMageGuildWindow::TMageGuildWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-screen,render,layout.town-screen,module src/h3/ui/screens/town_screen,src/h3/ui/screens/town_screen.h:7,ported (module),TTownScreenWindow::TTownScreenWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-tavern-recruit,render,layout.town-tavern-recruit,module src/h3/ui/screens/recruit_window,src/h3/ui/screens/recruit_window.h:2,ported (module),TRecruitWindow::TRecruitWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:town-tavern-recruit,render,layout.town-tavern-recruit,module src/h3/ui/screens/tavern,src/h3/ui/screens/tavern.h:2,ported (module),TTavernWindow::TTavernWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:view-army,render,layout.view-army,ViewArmyWindow::ViewArmyWindow,src/h3/ui/screens/view_army.cpp:294,ported,TViewArmyWindow::TViewArmyWindow,3,0,HD.SoD:3,HD.UI.HiRezCore:3
+ui:view-world,render,layout.view-world,ViewWorldWindow::Init,src/h3/ui/screens/view_world.cpp:100,ported,TViewWorldWindow::init,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:view-world,render,layout.view-world,ViewWorldWindow::RadarMove,src/h3/ui/screens/view_world.cpp:132,ported,TViewWorldWindow::updateRadar,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:view-world,render,layout.view-world,ViewWorldWindow::UpdateViewWorld,src/h3/ui/screens/view_world.cpp:121,ported,TViewWorldWindow::updateViewWorld,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:view-world,render,layout.view-world,ViewWorldWindow::ViewWorldWindow,src/h3/ui/screens/view_world.cpp:32,ported,TViewWorldWindow::TViewWorldWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:view-world,render,layout.view-world,ViewWorldWindow::WindowHandler,src/h3/ui/screens/view_world.cpp:151,ported,TViewWorldWindow::windowHandler,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:widgets,render,layout.widgets,Overview::SetupDynamicStuff,src/h3/ui/screens/overview.cpp:683,ported,game::setupDynamicStuff,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+ui:widgets,render,layout.widgets,TextEntry::Main,src/h3/ui/widgets.cpp:1158,ported,slider::main,1,0,HD.SoD:1,HD.Misc.Misc:1
+ui:widgets,render,layout.widgets,TownObject::Draw,src/h3/ui/screens/town_screen.cpp:173,ported,strip::draw,1,0,HD.SoD:1,HD.UI.HiRezCore:1
+ui:widgets,render,layout.widgets,Window::CenterWindow,src/h3/ui/window.cpp:371,ported,heroWindow::centerWindow,6,0,HD.SoD:6,HD.UI.HiRezCore:6
+ui:widgets,render,layout.widgets,Window::Close,src/h3/ui/window.cpp:228,ported,heroWindow::close,1,0,HD.SoD:1,HD.UI.HiRezCore:1; HD.UI.HiRezCore.DlgExtraFlags:1
+ui:widgets,render,layout.widgets,Window::DrawWindow,src/h3/ui/window.cpp:332,ported,heroWindow::drawWindow,1,0,HD.SoD:1,HD.UI.HiRezCore:1; HD.UI.HiRezCore.DlgExtraFlags:1
+ui:widgets,render,layout.widgets,Window::Open,src/h3/ui/window.cpp:199,ported,heroWindow::open heroWindowManager::open,5,0,HD.SoD:5,HD.UI.HiRezCore:5; HD.UI.HiRezCore.DlgExtraFlags:1
+ui:widgets,render,layout.widgets,WindowManager::SaveFizzleSourceX,src/h3/ui/window.cpp:846,ported,heroWindowManager::saveFizzleSourceX,4,0,HD.SoD:4,HD.UI.HiRezCore:4
+ui:widgets,render,layout.widgets,module src/h3/ui/dialog,src/h3/ui/dialog.h:4,ported (module),TDialogBox::TDialogBox,2,0,HD.SoD:2,HD.UI.HiRezCore:2
+combat,system,system.AsyncSounds,AttackWall,src/h3/combat/siege.cpp:149,ported,army::attackWall,3,0,HD.SoD:3,HD.Option.AsyncSounds:3
+combat,system,system.AsyncSounds,CastSpell,src/h3/combat/cast_spell.cpp:1211,ported,combatManager::castSpell,8,0,HD.SoD:8,HD.Option.AsyncSounds:8
+data,system,system.AsyncSounds,data tables (HD.SoD),,data,H3WavFile::vftable+0x4,2,0,HD.SoD:2,HD.Option.AsyncSounds:2
+data,system,system.MusicPatch,data tables (HD.SoD),,data,0x00684af8,1,0,HD.SoD:1,HD.Option.MusicPatch:1
+data,system,system.WriteToIniInsteadRegistry,data tables (HD.SoD),,data,0x0063a000 0x0063a004 0x0063a008 0x0063a00c 0x0063a010,5,0,HD.SoD:5,HD.Sys.WriteToIniInsteadRegistry:5
+sound,system,sound,SndArchive::Open,src/h3/res/snd.cpp:15,ported,loadSoundHeaders,1,0,SoD_SP:1,SoD_SP loaded:1
+sound,system,sound,SoundManager::StartAiTheme,src/h3/av/sound_manager.cpp:347,ported,soundManager::startMP3,1,0,HD.SoD:1,always on with the pack:1
+sound,system,system.AsyncSounds,SoundManager::ClearMemSample,src/h3/av/sound_manager.cpp:483,ported,clearMemSample,1,0,HD.SoD:1,HD.Option.AsyncSounds:1
+sound,system,system.AsyncSounds,SoundManager::LoadPlaySample,src/h3/av/sound_manager.cpp:490,ported,loadPlaySample,1,0,HD.SoD:1,HD.Option.AsyncSounds:1
+sound,system,system.AsyncSounds,SoundManager::WaitEndSample,src/h3/av/sound_manager.cpp:502,ported,waitEndSample,1,0,HD.SoD:1,HD.Option.AsyncSounds:1
+sound,system,system.AsyncSounds,SoundManager::WaitSample,src/h3/av/sound_manager.cpp:186,ported,soundManager::waitSample,1,0,HD.SoD:1,HD.Option.AsyncSounds:1
+sound,system,system.NewSoundLibs,SoundManager::Open,src/h3/av/sound_manager.cpp:46,ported,soundManager::open,1,0,HD:1,HD.Option.NewSoundLibs:1
+system,system,app,App::CloseQuestion,src/app/app.cpp:671,host,appWndProc,4,0,HD+:3; HD.SoD:1,HD+.On:3; always on with the pack:1
+system,system,app,BitmapBorder::Draw,src/h3/ui/widgets.cpp:109,ported,textEntryWidget::draw,2,0,HD.TE:2,HD+.On:2
+system,system,app,EarlySetup,src/h3/game/startup.cpp:30,ported,earlySetup,1,0,wzx_HW:1,HD+.On:1
+system,system,app,HandleAppSpecificMenuCommands,src/h3/adv/menu_cheat.cpp:34,ported,handleAppSpecificMenuCommands,1,0,SoD_SP:1,SoD_SP loaded:1
+system,system,app,StartEvents,src/h3/play/next_player.cpp:397,ported,oldmain,10,0,HD+:2; HD.SoD:1; HD.TE:4; SoD_SP:3,HD+.On:6; SoD_SP loaded:3; always on with the pack:1
+system,system,app,TextEntry::Main,src/h3/ui/widgets.cpp:1158,ported,textEntryWidget::main textWidget::main,2,0,HD+:1; wzx_HW:1,HD+.On:2
+system,system,app,main,src/app/main.cpp:103,host,WinMain,2,0,HD:1; HD+:1,HD start-up: exe version / module gate:1; HD+.On:1
+system,system,app,orig:shutDown,,host,shutDown,2,0,HD+:2,HD+.On:2
+system,system,system.LodNotFoundExeptionOff,LodSet::Open,src/h3/res/lodset.cpp:33,ported,ResourceManager::Open,2,0,HD.SoD:2,HD.Fix.LodNotFoundExeptionOff:2
+system,system,system.TextFilesBugs,LoadTextFileCached,src/h3/res/loader.cpp:305,ported,ResourceManager::GetText,1,0,HD.SoD:1,HD.Fix.Crit.TextFilesBugs:1
+system,system,system.TextFilesBugs,LoadTextTable,src/h3/res/loader.cpp:279,ported,ResourceManager::GetSpreadsheet,1,0,HD.SoD:1,HD.Fix.Crit.TextFilesBugs:1
+system,system,vfs,LoadPalette565,src/h3/res/loader.cpp:265,ported,ResourceManager::GetPalette,1,0,HD+:1,HD+.On:1
+system,system,vfs,LoadPcx16,src/h3/res/loader.cpp:247,ported,ResourceManager::GetBitmap16,1,0,HD.SoD:1,always on with the pack:1
+system,system,vfs,LoadPcx8,src/h3/res/loader.cpp:192,ported,ResourceManager::GetBitmap816,1,0,HD.SoD:1,always on with the pack:1
+system,system,vfs,LoadTextTable,src/h3/res/loader.cpp:279,ported,ResourceManager::GetSpreadsheet,1,0,HD+:1,HD+.On:1
+system,system,vfs,ParseDef,src/h3/res/def.cpp:276,ported,ResourceManager::GetSprite,2,0,HD+:1; HD.SoD:1,HD+.On:1; always on with the pack:1
+system,system,vfs,SoundSet::Find,src/h3/res/snd.cpp:48,ported,ResourceManager::GetSoundFile,1,0,SoD_SP:1,SoD_SP loaded:1
+system,system,vfs,module src/h3/net/save_transfer,src/h3/net/save_transfer.h:46,ported (module),TGzFile::TGzFile TGzFile::~TGzFile,2,0,HD+:2,HD+.On:2
+system,system,vfs,orig:fopen,,not ported,fopen,1,0,HD.SoD:1,always on with the pack:1
+system,system,vfs.archives,GetBitmapResourceSize,src/h3/res/loader.cpp:404,ported,ResourceManager::GetBitmapResourceSize,4,0,H3.LodTable:4,always on with the pack:4
+system,system,vfs.archives,LoadBitmap16,src/h3/res/loader.cpp:217,ported,ResourceManager::loadBitmap16 ResourceManager::loadPalette,20,0,H3.LodTable:20,always on with the pack:20
+system,system,vfs.archives,LoadFont,src/h3/res/loader.cpp:332,ported,ResourceManager::loadFont,10,0,H3.LodTable:10,always on with the pack:10
+system,system,vfs.archives,LoadPalette888,src/h3/res/loader.cpp:272,ported,ResourceManager::GetPalette24,10,0,H3.LodTable:10,always on with the pack:10
+system,system,vfs.archives,LoadPcx8,src/h3/res/loader.cpp:192,ported,ResourceManager::GetBitmap816,10,0,H3.LodTable:10,always on with the pack:10
+system,system,vfs.archives,LoadTextFile,src/h3/res/loader.cpp:293,ported,ResourceManager::loadText,5,0,H3.LodTable:5,always on with the pack:5
+system,system,vfs.archives,LoadTextTable,src/h3/res/loader.cpp:279,ported,ResourceManager::loadSpreadsheet,5,0,H3.LodTable:5,always on with the pack:5
+system,system,vfs.archives,LodSet::Open,src/h3/res/lodset.cpp:33,ported,ResourceManager::Open,5,0,H3.LodTable:5,always on with the pack:5
+system,system,vfs.archives,ParseDef,src/h3/res/def.cpp:276,ported,ResourceManager::GetSprite,10,0,H3.LodTable:10,always on with the pack:10
+system,system,vfs.archives,ReadFromLods,src/h3/res/loader.cpp:114,ported,ResourceManager::PointToBitmapResource ResourceManager::PointToSpriteResource,9,0,H3.LodTable:9,always on with the pack:9
+system,system,vfs.archives,ResourceCache::~ResourceCache,src/h3/res/resources.cpp:34,ported,ResourceManager::Close,1,0,H3.LodTable:1,always on with the pack:1
+system,system,vfs.archives,SoundSet::Find,src/h3/res/snd.cpp:48,ported,ResourceManager::GetSoundFile,2,0,H3.LodTable:2,always on with the pack:2
+system,system,vfs.archives,StartEvents,src/h3/play/next_player.cpp:397,ported,oldmain,1,0,H3.LodTable:1,always on with the pack:1
+system,system,vfs.archives,orig:Catch@0055a6d1,,not ported,Catch@0055a6d1,1,0,H3.LodTable:1,always on with the pack:1
+system,system,vfs.archives,orig:__h3cg$resourcemanager$static_ctor$g_resourceLodSlots,,not ported,__h3cg$resourcemanager$static_ctor$g_resourceLodSlots,8,0,H3.LodTable:8,always on with the pack:8
+system,system,vfs.archives,orig:__h3cg$resourcemanager$static_dtor$g_resourceLodSlots,,not ported,__h3cg$resourcemanager$static_dtor$g_resourceLodSlots,1,0,H3.LodTable:1,always on with the pack:1
+ui:combat-screen,system,system.AsyncSounds,OpenBattle,src/h3/combat/battle_start.cpp:906,ported,combatManager::open,1,0,HD.SoD:1,HD.Option.AsyncSounds:1
+data,localization,text.tables,data tables (HD.Pack.SuperRus),,data,0x0063e6b0 0x0063e6b2 0x0063e6b4 0x0063e6b6 0x0063e6b8 0x0063e6ba 0x0063e6bc 0x0063e6be 0x0063e6c0 0x0063e6c2 0x0063e6c4 0x0063e6c6 0x0063e6c8 0x0063e6ca 0x0063e6cc 0x0063e6ce 0x0063e6d0 0x0063e6d2 0x0063e6d4 0x0063e6d6 H3DlgCustomButton::vftable+0x34 H3DlgCustomButton::vftable+0x36 H3DlgCustomButton::vftable+0x38 H3DlgCustomButton::vftable+0x3a H3DlgCustomButton::vftable+0x3c H3DlgCustomButton::vftable+0x3e H3DlgCustomButton::vftable+0x40 H3DlgCustomButton::vftable+0x42 H3DlgCustomButton::vftable+0x44 H3DlgCustomButton::vftable+0x46 H3DlgCustomButton::vftable+0x48 H3DlgCustomButton::vftable+0x4a H3SoundManager::vftable+0xd0 H3SoundManager::vftable+0xd2 H3SoundManager::vftable+0xd4 H3SoundManager::vftable+0xd6 H3SoundManager::vftable+0xd8 H3SoundManager::vftable+0xda H3SoundManager::vftable+0xdc H3SoundManager::vftable+0xde H3SoundManager::vftable+0xe0 H3SoundManager::vftable+0xe2 H3SoundManager::vftable+0xe4 H3SoundManager::vftable+0xe6 H3SoundManager::vftable+0xe8 H3SoundManager::vftable+0xea H3SoundManager::vftable+0xec H3SoundManager::vftable+0xee H3SoundManager::vftable+0xf0 H3SoundManager::vftable+0xf2 H3SoundManager::vftable+0xf4 H3SoundManager::vftable+0xf6,52,0,HD.Pack.SuperRus:52,pack loaded:52
+system,localization,text.layout,StartEvents,src/h3/play/next_player.cpp:397,ported,oldmain,12,0,HD.Pack.SuperRus:12,pack loaded:12
+ui:campaign,localization,text.layout,ReadCampaignHeader,src/h3/campaign/campaign_file.cpp:234,ported,TCampaignBrief::CampaignHeaderStruct::load,1,0,HD.Pack.SuperRus:1,pack loaded:1
+ui:campaign,localization,text.layout,module src/h3/ui/menu/campaign_window,src/h3/ui/menu/campaign_window.h:60,ported (module),TCampaignSetWindow::TCampaignSetWindow,1,0,HD.Pack.SuperRus:1,pack loaded:1
+ui:combat-screen,localization,text.layout,module src/h3/ui/combat/combat_window,src/h3/ui/combat/combat_window.h:13,ported (module),TCombatCreatureSubWindow::TCombatCreatureSubWindow TCombatHeroSubWindow::TCombatHeroSubWindow,92,0,HD.Pack.SuperRus:92,pack loaded:92
+ui:hero-screen,localization,text.layout,module src/h3/ui/screens/hero_screen,src/h3/ui/screens/hero_screen.h:2,ported (module),THeroScreenWindow::THeroScreenWindow,8,0,HD.Pack.SuperRus:8,pack loaded:8
+ui:main-menu,localization,text.layout,module src/h3/ui/menu/main_menu,src/h3/ui/menu/main_menu.h:4,ported (module),TGameTypeWindow::TGameTypeWindow,4,0,HD.Pack.SuperRus:4,pack loaded:4
+ui:progress-bar,localization,text.layout,DrawProgressCount,src/h3/ui/menu/progress_bar.cpp:11,ported,drawProgressCount,2,0,HD.Pack.SuperRus:2,pack loaded:2
+ui:progress-bar,localization,text.layout,IncProgressBar,src/h3/ui/menu/progress_bar.cpp:18,ported,incProgressBar,4,0,HD.Pack.SuperRus:4,pack loaded:4
+ui:progress-bar,localization,text.layout,ShowProgressBar,src/h3/ui/menu/progress_bar.cpp:26,ported,showProgressBar,2,0,HD.Pack.SuperRus:2,pack loaded:2
+ui:scenario-selection,localization,text.layout,module src/h3/ui/menu/lobby,src/h3/ui/menu/lobby.h:4,ported (module),TSingleSelectionWindow::TSingleSelectionWindow,1,0,HD.Pack.SuperRus:1,pack loaded:1
+adventure,data_table,content.creature_banks,LoadCreatureBankTable,src/h3/game/adventure_data.cpp:19,ported,initializeCreatureBankTraits,1,1,SoD_SP:1,SoD_SP.NagaBank:1
+data,data_table,content.tables,data tables (HD+),,data,+0x14 +0x24 +0x2c +0x30 +0x54 +0x8 +0xa0 0x0063a0c0 0x0063a0c8,9,0,HD+:9,HD+.On:9
+data,data_table,content.tables,data tables (HD.SoD),,data,+0x8 0x00643ac4,2,0,HD.SoD:2,HD.UI.Ext.ArtMerchantDlg:1; always on with the pack:1
+data,data_table,content.tables,data tables (SoD_SP),,data,0x00641890 0x00641898,2,0,SoD_SP:2,SoD_SP loaded:2
+data,data_table,content.tables,data tables (wzx_HW),,data,0x00640ab0 0x00640b30 0x00640be0 H3BattleOptionsDlg::vftable+0xf0,4,0,wzx_HW:4,HD+.On:4
+data,not_needed,,data tables (HD),,data,+0x3c +0x70 +0x74 +0x78 +0x7c +0x80 +0x84 +0x88 +0x8c +0x90 +0x94 +0x98 +0x9c +0xa0 +0xa4 +0xa8 +0xac +0xb0 +0xb4 +0xb8 +0xbc +0xc0 +0xc4 +0xc8 +0xcc +0xd0 +0xd4 +0xd8 +0xdc +0xe0 +0xe4 +0xe8 0x0063e6b0 0x0063e6b2 0x0063e6b4 0x0063e6b6 0x0063e6b8 0x0063e6ba 0x0063e6bc 0x0063e6be 0x0063e6c0 0x0063e6c2 0x0063e6c4 0x0063e6c6 0x0063e6c8 0x0063e6ca 0x0063e6cc 0x0063e6ce 0x0063e6d0 0x0063e6d2 0x0063e6d4 0x0063e6d6 0x0067f554 H3DlgCustomButton::vftable+0x34 H3DlgCustomButton::vftable+0x36 H3DlgCustomButton::vftable+0x38 H3DlgCustomButton::vftable+0x3a H3DlgCustomButton::vftable+0x3c H3DlgCustomButton::vftable+0x3e H3DlgCustomButton::vftable+0x40 H3DlgCustomButton::vftable+0x42 H3DlgCustomButton::vftable+0x44 H3DlgCustomButton::vftable+0x46 H3DlgCustomButton::vftable+0x48 H3DlgCustomButton::vftable+0x4a H3SoundManager::vftable+0xd0 H3SoundManager::vftable+0xd2 H3SoundManager::vftable+0xd4 H3SoundManager::vftable+0xd6 H3SoundManager::vftable+0xd8 H3SoundManager::vftable+0xda H3SoundManager::vftable+0xdc H3SoundManager::vftable+0xde H3SoundManager::vftable+0xe0 H3SoundManager::vftable+0xe2 H3SoundManager::vftable+0xe4 H3SoundManager::vftable+0xe6 H3SoundManager::vftable+0xe8 H3SoundManager::vftable+0xea H3SoundManager::vftable+0xec H3SoundManager::vftable+0xee H3SoundManager::vftable+0xf0 H3SoundManager::vftable+0xf2 H3SoundManager::vftable+0xf4 H3SoundManager::vftable+0xf6,85,0,HD:85,HD start-up: exe version / module gate:85
+network,not_needed,,NetMsgHandlerPause::HandleNetMsg,src/h3/net/net_game.cpp:629,ported,CNetMsgHandler::handleNetMsg,1,0,HD.SoD:1,HD.Fix.Crit.DoubleDeleteNetMsg:1
+render,not_needed,layout.render,DefDraw3,src/h3/res/def.cpp:431,ported,CSpriteFrame::DrawAdvObjImpl,1,0,HD.SoD:1,HD.Fix.DefFrame.Draw.ExceptionHandlerOn:1; HD.Option.ColorMode:1
+render,not_needed,layout.render,DefDraw3Half,src/h3/res/def.cpp:446,ported,CSpriteFrame::DrawAdvObjWithFlagAlpha,1,0,HD.SoD:1,HD.Fix.DefFrame.Draw.ExceptionHandlerOn:1; HD.Option.ColorMode:1
+render,not_needed,ui.render,Draw,src/h3/res/def.cpp:111,ported,CSpriteFrame::Draw,2,0,HD.SoD:2,HD.Fix.DefFrame.Draw.ExceptionHandlerOn:2; HD.Option.ColorMode:1; HD.UI.Ext.SpellScroll:2
+system,not_needed,,0x03244939,,data,0x03244939,1,0,H3.TextColor:1,H3.TextColor loaded:1
+system,not_needed,,0x03726d56,,data,0x03726d56,1,0,SoD_SP:1,SoD_SP loaded:1
+system,not_needed,,0x03727e63,,data,0x03727e63,1,0,SoD_SP:1,HD.Option.ColorMode:1
+system,not_needed,,0x76efc600,,data,0x76efc600,1,0,SoD_SP:1,SoD_SP loaded:1
+system,not_needed,,EarlySetup,src/h3/game/startup.cpp:30,ported,earlySetup,3,0,HD.SoD:3,HD.Option.NoCD:3
+system,not_needed,,StartEvents,src/h3/play/next_player.cpp:397,ported,oldmain,1,0,HD.SoD:1,HD.Fix.Crit.FirstStart:1
+system,not_needed,,module src/h3/ui/menu/main_menu,src/h3/ui/menu/main_menu.h:23,ported (module),getAvailableDiskSpace,1,0,HD.SoD:1,HD.Fix.DiskFreeSpaceCheckOff:1
+system,not_needed,,orig:WinMainCRTStartup,,not ported,WinMainCRTStartup,1,0,HD:1,HD start-up: exe version / module gate:1
+system,not_needed,,orig:_beginthread,,not ported,_beginthread,1,0,HD.SoD:1,always on with the pack:1
+system,not_needed,,orig:_beginthreadex,,not ported,_beginthreadex,1,0,HD.SoD:1,always on with the pack:1
+system,not_needed,,orig:_endthread,,not ported,_endthread,1,0,HD.SoD:1,always on with the pack:1
+system,not_needed,,orig:_endthreadex,,not ported,_endthreadex,1,0,HD.SoD:1,always on with the pack:1
+system,not_needed,app,orig:shutDown,,host,shutDown,1,0,HD:1,always on with HD:1

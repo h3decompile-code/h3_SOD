@@ -1,0 +1,4 @@
+# Known findings of the leak check that are fine, one per line: <working project path>|<matched text>
+# fake game folders used as test inputs of the network and preferences code
+tests/difftest/diff_dplay.cpp|C:\Games\H3
+tests/difftest/diff_prefs.cpp|C:\Games\Heroes

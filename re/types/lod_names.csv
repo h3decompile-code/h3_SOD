@@ -1,0 +1,6 @@
+kind,address,name,convention,nargs,confidence,type,source,aliases
+func,0x004faa10,H3Lod::FindIndex,__thiscall,4,high,,manual: binary search over entries (this = H3LodArchive) -> foundIndex; ported in src/h3/res/lod.cpp,
+func,0x004fab30,H3Lod::InitArchive,__fastcall,1,high,,manual: initialises H3LodArchive (type 500, empty vector); called by H3Lod::Create,
+func,0x0055cfd0,FindLodForFile,__fastcall,1,high,,manual: first archive of search list 1 of the current mode containing the name; ported in src/h3/res/lodset.cpp,
+func,0x0055d060,GetLodFileSize,__fastcall,1,high,,manual: size of a file found via search list 1 (no bound if absent),
+func,0x00559760,InitLodSearchLists,__cdecl,0,high,,manual: global initialiser of the 4x3 search-list table 0x69d5a0,

@@ -1,0 +1,4 @@
+kind,address,name,convention,nargs,confidence,type,source,aliases
+func,0x00434500,AddSize4,__thiscall,4,high,,H3Containers/H3Vector.hpp:496 | eng 0x005fe2d0 via learned_ref,
+func,0x0047aaa0,H3String::Dereference,__thiscall,1,high,,H3Containers/H3String.cpp:138 | eng 0x004040f0 via twin_unique,
+func,0x0050b0f0,H3Random::Rand_0050C7C0,__fastcall,2,low,,H3Utilities/H3Random.cpp:61 | eng 0x0050c7c0 via learned_ref,

@@ -1,0 +1,794 @@
+eng_function,gog_function,rus_function,size,name,unit,subsystem,ported,tested,hihook_at_entry,injections,modules,kinds,options
+0x00401400,0x00401400,0x00401400,167,TAdventureMapWindow::open,adventuremapwindow,adventure,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00401510,0x00401510,0x00401510,3253,TAdventureMapWindow::TAdventureMapWindow,adventuremapwindow,adventure,yes,yes,yes,5,HD.Af:1 HD.SoD:3 wzx_HW:1,HiHook:4 Patch:1,HD.UI.Ext.AdvMgr:2 HD.UI.HiRezCore:2 always:2 other:1
+0x00402450,0x00402450,0x00402450,1491,checkAdvCheatCode,adventuremapwindow,adventure,yes,yes,yes,4,HD:1 HD+:1 SoD_SP:2,HiHook:3 Patch:1,other:4
+0x00402e70,0x00402e70,0x00402e70,362,TAdventureMapWindow::processRightSelect,adventuremapwindow,adventure,yes,yes,yes,5,HD.SoD:5,HiHook:1 Patch:4,HD.Fix.Cosmetic:2 HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x00403280,0x00403280,0x00403280,89,TAdventureMapWindow::doTownKnob,adventuremapwindow,adventure,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:1
+0x004032e0,0x004032e0,0x004032e0,308,TAdventureMapWindow::updateHeroLocators,adventuremapwindow,adventure,yes,yes,yes,3,HD.SoD:3,HiHook:1 Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:3
+0x00403420,0x00403420,0x00403420,305,TAdventureMapWindow::updateTownLocators,adventuremapwindow,adventure,yes,yes,yes,3,HD.SoD:3,HiHook:1 Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:3
+0x00403560,0x00403560,0x00403560,574,TAdventureMapWindow::updateHeroLocator,adventuremapwindow,adventure,yes,yes,yes,2,HD.SoD:2,HiHook:1 Patch:1,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x004037a0,0x004037a0,0x004037a0,279,TAdventureMapWindow::updateTownLocator,adventuremapwindow,adventure,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:1
+0x004038c0,0x004038c0,0x004038c0,236,TAdventureMapWindow::highlightLocators,adventuremapwindow,adventure,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:1
+0x00403f60,0x00403f60,0x00403f60,324,TAdventureMapWindow::updateButtons,adventuremapwindow,adventure,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:1
+0x00405160,0x004051d0,0x00405180,1194,TAdventureOptionsWindow::TAdventureOptionsWindow,adventureoptionswindow,ui-screens,,,yes,2,HD.SoD:1 wzx_HW:1,HiHook:2,HD.UI.HiRezCore:1 always:1
+0x00405dc0,0x00405e30,0x00405de0,1454,CAdvMgrNetMsgHandler::handleNetMsg,advmgr,adventure,,,yes,8,HD+:2 HD.Af:1 HD.SoD:4 HD.TE:1,HiHook:4 Patch:4,?:2 HD.UI.HiRezCore:4 HD.UI.ShowTimer:1 always:1
+0x00406f60,0x00406fd0,0x00406f80,2006,advManager::open,advmgr,adventure,yes,,yes,4,HD+:3 SoD_SP:1,HiHook:2 LoHook:2,?:3 other:1
+0x00407ae0,0x00407b80,0x00407b40,3022,advManager::doAdvCommand,advmgr,adventure,yes,yes,,3,HD.SoD:2 HD.TE:1,LoHook:1 Patch:2,HD.Misc.BattleSaver:1 HD.UI.HiRezCore:2
+0x00408710,0x004087b0,0x00408770,1159,advManager::main,advmgr,adventure,,,yes,14,HD+:3 HD.SoD:6 HD.Suits:1 HD.TE:1 SoD_SP:2 wzx_HW:1,HiHook:10 Patch:4,?:3 HD.UI.Ext.AdvMgr:3 HD.UI.HiRezCore:4 always:1 other:3
+0x00408ba0,0x00408c40,0x00408c00,2810,advManager::processKeyPress,advmgr,adventure,,,,3,HD.SoD:2 SoD_SP:1,LoHook:1 Patch:2,HD.UI.HiRezCore:2 other:1
+0x00409740,0x004097e0,0x004097a0,592,advManager::processSelect,advmgr,adventure,,,yes,3,HD.SoD:3,HiHook:1 Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x004099d0,0x00409a70,0x00409a30,1509,advManager::processDeSelect,advmgr,adventure,,,yes,6,HD+:3 HD.SoD:3,HiHook:2 Patch:4,?:1 HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2 always:2
+0x0040a020,0x0040a0c0,0x0040a080,1293,advManager::processRadarSelect,advmgr,adventure,,,,15,HD.SoD:15,LoHook:1 Patch:14,HD.UI.HiRezCore:14 always:1
+0x0040a530,0x0040a5d0,0x0040a590,1455,advManager::processMapSelect,advmgr,adventure,,,,3,HD.SoD:2 SoD_SP:1,HiHook:1 Patch:2,HD.UI.HiRezCore:2 other:1
+0x0040af10,0x0040afb0,0x0040af70,303,type_cell_adjuster::getTriggerCell,advmgr,adventure,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x0040b0b0,0x0040b150,0x0040b110,8408,advManager::setRolloverText,advmgr,adventure,yes,yes,,8,HD+:5 HD.TE:1 SoD_SP:2,LoHook:4 Patch:4,?:1 HD.UI.Ext.AdvMgr:1 SoD_SP.AdventureCoordinates:1 always:4 other:1
+0x0040d830,0x0040d8d0,0x0040d930,553,setShrineHelpText,advmgr,adventure,yes,,,1,HD+:1,Patch:1,always:1
+0x0040da60,0x0040db00,0x0040db60,445,setTreeHelpText,advmgr,adventure,yes,,,1,HD+:1,Patch:1,always:1
+0x0040dc20,0x0040dcc0,0x0040dd20,484,setWitchHutHelpText,advmgr,adventure,yes,,,2,HD+:2,Patch:2,always:2
+0x0040de10,0x0040deb0,0x0040df10,975,advManager::processWaitingHover,advmgr,adventure,yes,yes,,6,HD.SoD:5 HD.TE:1,HiHook:2 Patch:4,HD.UI.Ext.AdvMgr:2 HD.UI.HiRezCore:4
+0x0040e2c0,0x0040e360,0x0040e3c0,2202,advManager::processHover,advmgr,adventure,yes,yes,,6,HD.SoD:5 HD.TE:1,HiHook:2 Patch:4,HD.UI.Ext.AdvMgr:2 HD.UI.HiRezCore:4
+0x0040ebf0,0x0040ec90,0x0040ecf0,1453,advManager::processSearch,advmgr,adventure,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.AdvMgr:1
+0x0040f1d0,0x0040f270,0x0040f2d0,125,advManager::updateScreen,advmgr,adventure,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x0040f250,0x0040f2f0,0x0040f350,248,advManager::drawAdventureMapGems,advmgr,adventure,yes,maybe,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x0040f350,0x0040f3f0,0x0040f450,1149,advManager::completeDraw,advmgr,adventure,yes,yes,yes,20,HD.SoD:20,HiHook:1 LoHook:1 Patch:18,HD.UI.HiRezCore:19 HD.UI.MapGrid:1
+0x0040fd90,0x0040fe30,0x0040fe90,1156,advManager::drawHeroPart,advmgr,adventure,yes,,,1,HD.SoD:1,LoHook:1,always:1
+0x00410220,0x004102c0,0x00410320,1172,advManager::drawHeroPartShadow,advmgr,adventure,yes,,,1,HD.SoD:1,LoHook:1,always:1
+0x00410b60,0x00410c00,0x00410c60,2300,advManager::drawAdvObj,advmgr,adventure,yes,,,25,HD.SoD:20 SoD_SP:5,LoHook:5 Patch:20,HD.UI.HiRezCore:20 other:5
+0x004114f0,0x00411590,0x004115f0,1450,advManager::drawAdvObjShadow,advmgr,adventure,yes,,,12,HD.SoD:12,Patch:12,HD.UI.HiRezCore:12
+0x00411ae0,0x00411b80,0x00411be0,471,advManager::drawRiver,advmgr,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00411cc0,0x00411d60,0x00411dc0,492,advManager::drawRoad,advmgr,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00411eb0,0x00411f50,0x00411fb0,351,advManager::drawArrowShadow,advmgr,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00412010,0x004120b0,0x00412110,354,advManager::drawArrow,advmgr,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00412180,0x00412220,0x00412280,584,advManager::drawShroud,advmgr,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004123d0,0x00412470,0x004124d0,1061,advManager::drawUnderlay,advmgr,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00412860,0x00412900,0x00412960,715,advManager::drawGround,advmgr,adventure,yes,,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x00412ba0,0x00412c40,0x00412ca0,2447,advManager::updateRadar,advmgr,adventure,,yes,yes,1,HD.SoD:1,HiHook:1,always:1
+0x00413720,0x004137c0,0x00413820,9187,advManager::quickInfo,advmgr,adventure,,,yes,14,HD+:9 HD.SoD:4 HD.TE:1,HiHook:1 LoHook:1 Patch:12,?:1 HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:4 always:8
+0x004164f0,0x00416590,0x00416620,528,advManager::heroQuickView,advmgr,adventure,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00416700,0x004167a0,0x00416830,2011,advManager::townQuickView,advmgr,adventure,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004170b0,0x00417150,0x004171e0,713,advManager::monsterQuickView,advmgr,adventure,,,,4,HD.SoD:2 wzx_HW:2,LoHook:2 Patch:2,HD.UI.HiRezCore:2 always:2
+0x00417380,0x00417420,0x004174b0,326,advManager::redrawAdvScreen,advmgr,adventure,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004175e0,0x00417680,0x00417710,431,advManager::demobilizeCurrHero,advmgr,adventure,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00417790,0x00417830,0x004178c0,747,advManager::setTownContext,advmgr,adventure,yes,yes,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00417a80,0x00417b20,0x00417bb0,1598,advManager::setHeroContext,advmgr,adventure,yes,yes,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x004180c0,0x00418160,0x004181f0,624,saveGame,advmgr,adventure,,,,3,HD+:1 HD.TE:1 wzx_HW:1,HiHook:3,?:1 HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1 always:1
+0x00419260,0x00419300,0x00419390,332,advManager::hideRoute,advmgr,adventure,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00419520,0x004195c0,0x00419650,565,advManager::screenScroll,advmgr,adventure,yes,yes,,8,HD.SoD:8,Patch:8,HD.UI.HiRezCore:8
+0x00419780,0x00419820,0x004198b0,361,advManager::checkScreenScroll,advmgr,adventure,yes,yes,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x004198f0,0x00419990,0x00419a20,739,advManager::setInitialMapOrigin,advmgr,adventure,yes,yes,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x00419be0,0x00419c80,0x00419d10,369,popupPlayerTurnInfo,advmgr,adventure,,,yes,2,HD+:1 HD.TE:1,HiHook:2,?:1 HD.UI.ShowTimer:1
+0x00419d60,0x00419e00,0x00419e90,768,advManager::startLocalPlayerTurn,advmgr,adventure,,,,5,HD+:4 HD.TE:1,HiHook:5,?:4 always:1
+0x0041a060,0x0041a100,0x0041a190,217,advManager::loadRemote,advmgr,adventure,,,,1,HD+:1,HiHook:1,?:1
+0x0041a750,0x0041a7f0,0x0041a880,775,advManager::viewPuzzle,advmgr,adventure,yes,,,9,HD.SoD:9,HiHook:4 Patch:5,HD.UI.HiRezCore:9
+0x0041ab60,0x0041ac00,0x0041ac90,397,advManager::doSystemOptions,advmgr,adventure,,,yes,1,HD+:1,HiHook:1,?:1
+0x0041b120,0x0041b1c0,0x0041b250,135,CAdvPopup::windowHandler,advmgr,adventure,yes,maybe,yes,3,HD+:2 wzx_HW:1,HiHook:3,always:3
+0x0041b6b0,0x0041b500,0x0041b5c0,651,InitializeAdvObjectTypeTraitsTable,objnames,adventure,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.HeroFusion:1
+0x0041ca20,0x0041c8a0,0x0041c950,1357,advManager::summonBoat,advspells,adventure,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x0041cf70,0x0041cdf0,0x0041cea0,669,advManager::skuttleBoat,advspells,adventure,,,,3,HD.SoD:2 SoD_SP:1,HiHook:2 LoHook:1,HD.UI.HiRezCore:2 other:1
+0x0041d210,0x0041d090,0x0041d140,710,advManager::dimensionDoor,advspells,adventure,,,yes,7,HD.SoD:2 HD.TE:1 SoD_SP:1 wzx_HW:3,HiHook:3 LoHook:4,HD.Misc.BattleSaver:1 HD.UI.HiRezCore:2 always:3 other:1
+0x0041d4e0,0x0041d360,0x0041d410,1480,advManager::townGate,advspells,adventure,,,yes,8,HD.SoD:3 SoD_SP:2 wzx_HW:3,HiHook:1 LoHook:7,HD.UI.Ext.TownPortalDlg:1 always:5 other:2
+0x0041dab0,0x0041d930,0x0041d9e0,1124,advManager::teleportTo,advspells,adventure,yes,yes,,8,HD.SoD:8,Patch:8,HD.UI.HiRezCore:8
+0x00422440,0x004222c0,0x00422370,373,combatManager::berserkAttack,ai,adventure-ai,,maybe,yes,1,HD+:1,HiHook:1,?:1
+0x00422f20,0x00422da0,0x00422e50,429,combatManager::doSpellAI,ai,adventure-ai,yes,yes,yes,2,HD+:1 HD.TE:1,HiHook:2,?:1 HD.UI.Ext.CombatMgr:1
+0x00424120,0x00424120,0x00423ff0,1646,type_AI_combat_data::initializeCreatures,ai_combat,combat-ai,yes,,,2,SoD_SP:2,HiHook:1 LoHook:1,SoD_SP.QCoverflow:1 other:1
+0x004258a0,0x004258a0,0x00425770,617,type_AI_combat_data::castEnchantment,ai_combat,combat-ai,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FastBattleBugs:1
+0x00426390,0x00426390,0x00426260,187,type_AI_combat_data::getAttack,ai_combat,combat-ai,yes,,yes,1,SoD_SP:1,HiHook:1,SoD_SP.QCoverflow:1
+0x004264d0,0x004264d0,0x004263a0,749,type_AI_combat_data::doGeneralMelee,ai_combat,combat-ai,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FastBattleBugs:1
+0x00426ee0,0x00426ee0,0x00426db0,472,type_AI_combat_data::doAftermath,ai_combat,combat-ai,yes,,yes,4,HD+:2 SoD_SP:2,HiHook:1 LoHook:1 Patch:2,SoD_SP.AINecromancy:2 always:2
+0x00427330,0x00427330,0x00427200,792,aiValueOfCombat,ai_combat,combat-ai,yes,yes,,1,SoD_SP:1,HiHook:1,SoD_SP.QCoverflow:1
+0x0042ae00,0x0042ae00,0x0042acd0,1719,type_AI_player::purchaseBuilding,ai_player,adventure-ai,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.AICheats:1
+0x0042c690,0x0042c690,0x0042c560,402,type_AI_creature_swapper::chooseWeakestArmy,ai_player,adventure-ai,yes,,,1,HD+:1,LoHook:1,?:1
+0x0042c830,0x0042c830,0x0042c700,831,type_AI_creature_swapper::valueOfAddingArmy,ai_player,adventure-ai,yes,,yes,2,HD+:2,HiHook:1 LoHook:1,?:2
+0x0042d8e0,0x0042d8e0,0x0042d7b0,569,aiArrangeArmy,ai_player,adventure-ai,yes,,,7,HD.TE:7,LoHook:3 Patch:4,always:7
+0x0042dd70,0x0042dd70,0x0042dc40,220,splitArmy,ai_player,adventure-ai,,,,1,SoD_SP:1,LoHook:1,other:1
+0x0042fee0,0x0042fee0,0x0042fdb0,1720,aiAttemptMove,ai_player,adventure-ai,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.AICheats:1
+0x0043a2c0,0x0043a670,0x0043ab70,657,type_AI_spellcaster::considerSingleEnchantment,ai_tactical,combat-ai,yes,yes,yes,1,SoD_SP:1,HiHook:1,other:1
+0x0043c450,0x0043c800,0x0043cd00,776,type_AI_spellcaster::castSpell,ai_tactical,combat-ai,yes,yes,yes,1,wzx_HW:1,HiHook:1,always:1
+0x0043de60,0x0043e140,0x0043e6e0,2191,army::drawToBuffer,army,combat,,,,12,HD.SoD:3 HD.True32:9,HiHook:3 LoHook:9,?:9 HD.UI.HiRezCore:3
+0x0043efe0,0x0043f2c0,0x0043f860,1494,army::animateMissile,army,combat,,,,6,HD.SoD:6,HiHook:6,HD.UI.HiRezCore:6
+0x004451b0,0x00445490,0x00445a30,571,army::getBerserkTargets,army,combat,yes,,,1,HD+:1,LoHook:1,?:1
+0x004453f0,0x004456d0,0x00445c70,356,army::goBerserk,army,combat,yes,,,1,HD+:1,LoHook:1,?:1
+0x00445cf0,0x00445fd0,0x00446570,1318,army::attackWall,army,combat,yes,,,5,HD.SoD:5,HiHook:4 Patch:1,HD.Option.AsyncSounds:3 HD.UI.HiRezCore:2
+0x00446550,0x00446830,0x00446dd0,259,army::setupAnimation,army,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00446660,0x00446940,0x00446ee0,766,army::playAnimation,army,combat,,,,2,HD.SoD:2,HiHook:2,HD.UI.HiRezCore:2
+0x00446b50,0x00446e30,0x004473d0,737,army::newTurn,army,combat,yes,yes,,1,SoD_SP:1,LoHook:1,other:1
+0x00447230,0x00447510,0x00447ab0,424,army::chooseFaerieDragonSpell,army,combat,yes,,,2,HD+:2,Patch:2,always:2
+0x00447d00,0x00447fe0,0x00448580,638,army::castEnchanterSpell,army,combat,yes,,,2,SoD_SP:2,LoHook:2,SoD_SP.EnchantersFix:2
+0x00449460,0x00449790,0x00449cf0,1627,TSplitWindow::TSplitWindow,armygrp,combat,,maybe,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00449b60,0x00449e90,0x0044a3f0,751,armyGroup::splitArmy,armygrp,combat,yes,yes,yes,2,HD+:1 SoD_SP:1,HiHook:2,SoD_SP.HeroFusion:2
+0x0044a950,0x0044ac80,0x0044b1e0,57,armyGroup::getAIValue,armygrp,combat,yes,,yes,1,SoD_SP:1,HiHook:1,SoD_SP.QCoverflow:1
+0x0044aa30,0x0044ad60,0x0044b2c0,54,armyGroup::swap,armygrp,combat,yes,maybe,,2,HD.TE:2,LoHook:2,always:2
+0x0044d500,0x0044d830,0x0044ddd0,419,BinkManager::openBink,binkmanager,sound-video,,,,1,HD.True32:1,Patch:1,?:1
+0x0044d770,0x0044daa0,0x0044e040,538,BinkManager::nextBinkFrame,binkmanager,sound-video,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0044d9f0,0x0044dd20,0x0044e2c0,551,BinkManager::playBink,binkmanager,sound-video,,,,1,HD.True32:1,Patch:1,?:1
+0x0044dc40,0x0044df70,0x0044e510,163,Bitmap16Bit::Bitmap16Bit,bitmap16,graphics,yes,,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044dd20,0x0044e050,0x0044e5f0,165,Bitmap16Bit::Bitmap16Bit,bitmap16,graphics,yes,maybe,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044de00,0x0044e130,0x0044e6d0,272,Bitmap16Bit::Remap,bitmap16,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044df20,0x0044e250,0x0044e7f0,93,Bitmap16Bit::reference,bitmap16,graphics,yes,,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044df80,0x0044e2b0,0x0044e850,313,Bitmap16Bit::Draw,bitmap16,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044e0c0,0x0044e3f0,0x0044e990,201,Bitmap16Bit::Grab,bitmap16,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044e190,0x0044e4c0,0x0044ea60,125,Bitmap16Bit::FillRect,bitmap16,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044e210,0x0044e540,0x0044eae0,163,Bitmap16Bit::FrameRect,bitmap16,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044e2c0,0x0044e5f0,0x0044eb90,164,Bitmap16Bit::Darken,bitmap16,graphics,maybe,maybe,yes,2,HD.True32:1 SoD_SP:1,HiHook:2,SoD_SP.BattleQueuePanel:2 SoD_SP.QuickSpellPanel:2
+0x0044e370,0x0044e6a0,0x0044ec40,224,Bitmap16Bit::Darken,bitmap16,graphics,maybe,maybe,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044e450,0x0044e780,0x0044ed20,447,Bitmap16Bit::Colorize,bitmap16,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044e610,0x0044e940,0x0044eee0,927,Bitmap16Bit::Colorize,bitmap16,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044ece0,0x0044f010,0x0044f410,353,Bitmap24Bit::Draw,bitmap24,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044f710,0x0044fa40,,341,Bitmap816::importPCXFile,bitmap816,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044f940,0x0044fc70,0x0044fe10,310,Bitmap816::Draw,bitmap816,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044fb10,0x0044fe40,0x0044ffe0,24,Bitmap816::SetPalette,bitmap816,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x0044fb50,0x0044fe80,0x00450020,64,Bitmap816::ResetPalette,bitmap816,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x004504c0,0x00450810,0x004509d0,68,bitmapBorder16::draw2,border,graphics,maybe,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00450aa0,0x00450dd0,0x00450f90,793,TBottomViewNewTurn::TBottomViewNewTurn,bottomviewsubwindow,ui-screens,yes,,,2,HD.SoD:2,Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x00450ef0,0x00451220,0x004513e0,915,TBottomViewResourceMessage::TBottomViewResourceMessage,bottomviewsubwindow,ui-screens,yes,,yes,3,HD.SoD:2 HD.TE:1,HiHook:1 Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2 always:1
+0x004514f0,0x00451820,0x004519e0,476,TBottomViewMessage::TBottomViewMessage,bottomviewsubwindow,ui-screens,yes,,,2,HD.SoD:2,Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x00451780,0x00451ab0,0x00451c70,1674,TBottomViewHero::TBottomViewHero,bottomviewsubwindow,ui-screens,yes,,,2,HD.SoD:2,Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x00451ec0,0x004521f0,0x004523b0,2260,TBottomViewTown::TBottomViewTown,bottomviewsubwindow,ui-screens,yes,,,4,HD.SoD:4,LoHook:1 Patch:3,HD.UI.Ext.AdvMgr:3 HD.UI.HiRezCore:2
+0x00452850,0x00452b80,0x00452d40,1568,TBottomViewKingdom::TBottomViewKingdom,bottomviewsubwindow,ui-screens,yes,,,4,HD+:2 HD.SoD:2,Patch:4,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2 always:2
+0x00452f20,0x00453250,0x00453410,1006,TBottomViewEnemyTurn::TBottomViewEnemyTurn,bottomviewsubwindow,ui-screens,yes,,yes,3,HD.SoD:2 HD.TE:1,HiHook:1 Patch:2,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2 HD.UI.ShowTimer:1
+0x00456ba0,0x00456ec0,0x00457080,823,TCampaignSetWindow::TCampaignSetWindow,campaign,campaign,,,yes,3,HD:1 HD.Pack.SuperRus:1 HD.SoD:1,HiHook:3,HD.UI.HiRezCore:1 other:2
+0x00456fd0,,,100,campaignSetArmHandler,campaign,campaign,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.MainMenu.ShowSysMenu:1
+0x004571b0,0x004574d0,0x004575c0,196,TCampaignSetWindow::handleMessage,campaign,campaign,,,yes,6,HD.SoD:5 SoD_SP:1,HiHook:2 Patch:4,HD.UI.HiRezCore:5 other:1
+0x00458da0,0x004590c0,0x004591b0,4889,TCampaignBrief::TCampaignBrief,campaignbrief,campaign,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0045aec0,0x0045b1e0,0x0045b260,2167,campaignBriefHandler,campaignbrief,campaign,,,,1,HD.SoD:1,LoHook:1,HD.UI.HiRezCore:1
+0x0045e620,0x0045ea40,0x0045ebd0,1682,TCampaignWindow::TCampaignWindow,campaignwindow,campaign,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0045eed0,0x0045f2f0,0x0045f480,620,campaignWindowHandler,campaignwindow,campaign,,,yes,2,HD.SoD:1 SoD_SP:1,HiHook:2,HD.UI.HiRezCore:1 other:1
+0x00460d70,0x00461190,0x00461320,2260,townManager::setupCastle,castle,town,yes,yes,,1,HD+:1,Patch:1,always:1
+0x00461690,0x00461ab0,0x00461c40,1752,THallWindow::windowHandler,castle,town,yes,,,3,HD.SoD:2 wzx_HW:1,HiHook:1 LoHook:1 Patch:1,HD.Rez.X:1 HD.Rez.Y:1 HD.UI.HiRezCore:2 always:1
+0x00462600,0x00462a20,0x00462bb0,2111,combatManager::open,cmbtmgr,combat,yes,maybe,,8,HD.SoD:6 SoD_SP:2,HiHook:2 LoHook:1 Patch:5,HD.Option.AsyncSounds:1 HD.UI.CombatMgr.CursorShadowAlwaysOn:3 HD.UI.HiRezCore:2 SoD_SP.BattleQueuePanel:1 SoD_SP.CombatObstacles:1
+0x004631e0,0x00463600,0x00463790,984,combatManager::loadArmies,cmbtmgr,combat,yes,,,1,H3.CombatAnimation:1,LoHook:1,other:1
+0x004635d0,0x004639f0,0x00463b80,624,combatManager::setupCombat,cmbtmgr,combat,yes,yes,,1,SoD_SP:1,HiHook:1,other:1
+0x00463840,0x00463c60,0x00463df0,1059,combatManager::initNonVisualVars,cmbtmgr,combat,yes,yes,,6,SoD_SP:6,LoHook:6,SoD_SP.FixPrimaryOverflow:6
+0x00463f90,0x004643b0,0x00464540,535,combatManager::determineCombatTerrain,cmbtmgr,combat,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x00464c60,0x00465080,0x00465210,674,combatManager::nextArmy,cmbtmgr,combat,yes,yes,,1,SoD_SP:1,Patch:1,other:1
+0x00465570,0x00465990,0x00465b20,285,combatManager::damageWall,cmbtmgr,combat,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.Earthquake:1
+0x00465e70,0x00466290,0x00466420,1543,combatManager::setupAndLoadObstacles,cmbtmgr,combat,yes,yes,yes,1,SoD_SP:1,HiHook:1,SoD_SP.AnchorBug:1
+0x00466710,0x00466b30,0x00466cc0,287,combatManager::removeObstacle,cmbtmgr,combat,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x004669e0,0x00466e00,0x00466f90,803,combatManager::makeCreaturesVanish,cmbtmgr,combat,yes,,,2,HD.SoD:2,HiHook:2,HD.UI.HiRezCore:2
+0x004675e0,0x00467a00,0x00467b90,943,combatManager::shootBallisticMissile,cmbtmgr,combat,,,,4,HD.SoD:4,HiHook:4,HD.UI.HiRezCore:4
+0x00467990,0x00467db0,0x00467f40,1130,combatManager::shootAnimatedMissile,cmbtmgr,combat,,,,6,HD.SoD:6,HiHook:6,HD.UI.HiRezCore:6
+0x00467e00,0x00468220,0x004683b0,1167,combatManager::shootMissile,cmbtmgr,combat,,,,6,HD.SoD:6,HiHook:6,HD.UI.HiRezCore:6
+0x00468290,0x004686b0,0x00468840,123,combatManager::combatSystemOptions,cmbtmgr,combat,,,,1,SoD_SP:1,LoHook:1,other:1
+0x00468440,0x00468860,0x004689f0,292,combatManager::viewArmy,cmbtmgr,combat,,yes,,1,HD.SoD:1,LoHook:1,HD.UI.HiRezCore:1
+0x00468570,0x00468990,0x00468b20,2568,combatManager::powEffect,cmbtmgr,combat,yes,yes,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0046b160,0x0046b610,0x0046b7c0,1392,type_combat_sub_window::type_combat_sub_window,combatcontrolsubwindow,combat,,,,14,HD.SoD:14,Patch:14,HD.Fix.Cosmetic:14
+0x0046b780,0x0046bc30,0x0046bde0,621,TCombatControlSubWindow::TCombatControlSubWindow,combatcontrolsubwindow,combat,,,,8,HD.SoD:8,Patch:8,HD.Fix.Cosmetic:8 HD.UI.Ext.CombatMgr:2 HD.UI.HiRezCore:2
+0x0046bae0,0x0046bf90,0x0046c140,178,type_combat_sub_window::disableAllButtons,combatcontrolsubwindow,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0046bba0,0x0046c050,0x0046c200,396,TCombatPlacementSubWindow::TCombatPlacementSubWindow,combatcontrolsubwindow,combat,,,,2,HD.SoD:2,Patch:2,HD.Fix.Cosmetic:2 HD.UI.Ext.CombatMgr:2 HD.UI.HiRezCore:2
+0x0046bde0,0x0046c290,0x0046c440,214,TCombatPlacementSubWindow::disableAllButtons,combatcontrolsubwindow,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0046bec0,0x0046c370,0x0046c520,2044,TCombatHeroSubWindow::TCombatHeroSubWindow,combatcontrolsubwindow,combat,,,yes,50,HD.Pack.SuperRus:48 HD.SoD:1 SoD_SP:1,HiHook:1 LoHook:1 Patch:48,HD.UI.HiRezCore:1 SoD_SP.BattleQueuePanel:1 SoD_SP.QuickSpellPanel:1 other:48
+0x0046c9c0,0x0046ce70,0x0046d020,58,TCombatHeroSubWindow::unShow,combatcontrolsubwindow,combat,,,yes,1,HD.SoD:1,HiHook:1,HD.Rez.X:1 HD.UI.HiRezCore:1
+0x0046ca00,0x0046ceb0,0x0046d060,3281,TCombatCreatureSubWindow::TCombatCreatureSubWindow,combatcontrolsubwindow,combat,,,yes,48,HD.Pack.SuperRus:44 HD.SoD:1 SoD_SP:3,HiHook:1 LoHook:3 Patch:44,HD.UI.HiRezCore:1 SoD_SP.BattleQueuePanel:1 SoD_SP.QuickSpellPanel:1 other:46
+0x0046d780,0x0046dc30,0x0046dde0,706,TCombatCreatureSubWindow::update,combatcontrolsubwindow,combat,,,,1,SoD_SP:1,LoHook:1,other:1
+0x0046df00,0x0046e3b0,0x0046e560,4896,TCombatOptionsWindow::TCombatOptionsWindow,combatoptionswindow,combat,,,yes,2,HD.SoD:2,HiHook:2,HD.UI.Ext.CombatOptionsDlg:1 HD.UI.HiRezCore:1
+0x0046f300,0x0046f7b0,0x0046f960,1729,combatOptionsWindowHandler,combatoptionswindow,combat,,,yes,3,HD+:1 HD.SoD:1 SoD_SP:1,HiHook:3,HD.UI.Ext.CombatOptionsDlg:1 other:2
+0x0046fe20,0x004702d0,0x00470480,5997,TCombatResultsWindow::TCombatResultsWindow,combatresultswindow,combat,,yes,yes,4,HD+:1 HD.SoD:1 SoD_SP:2,HiHook:2 LoHook:2,?:1 HD.UI.HiRezCore:1 SoD_SP.RealKills:1 other:1
+0x00471640,0x00471af0,0x00471ca0,84,TCombatResultsWindow::open,combatresultswindow,combat,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00471b60,0x00472010,0x004721c0,448,checkCombatCheatCode,combatwindow,combat,,,yes,1,SoD_SP:1,HiHook:1,other:1
+0x00471d20,0x004721d0,0x00472380,1066,TCombatWindow::TCombatWindow,combatwindow,combat,,,yes,4,HD.SoD:3 SoD_SP:1,HiHook:2 LoHook:1 Patch:1,HD.UI.Ext.CombatMgr:2 HD.UI.HiRezCore:2 SoD_SP.BattleQueuePanel:1 SoD_SP.QuickSpellPanel:1 other:1
+0x00472590,0x00472a50,0x00472bf0,249,TCombatWindow::processRightSelect,combatwindow,combat,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004729d0,0x00472e90,0x00473030,862,TCombatWindow::combatMessage,combatwindow,combat,,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.CombatMgr:1 HD.UI.HiRezCore:1
+0x00472d30,0x004731f0,0x00473390,153,TCombatWindow::endPlacementPhase,combatwindow,combat,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00473a00,0x004740d0,0x00474060,1417,combatManager::main,command,combat,yes,yes,yes,13,HD+:5 HD.Af:1 HD.SoD:2 HD.TE:2 SoD_SP:2 wzx_HW:1,HiHook:11 LoHook:2,?:3 HD.Rez.X:3 HD.UI.Ext.CombatMgr:1 HD.UI.HiRezCore:5 HD.UI.ShowTimer:1 always:2 other:1
+0x00474330,0x00474a00,0x00474990,408,combatManager::checkSetMouseDirection,command,combat,yes,yes,yes,1,HD.TE:1,HiHook:1,HD.UI.Ext.CombatMgr:1
+0x004746b0,0x00474d80,0x00474d10,4290,combatManager::processCombatMsg,command,combat,yes,yes,yes,4,HD.SoD:1 SoD_SP:1 wzx_HW:2,HiHook:3 LoHook:1,HD.UI.HiRezCore:1 always:2 other:1
+0x00475800,0x00475ed0,0x00475e60,815,combatManager::resetRound,command,combat,yes,yes,,2,wzx_HW:2,HiHook:2,always:2
+0x00475c20,0x004762f0,0x00476280,246,combatManager::checkWin,command,combat,yes,yes,yes,2,HD.TE:1 SoD_SP:1,HiHook:1 LoHook:1,HD.UI.Ext.CombatMgr:1 other:1
+0x00475dc0,0x00476490,0x00476420,1322,combatManager::getCommand,command,combat,yes,yes,,2,SoD_SP:2,HiHook:1 LoHook:1,other:2
+0x004762f0,0x004769c0,0x00476950,519,combatManager::rightClick,command,combat,maybe,,yes,2,SoD_SP:2,HiHook:2,SoD_SP.CombatRMBTextbox:1 other:1
+0x00476da0,0x00477470,0x00477400,1420,combatManager::doVictory,command,combat,yes,,,8,HD+:3 HD.SoD:4 SoD_SP:1,LoHook:4 Patch:4,?:3 HD.UI.HiRezCore:4 other:1
+0x00477c00,0x004782d0,0x00478260,1461,combatManager::getControl,command,combat,yes,yes,,2,HD.SoD:1 wzx_HW:1,HiHook:2,HD.UI.HiRezCore:1 always:1
+0x004786b0,0x00478d80,0x00478d10,4132,combatManager::processNextAction,command,combat,yes,yes,yes,4,HD+:2 HD.TE:1 SoD_SP:1,HiHook:4,?:2 HD.UI.Ext.CombatMgr:1 other:1
+0x00479a30,0x0047a100,0x0047a090,461,combatManager::addArmy,command,combat,,,,3,HD.SoD:2 SoD_SP:1,HiHook:3,HD.UI.HiRezCore:2 SoD_SP.TurboAnimation:1
+0x00479e30,0x0047a500,0x0047a490,356,combatManager::handleCombatPlayerDrop,command,combat,,,yes,1,HD+:1,HiHook:1,?:1
+0x0047a460,0x0047ab30,0x0047aae0,596,initializeCreatureBankTraits,creature_bank,adventure,yes,yes,yes,1,SoD_SP:1,HiHook:1,SoD_SP.NagaBank:1
+0x0047b610,0x0047bcf0,0x0047bc90,82,CSprite::Draw,csprite,graphics,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b680,0x0047bd60,0x0047bd00,84,CSprite::DrawCreature,csprite,graphics,,maybe,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b6e0,0x0047bdc0,0x0047bd60,76,CSprite::DrawAdvObj,csprite,graphics,,yes,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b730,0x0047be10,0x0047bdb0,78,CSprite::DrawAdvObjWithFlag,csprite,graphics,,,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b780,0x0047be60,0x0047be00,74,CSprite::DrawAdvObjShadow,csprite,graphics,,,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b7d0,0x0047beb0,0x0047be50,74,CSprite::DrawPointer,csprite,graphics,,yes,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b820,0x0047bf00,0x0047bea0,76,CSprite::DrawInterface,csprite,graphics,,yes,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b870,0x0047bf50,0x0047bef0,78,CSprite::DrawTile,csprite,graphics,,yes,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b910,0x0047bff0,0x0047bf90,139,CSprite::DrawShroudTile,csprite,graphics,,,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b9a0,0x0047c080,0x0047c020,80,CSprite::DrawHero,csprite,graphics,,yes,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047b9f0,0x0047c0d0,0x0047c070,78,CSprite::DrawHeroShadow,csprite,graphics,,,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047ba40,0x0047c120,0x0047c0c0,80,CSprite::DrawHeroAlpha,csprite,graphics,yes,,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0047ba90,0x0047c170,0x0047c110,82,CSprite::DrawSpellEffect,csprite,graphics,maybe,maybe,yes,2,HD.SoD:2,HiHook:2,HD.Misc.Misc:2 HD.UI.HiRezCore:2
+0x0047be90,0x0047c570,0x0047c510,1125,CSpriteFrame::Draw,cspriteframe,graphics,yes,yes,yes,3,HD.SoD:2 HD.True32:1,HiHook:3,?:1 HD.Fix.DefFrame.Draw.ExceptionHandlerOn:2 HD.UI.Ext.SpellScroll:2
+0x0047c300,0x0047c9e0,0x0047c980,1612,CSpriteFrame::DrawCreatureImpl,cspriteframe,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0047c9c0,0x0047d0a0,0x0047d040,1099,CSpriteFrame::DrawAdvObjImpl,cspriteframe,graphics,yes,yes,yes,3,HD.SoD:1 HD.True32:1 SoD_SP:1,HiHook:2 LoHook:1,?:1 HD.Fix.DefFrame.Draw.ExceptionHandlerOn:1 other:1
+0x0047ce10,0x0047d4f0,0x0047d490,1084,CSpriteFrame::DrawAdvObjWithFlagAlpha,cspriteframe,graphics,yes,yes,yes,2,HD.SoD:1 HD.True32:1,HiHook:2,?:1 HD.Fix.DefFrame.Draw.ExceptionHandlerOn:1
+0x0047d250,0x0047d930,0x0047d8d0,1039,CSpriteFrame::DrawAdvObjShadowImpl,cspriteframe,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0047d660,0x0047dd40,0x0047dce0,2645,CSpriteFrame::DrawTile,cspriteframe,graphics,yes,yes,yes,2,HD.True32:1 SoD_SP:1,HiHook:1 LoHook:1,?:1 other:1
+0x0047e140,0x0047e820,0x0047e7c0,1791,CSpriteFrame::DrawTileShadow,cspriteframe,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0047e880,0x0047ef60,0x0047ef00,1148,CSpriteFrame::DrawSpellEffect,cspriteframe,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0047f180,0x0047f860,0x0047f800,729,advManager::drawCursor,cursor,ui-core,yes,,,6,HD.SoD:6,LoHook:1 Patch:5,HD.UI.HiRezCore:5 always:1
+0x0047f460,0x0047fb40,0x0047fae0,320,advManager::drawCursorShadow,cursor,ui-core,yes,,,4,HD.SoD:4,LoHook:1 Patch:3,HD.UI.HiRezCore:3 always:1
+0x0047f5a0,0x0047fc80,0x0047fc20,858,advManager::drawCursorAlpha,cursor,ui-core,yes,,,11,HD.SoD:11,LoHook:1 Patch:10,HD.UI.HiRezCore:10 always:1
+0x0047fb60,0x00480240,0x004801e0,305,advManager::handleStopOnTrigger,cursor,ui-core,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x0047fca0,0x00480380,0x00480320,571,advManager::animateMove,cursor,ui-core,yes,,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x0047ff00,0x004805e0,0x00480580,4466,advManager::moveHero,cursor,ui-core,yes,yes,yes,9,HD.SoD:4 HD.TE:2 SoD_SP:3,HiHook:3 LoHook:2 Patch:4,HD.Misc.BattleSaver:2 HD.UI.HiRezCore:4 HD.UI.ShowTimer:2 SoD_SP.HeroFusion:3 SoD_SP.MovementBugs:1
+0x00481500,0x00481be0,0x00481b80,749,advManager::validMove,cursor,ui-core,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.HeroFusion:1
+0x00481930,0x00482010,0x00481fb0,754,advManager::processMapChangeNew,cursor,ui-core,,,yes,1,HD+:1,HiHook:1,?:1
+0x004820d0,0x004827b0,0x00482750,1831,TCustomCampaignWindow::TCustomCampaignWindow,customcampaignwindow,campaign,,,,11,HD.SoD:11,HiHook:1 Patch:10,HD.UI.HiRezCore:11
+0x004883c0,0x00488880,0x004889e0,1494,TCampaignBrief::CampaignHeaderStruct::load,customcampaign,campaign,yes,yes,,1,HD.Pack.SuperRus:1,HiHook:1,other:1
+0x00488af0,0x00488fb0,0x00489110,1320,TCampaignBrief::MapTextStruct::play,customcampaign,campaign,,,yes,7,HD.SoD:7,HiHook:5 LoHook:2,HD.UI.HiRezCore:5 always:2
+0x0048f9e0,0x0048fe60,0x0048fc30,42,TDialogBox::TDialogBox,dialogbox,ui-core,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00490360,0x004907e0,0x004905b0,49,CTextDialog::CTextDialog,dialogbox,ui-core,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00490610,0x00490a90,0x00490860,140,CTextDialog::calcDimensions,dialogbox,ui-core,maybe,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00491270,0x004916f0,0x004914c0,356,TDimensionDoorWindow::TDimensionDoorWindow,dimensiondoorwindow,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00491480,0x00491900,0x004916d0,441,TDimensionDoorWindow::windowHandler,dimensiondoorwindow,ui-screens,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00491670,0x00491af0,0x004918c0,356,TSkuttleBoatWindow::TSkuttleBoatWindow,dimensiondoorwindow,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00491880,0x00491d00,0x00491ad0,425,TSkuttleBoatWindow::windowHandler,dimensiondoorwindow,ui-screens,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x004923c0,0x00492840,0x00492610,2717,combatManager::combatMessage,drawing,graphics,,,,1,SoD_SP:1,HiHook:1,SoD_SP.CombatCoordinates:1 SoD_SP.ShowHitPoints:1 SoD_SP.ShowMoveSequence:1
+0x00492f50,0x004933d0,0x004931a0,634,getEstimatedDamage,drawing,graphics,yes,yes,,2,SoD_SP:2,LoHook:2,other:2
+0x00493300,0x00493780,0x00493550,68,combatManager::updateCombatArea,drawing,graphics,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00493870,0x00493cf0,0x00493ac0,427,combatManager::drawBackground,drawing,graphics,,,,2,HD.SoD:1 HD.TE:1,HiHook:2,HD.UI.Ext.CombatMgr:1 HD.UI.HiRezCore:1
+0x00493a20,0x00493ea0,0x00493c70,1226,combatManager::updateMouseGrid,drawing,graphics,,,,2,HD.SoD:2,HiHook:2,HD.UI.HiRezCore:2
+0x00493f10,0x00494390,0x00494160,167,combatManager::updateMouseGrid,drawing,graphics,,,yes,1,HD.TE:1,HiHook:1,HD.UI.Ext.CombatMgr:1
+0x00493fc0,0x00494440,0x00494210,2005,combatManager::drawFrame,drawing,graphics,,yes,,7,HD.SoD:5 SoD_SP:2,HiHook:5 LoHook:2,HD.UI.HiRezCore:5 SoD_SP.AnchorBug:2
+0x00494c10,0x00495090,0x00494e60,276,combatManager::drawArcher,drawing,graphics,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00494d30,0x004951b0,0x00494f80,253,combatManager::drawCreature,drawing,graphics,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00494e30,0x004952b0,0x00495080,251,combatManager::drawCombatHero,drawing,graphics,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00495080,0x00495500,0x004952d0,322,combatManager::drawSpriteObject,drawing,graphics,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00495330,0x004957b0,0x00495580,293,combatManager::drawWall,drawing,graphics,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00495460,0x004958e0,0x004956b0,297,combatManager::drawObject,drawing,graphics,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00495590,,,3,FUN_00495590,,,,,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x00495c50,0x004960d0,0x00495ea0,1898,combatManager::cycleCombatScreen,drawing,graphics,,,yes,1,H3.CombatAnimation:1,HiHook:1,other:1
+0x00496590,0x00496a10,0x004967e0,573,combatManager::spellEffect,drawing,graphics,,,yes,2,HD.SoD:1 SoD_SP:1,HiHook:2,HD.UI.HiRezCore:1 SoD_SP.TurboAnimation:1
+0x0049aec0,0x0049b280,0x0049b010,234,type_record_erase::replay,event_record,adventure,,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x0049b2d0,,,31,type_record_hide_hero::undo,event_record,adventure,,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x0049b710,0x0049bab0,0x0049b850,282,type_record_player_death::replay,event_record,adventure,,,yes,1,HD+:1,HiHook:1,?:1
+0x0049d330,0x0049d6c0,0x0049d460,211,game::clearEventRecords,event_record,adventure,yes,,yes,1,HD+:1,HiHook:1,?:1
+0x0049d410,0x0049d7a0,0x0049d540,705,game::playRecordedEvents,event_record,adventure,,,yes,4,HD+:1 HD.Af:1 HD.SoD:2,HiHook:3 LoHook:1,?:1 HD.Fix.Crit.ReplayTurn.AI7DaysExpireLose:1 always:2
+0x0049dde0,0x0049e170,0x0049df10,366,advManager::eraseAndFizzle,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x0049df50,0x0049e2e0,0x0049e080,907,advManager::doEventShipyard,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.HeroFusion:1
+0x0049e2e0,0x0049e670,0x0049e410,348,advManager::doEventAnchor,events,adventure,yes,,,6,HD.SoD:4 SoD_SP:2,LoHook:2 Patch:4,HD.UI.HiRezCore:4 SoD_SP.AdmiralBugFix:1 other:1
+0x0049e440,0x0049e7d0,0x0049e570,280,advManager::doEventArena,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FixPrimaryOverflow:1
+0x0049e560,0x0049e8f0,0x0049e690,326,advManager::giveArtifact,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x0049e6b0,0x0049ea40,0x0049e7e0,772,advManager::fightForArtifact,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x0049e9c0,0x0049ed50,0x0049eaf0,744,advManager::payForArtifact,events,adventure,,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x0049ece0,0x0049f070,0x0049ee10,1893,advManager::doCustomArtifact,events,adventure,,,,5,HD.SoD:4 HD.TE:1,HiHook:1 Patch:4,HD.UI.HiRezCore:4 always:1
+0x0049f450,0x0049f7e0,0x0049f580,650,advManager::doEventArtifact,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x0049f700,0x0049fa90,0x0049f830,4203,advManager::giveBlackBoxReward,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FixPrimaryOverflow:1
+0x004a08c0,0x004a0c50,0x004a09f0,631,advManager::doEventBlackBox,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004a0b40,0x004a0ed0,0x004a0c70,317,advManager::handleMapEvent,events,adventure,,yes,,2,SoD_SP:2,HiHook:1 LoHook:1,SoD_SP.EventBug:2
+0x004a0c80,0x004a1010,0x004a0db0,269,advManager::doEventBoat,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.AdmiralBugFix:1
+0x004a0d90,0x004a1120,0x004a0ec0,452,advManager::doEventCampfire,events,adventure,yes,,,5,HD.SoD:4 HD.TE:1,HiHook:1 Patch:4,HD.UI.HiRezCore:4 always:1
+0x004a0f60,0x004a12f0,0x004a1090,435,advManager::doEventIdol,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a1120,0x004a14b0,0x004a1250,236,advManager::doEventCoverOfDarkness,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004a1210,0x004a15a0,0x004a1340,769,advManager::doEventCreatureBank,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004a1520,0x004a18b0,0x004a1650,1946,advManager::doEventCreatureGenerator,events,adventure,yes,,,1,HD.TE:1,LoHook:1,always:1
+0x004a1cc0,0x004a2050,0x004a1df0,228,advManager::doEventDefenseTower,events,adventure,yes,,,3,HD.TE:2 SoD_SP:1,HiHook:2 LoHook:1,SoD_SP.FixPrimaryOverflow:1 always:2
+0x004a1db0,0x004a2140,0x004a1ee0,232,advManager::doEventDragonCity,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004a1ea0,0x004a2230,0x004a1fd0,575,advManager::doEventFlotsam,events,adventure,yes,,,8,HD.SoD:4 HD.TE:4,HiHook:4 Patch:4,HD.UI.HiRezCore:4 always:4
+0x004a20f0,0x004a2480,0x004a2220,341,advManager::doEventFountain,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a2260,0x004a25f0,0x004a2390,275,advManager::doEventFountainOfYouth,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a2380,0x004a2710,0x004a24b0,228,advManager::doEventGarden,events,adventure,yes,,,3,HD.TE:2 SoD_SP:1,HiHook:2 LoHook:1,SoD_SP.FixPrimaryOverflow:1 always:2
+0x004a2470,0x004a2800,0x004a25a0,319,advManager::doEventHero,events,adventure,yes,,yes,3,HD+:1 SoD_SP:2,HiHook:3,SoD_SP.HeroFusion:1 other:2
+0x004a2e10,0x004a31a0,0x004a2f40,223,advManager::doEventLeanTo,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a2ef0,0x004a3280,0x004a3020,348,advManager::doEventLibrary,events,adventure,yes,,,4,HD.TE:3 SoD_SP:1,HiHook:3 LoHook:1,SoD_SP.FixPrimaryOverflow:1 always:3
+0x004a3050,0x004a33e0,0x004a3180,429,advManager::doEventMagicSchool,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FixPrimaryOverflow:1
+0x004a3200,0x004a3590,0x004a3330,412,advManager::doEventMagicSpring,events,adventure,yes,,,3,HD.TE:3,HiHook:3,always:3
+0x004a33a0,0x004a3730,0x004a34d0,382,advManager::doEventMagicWell,events,adventure,yes,,,3,HD.TE:3,HiHook:3,always:3
+0x004a3520,0x004a38b0,0x004a3650,228,advManager::doEventMercenaryCamp,events,adventure,yes,,,3,HD.TE:2 SoD_SP:1,HiHook:2 LoHook:1,SoD_SP.FixPrimaryOverflow:1 always:2
+0x004a3610,0x004a39a0,0x004a3740,541,advManager::doEventMine,events,adventure,yes,,yes,3,HD+:1 HD.TE:2,HiHook:3,?:1 always:2
+0x004a3830,0x004a3bc0,0x004a3960,220,advManager::doEventMysticalGarden,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a3910,0x004a3ca0,0x004a3a40,284,advManager::doEventOasis,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a3a30,0x004a3dc0,0x004a3b60,228,advManager::doEventPowerSchool,events,adventure,yes,,,3,HD.TE:2 SoD_SP:1,HiHook:2 LoHook:1,SoD_SP.FixPrimaryOverflow:1 always:2
+0x004a3b20,0x004a3eb0,0x004a3c50,886,advManager::doEventPrison,events,adventure,yes,,,7,HD.SoD:4 HD.TE:1 SoD_SP:1 wzx_HW:1,HiHook:1 LoHook:2 Patch:4,HD.UI.HiRezCore:4 SoD_SP.Hireable:1 always:2
+0x004a3ea0,0x004a4230,0x004a3fd0,650,advManager::doEventPyramid,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004a4130,0x004a44c0,0x004a4260,310,advManager::doEventRallyFlag,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a4270,0x004a4600,0x004a43a0,380,advManager::doEventRefugeeCamp,events,adventure,yes,yes,,1,HD.TE:1,LoHook:1,always:1
+0x004a43f0,0x004a4780,0x004a4520,1117,advManager::doCustomResource,events,adventure,yes,,,8,HD.SoD:8,Patch:8,HD.UI.HiRezCore:8
+0x004a4850,0x004a4be0,0x004a4980,473,advManager::doEventResource,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004a4a30,0x004a4dc0,0x004a4b60,611,advManager::doEventScholar,events,adventure,yes,,,5,HD.SoD:4 SoD_SP:1,LoHook:1 Patch:4,HD.UI.HiRezCore:4 SoD_SP.FixPrimaryOverflow:1
+0x004a4ca0,0x004a5030,0x004a4dd0,622,advManager::doEventSeaChest,events,adventure,yes,,,6,HD.SoD:4 HD.TE:2,HiHook:2 Patch:4,HD.UI.HiRezCore:4 always:2
+0x004a4f10,0x004a52a0,0x004a5040,478,advManager::doEventSurvivor,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004a50f0,0x004a5480,0x004a5220,391,advManager::doEventSkeleton,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004a5280,0x004a5610,0x004a53b0,838,advManager::doEventShrine,events,adventure,yes,,,4,HD.TE:4,HiHook:3 LoHook:1,always:4
+0x004a55f0,0x004a5980,0x004a5720,256,advManager::doEventSiren,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a56f0,0x004a5a80,0x004a5820,1054,advManager::doCustomSpellScroll,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004a5b10,0x004a5ea0,0x004a5c40,505,advManager::doEventSpellScroll,events,adventure,yes,,,5,HD.SoD:4 HD.TE:1,HiHook:1 Patch:4,HD.UI.HiRezCore:4 always:1
+0x004a5d10,0x004a60a0,0x004a5e40,335,advManager::doEventStables,events,adventure,yes,,,4,HD.TE:3 SoD_SP:1,HiHook:3 LoHook:1,always:3 other:1
+0x004a5e70,0x004a6200,0x004a5fa0,300,advManager::doEventTemple,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a5fa0,0x004a6330,0x004a60d0,262,advManager::doEventTrainingGrounds,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a6190,0x004a6520,0x004a62c0,493,advManager::doEventTreasure,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004a6380,0x004a6710,0x004a64b0,669,advManager::doEventTreeOfKnowledge,events,adventure,yes,,,3,HD.TE:2 SoD_SP:1,HiHook:3,always:2 other:1
+0x004a6620,0x004a69b0,0x004a6750,376,advManager::doEventWagon,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a67a0,0x004a6b30,0x004a68d0,298,advManager::monstersGiveReward,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x004a68d0,0x004a6c60,0x004a6a00,392,advManager::monstersFight,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004a6a60,0x004a6df0,0x004a6b90,523,advManager::monstersFlee,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004a6c70,0x004a7000,0x004a6da0,584,advManager::monstersJoin,events,adventure,yes,,yes,5,HD.SoD:4 wzx_HW:1,HiHook:1 Patch:4,HD.UI.HiRezCore:4 always:1
+0x004a6ec0,0x004a7250,0x004a6ff0,879,advManager::monstersSellOut,events,adventure,yes,,yes,7,HD.SoD:6 wzx_HW:1,HiHook:1 Patch:6,HD.UI.HiRezCore:6 always:1
+0x004a73b0,0x004a7740,0x004a74e0,638,advManager::doWanderingMonsterResult,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x004a76b0,0x004a7a40,0x004a77e0,490,advManager::doEventWarSchool,events,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FixPrimaryOverflow:1
+0x004a78a0,0x004a7c30,0x004a79d0,417,advManager::doEventWarriorTomb,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004a7a50,0x004a7de0,0x004a7b80,177,advManager::doEventWaterWheel,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a7b10,0x004a7ea0,0x004a7c40,273,advManager::doEventWateringHole,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a7c30,0x004a7fc0,0x004a7d60,189,advManager::doEventWindmill,events,adventure,yes,,,2,HD.TE:2,HiHook:2,always:2
+0x004a7cf0,0x004a8080,0x004a7e20,421,advManager::doEventWitchHut,events,adventure,yes,,,2,HD.TE:2,HiHook:1 LoHook:1,always:2
+0x004a7ea0,0x004a8230,0x004a7fd0,340,advManager::doEventLithOneWay,events,adventure,yes,,yes,2,wzx_HW:2,HiHook:2,always:2
+0x004a8000,0x004a8390,0x004a8130,341,advManager::doEventLithTwoWay,events,adventure,yes,,yes,1,wzx_HW:1,HiHook:1,always:1
+0x004a8160,0x004a84f0,0x004a8290,8945,advManager::dispatchEvent,events,adventure,yes,yes,,31,HD+:1 HD.SoD:6 HD.TE:19 SoD_SP:2 wzx_HW:3,HiHook:19 LoHook:6 Patch:6,?:1 HD.UI.HiRezCore:6 SoD_SP.HeroFusion:1 always:22 other:1
+0x004aa710,0x004aaaa0,0x004aa840,272,advManager::doEvent,events,adventure,yes,,yes,2,HD.TE:1 SoD_SP:1,HiHook:1 LoHook:1,HD.Misc.BattleSaver:1 other:1
+0x004aa820,0x004aabb0,0x004aa950,569,advManager::eraseObj,events,adventure,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004aaa60,0x004aadf0,0x004aab90,476,advManager::heroSwap,events,adventure,yes,yes,,1,HD.Plugin.ExchangeHeroesCastle:1,LoHook:1,always:1
+0x004aacc0,0x004aafd0,0x004aadf0,1073,advManager::townEvent,events,adventure,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x004abab0,0x004abdc0,0x004abbe0,1744,advManager::creatureBankEvent,events,adventure,yes,,,5,HD+:1 SoD_SP:2 wzx_HW:2,HiHook:2 LoHook:3,SoD_SP.OriginalRNG:2 always:2 other:1
+0x004ac180,0x004ac490,0x004ac2b0,238,advManager::doEventUndeadLair,events,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004ac270,0x004ac580,0x004ac3a0,935,advManager::combatMonsterEvent,events,adventure,yes,,,5,HD+:1 SoD_SP:2 wzx_HW:2,HiHook:2 LoHook:3,SoD_SP.CreaturesSplit:2 SoD_SP.Vanish:1 always:2
+0x004ac620,0x004ac930,0x004ac750,355,advManager::heroLoses,events,adventure,yes,yes,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004ac790,0x004acaa0,0x004ac8c0,262,advManager::doWhirlpool,events,adventure,yes,,yes,2,SoD_SP:1 wzx_HW:1,HiHook:2,other:2
+0x004ac8a0,0x004acbb0,0x004ac9d0,228,advManager::fizzleCenter,events,adventure,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x004ad160,0x004ad470,0x004ad290,5425,advManager::doCombat,events,adventure,yes,,yes,11,HD+:6 HD.TE:3 SoD_SP:2,HiHook:7 LoHook:4,?:4 HD.Misc.BattleSaver:2 HD.UI.Ext.CombatMgr:2 SoD_SP.BattleQueuePanel:4 SoD_SP.OriginalRNG:4 always:1
+0x004b2060,0x004b2300,0x004b2130,2708,searchArray::testPossibleDirections,findpath,adventure,yes,,,4,SoD_SP:4,LoHook:4,SoD_SP.AICheats:1 SoD_SP.HeroFusion:2 SoD_SP.MovementBugs:1
+0x004b3160,0x004b3400,0x004b3230,1927,searchArray::findCombatPath,findpath,adventure,yes,yes,,4,HD+:3 SoD_SP:1,LoHook:2 Patch:2,SoD_SP.BerserkAI:2 always:2
+0x004b47a0,0x004b4a40,0x004b4870,1102,army::fly,fly,adventure,yes,,,3,HD+:1 HD.SoD:2,HiHook:3,?:1 HD.UI.HiRezCore:2
+0x004b4f00,0x004b51a0,0x004b4fd0,169,font::DrawCharacter,font,graphics,yes,yes,yes,3,HD.SoD:2 HD.True32:1,HiHook:2 LoHook:1,?:1 HD.Fix.Font.HighlightedText:1 always:1
+0x004b4fc0,0x004b5260,0x004b5090,540,font::DrawStringExecute,font,graphics,yes,yes,,3,H3.TextColor:1 HD.SoD:2,LoHook:3,HD.Fix.Font.HighlightedText:2 always:1
+0x004b51f0,0x004b5490,0x004b52d0,776,font::DrawBoundedString,font,graphics,yes,yes,,5,H3.TextColor:2 HD.SoD:3,LoHook:3 Patch:2,HD.Fix.Font.HighlightedText:1 HD.Fix.Font.NegativeShift:2 always:2
+0x004b8150,0x004b8450,0x004b8260,247,HeroExtra::reset,game,game,yes,,yes,1,SoD_SP:1,HiHook:1,other:1
+0x004b8d70,0x004b9070,0x004b8e80,435,game::loadSignPool,game,game,,,,2,SoD_SP:2,LoHook:2,other:2
+0x004b8f30,0x004b9270,0x004b9040,207,game::saveSignPool,game,game,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x004b9000,0x004b9340,0x004b9110,576,game::loadMinePool,game,game,,,,2,SoD_SP:2,LoHook:2,other:2
+0x004b9240,0x004b9580,0x004b9350,357,game::saveMinePool,game,game,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x004b93b0,0x004b96f0,0x004b94c0,459,game::loadGarrisonPool,game,game,,,,2,SoD_SP:2,LoHook:2,other:2
+0x004b9580,0x004b98c0,0x004b9690,313,game::saveGarrisonPool,game,game,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x004b9900,0x004b9c40,0x004b9a10,429,game::saveBoatPool,game,game,yes,,,1,HD+:1,LoHook:1,?:1
+0x004baa40,0x004bad80,0x004bab50,26,playerData::isLocalHuman,game,game,yes,yes,yes,1,HD.SoD:1,HiHook:1,always:1
+0x004bb0c0,0x004bb400,0x004bb1d0,439,game::getStartingHeroId,game,game,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x004bb2a0,0x004bb5e0,0x004bb3b0,642,game::getNewHeroId,game,game,yes,yes,yes,1,SoD_SP:1,HiHook:1,other:1
+0x004bc290,0x004bc5d0,0x004bc390,378,SavedGameHeader::save,game,game,yes,,yes,3,HD+:2 HD.TE:1,HiHook:2 LoHook:1,?:2 HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x004bc410,0x004bc750,0x004bc510,970,SavedGameHeader::load,game,game,yes,,yes,4,HD+:2 wzx_HW:2,HiHook:1 LoHook:2 Patch:1,?:2 always:2
+0x004bc7f0,0x004bcb30,0x004bc8f0,620,game::setupShipyards,game,game,yes,,,1,HD.SoD:1,LoHook:1,always:1
+0x004bca60,0x004bcda0,0x004bcb60,3778,game::load,game,game,yes,yes,yes,6,HD+:3 SoD_SP:1 wzx_HW:2,HiHook:4 LoHook:2,?:1 always:4 other:1
+0x004be0b0,0x004be3f0,0x004be1b0,2725,game::save,game,game,yes,yes,yes,10,HD+:7 SoD_SP:1 wzx_HW:2,HiHook:3 LoHook:7,?:6 always:1 other:3
+0x004beb60,0x004beea0,0x004bec60,615,game::saveGame,game,game,yes,yes,yes,2,HD+:1 HD.TE:1,HiHook:1 LoHook:1,?:1 HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x004bee60,0x004bf1a0,0x004bef60,387,game::setupOrigData,game,game,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x004beff0,0x004bf330,0x004bf0f0,565,game::loadGame,game,game,maybe,maybe,,2,HD.TE:1 SoD_SP:1,LoHook:1 Patch:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1 SoD_SP.HeroFusion:1
+0x004bf230,0x004bf570,0x004bf330,515,game::giveTroopsToNeutralTown,game,game,yes,yes,yes,1,wzx_HW:1,HiHook:1,always:1
+0x004bfb30,0x004bfe70,0x004bfc30,1667,game::newMap,game,game,yes,yes,yes,12,HD+:1 SoD_SP:4 wzx_HW:7,HiHook:6 LoHook:6,SoD_SP.HeroFusion:5 always:4 other:3
+0x004c01e0,0x004c0520,0x004c02e0,235,game::newMap,game,game,,,,2,HD.SoD:1 wzx_HW:1,LoHook:2,always:2
+0x004c02f0,0x004c0630,0x004c03f0,177,game::setupFirstPlayer,game,game,yes,yes,,1,HD+:1,LoHook:1,?:1
+0x004c0980,0x004c0cc0,0x004c0a80,5380,game::randomizeEvents,game,game,yes,yes,,2,SoD_SP:2,LoHook:2,other:2
+0x004c2110,0x004c2450,0x004c2210,2190,game::loadMap,game,game,yes,yes,,1,SoD_SP:1,HiHook:1,other:1
+0x004c4050,0x004c4390,0x004c4150,2350,NewSMapHeader::read,game,game,yes,yes,yes,3,HD+:2 SoD_SP:1,HiHook:1 LoHook:2,?:2 other:1
+0x004c4bd0,0x004c4f10,0x004c4cd0,1821,NewSMapHeader::save,game,game,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x004c52f0,0x004c5630,0x004c53f0,1997,NewSMapHeader::load,game,game,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x004c5ea0,0x004c61e0,0x004c5fa0,1192,game::claimTown,game,game,yes,yes,yes,1,wzx_HW:1,HiHook:1,always:1
+0x004c6910,0x004c6c50,0x004c6a10,747,game::viewArmy,game,game,yes,yes,yes,1,HD.SoD:1,HiHook:1,always:1
+0x004c6ca0,0x004c6fe0,0x004c6da0,2375,game::nextPlayer,game,game,yes,yes,,6,HD+:2 SoD_SP:4,HiHook:1 LoHook:5,?:2 SoD_SP.MovementBugs:1 other:3
+0x004c7ca0,0x004c7fe0,0x004c7da0,1122,game::perDay,game,game,yes,yes,yes,2,SoD_SP:1 wzx_HW:1,HiHook:1 LoHook:1,SoD_SP.FixResourcesOverflow:1 always:1
+0x004c8110,0x004c8450,0x004c8210,584,game::setWeeklyRecruits,game,game,yes,yes,yes,2,wzx_HW:2,HiHook:2,always:2
+0x004c8360,0x004c86a0,0x004c8460,213,game::replaceRecruit,game,game,yes,,,2,HD+:1 HD.TE:1,HiHook:2,?:1 HD.UI.Tavern.InviteHero:1
+0x004c8440,0x004c8780,0x004c8540,1859,game::perWeek,game,game,yes,yes,,3,SoD_SP:2 wzx_HW:1,HiHook:1 LoHook:2,SoD_SP.DisableWeeklyGrowth:1 always:1 other:1
+0x004c8c00,0x004c8f40,0x004c8d00,888,game::perMonth,game,game,yes,yes,,4,SoD_SP:1 wzx_HW:3,HiHook:1 LoHook:3,SoD_SP.DisableDoubleGrowth:1 SoD_SP.DisablePlague:1 always:3
+0x004c93f0,0x004c9730,0x004c94f0,345,game::setRandomHeroArmies,game,game,yes,yes,,2,wzx_HW:2,HiHook:2,always:2
+0x004c9650,0x004c9990,0x004c9750,965,game::convertObject,game,game,yes,yes,,1,SoD_SP:1,LoHook:1,other:1
+0x004c9a90,0x004c9dd0,0x004c9b90,464,game::processRandomObjects,game,game,yes,yes,,1,SoD_SP:1,HiHook:1,other:1
+0x004c9d00,0x004ca040,0x004c9e00,497,game::createTownHeroes,game,game,yes,yes,,3,HD+:1 wzx_HW:2,HiHook:1 LoHook:1 Patch:1,always:3
+0x004ca270,0x004ca5b0,0x004ca370,457,game::showComputerScreen,game,game,,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004ca440,0x004ca780,0x004ca540,180,game::showHeroesLogo,game,game,yes,,yes,1,SoD_SP:1,HiHook:1,SoD_SP.AIMinimap:1
+0x004ca500,0x004ca840,0x004ca600,412,game::waitForPlayer,game,game,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004caec6,0x004cb206,0x004cafc6,2676,FUN_004caec6,,,,,,5,HD+:2 HD.SoD:2 HD.TE:1,HiHook:1 LoHook:1 Patch:3,?:1 HD+.On:1 HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2 always:1
+0x004cba00,0x004cbd40,0x004cbb00,2086,game::receiveSaveGame,game,game,,,,3,HD+:1 HD.SoD:2,LoHook:1 Patch:2,?:1 HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x004cc240,0x004cc580,0x004cc340,538,FUN_004cc240,,,,,,2,HD+:1 HD.TE:1,LoHook:2,?:1 HD+.On:1
+0x004cc490,0x004cc7d0,0x004cc590,1534,game::doNewTurn,game,game,yes,yes,yes,4,HD+:1 HD.SoD:2 wzx_HW:1,HiHook:2 Patch:2,HD.UI.HiRezCore:2 always:2
+0x004ccbe0,0x004ccf20,0x004ccce0,142,game::setCannedRumour,game,game,yes,yes,,1,HD.SoD:1,LoHook:1,HD.Fix.Crit.Tavern.Rumors:1
+0x004cd3d0,0x004cd710,0x004cd4d0,512,game::giveTimeEventReward,game,game,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FixResourcesOverflow:1
+0x004cd5d0,0x004cd910,0x004cd6d0,245,game::checkForTimeEvent,game,game,yes,,yes,1,HD+:1,HiHook:1,?:1
+0x004cd6d0,0x004cda10,0x004cd7d0,356,game::checkForTownEvent,game,game,yes,,yes,1,HD+:1,HiHook:1,?:1
+0x004cd840,0x004cdb80,0x004cd940,561,game::getRandomLith,game,game,maybe,,yes,4,SoD_SP:2 wzx_HW:2,HiHook:1 LoHook:3,SoD_SP.HeroFusion:1 always:2 other:1
+0x004cda80,0x004cddc0,0x004cdb80,34,game::getRandomLithExit,game,game,yes,,,2,wzx_HW:2,HiHook:2,always:2
+0x004ce5c0,0x004ce900,0x004ce6c0,59,game::getHeroBoat,game,game,yes,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x004ce730,0x004cea70,0x004ce830,231,game::getPuzzleOrigin,game,game,maybe,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004d2ba0,0x004d2b80,0x004d25e0,258,saveObjectVector,game,game,yes,,,1,HD+:1,LoHook:1,?:1
+0x004d56d0,0x004d54c0,0x004d5430,923,TGameTypeWindow::TGameTypeWindow,gametypewindow,game,,,,9,HD:4 HD.Pack.SuperRus:4 HD.SoD:1,HiHook:1 Patch:8,HD.UI.HiRezCore:1 other:8
+0x004d5b50,0x004d5940,0x004d58b0,523,gameTypeWindowHandler,gametypewindow,game,,,yes,9,HD.SoD:7 SoD_SP:2,HiHook:5 Patch:4,HD.UI.HiRezCore:6 HD.UI.MainMenu.ShowSysMenu:1 other:2
+0x004d6eb0,0x004d6c50,0x004d6bc0,118,TGzFile::TGzFile,gzfile,resources,yes,,yes,2,HD+:1 HD.TE:1,HiHook:2,?:1 HD.Misc.BattleSaver:1
+0x004d6fc0,0x004d6d60,0x004d6cd0,25,TGzFile::~TGzFile,gzfile,resources,yes,,yes,2,HD+:1 HD.TE:1,HiHook:2,?:1 HD.Misc.BattleSaver:1
+0x004d7840,0x004d75d0,0x004d7550,266,type_obscuring_object::obscureCell,hero,adventure,yes,yes,yes,1,HD.SoD:1,HiHook:1,always:1
+0x004d7950,0x004d76e0,0x004d7660,208,type_obscuring_object::restoreCell,hero,adventure,yes,yes,yes,1,HD.SoD:1,HiHook:1,always:1
+0x004d7b70,0x004d7900,0x004d7880,283,hero::placeInMap,hero,adventure,yes,yes,,2,SoD_SP:1 wzx_HW:1,LoHook:2,SoD_SP.Hireable:1 always:1
+0x004d8da0,0x004d8b30,0x004d8ab0,1076,hero::initialize,hero,adventure,yes,yes,,2,HD.SoD:1 SoD_SP:1,HiHook:1 LoHook:1,HD.Fix.Crit.RandHeroRandCreatures:1 other:1
+0x004d9c00,0x004d9990,0x004d9910,101,hero::viewStat,hero,adventure,yes,,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x004d9c70,0x004d9a00,0x004d9980,296,hero::viewArtifact,hero,adventure,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004d9da0,0x004d9b30,0x004d9ab0,397,hero::showDisassembleArtifactDialog,hero,adventure,yes,,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x004d9f30,0x004d9cc0,0x004d9c40,512,hero::showAssembleArtifactDialog,hero,adventure,yes,,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x004da130,0x004d9ec0,0x004d9e40,1235,hero::deallocate,hero,adventure,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.MovementBugs:1
+0x004da990,0x004da720,0x004da6a0,1501,hero::checkLevel,hero,adventure,yes,yes,,2,SoD_SP:1 wzx_HW:1,LoHook:2,SoD_SP.FixPrimaryOverflow:1 always:1
+0x004db200,0x004daf90,0x004daf10,570,THeroScreenWindow::updateSlot,hero,adventure,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SpellScroll:1
+0x004db460,0x004db1f0,0x004db170,352,updateBackpack,hero,adventure,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SpellScroll:1
+0x004dd540,0x004dd2d0,0x004dd250,4877,THeroScreenWindow::windowHandler,hero,adventure,yes,,yes,9,HD.SoD:7 HD.Suits:1 SoD_SP:1,HiHook:3 Patch:6,HD.UI.Ext.HeroDlg:1 HD.UI.HiRezCore:6 always:1 other:1
+0x004de980,0x004de710,0x004de690,11346,THeroScreenWindow::THeroScreenWindow,hero,adventure,yes,yes,yes,14,HD.Pack.SuperRus:8 HD.SoD:6,HiHook:2 Patch:12,HD.Misc.Misc:4 HD.UI.Ext.HeroDlg:1 HD.UI.HiRezCore:1 other:8
+0x004e1a70,0x004e1800,0x004e1780,591,heroView,hero,adventure,yes,yes,yes,2,HD+:1 SoD_SP:1,HiHook:2,other:2
+0x004e2540,0x004e22d0,0x004e2250,97,hero::giveSS,hero,adventure,yes,yes,,1,wzx_HW:1,LoHook:1,always:1
+0x004e2c70,0x004e2a00,0x004e2970,455,hero::equipArtifact,hero,adventure,yes,,yes,4,SoD_SP:3 wzx_HW:1,HiHook:1 LoHook:3,SoD_SP.FixPrimaryOverflow:2 always:1 other:1
+0x004e2e40,0x004e2bd0,0x004e2b40,372,hero::removeArtifact,hero,adventure,yes,yes,,1,SoD_SP:1,LoHook:1,other:1
+0x004e3620,0x004e33b0,0x004e3300,586,hero::giveExperience,hero,adventure,yes,yes,yes,2,SoD_SP:1 wzx_HW:1,HiHook:1 LoHook:1,always:1 other:1
+0x004e3870,0x004e3600,0x004e3550,178,hero::giveResource,hero,adventure,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.FixResourcesOverflow:1
+0x004e3ed0,0x004e3c60,0x004e3bb0,112,hero::getNecromancyCreature,hero,adventure,yes,,yes,1,wzx_HW:1,HiHook:1,always:1
+0x004e3f40,0x004e3cd0,0x004e3c20,616,hero::getNecromancyFactor,hero,adventure,yes,maybe,,1,wzx_HW:1,LoHook:1,always:1
+0x004e4c00,0x004e4990,0x004e48e0,1014,hero::getMobility,hero,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.MovementBugs:1
+0x004e52f0,0x004e5080,0x004e4fd0,125,hero::getSpellLevel,hero,adventure,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x004e76b0,0x004e75f0,0x004e7390,2025,THillFortWindow::THillFortWindow,hillfortwindow,town,yes,yes,yes,2,HD.SoD:2,HiHook:2,HD.Fix.Cosmetic:1 HD.UI.HiRezCore:1
+0x004e9290,0x004e91d0,0x004e8f70,1228,highScoreManager::addScoreToHighScore,hiscore,startup,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x004e9960,0x004e9880,0x004e9670,1286,THighScoreWindow::THighScoreWindow,hiscore,startup,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x004e9f30,0x004e9e50,0x004e9c40,882,THighScoreWindow::update,hiscore,startup,,,,11,HD.SoD:11,HiHook:11,HD.UI.HiRezCore:11
+0x004ea2b0,0x004ea1d0,0x004e9fc0,1112,highScoreWindowHandler,hiscore,startup,,,yes,1,SoD_SP:1,HiHook:1,other:1
+0x004eb0d0,0x004eaff0,0x004eadb0,62,iconWidget::setIconFrame,iconwdgt,ui-core,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SpellScroll:1
+0x004ec7c0,0x004ec6f0,0x004ec4c0,321,inputManager::asciiConvert,inputmgr,ui-core,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.TextEditBox:1
+0x004ed8c0,0x004ed230,0x004ed5c0,106,drawProgressCount,kb,startup,,,,3,HD.Pack.SuperRus:2 HD.SoD:1,HiHook:1 Patch:2,HD.UI.HiRezCore:1 other:2
+0x004ed930,0x004ed2a0,0x004ed630,167,incProgressBar,kb,startup,yes,,yes,7,HD+:1 HD.Pack.SuperRus:4 HD.SoD:2,HiHook:3 Patch:4,?:1 HD.UI.HiRezCore:2 other:4
+0x004ed9e0,0x004ed350,0x004ed6e0,243,showProgressBar,kb,startup,maybe,,yes,7,HD+:1 HD.Pack.SuperRus:2 HD.SoD:4,HiHook:5 Patch:2,?:1 HD.UI.HiRezCore:4 other:2
+0x004edce0,0x004ed650,0x004ed9e0,1256,earlySetup,kb,startup,yes,yes,,5,HD.MCR:1 HD.SoD:3 wzx_HW:1,LoHook:1 Patch:4,HD.MCR:1 HD.Option.NoCD:3 always:1
+0x004ee430,0x004edda0,0x004ee130,1031,creditsWait,kb,startup,,,,6,HD.SoD:6,HiHook:6,HD.UI.HiRezCore:6
+0x004ee840,0x004ee1b0,0x004ee540,246,playFramedVideo,kb,startup,,,,2,HD.SoD:2,HiHook:2,HD.UI.HiRezCore:2
+0x004ee940,0x004ee2b0,0x004ee640,289,lostGame,kb,startup,,,yes,4,HD.SoD:4,HiHook:1 LoHook:2 Patch:1,HD.UI.HiRezCore:2 always:2
+0x004eea70,0x004ee3e0,0x004ee770,7068,oldmain,kb,startup,,,yes,50,H3.LodTable:1 HD+:2 HD.Pack.SuperRus:12 HD.SoD:27 HD.TE:5 SoD_SP:3,HiHook:18 LoHook:11 Patch:21,?:2 HD.Fix.Crit.FirstStart:1 HD.UI.Ext.CombatOptionsDlg:1 HD.UI.HiRezCore:24 HD.UI.ShowTimer:1 always:6 other:15
+0x004f0670,0x004efff0,0x004f0390,25,Bitmap16Bit::GetMap,kb,startup,,,,1,HD.True32:1,Patch:1,?:1
+0x004f0690,0x004f0010,0x004f03b0,59,Bitmap16Bit::Draw,kb,startup,maybe,maybe,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x004f0720,0x004f00a0,0x004f0440,1018,doCampaignWindow,kb,startup,,,,2,HD.SoD:2,HiHook:2,HD.UI.HiRezCore:2
+0x004f3370,0x004f2ce0,0x004f3090,1466,checkEndGame,kb,startup,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x004f3930,0x004f32a0,0x004f3650,668,game::showMoraleInfo,kb,startup,,yes,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x004f3bd0,0x004f3540,0x004f38f0,331,game::showLuckInfo,kb,startup,,yes,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x004f3d20,0x004f3690,0x004f3a40,674,shutDown,kb,startup,,yes,yes,3,HD:1 HD+:2,HiHook:3,?:3
+0x004f4140,0x004f3ab0,0x004f3e60,768,congratsWait,kb,startup,,,,5,HD.SoD:5,HiHook:5,HD.UI.HiRezCore:5
+0x004f45f0,0x004f3f60,0x004f4310,855,showCongrats,kb,startup,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x004f49e0,0x004f4350,0x004f4700,1868,handleAppSpecificMenuCommands,kb,startup,,,yes,1,SoD_SP:1,HiHook:1,other:1
+0x004f5540,0x004f4eb0,0x004f5260,3675,type_dialog_icon::set,kb,startup,yes,yes,yes,2,HD.SoD:1 SoD_SP:1,HiHook:1 LoHook:1,HD.UI.Ext.SpellScroll:1 SoD_SP.ResourcesFormat:1
+0x004f6410,0x004f5d80,0x004f6130,1289,calculateNormalDialogSize,kb,startup,yes,yes,yes,9,HD.SoD:8 SoD_SP:1,HiHook:1 LoHook:4 Patch:4,HD.UI.HiRezCore:8 other:1
+0x004f6c00,0x004f6570,0x004f6920,667,normalDialog,kb,startup,yes,yes,yes,2,HD.SoD:1 HD.TE:1,HiHook:2,HD.UI.MsgBox.DblClickSelect:1 always:1
+0x004f7d20,0x004f7690,0x004f7a40,786,extendedDialog,kb,startup,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x004f80c0,0x004f7a30,0x004f7de0,463,WinMain,kbwin,startup,,yes,yes,9,HD:1 HD+:1 HD.MCR:3 HD.SoD:3 SoD_SP:1,HiHook:4 LoHook:1 Patch:4,HD.MCR:2 HD.UI.HiRezCore:3 SoD_SP.AIMinimap:1 always:1 other:2
+0x004f8290,0x004f7c00,0x004f7fb0,869,appWndProc,kbwin,startup,maybe,maybe,yes,9,HD+:3 HD.MCR:1 HD.SoD:3 HD.TE:1 HD.scx2:1,HiHook:9,?:1 HD.MCR:1 HD.Misc.Misc:2 HD.UI.ShowTimer:1 always:1 other:3
+0x004f86f0,0x004f8060,0x004f8410,212,appCommand,kbwin,startup,,,yes,2,HD.MCR:1 HD.SoD:1,HiHook:2,HD.MCR:1 HD.UI.HiRezCore:1
+0x004f8f10,0x004f8880,0x004f8c30,3710,TLevelUpWindow::TLevelUpWindow,levelupwindow,ui-screens,,yes,yes,3,HD+:1 HD.SoD:2,HiHook:3,?:1 HD.UI.Ext.LvlUpDlg:1 HD.UI.HiRezCore:1
+0x004f9dc0,0x004f9730,0x004f9ae0,78,TLevelUpWindow::~TLevelUpWindow,levelupwindow,ui-screens,,yes,yes,1,HD+:1,HiHook:1,?:1
+0x004f9e10,0x004f9780,0x004f9b30,1072,TLevelUpWindow::windowHandler,levelupwindow,ui-screens,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.LvlUpDlg:1
+0x004fb930,0x004fb2a0,0x004fb650,901,TMainMenu::TMainMenu,mainmenu,startup,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x004fbda0,0x004fb710,0x004fbac0,1133,mainMenuHandler,mainmenu,startup,,,yes,7,HD.SoD:6 SoD_SP:1,HiHook:3 Patch:4,HD.UI.HiRezCore:5 HD.UI.MainMenu.ShowSysMenu:1 other:1
+0x004fe210,0x004fdbc0,0x004fdf30,881,NewfullMap::load,mapcell,adventure,yes,,,1,SoD_SP:1,HiHook:1,SoD_SP.DisablePlague:1 SoD_SP.HeroFusion:1
+0x004fe590,0x004fdf40,0x004fe2b0,721,NewfullMap::save,mapcell,adventure,yes,maybe,,1,HD+:1,LoHook:1,?:1
+0x004ffb20,0x004ff4d0,0x004ff840,474,NewfullMap::readResourceData,mapcell,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.DisablePlague:1
+0x00502810,0x005021c0,0x00502530,2101,NewfullMap::readHeroData,mapcell,adventure,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x00503450,0x00502e00,0x00503140,1777,NewfullMap::readObject,mapcell,adventure,yes,yes,,1,HD+:1,Patch:1,always:1
+0x00505c60,0x00505610,0x00505950,1016,NewfullMap::calcCellExtra,mapcell,adventure,yes,,,1,HD+:1,LoHook:1,?:1
+0x0050b690,0x0050b4d0,0x0050b390,546,setGameDefaults,misc,game,yes,,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x0050b970,0x0050b7b0,0x0050b670,1623,readPrefsFromRegistry,misc,game,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x0050c7c0,0x0050b230,,40,random,misc,game,yes,yes,yes,2,HD+:1 SoD_SP:1,HiHook:1 LoHook:1,SoD_SP.CombatObstacles:2
+0x0050c990,0x0050c7a0,0x0050c660,66,getAvailableDiskSpace,misc,game,,,yes,1,HD.SoD:1,HiHook:1,HD.Fix.DiskFreeSpaceCheckOff:1
+0x0050cea0,0x0050cca0,0x0050cb60,224,mouseManager::setPointer,mousemgr,ui-core,yes,yes,yes,2,HD.SoD:1 HD.scx2:1,HiHook:2,HD.UI.Ext.SpellScroll:1 always:1
+0x0050cf90,0x0050cd90,0x0050cc50,1904,mouseManager::update,mousemgr,ui-core,yes,yes,yes,6,HD.SoD:4 HD.scx2:2,HiHook:1 Patch:5,HD.UI.HiRezCore:4 always:2
+0x0050d700,0x0050d500,0x0050d3c0,63,mouseManager::mouseCoords,mousemgr,ui-core,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x0050d7b0,0x0050d5b0,0x0050d470,208,mouseManager::showPointer,mousemgr,ui-core,yes,yes,,1,HD.scx2:1,Patch:1,always:1
+0x0050d880,0x0050d680,0x0050d540,528,mouseManager::checkUpdate,mousemgr,ui-core,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x0050dab0,0x0050d8b0,0x0050d770,363,mouseManager::loadFrame,mousemgr,ui-core,yes,yes,yes,1,HD.scx2:1,HiHook:1,always:1
+0x0050e160,0x0050df60,0x0050de20,238,CHotSeatEdit::onKeyPress,multiplayerwindow,network,,,,1,HD.TE:1,Patch:1,always:1
+0x0050e250,0x0050e050,0x0050df10,3324,TMultiPlayerWindow::TMultiPlayerWindow,multiplayerwindow,network,,,yes,7,HD+:1 HD.SoD:6,HiHook:1 Patch:6,?:1 HD.UI.HiRezCore:6
+0x0050f740,0x0050f4e0,0x0050f430,1037,TMultiPlayerWindow::onWidgetDeselect,multiplayerwindow,network,,,yes,1,HD+:1,HiHook:1,?:1
+0x005102c0,0x00510060,0x0050ffb0,1783,CMPInputDlg::CMPInputDlg,multiplayerwindow,network,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00510c80,0x00510a10,0x00510910,664,TMultiPlayerWindow::onModemJoin,multiplayerwindow,network,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00510f20,0x00510cb0,0x00510bb0,642,TMultiPlayerWindow::onDirectJoin,multiplayerwindow,network,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005118d0,0x00511660,0x00511560,1638,TMultiPlayerWindow::onSearch,multiplayerwindow,network,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00512090,0x00511e20,0x00511d20,1441,CHotSeatDlg::CHotSeatDlg,multiplayerwindow,network,,,yes,4,HD.SoD:3 HD.TE:1,HiHook:2 Patch:2,HD.UI.HiRezCore:3 always:1
+0x00513530,0x00513320,0x005131b0,1050,game::initNewGame,newgame,startup,,,,1,SoD_SP:1,LoHook:1,other:1
+0x0051c210,0x0051bd50,0x0051bb90,9692,game::setupDynamicStuff,overview,ui-screens,,,,6,HD.SoD:6,LoHook:4 Patch:2,HD.UI.Ext.SpellScroll:4 HD.UI.HiRezCore:2
+0x0051ecb0,0x0051e7f0,0x0051e630,208,TOverviewWindow::doFlaggableButtons,overview,ui-screens,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0051f310,0x0051ee50,0x0051ec90,2717,game::processIconSelect,overview,ui-screens,,,,4,HD.SoD:4,HiHook:2 Patch:2,HD.UI.HiRezCore:4
+0x0051ff00,0x0051fa40,0x0051f880,4881,TOverviewWindow::TOverviewWindow,overview,ui-screens,,,yes,4,HD.SoD:3 wzx_HW:1,HiHook:2 LoHook:1 Patch:1,HD.Fix.KingdomOverview.MultiDwelling:2 HD.UI.HiRezCore:1 always:1
+0x00521e20,0x00521960,0x00521840,2273,TOverviewWindow::windowHandler,overview,ui-screens,,,yes,3,HD.SoD:3,HiHook:3,HD.UI.HiRezCore:3
+0x00522930,0x00522470,0x00522480,350,updateBackpack,overview,ui-screens,,,,1,HD.SoD:1,LoHook:1,HD.UI.Ext.SpellScroll:1
+0x00522b40,0x00522650,0x00522980,22,TPalette16::TPalette16,palette,graphics,maybe,maybe,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522b90,0x005226a0,0x005229d0,45,TPalette16::TPalette16,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522bc0,0x005226d0,0x00522a00,157,TPalette16::TPalette16,palette,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522c60,0x00522770,0x00522aa0,159,TPalette16::TPalette16,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522d00,0x00522810,0x00522b40,198,TPalette16::TPalette16,palette,graphics,maybe,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522dd0,0x005228e0,0x00522c10,48,TPalette16::TPalette16,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522e00,0x00522910,0x00522c40,33,TPalette16::operator=,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522e30,0x00522940,0x00522c70,11,TPalette16::~TPalette16,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522e40,0x00522950,0x00522c80,190,TPalette16::Cycle,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00522f00,0x00522a10,0x00522d40,290,TPalette16::AdjustSaturation,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00523040,0x00522b50,0x00522e80,501,TPalette16::AdjustHSV,palette,graphics,yes,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x00523240,0x00522d50,0x00523080,214,TPalette16::Gray,palette,graphics,,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00528260,0x00527d80,0x005280b0,144,hero::luckIncreaseValue,philai,adventure-ai,yes,,,2,HD+:2,Patch:2,always:2
+0x00528520,0x00528040,0x00528370,5296,aiValueOfEvent,philai,adventure-ai,yes,yes,,2,HD+:2,Patch:2,always:2
+0x0052c6c0,0x0052c1e0,0x0052c510,904,TPuzzleWindow::TPuzzleWindow,puzzlewindow,ui-screens,yes,yes,,4,HD.SoD:4,HiHook:1 Patch:3,HD.UI.HiRezCore:4
+0x0052cba0,0x0052c6c0,0x0052c9f0,173,TPuzzleWindow::updatePuzzle,puzzlewindow,ui-screens,maybe,maybe,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0052d3f0,0x0052cf10,0x0052d240,1460,matchPuzzle,puzzlewindow,ui-screens,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x0052dda0,0x0052d8c0,0x0052dbf0,2223,TQuestLogWindow::TQuestLogWindow,questlogwindow,ui-screens,,,yes,2,HD.SoD:1 wzx_HW:1,HiHook:2,HD.UI.HiRezCore:1 always:1
+0x0052e910,0x0052e430,0x0052e760,638,doQuestLog,questlogwindow,ui-screens,,yes,yes,2,HD.SoD:1 SoD_SP:1,HiHook:2,always:1 other:1
+0x0052efb0,0x0052ead0,0x0052ee00,2248,TQuickHeroWindow::TQuickHeroWindow,quickherowindow,ui-screens,,,yes,1,HD.SoD:1,HiHook:1,HD.Fix.Cosmetic:1
+0x0052fda0,0x0052f8c0,0x0052fbf0,1054,TQuickCreatureWindow::TQuickCreatureWindow,quickinfowindow,ui-screens,,,,1,HD.SoD:1,HiHook:1,HD.Fix.Cosmetic:1
+0x00530600,0x00530120,0x00530450,1661,TQuickTownWindow::TQuickTownWindow,quicktownwindow,town,,,yes,1,HD.SoD:1,HiHook:1,HD.Fix.Cosmetic:1
+0x00530cb0,0x005307d0,0x00530b00,325,TQuickTownWindow::TQuickTownWindow,quicktownwindow,town,,,yes,2,HD.SoD:1 SoD_SP:1,HiHook:2,HD.Fix.Cosmetic:1 other:1
+0x00531180,0x00530ca0,0x00530fd0,132,TQuickTownWindow::center,quicktownwindow,town,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00533650,0x00533170,0x005334a0,121,type_object::write,rmg,rmg,maybe,,yes,1,wzx_HW:1,HiHook:1,always:1
+0x00534590,,,13,FUN_00534590,,,,,yes,1,wzx_HW:1,HiHook:1,always:1
+0x005345a0,0x005340c0,0x005343f0,147,type_witch_hut::write,rmg,rmg,yes,,,1,HD+:1,Patch:1,always:1
+0x00534dc0,0x005348d0,0x00534c10,147,type_prison_def::generate,rmg,rmg,,,yes,2,wzx_HW:2,HiHook:2,always:2
+0x00536560,0x00536070,0x005363c0,251,t_abstract_random_generator::t_abstract_random_generator,rmg,rmg,yes,yes,,2,HD:1 HD+:1,HiHook:2,?:1 other:1
+0x00538000,0x00537b10,0x00537e60,680,type_random_map_generator::type_random_map_generator,rmg,rmg,yes,,yes,2,wzx_HW:2,HiHook:1 LoHook:1,always:2
+0x005384e0,0x00537ff0,0x00538340,1154,type_random_map_generator::loadTemplates,rmg,rmg,yes,yes,,3,wzx_HW:3,LoHook:3,always:3
+0x0053b7e0,0x0053b2f0,0x0053b640,1656,type_random_map_generator::filterZonePositions,rmg,rmg,yes,,,2,wzx_HW:2,LoHook:2,always:2
+0x0053be60,0x0053b970,0x0053bcc0,562,type_random_map_generator::positionZone,rmg,rmg,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x0053c1a0,0x0053bcb0,0x0053c000,827,type_random_map_generator::initializeZones,rmg,rmg,yes,yes,,2,HD+:2,LoHook:1 Patch:1,?:1 always:1
+0x0053ddd0,0x0053d8e0,0x0053dc30,492,type_random_map_generator::propagateZoneDistances,rmg,rmg,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x0053fd70,0x0053f880,0x0053fbd0,1065,type_random_map_generator::markZoneBoundaryObstacles,rmg,rmg,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x005401a0,0x0053fcb0,0x00540000,1516,type_random_map_generator::repairWaterZoneBorders,rmg,rmg,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x005431d0,0x00542ce0,0x00543030,1364,type_random_map_generator::createMonolithConnection,rmg,rmg,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x00543730,0x00543240,0x00543590,1943,type_random_map_generator::connectZones,rmg,rmg,yes,,,2,wzx_HW:2,LoHook:2,always:2
+0x00547d70,0x00547880,0x00547bd0,1892,type_random_map_generator::buildRoadCostMap,rmg,rmg,yes,,,1,wzx_HW:1,LoHook:1,always:1
+0x00548780,0x00548290,0x005485e0,622,type_random_map_generator::createRoads,rmg,rmg,yes,yes,,1,HD.TE:1,HiHook:1,HD.UI.Ext.ScenarioMgr:1
+0x00549e20,0x00549930,0x00549c80,891,type_random_map_generator::generate,rmg,rmg,yes,yes,yes,3,wzx_HW:3,HiHook:2 LoHook:1,always:3
+0x0054a1a0,0x00549cb0,0x0054a000,3728,type_random_map_generator::writeMapHeader,rmg,rmg,yes,,yes,13,HD+:3 HD.TE:3 SoD_SP:1 wzx_HW:6,HiHook:1 LoHook:10 Patch:2,?:2 HD.Misc.RenameRandMap:2 HD.UI.Ext.ScenarioMgr:1 always:7 other:1
+0x0054b0e0,0x0054abf0,0x0054af40,565,type_random_map_generator::writeMap,rmg,rmg,yes,,yes,7,HD+:1 wzx_HW:6,HiHook:1 LoHook:6,?:1 always:6
+0x0054b5f0,0x0054b100,0x0054b450,113,type_random_map_generator::selectPrisonHero,rmg,rmg,yes,,yes,2,HD.SoD:1 wzx_HW:1,HiHook:2,HD.Fix.RMG.StartingHeroInPrison:1 always:1
+0x0054b670,0x0054b180,0x0054b4d0,372,type_random_map_generator::calculateQuestZoneDistances,rmg,rmg,maybe,,,1,wzx_HW:1,LoHook:1,always:1
+0x0054c450,0x0054bf60,0x0054c2b0,304,TRandomMapRequest::generateToFile,rmg,rmg,yes,yes,,5,HD.SoD:1 wzx_HW:4,HiHook:1 LoHook:4,HD.Fix.RMG.StartingHeroInPrison:1 always:4
+0x0054c580,0x0054c090,0x0054c3e0,110,TRandomMapRequest::generate,rmg,rmg,yes,yes,,1,HD.TE:1,HiHook:1,HD.Misc.RenameRandMap:1
+0x0054ec50,0x0054e850,0x0054ed30,4757,TRecruitWindow::TRecruitWindow,recruit,town,yes,,yes,2,HD+:1 HD.SoD:1,HiHook:2,?:1 HD.UI.HiRezCore:1
+0x005502a0,0x0054fea0,0x00550380,1070,recruitUnit::open,recruit,town,yes,,yes,2,HD.SoD:1 wzx_HW:1,HiHook:2,HD.UI.RecruitDlg.AutoSet:1 always:1
+0x005507a0,0x005503a0,0x00550880,1410,recruitUnit::update,recruit,town,yes,yes,yes,2,HD+:1 wzx_HW:1,HiHook:1 Patch:1,always:2
+0x00550d40,0x00550940,0x00550e20,2527,recruitUnit::main,recruit,town,yes,yes,yes,4,HD+:2 HD.SoD:1 wzx_HW:1,HiHook:4,HD.UI.RecruitDlg.AutoSet:1 always:3
+0x00551b80,0x00551780,0x00551c60,1601,quickViewRecruit,recruit,town,yes,,,3,HD.SoD:3,HiHook:1 Patch:2,HD.UI.HiRezCore:3
+0x00552f60,0x00552b60,0x00553040,587,CDPlayHeroes::pollRemote,remote,network,,,,2,HD+:1 HD.TE:1,LoHook:2,?:1 HD.UI.ShowTimer:1
+0x00554950,0x00554560,0x00554a40,130,transmitRemoteDataDPID,remote,network,,,yes,1,HD+:1,HiHook:1,?:1
+0x005549e0,0x005545f0,0x00554ad0,186,transmitRemoteData,remote,network,,yes,yes,2,HD+:2,HiHook:2,?:2
+0x00554bb0,0x005547c0,0x00554ca0,602,sendChat,remote,network,maybe,maybe,yes,1,HD+:1,HiHook:1,?:1
+0x00555020,0x00554c30,0x00555110,184,CAnimatedDlg::calcDimensions,remote,network,,,,3,HD.SoD:3,Patch:3,HD.UI.HiRezCore:3
+0x00555200,0x00554e10,0x005552f0,124,CAnimatedDlg::tickAnimation,remote,network,,,,1,HD.TE:1,Patch:1,always:1
+0x00555580,0x00555190,0x00555670,689,CWaitForReadyPlayersDlg::handleMessage,remote,network,,,,2,HD.TE:2,Patch:2,always:2
+0x005566d0,0x005562e0,0x005567c0,334,updateCurrentPlayers,remote,network,,,yes,1,HD+:1,HiHook:1,?:1
+0x00556820,0x00556430,0x00556910,417,handlePlayerDrop,remote,network,,,yes,2,HD+:1 HD.TE:1,HiHook:1 LoHook:1,?:1 always:1
+0x005569d0,0x005565e0,0x00556ac0,414,onPlayerDropUpdateMsg,remote,network,,,,1,HD+:1,LoHook:1,?:1
+0x00557b40,0x00557790,0x00557c70,81,CGameTransferDlg::calcDimensions,remote,network,,,,3,HD.SoD:3,Patch:3,HD.UI.HiRezCore:3
+0x00557cc0,0x00557920,0x00557e00,343,CNetMsgHandler::handleNetMsg,remote,network,,,,1,HD.SoD:1,LoHook:1,HD.Fix.Crit.DoubleDeleteNetMsg:1
+0x00557e40,0x00557aa0,0x00557f80,77,CTurnDuration::isExpired,remote,network,,,yes,1,HD+:1,HiHook:1,?:1
+0x00558100,0x00557d60,0x00558240,11,CTurnDuration::clear,remote,network,,yes,yes,1,HD.TE:1,HiHook:1,HD.UI.ShowTimer:1
+0x00558110,0x00557d70,0x00558250,20,CTurnDuration::setDuration,remote,network,,,yes,1,HD.TE:1,HiHook:1,HD.UI.ShowTimer:1
+0x00558130,0x00557d90,0x00558270,61,CTurnDuration::start,remote,network,,yes,yes,1,HD.TE:1,HiHook:1,HD.UI.ShowTimer:1
+0x00558170,0x00557dd0,0x005582b0,20,CTurnDuration::pause,remote,network,,,yes,1,HD.TE:1,HiHook:1,HD.UI.ShowTimer:1
+0x00558190,0x00557df0,0x005582d0,49,CTurnDuration::resume,remote,network,,,yes,1,HD.TE:1,HiHook:1,HD.UI.ShowTimer:1
+0x00558df0,0x00558ba0,0x00559000,673,TResourceDisplay::TResourceDisplay,resourcedisplay,resources,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00559170,0x00558f20,0x00559380,243,TResourceDisplay::update,resourcedisplay,resources,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.ResourcesFormat:1
+0x00559390,,,132,__h3cg$resourcemanager$static_ctor$g_resourceLodSlots,resourcemanager,resources,,,,8,H3.LodTable:8,Patch:8,always:8
+0x00559440,,,23,__h3cg$resourcemanager$static_dtor$g_resourceLodSlots,resourcemanager,resources,,,,1,H3.LodTable:1,Patch:1,always:1
+0x0055a490,0x0055a250,0x0055a9f0,607,ResourceManager::Open,resourcemanager,resources,yes,yes,,7,H3.LodTable:5 HD.SoD:2,HiHook:2 Patch:5,HD.Fix.LodNotFoundExeptionOff:2 always:5
+0x0055a6d1,0x0055a491,0x0055ac31,107,Catch@0055a6d1,,,,,,1,H3.LodTable:1,Patch:1,always:1
+0x0055a790,0x0055a550,0x0055acf0,103,ResourceManager::Close,resourcemanager,resources,yes,,,1,H3.LodTable:1,Patch:1,always:1
+0x0055a8f0,0x0055a6b0,0x0055ae50,239,ResourceManager::SetPixelFormat,resourcemanager,resources,maybe,yes,yes,1,HD.True32:1,HiHook:1,?:1
+0x0055aa10,0x0055a800,0x0055af40,1055,ResourceManager::GetBitmap816,resourcemanager,resources,yes,yes,yes,11,H3.LodTable:10 HD.SoD:1,HiHook:1 Patch:10,always:11
+0x0055ae50,0x0055ac40,0x0055b250,904,ResourceManager::loadBitmap16,resourcemanager,resources,yes,maybe,,10,H3.LodTable:10,Patch:10,always:10
+0x0055b1e0,0x0055afd0,0x0055b4b0,138,ResourceManager::GetBitmap16,resourcemanager,resources,yes,yes,,1,HD.SoD:1,HiHook:1,always:1
+0x0055b270,0x0055b060,,866,ResourceManager::loadPalette,resourcemanager,resources,yes,,,10,H3.LodTable:10,Patch:10,always:10
+0x0055b5f0,0x0055b3e0,0x0055b870,138,ResourceManager::GetPalette,resourcemanager,resources,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x0055b680,0x0055b470,,700,ResourceManager::GetPalette24,resourcemanager,resources,yes,yes,,10,H3.LodTable:10,Patch:10,always:10
+0x0055bae0,0x0055b8d0,0x0055bc70,532,ResourceManager::loadFont,resourcemanager,resources,yes,,,10,H3.LodTable:10,Patch:10,always:10
+0x0055bda0,0x0055bb90,0x0055be80,555,ResourceManager::loadText,resourcemanager,resources,yes,yes,,5,H3.LodTable:5,Patch:5,always:5
+0x0055bfe0,0x0055bdd0,0x0055bfc0,138,ResourceManager::GetText,resourcemanager,resources,yes,,yes,1,HD.SoD:1,HiHook:1,HD.Fix.Crit.TextFilesBugs:1
+0x0055c070,0x0055be60,0x0055c050,555,ResourceManager::loadSpreadsheet,resourcemanager,resources,yes,,,5,H3.LodTable:5,Patch:5,always:5
+0x0055c2b0,0x0055c0a0,0x0055c190,138,ResourceManager::GetSpreadsheet,resourcemanager,resources,yes,yes,yes,2,HD+:1 HD.SoD:1,HiHook:2,?:1 HD.Fix.Crit.TextFilesBugs:1
+0x0055c340,0x0055c130,0x0055c220,655,ResourceManager::GetSoundFile,resourcemanager,resources,yes,yes,,3,H3.LodTable:2 SoD_SP:1,LoHook:1 Patch:2,always:2 other:1
+0x0055c9c0,0x0055c7b0,0x0055c7a0,1859,ResourceManager::GetSprite,resourcemanager,resources,yes,yes,yes,15,H3.LodTable:10 HD+:1 HD.SoD:4,HiHook:3 LoHook:2 Patch:10,?:1 HD.Misc.Misc:3 always:11
+0x0055d160,0x0055cf50,0x0055cf40,131,ResourceManager::PointToSpriteResource,resourcemanager,resources,,,,4,H3.LodTable:4,Patch:4,always:4
+0x0055d1f0,0x0055cfe0,0x0055cfd0,131,ResourceManager::PointToBitmapResource,resourcemanager,resources,yes,yes,,5,H3.LodTable:5,Patch:5,always:5
+0x0055d280,0x0055d070,0x0055d060,92,ResourceManager::GetBitmapResourceSize,resourcemanager,resources,,,,4,H3.LodTable:4,Patch:4,always:4
+0x00562ad0,0x00562840,0x005627f0,358,type_sacrifice_window::updateSlot,sacrifice_window,ui-screens,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SpellScroll:1
+0x00565770,0x005654f0,0x005654f0,2620,type_skeleton_window::type_skeleton_window,sacrifice_window,ui-screens,,yes,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x00567540,0x00567290,0x00567290,8328,CScenarioInfoDlg::CScenarioInfoDlg,scenarioinfo,startup,,,yes,8,HD+:1 HD.SoD:5 HD.TE:2,HiHook:2 Patch:6,?:1 HD.UI.HiRezCore:5 always:2
+0x0056a6d0,0x0056a400,0x0056a400,815,searchArray::enterLith,search,adventure,yes,,yes,9,SoD_SP:1 wzx_HW:8,HiHook:3 LoHook:6,always:6 other:3
+0x0056b320,0x0056b050,0x0056b050,999,searchArray::checkTownPortal,search,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.AICheats:1
+0x0056b710,0x0056b440,0x0056b440,2284,searchArray::seedPosition,search,adventure,yes,yes,,1,SoD_SP:1,HiHook:1,SoD_SP.HeroFusion:1
+0x005716a0,0x00571580,0x00571430,346,type_resource_quest::getRequirementText,seerhut,adventure,,,,1,SoD_SP:1,LoHook:1,SoD_SP.ResourcesFormat:1
+0x00573a40,0x00573670,0x005736c0,967,TSeerHut::doSeerEvent,seerhut,adventure,yes,,,1,HD.TE:1,HiHook:1,always:1
+0x00573e40,0x00573a70,0x00573ac0,470,TSeerReward::getValue,seerhut,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.MovementBugs:1
+0x00574050,0x00573c80,0x00573cd0,614,TSeerReward::giveReward,seerhut,adventure,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.FixPrimaryOverflow:1
+0x005749e0,0x00574610,0x00574660,1109,TSeerHut::read,seerhut,adventure,yes,,,2,SoD_SP:2,LoHook:2,other:2
+0x00575890,0x005754f0,0x00575510,596,CBonusDlg::createWin,singleselectionpopups,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00575b50,0x005757e0,0x00575810,550,CBonusDlg::createWin,singleselectionpopups,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00575e20,0x00575a90,0x00575ae0,896,CHeroDlg::createWin,singleselectionpopups,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005761c0,0x00575e60,0x00575e80,1648,CTownDlg::createWin,singleselectionpopups,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005768c0,0x00576540,0x00576560,1000,CTeamAlignmentDlg::createWin,singleselectionpopups,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00577280,0x00576f00,0x00576f20,400,TRandomMapProgress::TRandomMapProgress,singleselectionpopups,ui-screens,,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x005776e0,0x00577360,0x00577380,453,saveValid,singleselectionwindow,ui-screens,,,yes,1,wzx_HW:1,HiHook:1,always:1
+0x00577e60,0x00577ae0,0x00577b00,208,CNetPlayerHandler::setNextPlayer,singleselectionwindow,ui-screens,,,yes,2,wzx_HW:2,HiHook:1 LoHook:1,always:1 other:1
+0x00577f60,0x00577be0,0x00577c00,175,CNetPlayerHandler::addNewPlayer,singleselectionwindow,ui-screens,,,,1,wzx_HW:1,LoHook:1,always:1
+0x00578010,0x00577c90,0x00577cb0,77,CNetPlayerHandler::deletePlayer,singleselectionwindow,ui-screens,,,,1,wzx_HW:1,LoHook:1,always:1
+0x00578e10,0x00578a90,0x00578ab0,880,CNewPlayerUpdateProc::tick,singleselectionwindow,ui-screens,,,,1,HD.TE:1,Patch:1,always:1
+0x00579920,0x005795a0,0x005795c0,714,CNewPlayerUpdateProc::finish,singleselectionwindow,ui-screens,,,,2,wzx_HW:2,LoHook:2,always:2
+0x00579ce0,0x00579960,0x00579980,11619,TSingleSelectionWindow::TSingleSelectionWindow,singleselectionwindow,ui-screens,,,yes,29,HD+:2 HD.Pack.SuperRus:1 HD.SoD:20 HD.TE:3 wzx_HW:3,HiHook:5 LoHook:2 Patch:22,?:2 HD.Fix.Cosmetic:3 HD.UI.Ext.ScenarioMgr:2 HD.UI.HiRezCore:16 always:3 other:3
+0x0057ca50,0x0057c6d0,0x0057c6f0,172,textWidget::setText,singleselectionwindow,ui-screens,,,yes,2,wzx_HW:2,HiHook:2,other:2
+0x0057cf40,0x0057cc00,0x0057cc20,245,CSingleSelectionChatEdit::sendChat,singleselectionwindow,ui-screens,,,yes,1,HD+:1,HiHook:1,?:1
+0x0057d440,0x0057d170,0x0057d130,7671,TSingleSelectionWindow::createRandomMapOptionWidgets,singleselectionwindow,ui-screens,,,,1,HD.TE:1,LoHook:1,HD.UI.Ext.ScenarioMgr:1
+0x00580180,0x0057feb0,0x0057fe70,1402,TSingleSelectionWindow::toggleRandomMapOptions,singleselectionwindow,ui-screens,,,yes,1,HD.TE:1,HiHook:1,HD.UI.Ext.ScenarioMgr:1
+0x00580d40,0x00580a70,0x00580a30,1675,TSingleSelectionWindow::setupScenarioOptions,singleselectionwindow,ui-screens,,,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x005813d0,0x00581100,0x005810c0,2199,TSingleSelectionWindow::setupAdvancedOptions,singleselectionwindow,ui-screens,,,,4,HD.SoD:1 wzx_HW:3,HiHook:1 LoHook:2 Patch:1,HD.UI.HiRezCore:1 always:2 other:1
+0x00581df0,0x00581b20,0x00581ae0,595,TSingleSelectionWindow::turnOffAdvancedOptions,singleselectionwindow,ui-screens,,,yes,1,wzx_HW:1,HiHook:1,other:1
+0x00582050,0x00581d80,0x00581d40,1360,TSingleSelectionWindow::hideRandomMapOptions,singleselectionwindow,ui-screens,,,yes,1,HD.TE:1,HiHook:1,HD.UI.Ext.ScenarioMgr:1
+0x005825a0,0x005822d0,0x00582290,2024,TSingleSelectionWindow::processRightSelect,singleselectionwindow,ui-screens,,,,1,HD.TE:1,LoHook:1,HD.UI.Ext.ScenarioMgr:1
+0x00582e10,0x00582b40,0x00582b00,837,TSingleSelectionWindow::getHeaders,singleselectionwindow,ui-screens,,,,7,HD.SoD:5 HD.TE:2,HiHook:2 LoHook:5,HD.Fix.Crit.MapsOver5000:5 HD.UI.Ext.ScenarioMgr:2 HD.UI.Ext.ScenarioMgr.Folders:2
+0x00583160,0x00582e90,0x00582e50,731,TSingleSelectionWindow::setMapHeaders,singleselectionwindow,ui-screens,,,,1,HD.TE:1,LoHook:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x00583440,0x00583170,0x00583130,1038,TSingleSelectionWindow::getHeader,singleselectionwindow,ui-screens,,,,2,HD.TE:1 SoD_SP:1,HiHook:1 LoHook:1,HD.UI.Ext.ScenarioMgr:1 other:1
+0x00583b60,0x00583890,0x00583850,651,TSingleSelectionWindow::makeHeroFilter,singleselectionwindow,ui-screens,,,,5,wzx_HW:5,LoHook:5,always:5
+0x005843c0,0x005840f0,0x005840b0,1116,TSingleSelectionWindow::drawBasicMapInfo,singleselectionwindow,ui-screens,,,yes,14,HD.SoD:11 HD.TE:3,HiHook:10 LoHook:2 Patch:2,HD.Fix.Crit.ScenarioMgr.MapTime:2 HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1 HD.UI.HiRezCore:9 always:2
+0x00584820,0x00584550,0x00584510,1653,TSingleSelectionWindow::update,singleselectionwindow,ui-screens,,,yes,25,HD+:1 HD.SoD:15 HD.TE:8 SoD_SP:1,HiHook:18 LoHook:3 Patch:4,?:1 HD.UI.Ext.ScenarioMgr:5 HD.UI.Ext.ScenarioMgr.Folders:3 HD.UI.HiRezCore:15 HD.UI.ShowTimer:1 always:2 other:1
+0x00585320,0x00585050,0x00584fa0,656,TSingleSelectionWindow::sortMaps,singleselectionwindow,ui-screens,,,,1,HD.TE:1,LoHook:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x005855d0,0x00585300,0x00585250,506,TSingleSelectionWindow::updateAllyEnemyFlags,singleselectionwindow,ui-screens,,,yes,3,HD.SoD:2 HD.TE:1,HiHook:1 Patch:2,HD.UI.Ext.ScenarioMgr:1 HD.UI.HiRezCore:2
+0x005857d0,0x00585500,0x00585450,1924,TSingleSelectionWindow::setCurrentMap,singleselectionwindow,ui-screens,,,yes,2,HD.TE:1 SoD_SP:1,HiHook:1 LoHook:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1 other:1
+0x00586060,0x00585d90,0x00585ce0,579,TSingleSelectionWindow::setFilter,singleselectionwindow,ui-screens,,,,1,HD.TE:1,LoHook:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x005863b0,0x005860e0,0x00586030,1211,TSingleSelectionWindow::generateRandomMap,singleselectionwindow,ui-screens,,,yes,5,HD.SoD:2 wzx_HW:3,HiHook:2 LoHook:3,HD.Fix.Crit.RMG.AnyUnknownErrors:1 HD.Fix.RMG.StartingHeroInPrison:1 always:3
+0x00586880,0x005865b0,0x00586500,4421,TSingleSelectionWindow::onWidgetDeselect,singleselectionwindow,ui-screens,,,yes,12,HD.TE:1 SoD_SP:1 wzx_HW:10,HiHook:3 LoHook:9,always:10 other:2
+0x00587fd0,0x00587d00,0x00587c50,1486,TSingleSelectionWindow::windowHandler,singleselectionwindow,ui-screens,,,yes,6,HD+:2 HD.TE:1 SoD_SP:1 wzx_HW:2,HiHook:6,HD.UI.Ext.ScenarioMgr:1 other:5
+0x00588600,0x00588330,0x00588280,1122,TSingleSelectionWindow::updatePlayerPositions,singleselectionwindow,ui-screens,,,,3,HD+:2 HD.TE:1,LoHook:3,?:2 HD.UI.ShowTimer:1
+0x00588a70,0x005887a0,0x005886f0,2225,TSingleSelectionWindow::handleNetMsg,singleselectionwindow,ui-screens,,,yes,8,HD+:2 HD.TE:1 wzx_HW:5,HiHook:5 LoHook:3,HD.UI.Ext.ScenarioMgr:1 always:3 other:4
+0x00589df0,0x00589b20,0x00589a70,316,TSingleSelectionWindow::onGameTransmitInitMsg,singleselectionwindow,ui-screens,,,,1,HD+:1,LoHook:1,?:1
+0x0058a270,0x00589fa0,0x00589c80,729,TSingleSelectionWindow::onNewPlayerMsg,singleselectionwindow,ui-screens,,,,1,wzx_HW:1,LoHook:1,always:1
+0x0058b150,0x0058ae80,0x0058acf0,147,TSingleSelectionWindow::displayChat,singleselectionwindow,ui-screens,,,,1,wzx_HW:1,LoHook:1,always:1
+0x0058b1f0,0x0058af20,0x0058ad90,386,TSingleSelectionWindow::getHeroFace,singleselectionwindow,ui-screens,,,,4,wzx_HW:4,LoHook:4,always:4
+0x0058b380,0x0058b0b0,0x0058af20,103,TSingleSelectionWindow::onRequestHeroFaceReplyMsg,singleselectionwindow,ui-screens,,,,1,wzx_HW:1,LoHook:1,always:1
+0x0058b8f0,0x0058b620,0x0058b490,367,TSingleSelectionWindow::onNameClick,singleselectionwindow,ui-screens,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x0058ba60,0x0058b790,0x0058b600,675,TSingleSelectionWindow::onPlayerPosClick,singleselectionwindow,ui-screens,,,,3,wzx_HW:3,LoHook:3,always:3
+0x0058be90,0x0058bbc0,0x0058ba30,172,TSingleSelectionWindow::checkFaces,singleselectionwindow,ui-screens,,,yes,2,wzx_HW:2,HiHook:2,always:2
+0x0058bfb0,0x0058bce0,0x0058bb50,1455,TSingleSelectionWindow::onBeginGame,singleselectionwindow,ui-screens,,,yes,7,HD+:2 HD.TE:2 SoD_SP:1 wzx_HW:2,HiHook:6 LoHook:1,?:1 HD.Misc.RenameRandMap:1 always:1 other:4
+0x0058c840,0x0058c570,0x0058c3e0,999,TSingleSelectionWindow::beginNewGame,singleselectionwindow,ui-screens,,,,1,HD.TE:1,HiHook:1,always:1
+0x0058d020,0x0058cd50,0x0058cbc0,281,TSingleSelectionWindow::updateTown,singleselectionwindow,ui-screens,,,,2,wzx_HW:2,LoHook:2,always:2
+0x0058d280,0x0058cfb0,0x0058ce20,297,TSingleSelectionWindow::canChooseHero,singleselectionwindow,ui-screens,,,,1,wzx_HW:1,LoHook:1,always:1
+0x0058d6b0,0x0058d3e0,0x0058d250,290,TSingleSelectionWindow::highlightFile,singleselectionwindow,ui-screens,,,yes,1,HD.TE:1,HiHook:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x0058d7e0,0x0058d510,0x0058d380,2581,TSingleSelectionWindow::drawHeroAdvancedOption,singleselectionwindow,ui-screens,,,,36,HD.SoD:33 wzx_HW:3,HiHook:2 LoHook:3 Patch:31,HD.UI.HiRezCore:33 always:3
+0x00596520,0x00596230,0x005966a0,641,slider::keyAccel,slider,ui-core,yes,,yes,4,SoD_SP:4,HiHook:4,other:4
+0x005967d0,0x005964e0,0x00596950,1142,slider::main,slider,ui-core,yes,,yes,1,HD.SoD:1,HiHook:1,HD.Misc.Misc:1
+0x005974f0,0x005971f0,0x00597680,217,videoRealignBuffers,smackmgr,sound-video,,,,1,HD.True32:1,Patch:1,?:1
+0x005975d0,0x005972d0,0x00597760,669,videoPlay,smackmgr,sound-video,,,,1,HD.SoD:1,Patch:1,HD.UI.HiRezCore:1
+0x00597870,0x00597570,0x00597a00,117,videoOpen,smackmgr,sound-video,yes,yes,yes,2,HD.SoD:2,HiHook:1 Patch:1,HD.UI.HiRezCore:2
+0x00597cd0,0x005979d0,0x00597e60,660,videoDrawRects,smackmgr,sound-video,,,,1,HD.True32:1,HiHook:1,?:1
+0x005987a0,0x005984a0,0x00598930,576,loadSoundHeaders,smackmgr,sound-video,yes,yes,yes,1,SoD_SP:1,HiHook:1,other:1
+0x005991b0,0x00598eb0,0x00599340,403,SmackManager::nextSmackerFrame,smackmgr,sound-video,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00599ad0,0x005997d0,0x00599c60,703,soundManager::open,soundmgr,sound-video,,,,1,HD:1,Patch:1,HD.Option.NewSoundLibs:1
+0x0059a1c0,0x00599ec0,0x0059a350,127,soundManager::waitSample,soundmgr,sound-video,,,yes,1,HD.SoD:1,HiHook:1,HD.Option.AsyncSounds:1
+0x0059a710,0x0059a410,0x0059a8a0,92,clearMemSample,soundmgr,sound-video,,,yes,1,HD.SoD:1,HiHook:1,HD.Option.AsyncSounds:1
+0x0059a770,0x0059a470,0x0059a900,67,loadPlaySample,soundmgr,sound-video,,yes,yes,1,HD.SoD:1,HiHook:1,HD.Option.AsyncSounds:1
+0x0059a7c0,0x0059a4c0,0x0059a950,206,waitEndSample,soundmgr,sound-video,,yes,yes,1,HD.SoD:1,HiHook:1,HD.Option.AsyncSounds:1
+0x0059afb0,0x0059acb0,0x0059b140,853,soundManager::startMP3,soundmgr,sound-video,,yes,,1,HD.SoD:1,LoHook:1,always:1
+0x0059bda0,0x0059baa0,0x0059bf30,833,TSpellbookWindow::getSpellDescription,spellbookwindow,ui-screens,yes,,,2,SoD_SP:2,LoHook:2,SoD_SP.SpellDetails:2
+0x0059c0f0,0x0059bdf0,0x0059c280,2761,TSpellbookWindow::TSpellbookWindow,spellbookwindow,ui-screens,maybe,maybe,yes,47,HD.SoD:47,HiHook:2 Patch:45,HD.UI.Ext.SpellBook:46 HD.UI.HiRezCore:1
+0x0059cca0,0x0059c9a0,0x0059ce30,1681,TSpellbookWindow::gotoPage,spellbookwindow,ui-screens,yes,,,18,HD.SoD:18,Patch:18,HD.UI.Ext.SpellBook:18
+0x0059d340,0x0059d040,0x0059d4d0,2748,TSpellbookWindow::windowHandler,spellbookwindow,ui-screens,yes,,yes,60,HD.SoD:58 SoD_SP:2,HiHook:1 LoHook:1 Patch:58,HD.UI.Ext.SpellBook:58 other:2
+0x0059ec10,0x0059e900,0x0059ed90,847,combatManager::viewSpells,spells,combat,maybe,,yes,2,SoD_SP:1 wzx_HW:1,HiHook:1 LoHook:1,SoD_SP.BattleQueuePanel:1 SoD_SP.QuickSpellPanel:1 always:1
+0x0059ef60,0x0059ec50,0x0059f0c0,2606,combatManager::initiateSpell,spells,combat,yes,yes,,2,HD.SoD:2,HiHook:2,HD.UI.HiRezCore:2
+0x0059fa10,0x0059f700,0x0059fb50,402,updateSpellTarget,spells,combat,yes,,,1,SoD_SP:1,LoHook:1,SoD_SP.BattleQueuePanel:1
+0x005a0140,0x0059fe30,0x005a0280,10605,combatManager::castSpell,spells,combat,yes,yes,yes,17,HD+:2 HD.SoD:12 HD.TE:1 SoD_SP:1 wzx_HW:1,HiHook:12 LoHook:1 Patch:4,?:2 HD.Option.AsyncSounds:8 HD.UI.HiRezCore:4 SoD_SP.AIMagicMirror:2 always:1
+0x005a3010,,,388,handleSacrificeBeneficiary,spells,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005a31a0,,,468,handleCastSacrifice,spells,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005a3380,0x005a3070,0x005a34c0,420,handleCastSpell,spells,combat,yes,,yes,2,HD.SoD:1 SoD_SP:1,HiHook:2,HD.UI.HiRezCore:1 other:1
+0x005a3560,0x005a3250,0x005a36a0,741,handleCastWallSpell,spells,combat,yes,,yes,5,HD.SoD:1 SoD_SP:4,HiHook:2 LoHook:1 Patch:2,HD.UI.HiRezCore:1 other:4
+0x005a3880,,,388,handleCastTeleport,spells,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005a3ae0,,,380,handleGetTeleportDestination,spells,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005a5750,0x005a5440,0x005a5890,1588,combatManager::drawBolt,spells,combat,,,yes,5,HD.SoD:4 HD.True32:1,HiHook:1 LoHook:4,?:1 HD.UI.HiRezCore:4
+0x005a5f30,0x005a5c20,0x005a6070,1474,combatManager::doBolt,spells,combat,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005a6f80,0x005a6c70,0x005a70c0,1029,combatManager::mirrorImage,spells,combat,,,yes,3,HD+:1 HD.TE:1 SoD_SP:1,HiHook:3,SoD_SP.CloneBug:2 always:1
+0x005a76a0,0x005a7390,0x005a77e0,459,combatManager::demonicResurrection,spells,combat,maybe,,yes,1,HD.TE:1,HiHook:1,always:1
+0x005a7f90,0x005a7c80,0x005a80d0,1032,combatManager::earthquake,spells,combat,,,,4,HD.SoD:4,HiHook:4,HD.UI.HiRezCore:4
+0x005a89a0,0x005a8690,0x005a8ae0,618,combatManager::spellTargetMessage,spells,combat,,yes,,2,SoD_SP:2,LoHook:2,SoD_SP.BattleQueuePanel:1 SoD_SP.CombatCoordinates:2
+0x005aa090,0x005a9d80,0x005aa1d0,48,strip::draw,strip,ui-core,yes,yes,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005aad90,0x005aaa80,0x005aaed0,14569,TSwapWindow::TSwapWindow,swapmgr,adventure,maybe,,yes,6,HD.SoD:6,HiHook:3 Patch:3,HD.UI.Ext.SwapMgr:2 HD.UI.HiRezCore:6
+0x005ae780,0x005ae430,0x005ae880,203,TSwapWindow::updateArrows,swapmgr,adventure,,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SwapMgr:1
+0x005aeaa0,0x005ae750,0x005aeba0,930,swapManager::open,swapmgr,adventure,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005aee50,0x005aeb00,0x005aef50,437,CSwapMgrNetMsgHandler::handleNetMsg,swapmgr,adventure,,,yes,7,HD+:1 HD.Af:1 HD.SoD:4 HD.TE:1,HiHook:3 Patch:4,?:1 HD.UI.HiRezCore:4 HD.UI.ShowTimer:1 always:1
+0x005af150,0x005aedc0,0x005af210,320,swapManager::drawSelector,swapmgr,adventure,yes,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x005af290,0x005aef00,0x005af350,588,swapManager::updateSlot,swapmgr,adventure,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SpellScroll:1
+0x005af4e0,0x005af150,0x005af5a0,343,swapManager::updateBackpack,swapmgr,adventure,maybe,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SpellScroll:1
+0x005af920,0x005af590,0x005af9e0,1015,swapManager::handleArtifactClick,swapmgr,adventure,yes,,,3,HD.SoD:3,Patch:3,HD.UI.HiRezCore:3
+0x005b0100,0x005afdf0,0x005b01c0,2401,swapManager::main,swapmgr,adventure,yes,,yes,10,HD.SoD:9 SoD_SP:1,HiHook:2 Patch:8,HD.UI.Ext.SwapMgr:1 HD.UI.HiRezCore:8 other:1
+0x005b0bc0,0x005b08b0,0x005b0c80,966,swapManager::setRolloverText,swapmgr,adventure,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005b10b0,0x005b0da0,0x005b1170,321,swapManager::swapMons,swapmgr,adventure,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SwapMgr:1
+0x005b13e0,0x005b10d0,0x005b14a0,643,swapManager::onWidgetDeselect,swapmgr,adventure,yes,,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x005b1aa0,0x005b1790,0x005b1b60,6268,TSystemOptionsWindow::TSystemOptionsWindow,systemoptionswindow,ui-screens,,,yes,5,HD+:1 HD.SoD:1 HD.TE:3,HiHook:4 LoHook:1,?:1 HD.UI.HiRezCore:1 always:3
+0x005b3450,0x005b3140,0x005b3510,1472,TSystemOptionsWindow::windowHandler,systemoptionswindow,ui-screens,,,yes,4,HD+:1 HD.SoD:1 HD.TE:2,HiHook:4,?:1 HD.Misc.Misc:1 always:2
+0x005baa90,0x005ba6e0,0x005bab40,495,type_text_scroller::setText,textscroller,resources,yes,,yes,1,HD.TE:1,HiHook:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x005bb500,0x005bb150,0x005bb5b0,596,textEntryWidget::main,textntry,resources,yes,,yes,2,HD.SoD:1 wzx_HW:1,HiHook:2,HD.UI.Ext.TextEditBox:1 always:1
+0x005bb7b0,0x005bb400,0x005bb860,596,textEntryWidget::draw,textntry,resources,yes,,,2,HD.TE:2,Patch:2,always:2
+0x005bc860,0x005bc440,0x005bcc70,429,textWidget::main,textwdgt,resources,yes,,yes,1,HD+:1,HiHook:1,?:1
+0x005bdce0,0x005bd8e0,0x005be0f0,1361,town::applySpecialBuildingEffect,town,town,yes,yes,,5,SoD_SP:5,LoHook:5,SoD_SP.FixPrimaryOverflow:4 other:1
+0x005be610,0x005be210,0x005be9f0,192,town::view,town,town,yes,yes,,1,SoD_SP:1,LoHook:1,other:1
+0x005bed30,0x005be930,0x005bf110,800,town::createBuilding,town,town,yes,yes,yes,1,SoD_SP:1,HiHook:1,other:1
+0x005c0cc0,0x005c08c0,0x005c10a0,974,initializeBuildings,town,town,yes,,,2,wzx_HW:2,HiHook:2,always:2
+0x005c1eb0,0x005c1ab0,0x005c2290,2178,TTownGateWindow::TTownGateWindow,towngatewindow,town,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005c33f0,0x005c2ff0,0x005c37d0,799,townObject::draw,townmgr,town,yes,,,8,HD.SoD:8,HiHook:8,HD.UI.HiRezCore:8
+0x005c37f0,0x005c33f0,0x005c3bd0,182,townManager::setupExtraStuff,townmgr,town,maybe,,,1,SoD_SP:1,LoHook:1,other:1
+0x005c38d0,0x005c34d0,0x005c3cb0,9170,TTownScreenWindow::TTownScreenWindow,townmgr,town,yes,,yes,3,HD.SoD:2 HD.TE:1,HiHook:3,HD.Town.ShowAvailableCreatures:1 HD.UI.Ext.TownMgr:2 HD.UI.HiRezCore:1
+0x005c5f40,0x005c5b40,0x005c6320,2146,TTownScreenWindow::setBonusDisplay,townmgr,town,yes,,yes,1,HD.SoD:1,HiHook:1,HD.Town.ShowAvailableCreatures:1 HD.UI.Ext.TownMgr:1
+0x005c7800,0x005c7400,0x005c7be0,913,townManager::setArmyCommand,townmgr,town,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.TownMgr:1
+0x005c7ba0,0x005c77a0,0x005c7f80,1963,townManager::setCommandAndText,townmgr,town,yes,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005c8590,0x005c8190,0x005c8970,5320,TThievesGuildWindow::TThievesGuildWindow,townmgr,town,yes,yes,,10,HD.SoD:10,HiHook:1 Patch:9,HD.Rez.X:9 HD.Rez.Y:9 HD.UI.HiRezCore:10
+0x005c9b10,0x005c9710,0x005c9ef0,498,TThievesGuildWindow::setRolloverText,townmgr,town,yes,,,1,HD.SoD:1,Patch:1,HD.Rez.X:1 HD.Rez.Y:1 HD.UI.HiRezCore:1
+0x005c9fe0,0x005c9be0,0x005ca3c0,11468,THallWindow::THallWindow,townmgr,town,yes,yes,,13,HD.SoD:13,HiHook:1 Patch:12,HD.Rez.X:12 HD.Rez.Y:12 HD.UI.HiRezCore:13
+0x005ccd80,0x005cc980,0x005cd160,6047,TMageGuildWindow::TMageGuildWindow,townmgr,town,yes,yes,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005ce5c0,0x005ce1c0,0x005ce9a0,427,TMageGuildWindow::setRolloverText,townmgr,town,yes,,,2,HD.SoD:2,HiHook:1 Patch:1,HD.Rez.X:1 HD.Rez.Y:1 HD.UI.HiRezCore:2
+0x005ce960,0x005ce560,0x005ced40,716,townManager::handleMageGuildClick,townmgr,town,yes,yes,,4,HD.SoD:2 SoD_SP:2,LoHook:2 Patch:2,HD.UI.HiRezCore:2 other:2
+0x005cec30,0x005ce830,0x005cf010,7456,type_garrison_base_window::type_garrison_base_window,townmgr,town,yes,,,3,HD.SoD:3,HiHook:1 Patch:2,HD.Fix.Cosmetic:1 HD.UI.HiRezCore:2
+0x005d0d10,0x005d0910,0x005d10f0,464,type_garrison_base_window::windowHandler,townmgr,town,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.TownMgr:1
+0x005d1760,0x005d1360,0x005d1b40,1690,TBlacksmithWindow::TBlacksmithWindow,townmgr,town,yes,yes,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005d22f0,0x005d1ef0,0x005d26d0,1548,TShipWindow::TShipWindow,townmgr,town,yes,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005d2bb0,0x005d27b0,0x005d2f90,405,townManager::doHall,townmgr,town,yes,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005d2d50,0x005d2950,0x005d3130,239,townManager::doPortalOfSummoning,townmgr,town,yes,yes,,1,HD+:1,LoHook:1,?:1
+0x005d3640,0x005d3240,0x005d3a20,6249,townManager::main,townmgr,town,yes,yes,yes,21,HD+:4 HD.Plugin.ExchangeHeroesCastle:1 HD.SoD:10 HD.TE:2 SoD_SP:2 wzx_HW:2,HiHook:10 LoHook:3 Patch:8,HD.Fix.Crit.MpNotMeTownQV:1 HD.UI.Ext.TownMgr:3 HD.UI.HiRezCore:8 always:2 other:7
+0x005d5010,0x005d4c10,0x005d53f0,1299,townManager::doCommand,townmgr,town,yes,yes,yes,3,HD.SoD:2 SoD_SP:1,HiHook:1 LoHook:1 Patch:1,HD.Fix.Cosmetic:1 HD.UI.Ext.TownMgr:1 other:1
+0x005d5810,0x005d5410,0x005d5bf0,284,townManager::redrawTownScreen,townmgr,town,yes,yes,,3,HD.SoD:2 HD.TE:1,LoHook:1 Patch:2,HD.UI.Ext.TownMgr:1 HD.UI.HiRezCore:2
+0x005d59c0,0x005d55c0,0x005d5da0,1400,TBuyBuildWindow::TBuyBuildWindow,townmgr,town,,,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005d6330,0x005d5f30,0x005d6710,2266,townManager::buyBuild,townmgr,town,yes,yes,,1,wzx_HW:1,LoHook:1,always:1
+0x005d6c10,0x005d6810,0x005d6ff0,251,TBuyBuildWindow::windowHandler,townmgr,town,,,yes,3,wzx_HW:3,HiHook:1 LoHook:2,always:3
+0x005d6d10,0x005d6910,0x005d70f0,366,townManager::cycleOutline,townmgr,town,yes,,,2,HD.SoD:2,HiHook:2,HD.UI.HiRezCore:2
+0x005d6e80,0x005d6a80,0x005d7260,1135,townManager::buildObj,townmgr,town,yes,,yes,5,HD.SoD:4 wzx_HW:1,HiHook:5,HD.UI.HiRezCore:4 always:1
+0x005d74b0,0x005d70b0,0x005d7890,1992,TTavernWindow::TTavernWindow,townmgr,town,yes,,yes,3,HD.SoD:1 HD.TE:1 SoD_SP:1,HiHook:3,HD.UI.HiRezCore:1 HD.UI.Tavern.InviteHero:1 other:1
+0x005d7f30,0x005d7b30,0x005d8310,737,TTavernWindow::windowHandler,townmgr,town,yes,,yes,2,HD.TE:1 SoD_SP:1,HiHook:2,HD.UI.Tavern.InviteHero:1 other:1
+0x005d82c0,0x005d7ec0,0x005d86a0,1002,doTavern,townmgr,town,yes,yes,,1,SoD_SP:1,LoHook:1,other:1
+0x005d86b0,0x005d82b0,0x005d8a90,464,townManager::doTownTavern,townmgr,town,yes,,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x005d8880,0x005d8480,0x005d8c60,609,townManager::doTownGate,townmgr,town,,,,1,HD.SoD:1,LoHook:1,HD.UI.Ext.TownPortalDlg:1
+0x005d8af0,0x005d86f0,0x005d8ed0,17498,TCastleWindow::TCastleWindow,townmgr,town,yes,yes,,6,HD.SoD:6,HiHook:1 Patch:5,HD.Rez.X:5 HD.Rez.Y:5 HD.UI.HiRezCore:6
+0x005dcff0,0x005dcbf0,0x005dd3d0,602,TCastleWindow::setRolloverText,townmgr,town,yes,,,2,HD.SoD:2,HiHook:1 Patch:1,HD.Rez.X:1 HD.Rez.Y:1 HD.UI.HiRezCore:2
+0x005e5b30,0x005e5730,0x005e5f10,9383,TSellArtifactWindow::TSellArtifactWindow,tradpost,town,yes,yes,yes,2,HD.SoD:2,HiHook:2,HD.Fix.Crit.ArtMerchantDlg.Backpack:2 HD.UI.Ext.ArtMerchantDlg:2
+0x005ea530,0x005ea130,0x005ea910,1160,doMarket,tradpost,town,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005ea9d0,0x005ea5d0,0x005eadb0,259,TSellArtifactWindow::updateSellArtifactWidget,tradpost,town,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.Ext.SpellScroll:1
+0x005ebaa0,0x005eb6a0,0x005ebe80,2009,TBuyArtifactWindow::update,tradpost,town,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x005ec280,0x005ebe80,0x005ec660,1739,TSellArtifactWindow::update,tradpost,town,maybe,yes,yes,3,HD+:2 HD.SoD:1,HiHook:2 LoHook:1,?:2 HD.UI.Ext.ArtMerchantDlg:1
+0x005ec950,0x005ec550,0x005ecd30,1978,TSellCreatureWindow::update,tradpost,town,yes,yes,yes,1,HD+:1,HiHook:1,?:1
+0x005ed1c0,0x005ecdc0,0x005ed5a0,187,TSellArtifactWindow::computeTradeRatios,tradpost,town,yes,,,1,HD+:1,LoHook:1,?:1
+0x005ed3e0,0x005ecfe0,0x005ed7c0,865,TTradeResourceWindow::windowHandler,tradpost,town,yes,yes,,1,SoD_SP:1,LoHook:1,SoD_SP.FixResourcesOverflow:1
+0x005ed950,0x005ed550,0x005edd30,658,TGiveResourceWindow::windowHandler,tradpost,town,yes,yes,,1,SoD_SP:1,LoHook:1,other:1
+0x005ee360,0x005edf60,0x005ee740,1623,TSellArtifactWindow::windowHandler,tradpost,town,yes,yes,yes,8,HD+:3 HD.SoD:2 SoD_SP:3,HiHook:3 LoHook:5,?:3 HD.UI.Ext.ArtMerchantDlg:2 SoD_SP.FixResourcesOverflow:1 other:2
+0x005ef8d0,0x005ef500,0x005efcf0,4690,type_university_window::type_university_window,university_window,town,yes,yes,yes,3,HD.SoD:3,HiHook:1 Patch:2,HD.Fix.Cosmetic:1 HD.UI.HiRezCore:2
+0x005f3700,0x005f3360,0x005f3b20,1973,TViewArmyWindow::TViewArmyWindow,viewarmywindow,ui-screens,,,,7,HD+:3 HD.SoD:1 SoD_SP:3,HiHook:1 LoHook:3 Patch:3,HD.UI.HiRezCore:1 always:3 other:3
+0x005f3ef0,0x005f3b50,0x005f4310,1714,TViewArmyWindow::TViewArmyWindow,viewarmywindow,ui-screens,yes,yes,yes,3,HD.SoD:1 SoD_SP:1 wzx_HW:1,HiHook:2 LoHook:1,HD.UI.HiRezCore:1 always:1 other:1
+0x005f45b0,0x005f4210,0x005f49d0,961,TViewArmyWindow::TViewArmyWindow,viewarmywindow,ui-screens,,yes,,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1
+0x005f4a60,0x005f46c0,0x005f4e80,216,TViewArmyWindow::convertID2HelpID,viewarmywindow,ui-screens,,,,1,SoD_SP:1,LoHook:1,other:1
+0x005f4c00,0x005f4850,0x005f5010,2007,TViewArmyWindow::windowHandler,viewarmywindow,ui-screens,,,yes,5,SoD_SP:4 wzx_HW:1,HiHook:1 LoHook:4,always:1 other:4
+0x005f6960,0x005f65b0,0x005f6d70,693,TViewArmyWindow::createSpellInfluenceWidgets,viewarmywindow,ui-screens,,,,1,SoD_SP:1,LoHook:1,other:1
+0x005f7760,0x005f73b0,0x005f7b70,333,vwDrawSprite,viewwrld,ui-screens,yes,,,5,HD.SoD:4 SoD_SP:1,LoHook:1 Patch:4,HD.UI.HiRezCore:4 other:1
+0x005f8490,0x005f80e0,0x005f88a0,384,advManager::vwDrawSymbols,viewwrld,ui-screens,yes,,,1,SoD_SP:1,LoHook:1,other:1
+0x005f8690,0x005f82e0,0x005f8aa0,2289,advManager::vwDrawAdvObj,viewwrld,ui-screens,yes,,,26,HD.SoD:10 HD.True32:16,Patch:26,?:16 HD.UI.HiRezCore:6 always:4
+0x005f8f90,0x005f8be0,0x005f93a0,1590,advManager::vwDrawAdvObjShadow,viewwrld,ui-screens,yes,,,26,HD.SoD:10 HD.True32:16,Patch:26,?:16 HD.UI.HiRezCore:6 always:4
+0x005f95d0,0x005f9220,0x005f99e0,906,advManager::vwDrawRiver,viewwrld,ui-screens,yes,,,25,HD.SoD:10 HD.True32:15,Patch:25,?:15 HD.UI.HiRezCore:6 always:4
+0x005f9960,0x005f95b0,0x005f9d70,907,advManager::vwDrawRoad,viewwrld,ui-screens,yes,,,25,HD.SoD:10 HD.True32:15,Patch:25,?:15 HD.UI.HiRezCore:6 always:4
+0x005f9cf0,0x005f9940,0x005fa100,1098,advManager::vwDrawShroud,viewwrld,ui-screens,yes,,,24,HD.SoD:8 HD.True32:16,Patch:24,?:16 HD.UI.HiRezCore:4 always:4
+0x005fa140,0x005f9d90,0x005fa550,316,vwClipScaleToScreenBuffer,viewwrld,ui-screens,yes,,,14,HD.SoD:6 HD.True32:8,Patch:14,?:8 HD.UI.HiRezCore:4 always:2
+0x005fa280,0x005f9ed0,0x005fa690,784,advManager::vwDrawUnderlay,viewwrld,ui-screens,yes,,,12,HD.SoD:4 HD.True32:8,Patch:12,?:8 HD.UI.HiRezCore:2 always:2
+0x005fa590,0x005fa1e0,0x005fa9a0,1055,advManager::vwDrawGround,viewwrld,ui-screens,yes,,,24,HD.SoD:8 HD.True32:16,Patch:24,?:16 HD.UI.HiRezCore:4 always:4
+0x005fa9b0,0x005fa600,0x005fadc0,5926,TViewWorldWindow::TViewWorldWindow,viewwrld,ui-screens,,,yes,2,HD.SoD:2,HiHook:1 Patch:1,HD.UI.Ext.AdvMgr:1 HD.UI.HiRezCore:2
+0x005fc1a0,,,198,viewWorldSurfaceHandler,viewwrld,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005fc270,,,208,viewWorldUndergroundHandler,viewwrld,ui-screens,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005fc5f0,0x005fc240,0x005fca00,628,TViewWorldWindow::init,viewwrld,ui-screens,yes,yes,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x005fc870,0x005fc4c0,0x005fcc80,736,advManager::vwCompleteDraw,viewwrld,ui-screens,yes,yes,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005fcb50,0x005fc7a0,0x005fcf60,327,TViewWorldWindow::updateViewWorld,viewwrld,ui-screens,maybe,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x005fcca0,0x005fc8f0,0x005fd0b0,531,TViewWorldWindow::updateRadar,viewwrld,ui-screens,,,,4,HD.SoD:4,LoHook:2 Patch:2,HD.UI.HiRezCore:2 always:2
+0x005fcec0,0x005fcb10,0x005fd2d0,895,TViewWorldWindow::windowHandler,viewwrld,ui-screens,,,,3,HD.SoD:3,LoHook:1 Patch:2,HD.UI.HiRezCore:2 always:1
+0x005ff0a0,0x005feae0,0x005ff2c0,378,heroWindow::open,window,ui-core,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1 HD.UI.HiRezCore.DlgExtraFlags:1
+0x005ff220,0x005fec60,0x005ff440,73,heroWindow::close,window,ui-core,yes,,yes,1,HD.SoD:1,HiHook:1,HD.UI.HiRezCore:1 HD.UI.HiRezCore.DlgExtraFlags:1
+0x005ff3a0,0x005fede0,0x005ff5d0,94,heroWindow::broadcastMessage,window,ui-core,yes,yes,yes,3,HD+:2 HD.SoD:1,HiHook:3,?:2 HD.UI.Ext.SpellScroll:1
+0x005ff5e0,0x005ff020,0x005ff810,222,heroWindow::drawWindow,window,ui-core,yes,yes,yes,3,HD+:1 HD.Af:1 HD.SoD:1,HiHook:3,HD.UI.HiRezCore:1 HD.UI.HiRezCore.DlgExtraFlags:1 always:2
+0x005ff800,0x005ff240,0x005ffa30,354,heroWindow::centerWindow,window,ui-core,yes,yes,,6,HD.SoD:6,Patch:6,HD.UI.HiRezCore:6
+0x006003e0,0x005ffe20,0x00600610,30,setPlayerPaletteColors,wingraph,graphics,yes,,yes,1,HD.True32:1,HiHook:1,?:1
+0x00600430,0x005ffe70,0x00600660,860,robAppBlit,wingraph,graphics,yes,yes,yes,1,HD.scx2:1,HiHook:1,always:1
+0x00600980,0x006003c0,0x00600bb0,557,ddRestoreFrontBuffer,wingraph,graphics,,,,9,HD.SoD:6 HD.True32:3,Patch:9,?:3 HD.UI.HiRezCore:6
+0x00601a20,0x00601460,0x00601c50,82,getDesktopInfo,wingraph,graphics,yes,,,1,HD.True32:1,Patch:1,?:1
+0x00601ab0,0x006014f0,0x00601ce0,815,ddInitGraphics,wingraph,graphics,,,,9,HD.MCR:2 HD.SoD:6 HD.True32:1,HiHook:1 Patch:8,?:1 HD.MCR:2 HD.UI.HiRezCore:6
+0x00601f60,0x006019a0,0x00602190,90,setFullScreenStatus,wingraph,graphics,,,,2,HD.SoD:2,Patch:2,HD.UI.HiRezCore:2
+0x00601fc0,0x00601a00,0x006021f0,796,ddSetFullScreenStatus,wingraph,graphics,,,,15,HD.MCR:4 HD.SoD:10 HD.True32:1,HiHook:1 LoHook:4 Patch:10,?:1 HD.MCR:4 HD.UI.HiRezCore:6 always:4
+0x00602770,0x006021b0,0x006029a0,276,heroWindowManager::open,winmgr,ui-core,yes,,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00603000,0x00602a40,0x00603230,314,heroWindowManager::doQuickView,winmgr,ui-core,yes,yes,yes,2,HD.MCR:1 HD.scx2:1,HiHook:1 LoHook:1,HD.MCR:1 always:1
+0x00603190,0x00602bd0,0x006033c0,124,heroWindowManager::updateScreen,winmgr,ui-core,yes,yes,yes,7,HD+:1 HD.SoD:5 HD.TE:1,HiHook:3 Patch:4,?:1 HD.UI.HiRezCore:5 HD.UI.ShowTimer:1
+0x00603210,0x00602c50,0x00603440,99,heroWindowManager::fadeScreen,winmgr,ui-core,yes,yes,yes,1,HD.SoD:1,HiHook:1,always:1
+0x00603280,0x00602cc0,0x006034b0,242,heroWindowManager::saveFizzleSourceX,winmgr,ui-core,yes,yes,,4,HD.SoD:4,Patch:4,HD.UI.HiRezCore:4
+0x00603380,0x00602dc0,0x006035b0,759,heroWindowManager::fizzleForwardX,winmgr,ui-core,yes,yes,yes,5,HD.SoD:4 HD.True32:1,HiHook:1 Patch:4,?:1 HD.UI.HiRezCore:4
+0x006036a0,0x006030e0,0x006038d0,505,heroWindowManager::fadeToBlack,winmgr,ui-core,yes,,yes,13,HD.SoD:12 HD.True32:1,HiHook:1 Patch:12,?:1 always:12
+0x006038a0,0x006032e0,0x00603ad0,485,heroWindowManager::fadeFromBlack,winmgr,ui-core,yes,,yes,12,HD.SoD:11 HD.True32:1,HiHook:2 Patch:10,?:1 always:11
+0x0061842c,0x00617e5c,0x006174bc,34,rand,LIBCMT.LIB:rand.obj,crt,yes,yes,yes,2,HD+:1 SoD_SP:1,HiHook:1 LoHook:1,SoD_SP.OriginalRNG:2
+0x00619691,0x006190c1,0x00618721,19,fopen,LIBCMT.LIB:fopen.obj,crt,,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x00619aa0,0x006194d0,0x00618b30,134,_chdir,LIBCMT.LIB:chdir.obj,crt,,,yes,1,HD.TE:1,HiHook:1,HD.UI.Ext.ScenarioMgr:1 HD.UI.Ext.ScenarioMgr.Folders:1
+0x0061a433,0x00619e63,0x006194c3,107,_beginthreadex,LIBCMT.LIB:threadex.obj,crt,,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x0061a53a,0x00619f6a,0x006195ca,48,_endthreadex,LIBCMT.LIB:threadex.obj,crt,,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x0061a56c,0x00619f9c,0x006195fc,119,_beginthread,LIBCMT.LIB:thread.obj,crt,,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x0061a676,0x0061a0a6,0x00619706,61,_endthread,LIBCMT.LIB:thread.obj,crt,,,yes,1,HD.SoD:1,HiHook:1,always:1
+0x0061a884,0x0061a2b4,0x00619914,253,WinMainCRTStartup,LIBCMT.LIB:wincrt0.obj,crt,,yes,,1,HD:1,LoHook:1,other:1

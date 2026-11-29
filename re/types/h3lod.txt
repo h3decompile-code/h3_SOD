@@ -1,0 +1,29 @@
+# Types recovered from the code of the RUS exe (not from H3API). Format: "struct <path> <size> <description>",
+# followed by lines "<offset> <type> <name> [# comment]"; the type is written as in C++ (h3::X*, char[256], uint, ...).
+struct h3::H3LodArchive 0x18c LOD archive: the object at +4 inside H3Lod (its address is taken by H3Lod::Load 0x4fac50, FindFileInLod 0x4fae20, LoadFileFromLod 0x4fa9c0)
+0x000 _iobuf* file
+0x004 char[256] path            # file name, copied in Load
+0x104 int loaded                 # 1 after a successful Load
+0x108 void* readBuffer           # freed in FindFileInLod
+0x10c int readBufferSize
+0x110 int currentEntry           # the entry found by the last FindFileInLod (-1 = none)
+0x114 int readPos                # read position inside the entry
+0x118 int foundIndex             # result of the binary search 0x4faa10 (-1 = none)
+0x11c char[4] magic              # header of 0x5c bytes, read as a whole
+0x120 uint type                  # 200 for the game's LODs; the constructor 0x4fab30 sets 500
+0x124 uint count
+0x128 uchar[80] reserved
+0x178 uint entryCount            # copy of count
+0x17c char entriesAllocator
+0x180 h3::H3LodItem* entriesBegin  # array of 0x20-byte entries
+0x184 h3::H3LodItem* entriesEnd
+0x188 h3::H3LodItem* entriesCapacity
+
+struct h3::H3LodSearchList 0x8 List of archives to search: a count and a pointer to an array of H3Lod indices (table 0x559760)
+0x0 int count
+0x4 int* lods
+
+struct h3::H3LodSearchMode 0x18 Resource search mode: 0 = sprites (DEF), 1 = bitmaps/texts (PCX, TXT), 2 = mixed
+0x00 h3::H3LodSearchList sprites
+0x08 h3::H3LodSearchList bitmaps
+0x10 h3::H3LodSearchList mixed

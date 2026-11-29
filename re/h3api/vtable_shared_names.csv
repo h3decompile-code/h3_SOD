@@ -1,0 +1,12 @@
+kind,address,name,convention,nargs,confidence,type,source,aliases
+func,0x00450080,H3DlgItem::vFocusNop,__thiscall,1,high,,manual: RET; slots vGetFocus+vLoseFocus of all H3DlgItem descendants,
+func,0x004502e0,H3DlgItem::vNullSub2_ret0,__thiscall,3,high,,manual: XOR AL;RET 8; slot 13 vNullSub2 of H3DlgDef/Frame/Pcx/Pcx16/TransparentItem,
+func,0x00450660,H3DlgPcx::vGetWidth,__thiscall,1,high,,manual: return pcx ? pcx->width : 0; also H3DlgPcx16 slot 6 (same code),
+func,0x00450670,H3DlgPcx::vGetHeight,__thiscall,1,high,,manual: return pcx ? pcx->height : 0; also H3DlgPcx16 slot 5 (same code),
+func,0x005970b0,H3DlgDef::vGetWidth,__thiscall,1,high,,manual: return def->width; also H3DlgDefButton/CaptionButton/CustomButton/Scrollbar/TextScrollbar slot 6,
+func,0x005970c0,H3DlgDef::vGetHeight,__thiscall,1,high,,manual: return def->height; also buttons and scrollbars slot 5,
+func,0x005ba910,H3DlgItem::vDrawPcx8Nop,__thiscall,3,high,,manual: RET 8; slot 3 vDrawPcx8 of 13 item classes,
+func,0x005fec90,H3DlgItem::vInitiate,__thiscall,3,high,,manual: sets zOrder(+0x12) and parent(+4); slot 1 of all items,
+func,0x005fecb0,H3DlgItem::vNop,__thiscall,1,high,,manual: RET; slots vDarkenArea/vDrawToWindow/vScrollCallOwner of item classes,
+func,0x005ff1a0,VirtualNop1,__thiscall,2,high,,manual: RET 4; H3BaseDlg-family slot 4 vParentActivate_10 and H3DlgItem-family slot 12 vNullsub,
+func,0x006173fa,::_purecall,__cdecl,0,high,,manual: push 0x19 (_RT_PUREVIRT); call _amsg_exit; slots 2-4 of abstract H3DlgItem,

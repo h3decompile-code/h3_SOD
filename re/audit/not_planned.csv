@@ -1,0 +1,326 @@
+gog,name,status,reason
+0x004021d0,widget::getRealHeight,ported,Widget::RealHeight (src/h3/ui/window.h): the widget's height
+0x004021e0,widget::getRealWidth,ported,Widget::RealWidth (src/h3/ui/window.h): the widget's width
+0x00404a70,std::basic_string<char>::_Eos,not planned,Dinkumware std::string internals (our std::string)
+0x00404dc0,std::_Construct<widget*>,not planned,Dinkumware std::vector internals (our std::vector)
+0x00404df0,widget::onSetFocus,ported,Widget::OnSetFocus (src/h3/ui/window.h): empty
+0x00405680,heroWindow::handleMessage,ported,the window classes' HandleMessage -> WindowHandler (src/h3/ui/window.h)
+0x00408770,NewfullMap::zCell,ported,the map cell arithmetic of our ports: x + y * size + z * size * size (map::NewMapGame cells)
+0x004192b0,type_point::type_point,ported,"the packed point of our ports (PackPoint, src/h3/map/h3m_randomize, and x/y/z fields): the three coordinates stored"
+0x0041bd90,TResourcePtr::~TResourcePtr,ported,the resource cache's references (src/h3/res/loader): released by the owner's destructor
+0x0042ba30,game::getTown,ported,town lookups by id in our ports (g.towns[id]; -1 is no town)
+0x0042ec20,type_point::operator==,ported,"point comparisons of our ports (x, y and z equal)"
+0x0042ec70,hero::getLocation,ported,"HeroState x, y, z read together in our ports (the hero's position as a point)"
+0x0042ecc0,searchArray::getCell,ported,SearchArray::RecordIndex (src/h3/adv/pathfinder.cpp): ((z * 2 + layer) * height + y) * width + x (Diff_FindPath*)
+0x0042ed80,game::getCell,ported,"map cell lookups in our ports (CellAt, src/h3/adv/pathfinder.cpp and others: NewfullMap::zCell's arithmetic)"
+0x00434100,initializeArtifactEffects,ported,BuildArtifactEffects (src/h3/adv/ai_artifact): no function in Ghidra's export to attribute
+0x0043b680,type_AI_spellcaster::unimplemented,ported,"Unimplemented (src/h3/combat/ai_enchant.cpp: the valuation of the spells without one, 0) (no function in Ghidra's export to attribute)"
+0x0043d400,army::~army,ported,"BattleStack (src/h3/combat/battle_stack.h): a plain record; the sprites and sounds belong to the combat screen, which releases them (CloseCombatScreen)"
+0x0043d540,army::playSample,ported,Sounds::PlaySample (src/app/combat.cpp) and CombatView::PlaySample: the stack sample through the sound host
+0x0043d580,army::stopSample,ported,Sounds::StopSample (src/app/combat.cpp)
+0x00440100,getArmyName,ported,"the ArmyName helpers (src/h3/adv/object_visit_*.cpp): the creature's singular or plural name, empty past the table (Diff_ObjectVisit texts)"
+0x0044d530,baseManager::baseManager,ported,screens::Manager (src/h3/ui/screens/screen.h): the manager's fields' initializers
+0x0044e240,Bitmap16Bit::getSize,ported,Bitmap16 (src/h3/ui/bitmap16): the resource cache's size accounting of our bitmaps
+0x0044eec0,Bitmap24Bit::~Bitmap24Bit,ported,Pcx24 (src/h3/res/pcx): its std::vector of pixels frees itself
+0x0044f180,Bitmap24Bit::getSize,ported,"h3::res::Bitmap24Size (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x0044f9d0,Bitmap816::~Bitmap816,ported,Pcx8Resource (src/h3/res/loader): the pixels and palettes are std containers
+0x0044fe30,Bitmap816::getSize,ported,"h3::res::Bitmap816Size (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x0044ff50,border::~border,ported,Border (src/h3/ui/widgets.h): the compiler's destructor
+0x004501e0,coloredBorderFrame::draw,ported,ColoredBorderFrame::Draw (src/h3/ui/widgets.cpp): Colorize or FrameRect (no function in Ghidra's export to attribute)
+0x00450390,bitmapBorder::~bitmapBorder,ported,BitmapBorder::~BitmapBorder (src/h3/ui/widgets.cpp): the picture's reference released
+0x004503f0,bitmapBorder::zBufferDraw,not planned,the z-buffer pass (the window manager's mouse-hit buffer by widget id): our window manager finds the widget by its rectangle
+0x00450450,bitmapBorder::draw,ported,BitmapBorder::Draw (src/h3/ui/widgets.cpp) (no function in Ghidra's export to attribute)
+0x004504a0,bitmapBorder::getRealWidth,ported,"BitmapBorder::RealWidth (src/h3/ui/widgets.h): the picture's width, 0 without one"
+0x004504b0,bitmapBorder::getRealHeight,ported,"BitmapBorder::RealHeight (src/h3/ui/widgets.h): the picture's height, 0 without one"
+0x00450750,bitmapBorder16::~bitmapBorder16,ported,BitmapBorder16::~BitmapBorder16 (src/h3/ui/widgets.cpp): the picture's reference released
+0x004507b0,bitmapBorder16::draw,ported,BitmapBorder16::Draw (src/h3/ui/widgets.cpp) (no function in Ghidra's export to attribute)
+0x004515c0,ios_base::ios_base,not planned,MSVC6 iostream library internals (the bottom view's ostrstream): our std::string formatting
+0x00451600,strstreambuf::strstreambuf,not planned,MSVC6 iostream library internals (the bottom view's ostrstream): our std::string formatting
+0x00451750,ostrstream vbase destructor,not planned,MSVC6 iostream library internals: our std::string formatting
+0x004560f0,button::~button,ported,Button::~Button (src/h3/ui/widgets.cpp): the DEF's reference released
+0x00456a10,button::onSleepChange,ported,Widget::OnSleepChange (src/h3/ui/window.h): the button keeps the widget's
+0x00456bf0,textButton::~textButton,ported,TextButton::~TextButton (src/h3/ui/widgets.cpp): the font's reference released
+0x00456db0,type_func_button::~type_func_button,ported,FuncButton (src/h3/ui/widgets.h): Button's destructor
+0x00457280,campaignSetSodHandler,ported,SodHandler over PlateHandler (src/h3/ui/menu/campaign_window.cpp) (no function in Ghidra's export to attribute)
+0x004572f0,campaignSetArmHandler,ported,ArmHandler over PlateHandler (src/h3/ui/menu/campaign_window.cpp) (no function in Ghidra's export to attribute)
+0x00457360,campaignSetCusHandler,ported,CusHandler over PlateHandler (src/h3/ui/menu/campaign_window.cpp) (no function in Ghidra's export to attribute)
+0x004573d0,campaignSetExitHandler,ported,ExitHandler over PlateHandler (src/h3/ui/menu/campaign_window.cpp) (no function in Ghidra's export to attribute)
+0x00457440,campaignSetRoeHandler,ported,RoeHandler over PlateHandler (src/h3/ui/menu/campaign_window.cpp) (no function in Ghidra's export to attribute)
+0x00457f70,decreaseCampaignDifficulty,ported,"DecreaseHandler (src/h3/ui/menu/campaign_brief): a button callback, no function in Ghidra's export"
+0x00457fc0,increaseCampaignDifficulty,ported,"IncreaseHandler (src/h3/ui/menu/campaign_brief): a button callback, no function in Ghidra's export"
+0x0045a950,TPlayerSlotAttributes::TPlayerSlotAttributes,ported,"the player slots' defaults (src/h3/map/h3m_header.cpp, the header reader's loop: canBeHuman 0, aiStrategy -1, hero ids -1) (Diff_H3mHeader)"
+0x0045bac0,LossConditionStruct::LossConditionStruct,ported,"LossCondition defaults (src/h3/map/h3m_header.h: type -1, lost 0, loser -1) (Diff_H3mHeader)"
+0x0045c1d0,std::basic_string<char>::_Refcnt,not planned,Dinkumware std::string internals (the compiler's STL; our strings are std::string)
+0x0045dc90,std::char_traits<char>::assign,not planned,Dinkumware std::string internals (the compiler's STL; our strings are std::string)
+0x00462760,combatManager::combatManager,ported,"CombatScreen / Battle defaults (src/h3/ui/combat/combat_screen.h, src/h3/combat/battle.h): acting side 1, slot -1, highlighter -1, no fortification"
+0x00463260,combatManager::close,ported,"the visible battle's close (src/app/combat.cpp: fadeScreen, the window removed, CloseCombatScreen frees the pictures and the stacks' sprites)"
+0x00466a70,combatManager::placeAllObstacles,ported,combat::PlaceAllObstacles (src/h3/combat/battle_start.h): the combat menu's rebuild-obstacles cheat; Diff_CombatStart
+0x004686b0,combatManager::combatSystemOptions,ported,"the options button's arm (src/h3/ui/combat/combat_manager.cpp, CombatManagerWorld::optionsWindow; src/app/combat.cpp: TCombatOptionsWindow, then the screen redrawn)"
+0x00472df0,TCombatWindow::scrollUp,ported,CombatWindow::ScrollUp (src/h3/ui/combat/combat_window.cpp): the log up a line on a left release (no function in Ghidra's export to attribute)
+0x00472e40,TCombatWindow::scrollDown,ported,CombatWindow::ScrollDown (src/h3/ui/combat/combat_window.cpp): the log down a line on a left release (no function in Ghidra's export to attribute)
+0x0047aad0,type_creature_bank_traits::type_creature_bank_traits,ported,CreatureBankSetup defaults (src/h3/game/adventure_data.h; LoadCreatureBankTable fills them) (Diff_Traits)
+0x0047b7b0,TAutoStrPtr::~TAutoStrPtr,ported,the creature traits loader's strings are std::string (src/h3/game/database.cpp)
+0x0047b840,CSequence::CSequence,ported,"inlined in Def::Load (src/h3/res/def.cpp, CSprite::AllocateSeq): the group's frame list sized by the file's count (Diff_Def)"
+0x0047b890,CSequence::~CSequence,ported,DefGroup (src/h3/res/def.h): its frames are a std::vector
+0x0047b8a0,CSequence::AddFrame,ported,"inlined in Def::Load (src/h3/res/def.cpp, CSprite::AddFrame): frames past the count dropped (Diff_Def)"
+0x0047ba40,CSprite::~CSprite,ported,"Def (src/h3/res/def): the sequences, palettes and own frames are std containers"
+0x0047bd50,CSprite::getSize,ported,"h3::res::SpriteSize (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x0047c170,CSprite::DrawSpellEffect,ported,DrawSpellEffect (src/h3/ui/combat/combat_screen.cpp) over DefFrame::DrawSpellEffect (CSpriteFrame::DrawSpellEffect GOG 0x47ef60) (Diff_CombatScreen)
+0x0047c2b0,CSpriteFrame::CSpriteFrame(uncropped),not planned,"unreachable: GetSprite builds it only for DEF types without sequences, where CSprite::AllocateSeq has already written through the null sequence array (a crash); ParseDef refuses such files"
+0x0047c430,CSpriteFrame::~CSpriteFrame,ported,DefFrame (src/h3/res/def): its data is a std::vector
+0x0047c560,CSpriteFrame::getSize,ported,"h3::res::SpriteFrameSize (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x00482340,type_point::operator!=,ported,"point comparisons of our ports (any of x, y, z differs)"
+0x00483740,TCampaignBrief::CampaignHeaderStruct::getFileName,ported,the campaign header's file name (src/h3/ui/menu/custom_campaign: a std::string copy)
+0x004838c0,customCampaignBackHandler,ported,CustomCampaignWindow::BackHandler (src/h3/ui/menu/custom_campaign.cpp) (no function in Ghidra's export to attribute)
+0x004838f0,customCampaignSliderHandler,ported,CustomCampaignWindow::SliderMoved (src/h3/ui/menu/custom_campaign.cpp) (no function in Ghidra's export to attribute)
+0x00483f30,TStreamBufFile::write,not planned,unreachable: the stream adapter's write slot (sputn); the campaign's adapters wrap read-only inflaters and nothing writes through them
+0x00484090,TCampaignSpellBonus::getIconResourceName,ported,"SpellBonusIconName (src/h3/ui/menu/campaign_brief): reached only through the vtable, no function in Ghidra's export to attribute (Diff_CampaignBonusTexts)"
+0x00484550,TCampaignCreatureBonus::getIconResourceName,ported,"CreatureBonusIconName (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484560,TCampaignCreatureBonus::getIconIndex,ported,"CreatureBonusIconIndex (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484620,TCampaignBuildingBonus::usesBitmapIcon,ported,"BuildingBonusUsesBitmapIcon (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484630,TCampaignBuildingBonus::getIconResourceName,ported,"BuildingBonusIconName (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484810,TCampaignArtifactBonus::getIconResourceName,ported,"ArtifactBonusIconName (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x004848e0,TCampaignPrimarySkillBonus::getIconResourceName,ported,"PrimarySkillBonusIconName (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x004848f0,TCampaignPrimarySkillBonus::getIconIndex,ported,"PrimarySkillBonusIconIndex (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484c30,TCampaignSecondarySkillBonus::getIconResourceName,ported,"SecondarySkillBonusIconName (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484c40,TCampaignSecondarySkillBonus::getIconIndex,ported,"SecondarySkillBonusIconIndex (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484d50,TCampaignResourceBonus::usesBitmapIcon,ported,"BonusUsesBitmapIconFalse (src/h3/ui/menu/campaign_brief; every bonus's false is folded here): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484d60,TCampaignResourceBonus::getIconResourceName,ported,"ResourceBonusIconName (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00484d70,TCampaignResourceBonus::getIconIndex,ported,"ResourceBonusIconIndex (src/h3/ui/menu/campaign_brief): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00485090,TCampaignStartOption::getStartingHeroId,ported,"BaseOptionStartingHeroId (src/h3/campaign/campaign_state): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00485160,TCampaignStartBonusOption::getCount,ported,"BonusOptionCount (src/h3/campaign/campaign_state): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00485180,TCampaignStartBonusOption::getPlayer,ported,"BonusOptionPlayer (src/h3/campaign/campaign_state): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00485380,TCampaignStartBonusOption::apply,ported,"ApplyStartOption (src/h3/campaign/campaign_bonus): vtable only, no function in Ghidra's export (Diff_Campaign_Bonuses)"
+0x004854a0,TCampaignStartCrossoverOption::getCount,ported,"CrossoverOptionCount (src/h3/campaign/campaign_state): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00485a30,TCampaignStartCrossoverOption::usesBitmapIcon,ported,"CrossoverOptionUsesBitmapIcon (src/h3/ui/menu/campaign_brief; the hero option's is folded here): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x00485a40,TCampaignStartHeroOption::getCount,ported,"HeroOptionCount (src/h3/campaign/campaign_state): vtable only, no function in Ghidra's export (Diff_CampaignBonusTexts)"
+0x004887e0,TCampaignBrief::CampaignHeaderStruct::freeData,not planned,"memory only: frees the header's file bytes and inflater; the port's campaign file is the caller's std::vector (LoadCampaign), nothing to free"
+0x0048eb40,bitset_iterator<145>::operator*,ported,"std::bitset / std::vector<bool> element access in our ports (getRandomMonster's banned-creature walk, src/h3/map)"
+0x00496ca0,CDPlay::getGuid,ported,"DPlay::GetGuid (src/h3/net/dplay.h, inline); Diff_DPlay"
+0x00496cb0,CDPlay::isHost,ported,"DPlay::IsHost (src/h3/net/dplay.h, inline); Diff_DPlay"
+0x00496cc0,CDPlay::receiveMsg,ported,"DPlay::ReceiveMsg (src/h3/net/dplay.h, inline); Diff_DPlay"
+0x00496cd0,CDPlay::sysMsgAddGroupToGroup,ported,"DPlay::SysMsgOther (src/h3/net/dplay.h, inline: the empty system-message handlers); Diff_DPlay"
+0x0049a0c0,TRuntimeError::TRuntimeError,not planned,the game's runtime_error exception (fatal error paths): our ports refuse instead
+0x0049a650,type_record_move_hero::create,ported,"CreateMoveHeroRecord (src/h3/save/save_game): reached only through g_recordCreators, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049a680,type_record_move_hero::getType,ported,"MoveHeroRecordType (src/h3/save/save_game): vtable only, no function in Ghidra's export (Diff_SaveGame_*)"
+0x0049a980,type_record_teleport::create,ported,"CreateTeleportRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049a9b0,type_record_teleport::getType,ported,"TeleportRecordType (src/h3/save/save_game): vtable only, no function in Ghidra's export (Diff_SaveGame_*)"
+0x0049aa40,type_record_claim_mine::create,ported,"CreateClaimMineRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049abc0,type_record_claim_mine::undo,ported,"UndoClaimMine (src/h3/adv/event_replay): reached only through the vtable, no function in Ghidra's export to attribute"
+0x0049abf0,type_record_claim_town::create,ported,"CreateClaimTownRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049aca0,type_record_claim_town::undo,ported,"UndoClaimTown (src/h3/adv/event_replay): reached only through the vtable, no function in Ghidra's export to attribute"
+0x0049acc0,type_record_hide_boat::create,ported,"CreateHideBoatRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049acf0,type_record_hide_boat::getType,ported,"HideBoatRecordType (src/h3/save/save_game): vtable only, no function in Ghidra's export (Diff_SaveGame_*)"
+0x0049aed0,type_record_hide_boat::undo,ported,"UndoHideBoat (src/h3/adv/event_replay): reached only through the vtable, no function in Ghidra's export to attribute"
+0x0049af00,type_record_show_boat::create,ported,"CreateShowBoatRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049af30,type_record_show_boat::getType,ported,"ShowBoatRecordType (src/h3/save/save_game): vtable only, no function in Ghidra's export (Diff_SaveGame_*)"
+0x0049b150,type_record_erase::create,ported,"CreateEraseRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049b180,type_record_erase::getType,ported,"EraseRecordType (src/h3/save/save_game): vtable only, no function in Ghidra's export (Diff_SaveGame_*)"
+0x0049b400,type_record_hide_hero::create,ported,"CreateHideHeroRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049b680,type_record_hide_hero::undo,ported,"UndoHideHero (src/h3/adv/event_replay): reached only through the vtable, no function in Ghidra's export to attribute"
+0x0049b6a0,type_record_show_hero::create,ported,"CreateShowHeroRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049ba00,type_record_player_death::create,ported,"CreatePlayerDeathRecord (src/h3/save/save_game): g_recordCreators only, no function in Ghidra's export (Diff_LoadGame_*)"
+0x0049ba30,type_record_player_death::getType,ported,"PlayerDeathRecordType (src/h3/save/save_game): vtable only, no function in Ghidra's export (Diff_SaveGame_*)"
+0x0049bc80,type_record_shroud::getType,ported,"ShroudRecordType (src/h3/save/save_game): vtable only, no function in Ghidra's export (Diff_SaveGame_*)"
+0x004a5960,game::getTeam,ported,"inlined in the team checks (src/h3/game/victory.cpp getTeamNames, src/h3/adv/ai_event SameTeam): a negative player is its own team, else teams[player]"
+0x004b3b90,searchArray::getHex,ported,SearchArray's cells by index (src/h3/adv/pathfinder.cpp; NULL when not allocated: the allocated flag)
+0x004b5110,font::~font,ported,res::Font (src/h3/res/font.h): the bitmap is a std::vector
+0x004b5250,font::getSize,ported,res::Font (src/h3/res/font.h): the resource cache's size accounting
+0x004bc340,VictoryConditionStruct::VictoryConditionStruct,ported,"VictoryCondition defaults (src/h3/map/h3m_header.h: type -1, won 0, winner -1) (Diff_H3mHeader)"
+0x004c2330,ExtraInfoUnion::setPyramid,ported,inlined in RandomizeEvents (src/h3/map/h3m_randomize.cpp: the pyramid's guarded flag and spell) (Diff_NewMap*)
+0x004c2360,ExtraInfoUnion::setWagon(resource amount),ported,inlined in RandomizeEvents (src/h3/map/h3m_randomize.cpp: the wagon's resource arm) (Diff_NewMap*)
+0x004c2390,ExtraInfoUnion::setWagon(artifact),ported,inlined in RandomizeEvents (src/h3/map/h3m_randomize.cpp: the wagon's artifact arm) (Diff_NewMap*)
+0x004c23c0,ExtraInfoUnion::setWitchSkill,ported,"inlined in RandomizeEvents (src/h3/map/h3m_randomize.cpp: the witch hut's skill, visited bits cleared) (Diff_NewMap*)"
+0x004caa10,TPickRandomTownName::TPickRandomTownName,ported,"game::MakeNameIndex(0, 15) (src/h3/map/newmap.cpp: the town name pools)"
+0x004d4ca0,bitset_iterator<N>::operator*,ported,std::bitset element access in our ports (the same iterator's other instantiation)
+0x004d6b80,TAllocationFailure::TAllocationFailure,not planned,the out-of-memory exception's constructor (operator new's failure path): our allocations throw std::bad_alloc
+0x004e1370,button::setHotkey,ported,Button::SetHotkey (src/h3/ui/widgets.h): hotKeys.push_back (the vector growth is std::vector's)
+0x004e7150,hexcell::hexcell,ported,"the battle grid's defaults (src/h3/combat/battle.h and the field's setup: obstacleIndex -1, armies -1, no bodies)"
+0x004e71b0,hexcell::getDeadArmy,ported,inlined in the corpse drawing (src/h3/ui/combat/combat_screen.cpp: drawDeadOccupants over combat::DeadList) (Diff_CombatScreen)
+0x004e9070,highScoreManager::highScoreManager,ported,"the high score manager's type 1 (src/h3/campaign/score, src/h3/game/startup)"
+0x004e9090,highScoreManager::~highScoreManager,ported,the high score manager: the compiler's destructor
+0x004e97f0,CHSInputDlg::getRolloverWidget,ported,"the high score name dialog (Window::GetRolloverWidget, src/h3/ui/window.h)"
+0x004ea7b0,iconWidget::~iconWidget,ported,IconWidget::~IconWidget (src/h3/ui/widgets.cpp): the DEF's reference released
+0x004eab10,iconWidget::handleClick,ported,IconWidget::HandleClick (src/h3/ui/widgets.h): false
+0x004eab20,iconWidget::getRealWidth,ported,IconWidget::RealWidth (src/h3/ui/widgets.h): the sprite's width
+0x004eab30,iconWidget::getRealHeight,ported,IconWidget::RealHeight (src/h3/ui/widgets.h): the sprite's height
+0x004ec540,inputManager::close,ported,"InputManager::Close (src/h3/ui/input.cpp: the queue emptied, the filter off, status 0) (no function in Ghidra's export to attribute)"
+0x004ec560,inputManager::main,ported,InputManager (src/h3/ui/input.h): the manager's empty main
+0x004ee1b0,playFramedVideo,ported,App::PlayFramedVideo (src/app/oldmain.cpp) and PlayFramedVideo (src/h3/ui/menu/main_menu.cpp)
+0x004efff0,Bitmap16Bit::GetMap,ported,Bitmap16 (src/h3/ui/bitmap16): the pixel address computed inline by its users (pitch * y + 2 * x)
+0x004f0010,Bitmap16Bit::Draw(to a Bitmap16Bit),ported,"Bitmap16::Draw (src/h3/ui/bitmap16): the raw Draw over the destination's map, size and pitch"
+0x004f0050,CSprite::Draw(to a Bitmap16Bit),ported,"DefFrame drawing (src/h3/res/def, src/h3/ui/sprite): the raw Draw over the destination's map, size and pitch"
+0x004f3690,shutDown,not planned,"platform: the teardown (sound, fonts, DirectPlay, resources) and exit(0); h3_game reports fatal errors itself (main.cpp Fail)"
+0x004f4350,handleAppSpecificMenuCommands,ported,"adv::HandleAppSpecificMenuCommands (src/h3/adv/menu_cheat.h; play::HumanTurn::MenuCommand): the menu bar's game and cheat commands; Diff_MenuBar_Commands, Diff_E2E_HumanCheats, Diff_CombatStart"
+0x004f4b50,cleanUpMenus,ported,ui::CleanUpMenus (src/h3/ui/menubar.h; App::CloseMenuBar): Diff_MenuBar_CleanUp
+0x004f8060,appCommand,ported,"ui::AppCommand (src/h3/ui/menubar.h; App::MenuCommand): About, Help, Full Screen, else the game's commands; Diff_MenuBar_AppCommand"
+0x004f8140,appAbout,ported,ui::AppAbout (src/h3/ui/menubar.h; app/app_menu.cpp AboutProc): the About box's dialog procedure; Diff_MenuBar_AppCommand
+0x004f8180,kbChangeMenu,ported,ui::KbChangeMenu (src/h3/ui/menubar.h; App::KbChangeMenu): Diff_MenuBar_Change
+0x004f8220,setMenus,ported,ui::SetMenus (src/h3/ui/menubar.h): Diff_MenuBar_Enable
+0x004f9ca0,TRmgLinePatternTable::~TRmgLinePatternTable,ported,LinePatternTable (src/h3/rmg/line_painter.h): its frame patterns are a std::vector
+0x004fa050,TMapLineFilter::at,ported,LinePainter::NeighbourLineType (src/h3/rmg/line_painter.cpp): the tile proxy folded into the adapter call (Diff_RmgGenerate)
+0x004fa520,TPoint<int>::TPoint(TPoint<unsigned>),ported,inlined in LinePainter (src/h3/rmg/line_painter.cpp): the unsigned tile point read as signed (Diff_RmgGenerate)
+0x004fa540,TPoint<int>::operator+=,ported,Step (src/h3/rmg/line_painter.cpp): the point plus a direction's offset (Diff_RmgGenerate)
+0x0050c5a0,fileSize,not planned,platform: the CRT size of a disk file (our loaders read files through std streams and the LOD reader)
+0x0050ed50,TMultiPlayerWindow::getRolloverWidget,ported,MultiPlayerWindow::GetRolloverWidget (src/h3/ui/menu/multiplayer_window.h): the rollover text
+0x0050ee10,sliderGames,ported,SliderGames (src/h3/ui/menu/multiplayer_window.cpp): the list's first row; Diff_MultiPlayerWindow
+0x00510850,CMPEdit::onNextEdit,ported,MpEdit::OnNextEdit (src/h3/ui/menu/multiplayer_window.cpp): the linked edit's focus
+0x00510870,CMPEdit::onPrevEdit,ported,MpEdit::OnPrevEdit (src/h3/ui/menu/multiplayer_window.cpp): the linked edit's focus
+0x00510970,CMPInputDlg::getRolloverWidget,ported,MpInputDialog::GetRolloverWidget (src/h3/ui/menu/multiplayer_window.h)
+0x00512530,CHotSeatDlg::getRolloverWidget,ported,HotSeatDialog::GetRolloverWidget (src/h3/ui/menu/multiplayer_window.h)
+0x00516750,istrstream vbase destructor,not planned,MSVC6 iostream library internals (objects.txt parsing): our text reader
+0x0051fa20,overviewSliderCallback,ported,"SliderCallback (src/h3/ui/screens/overview.cpp: the top row stored, setupDynamicStuff) (no function in Ghidra's export to attribute)"
+0x00522650,TPalette16::TPalette16,ported,res::Palette16 (src/h3/res/pcx.h): a value array
+0x005228e0,TPalette16::TPalette16(copy),ported,Palette16 (std::array) copied by value (re/audit/implicit.csv)
+0x00522910,TPalette16::operator=,ported,Palette16 (std::array) assignment (re/audit/implicit.csv)
+0x00522940,TPalette16::~TPalette16,ported,Palette16 (std::array): nothing to free (re/audit/implicit.csv)
+0x00522b40,TPalette16::getSize,ported,"h3::res::Palette16Size (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x00522e30,TPalette24::TPalette24,ported,Palette888 (std::array) default member initializer (re/audit/implicit.csv)
+0x00522e80,TPalette24::TPalette24(data),ported,Palette888 (std::array) copied from the file's 0x300 bytes (re/audit/implicit.csv)
+0x00522f00,TPalette24::TPalette24(copy),ported,Palette888 (std::array) copy (re/audit/implicit.csv)
+0x00522f30,TPalette24::operator=,ported,Palette888 (std::array) assignment (re/audit/implicit.csv)
+0x00522f60,TPalette24::~TPalette24,ported,Palette888 (std::array): nothing to free (re/audit/implicit.csv)
+0x00522f70,TPalette24::getSize,ported,"h3::res::Palette24Size (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x005242d0,checkDoMain,ported,the host hook CheckDoMain (src/h3/net/save_transfer.h): the visible game pumps its own loop
+0x00524360,philAI::philAI,ported,a 3-byte empty constructor (the AI's attack bonuses are static data): nothing to port
+0x0052e170,questSliderCallback,ported,QuestSliderCallback (src/h3/ui/screens/quest_log.cpp) (no function in Ghidra's export to attribute)
+0x00533c70,type_hero::releaseReservation,ported,"Generator::ReleaseReservation (src/h3/rmg/objects): vtable only, no function in Ghidra's export (Diff_RmgGenerate)"
+0x00534190,type_treasure_def::getValue,ported,"Generator::TreasureValue (src/h3/rmg/objects): vtable only, no function in Ghidra's export (Diff_RmgGenerate)"
+0x005361a0,TTerrainPlacementOp::TAbstractMap::~TAbstractMap,ported,TerrainMap's virtual destructor (src/h3/rmg/terrain_painter.h)
+0x0054e800,recruitSliderCallback,ported,SliderCallback (src/h3/ui/screens/recruit_window.cpp) (no function in Ghidra's export to attribute)
+0x005502d0,recruitUnit::close,ported,RecruitManager::Close (src/h3/ui/screens/recruit_window.cpp; the town screen's strips are refused there) (no function in Ghidra's export to attribute)
+0x005516e0,TRecruitQuickWindow::~TRecruitQuickWindow,ported,the recruit quick view (src/h3/ui/screens): its widgets are owned by the window
+0x00551750,quickViewRecruit(town dwelling),ported,inlined in TownScreen's right click on a dwelling (src/h3/ui/screens/town_screen.cpp: the town's creature and stock passed to quickViewRecruit)
+0x005543e0,CChatEdit::isOpen,ported,"ChatEdit::IsOpen (src/h3/ui/advmap/adv_chat.h, inline)"
+0x005543f0,CChatEdit::ignoreKey,ported,"ChatEdit::IgnoreKey (src/h3/ui/advmap/adv_chat.h, inline)"
+0x00555170,CNetMsgHandlerPause::checkHandleNet,ported,NetMsgHandlerPause::CheckHandleNet (src/h3/net/net_game.h): returns null
+0x00555180,CNetMsgHandlerPause::handleNetMsg,ported,NetMsgHandlerPause::HandleNetMsg (src/h3/net/net_game.h): returns null
+0x00557900,CNetMsgHandler::getAbortPopupMsg,ported,NetMsgHandlerBase::GetAbortPopupMsg (src/h3/net/net_game.h): the parked message
+0x005587a0,resource::~resource,ported,res::ResourceItem (src/h3/res/resources.h): the virtual destructor
+0x00559140,t_stdio_file_adapter::write,not planned,the read-only file adapters' write slot (return 0; /OPT:ICF folds it with other `return 0` bodies): never used for resources
+0x005594f0,basic_ostringstream vbase destructor,not planned,compiler-generated stream plumbing of the missing-resource reporters (the text is a std::string here)
+0x0055eda0,TRiverPlacementOp::~TRiverPlacementOp,ported,LinePainter (src/h3/rmg/line_painter.h): the compiler's destructor
+0x0055edb0,TRiverOp::getPatternTable,ported,RiverPatterns (src/h3/rmg/line_painter.cpp): one table per operation (no function in Ghidra's export to attribute)
+0x0055edc0,TRiverOp::setTile,ported,RiverView::SetTile (src/h3/rmg/roads_rivers.cpp): LinePainter calls the adapter directly (Diff_RmgGenerate)
+0x0055ee00,TRiverOp::isBlocked,ported,LinePainter::IsBlocked (src/h3/rmg/line_painter.cpp): water (8) and rock (9) (Diff_RmgGenerate)
+0x0055ee30,TRiverOp::getLineType,ported,LinePainter::LineType (src/h3/rmg/line_painter.h): the adapter's GetLineType (Diff_RmgGenerate)
+0x0055f320,TRoadOp::getPatternTable,ported,RoadPatterns (src/h3/rmg/line_painter.cpp): one table per operation (no function in Ghidra's export to attribute)
+0x0055f330,TRoadOp::setLineType,ported,RoadView::SetLineType (src/h3/rmg/roads_rivers.cpp): LinePainter calls the adapter directly (Diff_RmgGenerate)
+0x0055f350,TRoadOp::getTile,ported,RoadView::GetTile (src/h3/rmg/roads_rivers.cpp): LinePainter calls the adapter directly (Diff_RmgGenerate)
+0x0055f390,TRoadOp::getLineType,ported,LinePainter::LineType (src/h3/rmg/line_painter.h): the adapter's GetLineType (Diff_RmgGenerate)
+0x0055f460,TRoadPlacementOp::~TRoadPlacementOp,ported,LinePainter (src/h3/rmg/line_painter.h): the compiler's destructor
+0x005629b0,widget::setVisible,ported,"the widgets' drawn bit set or cleared through sendMessage(WIDGET_SET_STATUS / CLEAR_STATUS, DRAWN) in our windows"
+0x00564de0,type_sacrifice_window::maxCreatures,ported,"MaxCreatures (src/h3/ui/screens/sacrifice_window): a button callback, no function in Ghidra's export (Diff_MapSacrificeWindow)"
+0x00565380,type_sacrifice_window::creatureSliderChange,ported,"SliderChange (src/h3/ui/screens/sacrifice_window): the slider's callback, no function in Ghidra's export (Diff_MapSacrificeWindow)"
+0x00566e90,sample::getSize,ported,"h3::res::SampleSize (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x0056e3d0,type_defeat_hero_quest::questType,ported,"QuestType (src/h3/map/h3m_quests): reached only through the vtable, no function in Ghidra's export to attribute"
+0x0056ebc0,type_monster_quest::questType,ported,"QuestType (src/h3/map/h3m_quests): reached only through the vtable, no function in Ghidra's export to attribute"
+0x005721f0,type_be_hero_quest::questType,ported,"QuestType (src/h3/map/h3m_quests): reached only through the vtable, no function in Ghidra's export to attribute"
+0x00572810,type_belong_to_player_quest::questType,ported,"QuestType (src/h3/map/h3m_quests): reached only through the vtable, no function in Ghidra's export to attribute"
+0x00575750,CSpriteWidget::draw,ported,"SpriteWidget::Draw (src/h3/ui/menu/lobby_popups): reached only through the vtable, no function in Ghidra's export to attribute"
+0x00575a20,CBitmapWidget::draw,ported,"BitmapWidget::Draw (src/h3/ui/menu/lobby_popups): reached only through the vtable, no function in Ghidra's export to attribute"
+0x00577740,processMouse,ported,"ProcessMouse (src/h3/ui/mouse_thread): the thread's start address, no function in Ghidra's export to attribute"
+0x00577880,CGameHeaderInfoMsg::read,ported,"ReadGameHeaderInfoMsg (src/h3/ui/menu/lobby_net.cpp): the flag, the number and the row (NewSMapHeader::load, the raw setup, SavedGameHeader::load)"
+0x00577950,CGameHeaderInfoMsg::write,ported,"BuildGameHeaderInfoMsg (src/h3/ui/menu/lobby_net.cpp): the flag, the number and the row (NewSMapHeader::save, the raw setup, SavedGameHeader::save)"
+0x00577a10,CNewMapHeaderInfoMsg::read,ported,LobbyWindow::OnNewMapHeaderInfo (src/h3/ui/menu/lobby_net.cpp): save::LoadMapHeaderAt at version 42
+0x00577a30,CNewMapHeaderInfoMsg::write,ported,BuildNewMapHeaderInfoMsg (src/h3/ui/menu/lobby_net.cpp): save::SaveMapHeader
+0x00577c90,CNetPlayerHandler::deletePlayer,ported,inlined into LobbyWindow::OnPlayerDroppedMsg (src/h3/ui/menu/lobby_net.cpp): the seat cleared
+0x00579060,CGameHeaderInfoMsg::CGameHeaderInfoMsg,ported,"BuildGameHeaderInfoMsg (src/h3/ui/menu/lobby_net.cpp): the message built from the flag, the number and the row"
+0x00579870,CUpdatePlayerPosMsg::CUpdatePlayerPosMsg,ported,inlined into LobbyWindow::SendPlayerPositions (src/h3/ui/menu/lobby_net.cpp): the seats copied into the message
+0x0057c6d0,textWidget::setText,ported,TextWidget::SetText (src/h3/ui/widgets.h): the std::string assigned
+0x0057c780,SCampaign::getCurrentScenario,ported,"the campaign state's current scenario (src/h3/campaign/campaign_state, src/app/campaign.cpp): scenarios[currentMap]"
+0x0057c790,CNetPlayerHandlerPlayer::CNetPlayerHandlerPlayer,ported,LobbyPlayer's initializers and the record's bytes (src/h3/ui/menu/lobby_net.cpp: OnUpdatePlayerPosMsg)
+0x0057c7d0,sliderChatWindow,ported,LobbyWindow::ChatSliderMoved (src/h3/ui/menu/lobby_net.cpp): a static member the audit does not attribute
+0x0057c990,sliderFileMenu,ported,"LobbyWindow::FileSliderMoved (src/h3/ui/menu/lobby): a slider callback taken by address, no function in Ghidra's export to attribute"
+0x00589190,message::message,ported,Message (src/h3/ui/message.h): the fields' zero initializers
+0x005891b0,CHostWaitDlg::handleMessage,ported,HostWaitDialog::HandleMessage (src/h3/ui/menu/lobby_net.cpp)
+0x00589240,t_map_list_update::t_map_list_update,ported,"MapListUpdate's constructor (NewPlayerUpdateProc's, src/h3/ui/menu/lobby_net.h)"
+0x005894d0,TSingleSelectionWindow::onPingMsg,ported,inlined into LobbyWindow::HandleNetMsg's RS_SETUP_PING arm (src/h3/ui/menu/lobby_net.cpp): CPingResponseMsg with the request's time
+0x0058a780,TSingleSelectionWindow::onGameHeaderInfoInitMsgEx,ported,inlined into LobbyWindow::HandleNetMsg's RS_GAME_HEADER_INFO_INIT_EX arm (src/h3/ui/menu/lobby_net.cpp)
+0x0058aa40,TSingleSelectionWindow::onGameHeaderInfoMsg,ported,LobbyWindow::OnGameHeaderInfoMsg (src/h3/ui/menu/lobby_net.cpp)
+0x0058adf0,TSingleSelectionWindow::isHost,ported,"LobbyWindow::IsHost (src/h3/ui/menu/lobby): a leaf without direct calls, which the audit's call graph does not hold"
+0x0058e2d0,update,ported,"LobbyWindow::UpdateCallback (src/h3/ui/menu/lobby): doModal's callback taken by address, no function in Ghidra's export to attribute"
+0x0058e6c0,CRequestHeroFaceReplyMsg::CRequestHeroFaceReplyMsg,ported,inlined into LobbyWindow::OnRequestHeroFaceMsg (src/h3/ui/menu/lobby_net.cpp): the message built as a LobbyMsg
+0x00596180,slider::~slider,ported,Slider::~Slider (src/h3/ui/widgets.cpp): the picture's and the DEF's references released
+0x00597120,slider::onSetFocus,ported,Slider::OnSetFocus (src/h3/ui/widgets.h): scrolling = 1
+0x00597130,slider::onKillFocus,ported,Slider::OnKillFocus (src/h3/ui/widgets.h): scrolling = 0
+0x0059a830,processMP3Stop,ported,SoundManager::ProcessMp3Stop (src/h3/av/sound_manager): the thread entry over threadStopMP3; Diff_SoundManager
+0x0059c990,TSpellbookWindow::close,ported,the spell book window (src/h3/ui/screens/spellbook): Window::Close
+0x005a2d00,handleSacrificeBeneficiary,ported,"HandleSacrificeBeneficiary (src/h3/combat/human): a doDialog callback, no function in Ghidra's export to attribute"
+0x005a2e90,handleCastSacrifice,ported,"HandleCastSacrifice (src/h3/combat/human): a doDialog callback, no function in Ghidra's export to attribute"
+0x005a3570,handleCastTeleport,ported,"HandleCastTeleport (src/h3/combat/human): a doDialog callback, no function in Ghidra's export to attribute"
+0x005a37d0,handleGetTeleportDestination,ported,"HandleGetTeleportDestination (src/h3/combat/human): a doDialog callback, no function in Ghidra's export to attribute"
+0x005aed20,swapManager::close,ported,HeroMeetingWindow::Close (src/h3/ui/screens/hero_meeting): no function in Ghidra's export to attribute
+0x005b1380,swapManager::isLeftHero,ported,"inlined in the hero meeting window (src/h3/ui/screens/hero_meeting, its module list)"
+0x005b3840,TRmgPatternTerrainRule::hasSpecialBaseFrames,ported,"PatternHasSpecialBaseFrames (src/h3/rmg/terrain_painter): reached only through the vtable (the map editor), no function in Ghidra's export to attribute"
+0x005b3a40,TRmgTableTerrainRule::hasSpecialBaseFrames,ported,"TableHasSpecialBaseFrames (src/h3/rmg/terrain_painter): reached only through the vtable (the map editor), no function in Ghidra's export to attribute"
+0x005b76b0,TPoint<unsigned int>::TPoint(x y),ported,"TilePoint (src/h3/rmg/terrain_painter.h): an aggregate {x, y}; the terrain painter's points (Diff_RmgGenerate)"
+0x005b8ca0,operator<(TPoint TPoint),ported,TerrainPainter's point order (src/h3/rmg/terrain_painter.h: y then x) (Diff_RmgGenerate)
+0x005b9fa0,type_text_slider::onValueChanged,ported,TextSlider::OnValueChanged (src/h3/ui/widgets.cpp): the owner's Refresh(currentState)
+0x005baae0,textEntryWidget::~textEntryWidget,ported,"TextEntry::~TextEntry (src/h3/ui/widgets.cpp): the background's reference released, saveBack a unique_ptr"
+0x005bba50,textEntryWidget::onSetFocus,ported,TextEntry::OnSetFocus (src/h3/ui/widgets.h): SetFocus(true)
+0x005bba60,textEntryWidget::onKillFocus,ported,TextEntry::OnKillFocus (src/h3/ui/widgets.h): SetFocus(false)
+0x005bba70,textEntryWidget::saveBackground,ported,TextEntry::SaveBackground (src/h3/ui/widgets.cpp) (no function in Ghidra's export to attribute)
+0x005bbdd0,TTextResource::~TTextResource,ported,TextFileResource (src/h3/res/loader): the buffer and line offsets are std::vectors
+0x005bbe20,TTextResource::getSize,ported,"h3::res::TextResourceSize (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x005bc160,TSpreadsheetResource::getSize,ported,"h3::res::SpreadsheetResourceSize (src/h3/res/resource_size.h; Diff_ResourceGetSize): vtable slot 2 only"
+0x005bc170,TSpreadsheetResource::~TSpreadsheetResource,ported,TextTableResource (src/h3/res/loader): the rows are std::vectors
+0x005bc1f0,std::vector<std::vector<char*>*>::erase,ported,TextTable's row vector shrinking inside resize (std::vector; re/audit/implicit.csv)
+0x005bc3b0,textWidget::~textWidget,ported,TextWidget::~TextWidget (src/h3/ui/widgets.cpp): the font's reference released
+0x005bc690,textWidget::dim,ported,TextWidget::Dim (src/h3/ui/widgets.h): empty
+0x005bc7e0,textWidget::zBufferDraw,ported,empty in the original; our window manager has no z-buffer pass
+0x005cc8d0,TTextResource::GetText,ported,the text tables' Line(index) (src/h3/res/text): the line by index
+0x005e1600,tradeResourceSlider,ported,"TradeSlider (src/h3/ui/screens/market_window.cpp: town::Slider's rightAmount = state, then update(1)) (no function in Ghidra's export to attribute)"
+0x005e1650,TTradeResourceWindow::~TTradeResourceWindow,ported,MarketWindow (src/h3/ui/screens/market_window): its widgets are owned by the window
+0x005e3670,giveResourceSlider,ported,"TradeSlider (src/h3/ui/screens/market_window.cpp: town::Slider's rightAmount = state, then update(1)) (no function in Ghidra's export to attribute)"
+0x005e36c0,TGiveResourceWindow::~TGiveResourceWindow,ported,MarketWindow (src/h3/ui/screens/market_window): its widgets are owned by the window
+0x005e56c0,TBuyArtifactWindow::~TBuyArtifactWindow,ported,MarketWindow (src/h3/ui/screens/market_window): its widgets are owned by the window
+0x005e7c10,TSellArtifactWindow::~TSellArtifactWindow,ported,MarketWindow (src/h3/ui/screens/market_window): its widgets are owned by the window
+0x005e9c60,sellCreatureSlider,ported,"TradeSlider (src/h3/ui/screens/market_window.cpp: town::Slider's rightAmount = state, then update(1)) (no function in Ghidra's export to attribute)"
+0x005e9cb0,TSellCreatureWindow::~TSellCreatureWindow,ported,MarketWindow (src/h3/ui/screens/market_window): its widgets are owned by the window
+0x005f0e00,type_university_window::cancelClick,ported,CancelClick (src/h3/ui/screens/university_window.cpp) (no function in Ghidra's export to attribute)
+0x005f0ef0,type_university_window::exitClick,ported,ExitClick (src/h3/ui/screens/university_window.cpp) (no function in Ghidra's export to attribute)
+0x005f5030,viewArmyCastSpellHandler,ported,"CastSpellHandler (src/h3/ui/screens/view_army): the cast button's callback, no function in Ghidra's export (Diff_ViewArmyBattle)"
+0x005fbdf0,viewWorldSurfaceHandler,ported,"SurfaceHandler / LevelHandler (src/h3/ui/screens/view_world): a button callback, no function in Ghidra's export"
+0x005fbec0,viewWorldUndergroundHandler,ported,"UndergroundHandler / LevelHandler (src/h3/ui/screens/view_world): a button callback, no function in Ghidra's export"
+0x005fdcb0,TRmgVector::operator+,ported,inlined in Voronoi::BuildVertices / Circumcenter (src/h3/rmg/voronoi.cpp) (Diff_RmgGenerate)
+0x005fdcd0,TRmgVector::operator*,ported,inlined in Voronoi::BuildVertices / Circumcenter (src/h3/rmg/voronoi.cpp) (Diff_RmgGenerate)
+0x005fdcf0,TRmgVector::operator/,ported,inlined in Voronoi::BuildVertices / Circumcenter (src/h3/rmg/voronoi.cpp: signed division) (Diff_RmgGenerate)
+0x005fdd20,operator+(TRmgPoint TRmgVector),ported,inlined in Voronoi::BuildVertices / Circumcenter (src/h3/rmg/voronoi.cpp) (Diff_RmgGenerate)
+0x005fdd40,operator-(TRmgPoint TRmgPoint),ported,"inlined in Voronoi (src/h3/rmg/voronoi.cpp: Orientation, Circumcenter) (Diff_RmgGenerate)"
+0x005fe800,widget::dim,ported,Widget::Dim (src/h3/ui/window.cpp): Darken over the widget's rectangle (no function in Ghidra's export to attribute)
+0x005fe930,widget::processHover,ported,Widget::ProcessHover (src/h3/ui/window.cpp): the parent's HandleWidgetHover (no function in Ghidra's export to attribute)
+0x005ff500,heroWindow::heroWindowHandler,ported,the window manager's dispatch to Window::HandleMessage (src/h3/ui/window.cpp)
+0x005ff8d0,CHeroWindowEx::getRolloverWidget,ported,Window::GetRolloverWidget (src/h3/ui/window.h): nullptr
+0x005ffb20,File::File,not planned,platform: the Win32 file wrapper (winfile)
+0x005ffb60,File::isOpen,ported,"app::File::IsOpen (src/app/win_wrappers.h; Diff_WinFile): File vtable only"
+0x005ffb70,File::close,not planned,platform: the Win32 file wrapper (winfile)
+0x005ffb90,File::deleteFile,not planned,platform: the Win32 file wrapper (winfile)
+0x005ffbc0,File::open,not planned,platform: the Win32 file wrapper (winfile)
+0x005ffc50,File::write,not planned,platform: the Win32 file wrapper (winfile; our file I/O is the CRT and std streams)
+0x005ffc80,File::read,not planned,platform: the Win32 file wrapper (winfile; our file I/O is the CRT and std streams)
+0x005ffcb0,File::seekEnd,ported,"app::File::SeekEnd (src/app/win_wrappers.h; Diff_WinFile): File vtable (getLength calls it through it)"
+0x005ffcd0,File::seekBegin,ported,"app::File::SeekBegin (src/app/win_wrappers.h; Diff_WinFile): File vtable only"
+0x005ffd70,File::getPosition,ported,"app::File::GetPosition (src/app/win_wrappers.h; Diff_WinFile): File vtable (getLength calls it through it)"
+0x005ffd90,File::getLength,not planned,platform: the Win32 file wrapper (winfile)
+0x006003c0,ddRestoreFrontBuffer,not planned,DirectDraw output: the renderer is our own (the screen is the platform layer's)
+0x006005f0,ddCreateSurface,not planned,DirectDraw output: the renderer is our own
+0x006006e0,ddsd,not planned,DirectDraw output: the DirectDraw error text box
+0x006013a0,ddRestoreSurfaces,not planned,DirectDraw output: the renderer is our own
+0x006014e0,initGraphics,not planned,DirectDraw output: the renderer is our own (it only calls ddSetFullScreenStatus)
+0x006014f0,ddInitGraphics,not planned,DirectDraw output: surfaces and the pixel format; the masks are our PixelFormat (ResourceManager::SetPixelFormat is ported)
+0x00601820,appPaint,not planned,DirectDraw output: WM_PAINT's blit of the screen (the platform layer's)
+0x00601890,cleanUpWinGraphics,not planned,DirectDraw output: the renderer is our own
+0x006018a0,ddCleanUpWinGraphics,not planned,DirectDraw output: the renderer is our own
+0x006019a0,setFullScreenStatus,not planned,DirectDraw output: the window / full-screen switch is the platform layer's
+0x00601a00,ddSetFullScreenStatus,not planned,DirectDraw output: the window / full-screen switch is the platform layer's (its RemapGraphics call is ported)
+0x006022d0,heroWindowManager::close,ported,WindowManager (src/h3/ui/window.h): the windows and the screen bitmaps are released by its destructor
+0x00603b10,victorReleaseNothing,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x00604620,victorDestroyLock0,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x00604640,victorDestroyLock1,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x00604660,victorDestroyLock2,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x00604680,victorDestroyLock3,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x006046a0,victorDestroyLock4,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x006046c0,victorDestroyLock5,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x006046e0,victorDestroyLock6,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"
+0x00604700,victorDestroyLock7,not planned,"never called: an entry of g_victorModuleCleanups 0x68d278 only, which nothing in the image reads (decomp-left71); our PCX loader has no locks"

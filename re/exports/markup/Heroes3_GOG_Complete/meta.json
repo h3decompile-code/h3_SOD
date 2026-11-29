@@ -1,0 +1,52 @@
+{
+  "program": "Heroes3_GOG_Complete.exe",
+  "exe_sha256": "47544156309af1c0f6f670a6fea21cc0f13fd610cc6fafd00608dbe78c6f35c1",
+  "image_base": "00400000",
+  "language": "x86:LE:32:default",
+  "compiler": "windows",
+  "blocks": [
+    {
+      "name": "Headers",
+      "start": "00400000",
+      "size": 4096,
+      "sha256": "7818df0da05e0a9e8cbff18a4a2686020fbc364160c7261a2ffbdda64c373599"
+    },
+    {
+      "name": ".text",
+      "start": "00401000",
+      "size": 2330624,
+      "sha256": "8df322755669c098bd28c4413fa95468eaf07f69b6a1233cba935e1e38a25d5e"
+    },
+    {
+      "name": ".rdata",
+      "start": "0063a000",
+      "size": 147456,
+      "sha256": "37facfa8183f2b7611c8c3ea6232dc851e322156269a4ce7a30226231fe307f3"
+    },
+    {
+      "name": ".data",
+      "start": "0065e000",
+      "size": 323168,
+      "sha256": "c4b6ea06a355d4351704ec3cacb55787d57ae1dc72859a281d0234ee653f438b"
+    },
+    {
+      "name": ".rsrc",
+      "start": "006ad000",
+      "size": 36864,
+      "sha256": "fd4e531e0a31197660afddadff8f56ab7be1b09562a1681e23002b49a42ba944"
+    }
+  ],
+  "counts": {
+    "comment": 1027,
+    "comment.skipped.rsrc": 12,
+    "data": 80,
+    "fn": 11515,
+    "fn.signature": 20,
+    "label": 80,
+    "type.enum": 1,
+    "type.funcdef": 10,
+    "type.struct": 73,
+    "type.typedef": 117,
+    "type.union": 5
+  }
+}

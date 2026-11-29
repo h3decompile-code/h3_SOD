@@ -1,0 +1,445 @@
+class,slot,decl,method,ret,args,const
+h3::H3AdventureMgrDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3AdventureMgrDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3AdventureMgrDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3AdventureMgrDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3AdventureMgrDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3AdventureMgrDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3AdventureMgrDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3AdventureMgrDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3AdventureMgrDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3BaseDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3BaseDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3BaseDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3BaseDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3BaseDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3BaseDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3BaseDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3BaseDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3BaseDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3BattleOptionsDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3BattleOptionsDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3BattleOptionsDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3BattleOptionsDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3BattleOptionsDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3BattleOptionsDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3BattleOptionsDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3BattleOptionsDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3BattleOptionsDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3CombatBottomPanel,0,h3::H3DlgBasePanel,vDestroy,h3::H3DlgBasePanel*,char,False
+h3::H3CombatBottomPanel,1,h3::H3DlgBasePanel,vFunc04,void,int,False
+h3::H3CombatBottomPanel,2,h3::H3DlgBasePanel,vFunc08,void,int; int,False
+h3::H3CombatBottomPanel,3,h3::H3DlgBasePanel,vDrawToWindow,void,,False
+h3::H3CombatDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3CombatDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3CombatDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3CombatDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3CombatDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3CombatDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3CombatDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3CombatDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3CombatDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3CombatHeroPanel,0,h3::H3DlgBasePanel,vDestroy,h3::H3DlgBasePanel*,char,False
+h3::H3CombatHeroPanel,1,h3::H3DlgBasePanel,vFunc04,void,int,False
+h3::H3CombatHeroPanel,2,h3::H3DlgBasePanel,vFunc08,void,int; int,False
+h3::H3CombatHeroPanel,3,h3::H3DlgBasePanel,vDrawToWindow,void,,False
+h3::H3CombatMonsterPanel,0,h3::H3DlgBasePanel,vDestroy,h3::H3DlgBasePanel*,char,False
+h3::H3CombatMonsterPanel,1,h3::H3DlgBasePanel,vFunc04,void,int,False
+h3::H3CombatMonsterPanel,2,h3::H3DlgBasePanel,vFunc08,void,int; int,False
+h3::H3CombatMonsterPanel,3,h3::H3DlgBasePanel,vDrawToWindow,void,,False
+h3::H3CreatureInfoDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3CreatureInfoDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3CreatureInfoDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3CreatureInfoDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3CreatureInfoDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3CreatureInfoDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3CreatureInfoDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3CreatureInfoDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3CreatureInfoDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3CreatureInfoDlg,9,h3::H3ExtendedDlg,vDialogProc,int,h3::H3Msg&,False
+h3::H3CreatureInfoDlg,10,h3::H3ExtendedDlg,vOnMouseMove,char,int; int,False
+h3::H3CreatureInfoDlg,11,h3::H3ExtendedDlg,vOnRightClick,char,int,False
+h3::H3CreatureInfoDlg,12,h3::H3ExtendedDlg,vOnLeftClick,char,int; char&,False
+h3::H3CreatureInfoDlg,13,h3::H3ExtendedDlg,vGetStatusBar,h3::H3DlgTextPcx*,,False
+h3::H3CreatureInfoDlg,14,h3::H3NetworkDlg,vEndDialogOnTimeExpired,int,h3::H3Msg&,False
+h3::H3Dlg,0,h3::H3Dlg,vDestroy,h3::H3Dlg*,,False
+h3::H3Dlg,1,h3::H3Dlg,vShow,int,int; char,False
+h3::H3Dlg,2,h3::H3Dlg,vHide,int,char,False
+h3::H3Dlg,3,h3::H3Dlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3Dlg,4,h3::H3Dlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3Dlg,5,h3::H3Dlg,vRedraw,char,char; int; int,False
+h3::H3Dlg,6,h3::H3Dlg,vShowAndRun,int,char,False
+h3::H3Dlg,7,h3::H3Dlg,vInitiateItems,int,,False
+h3::H3Dlg,8,h3::H3Dlg,vActivateItems,int,char,False
+h3::H3Dlg,9,h3::H3Dlg,vDialogProc,int,h3::H3Msg&,False
+h3::H3Dlg,10,h3::H3Dlg,vOnMouseMove,char,int; int,False
+h3::H3Dlg,11,h3::H3Dlg,vOnRightClick,char,int,False
+h3::H3Dlg,12,h3::H3Dlg,vOnLeftClick,char,int; char&,False
+h3::H3Dlg,13,h3::H3Dlg,vGetStatusBar,h3::H3DlgTextPcx*,,False
+h3::H3Dlg,14,h3::H3Dlg,vEndDialogOnTimeExpired,int,h3::H3Msg&,False
+h3::H3Dlg,15,h3::H3Dlg,OnOK,void,,False
+h3::H3Dlg,16,h3::H3Dlg,OnCancel,void,,False
+h3::H3Dlg,17,h3::H3Dlg,OnClose,void,int,False
+h3::H3Dlg,18,h3::H3Dlg,OnCreate,int,,False
+h3::H3Dlg,19,h3::H3Dlg,DialogProc,int,h3::H3Msg&,False
+h3::H3Dlg,20,h3::H3Dlg,OnLeftClick,int,int; h3::H3Msg&,False
+h3::H3Dlg,21,h3::H3Dlg,OnLeftClickOutside,int,,False
+h3::H3Dlg,22,h3::H3Dlg,OnRightClick,int,h3::H3DlgItem*,False
+h3::H3Dlg,23,h3::H3Dlg,OnRightClickOutside,int,,False
+h3::H3Dlg,24,h3::H3Dlg,OnMouseWheel,int,int,False
+h3::H3Dlg,25,h3::H3Dlg,OnWheelButton,int,h3::H3DlgItem*,False
+h3::H3Dlg,26,h3::H3Dlg,OnMouseHover,,,
+h3::H3Dlg,27,h3::H3Dlg,OnMouseHover,,,
+h3::H3Dlg,28,h3::H3Dlg,OnKeyPress,int,h3::NH3VKey::eVirtualKeys; h3::NH3Messages::NMessageMsgFlag::eMessageMsgFlag,False
+h3::H3Dlg,29,h3::H3Dlg,OnKeyHeld,int,h3::NH3VKey::eVirtualKeys; h3::NH3Messages::NMessageMsgFlag::eMessageMsgFlag,False
+h3::H3Dlg,30,h3::H3Dlg,OnDoubleClick,int,int; h3::H3Msg&,False
+h3::H3Dlg,31,h3::H3Dlg,OnNotify,int,h3::H3DlgItem*; h3::H3Msg&,False
+h3::H3DlgBasePanel,0,h3::H3DlgBasePanel,vDestroy,h3::H3DlgBasePanel*,char,False
+h3::H3DlgBasePanel,1,h3::H3DlgBasePanel,vFunc04,void,int,False
+h3::H3DlgBasePanel,2,h3::H3DlgBasePanel,vFunc08,void,int; int,False
+h3::H3DlgBasePanel,3,h3::H3DlgBasePanel,vDrawToWindow,void,,False
+h3::H3DlgCaptionButton,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgCaptionButton,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgCaptionButton,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgCaptionButton,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgCaptionButton,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgCaptionButton,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgCaptionButton,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgCaptionButton,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgCaptionButton,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgCaptionButton,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgCaptionButton,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgCaptionButton,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgCaptionButton,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgCustomButton,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgCustomButton,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgCustomButton,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgCustomButton,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgCustomButton,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgCustomButton,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgCustomButton,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgCustomButton,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgCustomButton,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgCustomButton,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgCustomButton,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgCustomButton,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgCustomButton,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgDef,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgDef,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgDef,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgDef,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgDef,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgDef,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgDef,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgDef,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgDef,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgDef,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgDef,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgDef,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgDef,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgDef,13,h3::H3DlgDef,vNullSub2,char,int; int,False
+h3::H3DlgDefButton,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgDefButton,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgDefButton,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgDefButton,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgDefButton,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgDefButton,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgDefButton,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgDefButton,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgDefButton,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgDefButton,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgDefButton,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgDefButton,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgDefButton,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgEdit,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgEdit,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgEdit,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgEdit,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgEdit,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgEdit,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgEdit,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgEdit,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgEdit,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgEdit,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgEdit,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgEdit,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgEdit,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgEdit,13,h3::H3DlgText,vSetText,void,char const*,True
+h3::H3DlgEdit,14,h3::H3DlgEdit,vSetFocus,void,char,True
+h3::H3DlgEdit,15,h3::H3DlgEdit,vProcessKey,int,h3::H3Msg&,False
+h3::H3DlgEdit,16,h3::H3DlgEdit,vIsTabEscEnter,char,h3::H3Msg&,True
+h3::H3DlgEdit,17,h3::H3DlgEdit,vLoadPcx16Special,void,char,True
+h3::H3DlgEdit,18,h3::H3DlgEdit,vPcx16FromBuffer,void,,True
+h3::H3DlgFrame,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgFrame,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgFrame,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgFrame,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgFrame,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgFrame,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgFrame,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgFrame,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgFrame,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgFrame,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgFrame,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgFrame,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgFrame,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgFrame,13,h3::H3DlgFrame,vNullSub2,char,int; int,False
+h3::H3DlgHintBar,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgHintBar,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgHintBar,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgHintBar,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgHintBar,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgHintBar,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgHintBar,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgHintBar,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgHintBar,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgHintBar,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgHintBar,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgHintBar,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgHintBar,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgHintBar,13,h3::H3DlgText,vSetText,void,char const*,True
+h3::H3DlgItem,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgItem,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgItem,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgItem,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgItem,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgItem,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgItem,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgItem,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgItem,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgItem,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgItem,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgItem,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgItem,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgPcx,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgPcx,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgPcx,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgPcx,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgPcx,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgPcx,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgPcx,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgPcx,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgPcx,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgPcx,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgPcx,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgPcx,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgPcx,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgPcx,13,h3::H3DlgPcx,vNullSub2,char,int; int,False
+h3::H3DlgPcx16,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgPcx16,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgPcx16,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgPcx16,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgPcx16,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgPcx16,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgPcx16,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgPcx16,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgPcx16,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgPcx16,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgPcx16,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgPcx16,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgPcx16,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgPcx16,13,h3::H3DlgPcx16,vNullSub2,char,int; int,False
+h3::H3DlgScrollableText,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgScrollableText,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgScrollableText,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgScrollableText,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgScrollableText,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgScrollableText,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgScrollableText,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgScrollableText,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgScrollableText,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgScrollableText,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgScrollableText,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgScrollableText,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgScrollableText,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgScrollbar,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgScrollbar,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgScrollbar,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgScrollbar,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgScrollbar,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgScrollbar,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgScrollbar,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgScrollbar,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgScrollbar,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgScrollbar,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgScrollbar,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgScrollbar,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgScrollbar,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgScrollbar,13,h3::H3DlgScrollbar,vSetTickCount,void,int,True
+h3::H3DlgScrollbar,14,h3::H3DlgScrollbar,vChangeTickPosition,void,int,False
+h3::H3DlgScrollbar,15,h3::H3DlgScrollbar,vDecreaseTickPosition,void,int,False
+h3::H3DlgScrollbar,16,h3::H3DlgScrollbar,vScrollCallOwner,void,,True
+h3::H3DlgText,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgText,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgText,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgText,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgText,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgText,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgText,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgText,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgText,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgText,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgText,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgText,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgText,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgText,13,h3::H3DlgText,vSetText,void,char const*,True
+h3::H3DlgTextPcx,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgTextPcx,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgTextPcx,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgTextPcx,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgTextPcx,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgTextPcx,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgTextPcx,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgTextPcx,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgTextPcx,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgTextPcx,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgTextPcx,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgTextPcx,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgTextPcx,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgTextPcx,13,h3::H3DlgText,vSetText,void,char const*,True
+h3::H3DlgTextScrollbar,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgTextScrollbar,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgTextScrollbar,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgTextScrollbar,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgTextScrollbar,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgTextScrollbar,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgTextScrollbar,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgTextScrollbar,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgTextScrollbar,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgTextScrollbar,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgTextScrollbar,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgTextScrollbar,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgTextScrollbar,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgTextScrollbar,13,h3::H3DlgScrollbar,vSetTickCount,void,int,True
+h3::H3DlgTextScrollbar,14,h3::H3DlgScrollbar,vChangeTickPosition,void,int,False
+h3::H3DlgTextScrollbar,15,h3::H3DlgScrollbar,vDecreaseTickPosition,void,int,False
+h3::H3DlgTextScrollbar,16,h3::H3DlgScrollbar,vScrollCallOwner,void,,True
+h3::H3DlgTransparentItem,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3DlgTransparentItem,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3DlgTransparentItem,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3DlgTransparentItem,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3DlgTransparentItem,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3DlgTransparentItem,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3DlgTransparentItem,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3DlgTransparentItem,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3DlgTransparentItem,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3DlgTransparentItem,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3DlgTransparentItem,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3DlgTransparentItem,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3DlgTransparentItem,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3DlgTransparentItem,13,h3::H3DlgTransparentItem,vNullSub2,char,int; int,False
+h3::H3ExtendedDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3ExtendedDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3ExtendedDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3ExtendedDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3ExtendedDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3ExtendedDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3ExtendedDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3ExtendedDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3ExtendedDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3ExtendedDlg,9,h3::H3ExtendedDlg,vDialogProc,int,h3::H3Msg&,False
+h3::H3ExtendedDlg,10,h3::H3ExtendedDlg,vOnMouseMove,char,int; int,False
+h3::H3ExtendedDlg,11,h3::H3ExtendedDlg,vOnRightClick,char,int,False
+h3::H3ExtendedDlg,12,h3::H3ExtendedDlg,vOnLeftClick,char,int; char&,False
+h3::H3ExtendedDlg,13,h3::H3ExtendedDlg,vGetStatusBar,h3::H3DlgTextPcx*,,False
+h3::H3HiScoreDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3HiScoreDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3HiScoreDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3HiScoreDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3HiScoreDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3HiScoreDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3HiScoreDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3HiScoreDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3HiScoreDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3NetworkDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3NetworkDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3NetworkDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3NetworkDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3NetworkDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3NetworkDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3NetworkDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3NetworkDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3NetworkDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3NetworkDlg,9,h3::H3ExtendedDlg,vDialogProc,int,h3::H3Msg&,False
+h3::H3NetworkDlg,10,h3::H3ExtendedDlg,vOnMouseMove,char,int; int,False
+h3::H3NetworkDlg,11,h3::H3ExtendedDlg,vOnRightClick,char,int,False
+h3::H3NetworkDlg,12,h3::H3ExtendedDlg,vOnLeftClick,char,int; char&,False
+h3::H3NetworkDlg,13,h3::H3ExtendedDlg,vGetStatusBar,h3::H3DlgTextPcx*,,False
+h3::H3NetworkDlg,14,h3::H3NetworkDlg,vEndDialogOnTimeExpired,int,h3::H3Msg&,False
+h3::H3OracleDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3OracleDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3OracleDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3OracleDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3OracleDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3OracleDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3OracleDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3OracleDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3OracleDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3OracleDlg,9,h3::H3ExtendedDlg,vDialogProc,int,h3::H3Msg&,False
+h3::H3OracleDlg,10,h3::H3ExtendedDlg,vOnMouseMove,char,int; int,False
+h3::H3OracleDlg,11,h3::H3ExtendedDlg,vOnRightClick,char,int,False
+h3::H3OracleDlg,12,h3::H3ExtendedDlg,vOnLeftClick,char,int; char&,False
+h3::H3OracleDlg,13,h3::H3ExtendedDlg,vGetStatusBar,h3::H3DlgTextPcx*,,False
+h3::H3OracleDlg,14,h3::H3NetworkDlg,vEndDialogOnTimeExpired,int,h3::H3Msg&,False
+h3::H3ResourceBarPanel,0,h3::H3DlgBasePanel,vDestroy,h3::H3DlgBasePanel*,char,False
+h3::H3ResourceBarPanel,1,h3::H3DlgBasePanel,vFunc04,void,int,False
+h3::H3ResourceBarPanel,2,h3::H3DlgBasePanel,vFunc08,void,int; int,False
+h3::H3ResourceBarPanel,3,h3::H3DlgBasePanel,vDrawToWindow,void,,False
+h3::H3ScreenchatEdit,0,h3::H3DlgItem,vDestroy,h3::H3DlgItem*,char,False
+h3::H3ScreenchatEdit,1,h3::H3DlgItem,vInitiate,int,short; h3::H3BaseDlg*,False
+h3::H3ScreenchatEdit,2,h3::H3DlgItem,vProcessMsg,int,h3::H3Msg&,False
+h3::H3ScreenchatEdit,3,h3::H3DlgItem,vDrawPcx8,void,unsigned short*; unsigned short,False
+h3::H3ScreenchatEdit,4,h3::H3DlgItem,vDrawToWindow,void,,False
+h3::H3ScreenchatEdit,5,h3::H3DlgItem,vGetHeight,int,,True
+h3::H3ScreenchatEdit,6,h3::H3DlgItem,vGetWidth,int,,True
+h3::H3ScreenchatEdit,7,h3::H3DlgItem,vCallParent,void,,True
+h3::H3ScreenchatEdit,8,h3::H3DlgItem,vDarkenArea,void,,True
+h3::H3ScreenchatEdit,9,h3::H3DlgItem,vEnable,void,char,False
+h3::H3ScreenchatEdit,10,h3::H3DlgItem,vGetFocus,void,,False
+h3::H3ScreenchatEdit,11,h3::H3DlgItem,vLoseFocus,void,,False
+h3::H3ScreenchatEdit,12,h3::H3DlgItem,vNullsub,void,int,True
+h3::H3ScreenchatEdit,13,h3::H3DlgText,vSetText,void,char const*,True
+h3::H3ScreenchatEdit,14,h3::H3DlgEdit,vSetFocus,void,char,True
+h3::H3ScreenchatEdit,15,h3::H3DlgEdit,vProcessKey,int,h3::H3Msg&,False
+h3::H3ScreenchatEdit,16,h3::H3DlgEdit,vIsTabEscEnter,char,h3::H3Msg&,True
+h3::H3ScreenchatEdit,17,h3::H3DlgEdit,vLoadPcx16Special,void,char,True
+h3::H3ScreenchatEdit,18,h3::H3DlgEdit,vPcx16FromBuffer,void,,True
+h3::H3SelectScenarioDialog,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3SelectScenarioDialog,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3SelectScenarioDialog,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3SelectScenarioDialog,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3SelectScenarioDialog,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3SelectScenarioDialog,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3SelectScenarioDialog,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3SelectScenarioDialog,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3SelectScenarioDialog,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::H3SelectScenarioDialog,9,h3::H3ExtendedDlg,vDialogProc,int,h3::H3Msg&,False
+h3::H3SelectScenarioDialog,10,h3::H3ExtendedDlg,vOnMouseMove,char,int; int,False
+h3::H3SelectScenarioDialog,11,h3::H3ExtendedDlg,vOnRightClick,char,int,False
+h3::H3SelectScenarioDialog,12,h3::H3ExtendedDlg,vOnLeftClick,char,int; char&,False
+h3::H3SelectScenarioDialog,13,h3::H3ExtendedDlg,vGetStatusBar,h3::H3DlgTextPcx*,,False
+h3::H3SelectScenarioDialog,14,h3::H3NetworkDlg,vEndDialogOnTimeExpired,int,h3::H3Msg&,False
+h3::H3TownDialog,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::H3TownDialog,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::H3TownDialog,2,h3::H3BaseDlg,vHide,int,char,False
+h3::H3TownDialog,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::H3TownDialog,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::H3TownDialog,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::H3TownDialog,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::H3TownDialog,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::H3TownDialog,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::HDDlg,0,h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,,False
+h3::HDDlg,1,h3::H3BaseDlg,vShow,int,int; char,False
+h3::HDDlg,2,h3::H3BaseDlg,vHide,int,char,False
+h3::HDDlg,3,h3::H3BaseDlg,vPreProcess,int,h3::H3Msg&,False
+h3::HDDlg,4,h3::H3BaseDlg,vParentActivate_10,void,h3::H3DlgItem*,False
+h3::HDDlg,5,h3::H3BaseDlg,vRedraw,char,char; int; int,False
+h3::HDDlg,6,h3::H3BaseDlg,vShowAndRun,int,char,False
+h3::HDDlg,7,h3::H3BaseDlg,vInitiateItems,int,,False
+h3::HDDlg,8,h3::H3BaseDlg,vActivateItems,int,char,False
+h3::HDDlg,9,h3::H3ExtendedDlg,vDialogProc,int,h3::H3Msg&,False
+h3::HDDlg,10,h3::H3ExtendedDlg,vOnMouseMove,char,int; int,False
+h3::HDDlg,11,h3::H3ExtendedDlg,vOnRightClick,char,int,False
+h3::HDDlg,12,h3::H3ExtendedDlg,vOnLeftClick,char,int; char&,False
+h3::HDDlg,13,h3::H3ExtendedDlg,vGetStatusBar,h3::H3DlgTextPcx*,,False
+h3::HDDlg,14,h3::H3NetworkDlg,vEndDialogOnTimeExpired,int,h3::H3Msg&,False

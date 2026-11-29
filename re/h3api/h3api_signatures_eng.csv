@@ -1,0 +1,336 @@
+address,name,rus_address,convention,ret,args,argnames,nsites,conflict,source
+0x00404130,H3String::Init,0x004040f0,__thiscall,void,h3::H3String*; int,this; ,1,False,H3API.hpp:26036
+0x00404180,H3String::Assign,0x00404140,__thiscall,h3::H3String&,h3::H3String*; char const*; unsigned int,this; mes; len,1,False,H3API.hpp:26105
+0x00404b80,H3String::Realloc,0x00404ba0,__thiscall,int,h3::H3String*; unsigned int,this; new_size,1,False,H3API.hpp:25929
+0x00405da0,H3MapItem::GetUniversity,0x00405dc0,__stdcall,h3::H3University*,h3::H3MapItem*,this,1,False,H3API.hpp:20142
+0x004086d0,H3MainSetup::GetMapItem,0x00408730,__thiscall,h3::H3MapItem*,h3::H3MainSetup*; int; int; int,this; x; y; z,2,False,H3API.hpp:29827
+0x0040b0b0,H3AdventureManager::UpdateHintMessage,0x0040b110,__thiscall,char,h3::H3AdventureManager*; h3::H3MapItem*; unsigned char; unsigned char; unsigned char,this; ; ; ; ,1,False,H3API.hpp:30600
+0x0040e2c0,H3AdventureManager::SimulateMouseOver,0x0040e3c0,__thiscall,int,h3::H3AdventureManager*; int; int,this; x; y,1,False,H3API.hpp:30592
+0x00412b30,H3AdventureManager::GetMapItem,0x00412c30,__thiscall,h3::H3MapItem*,h3::H3AdventureManager*; unsigned int,this; mixedPos,2,False,H3API.hpp:30522
+0x00417380,H3AdventureManager::FullUpdate,0x004174b0,__thiscall,void,h3::H3AdventureManager*; int; int,this; ; ,1,False,H3API.hpp:30554
+0x00417540,H3AdventureManager::MobilizeHero,0x00417670,__thiscall,void,h3::H3AdventureManager*; int; int; int,this; ; ; ,1,False,H3API.hpp:30558
+0x004175e0,H3AdventureManager::DemobilizeHero,0x00417710,__thiscall,void,h3::H3AdventureManager*; int; int,this; ; ,1,False,H3API.hpp:30562
+0x00418d30,H3AdventureManager::MakeHeroPath,0x00418e60,__thiscall,void,h3::H3AdventureManager*; int; int; int,this; ; ; ,1,False,H3API.hpp:30574
+0x00419210,H3Position::H3Position,0x00419340,__thiscall,h3::H3Position&,h3::H3Position*; short; short; signed char,this; x; y; z,1,False,H3API.hpp:25391
+0x00419400,H3AdventureManager::MovementCalculationsMouse,0x00419530,__thiscall,void,h3::H3AdventureManager*; unsigned int,this; mixedPosition,2,False,H3API.hpp:30566
+0x0041b080,H3Dlg::vDestroy,0x0041b1b0,__thiscall,void,h3::H3Dlg*,this,1,False,H3API.hpp:28897
+0x0041b0f0,H3Dlg::vEndDialogOnTimeExpired,0x0041b220,__thiscall,int,h3::H3Dlg*; h3::H3Msg*,this; msg,1,False,H3API.hpp:28950
+0x0041b120,H3BaseDlg::DefaultProc,0x0041b250,__thiscall,int,h3::H3BaseDlg*; h3::H3Msg*,this; msg,1,False,H3API.hpp:28313
+0x0041b2a0,H3String::Append_0041B2A0,0x0041b400,__thiscall,h3::H3String&,h3::H3String*; char const*; unsigned int,this; mes; len,1,False,H3API.hpp:26168
+0x00424880,H3SimulatedCombat::DeleteCreatures,0x00424750,__thiscall,void,h3::H3SimulatedCombat*; int,this; ,1,False,H3API.hpp:20800
+0x00427650,H3Hero::GetPower,0x00427520,__thiscall,int,h3::H3Hero const*,this,1,False,H3API.hpp:30282
+0x0042ecc0,H3Pathfinder::GetPathNode,0x0042eb90,__thiscall,h3::H3PathNode*,h3::H3Pathfinder*; unsigned int; int,this; mixed_position; ,1,False,H3API.hpp:20752
+0x0042ed80,H3Main::GetMapItem,0x0042ec50,__thiscall,h3::H3MapItem*,h3::H3Main*; unsigned int,this; mixedPosition,1,False,H3API.hpp:29767
+0x004305a0,H3Town::IsBuildingBuilt,0x00430470,__thiscall,int,h3::H3Town const*; int; int,this; id; ,1,False,H3API.hpp:31387
+0x004317d0,H3Main::GetHero,0x004316a0,__thiscall,h3::H3Hero*,h3::H3Main*; int,this; id,1,False,H3API.hpp:29779
+0x0043fe60,H3CombatCreature::GetSide,0x004406e0,__thiscall,int,h3::H3CombatCreature const*,this,1,False,H3API.hpp:25804
+0x00440220,H3CombatCreature::ApplyAfterHitSpell,0x00440aa0,__thiscall,char,h3::H3CombatCreature*; h3::H3CombatCreature*,this; defender,1,False,H3API.hpp:25828
+0x004408e0,H3CombatCreature::ApplyAfterHitAbility,0x00441160,__thiscall,void,h3::H3CombatCreature*; h3::H3CombatCreature*; int; int; int,this; defender; damage; killed; totalDefenderHp,1,False,H3API.hpp:25832
+0x004423b0,H3CombatCreature::GetOwner,0x00442c30,__thiscall,h3::H3Hero*,h3::H3CombatCreature const*,this,1,False,H3API.hpp:25808
+0x00443db0,H3CombatCreature::ApplyPhysicalDamage,0x00444630,__thiscall,int,h3::H3CombatCreature*; int,this; amount,1,False,H3API.hpp:25820
+0x00444610,H3CombatCreature::ApplySpell,0x00444e90,__thiscall,void,h3::H3CombatCreature*; int; int; int; h3::H3Hero*,this; spellId; spellPower; schoolLevel; hero,1,False,H3API.hpp:25824
+0x00445a30,H3CombatCreature::MoveToHex,0x004462b0,__thiscall,char,h3::H3CombatCreature*; int; int,this; hexId; ,1,False,H3API.hpp:25844
+0x00446350,H3CombatCreature::GetY,0x00446bd0,__thiscall,int,h3::H3CombatCreature const*,this,1,False,H3API.hpp:25856
+0x00446380,H3CombatCreature::GetX,0x00446c00,__thiscall,int,h3::H3CombatCreature const*,this,1,False,H3API.hpp:25852
+0x004463c0,H3CombatCreature::GetSecondSquare,0x00446c40,__thiscall,int,h3::H3CombatCreature const*,this,1,False,H3API.hpp:25745
+0x004470f0,H3CombatCreature::CanCastSpellAtEmptyHex,0x00447970,__thiscall,int,h3::H3CombatCreature const*; int,this; hexId,1,False,H3API.hpp:25840
+0x004477a0,H3CombatCreature::CanReceiveSpell,0x00448020,__fastcall,char,int; h3::H3CombatCreature const*,spellId; this,1,False,H3API.hpp:25836
+0x00447d00,H3CombatCreature::UseEnchanters,0x00448580,__thiscall,char,h3::H3CombatCreature*,this,1,False,H3API.hpp:25848
+0x00448510,H3CombatCreature::MagicMirrorEffect,0x00448d90,__thiscall,int,h3::H3CombatCreature const*,this,1,False,H3API.hpp:25816
+0x004489f0,H3CombatCreature::GetStackSpeed,0x00449270,__thiscall,int,h3::H3CombatCreature const*,this,1,False,H3API.hpp:25749
+0x00449370,H3Army::HasCreatures,0x00449c00,__thiscall,int,h3::H3Army*,this,1,False,H3API.hpp:27274
+0x0044a750,H3Army::H3Army,0x0044afe0,__thiscall,h3::H3Army&,h3::H3Army*,this,2,True,H3API.hpp:27217
+0x0044a770,H3Army::ClearAndGive,0x0044b000,__thiscall,void,h3::H3Army*; int; int,this; type; count,1,False,H3API.hpp:27286
+0x0044a7f0,H3Army::IsUndeadArmy,0x0044b080,__thiscall,char,h3::H3Army*,this,1,False,H3API.hpp:27290
+0x0044a830,H3Army::Clear,0x0044b0c0,__thiscall,void,h3::H3Army*; int,this; stack,1,False,H3API.hpp:27282
+0x0044a850,H3Army::HasCreatureType,0x0044b0e0,__thiscall,char,h3::H3Army*; int,this; cre,1,False,H3API.hpp:27270
+0x0044a880,H3Army::NumberAlignments,0x0044b110,__thiscall,int,h3::H3Army*; signed char (*)[9],this; towns,1,False,H3API.hpp:27294
+0x0044a950,H3Army::GetArmyValue,0x0044b1e0,__thiscall,int,h3::H3Army*,this,1,False,H3API.hpp:27298
+0x0044a990,H3Army::GetStackCount,0x0044b220,__thiscall,int,h3::H3Army*,this,1,False,H3API.hpp:27262
+0x0044a9b0,H3Army::AddStack,0x0044b240,__thiscall,int,h3::H3Army*; int; int; int,this; type; amount; slot,1,False,H3API.hpp:27225
+0x0044aa70,H3Army::GetCreaturesCount,0x0044b300,__thiscall,int,h3::H3Army*,this,1,False,H3API.hpp:27266
+0x0044aab0,H3Creature::GroupName,0x0044b340,__fastcall,char const*,int; int,amount; text_variant,1,False,H3API.hpp:27437
+0x0044b180,H3Hero::GetRealSpellDamage,0x0044ba10,__fastcall,int,int; int; int,dmg; spell_id; ,1,False,H3API.hpp:30166
+0x0044dcf0,H3LoadedPcx16::Destroy,0x0044e5c0,__thiscall,void,h3::H3LoadedPcx16*; int,this; destroy_buffer,1,False,H3API.hpp:21331
+0x0044dd20,H3LoadedPcx16::Construct,0x0044e5f0,__thiscall,h3::H3LoadedPcx16*,h3::H3LoadedPcx16*; char const*; int; int,this; name; width; height,1,False,H3API.hpp:21308
+0x0044df80,H3LoadedPcx16::DrawToPcx16,0x0044e850,__thiscall,void,h3::H3LoadedPcx16*; int; int; int; int; unsigned char*; int; int; int; int; int; int,this; srcX; srcY; width; height; ; x; y; ; ; ; transparent,1,False,H3API.hpp:21312
+0x0044e0c0,H3LoadedPcx16::CopyRegion,0x0044e990,__thiscall,void,h3::H3LoadedPcx16*; unsigned char*; int; int; int; int; int,this; ; x; y; ; ; ,1,False,H3API.hpp:21304
+0x0044e2c0,H3LoadedPcx16::DrawShadow,0x0044eb90,__thiscall,void,h3::H3LoadedPcx16*; int; int; int; int,this; x; y; dw; dh,1,False,H3API.hpp:21335
+0x0044e610,H3LoadedPcx16::AdjustHueSaturation,0x0044eee0,__thiscall,void,h3::H3LoadedPcx16*; int; int; int; int; float; float,this; x; y; w; h; hue; saturation,1,False,H3API.hpp:21510
+0x0044ea20,H3LoadedPcx24::Construct,0x0044f2f0,__thiscall,h3::H3LoadedPcx24*,h3::H3LoadedPcx24*; char const*; int; int; unsigned char*; unsigned int,this; name; width; height; data; dataSize,1,False,H3API.hpp:21790
+0x0044ece0,H3LoadedPcx24::DrawToPcx16,0x0044f410,__thiscall,void,h3::H3LoadedPcx24*; int; int; int; int; unsigned char*; int; int; int; int; int,this; srcX; srcY; width; height; ; dst_x; dst_y; ; ; ,1,False,H3API.hpp:21794
+0x0044fa80,H3LoadedPcx::DrawToPcx16,0x0044ff50,__thiscall,void,h3::H3LoadedPcx*; int; int; int; int; h3::H3LoadedPcx16*; int; int; int,this; srcX; srcY; dx; dy; dest; destX; destY; skip_transparent_colors,2,False,H3API.hpp:21109
+0x0044fbe0,H3DlgTransparentItem::Create,0x004500c0,__thiscall,h3::H3DlgTransparentItem*,h3::H3DlgTransparentItem*; int; int; int; int; int; int,d; x; y; width; height; id; ,1,False,H3API.hpp:28281
+0x0044fe00,H3DlgFrame::Create,0x004502f0,__thiscall,h3::H3DlgFrame*,h3::H3DlgFrame*; int; int; int; int; int; unsigned short; int,f; x; y; width; height; id; color; ,1,False,H3API.hpp:27690
+0x0044ffa0,H3DlgPcx::Create,0x00450490,__thiscall,h3::H3DlgPcx*,h3::H3DlgPcx*; int; int; int; int; int; char const*; int,p; x; y; width; height; id; pcxName; ,1,False,H3API.hpp:28058
+0x004501d0,H3DlgItem::ColorToPlayer,0x004506e0,__thiscall,void,h3::H3DlgItem*; signed char,this; player,2,True,H3API.hpp:28017
+0x00450340,H3DlgPcx16::Create,0x00450850,__thiscall,h3::H3DlgPcx16*,h3::H3DlgPcx16*; int; int; int; int; int; char const*; int,p; x; y; width; height; id; pcxName; ,1,False,H3API.hpp:28099
+0x00455bd0,H3DlgDefButton::Create,0x004560b0,__thiscall,h3::H3DlgDefButton*,h3::H3DlgDefButton*; int; int; int; int; int; char const*; int; int; int; int; int,b; x; y; width; height; id; defName; frame; clickFrame; closeDialog; hotkey; ,1,False,H3API.hpp:27610
+0x00456730,H3DlgCaptionButton::Create,0x00456c10,__thiscall,h3::H3DlgCaptionButton*,h3::H3DlgCaptionButton*; int; int; int; int; int; char const*; char const*; char const*; int; int; int; int; int; int,b; x; y; width; height; id; defName; text; font; frame; group; closeDialog; hotkey; ; color,1,False,H3API.hpp:27468
+0x00456a10,H3DlgCustomButton::Create,0x00456ef0,__thiscall,h3::H3DlgCustomButton*,h3::H3DlgCustomButton*; int; int; int; int; int; char const*; int (__fastcall*)(h3::H3Msg*); int; int,b; x; y; width; height; id; defName; customProc; frame; clickFrame,1,False,H3API.hpp:27489
+0x00464380,H3CombatManager::SquareAtCoordinates,0x00464930,__thiscall,int,h3::H3CombatManager const*; int; int,this; x; y,1,False,H3API.hpp:30689
+0x00464c60,H3CombatManager::NextCreatureToMove,0x00465210,__thiscall,int,h3::H3CombatManager*; int,this; ,1,False,H3API.hpp:30701
+0x00465410,H3CombatManager::IsBattleOver,0x004659c0,__thiscall,char,h3::H3CombatManager*,this,1,False,H3API.hpp:30709
+0x00468440,H3CombatCreature::ShowStatsDialog,0x004689f0,__thiscall,void,h3::H3CombatManager*; h3::H3CombatCreature const*; int,; this; right_click,1,False,H3API.hpp:25800
+0x00468570,H3CombatManager::ApplyAnimationToLastHitArmy,0x00468b20,__thiscall,char,h3::H3CombatManager*; int; int,this; animationIndex; resetAnimationWhenDone,1,False,H3API.hpp:30713
+0x00468f80,H3CombatManager::WinBattle,0x00469530,__thiscall,void,h3::H3CombatManager*; int,this; ,1,False,H3API.hpp:30673
+0x00469670,H3CombatManager::ReportDamageDone,0x00469c20,__thiscall,void,h3::H3CombatManager*; char const*; int; int; h3::H3CombatCreature*; int,this; attackerName; numAttackers; damageDone; target; killedCount,1,False,H3API.hpp:30752
+0x00469b00,H3CombatManager::AddNecromancyRaisedCreature,0x0046a0b0,__thiscall,void,h3::H3CombatManager*; int,this; side,1,False,H3API.hpp:30717
+0x0046a080,H3CombatManager::IsHiddenBattle,0x0046a630,__thiscall,char,h3::H3CombatManager*,this,1,False,H3API.hpp:30705
+0x004729d0,H3CombatDlg::ShowHint,0x00473030,__thiscall,void,h3::H3CombatDlg*; char const*; char; int,this; hint; add_to_log; ,2,True,H3API.hpp:28688
+0x00477550,H3CombatManager::SimulateMouseAtHex,0x00477bb0,__thiscall,void,h3::H3CombatManager*; int,this; hex_id,1,False,H3API.hpp:30665
+0x00479a30,H3CombatManager::SummonCreature,0x0047a090,__thiscall,h3::H3CombatCreature*,h3::H3CombatManager*; int; int; int; int; int; int,this; side; creatureId; amount; position; redrawAnimation; redraw,1,False,H3API.hpp:30768
+0x0047aa50,H3Creature::HasUpgrade,0x0047b0d0,__thiscall,char,int,id,2,False,H3API.hpp:20008
+0x0047aad0,H3Creature::GetUpgrade,0x0047b150,__thiscall,int,int,id,2,False,H3API.hpp:20009
+0x0047b240,H3LoadedDef::Init,0x0047b8c0,__thiscall,void,h3::H3LoadedDef*; char const*; unsigned int; unsigned int; unsigned int,this; name; type; width; height,1,False,H3API.hpp:21093
+0x0047b410,H3LoadedDef::AddDefGroup,0x0047ba90,__thiscall,void,h3::H3LoadedDef*; unsigned int; unsigned int,this; group_id; frames_in_group,1,False,H3API.hpp:21085
+0x0047b480,H3LoadedDef::AddFrameToGroup,0x0047bb00,__thiscall,void,h3::H3LoadedDef*; unsigned int; h3::H3DefFrame*,this; group_id; frame,1,False,H3API.hpp:21089
+0x0047ba90,H3LoadedDef::DrawTransparent,0x0047c110,__thiscall,void,h3::H3LoadedDef*; int; int; int; int; int; int; unsigned char*; int; int; int; int; int; int; int,this; group; frame; xFromRight; yFromBottom; widthDEF; heightDEF; ; x; y; ; ; ; mirror; transparent,1,False,H3API.hpp:21070
+0x0047be90,H3DefFrame::DrawToPcx16,0x0047c510,__thiscall,void,h3::H3DefFrame*; int; int; int; int; unsigned char*; int; int; int; int; int; h3::H3Palette565*; int; int,this; src_x; src_y; src_width; src_height; ; dst_x; dst_y; ; ; ; palette565; mirror; do_not_use_special_colors,1,False,H3API.hpp:20982
+0x004858b0,H3GzInflateBufFile::Read,0x00485f00,__fastcall,h3::H3String*,h3::H3String*; h3::H3GzInflateBufFile*,string; this,1,False,H3API.hpp:30097
+0x00491640,H3Msg::CloseDialog,0x00491890,__stdcall,int,h3::H3Msg*,this,1,False,H3API.hpp:29360
+0x00493fc0,H3CombatManager::Refresh,0x00494210,__thiscall,void,h3::H3CombatManager*; int; int; int; int; int; int,this; redrawScreen; ; ; timeDelay; redrawBackground; ,1,False,H3API.hpp:30725
+0x00495770,H3CombatManager::RefreshCreatures,0x004959c0,__thiscall,void,h3::H3CombatManager*,this,1,False,H3API.hpp:30729
+0x004963c0,H3CombatManager::PlayMagicAnimation,0x00496610,__thiscall,void,h3::H3CombatManager*; int; h3::H3CombatCreature*; int; char,this; id; target; timeStep; show_hit,1,False,H3API.hpp:30748
+0x004a7230,H3Hero::HasSimilarCreature,0x004a7360,__fastcall,int,h3::H3Hero*; int,this; id,1,False,H3API.hpp:30266
+0x004a7330,H3Diplomacy::GetPowerFactor,0x004a7460,__stdcall,int,float,k,1,False,H3API.hpp:31310
+0x004b0770,H3ExecutiveMgr::StartManager,0x004b0840,__thiscall,void,h3::H3ExecutiveMgr*; h3::H3Manager*,this; mgr,1,False,H3API.hpp:30830
+0x004b0880,H3ExecutiveMgr::AddManager,0x004b0950,__thiscall,int,h3::H3ExecutiveMgr*; h3::H3Manager*; int,this; mgr; order,1,False,H3API.hpp:30826
+0x004b0950,H3ExecutiveMgr::RemoveManager,0x004b0a20,__thiscall,void,h3::H3ExecutiveMgr*; h3::H3Manager*,this; mgr,1,False,H3API.hpp:30822
+0x004b1620,H3Hero::GetMovementCost,0x004b16f0,__fastcall,int,h3::H3Hero*; int; unsigned int; int,this; orientation; mixedPos; movement,1,False,H3API.hpp:30219
+0x004b51f0,H3LoadedPcx16::TextDraw,0x004b52d0,__thiscall,void,h3::H3Font*; char const*; h3::H3LoadedPcx16*; int; int; int; int; h3::NH3Dlg::NTextColor::eTextColor; h3::NH3Dlg::NTextAlignment::eTextAlignment; int,font; text; this; x; y; width; height; colorIndex; alignment; ,1,False,H3API.hpp:21731
+0x004b5580,H3Font::GetLinesCountInText,0x004b5670,__thiscall,int,h3::H3Font*; char const*; int,this; str; width,1,False,H3API.hpp:20991
+0x004b56f0,H3Font::GetMaxLineWidth,0x004b57e0,__thiscall,int,h3::H3Font*; char const*,this; str,1,False,H3API.hpp:20995
+0x004b5770,H3Font::GetMaxWordWidth,0x004b5860,__thiscall,int,h3::H3Font*; char const*,this; str,1,False,H3API.hpp:20999
+0x004b58f0,H3Font::SplitTextIntoLines,0x004b59e0,__thiscall,void,h3::H3Font*; char const*; int; h3::H3Vector<h3::H3String>*,this; text; textWidth; stringVector,1,False,H3API.hpp:21003
+0x004b5ca0,H3String::Append_004B5CA0,0x004b5d90,__thiscall,h3::H3String&,h3::H3String*; int; char,this; count; ch,1,False,H3API.hpp:26201
+0x004bb650,H3GzFile::ReadString16,0x004bb750,__fastcall,int,h3::H3GzFile*; h3::H3String*,this; string,1,False,H3API.hpp:30059
+0x004bb820,H3GzFile::WriteString16,0x004bb920,__fastcall,unsigned int,h3::H3GzFile*; h3::H3String const*,this; string,1,False,H3API.hpp:30073
+0x004beb60,H3Main::SaveGame,0x004bec60,__thiscall,void,h3::H3Main*; char const*; int; int; int; int,this; save_name; ; ; ; ,1,False,H3API.hpp:29791
+0x004c5cd0,H3GzFile::Read,0x004c5dd0,__fastcall,int,h3::H3GzFile*; h3::H3String*,this; string,1,False,H3API.hpp:30063
+0x004c6910,H3Hero::ShowCreatureDialog,0x004c6a10,__thiscall,void,h3::H3Main*; h3::H3Army*; int; h3::H3Hero*; int; int; int; int; int,; army; slot; this; ; ; ; ; rightClick,1,False,H3API.hpp:30302
+0x004c9190,H3Main::GetRandomArtifactOfLevel,0x004c9290,__thiscall,int,h3::H3Main*; int,this; level,1,False,H3API.hpp:29787
+0x004c9550,H3Main::PlaceObjectOnMap,0x004c9650,__thiscall,void,h3::H3Main*; int; int; int; int; int; int,this; x; y; z; type; subtype; setup,1,False,H3API.hpp:29795
+0x004c9650,H3Main::RefreshMapItemAppearrance,0x004c9750,__thiscall,void,h3::H3Main*; h3::H3MapItem*,this; mi,2,False,H3API.hpp:29799
+0x004ce600,H3Main::IsHuman,0x004ce700,__thiscall,char,h3::H3Main*; int,this; player_id,1,False,H3API.hpp:29807
+0x004ce670,H3Main::GetPlayer,0x004ce770,__thiscall,h3::H3Player*,h3::H3Main*,this,1,False,H3API.hpp:29771
+0x004ce6e0,H3Main::GetPlayerID,0x004ce7e0,__thiscall,int,h3::H3Main*,this,1,False,H3API.hpp:29775
+0x004ce950,H3Network::Multiplayer,0x004cea50,__stdcall,char,,,1,False,H3API.hpp:29872
+0x004d15f0,H3MainSetup::AddObjectAttribute,0x004d13c0,__thiscall,void,h3::H3Vector<h3::H3ObjectAttributes>*; h3::H3ObjectAttributes*; int; h3::H3ObjectAttributes*,list; ; ; oa,1,False,H3API.hpp:29838
+0x004d6eb0,H3GzFile::H3GzFile,0x004d6bc0,__thiscall,h3::H3GzFile&,h3::H3GzFile*; char const*; char const*,this; file_name; mode,1,False,H3API.hpp:30051
+0x004d6fc0,H3GzFile::~H3GzFile,0x004d6cd0,__thiscall,void,h3::H3GzFile*,this,1,False,H3API.hpp:30055
+0x004d7840,H3Hero::Show,0x004d7550,__thiscall,void,h3::H3Hero*; h3::NH3Objects::NObjectTypes::eObjectTypes; int,this; ; id,1,False,H3API.hpp:30401
+0x004d7950,H3Hero::Hide,0x004d7660,__thiscall,void,h3::H3Hero*,this,1,False,H3API.hpp:30397
+0x004d91e0,H3Hero::GetHeroClassName,0x004d8ef0,__thiscall,char const*,h3::H3Hero*,this,1,False,H3API.hpp:30270
+0x004d9460,H3Hero::WearsArtifact,0x004d9170,__thiscall,int,h3::H3Hero*; int,this; id,1,False,H3API.hpp:30258
+0x004d9540,H3Hero::RemoveSpellPointsAndRefresh,0x004d9250,__thiscall,void,h3::H3Hero*; unsigned short,this; spellPoints,1,False,H3API.hpp:30389
+0x004d9840,H3Hero::UpdateAvailableSpell,0x004d9550,__thiscall,void,h3::H3Hero*,this,1,False,H3API.hpp:30393
+0x004dc1a0,H3Hero::BuildCombinationArtifact,0x004dbeb0,__thiscall,void,h3::H3Hero*; int; int,this; combo_id; ,1,False,H3API.hpp:30183
+0x004e1a70,H3Hero::ShowDialog,0x004e1780,__fastcall,void,int; int; int; int,id; dismissable; not_in_town; right_click,2,True,H3API.hpp:30274
+0x004e2540,H3Hero::LearnSecondarySkill,0x004e2250,__thiscall,void,h3::H3Hero*; int; int,this; id; increase,1,False,H3API.hpp:30145
+0x004e27c0,H3Hero::CanPlaceArtifact,0x004e24d0,__thiscall,char,h3::H3Hero const*; int; int,this; id; slot,1,False,H3API.hpp:30290
+0x004e2ab0,H3Hero::CanReplaceArtifact,0x004e27b0,__thiscall,char,h3::H3Hero const*; int; int,this; id; slot,1,False,H3API.hpp:30286
+0x004e2c70,H3Hero::GiveArtifact_004E2C70,0x004e2970,__thiscall,void,h3::H3Hero*; h3::H3Artifact const*; int,this; art; slot,1,False,H3API.hpp:30133
+0x004e2e40,H3Hero::RemoveArtifact,0x004e2b40,__thiscall,void,h3::H3Hero*; int,this; slot,1,False,H3API.hpp:30294
+0x004e2fc0,H3Hero::RemoveBackpackArtifact,0x004e2cc0,__thiscall,void,h3::H3Hero*; int,this; slot,1,False,H3API.hpp:30298
+0x004e3200,H3Hero::GiveBackpackArtifact,0x004e2f00,__thiscall,void,h3::H3Hero*; h3::H3Artifact const*; int,this; art; index,1,False,H3API.hpp:30141
+0x004e32e0,H3Hero::GiveArtifact_004E32E0,0x004e2fe0,__thiscall,void,h3::H3Hero*; h3::H3Artifact const*; int; int,this; art; ; ,1,False,H3API.hpp:30137
+0x004e3930,H3Hero::GetLuckBonus,0x004e3610,__thiscall,int,h3::H3Hero const*; h3::H3Hero*; char; char,this; enemy_hero; is_cursed_ground; clamp_value,1,False,H3API.hpp:30421
+0x004e3c20,H3Hero::GetMoraleBonus,0x004e3900,__thiscall,int,h3::H3Hero const*; h3::H3Hero*; char; char,this; enemy_hero; is_cursed_ground; clamp_value,1,False,H3API.hpp:30426
+0x004e3ed0,H3Hero::GetNecromancyCreatureId,0x004e3bb0,__thiscall,h3::NH3Creatures::eCreatures,h3::H3Hero const*,this,1,False,H3API.hpp:30406
+0x004e3f40,H3Hero::GetNecromancyPower,0x004e3c20,__thiscall,float,h3::H3Hero const*; char,this; clamp_value,1,False,H3API.hpp:30411
+0x004e41b0,H3Hero::GetSpellPointsRestored,0x004e3e90,__thiscall,int,h3::H3Hero const*,this,1,False,H3API.hpp:30416
+0x004e42e0,H3Hero::GetScoutingRadius,0x004e3fc0,__thiscall,int,h3::H3Hero const*,this,1,False,H3API.hpp:30431
+0x004e43d0,H3Hero::GetArcheryPower,0x004e40b0,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30436
+0x004e4520,H3Hero::GetOffensePower,0x004e4200,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30441
+0x004e4580,H3Hero::GetArmorerPower,0x004e4260,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30446
+0x004e4600,H3Hero::GetGeneratedGold,0x004e42e0,__thiscall,int,h3::H3Hero const*,this,1,False,H3API.hpp:30451
+0x004e4690,H3Hero::GetEagleEyePower,0x004e4370,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30456
+0x004e47f0,H3Hero::GetDiplomacyPower,0x004e44d0,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30461
+0x004e4950,H3Hero::GetResistancePower,0x004e4630,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30466
+0x004e4ab0,H3Hero::GetLearningPower,0x004e4790,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30471
+0x004e4b20,H3Hero::GetIntelligencePower,0x004e4800,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30476
+0x004e4b90,H3Hero::GetFirstAidPower,0x004e4870,__thiscall,float,h3::H3Hero const*,this,1,False,H3API.hpp:30481
+0x004e4c00,H3Hero::MaxLandMovement,0x004e48e0,__thiscall,int,h3::H3Hero*; int,this; ,2,False,H3API.hpp:30121
+0x004e5000,H3Hero::CalcMaxMovement,0x004e4ce0,__thiscall,int,h3::H3Hero*,this,1,False,H3API.hpp:30129
+0x004e5130,H3Hero::GetSpecialTerrain,0x004e4e10,__thiscall,int,h3::H3Hero*,this,1,False,H3API.hpp:30171
+0x004e5210,H3Hero::GetSpecialSpellTerrain,0x004e4ef0,__thiscall,int,h3::H3Hero*,this,1,False,H3API.hpp:30175
+0x004e52f0,H3Hero::GetSpellExpertise,0x004e4fd0,__thiscall,int,h3::H3Hero*; int; int,this; spell_id; special_terrain,1,False,H3API.hpp:30149
+0x004e54b0,H3Hero::CalculateSpellCost,0x004e5190,__thiscall,int,h3::H3Hero*; int; h3::H3Army*; int,this; spell; opponentArmy; specialTerrain,1,False,H3API.hpp:30381
+0x004e59d0,H3Hero::GetSorceryEffect,0x004e56b0,__thiscall,int,h3::H3Hero*; int; int; h3::H3CombatCreature*,this; spell_id; base_damage; mon,1,False,H3API.hpp:30161
+0x004e5f50,H3Hero::CanFlyOnTile,0x004e5c30,__thiscall,char,h3::H3Hero*,this,1,False,H3API.hpp:30215
+0x004e6260,H3Hero::GetSpellSpecialtyEffect,0x004e5f40,__thiscall,int,h3::H3Hero*; int; int; int,this; spell_id; creature_level; base_damage,1,False,H3API.hpp:30157
+0x004e6800,Clamp,0x004e64e0,__fastcall,int&,int*; int*; int*,min_value; value; max_value,1,False,H3API.hpp:25635
+0x004e7230,H3CombatSquare::GetCreature,0x004e6f10,__thiscall,h3::H3CombatCreature*,h3::H3CombatSquare*,this,1,False,H3API.hpp:25877
+0x004e9070,H3HiScoreManager::ResetScores,0x004e8d50,__thiscall,void,h3::H3HiScoreManager*,this,1,False,H3API.hpp:30839
+0x004e91d0,H3HiScoreDlg::Show,0x004e8eb0,__stdcall,void,,,1,False,H3API.hpp:29280
+0x004ea800,H3DlgDef::Create,0x004ea510,__thiscall,h3::H3DlgDef*,h3::H3DlgDef*; int; int; int; int; int; char const*; int; int; int; int; int,d; x; y; width; height; id; defName; frame; secondFrame; mirror; closeDialog; ,1,False,H3API.hpp:27522
+0x004ecd00,H3InputManager::AddMouseOverMessage,0x004eca00,__thiscall,void,h3::H3InputManager*,this,1,False,H3API.hpp:30852
+0x004f6c00,H3Messagebox::show,0x004f6920,__fastcall,void,char const*; int; int; int; int; int; int; int; int; int; int; int,text; ; ; ; ; value; ; ; ; ; ; ,2,False,H3API.hpp:29477
+0x004f7d20,H3Messagebox::display,0x004f7a40,__fastcall,void,char const*; h3::H3Vector<h3::H3PictureCategories> const*; int; int; int,text; images; ; ; timeout,1,False,H3API.hpp:29486
+0x004f8070,H3TileVision::GetTile,0x004f7d90,__fastcall,h3::H3TileVision&,int; int; int,x; y; z,1,False,H3API.hpp:20686
+0x004f8980,WaitFor,0x004f86a0,__thiscall,void,unsigned long,milliseconds,1,False,H3API.hpp:25627
+0x004faca0,H3Lod::LoadFileFromLod,0x004fa9c0,__thiscall,h3::H3LodItem*,_iobuf**; char const*,filePosition; file,1,False,H3API.hpp:21834
+0x004faf30,H3Lod::Load,0x004fac50,__thiscall,int,_iobuf**; char const*; int,filePosition; fileName; ,1,False,H3API.hpp:21826
+0x004fb100,H3Lod::FindFileInLod,0x004fae20,__thiscall,char,_iobuf**; char const*,filePosition; file,1,False,H3API.hpp:21830
+0x004fd0f0,H3MapItem::GetEntrance,0x004fce10,__thiscall,h3::H3MapItem*,h3::H3MapItem*,this,1,False,H3API.hpp:20146
+0x00505880,H3MainSetup::DrawItem,0x00505570,__thiscall,void,h3::H3MainSetup*; h3::H3MapItem*; h3::H3ObjectDraw*,this; mitem; draw,1,False,H3API.hpp:29832
+0x0050b3c0,H3Random::MultiplayerRandom,0x0050b090,__fastcall,int,int; int,min_value; max_value,1,False,H3API.hpp:33459
+0x0050c8d0,H3IndexVector::H3IndexVector,0x0050c5a0,__thiscall,h3::H3IndexVector*,h3::H3IndexVector*; int; int,this; min_num; max_num,1,False,H3API.hpp:27144
+0x0050c930,H3IndexVector::ChooseRandom,0x0050c600,__thiscall,int,h3::H3IndexVector*,this,1,False,H3API.hpp:27152
+0x0050cea0,H3MouseManager::SetCursor,0x0050cb60,__thiscall,void,h3::H3MouseManager*; int; h3::NH3Mouse::NMouseCursorType::eMouseCursorType,this; frame; type,2,True,H3API.hpp:30881
+0x0050d700,H3POINT::GetCursorPosition,0x0050d3c0,__stdcall,void,int*; int*,x; y,1,False,H3API.hpp:25345
+0x0050d7b0,H3MouseManager::TurnOn,0x0050d470,__thiscall,void,h3::H3MouseManager*; int,this; ,2,False,H3API.hpp:30865
+0x00522b40,H3Palette565::Initiate,0x00522980,__thiscall,h3::H3Palette565*,h3::H3Palette565*,this,1,False,H3API.hpp:21874
+0x00522bc0,H3BasePalette565::InitiateFromPalette888,0x00522a00,__thiscall,void,h3::H3BasePalette565*; h3::H3BasePalette888 const*; int; int; int; int; int; int,this; palette; ; ; ; ; ; ,1,False,H3API.hpp:24475
+0x00522dd0,H3Palette565::CopyPalette,0x00522c10,__thiscall,void,h3::H3Palette565*; h3::H3BasePalette565 const*,this; source,3,True,H3API.hpp:21884
+0x00522e30,H3BasePalette565::~H3BasePalette565,0x00522c70,__thiscall,void,h3::H3BasePalette565*,this,1,False,H3API.hpp:24500
+0x00522e40,H3Palette565::RotateColors,0x00522c80,__thiscall,void,h3::H3Palette565*; int; int; int,this; min_index; max_index; count,2,True,H3API.hpp:21870
+0x00523320,H3Palette888::Initiate,0x00523160,__thiscall,h3::H3Palette888*,h3::H3Palette888*,this,1,False,H3API.hpp:21925
+0x005233f0,H3Palette888::Init,0x00523230,__thiscall,void,h3::H3Palette888*; h3::H3BasePalette888 const*,this; palette,1,False,H3API.hpp:21937
+0x00523450,H3BasePalette888::~H3BasePalette888,0x00523290,__thiscall,void,h3::H3BasePalette888*,this,1,False,H3API.hpp:24537
+0x00524280,H3CombatCreature::HexRelativePosition,0x005240c0,__thiscall,int,h3::H3CombatCreature const*; int; int,this; considered_hex; relative_orientation,1,False,H3API.hpp:25753
+0x00537dd0,H3RmgMap::GetMapItem,0x00537c30,__thiscall,h3::H3RmgMapItem*,h3::H3RmgMap*; int; int; int,this; x; y; z,1,False,H3API.hpp:31133
+0x00538000,H3RmgRandomMapGenerator::H3RmgRandomMapGenerator,0x00537e60,__thiscall,h3::H3RmgRandomMapGenerator*,h3::H3RmgRandomMapGenerator*; int; int; int; int; int; int; int; int; int; void*; int,this; ; ; ; ; ; ; ; ; ; progress; ,1,False,H3API.hpp:31258
+0x005382e0,H3RmgRandomMapGenerator::~H3RmgRandomMapGenerator,0x00538140,__thiscall,void,h3::H3RmgRandomMapGenerator*,this,1,False,H3API.hpp:31269
+0x00549e20,H3RmgRandomMapGenerator::GenerateMap,0x00549c80,__thiscall,char,h3::H3RmgRandomMapGenerator*,this,1,False,H3API.hpp:31273
+0x0054b0e0,H3RmgRandomMapGenerator::WriteMap,0x0054af40,__thiscall,char,h3::H3RmgRandomMapGenerator*; h3::H3GzFile*,this; stream,1,False,H3API.hpp:31277
+0x00551750,H3RecruitMgr::initialize_00551750,0x00551830,__thiscall,h3::H3RecruitMgr&,h3::H3RecruitMgr*; h3::H3Army*; char; int; short*; int; short*; int; short*; int; short*,this; army; is_summoning_portal; type0; amount0; type1; amount1; type2; amount2; type3; amount3,1,False,H3API.hpp:30967
+0x00551860,H3RecruitMgr::initialize_00551860,0x00551940,__thiscall,h3::H3RecruitMgr&,h3::H3RecruitMgr*; h3::H3Hero*; int; short*; int; short*; int; short*; int; short*,this; hero; type0; amount0; type1; amount1; type2; amount2; type3; amount3,1,False,H3API.hpp:30973
+0x00553c40,H3ScreenChat::Show,0x00553d20,__cdecl,void,h3::H3ScreenChat*; char const*; char const*,this; ; text,1,False,H3API.hpp:29666
+0x005541b0,H3ScreenChat::CheckExpiry,0x00554290,__thiscall,char,h3::H3ScreenChat*,this,1,False,H3API.hpp:29651
+0x005541f0,H3ScreenChat::CheckTimeUpdate,0x005542d0,__thiscall,void,h3::H3ScreenChat*,this,1,False,H3API.hpp:29674
+0x00554450,H3ScreenChat::SetCurrentTime,0x00554530,__thiscall,void,h3::H3ScreenChat*,this,1,False,H3API.hpp:29678
+0x005544b0,H3ScreenChat::Clear,0x00554590,__thiscall,void,h3::H3ScreenChat*,this,1,False,H3API.hpp:29655
+0x00554bb0,H3Network::SendMessageToPlayer,0x00554ca0,__fastcall,void,char const*; int,text; player_id,1,False,H3API.hpp:29877
+0x00558970,H3ResourceItem::InitiateResource,0x00558b80,__thiscall,h3::H3ResourceItem*,h3::H3ResourceItem*; char const*; int,this; name; type,1,False,H3API.hpp:24423
+0x00559420,H3Lod::Create,0x00559620,__thiscall,h3::H3Lod*,h3::H3Lod*; char const*,this; fileName,1,False,H3API.hpp:21818
+0x00559460,H3Lod::Destroy,0x00559660,__thiscall,void,h3::H3Lod*,this,1,False,H3API.hpp:21822
+0x0055aa10,H3LoadedPcx::Load,0x0055af40,__thiscall,h3::H3LoadedPcx*,char const*,name,1,False,H3API.hpp:21156
+0x0055b1e0,H3LoadedPcx16::Load,0x0055b4b0,__thiscall,h3::H3LoadedPcx16*,char const*,name,1,False,H3API.hpp:21316
+0x0055b5f0,H3Palette565::Load,0x0055b870,__thiscall,h3::H3Palette565*,char const*,name,1,False,H3API.hpp:21913
+0x0055bd10,H3Font::Load,0x0055bdf0,__thiscall,h3::H3Font*,char const*,name,1,False,H3API.hpp:21011
+0x0055bda0,H3TextFile::Load,0x0055be80,__thiscall,h3::H3TextFile*,char const*,name,1,False,H3API.hpp:24631
+0x0055c2b0,H3TextTable::Load,0x0055c190,__thiscall,h3::H3TextTable*,char const*,name,1,False,H3API.hpp:24663
+0x0055c930,H3WavFile::Load,0x0055c710,__thiscall,h3::H3WavFile*,char const*,name,1,False,H3API.hpp:24722
+0x0055c9c0,H3LoadedDef::Load,0x0055c7a0,__thiscall,h3::H3LoadedDef*,char const*,name,1,False,H3API.hpp:21023
+0x0055ddf0,H3ResourceManager::AddItem,0x0055db80,__thiscall,`public: void __thiscall h3::H3ResourceManager::AddItem(h3::H3ResourceItem*)'::`2'::returnValues&,h3::H3ResourceManager*; `public: void __thiscall h3::H3ResourceManager::AddItem(h3::H3ResourceItem*)'::`2'::returnValues*; h3::H3ResourceItemData*,this; retValues; res,1,False,H3API.hpp:24584
+0x0055df20,H3ResourceManager::RemoveItem,0x0055dcb0,__thiscall,void,"h3::H3ResourceManager*; h3::H3Set<h3::H3ResourceItemData,6940164>::Node**; h3::H3Set<h3::H3ResourceItemData,6940164>::Node*",this; temp; node,1,False,H3API.hpp:24589
+0x005761c0,H3TownAlignmentDlg::H3TownAlignmentDlg_005761C0,0x00575e80,__thiscall,char,h3::H3TownAlignmentDlg*; h3::H3LoadedDef*; int; int,this; def; frame; town,1,False,H3API.hpp:29705
+0x00584820,H3SelectScenarioDialog::Redraw,0x00584510,__thiscall,void,h3::H3SelectScenarioDialog*,this,1,False,H3API.hpp:29694
+0x005857d0,H3SelectScenarioDialog::UpdateForSelectedScenario,0x00585450,__thiscall,void,h3::H3SelectScenarioDialog*; int; char,this; index; redraw,1,False,H3API.hpp:29690
+0x00596340,H3DlgScrollbar::loadButton,0x005964c0,__thiscall,void,h3::H3DlgScrollbar*; char const*,this; buttonName,1,False,H3API.hpp:28158
+0x005963c0,H3DlgScrollbar::Create,0x00596540,__thiscall,h3::H3DlgScrollbar*,"h3::H3DlgScrollbar*; int; int; int; int; int; int; void (__fastcall*)(int,h3::H3BaseDlg*); int; int; int",s; x; y; width; height; id; ticksCount; scrollbarProc; isBlue; stepSize; arrowsEnabled,1,False,H3API.hpp:28167
+0x00597aa0,H3Dlg::H3Dlg,0x00597c30,__stdcall,void,,,1,False,H3API.hpp:28714
+0x00597b50,H3Dlg::~H3Dlg_00597B50,0x00597ce0,__stdcall,void,,,1,False,H3API.hpp:28731
+0x0059a180,H3AdventureManager::StopSound,0x0059a310,__thiscall,void,h3::H3AdventureManager*; void*,this; ,1,False,H3API.hpp:30608
+0x0059a510,H3SoundManager::ClickSound,0x0059a6a0,__thiscall,void,h3::H3SoundManager*; h3::H3WavFile*,this; button_wav,2,False,H3API.hpp:30988
+0x0059a770,H3SoundManager::PlaySoundByFileAsync,0x0059a900,__fastcall,__int64,char const*,wav_name,1,False,H3API.hpp:31022
+0x0059a7c0,H3SoundManager::PlaySoundAndWait,0x0059a950,__thiscall,void,int; h3::H3WavFile*; void*,milliseconds; wav; ,1,False,H3API.hpp:31012
+0x0059a890,H3SoundManager::PlaySoundAsync,0x0059aa20,__fastcall,void,char const*; int; int,wav_name; duration; ,1,False,H3API.hpp:31017
+0x0059e360,H3Spell::SingleTarget,0x0059e4f0,__fastcall,char,int; int,id; expertise,1,False,H3API.hpp:30025
+0x0059ef60,H3CombatManager::LoadSpell,0x0059f0c0,__thiscall,void,h3::H3CombatManager*; int; int,this; spell_id; ,1,False,H3API.hpp:30677
+0x005a0140,H3CombatManager::CastSpell,0x005a0280,__thiscall,void,h3::H3CombatManager*; int; int; int; int; int; int,this; spell_id; hex_ix; cast_type_012; hex2_ix; skill_level; spell_power,1,False,H3API.hpp:30681
+0x005a3cd0,H3CombatManager::CanCastSpellAtCoord,0x005a3e10,__thiscall,char,h3::H3CombatManager*; int; int; int; int; int; int,this; spell_id; spell_expertise; coordinates; currentActiveSide; ; ,1,False,H3API.hpp:30669
+0x005a3fd0,H3CombatManager::GetResurrectionTarget,0x005a4110,__thiscall,h3::H3CombatCreature*,h3::H3CombatManager*; int; int; int,this; currentActiveSide; coordinate; caster_kind,1,False,H3API.hpp:30693
+0x005a4150,H3CombatManager::GetSummonDemonTarget,0x005a4290,__thiscall,h3::H3CombatCreature*,h3::H3CombatManager*; int; int,this; side; coordinate,1,False,H3API.hpp:30772
+0x005a4260,H3CombatManager::GetAnimateDeadTarget,0x005a43a0,__thiscall,h3::H3CombatCreature*,h3::H3CombatManager*; int; int,this; currentActiveSide; coordinate,1,False,H3API.hpp:30697
+0x005a5f30,H3CombatManager::DrawRay,0x005a6070,__thiscall,void,h3::H3CombatManager*; int; int; int; int; int; int; int; int; int; unsigned short; int; int; int; int; int; int; int,this; redraw; startX; startY; dstX; dstY; allowBranches; randomnessRange; startThickness; endThickness; color565; amplitude; arching; rayStraightness; smoothness; pathRandomness; timeDelay; ,1,False,H3API.hpp:30784
+0x005a6ad0,H3CombatManager::AnimateMassSpell,0x005a6c10,__thiscall,void,h3::H3CombatManager*; char (*)[20]; int; char,this; massSpellTarget; animation_id; affects_both_sides,1,False,H3API.hpp:30792
+0x005a76a0,H3CombatManager::RaiseDemon,0x005a77e0,__thiscall,void,h3::H3CombatManager*; h3::H3CombatCreature*; h3::H3CombatCreature*,this; caster; target,1,False,H3API.hpp:30776
+0x005a7870,H3CombatManager::ResurrectTarget,0x005a79b0,__thiscall,void,h3::H3CombatManager*; h3::H3CombatCreature*; int; int,this; target; hitPoints; isTemporary,1,False,H3API.hpp:30760
+0x005a7bf0,H3CombatManager::CalculateSpellDamageOnTarget,0x005a7d30,__thiscall,int,h3::H3CombatManager*; int; int; h3::H3Hero*; h3::H3Hero*; h3::H3CombatCreature*; int,this; damage; spellId; atkHero; defHero; target; showLog,1,False,H3API.hpp:30764
+0x005a7ec0,H3CombatCreature::GetProtectiveSpellEffect,0x005a8000,__stdcall,int,int; int; h3::H3CombatCreature const*,damage; spellID; this,1,False,H3API.hpp:25812
+0x005a8950,H3CombatManager::ShouldCastSpellAfterHit,0x005a8a90,__thiscall,char,h3::H3CombatManager*; int; int; h3::H3CombatCreature*; int; int,this; spellId; side; target; ; ,2,False,H3API.hpp:30756
+0x005aa090,H3GarrisonInterface::Redraw,0x005aa1d0,__thiscall,void,h3::H3GarrisonInterface*; int,this; selected_slot,1,False,H3API.hpp:29739
+0x005aa370,H3GarrisonInterface::DrawHero,0x005aa4b0,__thiscall,void,h3::H3GarrisonInterface*; int,this; hero_picture,1,False,H3API.hpp:29731
+0x005aa540,H3GarrisonInterface::DrawCreature,0x005aa680,__thiscall,void,h3::H3GarrisonInterface*; int; int,this; index; creature_portrait_index,1,False,H3API.hpp:29735
+0x005aa7b0,H3DlgBasePanel::AddItem,0x005aa8f0,__thiscall,h3::H3DlgItem*,h3::H3DlgBasePanel*; h3::H3DlgItem*; int,this; item; ,1,False,H3API.hpp:29201
+0x005aa870,H3DlgBasePanel::backupScreen,0x005aa9b0,__thiscall,void,h3::H3DlgBasePanel*,this,1,False,H3API.hpp:29186
+0x005aa920,H3DlgBasePanel::restoreBackupScreen,0x005aaa60,__thiscall,void,h3::H3DlgBasePanel*,this,1,False,H3API.hpp:29190
+0x005ae900,H3SwapManager::UpdateLuckMorale,0x005aea00,__thiscall,void,h3::H3SwapManager*,this,1,False,H3API.hpp:31038
+0x005b1200,H3SwapManager::RefreshDialog,0x005b12c0,__thiscall,void,h3::H3SwapManager*,this,1,False,H3API.hpp:31042
+0x005ba360,H3DlgScrollableText::Create,0x005ba400,__thiscall,h3::H3DlgScrollableText*,h3::H3DlgScrollableText*; char const*; int; int; int; int; char const*; int; int,s; text; x; y; width; height; font; color; isBlue,1,False,H3API.hpp:28149
+0x005bacd0,H3DlgEdit::Create,0x005bad80,__thiscall,h3::H3DlgEdit*,h3::H3DlgEdit*; int; int; int; int; int; char const*; char const*; int; int; char const*; int; int; int; int; int; int,e; x; y; width; height; maxLength; text; fontName; color; align; pcxName; ; id; ; hasBorder; borderX; borderY,1,False,H3API.hpp:27637
+0x005bc6a0,H3DlgText::Create,0x005bcab0,__thiscall,h3::H3DlgText*,h3::H3DlgText*; int; int; int; int; char const*; char const*; int; int; int; int; int,t; x; y; width; height; text; fontName; color; id; align; bkColor; ,1,False,H3API.hpp:28224
+0x005bcb70,H3DlgTextPcx::Create,0x005bcf80,__thiscall,h3::H3DlgTextPcx*,h3::H3DlgTextPcx*; int; int; int; int; char const*; char const*; char const*; int; int; int; int,t; x; y; width; height; text; fontName; pcxName; color; id; align; ,1,False,H3API.hpp:28253
+0x005be240,H3Hero::GetHeroPrimary,0x005be650,__thiscall,int,h3::H3Hero*; int,this; primary,1,False,H3API.hpp:30262
+0x005bfa00,H3Town::GoldIncome,0x005bfde0,__thiscall,int,h3::H3Town const*; int,this; ,1,False,H3API.hpp:31413
+0x005c1680,H3Town::GetResourceSiloIncome,0x005c1a60,__thiscall,h3::H3Resources&,h3::H3Town const*,this,1,False,H3API.hpp:31417
+0x005c1850,H3Town::GetTownTypeName,0x005c1c30,__thiscall,char const*,h3::H3Town const*,this,1,False,H3API.hpp:31391
+0x005d5810,H3TownManager::RefreshScreen,0x005d5bf0,__thiscall,void,h3::H3TownManager*,this,1,False,H3API.hpp:31055
+0x005d5930,H3TownManager::Draw,0x005d5d10,__thiscall,void,h3::H3TownManager*,this,1,False,H3API.hpp:31051
+0x005d82c0,H3TownManager::ViewTavern,0x005d86a0,__thiscall,char,h3::H3TownManager*,this,1,False,H3API.hpp:31059
+0x005fed80,H3DlgItem::SendCommand,0x005fef90,__thiscall,void,h3::H3DlgItem*; int; int,this; command; parameter,1,False,H3API.hpp:28021
+0x005fee00,H3DlgItem::SetHints,0x005ff010,__thiscall,void,h3::H3DlgItem*; char const*; char const*; int,this; shortTipText; rightClickHint; allocateMemory,1,False,H3API.hpp:28025
+0x005ff0a0,H3Dlg::vShow,0x005ff2c0,__thiscall,int,h3::H3Dlg*; int; char,this; zorder; draw,1,False,H3API.hpp:28902
+0x005ff220,H3Dlg::vHide,0x005ff440,__thiscall,int,h3::H3Dlg*; char,this; redrawScreen,1,False,H3API.hpp:28906
+0x005ff270,H3BaseDlg::AddItem,0x005ff4a0,__thiscall,h3::H3DlgItem*,h3::H3BaseDlg*; h3::H3DlgItem*; int,this; item; ,1,False,H3API.hpp:28360
+0x005ff3a0,H3BaseDlg::SendCommandToAllItems,0x005ff5d0,__thiscall,void,h3::H3BaseDlg*; h3::H3Msg*,this; msg,1,False,H3API.hpp:28462
+0x005ff400,H3BaseDlg::SendCommandToItem,0x005ff630,__thiscall,void,h3::H3BaseDlg*; int; int; unsigned short; unsigned int,this; ; command; itemID; parameter,1,False,H3API.hpp:28456
+0x005ff490,H3BaseDlg::AddControlState,0x005ff6c0,__thiscall,void,h3::H3BaseDlg*; int; h3::NH3DlgControls::NState::eState,this; id; state,1,False,H3API.hpp:28350
+0x005ff520,H3BaseDlg::RemoveControlState,0x005ff750,__thiscall,void,h3::H3BaseDlg*; int; h3::NH3DlgControls::NState::eState,this; id; state,1,False,H3API.hpp:28354
+0x005ff5b0,H3BaseDlg::GetH3DlgItem,0x005ff7e0,__thiscall,h3::H3DlgItem*,h3::H3BaseDlg*; unsigned short,this; id,1,False,H3API.hpp:28441
+0x005ff5e0,H3Dlg::vRedraw,0x005ff810,__thiscall,char,h3::H3Dlg*; char; int; int,this; redrawScreen; minItemId; maxItemId,1,False,H3API.hpp:28917
+0x005ff9a0,H3BaseDlg::ItemAtPosition,0x005ffbd0,__thiscall,h3::H3DlgItem*,h3::H3BaseDlg*; int; int,this; ; ,2,False,H3API.hpp:28433
+0x005ffa20,H3Dlg::vShowAndRun,0x005ffc50,__thiscall,int,h3::H3Dlg*; char,this; fadeIn,1,False,H3API.hpp:28921
+0x005ffad0,H3Dlg::~H3Dlg_005FFAD0,0x005ffd00,__thiscall,void,h3::H3Dlg*,this,1,False,H3API.hpp:28727
+0x005ffb30,H3Dlg::vInitiateItems,0x005ffd60,__thiscall,int,h3::H3Dlg*,this,1,False,H3API.hpp:28925
+0x005ffbb0,H3Dlg::vActivateItems,0x005ffde0,__thiscall,int,h3::H3Dlg*; char,this; increase,1,False,H3API.hpp:28929
+0x005ffca0,H3Dlg::vOnMouseMove,0x005ffed0,__thiscall,char,h3::H3Dlg*; int; int,this; x; y,1,False,H3API.hpp:28933
+0x005ffd50,H3Dlg::vOnRightClick,0x005fff80,__thiscall,char,h3::H3Dlg*; int,this; id,1,False,H3API.hpp:28937
+0x006003e0,H3Palette565::ColorToPlayer,0x00600610,__fastcall,void,h3::H3RGB565*; int,color; id,2,False,H3API.hpp:21866
+0x00600400,H3Palette888::ColorToPlayer,0x00600630,__fastcall,void,h3::H3Palette888*; int,this; id,2,True,H3API.hpp:21921
+0x00603190,H3WindowManager::H3Redraw,0x006033c0,__thiscall,void,h3::H3WindowManager*; int; int; int; int,this; x; y; dx; dy,1,False,H3API.hpp:31067
+0x0060b0f0,H3Free,0x0060a190,__cdecl,void,void*,obj,1,False,H3API.hpp:24765
+0x0060b0fb,H3WString::Append_0060B0FB,0x0060a19b,__stdcall,void,,,1,False,H3API.hpp:26890
+0x00612615,H3WString::SoftCopy,0x006116c4,__thiscall,h3::H3WString&,h3::H3WString*; h3::H3WString const*; int; unsigned int,this; other; ; ,1,False,H3API.hpp:26945
+0x006126f3,H3WString::Assign,0x006117a2,__thiscall,h3::H3WString&,h3::H3WString*; wchar_t const*; unsigned int,this; text; length,1,False,H3API.hpp:26933
+0x0061278d,H3WString::Insert,0x0061183c,__thiscall,void,h3::H3WString*; unsigned int; unsigned int; wchar_t,this; start_position; end_position; character,1,False,H3API.hpp:26969
+0x00612867,H3WString::Erase,0x00611916,__thiscall,h3::H3WString&,h3::H3WString*; unsigned int; unsigned int,this; start_position; end_position,1,False,H3API.hpp:27044
+0x006128ff,H3WString::grow,0x006119ae,__thiscall,char,h3::H3WString*; unsigned int; char,this; size; trim,1,False,H3API.hpp:26832
+0x00612988,H3WString::tidy,0x00611a37,__thiscall,void,h3::H3WString*; char,this; dereference,1,False,H3API.hpp:26822
+0x00612b0c,H3WString::Append_00612B0C,0x00611bbb,__thiscall,h3::H3WString&,h3::H3WString*; h3::H3WString; unsigned int; unsigned int,this; other; start_position; end_position,1,False,H3API.hpp:26922
+0x00617492,H3Malloc,0x00616532,__cdecl,void*,unsigned int,size,1,False,H3API.hpp:24760
+0x00617fbb,strtok,0x0061705b,__cdecl,char const*,char const*; char const*,text; delimiters,1,False,H3API.hpp:25504
+0x0061841f,H3Random::Srand,0x006174af,__cdecl,void,unsigned int,seed,1,False,H3API.hpp:33482
+0x0061842c,H3Random::Rand_0061842C,0x006174bc,__stdcall,int,,,1,False,H3API.hpp:33474
+0x0061844e,atol,0x006174de,__cdecl,unsigned int,char const*,text,1,False,H3API.hpp:25572
+0x006184d9,atoi,0x00617569,__cdecl,int,char const*,text,1,False,H3API.hpp:25568
+0x00618690,strcspn,0x00617720,__cdecl,int,char const*; char const*,text; keys,1,False,H3API.hpp:25508
+0x00618a1a,H3Stream::fwrite,0x00617aaa,__cdecl,unsigned int,void const*; unsigned int; unsigned int; _iobuf*,buffer; size; count; f,1,False,H3API.hpp:33957
+0x00618b53,H3Stream::fputc,0x00617be3,__cdecl,int,char; _iobuf*,c; f,1,False,H3API.hpp:33937
+0x00618c56,H3Stream::fgetpos,0x00617ce6,__cdecl,int,_iobuf*; __int64*,f; pos,1,False,H3API.hpp:33929
+0x00618c78,H3Stream::fseek,0x00617d08,__cdecl,int,_iobuf*; int; int,f; offset; origin,1,False,H3API.hpp:33945
+0x00618d31,H3Stream::fsetpos,0x00617dc1,__cdecl,int,_iobuf*; __int64 const*,f; pos,1,False,H3API.hpp:33949
+0x00618f5e,H3Stream::fclose,0x00617fee,__cdecl,int,_iobuf*,f,1,False,H3API.hpp:33925
+0x00618fe0,strncpy,0x00618070,__cdecl,char*,char*; char const*; unsigned int,destination; source; number,1,False,H3API.hpp:25512
+0x006190de,vsprintf,0x0061816e,__cdecl,void,int; char const*; char*,buffer; format; args,3,True,H3API.hpp:25597
+0x00619270,strrchr,0x00618300,__cdecl,char const*,char const*; char,text; last_char,1,False,H3API.hpp:25516
+0x00619366,atof,0x006183f6,__cdecl,double,char const*,text,1,False,H3API.hpp:25576
+0x006194dd,H3Stream::ftell,0x0061856d,__cdecl,unsigned long,_iobuf*,f,1,False,H3API.hpp:33953
+0x00619691,H3Stream::fopen,0x00618721,__cdecl,_iobuf*,char const*; char const*,filename; mode,1,False,H3API.hpp:33933
+0x006196a4,H3Stream::fread,0x00618734,__cdecl,int,void*; unsigned int; unsigned int; _iobuf*,buffer; size; count; f,1,False,H3API.hpp:33941
+0x006197c0,strcmpi,0x00618850,__cdecl,int,char const*; char const*,str1; str2,2,True,H3API.hpp:25532
+0x00619890,H3Realloc,0x00618920,__cdecl,void*,void*; unsigned int,obj; new_size,1,False,H3API.hpp:24752
+0x00619b30,strstr,0x00618bc0,__cdecl,char*,char const*; char const*,string; substring,1,False,H3API.hpp:25544
+0x00619bf8,strtol,0x00618c88,__cdecl,int,char const*; char**; int,text; endptr; base,1,False,H3API.hpp:25548
+0x00619e14,strtoul,0x00618ea4,__cdecl,unsigned int,char const*; char**; int,text; endptr; base,1,False,H3API.hpp:25552
+0x00619e2b,H3Random::ThreadLocalSingleton::SetLastError,0x00618ebb,__thiscall,void,h3::H3Random::ThreadLocalSingleton*; unsigned long,this; error,1,False,H3API.hpp:33498
+0x0061a031,H3Stream::endl,0x006190c1,__cdecl,int,_iobuf*; char const*; char const*,file; ; number,8,True,H3API.hpp:33601
+0x0061aa61,H3Calloc,0x00619af1,__cdecl,void*,unsigned int; unsigned int,count; size,1,False,H3API.hpp:24756
+0x0061acd0,strlen,0x00619d60,__cdecl,int,char const*,text,1,False,H3API.hpp:25500
+0x0061ad70,memcpy,0x00619e00,__cdecl,void,void*; void*; unsigned int,dst; src; len,1,False,H3API.hpp:25589
+0x0061b7e0,memset,0x0061a870,__cdecl,void,void*; int; unsigned int,dest; value; len,1,False,H3API.hpp:25593
+0x0061c049,strtod,0x0061b0d9,__cdecl,double,char const*; char**,text; endptr,1,False,H3API.hpp:25556
+0x0061cce0,wcslen,0x0061bd70,__cdecl,unsigned int,wchar_t const*,string,1,False,H3API.hpp:25580
+0x0061cf80,strcmp,0x0061c010,__cdecl,int,char const*; char const*,str1; str2,2,True,H3API.hpp:25520
+0x0061d8c3,H3Random::ThreadLocalSingleton::Get,0x0061c963,__stdcall,h3::H3Random::ThreadLocalSingleton&,,,1,False,H3API.hpp:33502
+0x00626680,strnicmp,0x00625720,__cdecl,int,char const*; char const*; unsigned int,str1; str2; number,1,False,H3API.hpp:25528
+0x00627648,strdup,0x006266e8,__cdecl,char*,char const*,string,1,False,H3API.hpp:25536
+0x00627690,strrev,0x00626730,__cdecl,char*,char*,text,1,False,H3API.hpp:25560
+0x006276c0,strupr,0x00626760,__cdecl,char*,char*,text,1,False,H3API.hpp:25564
+0x004040f0,H3String::Dereference,0x0047aaa0,__thiscall,void,h3::H3String*,this,1,False,H3API.hpp:26040
+0x0050c7c0,H3Random::Rand_0050C7C0,0x0050b0f0,__fastcall,int,int; int,low; high,1,False,H3API.hpp:33478
+0x0047aa50,H3Creature::HasUpgrade,0x0047b0d0,__thiscall,char,int,id,2,False,H3API.hpp:20008
+0x0047aad0,H3Creature::GetUpgrade,0x0047b150,__thiscall,int,int,id,2,False,H3API.hpp:20009

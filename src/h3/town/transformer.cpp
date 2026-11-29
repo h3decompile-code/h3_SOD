@@ -1,0 +1,102 @@
+#include "h3/town/transformer.h"
+
+#include <cstring>
+
+#include "h3/game/hero_state.h"
+#include "h3/game/town_state.h"
+#include "h3/res/exe_image.h"
+
+namespace h3::town {
+
+namespace {
+
+constexpr int32_t kSkeleton = 56, kBoneDragon = 68;
+
+constexpr std::array<int32_t, 145> MakeDeathCreature() {
+    std::array<int32_t, 145> t{};
+    for (int32_t& v : t) v = kSkeleton;
+    for (const int dragon : {26, 27, 82, 83, 110, 111, 132, 133, 134, 135}) t[size_t(dragon)] = kBoneDragon;
+    return t;
+}
+
+// moveAllArmies(source, dest).
+void MoveAll(ArmyRef source, ArmyRef dest) {
+    for (int i = 0; i < 7; ++i) {
+        if (source.types[i] == -1) continue;
+        const int destIndex = dest.types[i] != -1 ? -1 : i;
+        game::AddStack(dest.types, dest.counts, source.types[i], source.counts[i], destIndex);
+        source.types[i] = -1;
+        source.counts[i] = 0;
+    }
+}
+
+}  // namespace
+
+const std::array<int32_t, 145> kDeathCreature = MakeDeathCreature();
+
+std::optional<ArmyRef> TransformerArmy(map::NewMapGame& g, game::TownState& t, bool garrisonSelected) {
+    std::optional<ArmyRef> a;
+    if (t.visitingHero >= 0) {
+        if (size_t(t.visitingHero) >= g.heroes.size()) return std::nullopt;
+        game::HeroState& h = g.heroes[size_t(t.visitingHero)];
+        a = ArmyRef{h.armyTypes, h.armyCounts};
+    } else {
+        a = TownArmy(g, t);
+    }
+    if (garrisonSelected) a = TownArmy(g, t);
+    return a;
+}
+
+void TransformerClick(Transformer& t, int32_t side, int32_t slot, bool rightClick) {
+    const int32_t type = t.Side(side).types[slot];
+    if (rightClick || (slot == t.selectedIndex && side == t.selectedGroup)) return;  // the creature's window
+    if (t.selectedGroup < 0) {
+        t.selectedIndex = slot;
+        t.selectedGroup = side;
+        return;
+    }
+    ArmyRef s = t.Side(side), sel = t.Side(t.selectedGroup);
+    if (type == sel.types[t.selectedIndex]) {
+        game::AddStack(s.types, s.counts, type, sel.counts[t.selectedIndex], slot);
+        sel.types[t.selectedIndex] = -1;
+        sel.counts[t.selectedIndex] = 0;
+    } else {
+        const int32_t troops = s.counts[slot];
+        s.types[slot] = sel.types[t.selectedIndex];
+        s.counts[slot] = sel.counts[t.selectedIndex];
+        sel.types[t.selectedIndex] = type;
+        sel.counts[t.selectedIndex] = troops;
+    }
+    t.selectedGroup = -1;
+    t.selectedIndex = -1;
+}
+
+void TransformerAll(Transformer& t) { MoveAll(t.Side(0), t.Side(1)); }
+
+void TransformerExit(Transformer& t) { MoveAll(t.Side(1), t.Side(0)); }
+
+std::optional<int32_t> DeathCreatureAt(const game::HeroTables* tables, int32_t type) {
+    if (type >= 0 && type < int32_t(kDeathCreature.size())) return kDeathCreature[size_t(type)];
+    if (!tables || !tables->exe || !tables->deathCreature) return std::nullopt;
+    // g_deathCreature + type * 4 with the pointer arithmetic's 32-bit wrap.
+    const uint8_t* at = tables->exe->AtConstant(tables->deathCreature + uint32_t(type) * 4u, 4);
+    if (!at) return std::nullopt;
+    int32_t v;
+    std::memcpy(&v, at, 4);
+    return v;
+}
+
+bool TransformerSacrifice(Transformer& t, const game::HeroTables* tables) {
+    std::array<int32_t, 7> death{};
+    for (size_t i = 0; i < t.types.size(); ++i) {
+        if (t.types[i] == -1) continue;
+        const std::optional<int32_t> d = DeathCreatureAt(tables, t.types[i]);
+        if (!d) return false;
+        death[i] = *d;
+    }
+    for (size_t i = 0; i < t.types.size(); ++i)
+        if (t.types[i] != -1 && t.types[i] != death[i]) t.types[i] = death[i];
+    return true;
+}
+
+}  // namespace h3::town

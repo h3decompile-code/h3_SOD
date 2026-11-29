@@ -1,0 +1,172 @@
+class,base,offset,base_size,class_size
+h3::H3ActivePlayer,h3::H3Player,0,360,360
+h3::H3AdventureManager,h3::H3Manager,0,56,952
+h3::H3AdventureMgrDlg,h3::H3BaseDlg,0,76,160
+h3::H3AdveventText,h3::H3TextFile,0,48,48
+h3::H3ArtifactMerchant,h3::H3BlackMarket,0,28,28
+h3::H3BaseDlg,h3::H3Allocator,4,1,76
+h3::H3BattleOptionsDlg,h3::H3BaseDlg,0,76,80
+h3::H3BattleShadowHexes,h3::H3Vector<int>,0,16,16
+h3::H3BigFont,h3::H3Font,0,4704,4704
+h3::H3ButtonWav,h3::H3WavFile,0,52,52
+h3::H3CalliFont,h3::H3Font,0,4704,4704
+h3::H3CastleEvent,h3::H3GlobalEvent,0,52,80
+h3::H3CmpBonusArtifact,h3::H3CmpStartingBonusDetails,0,4,12
+h3::H3CmpBonusBuilding,h3::H3CmpStartingBonusDetails,0,4,12
+h3::H3CmpBonusCreatures,h3::H3CmpStartingBonusDetails,0,4,16
+h3::H3CmpBonusPrimarySkill,h3::H3CmpStartingBonusDetails,0,4,12
+h3::H3CmpBonusResources,h3::H3CmpStartingBonusDetails,0,4,12
+h3::H3CmpBonusSecondarySkill,h3::H3CmpStartingBonusDetails,0,4,16
+h3::H3CmpBonusSpell,h3::H3CmpStartingBonusDetails,0,4,12
+h3::H3CmpBonusSpellScroll,h3::H3CmpStartingBonusDetails,0,4,12
+h3::H3CmpHeroCrossoverOptions,h3::H3CmpStartingOptionsBase,0,4,20
+h3::H3CmpStartingBonusOption,h3::H3CmpStartingOptionsBase,0,4,24
+h3::H3CmpStartingHeroOption,h3::H3CmpStartingOptionsBase,0,4,20
+h3::H3CombatBottomPanel,h3::H3DlgBasePanel,0,52,64
+h3::H3CombatDlg,h3::H3BaseDlg,0,76,140
+h3::H3CombatHeroPanel,h3::H3DlgBasePanel,0,52,92
+h3::H3CombatManager,h3::H3Manager,0,56,82156
+h3::H3CombatMonsterPanel,h3::H3DlgBasePanel,0,52,112
+h3::H3CreatureInfoDlg,h3::H3NetworkDlg,0,96,184
+h3::H3DataPath,h3::H3String,0,16,16
+h3::H3DefFrame,h3::H3ResourceItem,0,28,72
+h3::H3DialogHero,h3::H3Hero,0,1170,1170
+h3::H3Dlg,h3::H3NetworkDlg,0,96,120
+h3::H3DlgBasePanel,h3::H3Allocator,4,1,52
+h3::H3DlgCaptionButton,h3::H3DlgDefButton,0,104,112
+h3::H3DlgCustomButton,h3::H3DlgDefButton,0,104,108
+h3::H3DlgDef,h3::H3DlgItem,0,48,72
+h3::H3DlgDefButton,h3::H3DlgItem,0,48,104
+h3::H3DlgEdit,h3::H3DlgText,0,80,112
+h3::H3DlgFrame,h3::H3DlgItem,0,48,56
+h3::H3DlgHintBar,h3::H3DlgTextPcx,0,84,88
+h3::H3DlgItem,h3::H3Allocator,4,1,48
+h3::H3DlgPcx,h3::H3DlgItem,0,48,52
+h3::H3DlgPcx16,h3::H3DlgItem,0,48,52
+h3::H3DlgScrollableText,h3::H3DlgItem,0,48,92
+h3::H3DlgScrollbar,h3::H3DlgItem,0,48,104
+h3::H3DlgText,h3::H3DlgItem,0,48,80
+h3::H3DlgTextPcx,h3::H3DlgText,0,80,84
+h3::H3DlgTextScrollbar,h3::H3DlgScrollbar,0,104,108
+h3::H3DlgTransparentItem,h3::H3DlgItem,0,48,48
+h3::H3Event,h3::H3PandorasBox,0,228,228
+h3::H3ExtendedDlg,h3::H3BaseDlg,0,76,76
+h3::H3Font,h3::H3ResourceItem,0,28,4704
+h3::H3GZStream,h3::H3Allocator,0,1,100
+h3::H3GamePalette,h3::H3Palette565,0,540,540
+h3::H3GeneralText,h3::H3TextFile,0,48,48
+h3::H3GzFile,h3::H3Allocator,0,1,8
+h3::H3HeldArtifact,h3::H3Artifact,0,8,8
+h3::H3HiScoreDlg,h3::H3BaseDlg,0,76,272
+h3::H3HiScoreManager,h3::H3Manager,0,56,2260
+h3::H3InputManager,h3::H3Manager,0,56,2400
+h3::H3Lighthouse,h3::H3Mine,0,64,64
+h3::H3LoadedDef,h3::H3ResourceItem,0,28,56
+h3::H3LoadedPcx,h3::H3ResourceItem,0,28,1388
+h3::H3LoadedPcx16,h3::H3ResourceItem,0,28,56
+h3::H3LoadedPcx24,h3::H3ResourceItem,0,28,48
+h3::H3Manager,h3::H3Uncopyable,0,1,56
+h3::H3MapResource,h3::H3MapArtifact,0,76,76
+h3::H3MapScroll,h3::H3MapArtifact,0,76,76
+h3::H3MapitemLighthouse,h3::H3MapitemMine,0,4,4
+h3::H3MapitemOceanBottle,h3::H3MapitemSign,0,4,4
+h3::H3MapitemPrison,h3::H3MapitemHero,0,4,4
+h3::H3MediumFont,h3::H3Font,0,4704,4704
+h3::H3MouseManager,h3::H3Manager,0,56,144
+h3::H3NetworkDlg,h3::H3ExtendedDlg,0,76,96
+h3::H3OceanBottle,h3::H3Signpost,0,20,20
+h3::H3OracleDlg,h3::H3NetworkDlg,0,96,300
+h3::H3Palette565,h3::H3ResourceItem,0,28,540
+h3::H3Palette888,h3::H3ResourceItem,0,28,796
+h3::H3PlayersBitfield32,h3::H3PlayersBitfield,0,1,4
+h3::H3PlayersPalette,h3::H3Palette565,0,540,540
+h3::H3RecruitMgr,h3::H3Manager,0,56,188
+h3::H3ResourceBarPanel,h3::H3DlgBasePanel,0,52,120
+h3::H3ResourceItem,h3::H3Allocator,0,1,28
+h3::H3ResourceManager,"h3::H3Set<struct h3::H3ResourceItemData,6940164>",0,16,16
+h3::H3RmgLocalMap,h3::H3RmgMap,0,24,56
+h3::H3RmgObjectMonster,h3::H3RmgObject,0,28,44
+h3::H3RmgObjectSeer,h3::H3RmgObject,0,28,52
+h3::H3RmgObjectTown,h3::H3RmgObject,0,28,40
+h3::H3ScenarioMapInformation,h3::H3MapInfo,0,772,3236
+h3::H3ScreenchatEdit,h3::H3DlgEdit,0,112,116
+h3::H3SeerHut,h3::H3QuestGuard,0,5,19
+h3::H3SeersText,h3::H3QuestsText,0,2496,2496
+h3::H3SelectScenarioDialog,h3::H3NetworkDlg,0,96,6512
+h3::H3SmallFont,h3::H3Font,0,4704,4704
+h3::H3SoundManager,h3::H3Manager,0,56,212
+h3::H3String,h3::H3Allocator,0,1,16
+h3::H3SwapManager,h3::H3Manager,0,56,104
+h3::H3TextFile,h3::H3ResourceItem,0,28,48
+h3::H3TextTable,h3::H3ResourceItem,0,28,52
+h3::H3TinyFont,h3::H3Font,0,4704,4704
+h3::H3TownAlignmentDlg,h3::H3Allocator,0,1,88
+h3::H3TownDialog,h3::H3BaseDlg,0,76,180
+h3::H3TownManager,h3::H3Manager,0,56,472
+h3::H3Tree<`template-type-parameter-1'>::H3Node,h3::H3Allocator,0,1,0
+h3::H3Vector<char *>,h3::H3Allocator,0,1,16
+h3::H3Vector<char [30]>,h3::H3Allocator,0,1,16
+h3::H3Vector<char const *>,h3::H3Allocator,0,1,16
+h3::H3Vector<char>,h3::H3Allocator,0,1,16
+h3::H3Vector<class h3::H3IniLine *>,h3::H3Allocator,0,1,16
+h3::H3Vector<class h3::H3IniLine>,h3::H3Allocator,0,1,16
+h3::H3Vector<class h3::H3IniSection>,h3::H3Allocator,0,1,16
+h3::H3Vector<int>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3BlackMarket>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Boat>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CastleEvent>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CmpHeroCrossoverOptions::CrossoverHeroes>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CmpScenarioHeader *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CmpScenarioInfo>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CmpStartingBonusDetails *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CmpStartingHeroOption::StartingHeroes>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CombatCreature *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CreatureBank>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3CustomHeroData>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3DlgHighlightable::Highlighter>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3DlgItem *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3DlgText *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Garrison>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Generator>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3GlobalEvent>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3HeroPlaceholder *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3LoadedDef *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3MapArtifact>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Mine>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Monster>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3ObjectAttributes>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3ObjectDetails>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3ObjectDraw>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Obstacle>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3PandorasBox>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3PictureCategories>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Point>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Position>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Quest *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3QuestGuard>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RandomDwelling>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgObject *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgObjectGenerator *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgObjectProperties * *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgObjectProperties>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgTemplate *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgZone *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgZoneConnection>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3RmgZoneGenerator *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3ScenarioMapInformation>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3SecondarySkill>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3SeerHut>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3SetupTown>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Signpost>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3SimulatedCreature>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3String *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3String>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Town>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3University>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Vector<char const *> *>,h3::H3Allocator,0,1,16
+h3::H3Vector<struct h3::H3Vector<struct h3::H3Hero> >,h3::H3Allocator,0,1,16
+h3::H3Vector<unsigned int>,h3::H3Allocator,0,1,16
+h3::H3WString,h3::H3Allocator,0,1,16
+h3::H3WavFile,h3::H3ResourceItem,0,28,52
+h3::H3WindowManager,h3::H3Manager,0,56,96
+h3::HDDlg,h3::H3NetworkDlg,0,96,116

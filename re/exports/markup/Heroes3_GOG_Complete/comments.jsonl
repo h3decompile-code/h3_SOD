@@ -1,0 +1,1027 @@
+{"addr":"00400200","kind":"EOL","text":".text"}
+{"addr":"00400228","kind":"EOL","text":".rdata"}
+{"addr":"00400250","kind":"EOL","text":".data"}
+{"addr":"00400278","kind":"EOL","text":".rsrc"}
+{"addr":"0060d4ed","kind":"PLATE","text":"Library Function - Multiple Matches With Same Base Name\n protected: virtual unsigned short __thiscall std::basic_streambuf<unsigned short,struct std::char_traits<unsigned short> >::uflow(void)\n protected: virtual unsigned short __thiscall std::basic_streambuf<wchar_t,struct std::char_traits<wchar_t> >::uflow(void)\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0060dc8b","kind":"PLATE","text":"Library Function - Multiple Matches With Same Base Name\n protected: unsigned short * __thiscall std::basic_streambuf<unsigned short,struct std::char_traits<unsigned short> >::_Gninc(void)\n protected: wchar_t * __thiscall std::basic_streambuf<wchar_t,struct std::char_traits<wchar_t> >::_Gninc(void)\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0060fe43","kind":"PLATE","text":"Library Function - Multiple Matches With Same Base Name\n protected: virtual __thiscall std::ctype<unsigned short>::~ctype<unsigned short>(void)\n protected: virtual __thiscall std::ctype<wchar_t>::~ctype<wchar_t>(void)\n\nLibraries: Visual Studio 2003 Release, Visual Studio 2005 Release"}
+{"addr":"0060fe7f","kind":"PLATE","text":"Library Function - Multiple Matches With Same Base Name\n protected: virtual __thiscall std::time_put<char,class std::ostreambuf_iterator<char,struct std::char_traits<char> > >::~time_put<char,class std::ostreambuf_iterator<char,struct std::char_traits<char> > >(void)\n protected: virtual __thiscall std::time_put<unsigned short,class std::ostreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > >::~time_put<unsigned short,class std::ostreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > >(void)\n protected: virtual __thiscall std::time_put<wchar_t,class std::ostreambuf_iterator<wchar_t,struct std::char_traits<wchar_t> > >::~time_put<wchar_t,class std::ostreambuf_iterator<wchar_t,struct std::char_traits<wchar_t> > >(void)\n\nLibraries: Visual Studio 2003 Release, Visual Studio 2005 Release"}
+{"addr":"00611fed","kind":"PLATE","text":"Library Function - Multiple Matches With Same Base Name\n private: unsigned short __thiscall std::istreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> >::_Peek(void)\n private: wchar_t __thiscall std::istreambuf_iterator<wchar_t,struct std::char_traits<wchar_t> >::_Peek(void)\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"00614cc7","kind":"PLATE","text":"Library Function - Multiple Matches With Same Base Name\n protected: virtual __thiscall std::time_put<char,class std::ostreambuf_iterator<char,struct std::char_traits<char> > >::~time_put<char,class std::ostreambuf_iterator<char,struct std::char_traits<char> > >(void)\n protected: virtual __thiscall std::time_put<unsigned short,class std::ostreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > >::~time_put<unsigned short,class std::ostreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > >(void)\n protected: virtual __thiscall std::time_put<wchar_t,class std::ostreambuf_iterator<wchar_t,struct std::char_traits<wchar_t> > >::~time_put<wchar_t,class std::ostreambuf_iterator<wchar_t,struct std::char_traits<wchar_t> > >(void)\n\nLibraries: Visual Studio 2003 Release, Visual Studio 2005 Release"}
+{"addr":"00616ed2","kind":"PLATE","text":"Library Function - Single Match\n void * __cdecl operator new(unsigned int)\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"006171c8","kind":"PLATE","text":"Library Function - Single Match\n __global_unwind2\n\nLibrary: Visual Studio"}
+{"addr":"0061720a","kind":"PLATE","text":"Library Function - Single Match\n __local_unwind2\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release, Visual Studio 2003 Debug, Visual Studio 2003 Release"}
+{"addr":"00617272","kind":"PLATE","text":"Library Function - Single Match\n __abnormal_termination\n\nLibrary: Visual Studio"}
+{"addr":"00617295","kind":"PLATE","text":"Library Function - Single Match\n __NLG_Notify1\n\nLibraries: Visual Studio 2017 Debug, Visual Studio 2017 Release, Visual Studio 2019 Debug, Visual Studio 2019 Release"}
+{"addr":"00617524","kind":"PLATE","text":"Library Function - Single Match\n public: virtual __thiscall exception::~exception(void)\n\nLibraries: Visual Studio 2003 Release, Visual Studio 2005 Release"}
+{"addr":"00617547","kind":"PLATE","text":"Library Function - Single Match\n __CxxThrowException@8\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"006179d4","kind":"PLATE","text":"Library Function - Single Match\n __ftol\n\nLibrary: Visual Studio"}
+{"addr":"00617ad0","kind":"PLATE","text":"Library Function - Single Match\n __alldiv\n\nLibrary: Visual Studio"}
+{"addr":"00617e5c","kind":"PLATE","text":"Library Function - Single Match\n _rand\n\nLibraries: Visual Studio 2003 Release, Visual Studio 2005 Release, Visual Studio 2008 Release"}
+{"addr":"00618010","kind":"PLATE","text":"Library Function - Single Match\n _memchr\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"006182b3","kind":"PLATE","text":"Library Function - Single Match\n ___timet_from_ft\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"006189bf","kind":"PLATE","text":"Library Function - Single Match\n __fclose_lk\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"00618a10","kind":"PLATE","text":"Library Function - Single Match\n _strncpy\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"00618ca0","kind":"PLATE","text":"Library Function - Single Match\n _strrchr\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"00618e2b","kind":"PLATE","text":"Library Function - Single Match\n __exit\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0061a3bc","kind":"PLATE","text":"Library Function - Single Match\n __amsg_exit\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0061a405","kind":"PLATE","text":"Library Function - Single Match\n _malloc\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0061a417","kind":"PLATE","text":"Library Function - Single Match\n __nh_malloc\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0061a700","kind":"PLATE","text":"Library Function - Single Match\n _strlen\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"0061b210","kind":"PLATE","text":"Library Function - Single Match\n _memset\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"0061c9b0","kind":"PLATE","text":"Library Function - Single Match\n _strcmp\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"0061d250","kind":"PLATE","text":"Library Function - Single Match\n __CallSettingFrame@12\n\nLibraries: Visual Studio 2017 Debug, Visual Studio 2017 Release, Visual Studio 2019 Debug, Visual Studio 2019 Release"}
+{"addr":"0061e0c2","kind":"PLATE","text":"Library Function - Single Match\n __fassign\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0061e3b2","kind":"PLATE","text":"Library Function - Single Match\n __cfltcvt\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"0061e430","kind":"PLATE","text":"Library Function - Single Match\n __trandisp1\n\nLibrary: Visual Studio"}
+{"addr":"0061e497","kind":"PLATE","text":"Library Function - Single Match\n __trandisp2\n\nLibraries: Visual Studio 1998, Visual Studio 2003, Visual Studio 2005, Visual Studio 2008"}
+{"addr":"0061e617","kind":"PLATE","text":"Library Function - Single Match\n __startOneArgErrorHandling\n\nLibrary: Visual Studio"}
+{"addr":"0061e6a5","kind":"PLATE","text":"Library Function - Single Match\n __fload_withFB\n\nLibrary: Visual Studio"}
+{"addr":"0061e70b","kind":"PLATE","text":"Library Function - Single Match\n __math_exit\n\nLibrary: Visual Studio"}
+{"addr":"0061e830","kind":"PLATE","text":"Library Function - Single Match\n __cintrindisp2\n\nLibrary: Visual Studio"}
+{"addr":"0061e86e","kind":"PLATE","text":"Library Function - Single Match\n __cintrindisp1\n\nLibrary: Visual Studio"}
+{"addr":"0061e8ab","kind":"PLATE","text":"Library Function - Single Match\n __ctrandisp2\n\nLibraries: Visual Studio 1998, Visual Studio 2003, Visual Studio 2005, Visual Studio 2008"}
+{"addr":"0061ea2b","kind":"PLATE","text":"Library Function - Single Match\n __ctrandisp1\n\nLibrary: Visual Studio"}
+{"addr":"0061ea5e","kind":"PLATE","text":"Library Function - Single Match\n __fload\n\nLibraries: Visual Studio 1998, Visual Studio 2003, Visual Studio 2005, Visual Studio 2008"}
+{"addr":"00620707","kind":"PLATE","text":"Library Function - Single Match\n __freebuf\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"006207c5","kind":"PLATE","text":"Library Function - Single Match\n __frnd\n\nLibraries: Visual Studio 2008 Release, Visual Studio 2010 Release, Visual Studio 2012 Release, Visual Studio 2019 Release"}
+{"addr":"00623470","kind":"PLATE","text":"Library Function - Single Match\n _strncmp\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"006249b0","kind":"PLATE","text":"Library Function - Single Match\n __aulldiv\n\nLibrary: Visual Studio"}
+{"addr":"00624a20","kind":"PLATE","text":"Library Function - Single Match\n __aullrem\n\nLibrary: Visual Studio"}
+{"addr":"0062641e","kind":"PLATE","text":"Library Function - Single Match\n ___add_12\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"00626cfe","kind":"PLATE","text":"Library Function - Single Match\n __mbsnbicoll\n\nLibrary: Visual Studio 2003 Release"}
+{"addr":"006270d0","kind":"PLATE","text":"Library Function - Single Match\n __strrev\n\nLibraries: Visual Studio 1998 Debug, Visual Studio 1998 Release"}
+{"addr":"0063a000","kind":"PRE","text":"379  RegQueryValueExA  [Bound to: 0x25cdc8]"}
+{"addr":"0063a004","kind":"PRE","text":"350  RegCreateKeyA  [Bound to: 0x25cddc]"}
+{"addr":"0063a008","kind":"PRE","text":"347  RegCloseKey  [Bound to: 0x25cd98]"}
+{"addr":"0063a00c","kind":"PRE","text":"370  RegOpenKeyExA  [Bound to: 0x25cdb8]"}
+{"addr":"0063a010","kind":"PRE","text":"390  RegSetValueExA  [Bound to: 0x25cda6]"}
+{"addr":"0063a018","kind":"PRE","text":"8  DirectDrawCreate  [Bound to: 0x25c784]"}
+{"addr":"0063a020","kind":"PRE","text":"42  CreateCompatibleDC  [Bound to: 0x25d906]"}
+{"addr":"0063a024","kind":"PRE","text":"455  SelectObject  [Bound to: 0x25d8f6]"}
+{"addr":"0063a028","kind":"PRE","text":"80  DeleteDC  [Bound to: 0x25d8ea]"}
+{"addr":"0063a02c","kind":"PRE","text":"83  DeleteObject  [Bound to: 0x25d8da]"}
+{"addr":"0063a030","kind":"PRE","text":"293  GetDeviceCaps  [Bound to: 0x25cd7e]"}
+{"addr":"0063a034","kind":"PRE","text":"250  GdiSetBatchLimit  [Bound to: 0x25cd6a]"}
+{"addr":"0063a03c","kind":"PRE","text":"292  ?reset@CImmMouse@@MAEXXZ  [Bound to: 0x25cf44]"}
+{"addr":"0063a040","kind":"PRE","text":"287  ?prepare_device@CImmMouse@@MAEHXZ  [Bound to: 0x25cf60]"}
+{"addr":"0063a044","kind":"PRE","text":"269  ?SwitchToAbsoluteMode@CImmMouse@@UAEHH@Z  [Bound to: 0x25cf84]"}
+{"addr":"0063a048","kind":"PRE","text":"140  ?ChangeScreenResolution@CImmMouse@@UAEHHKK@Z  [Bound to: 0x25cfb0]"}
+{"addr":"0063a04c","kind":"PRE","text":"160  ?GetDevice@CImmMouse@@UAEPAUIFeelitDevice@@XZ  [Bound to: 0x25cfe0]"}
+{"addr":"0063a050","kind":"PRE","text":"155  ?GetAPI@CImmMouse@@UAEPAUIFeelit@@XZ  [Bound to: 0x25d010]"}
+{"addr":"0063a054","kind":"PRE","text":"233  ?LoadProjectFromMemory@CImmProject@@QAEHPAXPAVCImmDevice@@@Z  [Bound to: 0x25d038]"}
+{"addr":"0063a058","kind":"PRE","text":"218  ?Initialize@CImmMouse@@QAEHPAX0K@Z  [Bound to: 0x25d078]"}
+{"addr":"0063a05c","kind":"PRE","text":"28  ??0CImmMouse@@QAE@XZ  [Bound to: 0x25d09e]"}
+{"addr":"0063a060","kind":"PRE","text":"285  ?m_dwErrHandlingFlags@CIFCErrors@@0KA  [Bound to: 0x25d0b6]"}
+{"addr":"0063a064","kind":"PRE","text":"54  ??1CImmMouse@@UAE@XZ  [Bound to: 0x25d0de]"}
+{"addr":"0063a068","kind":"PRE","text":"56  ??1CImmProject@@QAE@XZ  [Bound to: 0x25d0f6]"}
+{"addr":"0063a06c","kind":"PRE","text":"147  ?Close@CImmProject@@QAEXXZ  [Bound to: 0x25d110]"}
+{"addr":"0063a070","kind":"PRE","text":"255  ?SetRect@CImmEnclosure@@QAEHPBUtagRECT@@@Z  [Bound to: 0x25d12e]"}
+{"addr":"0063a074","kind":"PRE","text":"257  ?Start@CImmCompoundEffect@@QAEHKK@Z  [Bound to: 0x25d15c]"}
+{"addr":"0063a078","kind":"PRE","text":"150  ?CreateEffect@CImmProject@@QAEPAVCImmCompoundEffect@@PBDPAVCImmDevice@@K@Z  [Bound to: 0x25d182]"}
+{"addr":"0063a07c","kind":"PRE","text":"152  ?DestroyEffect@CImmProject@@QAEXPAVCImmCompoundEffect@@@Z  [Bound to: 0x25d1d0]"}
+{"addr":"0063a080","kind":"PRE","text":"261  ?Start@CImmEnclosure@@UAEHK@Z  [Bound to: 0x25d20c]"}
+{"addr":"0063a084","kind":"PRE","text":"265  ?Stop@CImmEnclosure@@UAEHXZ  [Bound to: 0x25d22c]"}
+{"addr":"0063a088","kind":"PRE","text":"259  ?Start@CImmEffect@@UAEHKKH@Z  [Bound to: 0x25d24a]"}
+{"addr":"0063a08c","kind":"PRE","text":"225  ?InitializeFromProject@CImmEffect@@UAEHAAVCImmProject@@PBDPAVCImmDevice@@K@Z  [Bound to: 0x25d26a]"}
+{"addr":"0063a090","kind":"PRE","text":"214  ?Initialize@CImmEnclosure@@UAEHPAVCImmDevice@@ABUFEELIT_EFFECT@@K@Z  [Bound to: 0x25d2ba]"}
+{"addr":"0063a094","kind":"PRE","text":"171  ?GetIsCompatibleGUID@CImmEnclosure@@UAEHAAU_GUID@@@Z  [Bound to: 0x25d300]"}
+{"addr":"0063a098","kind":"PRE","text":"213  ?Initialize@CImmEnclosure@@QAEHPAVCImmDevice@@PBUtagRECT@@JJKKKKKKPAVCImmEffect@@JK@Z  [Bound to: 0x25d338]"}
+{"addr":"0063a09c","kind":"PRE","text":"20  ??0CImmEnclosure@@QAE@XZ  [Bound to: 0x25d390]"}
+{"addr":"0063a0a0","kind":"PRE","text":"50  ??1CImmEnclosure@@UAE@XZ  [Bound to: 0x25d3ac]"}
+{"addr":"0063a0a8","kind":"PRE","text":"0  Sleep  [Bound to: 0x25c7ae]"}
+{"addr":"0063a0ac","kind":"PRE","text":"0  GetStringTypeW  [Bound to: 0x25d890]"}
+{"addr":"0063a0b0","kind":"PRE","text":"0  IsBadCodePtr  [Bound to: 0x25d8a2]"}
+{"addr":"0063a0b4","kind":"PRE","text":"0  GlobalLock  [Bound to: 0x25c7e0]"}
+{"addr":"0063a0b8","kind":"PRE","text":"0  GlobalAlloc  [Bound to: 0x25c7ee]"}
+{"addr":"0063a0bc","kind":"PRE","text":"0  SetLastError  [Bound to: 0x25d6b4]"}
+{"addr":"0063a0c0","kind":"PRE","text":"0  DeleteCriticalSection  [Bound to: 0x25c7fc]"}
+{"addr":"0063a0c4","kind":"PRE","text":"0  CloseHandle  [Bound to: 0x25c814]"}
+{"addr":"0063a0c8","kind":"PRE","text":"0  GetLastError  [Bound to: 0x25c822]"}
+{"addr":"0063a0cc","kind":"PRE","text":"0  CreateEventA  [Bound to: 0x25c832]"}
+{"addr":"0063a0d0","kind":"PRE","text":"0  GetDriveTypeA  [Bound to: 0x25c842]"}
+{"addr":"0063a0d4","kind":"PRE","text":"0  GetLogicalDrives  [Bound to: 0x25c852]"}
+{"addr":"0063a0d8","kind":"PRE","text":"0  GetDiskFreeSpaceA  [Bound to: 0x25c866]"}
+{"addr":"0063a0dc","kind":"PRE","text":"0  InitializeCriticalSection  [Bound to: 0x25c87a]"}
+{"addr":"0063a0e0","kind":"PRE","text":"0  TlsGetValue  [Bound to: 0x25d6c4]"}
+{"addr":"0063a0e4","kind":"PRE","text":"0  EnumSystemLocalesA  [Bound to: 0x25d852]"}
+{"addr":"0063a0e8","kind":"PRE","text":"0  GetACP  [Bound to: 0x25d8b2]"}
+{"addr":"0063a0ec","kind":"PRE","text":"0  GetVersionExA  [Bound to: 0x25c8ea]"}
+{"addr":"0063a0f0","kind":"PRE","text":"0  ReadFile  [Bound to: 0x25c8fa]"}
+{"addr":"0063a0f4","kind":"PRE","text":"0  WaitForSingleObject  [Bound to: 0x25c906]"}
+{"addr":"0063a0f8","kind":"PRE","text":"0  SetEvent  [Bound to: 0x25c91c]"}
+{"addr":"0063a0fc","kind":"PRE","text":"0  GetModuleFileNameA  [Bound to: 0x25c928]"}
+{"addr":"0063a100","kind":"PRE","text":"0  GetFileTime  [Bound to: 0x25c93e]"}
+{"addr":"0063a104","kind":"PRE","text":"0  CreateFileA  [Bound to: 0x25c94c]"}
+{"addr":"0063a108","kind":"PRE","text":"0  FileTimeToSystemTime  [Bound to: 0x25c95a]"}
+{"addr":"0063a10c","kind":"PRE","text":"0  FileTimeToLocalFileTime  [Bound to: 0x25c972]"}
+{"addr":"0063a110","kind":"PRE","text":"0  GetFileAttributesA  [Bound to: 0x25c98c]"}
+{"addr":"0063a114","kind":"PRE","text":"0  WriteFile  [Bound to: 0x25c9a2]"}
+{"addr":"0063a118","kind":"PRE","text":"0  FindClose  [Bound to: 0x25c9ae]"}
+{"addr":"0063a11c","kind":"PRE","text":"0  FindFirstFileA  [Bound to: 0x25c9ba]"}
+{"addr":"0063a120","kind":"PRE","text":"0  FindNextFileA  [Bound to: 0x25c9cc]"}
+{"addr":"0063a124","kind":"PRE","text":"0  SetUnhandledExceptionFilter  [Bound to: 0x25d6d2]"}
+{"addr":"0063a128","kind":"PRE","text":"0  HeapSize  [Bound to: 0x25d6f0]"}
+{"addr":"0063a12c","kind":"PRE","text":"0  FlushFileBuffers  [Bound to: 0x25d6fc]"}
+{"addr":"0063a130","kind":"PRE","text":"0  SetHandleCount  [Bound to: 0x25d710]"}
+{"addr":"0063a134","kind":"PRE","text":"0  GetStdHandle  [Bound to: 0x25d722]"}
+{"addr":"0063a138","kind":"PRE","text":"0  HeapDestroy  [Bound to: 0x25d732]"}
+{"addr":"0063a13c","kind":"PRE","text":"0  HeapCreate  [Bound to: 0x25d740]"}
+{"addr":"0063a140","kind":"PRE","text":"0  GetOEMCP  [Bound to: 0x25d8bc]"}
+{"addr":"0063a144","kind":"PRE","text":"0  VirtualFree  [Bound to: 0x25d74e]"}
+{"addr":"0063a148","kind":"PRE","text":"0  VirtualAlloc  [Bound to: 0x25d75c]"}
+{"addr":"0063a14c","kind":"PRE","text":"0  IsBadWritePtr  [Bound to: 0x25d76c]"}
+{"addr":"0063a150","kind":"PRE","text":"0  SetStdHandle  [Bound to: 0x25d77c]"}
+{"addr":"0063a154","kind":"PRE","text":"0  SetEndOfFile  [Bound to: 0x25d78c]"}
+{"addr":"0063a158","kind":"PRE","text":"0  UnhandledExceptionFilter  [Bound to: 0x25d79c]"}
+{"addr":"0063a15c","kind":"PRE","text":"0  FreeEnvironmentStringsA  [Bound to: 0x25d7b8]"}
+{"addr":"0063a160","kind":"PRE","text":"0  FreeEnvironmentStringsW  [Bound to: 0x25d7d2]"}
+{"addr":"0063a164","kind":"PRE","text":"0  GetEnvironmentStrings  [Bound to: 0x25d7ec]"}
+{"addr":"0063a168","kind":"PRE","text":"0  GetEnvironmentStringsW  [Bound to: 0x25d804]"}
+{"addr":"0063a16c","kind":"PRE","text":"0  IsValidLocale  [Bound to: 0x25d81e]"}
+{"addr":"0063a170","kind":"PRE","text":"0  IsValidCodePage  [Bound to: 0x25d82e]"}
+{"addr":"0063a174","kind":"PRE","text":"0  GetLocaleInfoA  [Bound to: 0x25d840]"}
+{"addr":"0063a178","kind":"PRE","text":"0  GetStringTypeA  [Bound to: 0x25d87e]"}
+{"addr":"0063a17c","kind":"PRE","text":"0  HeapAlloc  [Bound to: 0x25d552]"}
+{"addr":"0063a180","kind":"PRE","text":"0  GetUserDefaultLCID  [Bound to: 0x25d868]"}
+{"addr":"0063a184","kind":"PRE","text":"0  GetSystemTime  [Bound to: 0x25d5b6]"}
+{"addr":"0063a188","kind":"PRE","text":"0  LeaveCriticalSection  [Bound to: 0x25c896]"}
+{"addr":"0063a18c","kind":"PRE","text":"0  EnterCriticalSection  [Bound to: 0x25c8ae]"}
+{"addr":"0063a190","kind":"PRE","text":"0  GetLocaleInfoW  [Bound to: 0x25d8c8]"}
+{"addr":"0063a194","kind":"PRE","text":"0  GetCurrentThreadId  [Bound to: 0x25c8c6]"}
+{"addr":"0063a198","kind":"PRE","text":"0  DeleteFileA  [Bound to: 0x25c8dc]"}
+{"addr":"0063a19c","kind":"PRE","text":"0  GetTimeZoneInformation  [Bound to: 0x25d59c]"}
+{"addr":"0063a1a0","kind":"PRE","text":"0  SetFilePointer  [Bound to: 0x25c7b6]"}
+{"addr":"0063a1a4","kind":"PRE","text":"0  GetCurrentDirectoryA  [Bound to: 0x25c7c8]"}
+{"addr":"0063a1a8","kind":"PRE","text":"0  SetEnvironmentVariableA  [Bound to: 0x25d55e]"}
+{"addr":"0063a1ac","kind":"PRE","text":"0  GetCurrentProcess  [Bound to: 0x25d530]"}
+{"addr":"0063a1b0","kind":"PRE","text":"0  TerminateProcess  [Bound to: 0x25d51c]"}
+{"addr":"0063a1b4","kind":"PRE","text":"0  HeapReAlloc  [Bound to: 0x25d544]"}
+{"addr":"0063a1b8","kind":"PRE","text":"0  GetFullPathNameA  [Bound to: 0x25d4fa]"}
+{"addr":"0063a1bc","kind":"PRE","text":"0  RtlUnwind  [Bound to: 0x25d4ee]"}
+{"addr":"0063a1c0","kind":"PRE","text":"0  ExitProcess  [Bound to: 0x25d50e]"}
+{"addr":"0063a1c4","kind":"PRE","text":"0  WideCharToMultiByte  [Bound to: 0x25d4c2]"}
+{"addr":"0063a1c8","kind":"PRE","text":"0  InterlockedIncrement  [Bound to: 0x25d4aa]"}
+{"addr":"0063a1cc","kind":"PRE","text":"0  MultiByteToWideChar  [Bound to: 0x25d4d8]"}
+{"addr":"0063a1d0","kind":"PRE","text":"0  InterlockedExchange  [Bound to: 0x25d47c]"}
+{"addr":"0063a1d4","kind":"PRE","text":"0  InterlockedDecrement  [Bound to: 0x25d492]"}
+{"addr":"0063a1d8","kind":"PRE","text":"0  RaiseException  [Bound to: 0x25d46a]"}
+{"addr":"0063a1dc","kind":"PRE","text":"0  OpenFile  [Bound to: 0x25d45e]"}
+{"addr":"0063a1e0","kind":"PRE","text":"0  _llseek  [Bound to: 0x25d454]"}
+{"addr":"0063a1e4","kind":"PRE","text":"0  _lclose  [Bound to: 0x25d440]"}
+{"addr":"0063a1e8","kind":"PRE","text":"0  IsBadReadPtr  [Bound to: 0x25d430]"}
+{"addr":"0063a1ec","kind":"PRE","text":"0  _lread  [Bound to: 0x25d44a]"}
+{"addr":"0063a1f0","kind":"PRE","text":"0  GlobalUnlock  [Bound to: 0x25d410]"}
+{"addr":"0063a1f4","kind":"PRE","text":"0  GlobalFree  [Bound to: 0x25d402]"}
+{"addr":"0063a1f8","kind":"PRE","text":"0  GlobalHandle  [Bound to: 0x25d420]"}
+{"addr":"0063a1fc","kind":"PRE","text":"0  LoadLibraryA  [Bound to: 0x25d3e4]"}
+{"addr":"0063a200","kind":"PRE","text":"0  HeapFree  [Bound to: 0x25d590]"}
+{"addr":"0063a204","kind":"PRE","text":"0  SetCurrentDirectoryA  [Bound to: 0x25d578]"}
+{"addr":"0063a208","kind":"PRE","text":"0  GetVersion  [Bound to: 0x25d3f4]"}
+{"addr":"0063a20c","kind":"PRE","text":"0  GetStartupInfoA  [Bound to: 0x25d634]"}
+{"addr":"0063a210","kind":"PRE","text":"0  TlsAlloc  [Bound to: 0x25d6a8]"}
+{"addr":"0063a214","kind":"PRE","text":"0  CompareStringW  [Bound to: 0x25d696]"}
+{"addr":"0063a218","kind":"PRE","text":"0  CompareStringA  [Bound to: 0x25d684]"}
+{"addr":"0063a21c","kind":"PRE","text":"0  GetCPInfo  [Bound to: 0x25d678]"}
+{"addr":"0063a220","kind":"PRE","text":"0  LCMapStringW  [Bound to: 0x25d668]"}
+{"addr":"0063a224","kind":"PRE","text":"0  LCMapStringA  [Bound to: 0x25d658]"}
+{"addr":"0063a228","kind":"PRE","text":"0  GetCommandLineA  [Bound to: 0x25d646]"}
+{"addr":"0063a22c","kind":"PRE","text":"0  GetProcAddress  [Bound to: 0x25d3d2]"}
+{"addr":"0063a230","kind":"PRE","text":"0  GetModuleHandleA  [Bound to: 0x25d620]"}
+{"addr":"0063a234","kind":"PRE","text":"0  ResumeThread  [Bound to: 0x25d610]"}
+{"addr":"0063a238","kind":"PRE","text":"0  ExitThread  [Bound to: 0x25d602]"}
+{"addr":"0063a23c","kind":"PRE","text":"0  TlsSetValue  [Bound to: 0x25d5f4]"}
+{"addr":"0063a240","kind":"PRE","text":"0  CreateThread  [Bound to: 0x25d5e4]"}
+{"addr":"0063a244","kind":"PRE","text":"0  GetFileType  [Bound to: 0x25d5d6]"}
+{"addr":"0063a248","kind":"PRE","text":"0  GetLocalTime  [Bound to: 0x25d5c6]"}
+{"addr":"0063a250","kind":"PRE","text":"114  ShellExecuteA  [Bound to: 0x25cdfa]"}
+{"addr":"0063a258","kind":"PRE","text":"0  DispatchMessageA  [Bound to: 0x25cb7e]"}
+{"addr":"0063a25c","kind":"PRE","text":"0  TranslateMessage  [Bound to: 0x25cb92]"}
+{"addr":"0063a260","kind":"PRE","text":"0  GetWindowLongA  [Bound to: 0x25cb5c]"}
+{"addr":"0063a264","kind":"PRE","text":"0  GetMessageA  [Bound to: 0x25cba6]"}
+{"addr":"0063a268","kind":"PRE","text":"0  LoadIconA  [Bound to: 0x25cb0c]"}
+{"addr":"0063a26c","kind":"PRE","text":"0  RegisterClassA  [Bound to: 0x25cafa]"}
+{"addr":"0063a270","kind":"PRE","text":"0  AdjustWindowRect  [Bound to: 0x25cae6]"}
+{"addr":"0063a274","kind":"PRE","text":"0  CreateWindowExA  [Bound to: 0x25cad4]"}
+{"addr":"0063a278","kind":"PRE","text":"0  LoadCursorA  [Bound to: 0x25cac6]"}
+{"addr":"0063a27c","kind":"PRE","text":"0  SetCursor  [Bound to: 0x25caba]"}
+{"addr":"0063a280","kind":"PRE","text":"0  SetMenu  [Bound to: 0x25cab0]"}
+{"addr":"0063a284","kind":"PRE","text":"0  DestroyMenu  [Bound to: 0x25caa2]"}
+{"addr":"0063a288","kind":"PRE","text":"0  PostMessageA  [Bound to: 0x25ca92]"}
+{"addr":"0063a28c","kind":"PRE","text":"0  SetCapture  [Bound to: 0x25ca84]"}
+{"addr":"0063a290","kind":"PRE","text":"0  ReleaseCapture  [Bound to: 0x25ca72]"}
+{"addr":"0063a294","kind":"PRE","text":"0  GetKeyState  [Bound to: 0x25ca64]"}
+{"addr":"0063a298","kind":"PRE","text":"0  MessageBoxA  [Bound to: 0x25ca56]"}
+{"addr":"0063a29c","kind":"PRE","text":"0  OffsetRect  [Bound to: 0x25ca48]"}
+{"addr":"0063a2a0","kind":"PRE","text":"0  ClientToScreen  [Bound to: 0x25ca36]"}
+{"addr":"0063a2a4","kind":"PRE","text":"0  CheckMenuItem  [Bound to: 0x25ca26]"}
+{"addr":"0063a2a8","kind":"PRE","text":"0  IsIconic  [Bound to: 0x25ca1a]"}
+{"addr":"0063a2ac","kind":"PRE","text":"0  ShowWindow  [Bound to: 0x25ca0c]"}
+{"addr":"0063a2b0","kind":"PRE","text":"0  SetForegroundWindow  [Bound to: 0x25c9f6]"}
+{"addr":"0063a2b4","kind":"PRE","text":"0  LoadMenuA  [Bound to: 0x25c9ea]"}
+{"addr":"0063a2b8","kind":"PRE","text":"0  DefWindowProcA  [Bound to: 0x25cb18]"}
+{"addr":"0063a2bc","kind":"PRE","text":"0  DialogBoxParamA  [Bound to: 0x25cbd4]"}
+{"addr":"0063a2c0","kind":"PRE","text":"0  WinHelpA  [Bound to: 0x25cbb4]"}
+{"addr":"0063a2c4","kind":"PRE","text":"0  GetDesktopWindow  [Bound to: 0x25cbc0]"}
+{"addr":"0063a2c8","kind":"PRE","text":"0  EnableMenuItem  [Bound to: 0x25cc00]"}
+{"addr":"0063a2cc","kind":"PRE","text":"0  EndDialog  [Bound to: 0x25cbe6]"}
+{"addr":"0063a2d0","kind":"PRE","text":"0  DrawMenuBar  [Bound to: 0x25cbf2]"}
+{"addr":"0063a2d4","kind":"PRE","text":"0  GetClientRect  [Bound to: 0x25cd40]"}
+{"addr":"0063a2d8","kind":"PRE","text":"0  BeginPaint  [Bound to: 0x25cd50]"}
+{"addr":"0063a2dc","kind":"PRE","text":"0  MoveWindow  [Bound to: 0x25cd10]"}
+{"addr":"0063a2e0","kind":"PRE","text":"0  EndPaint  [Bound to: 0x25cd34]"}
+{"addr":"0063a2e4","kind":"PRE","text":"0  AdjustWindowRectEx  [Bound to: 0x25cd1e]"}
+{"addr":"0063a2e8","kind":"PRE","text":"0  SetWindowLongA  [Bound to: 0x25ccea]"}
+{"addr":"0063a2ec","kind":"PRE","text":"0  GetDC  [Bound to: 0x25cd08]"}
+{"addr":"0063a2f0","kind":"PRE","text":"0  ReleaseDC  [Bound to: 0x25ccfc]"}
+{"addr":"0063a2f4","kind":"PRE","text":"0  GetWindowThreadProcessId  [Bound to: 0x25ccaa]"}
+{"addr":"0063a2f8","kind":"PRE","text":"0  GetForegroundWindow  [Bound to: 0x25ccd4]"}
+{"addr":"0063a2fc","kind":"PRE","text":"0  MessageBeep  [Bound to: 0x25ccc6]"}
+{"addr":"0063a300","kind":"PRE","text":"0  UnionRect  [Bound to: 0x25cc7c]"}
+{"addr":"0063a304","kind":"PRE","text":"0  GetCursorPos  [Bound to: 0x25cc9a]"}
+{"addr":"0063a308","kind":"PRE","text":"0  ScreenToClient  [Bound to: 0x25cc88]"}
+{"addr":"0063a30c","kind":"PRE","text":"0  wsprintfA  [Bound to: 0x25cc54]"}
+{"addr":"0063a310","kind":"PRE","text":"0  IsRectEmpty  [Bound to: 0x25cc6e]"}
+{"addr":"0063a314","kind":"PRE","text":"0  ShowCursor  [Bound to: 0x25cc60]"}
+{"addr":"0063a318","kind":"PRE","text":"0  GetMenuItemID  [Bound to: 0x25cc20]"}
+{"addr":"0063a31c","kind":"PRE","text":"0  IntersectRect  [Bound to: 0x25cc44]"}
+{"addr":"0063a320","kind":"PRE","text":"0  GetMenuItemCount  [Bound to: 0x25cc30]"}
+{"addr":"0063a324","kind":"PRE","text":"0  DestroyWindow  [Bound to: 0x25cb3c]"}
+{"addr":"0063a328","kind":"PRE","text":"0  GetSubMenu  [Bound to: 0x25cc12]"}
+{"addr":"0063a32c","kind":"PRE","text":"0  PostQuitMessage  [Bound to: 0x25cb2a]"}
+{"addr":"0063a330","kind":"PRE","text":"0  GetWindowRect  [Bound to: 0x25cb4c]"}
+{"addr":"0063a334","kind":"PRE","text":"0  PeekMessageA  [Bound to: 0x25cb6e]"}
+{"addr":"0063a33c","kind":"PRE","text":"0  GetFileVersionInfoA  [Bound to: 0x25c31c]"}
+{"addr":"0063a340","kind":"PRE","text":"10  VerQueryValueA  [Bound to: 0x25c34c]"}
+{"addr":"0063a344","kind":"PRE","text":"1  GetFileVersionInfoSizeA  [Bound to: 0x25c332]"}
+{"addr":"0063a34c","kind":"PRE","text":"149  timeEndPeriod  [Bound to: 0x25c378]"}
+{"addr":"0063a350","kind":"PRE","text":"148  timeBeginPeriod  [Bound to: 0x25c388]"}
+{"addr":"0063a354","kind":"PRE","text":"152  timeGetTime  [Bound to: 0x25c36a]"}
+{"addr":"0063a358","kind":"PRE","text":"53  mciSendStringA  [Bound to: 0x25c39a]"}
+{"addr":"0063a360","kind":"PRE","text":"3  Ordinal_3  [Bound to: 0x80000003]"}
+{"addr":"0063a364","kind":"PRE","text":"11  Ordinal_11  [Bound to: 0x8000000b]"}
+{"addr":"0063a368","kind":"PRE","text":"57  Ordinal_57  [Bound to: 0x80000039]"}
+{"addr":"0063a36c","kind":"PRE","text":"12  Ordinal_12  [Bound to: 0x8000000c]"}
+{"addr":"0063a370","kind":"PRE","text":"2  Ordinal_2  [Bound to: 0x80000002]"}
+{"addr":"0063a374","kind":"PRE","text":"8  Ordinal_8  [Bound to: 0x80000008]"}
+{"addr":"0063a378","kind":"PRE","text":"115  Ordinal_115  [Bound to: 0x80000073]"}
+{"addr":"0063a37c","kind":"PRE","text":"52  Ordinal_52  [Bound to: 0x80000034]"}
+{"addr":"0063a380","kind":"PRE","text":"9  Ordinal_9  [Bound to: 0x80000009]"}
+{"addr":"0063a384","kind":"PRE","text":"23  Ordinal_23  [Bound to: 0x80000017]"}
+{"addr":"0063a38c","kind":"PRE","text":"37  _BinkPause@8  [Bound to: 0x25ce62]"}
+{"addr":"0063a390","kind":"PRE","text":"35  _BinkOpen@8  [Bound to: 0x25ce44]"}
+{"addr":"0063a394","kind":"PRE","text":"23  _BinkClose@4  [Bound to: 0x25ce52]"}
+{"addr":"0063a398","kind":"PRE","text":"25  _BinkDDSurfaceType@4  [Bound to: 0x25ce72]"}
+{"addr":"0063a39c","kind":"PRE","text":"24  _BinkCopyToBuffer@28  [Bound to: 0x25ce8a]"}
+{"addr":"0063a3a0","kind":"PRE","text":"26  _BinkDoFrame@4  [Bound to: 0x25cea2]"}
+{"addr":"0063a3a4","kind":"PRE","text":"32  _BinkGoto@12  [Bound to: 0x25ceb4]"}
+{"addr":"0063a3a8","kind":"PRE","text":"34  _BinkNextFrame@4  [Bound to: 0x25cec4]"}
+{"addr":"0063a3ac","kind":"PRE","text":"31  _BinkGetSummary@8  [Bound to: 0x25ced8]"}
+{"addr":"0063a3b0","kind":"PRE","text":"45  _BinkWait@4  [Bound to: 0x25ceec]"}
+{"addr":"0063a3b4","kind":"PRE","text":"30  _BinkGetRects@8  [Bound to: 0x25cefa]"}
+{"addr":"0063a3b8","kind":"PRE","text":"43  _BinkSetSoundSystem@8  [Bound to: 0x25cf0c]"}
+{"addr":"0063a3bc","kind":"PRE","text":"36  _BinkOpenMiles@4  [Bound to: 0x25cf24]"}
+{"addr":"0063a3c4","kind":"PRE","text":"224  _AIL_set_sample_volume@8  [Bound to: 0x25c54e]"}
+{"addr":"0063a3c8","kind":"PRE","text":"245  _AIL_start_sample@4  [Bound to: 0x25c56a]"}
+{"addr":"0063a3cc","kind":"PRE","text":"95  _AIL_init_sample@4  [Bound to: 0x25c5ea]"}
+{"addr":"0063a3d0","kind":"PRE","text":"261  _AIL_stream_status@4  [Bound to: 0x25c3b6]"}
+{"addr":"0063a3d4","kind":"PRE","text":"191  _AIL_serve@0  [Bound to: 0x25c3ce]"}
+{"addr":"0063a3d8","kind":"PRE","text":"236  _AIL_set_stream_volume@8  [Bound to: 0x25c3de]"}
+{"addr":"0063a3dc","kind":"PRE","text":"59  _AIL_allocate_sample_handle@4  [Bound to: 0x25c3fa]"}
+{"addr":"0063a3e0","kind":"PRE","text":"267  _AIL_waveOutClose@4  [Bound to: 0x25c41a]"}
+{"addr":"0063a3e4","kind":"PRE","text":"94  _AIL_get_preference@4  [Bound to: 0x25c430]"}
+{"addr":"0063a3e8","kind":"PRE","text":"77  _AIL_digital_configuration@16  [Bound to: 0x25c448]"}
+{"addr":"0063a3ec","kind":"PRE","text":"263  _AIL_stream_volume@4  [Bound to: 0x25c684]"}
+{"addr":"0063a3f0","kind":"PRE","text":"260  _AIL_stream_position@4  [Bound to: 0x25c66a]"}
+{"addr":"0063a3f4","kind":"PRE","text":"230  _AIL_set_stream_loop_count@8  [Bound to: 0x25c64a]"}
+{"addr":"0063a3f8","kind":"PRE","text":"112  _AIL_open_stream@12  [Bound to: 0x25c634]"}
+{"addr":"0063a3fc","kind":"PRE","text":"247  _AIL_start_stream@4  [Bound to: 0x25c61e]"}
+{"addr":"0063a400","kind":"PRE","text":"234  _AIL_set_stream_position@8  [Bound to: 0x25c600]"}
+{"addr":"0063a404","kind":"PRE","text":"46  _AIL_HWND@0  [Bound to: 0x25c47e]"}
+{"addr":"0063a408","kind":"PRE","text":"214  _AIL_set_sample_file@12  [Bound to: 0x25c5d0]"}
+{"addr":"0063a40c","kind":"PRE","text":"216  _AIL_set_sample_loop_count@8  [Bound to: 0x25c5b0]"}
+{"addr":"0063a410","kind":"PRE","text":"192  _AIL_service_stream@8  [Bound to: 0x25c598]"}
+{"addr":"0063a414","kind":"PRE","text":"181  _AIL_sample_volume@4  [Bound to: 0x25c580]"}
+{"addr":"0063a418","kind":"PRE","text":"113  _AIL_pause_stream@8  [Bound to: 0x25c4f2]"}
+{"addr":"0063a41c","kind":"PRE","text":"268  _AIL_waveOutOpen@16  [Bound to: 0x25c468]"}
+{"addr":"0063a420","kind":"PRE","text":"252  _AIL_stop_sample@4  [Bound to: 0x25c538]"}
+{"addr":"0063a424","kind":"PRE","text":"179  _AIL_sample_status@4  [Bound to: 0x25c520]"}
+{"addr":"0063a428","kind":"PRE","text":"169  _AIL_resume_sample@4  [Bound to: 0x25c508]"}
+{"addr":"0063a42c","kind":"PRE","text":"66  _AIL_close_stream@4  [Bound to: 0x25c4dc]"}
+{"addr":"0063a430","kind":"PRE","text":"82  _AIL_end_sample@4  [Bound to: 0x25c4c8]"}
+{"addr":"0063a434","kind":"PRE","text":"241  _AIL_shutdown@0  [Bound to: 0x25c4b6]"}
+{"addr":"0063a438","kind":"PRE","text":"249  _AIL_startup@0  [Bound to: 0x25c4a4]"}
+{"addr":"0063a43c","kind":"PRE","text":"211  _AIL_set_preference@8  [Bound to: 0x25c48c]"}
+{"addr":"0063a444","kind":"PRE","text":"13  CoCreateInstance  [Bound to: 0x25ce26]"}
+{"addr":"0063a448","kind":"PRE","text":"45  CoInitialize  [Bound to: 0x25ce16]"}
+{"addr":"0063a450","kind":"PRE","text":"48  _SmackSoundUseMSS@4  [Bound to: 0x25c760]"}
+{"addr":"0063a454","kind":"PRE","text":"32  _SmackDoFrame@4  [Bound to: 0x25c6ca]"}
+{"addr":"0063a458","kind":"PRE","text":"51  _SmackToBuffer@28  [Bound to: 0x25c6a6]"}
+{"addr":"0063a45c","kind":"PRE","text":"35  _SmackGoto@8  [Bound to: 0x25c6dc]"}
+{"addr":"0063a460","kind":"PRE","text":"54  _SmackUseMMX@4  [Bound to: 0x25c72a]"}
+{"addr":"0063a464","kind":"PRE","text":"38  _SmackOpen@12  [Bound to: 0x25c704]"}
+{"addr":"0063a468","kind":"PRE","text":"55  _SmackVolumePan@16  [Bound to: 0x25c714]"}
+{"addr":"0063a46c","kind":"PRE","text":"52  _SmackToBufferRect@8  [Bound to: 0x25c6ec]"}
+{"addr":"0063a470","kind":"PRE","text":"37  _SmackNextFrame@4  [Bound to: 0x25c73c]"}
+{"addr":"0063a474","kind":"PRE","text":"56  _SmackWait@4  [Bound to: 0x25c750]"}
+{"addr":"0063a478","kind":"PRE","text":"28  _SmackClose@4  [Bound to: 0x25c6ba]"}
+{"addr":"0065bd70","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065bd84","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065bd98","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065bdac","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065bdc0","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065bdd4","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065bde8","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065bdfc","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065be10","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065be24","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065be38","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065be4c","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065be60","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065be74","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR"}
+{"addr":"0065be9c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bea0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bea4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bea8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065beac","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065beb4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bebc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bec0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bec4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bec8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065becc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bed0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bed8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bedc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bee0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bee4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bee8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065beec","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bef0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bef4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bef8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065befc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf00","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf04","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf08","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf0c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf10","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf14","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf18","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf1c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf20","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf24","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf28","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf2c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf30","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf34","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf38","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf3c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf44","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf48","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf4c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf50","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf54","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf58","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf5c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf60","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf64","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf68","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf6c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf70","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf74","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf78","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf7c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf80","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf84","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf88","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf8c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf90","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf94","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf98","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bf9c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfa0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfa4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfa8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfac","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfb0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfb4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfb8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfbc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfc0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfc4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfc8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfcc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfd0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfd4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfd8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfdc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfe0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfe4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfe8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bfec","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bff0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bff4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bff8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065bffc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c000","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c004","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c008","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c00c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c010","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c014","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c018","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c01c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c020","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c024","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c028","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c02c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c030","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c034","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c038","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c03c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c040","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c044","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c048","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c04c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c050","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c054","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c058","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c05c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c060","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c064","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c068","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c06c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c070","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c074","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c078","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c07c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c080","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c084","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c088","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c08c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c090","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c094","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c098","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c09c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0a0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0a4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0a8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0ac","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0b0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0b4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0b8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0bc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0c0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0c4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0c8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0cc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0d0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0d4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0d8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0dc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0e0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0e4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0ec","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0f4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0f8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c0fc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c100","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c104","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c108","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c10c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c110","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c114","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c118","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c11c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c120","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c124","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c128","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c12c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c130","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c134","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c138","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c13c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c140","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c144","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c148","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c14c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c150","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c154","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c158","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c15c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c160","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c164","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c168","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c16c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c170","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c174","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c178","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c17c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c180","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c184","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c188","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c18c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c190","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c194","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c198","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c19c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1a0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1a4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1a8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1ac","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1b0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1b4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1b8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1bc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1c0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1c4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1c8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1cc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1d0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1d8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1dc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1e0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1e8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1ec","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1f0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1f4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c1fc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c200","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c204","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c208","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c20c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c210","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c214","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c218","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c21c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c220","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c228","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c22c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c230","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c234","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c238","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c23c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c240","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c244","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c248","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c24c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c250","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c254","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c258","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c260","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c264","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c268","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c26c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c270","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c274","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c278","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c27c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c280","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c284","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c288","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c28c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c290","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c294","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c298","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c29c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2a0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2a4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2a8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2ac","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2b0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2b4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2b8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2bc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2c0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2c4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2c8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2cc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2d0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2d4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2d8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2e0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2e4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2ec","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2f0","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2f4","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2f8","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c2fc","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c300","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c304","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c308","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c30c","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c310","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c314","kind":"EOL","text":"IMAGE_THUNK_DATA32"}
+{"addr":"0065c31c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c332","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c34c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c35e","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065c36a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c378","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c388","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c39a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c3ac","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065c3b6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c3ce","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c3de","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c3fa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c41a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c430","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c448","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c468","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c47e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c48c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c4a4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c4b6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c4c8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c4dc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c4f2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c508","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c520","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c538","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c54e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c56a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c580","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c598","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c5b0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c5d0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c5ea","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c600","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c61e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c634","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c64a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c66a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c684","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c69c","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065c6a6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c6ba","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c6ca","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c6dc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c6ec","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c704","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c714","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c72a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c73c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c750","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c760","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c776","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065c784","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c798","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065c7a2","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065c7ae","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c7b6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c7c8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c7e0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c7ee","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c7fc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c814","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c822","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c832","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c842","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c852","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c866","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c87a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c896","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c8ae","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c8c6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c8dc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c8ea","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c8fa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c906","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c91c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c928","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c93e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c94c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c95a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c972","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c98c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c9a2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c9ae","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c9ba","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c9cc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c9dc","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065c9ea","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065c9f6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca0c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca1a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca26","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca36","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca48","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca56","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca64","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca72","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca84","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ca92","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065caa2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cab0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065caba","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cac6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cad4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cae6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cafa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb0c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb18","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb2a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb3c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb4c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb5c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb6e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb7e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cb92","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cba6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cbb4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cbc0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cbd4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cbe6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cbf2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc00","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc12","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc20","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc30","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc44","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc54","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc60","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc6e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc7c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc88","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cc9a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ccaa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ccc6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ccd4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ccea","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ccfc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd08","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd10","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd1e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd34","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd40","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd50","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd5e","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065cd6a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd7e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cd8e","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065cd98","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cda6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cdb8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cdc8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cddc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cdec","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065cdfa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ce0a","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065ce16","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ce26","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ce3a","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065ce44","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ce52","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ce62","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ce72","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ce8a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cea2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ceb4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cec4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ced8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065ceec","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cefa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cf0c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cf24","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cf38","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065cf44","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cf60","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cf84","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cfb0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065cfe0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d010","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d038","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d078","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d09e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d0b6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d0de","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d0f6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d110","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d12e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d15c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d182","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d1d0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d20c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d22c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d24a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d26a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d2ba","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d300","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d338","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d390","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d3ac","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d3c8","kind":"PLATE","text":"IMAGE_IMPORT_DESCRIPTOR - DLL NAME"}
+{"addr":"0065d3d2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d3e4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d3f4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d402","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d410","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d420","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d430","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d440","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d44a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d454","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d45e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d46a","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d47c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d492","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d4aa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d4c2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d4d8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d4ee","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d4fa","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d50e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d51c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d530","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d544","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d552","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d55e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d578","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d590","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d59c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d5b6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d5c6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d5d6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d5e4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d5f4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d602","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d610","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d620","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d634","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d646","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d658","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d668","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d678","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d684","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d696","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d6a8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d6b4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d6c4","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d6d2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d6f0","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d6fc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d710","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d722","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d732","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d740","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d74e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d75c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d76c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d77c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d78c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d79c","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d7b8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d7d2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d7ec","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d804","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d81e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d82e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d840","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d852","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d868","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d87e","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d890","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d8a2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d8b2","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d8bc","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d8c8","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d8da","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d8ea","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d8f6","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065d906","kind":"PLATE","text":"IMAGE_IMPORT_BY_NAME"}
+{"addr":"0065f2b0","kind":"PLATE","text":"class force_feedback::t_enclosure::t_create_failure RTTI Type Descriptor"}
+{"addr":"0065f2b8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0065f3f8","kind":"PLATE","text":"class exception RTTI Type Descriptor"}
+{"addr":"0065f400","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0065f410","kind":"PLATE","text":"class std::logic_error RTTI Type Descriptor"}
+{"addr":"0065f418","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0065f430","kind":"PLATE","text":"class std::out_of_range RTTI Type Descriptor"}
+{"addr":"0065f438","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00660430","kind":"PLATE","text":"class TAllocationFailure RTTI Type Descriptor"}
+{"addr":"00660438","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00660458","kind":"PLATE","text":"class std::runtime_error RTTI Type Descriptor"}
+{"addr":"00660460","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00660478","kind":"PLATE","text":"class TDebugBreak RTTI Type Descriptor"}
+{"addr":"00660480","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00660498","kind":"PLATE","text":"class TRuntimeError RTTI Type Descriptor"}
+{"addr":"006604a0","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00660d70","kind":"PLATE","text":"class std::bad_cast RTTI Type Descriptor"}
+{"addr":"00660d78","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00677d48","kind":"PLATE","text":"class TGzFile::TOpenFailure RTTI Type Descriptor"}
+{"addr":"00677d50","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"006783e8","kind":"PLATE","text":"._N RTTI Type Descriptor"}
+{"addr":"006783f0","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"006783f8","kind":"PLATE","text":"class TGzInflateBuf::TDataError RTTI Type Descriptor"}
+{"addr":"00678400","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00681720","kind":"PLATE","text":"class std::invalid_argument RTTI Type Descriptor"}
+{"addr":"00681728","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"00683000","kind":"PLATE","text":".?AW4t_open_errors@ResourceManager@@ RTTI Type Descriptor"}
+{"addr":"00683008","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ebd8","kind":"PLATE","text":"class std::length_error RTTI Type Descriptor"}
+{"addr":"0068ebe0","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ec00","kind":"PLATE","text":"class std::ios_base::failure RTTI Type Descriptor"}
+{"addr":"0068ec08","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ec28","kind":"PLATE","text":"class std::ios_base RTTI Type Descriptor"}
+{"addr":"0068ec30","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ec48","kind":"PLATE","text":"class std::basic_ios<char,struct std::char_traits<char> > RTTI Type Descriptor"}
+{"addr":"0068ec50","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ec80","kind":"PLATE","text":"class std::basic_istream<char,struct std::char_traits<char> > RTTI Type Descriptor"}
+{"addr":"0068ec88","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ecc0","kind":"PLATE","text":"class std::istrstream RTTI Type Descriptor"}
+{"addr":"0068ecc8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ece0","kind":"PLATE","text":"class std::basic_ostream<char,struct std::char_traits<char> > RTTI Type Descriptor"}
+{"addr":"0068ece8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ed20","kind":"PLATE","text":"class std::ostrstream RTTI Type Descriptor"}
+{"addr":"0068ed28","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ed40","kind":"PLATE","text":"class std::basic_streambuf<char,struct std::char_traits<char> > RTTI Type Descriptor"}
+{"addr":"0068ed48","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ed80","kind":"PLATE","text":"class std::strstreambuf RTTI Type Descriptor"}
+{"addr":"0068ed88","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068eda0","kind":"PLATE","text":"class std::locale::facet RTTI Type Descriptor"}
+{"addr":"0068eda8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068edc0","kind":"PLATE","text":"class std::locale::_Locimp RTTI Type Descriptor"}
+{"addr":"0068edc8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ede8","kind":"PLATE","text":"class std::numpunct<char> RTTI Type Descriptor"}
+{"addr":"0068edf0","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ee08","kind":"PLATE","text":"class std::codecvt_base RTTI Type Descriptor"}
+{"addr":"0068ee10","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ee28","kind":"PLATE","text":"class std::codecvt<char,char,int> RTTI Type Descriptor"}
+{"addr":"0068ee30","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ee48","kind":"PLATE","text":"class std::num_get<char,class std::istreambuf_iterator<char,struct std::char_traits<char> > > RTTI Type Descriptor"}
+{"addr":"0068ee50","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068eea0","kind":"PLATE","text":"class std::num_put<char,class std::ostreambuf_iterator<char,struct std::char_traits<char> > > RTTI Type Descriptor"}
+{"addr":"0068eea8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068eef8","kind":"PLATE","text":"struct std::ctype_base RTTI Type Descriptor"}
+{"addr":"0068ef00","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ef18","kind":"PLATE","text":"class std::ctype<char> RTTI Type Descriptor"}
+{"addr":"0068ef20","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068ef78","kind":"PLATE","text":"class std::basic_filebuf<char,struct std::char_traits<char> > RTTI Type Descriptor"}
+{"addr":"0068ef80","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068efb8","kind":"PLATE","text":"class std::basic_ios<unsigned short,struct std::char_traits<unsigned short> > RTTI Type Descriptor"}
+{"addr":"0068efc0","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068eff0","kind":"PLATE","text":"class std::basic_istream<unsigned short,struct std::char_traits<unsigned short> > RTTI Type Descriptor"}
+{"addr":"0068eff8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f030","kind":"PLATE","text":"class std::basic_ostream<unsigned short,struct std::char_traits<unsigned short> > RTTI Type Descriptor"}
+{"addr":"0068f038","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f070","kind":"PLATE","text":"class std::basic_filebuf<unsigned short,struct std::char_traits<unsigned short> > RTTI Type Descriptor"}
+{"addr":"0068f078","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f0b0","kind":"PLATE","text":"class std::basic_streambuf<unsigned short,struct std::char_traits<unsigned short> > RTTI Type Descriptor"}
+{"addr":"0068f0b8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f0f0","kind":"PLATE","text":"class std::bad_alloc RTTI Type Descriptor"}
+{"addr":"0068f0f8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f110","kind":"PLATE","text":"class std::num_put<unsigned short,class std::ostreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > > RTTI Type Descriptor"}
+{"addr":"0068f118","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f168","kind":"PLATE","text":"class std::num_get<unsigned short,class std::istreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > > RTTI Type Descriptor"}
+{"addr":"0068f170","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f1c0","kind":"PLATE","text":"class std::numpunct<unsigned short> RTTI Type Descriptor"}
+{"addr":"0068f1c8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f1e0","kind":"PLATE","text":"class std::ctype<unsigned short> RTTI Type Descriptor"}
+{"addr":"0068f1e8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f200","kind":"PLATE","text":"class std::time_put<unsigned short,class std::ostreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > > RTTI Type Descriptor"}
+{"addr":"0068f208","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f258","kind":"PLATE","text":"struct std::time_base RTTI Type Descriptor"}
+{"addr":"0068f260","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f278","kind":"PLATE","text":"class std::time_get<unsigned short,class std::istreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > > RTTI Type Descriptor"}
+{"addr":"0068f280","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f2d0","kind":"PLATE","text":"class std::moneypunct<unsigned short,1> RTTI Type Descriptor"}
+{"addr":"0068f2d8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f2f8","kind":"PLATE","text":"struct std::money_base RTTI Type Descriptor"}
+{"addr":"0068f300","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f318","kind":"PLATE","text":"class std::_Mpunct<unsigned short> RTTI Type Descriptor"}
+{"addr":"0068f320","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f338","kind":"PLATE","text":"class std::moneypunct<unsigned short,0> RTTI Type Descriptor"}
+{"addr":"0068f340","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f360","kind":"PLATE","text":"class std::money_put<unsigned short,class std::ostreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > > RTTI Type Descriptor"}
+{"addr":"0068f368","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f3b8","kind":"PLATE","text":"class std::money_get<unsigned short,class std::istreambuf_iterator<unsigned short,struct std::char_traits<unsigned short> > > RTTI Type Descriptor"}
+{"addr":"0068f3c0","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f410","kind":"PLATE","text":"struct std::messages_base RTTI Type Descriptor"}
+{"addr":"0068f418","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f430","kind":"PLATE","text":"class std::messages<unsigned short> RTTI Type Descriptor"}
+{"addr":"0068f438","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f450","kind":"PLATE","text":"class std::collate<unsigned short> RTTI Type Descriptor"}
+{"addr":"0068f458","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f470","kind":"PLATE","text":"class std::codecvt<unsigned short,char,int> RTTI Type Descriptor"}
+{"addr":"0068f478","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f490","kind":"PLATE","text":"class std::time_put<char,class std::ostreambuf_iterator<char,struct std::char_traits<char> > > RTTI Type Descriptor"}
+{"addr":"0068f498","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f4e8","kind":"PLATE","text":"class std::time_get<char,class std::istreambuf_iterator<char,struct std::char_traits<char> > > RTTI Type Descriptor"}
+{"addr":"0068f4f0","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f540","kind":"PLATE","text":"class std::moneypunct<char,1> RTTI Type Descriptor"}
+{"addr":"0068f548","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f568","kind":"PLATE","text":"class std::_Mpunct<char> RTTI Type Descriptor"}
+{"addr":"0068f570","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f588","kind":"PLATE","text":"class std::moneypunct<char,0> RTTI Type Descriptor"}
+{"addr":"0068f590","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f5b0","kind":"PLATE","text":"class std::money_put<char,class std::ostreambuf_iterator<char,struct std::char_traits<char> > > RTTI Type Descriptor"}
+{"addr":"0068f5b8","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f608","kind":"PLATE","text":"class std::money_get<char,class std::istreambuf_iterator<char,struct std::char_traits<char> > > RTTI Type Descriptor"}
+{"addr":"0068f610","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f660","kind":"PLATE","text":"class std::messages<char> RTTI Type Descriptor"}
+{"addr":"0068f668","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f680","kind":"PLATE","text":"class std::collate<char> RTTI Type Descriptor"}
+{"addr":"0068f688","kind":"EOL","text":"TypeDescriptor.name"}
+{"addr":"0068f6a0","kind":"PLATE","text":"class type_info RTTI Type Descriptor"}
+{"addr":"0068f6a8","kind":"EOL","text":"TypeDescriptor.name"}

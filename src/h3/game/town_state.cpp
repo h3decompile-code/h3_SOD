@@ -1,0 +1,424 @@
+#include "h3/game/town_state.h"
+
+#include <cstring>
+
+namespace h3::game {
+
+namespace {
+
+// Every field of the 0x168-byte record but the name, in offset order.
+template <class T, class V>
+void VisitFields(T& t, V&& v) {
+    v("number", 0x00, t.number);
+    v("owner", 0x01, t.owner);
+    v("builtThisTurn", 0x02, t.builtThisTurn);
+    v("unk03", 0x03, t.unk03);
+    v("type", 0x04, t.type);
+    v("x", 0x05, t.x);
+    v("y", 0x06, t.y);
+    v("z", 0x07, t.z);
+    v("boatX", 0x08, t.boatX);
+    v("boatY", 0x09, t.boatY);
+    v("garrisonHero", 0x0c, t.garrisonHero);
+    v("visitingHero", 0x10, t.visitingHero);
+    v("mageLevel", 0x14, t.mageLevel);
+    v("recruits", 0x16, t.recruits);
+    v("unk32", 0x32, t.unk32);
+    v("manaVortex", 0x33, t.manaVortex);
+    v("mysticPondCount", 0x34, t.mysticPondCount);
+    v("mysticPondType", 0x38, t.mysticPondType);
+    v("portalCreature", 0x3c, t.portalCreature);
+    v("portalCount", 0x40, t.portalCount);
+    v("spells", 0x44, t.spells);
+    v("guildSpells", 0xbc, t.guildSpells);
+    v("excludedSpells", 0xd4, t.excludedSpells);
+    v("garrisonTypes", 0xe0, t.garrisonTypes);
+    v("garrisonCounts", 0xfc, t.garrisonCounts);
+    v("dwellingBonus", 0x118, t.dwellingBonus);
+    v("built", 0x150, t.built);
+    v("builtIncluded", 0x158, t.builtIncluded);
+    v("buildable", 0x160, t.buildable);
+}
+
+// A building list of initializeGameData: {head, items..., -1}, ... until a head is negative. Each head gets
+// mask[head] |= bit(item) | mask[item] in list order; heads also go into *heads. clearHeads: createRequirementMasks
+// clears mask[head] first. false: the list leaves the exe's data or names a building outside 0..43.
+bool ApplyList(const res::ExeImage& exe, uint32_t va, uint64_t* mask, uint64_t* heads, bool clearHeads) {
+    auto read = [&](uint32_t at, int32_t& v) {
+        const uint8_t* p = exe.At(at, 4);
+        if (!p) return false;
+        std::memcpy(&v, p, 4);
+        return true;
+    };
+    uint32_t p = va;
+    for (int guard = 0; guard < 1000; ++guard) {
+        int32_t head = 0;
+        if (!read(p, head) || head < 0 || head >= kBuildingCount) return false;
+        p += 4;
+        if (heads) *heads |= BuildingBit(head);
+        if (clearHeads) mask[head] = 0;
+        int32_t item = 0;
+        if (!read(p, item)) return false;
+        while (item >= 0) {
+            if (item >= kBuildingCount) return false;
+            mask[head] |= BuildingBit(item);
+            mask[head] |= mask[item];
+            p += 4;
+            if (!read(p, item)) return false;
+        }
+        int32_t next = 0;
+        if (!read(p + 4, next)) return false;
+        if (next < 0) return true;
+        p += 4;
+    }
+    return false;
+}
+
+bool ValidType(const TownState& t) { return int8_t(t.type) >= 0 && int8_t(t.type) < kTownTypeCount; }
+
+}  // namespace
+
+const std::vector<TownField>& TownFields() {
+    static const std::vector<TownField> fields = [] {
+        std::vector<TownField> v;
+        TownState t;
+        VisitFields(t, [&](const char* name, uint32_t offset, const auto& f) { v.push_back({name, offset, uint32_t(sizeof f)}); });
+        return v;
+    }();
+    return fields;
+}
+
+void TownToBytes(const TownState& t, uint8_t* out) {
+    VisitFields(t, [&](const char*, uint32_t offset, const auto& f) { std::memcpy(out + offset, &f, sizeof f); });
+}
+
+void TownFromBytes(const uint8_t* in, TownState& t) {
+    VisitFields(t, [&](const char*, uint32_t offset, auto& f) { std::memcpy(&f, in + offset, sizeof f); });
+}
+
+TownState ConstructTown(const TownState& memory) {
+    TownState t = memory;
+    const TownState d;  // the constructor's values are the member defaults
+    t.name.clear();
+    std::memset(t.excludedSpells, 0, sizeof t.excludedSpells);
+    std::memcpy(t.garrisonTypes, d.garrisonTypes, sizeof t.garrisonTypes);  // H3Army(), then -1 again (REP STOSD)
+    std::memset(t.garrisonCounts, 0, sizeof t.garrisonCounts);
+    t.type = 0;
+    t.mysticPondCount = 0;
+    t.mysticPondType = -1;
+    t.number = 0;
+    t.x = t.y = t.z = 0;
+    t.visitingHero = -1;
+    t.built = d.built;  // [0x66cde8] (0x66be08): the village hall
+    t.builtIncluded = t.built;
+    t.mageLevel = 0;
+    t.owner = -1;
+    t.garrisonHero = -1;
+    t.portalCreature = -1;
+    t.builtThisTurn = 0;
+    t.manaVortex = 1;
+    return t;
+}
+
+TownExeData TownExeData::Rus() {
+    TownExeData d;
+    const uint32_t req[kTownTypeCount] = {0x63dc60, 0x63de04, 0x63dfc4, 0x63e180, 0x63e344, 0x63e4fc, 0x63e6b0, 0x63e850, 0x63e9f4};
+    const uint32_t inc[kTownTypeCount] = {0x63ec80, 0x63ecac, 0x63ecf4, 0x63ed14, 0x63ed50, 0x63ed70, 0x63ed90, 0x63edb0, 0x63edd0};
+    std::memcpy(d.requirementLists, req, sizeof req);
+    std::memcpy(d.includedLists, inc, sizeof inc);
+    d.includedCommon = 0x63eba4;
+    d.hordes = 0x687810;
+    d.hordeBuildings = 0x641e08;
+    d.mapBuildings = 0x687930;
+    d.neutralChance = 0x687ef4;
+    d.guildSpells = 0x6772c3;
+    d.visionMargin = 0x639c50;
+    d.buildingBits = 0x66bdb8;
+    return d;
+}
+
+bool LoadTownConstants(const res::ExeImage& exe, const TownExeData& data, const BuildingCosts& costs, TownConstants& out) {
+    out = TownConstants{};
+    const uint8_t* bits = exe.At(data.buildingBits, 64 * 8);
+    if (!bits) return false;
+    for (int k = 0; k < 64; ++k) {
+        uint64_t v = 0;
+        std::memcpy(&v, bits + 8 * k, 8);
+        if (v != BuildingBit(k)) return false;
+    }
+    // initializeGameData: the requirement masks (their heads are the buildings a town type may have), then the included
+    // masks (the common list, then the town's own).
+    for (int t = 0; t < kTownTypeCount; ++t)
+        if (!ApplyList(exe, data.requirementLists[t], out.requirements[t], &out.allowed[t], true)) return false;
+    for (int t = 0; t < kTownTypeCount; ++t) {
+        uint64_t* inc = &out.included[t * kBuildingCount];
+        if (!ApplyList(exe, data.includedCommon, inc, nullptr, false)) return false;
+        if (!ApplyList(exe, data.includedLists[t], inc, nullptr, false)) return false;
+    }
+    const ResourceCost& first = costs.dwelling[0][0];
+    out.included[kTownTypeCount * kBuildingCount] = uint64_t(uint32_t(first.r[0])) | uint64_t(uint32_t(first.r[1])) << 32;
+    // town::initializeHordes GOG 0x5bdf60: each horde creature found among the town's first 8 creatures gets its level,
+    // the upgraded creature and level, and the bonus copied; the others keep the exe's values.
+    const uint8_t* hordes = exe.At(data.hordes, sizeof out.hordes);
+    if (!hordes) return false;
+    for (int t = 0; t < kTownTypeCount; ++t)
+        for (int j = 0; j < 2; ++j) {
+            const uint8_t* e = hordes + 0x20 * t + 0x10 * j;
+            Horde& h = out.hordes[t][j];
+            std::memcpy(&h.creature, e, 4);
+            std::memcpy(&h.bonus, e + 4, 2);
+            std::memcpy(&h.level, e + 6, 2);
+            std::memcpy(&h.upgraded, e + 8, 4);
+            std::memcpy(&h.upgradedBonus, e + 0xc, 2);
+            std::memcpy(&h.upgradedLevel, e + 0xe, 2);
+            for (int16_t s = 0; s <= 7; ++s)
+                if (h.creature == kTownCreatures[t][s]) {
+                    h.level = s;
+                    h.upgradedLevel = int16_t(s + 7);
+                    h.upgraded = kTownCreatures[t][s + 7];
+                    h.upgradedBonus = h.bonus;
+                    break;
+                }
+        }
+    const uint8_t* hb = exe.At(data.hordeBuildings, sizeof out.hordeBuildings);
+    const uint8_t* mb = exe.At(data.mapBuildings, sizeof out.mapBuildings);
+    const uint8_t* ng = exe.At(data.neutralChance, 3 * sizeof out.neutralChance);
+    const uint8_t* gs = exe.At(data.guildSpells, sizeof out.guildSpells);
+    const uint8_t* vm = exe.At(data.visionMargin, sizeof out.visionMargin);
+    if (!hb || !mb || !ng || !gs || !vm) return false;
+    std::memcpy(out.hordeBuildings, hb, sizeof out.hordeBuildings);
+    std::memcpy(out.mapBuildings, mb, sizeof out.mapBuildings);
+    std::memcpy(out.neutralChance, ng, sizeof out.neutralChance);
+    std::memcpy(out.neutralLow, ng + 16, sizeof out.neutralLow);
+    std::memcpy(out.neutralHigh, ng + 32, sizeof out.neutralHigh);
+    std::memcpy(out.guildSpells, gs, sizeof out.guildSpells);
+    std::memcpy(&out.visionMargin, vm, sizeof out.visionMargin);
+    return true;
+}
+
+bool IsBuildingBuilt(const TownState& t, int id, bool withIncluded) {
+    return ((withIncluded ? t.builtIncluded : t.built) & BuildingBit(id)) != 0;
+}
+
+bool IsLegalBuilding(const TownState& t, int id) { return (t.buildable & BuildingBit(id)) != 0; }
+
+int32_t TownPortraitFrame(const TownState& t, bool isSmall) {
+    int32_t frame = int8_t(t.type) * 2;  // Inlined here: town::hasBuilding GOG 0x4305a0 (7, true)
+    if (!IsBuildingBuilt(t, 7, true)) frame += 18;
+    if (t.builtThisTurn) ++frame;
+    if (isSmall) frame += 2;
+    return frame;
+}
+
+bool TownCanBuildDock(const TownState& t) { return t.boatX != 0xff; }
+
+void CalcNumLevelArchers(const TownState& t, int32_t& numArchers, int32_t& archerLevel) {
+    archerLevel = 10;
+    int32_t level = 4;
+    for (int building = 0; building < kBuildingCount; ++building)
+        if (IsLegalBuilding(t, building) && IsBuildingBuilt(t, building, false)) ++level;
+    numArchers = level;
+}
+
+void HordeEffect(const TownConstants& c, int32_t type, int32_t slot, int32_t& creature, int16_t& bonus, int16_t& dwelling) {
+    const Horde& h = c.hordes[type][slot >> 1];
+    creature = (slot & 1) ? h.upgraded : h.creature;
+    bonus = (slot & 1) ? h.upgradedBonus : h.bonus;
+    dwelling = (slot & 1) ? h.upgradedLevel : h.level;
+}
+
+std::optional<int32_t> TownHorde(const TownState& t, int32_t dwelling, const TownConstants& c) {
+    if (dwelling < 0 || dwelling > 33) return std::nullopt;
+    if (!IsBuildingBuilt(t, 30 + dwelling, true)) return kBuildingCount;
+    for (int slot = 0; slot < 4; ++slot) {
+        if (!IsBuildingBuilt(t, c.hordeBuildings[slot], true)) continue;
+        if (int8_t(t.type) < 0 || int8_t(t.type) >= kTownTypeCount) return std::nullopt;  // past the horde table
+        int32_t creature;
+        int16_t bonus, level;
+        HordeEffect(c, t.type, slot, creature, bonus, level);
+        if (level == dwelling) return c.hordeBuildings[slot];
+    }
+    return kBuildingCount;
+}
+
+std::optional<int32_t> TownHordeBonus(const TownState& t, int32_t dwelling, const TownConstants& c) {
+    if (dwelling < 0 || dwelling > 33) return std::nullopt;
+    if (!IsBuildingBuilt(t, 30 + dwelling, true)) return 0;
+    int32_t result = 0;
+    for (int slot = 0; slot < 4; ++slot) {
+        if (!IsBuildingBuilt(t, c.hordeBuildings[slot], true)) continue;
+        if (int8_t(t.type) < 0 || int8_t(t.type) >= kTownTypeCount) return std::nullopt;  // past the horde table
+        int32_t creature;
+        int16_t bonus, level;
+        HordeEffect(c, t.type, slot, creature, bonus, level);
+        if (level == dwelling) result = bonus;
+    }
+    return result;
+}
+
+int32_t TownHordeEffect(int32_t building, const TownConstants& c) {
+    for (int16_t slot = 0; slot < 4; ++slot)
+        if (c.hordeBuildings[slot] == building) return slot;
+    return -1;
+}
+
+int32_t TownTypeNameIndex(const TownState& t) { return int8_t(t.type) + 1; }
+
+int TownMapArt(const TownState& t) {
+    if (t.built & BuildingBit(13)) return 2;
+    if ((t.built & BuildingBit(7)) || (t.built & BuildingBit(8)) || IsBuildingBuilt(t, 9, false)) return 1;
+    return 0;
+}
+
+bool CreateBuilding(TownState& t, int b, const TownConstants& c, const std::vector<CreatureInfo>& creatures) {
+    if (b < 0 || b >= kBuildingCount || !ValidType(t)) return false;
+    const int type = int8_t(t.type);
+    t.built |= BuildingBit(b);
+    t.built &= ~c.included[type * kBuildingCount + b];
+    // The four horde buildings with the town's levels: entry 0's level, its upgrade, entry 1's level, its upgrade.
+    for (int j = 0; j < 4; ++j) {
+        const Horde& h = c.hordes[type][j / 2];
+        const int level = j % 2 ? h.upgradedLevel : h.level;
+        if (level < 0 || 37 + level >= 64) return false;  // past the bit table
+        if (b == c.hordeBuildings[j]) {
+            t.built &= ~BuildingBit(30 + level);
+            if (level < 7 && (t.built & BuildingBit(37 + level))) {
+                if (j == 3) return false;  // the word after the horde buildings
+                t.built &= ~BuildingBit(b);
+                t.built &= ~BuildingBit(37 + level);
+                const int next = c.hordeBuildings[j + 1];
+                t.built |= BuildingBit(next);
+            }
+        }
+        if ((t.built & BuildingBit(c.hordeBuildings[j])) && b == 37 + level) {
+            if (j == 3) return false;
+            t.built &= ~BuildingBit(b);
+            t.built &= ~BuildingBit(c.hordeBuildings[j]);
+            t.built |= BuildingBit(c.hordeBuildings[j + 1]);
+        }
+    }
+    if (b >= 30 && b <= 36) {
+        const int32_t creature = kTownCreatures[type][b - 30];
+        if (creature < 0 || size_t(creature) >= creatures.size()) return false;
+        t.recruits[b - 30] = int16_t(creatures[size_t(creature)].grow);
+    }
+    if (b >= 37 && b <= 43) {
+        t.recruits[b - 30] = t.recruits[b - 37];
+        t.recruits[b - 37] = 0;
+    }
+    if (type == 1 || type == 4 || type == 8) {
+        switch (b) {
+        case 10: return CreateBuilding(t, 23, c, creatures);
+        case 11: return CreateBuilding(t, 27, c, creatures);
+        case 12: return CreateBuilding(t, 28, c, creatures);
+        case 13: return CreateBuilding(t, 29, c, creatures);
+        default: break;
+        }
+    }
+    return true;
+}
+
+void ChangeGeneratorBonus(TownState& t, int32_t creature, int32_t delta) {
+    const int type = int8_t(t.type);
+    int k = 0;
+    while (k < 14 && kTownCreatures[type][k] != creature) ++k;
+    if (k == 14) return;
+    t.dwellingBonus[k] = int32_t(uint32_t(t.dwellingBonus[k]) + uint32_t(delta));
+    if (k < 7) t.dwellingBonus[k + 7] = int32_t(uint32_t(t.dwellingBonus[k + 7]) + uint32_t(delta));
+}
+
+int AddStack(int32_t types[7], int32_t counts[7], int32_t type, int32_t amount, int slot) {
+    if (slot == -1) {
+        slot = 0;
+        while (slot < 7 && types[slot] != type) ++slot;
+        if (slot == 7) {
+            slot = 0;
+            while (types[slot] != -1)
+                if (++slot >= 7) return 0;
+        }
+    }
+    types[slot] = type;
+    if (counts[slot] < 0) counts[slot] = 0;
+    counts[slot] = int32_t(uint32_t(counts[slot]) + uint32_t(amount));
+    return 1;
+}
+
+bool InitializeSpells(TownState& t, const std::bitset<70>& forced, const std::vector<SpellInfo>& spells,
+                      const uint8_t* disabled, const TownConstants& c, Random& rng) {
+    if (!ValidType(t) || spells.size() < 70) return false;
+    const int type = int8_t(t.type);
+    std::bitset<70> excluded;
+    for (int i = 0; i < 70; ++i) excluded[size_t(i)] = ((t.excludedSpells[i >> 5] >> (i & 31)) & 1) || disabled[i] != 0;
+    int32_t* slots = &t.spells[0][0];
+    for (int level = 1; level <= kGuildLevelCount; ++level) {
+        const int count = c.guildSpells[level] + 1;
+        for (int s = 0; s < count; ++s) {
+            const int slot = (level - 1) * kGuildSlotCount + s;
+            if (slot >= kGuildLevelCount * kGuildSlotCount) return false;  // past the spell table (guildSpells)
+            int32_t total = 0;
+            bool taken = false;
+            for (int i = 0; i < 70 && !taken; ++i) {
+                if (excluded[size_t(i)] || spells[size_t(i)].level != level) continue;
+                total = int32_t(uint32_t(total) + uint32_t(spells[size_t(i)].chance[type]));
+                if (forced[size_t(i)]) {
+                    slots[slot] = i;
+                    excluded[size_t(i)] = true;
+                    taken = true;
+                }
+            }
+            if (taken) continue;
+            if (total == 0) {
+                slots[slot] = -1;
+                continue;
+            }
+            int32_t r = rng.Range(1, total);
+            int i = 0;
+            for (; i < 70; ++i) {
+                if (excluded[size_t(i)] || spells[size_t(i)].level != level) continue;
+                r = int32_t(uint32_t(r) - uint32_t(spells[size_t(i)].chance[type]));
+                if (r <= 0) break;
+            }
+            if (i >= 70) return false;  // the original writes 70 and throws out_of_range
+            slots[slot] = i;
+            excluded[size_t(i)] = true;
+        }
+    }
+    int8_t mage = 5;
+    while (mage > 0 && !(t.built & BuildingBit(mage - 1))) --mage;
+    t.mageLevel = mage;
+    std::memset(t.guildSpells, 0, sizeof t.guildSpells);
+    for (int level = 1; level <= t.mageLevel; ++level) {
+        int n = c.guildSpells[level];
+        if (type == 2 && (t.builtIncluded & BuildingBit(22))) ++n;  // the Tower's library
+        while (n > 0 && (level - 1) * kGuildSlotCount + n - 1 < kGuildLevelCount * kGuildSlotCount &&
+               slots[(level - 1) * kGuildSlotCount + n - 1] == -1)
+            --n;
+        t.guildSpells[level - 1] = uint8_t(n);
+    }
+    return true;
+}
+
+NameIndex MakeNameIndex(int32_t min, int32_t max) {
+    NameIndex v;
+    v.minimum = min;
+    v.available = max - min + 1;
+    v.unused.assign(v.available > 0 ? size_t(v.available) : 0, 1);
+    return v;
+}
+
+std::optional<int32_t> ChooseRandom(NameIndex& v, Random& rng) {
+    if (v.available <= 0) return v.minimum - 1;
+    int32_t r = v.available == 1 ? 0 : rng.Next() % v.available;
+    for (size_t i = 0;; ++i) {
+        if (i >= v.unused.size()) return std::nullopt;
+        if (!v.unused[i]) continue;
+        if (r == 0) {
+            --v.available;
+            v.unused[i] = 0;
+            return v.minimum + int32_t(i);
+        }
+        --r;
+    }
+}
+
+}  // namespace h3::game

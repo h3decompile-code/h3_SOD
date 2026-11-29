@@ -1,0 +1,1529 @@
+kind,address,name,type,comment
+vtable,0x00639558,H3DlgEdit_00639558::vftable,ptr[27],"vftable H3DlgEdit_00639558 [27], base H3DlgEdit_0063FE20"
+vtable,0x006395c4,H3AdventureMgrDlg::vftable,ptr[9],"vftable H3AdventureMgrDlg [9], base H3BaseDlg"
+vtable,0x006395f0,H3NetworkDlg_006395F0::vftable,ptr[15],"vftable H3NetworkDlg_006395F0 [15], base H3NetworkDlg"
+vtable,0x00639658,H3AdventureManager::vftable,ptr[3],"vftable H3AdventureManager [3], base H3Manager"
+vtable,0x00639664,Class_00639664::vftable,ptr[5],"vftable Class_00639664 [5], base Class_0063FF04"
+vtable,0x00639688,H3NetworkDlg::vftable,ptr[15],"vftable H3NetworkDlg [15], base H3ExtendedDlg"
+vtable,0x00639b88,Class_00639B88::vftable,ptr[3],"vftable Class_00639B88 [3], base Class_00639B94"
+vtable,0x00639b94,Class_00639B94::vftable,ptr[3],"vftable Class_00639B94 [3], base Class_00644628"
+vtable,0x0063a690,Class_0063A690::vftable,ptr[2],vftable Class_0063A690 [2]
+vtable,0x0063a698,Class_0063A698::vftable,ptr[2],vftable Class_0063A698 [2]
+vtable,0x0063a6a0,Class_0063A6A0::vftable,ptr[2],vftable Class_0063A6A0 [2]
+vtable,0x0063a6a8,Class_0063A6A8::vftable,ptr[2],vftable Class_0063A6A8 [2]
+vtable,0x0063a6b0,Class_0063A6B0::vftable,ptr[2],vftable Class_0063A6B0 [2]
+vtable,0x0063a6b8,Class_0063A6B8::vftable,ptr[2],vftable Class_0063A6B8 [2]
+vtable,0x0063a6c4,Class_0063A6C4::vftable,ptr[2],"vftable Class_0063A6C4 [2], base Class_0063A6A0"
+vtable,0x0063a6cc,Class_0063A6CC::vftable,ptr[2],vftable Class_0063A6CC [2]
+vtable,0x0063a6d4,Class_0063A6D4::vftable,ptr[2],vftable Class_0063A6D4 [2]
+vtable,0x0063a6dc,Class_0063A6DC::vftable,ptr[2],vftable Class_0063A6DC [2]
+vtable,0x0063a6e4,Class_0063A6E4::vftable,ptr[2],vftable Class_0063A6E4 [2]
+vtable,0x0063a6ec,Class_0063A6EC::vftable,ptr[2],"vftable Class_0063A6EC [2], base Class_0063A6A0"
+vtable,0x0063a6f4,Class_0063A6F4::vftable,ptr[2],"vftable Class_0063A6F4 [2], base Class_0063A6A0"
+vtable,0x0063a6fc,Class_0063A6FC::vftable,ptr[2],vftable Class_0063A6FC [2]
+vtable,0x0063a704,Class_0063A704::vftable,ptr[2],vftable Class_0063A704 [2]
+vtable,0x0063a70c,Class_0063A70C::vftable,ptr[2],vftable Class_0063A70C [2]
+vtable,0x0063a714,Class_0063A714::vftable,ptr[2],vftable Class_0063A714 [2]
+vtable,0x0063a71c,Class_0063A71C::vftable,ptr[2],vftable Class_0063A71C [2]
+vtable,0x0063a724,Class_0063A724::vftable,ptr[2],vftable Class_0063A724 [2]
+vtable,0x0063a72c,Class_0063A72C::vftable,ptr[2],vftable Class_0063A72C [2]
+vtable,0x0063a734,Class_0063A734::vftable,ptr[2],vftable Class_0063A734 [2]
+vtable,0x0063a73c,Class_0063A73C::vftable,ptr[2],vftable Class_0063A73C [2]
+vtable,0x0063a744,Class_0063A744::vftable,ptr[2],"vftable Class_0063A744 [2], base Class_0063A6A0"
+vtable,0x0063a750,Class_0063A750::vftable,ptr[2],vftable Class_0063A750 [2]
+vtable,0x0063a758,Class_0063A758::vftable,ptr[2],vftable Class_0063A758 [2]
+vtable,0x0063a7b8,H3SpellCastInfo::vftable,ptr[1],vftable H3SpellCastInfo [1]
+vtable,0x0063a8d8,H3NetworkDlg_0063A8D8::vftable,ptr[15],"vftable H3NetworkDlg_0063A8D8 [15], base H3NetworkDlg"
+vtable,0x0063a99c,H3Manager::vftable,ptr[3],vftable H3Manager [3]
+vtable,0x0063a9a8,H3LoadedPcx16::vftable,ptr[3],"vftable H3LoadedPcx16 [3], base H3ResourceItem"
+vtable,0x0063a9d4,H3LoadedPcx24::vftable,ptr[3],"vftable H3LoadedPcx24 [3], base H3ResourceItem"
+vtable,0x0063a9f4,H3LoadedPcx::vftable,ptr[4],"vftable H3LoadedPcx [4], base H3ResourceItem"
+vtable,0x0063aa04,H3DlgTransparentItem::vftable,ptr[14],"vftable H3DlgTransparentItem [14], base H3DlgItem"
+vtable,0x0063aa3c,H3DlgFrame::vftable,ptr[14],"vftable H3DlgFrame [14], base H3DlgItem"
+vtable,0x0063aa74,H3DlgPcx::vftable,ptr[14],"vftable H3DlgPcx [14], base H3DlgItem"
+vtable,0x0063aaac,H3DlgPcx16::vftable,ptr[14],"vftable H3DlgPcx16 [14], base H3DlgItem"
+vtable,0x0063aae4,H3DlgBasePanel_0063AAE4::vftable,ptr[2],"vftable H3DlgBasePanel_0063AAE4 [2], base H3DlgBasePanel"
+vtable,0x0063aaec,H3DlgBasePanel_0063AAEC::vftable,ptr[2],"vftable H3DlgBasePanel_0063AAEC [2], base H3DlgBasePanel_0063AAE4"
+vtable,0x0063aafc,H3DlgBasePanel_0063AAFC::vftable,ptr[2],"vftable H3DlgBasePanel_0063AAFC [2], base H3DlgBasePanel_0063AAE4"
+vtable,0x0063ab04,H3DlgBasePanel_0063AB04::vftable,ptr[2],"vftable H3DlgBasePanel_0063AB04 [2], base H3DlgBasePanel_0063AAE4"
+vtable,0x0063ab0c,H3DlgBasePanel_0063AB0C::vftable,ptr[2],"vftable H3DlgBasePanel_0063AB0C [2], base H3DlgBasePanel_0063AAE4"
+vtable,0x0063ab14,H3DlgBasePanel_0063AB14::vftable,ptr[2],"vftable H3DlgBasePanel_0063AB14 [2], base H3DlgBasePanel_0063AAE4"
+vtable,0x0063ab1c,H3DlgBasePanel_0063AB1C::vftable,ptr[2],"vftable H3DlgBasePanel_0063AB1C [2], base H3DlgBasePanel_0063AAE4"
+vtable,0x0063ab24,H3DlgBasePanel_0063AB24::vftable,ptr[2],"vftable H3DlgBasePanel_0063AB24 [2], base H3DlgBasePanel_0063AAE4"
+vtable,0x0063ab34,H3DlgDefButton::vftable,ptr[13],"vftable H3DlgDefButton [13], base H3DlgItem"
+vtable,0x0063ab68,H3DlgCaptionButton::vftable,ptr[13],"vftable H3DlgCaptionButton [13], base H3DlgDefButton"
+vtable,0x0063ab9c,H3DlgCustomButton::vftable,ptr[13],"vftable H3DlgCustomButton [13], base H3DlgDefButton"
+vtable,0x0063abe8,H3BaseDlg_0063ABE8::vftable,ptr[9],"vftable H3BaseDlg_0063ABE8 [9], base H3BaseDlg"
+vtable,0x0063ac0c,H3BaseDlg_0063AC0C::vftable,ptr[9],"vftable H3BaseDlg_0063AC0C [9], base H3BaseDlg"
+vtable,0x0063ac84,H3BaseDlg_0063AC84::vftable,ptr[9],"vftable H3BaseDlg_0063AC84 [9], base H3BaseDlg"
+vtable,0x0063c3c8,H3CombatManager::vftable,ptr[3],"vftable H3CombatManager [3], base H3Manager"
+vtable,0x0063c3f0,H3DlgBasePanel_0063C3F0::vftable,ptr[4],"vftable H3DlgBasePanel_0063C3F0 [4], base H3DlgBasePanel"
+vtable,0x0063c400,H3DlgBasePanel_0063C400::vftable,ptr[4],"vftable H3DlgBasePanel_0063C400 [4], base H3DlgBasePanel_0063C3F0"
+vtable,0x0063c410,H3DlgBasePanel_0063C410::vftable,ptr[4],"vftable H3DlgBasePanel_0063C410 [4], base H3DlgBasePanel_0063C3F0"
+vtable,0x0063c420,H3DlgBasePanel_0063C420::vftable,ptr[1],"vftable H3DlgBasePanel_0063C420 [1], base H3DlgBasePanel"
+vtable,0x0063c424,H3DlgBasePanel_0063C424::vftable,ptr[1],"vftable H3DlgBasePanel_0063C424 [1], base H3DlgBasePanel"
+vtable,0x0063c428,H3BattleOptionsDlg::vftable,ptr[9],"vftable H3BattleOptionsDlg [9], base H3BaseDlg"
+vtable,0x0063c44c,H3BaseDlg_0063C44C::vftable,ptr[9],"vftable H3BaseDlg_0063C44C [9], base H3BaseDlg"
+vtable,0x0063c49c,H3DlgEdit_0063C49C::vftable,ptr[27],"vftable H3DlgEdit_0063C49C [27], base H3DlgEdit_0063FE20"
+vtable,0x0063c508,H3BaseDlg_0063C508::vftable,ptr[9],"vftable H3BaseDlg_0063C508 [9], base H3BaseDlg"
+vtable,0x0063c690,H3ResourceItem_0063C690::vftable,ptr[3],"vftable H3ResourceItem_0063C690 [3], base H3ResourceItem"
+vtable,0x0063c69c,H3ResourceItem_0063C69C::vftable,ptr[3],"vftable H3ResourceItem_0063C69C [3], base H3ResourceItem"
+vtable,0x0063c6dc,H3BaseDlg_0063C6DC::vftable,ptr[14],"vftable H3BaseDlg_0063C6DC [14], base H3BaseDlg"
+vtable,0x0063c918,Class_0063C918::vftable,ptr[8],vftable Class_0063C918 [8]
+vtable,0x0063c938,H3CmpStartingOptionsBase::vftable,ptr[13],vftable H3CmpStartingOptionsBase [13]
+vtable,0x0063c96c,H3CmpStartingBonusOption::vftable,ptr[13],"vftable H3CmpStartingBonusOption [13], base H3CmpStartingOptionsBase"
+vtable,0x0063c9a0,H3CmpBonusResources::vftable,ptr[8],vftable H3CmpBonusResources [8]
+vtable,0x0063c9c0,H3CmpBonusSecondarySkill::vftable,ptr[8],vftable H3CmpBonusSecondarySkill [8]
+vtable,0x0063c9e0,H3CmpBonusPrimarySkill::vftable,ptr[8],vftable H3CmpBonusPrimarySkill [8]
+vtable,0x0063ca00,H3CmpBonusSpellScroll::vftable,ptr[8],vftable H3CmpBonusSpellScroll [8]
+vtable,0x0063ca20,H3CmpBonusArtifact::vftable,ptr[8],vftable H3CmpBonusArtifact [8]
+vtable,0x0063ca40,H3CmpBonusBuilding::vftable,ptr[8],vftable H3CmpBonusBuilding [8]
+vtable,0x0063ca60,H3CmpBonusCreatures::vftable,ptr[8],vftable H3CmpBonusCreatures [8]
+vtable,0x0063ca80,H3CmpBonusSpell::vftable,ptr[8],vftable H3CmpBonusSpell [8]
+vtable,0x0063caa0,Class_0063CAA0::vftable,ptr[3],vftable Class_0063CAA0 [3]
+vtable,0x0063caac,H3GzInflateBufFile::vftable,ptr[3],vftable H3GzInflateBufFile [3]
+vtable,0x0063cab8,H3CmpHeroCrossoverOptions::vftable,ptr[13],"vftable H3CmpHeroCrossoverOptions [13], base H3CmpStartingOptionsBase"
+vtable,0x0063caec,H3CmpStartingHeroOption::vftable,ptr[13],vftable H3CmpStartingHeroOption [13]
+vtable,0x0063cb20,H3BaseDlg_0063CB20::vftable,ptr[10],"vftable H3BaseDlg_0063CB20 [10], base H3BaseDlg"
+vtable,0x0063cb48,H3BaseDlg_0063CB48::vftable,ptr[13],"vftable H3BaseDlg_0063CB48 [13], base H3BaseDlg"
+vtable,0x0063cb7c,H3NetworkDlg_0063CB7C::vftable,ptr[15],"vftable H3NetworkDlg_0063CB7C [15], base H3NetworkDlg"
+vtable,0x0063cbb8,H3NetworkDlg_0063CBB8::vftable,ptr[15],"vftable H3NetworkDlg_0063CBB8 [15], base H3NetworkDlg"
+vtable,0x0063cc08,Class_0063CC08::vftable,ptr[62],vftable Class_0063CC08 [62]
+vtable,0x0063cd00,Class_0063CD00::vftable,ptr[73],"vftable Class_0063CD00 [73], base Class_0063CC08"
+vtable,0x0063ce24,Class_0063CE24::vftable,ptr[7],vftable Class_0063CE24 [7]
+vtable,0x0063ce54,Class_0063CE54::vftable,ptr[6],vftable Class_0063CE54 [6]
+vtable,0x0063ce6c,Class_0063CE6C::vftable,ptr[6],"vftable Class_0063CE6C [6], base Class_0063CE54"
+vtable,0x0063ce84,Class_0063CE84::vftable,ptr[6],"vftable Class_0063CE84 [6], base Class_0063CE6C"
+vtable,0x0063ce9c,Class_0063CE9C::vftable,ptr[6],"vftable Class_0063CE9C [6], base Class_0063CE54"
+vtable,0x0063ceb4,Class_0063CEB4::vftable,ptr[6],"vftable Class_0063CEB4 [6], base Class_0063CE54"
+vtable,0x0063cecc,Class_0063CECC::vftable,ptr[6],"vftable Class_0063CECC [6], base Class_0063CE54"
+vtable,0x0063cee4,Class_0063CEE4::vftable,ptr[6],"vftable Class_0063CEE4 [6], base Class_0063CECC"
+vtable,0x0063cefc,Class_0063CEFC::vftable,ptr[6],"vftable Class_0063CEFC [6], base Class_0063CE54"
+vtable,0x0063cf14,Class_0063CF14::vftable,ptr[6],"vftable Class_0063CF14 [6], base Class_0063CE54"
+vtable,0x0063cf2c,Class_0063CF2C::vftable,ptr[6],"vftable Class_0063CF2C [6], base Class_0063CF14"
+vtable,0x0063cf44,Class_0063CF44::vftable,ptr[6],vftable Class_0063CF44 [6]
+vtable,0x0063cf5c,Class_0063CF5C::vftable,ptr[6],"vftable Class_0063CF5C [6], base Class_0063CE54"
+vtable,0x0063d4e8,Class_0063D4E8::vftable,ptr[2],"vftable Class_0063D4E8 [2], base Class_0063F260"
+vtable,0x0063d5d4,H3ResourceItem_0063D5D4::vftable,ptr[3],"vftable H3ResourceItem_0063D5D4 [3], base H3ResourceItem"
+vtable,0x0063d5ec,Class_0063D5EC::vftable,ptr[3],vftable Class_0063D5EC [3]
+vtable,0x0063d5f8,Class_0063D5F8::vftable,ptr[7],vftable Class_0063D5F8 [7]
+vtable,0x0063d614,Class_0063D614::vftable,ptr[3],vftable Class_0063D614 [3]
+vtable,0x0063d620,Class_0063D620::vftable,ptr[7],vftable Class_0063D620 [7]
+vtable,0x0063d6b8,H3BaseDlg_0063D6B8::vftable,ptr[9],"vftable H3BaseDlg_0063D6B8 [9], base H3BaseDlg"
+vtable,0x0063d6e4,Class_0063D6E4::vftable,ptr[3],"vftable Class_0063D6E4 [3], base Class_00644628"
+vtable,0x0063d6f0,H3GzInflateBuf::vftable,ptr[13],"vftable H3GzInflateBuf [13], base Class_00644690"
+vtable,0x0063d724,Class_0063D724::vftable,ptr[2],"vftable Class_0063D724 [2], base Class_00644D18"
+vtable,0x0063d72c,Class_0063D72C::vftable,ptr[3],"vftable Class_0063D72C [3], base Class_0063CAA0"
+vtable,0x0063dac8,H3NetworkDlg_0063DAC8::vftable,ptr[15],"vftable H3NetworkDlg_0063DAC8 [15], base H3NetworkDlg"
+vtable,0x0063db48,H3BaseDlg_0063DB48::vftable,ptr[9],"vftable H3BaseDlg_0063DB48 [9], base H3BaseDlg"
+vtable,0x0063db6c,H3HiScoreManager::vftable,ptr[3],"vftable H3HiScoreManager [3], base H3Manager"
+vtable,0x0063db78,H3HiScoreDlg::vftable,ptr[9],"vftable H3HiScoreDlg [9], base H3BaseDlg"
+vtable,0x0063db9c,H3BaseDlg_0063DB9C::vftable,ptr[14],"vftable H3BaseDlg_0063DB9C [14], base H3BaseDlg"
+vtable,0x0063dbd4,H3DlgEdit_0063DBD4::vftable,ptr[21],"vftable H3DlgEdit_0063DBD4 [21], base H3DlgEdit"
+vtable,0x0063dc28,H3DlgDef::vftable,ptr[14],"vftable H3DlgDef [14], base H3DlgItem"
+vtable,0x0063edf0,H3InputManager::vftable,ptr[3],"vftable H3InputManager [3], base H3Manager"
+vtable,0x0063ee10,H3DlgFrame_0063EE10::vftable,ptr[14],"vftable H3DlgFrame_0063EE10 [14], base H3DlgFrame"
+vtable,0x0063ee48,H3SoundManager::vftable,ptr[3],"vftable H3SoundManager [3], base H3Manager"
+vtable,0x0063ee54,H3NetworkDlg_0063EE54::vftable,ptr[15],"vftable H3NetworkDlg_0063EE54 [15], base H3NetworkDlg"
+vtable,0x0063ef40,H3BaseDlg_0063EF40::vftable,ptr[9],"vftable H3BaseDlg_0063EF40 [9], base H3BaseDlg"
+vtable,0x0063f018,H3MouseManager::vftable,ptr[4],"vftable H3MouseManager [4], base H3Manager"
+vtable,0x0063f028,Class_0063F028::vftable,ptr[7],vftable Class_0063F028 [7]
+vtable,0x0063f044,H3DlgEdit_0063F044::vftable,ptr[19],"vftable H3DlgEdit_0063F044 [19], base H3DlgEdit"
+vtable,0x0063f090,H3BaseDlg_0063F090::vftable,ptr[14],"vftable H3BaseDlg_0063F090 [14], base H3BaseDlg"
+vtable,0x0063f0c8,Class_0063F0C8::vftable,ptr[7],vftable Class_0063F0C8 [7]
+vtable,0x0063f0e4,H3BaseDlg_0063F0E4::vftable,ptr[15],"vftable H3BaseDlg_0063F0E4 [15], base H3BaseDlg"
+vtable,0x0063f120,H3DlgEdit_0063F120::vftable,ptr[21],"vftable H3DlgEdit_0063F120 [21], base H3DlgEdit"
+vtable,0x0063f174,H3DlgEdit_0063F174::vftable,ptr[21],"vftable H3DlgEdit_0063F174 [21], base H3DlgEdit"
+vtable,0x0063f1c8,H3BaseDlg_0063F1C8::vftable,ptr[14],"vftable H3BaseDlg_0063F1C8 [14], base H3BaseDlg"
+vtable,0x0063f200,H3DlgEdit_0063F200::vftable,ptr[21],"vftable H3DlgEdit_0063F200 [21], base H3DlgEdit"
+vtable,0x0063f254,Class_0063F254::vftable,ptr[3],"vftable Class_0063F254 [3], base Class_0063CAA0"
+vtable,0x0063f260,Class_0063F260::vftable,ptr[2],vftable Class_0063F260 [2]
+vtable,0x0063f2b4,Class_0063F2B4::vftable,ptr[2],vftable Class_0063F2B4 [2]
+vtable,0x0063f2bc,Class_0063F2BC::vftable,ptr[2],vftable Class_0063F2BC [2]
+vtable,0x0063f2c4,Class_0063F2C4::vftable,ptr[2],vftable Class_0063F2C4 [2]
+vtable,0x0063f2cc,Class_0063F2CC::vftable,ptr[2],vftable Class_0063F2CC [2]
+vtable,0x0063f2e4,Class_0063F2E4::vftable,ptr[3],vftable Class_0063F2E4 [3]
+vtable,0x0063f310,H3NetworkDlg_0063F310::vftable,ptr[15],"vftable H3NetworkDlg_0063F310 [15], base H3NetworkDlg"
+vtable,0x0063f358,H3Palette565::vftable,ptr[3],"vftable H3Palette565 [3], base H3ResourceItem"
+vtable,0x0063f364,H3ResourceItem_0063F364::vftable,ptr[3],"vftable H3ResourceItem_0063F364 [3], base H3ResourceItem"
+vtable,0x0063f5f0,H3OracleDlg::vftable,ptr[15],"vftable H3OracleDlg [15], base H3NetworkDlg"
+vtable,0x0063f638,H3NetworkDlg_0063F638::vftable,ptr[15],"vftable H3NetworkDlg_0063F638 [15], base H3NetworkDlg"
+vtable,0x0063f698,H3BaseDlg_0063F698::vftable,ptr[9],"vftable H3BaseDlg_0063F698 [9], base H3BaseDlg"
+vtable,0x0063f6bc,H3BaseDlg_0063F6BC::vftable,ptr[10],"vftable H3BaseDlg_0063F6BC [10], base H3BaseDlg_0063CB20"
+vtable,0x0063f6e4,H3BaseDlg_0063F6E4::vftable,ptr[9],"vftable H3BaseDlg_0063F6E4 [9], base H3BaseDlg"
+vtable,0x0063f9b0,Class_0063F9B0::vftable,ptr[3],vftable Class_0063F9B0 [3]
+vtable,0x0063f9bc,Class_0063F9BC::vftable,ptr[7],vftable Class_0063F9BC [7]
+vtable,0x0063f9d8,Class_0063F9D8::vftable,ptr[14],"vftable Class_0063F9D8 [14], base Class_0063F9BC"
+vtable,0x0063fa10,Class_0063FA10::vftable,ptr[14],vftable Class_0063FA10 [14]
+vtable,0x0063fa48,Class_0063FA48::vftable,ptr[7],vftable Class_0063FA48 [7]
+vtable,0x0063fa64,Class_0063FA64::vftable,ptr[4],vftable Class_0063FA64 [4]
+vtable,0x0063fa74,Class_0063FA74::vftable,ptr[4],"vftable Class_0063FA74 [4], base Class_0063FA64"
+vtable,0x0063fa84,Class_0063FA84::vftable,ptr[4],"vftable Class_0063FA84 [4], base Class_0063FA64"
+vtable,0x0063fa94,Class_0063FA94::vftable,ptr[4],"vftable Class_0063FA94 [4], base Class_0063FA64"
+vtable,0x0063faa4,Class_0063FAA4::vftable,ptr[4],"vftable Class_0063FAA4 [4], base Class_0063FA64"
+vtable,0x0063fab4,Class_0063FAB4::vftable,ptr[4],"vftable Class_0063FAB4 [4], base Class_0063FA64"
+vtable,0x0063fac4,Class_0063FAC4::vftable,ptr[4],"vftable Class_0063FAC4 [4], base Class_0063FA64"
+vtable,0x0063fad4,Class_0063FAD4::vftable,ptr[4],"vftable Class_0063FAD4 [4], base Class_0063FA64"
+vtable,0x0063fae4,Class_0063FAE4::vftable,ptr[4],"vftable Class_0063FAE4 [4], base Class_0063FA64"
+vtable,0x0063faf4,Class_0063FAF4::vftable,ptr[4],"vftable Class_0063FAF4 [4], base Class_0063FA64"
+vtable,0x0063fb04,Class_0063FB04::vftable,ptr[4],"vftable Class_0063FB04 [4], base Class_0063FA64"
+vtable,0x0063fb14,Class_0063FB14::vftable,ptr[4],"vftable Class_0063FB14 [4], base Class_0063FA64"
+vtable,0x0063fb24,Class_0063FB24::vftable,ptr[4],"vftable Class_0063FB24 [4], base Class_0063FA64"
+vtable,0x0063fb34,Class_0063FB34::vftable,ptr[4],"vftable Class_0063FB34 [4], base Class_0063FA64"
+vtable,0x0063fb44,Class_0063FB44::vftable,ptr[4],"vftable Class_0063FB44 [4], base Class_0063FA64"
+vtable,0x0063fb54,Class_0063FB54::vftable,ptr[3],vftable Class_0063FB54 [3]
+vtable,0x0063fb60,Class_0063FB60::vftable,ptr[3],"vftable Class_0063FB60 [3], base Class_0063FB54"
+vtable,0x0063fb6c,Class_0063FB6C::vftable,ptr[3],vftable Class_0063FB6C [3]
+vtable,0x0063fb78,Class_0063FB78::vftable,ptr[3],"vftable Class_0063FB78 [3], base Class_0063FB54"
+vtable,0x0063fb84,Class_0063FB84::vftable,ptr[3],"vftable Class_0063FB84 [3], base Class_0063FB54"
+vtable,0x0063fb90,Class_0063FB90::vftable,ptr[3],"vftable Class_0063FB90 [3], base Class_0063FB54"
+vtable,0x0063fb9c,Class_0063FB9C::vftable,ptr[3],"vftable Class_0063FB9C [3], base Class_0063FB54"
+vtable,0x0063fba8,Class_0063FBA8::vftable,ptr[3],"vftable Class_0063FBA8 [3], base Class_0063FB9C"
+vtable,0x0063fbb4,Class_0063FBB4::vftable,ptr[3],"vftable Class_0063FBB4 [3], base Class_0063FB54"
+vtable,0x0063fbc0,Class_0063FBC0::vftable,ptr[3],"vftable Class_0063FBC0 [3], base Class_0063FB54"
+vtable,0x0063fbcc,Class_0063FBCC::vftable,ptr[3],"vftable Class_0063FBCC [3], base Class_0063FB54"
+vtable,0x0063fbd8,Class_0063FBD8::vftable,ptr[3],vftable Class_0063FBD8 [3]
+vtable,0x0063fbe4,Class_0063FBE4::vftable,ptr[3],vftable Class_0063FBE4 [3]
+vtable,0x0063fbf0,Class_0063FBF0::vftable,ptr[3],"vftable Class_0063FBF0 [3], base Class_0063FB6C"
+vtable,0x0063fbfc,Class_0063FBFC::vftable,ptr[3],"vftable Class_0063FBFC [3], base Class_0063FB54"
+vtable,0x0063fc08,Class_0063FC08::vftable,ptr[3],"vftable Class_0063FC08 [3], base Class_0063FB54"
+vtable,0x0063fc14,Class_0063FC14::vftable,ptr[3],vftable Class_0063FC14 [3]
+vtable,0x0063fc20,Class_0063FC20::vftable,ptr[3],"vftable Class_0063FC20 [3], base Class_0063FB54"
+vtable,0x0063fc2c,Class_0063FC2C::vftable,ptr[2],vftable Class_0063FC2C [2]
+vtable,0x0063fc34,Class_0063FC34::vftable,ptr[2],"vftable Class_0063FC34 [2], base Class_0063FC2C"
+vtable,0x0063fc3c,H3BaseDlg_0063FC3C::vftable,ptr[9],"vftable H3BaseDlg_0063FC3C [9], base H3BaseDlg"
+vtable,0x0063fc60,H3RecruitMgr::vftable,ptr[3],"vftable H3RecruitMgr [3], base H3Manager"
+vtable,0x0063fc6c,H3BaseDlg_0063FC6C::vftable,ptr[9],"vftable H3BaseDlg_0063FC6C [9], base H3BaseDlg"
+vtable,0x0063fcf4,Class_0063FCF4::vftable,ptr[73],"vftable Class_0063FCF4 [73], base Class_0063CD00"
+vtable,0x0063fe20,H3DlgEdit_0063FE20::vftable,ptr[25],"vftable H3DlgEdit_0063FE20 [25], base H3DlgEdit"
+vtable,0x0063fe84,H3BaseDlg_0063FE84::vftable,ptr[28],"vftable H3BaseDlg_0063FE84 [28], base H3BaseDlg_0063CB20"
+vtable,0x0063fef4,Class_0063FEF4::vftable,ptr[4],"vftable Class_0063FEF4 [4], base Class_0063FF04"
+vtable,0x0063ff04,Class_0063FF04::vftable,ptr[4],vftable Class_0063FF04 [4]
+vtable,0x0063ff14,Class_0063FF14::vftable,ptr[7],vftable Class_0063FF14 [7]
+vtable,0x0063ff30,Class_0063FF30::vftable,ptr[14],vftable Class_0063FF30 [14]
+vtable,0x0063ff68,Class_0063FF68::vftable,ptr[14],vftable Class_0063FF68 [14]
+vtable,0x0063ffa0,H3LoadedPcx16_0063FFA0::vftable,ptr[3],"vftable H3LoadedPcx16_0063FFA0 [3], base H3LoadedPcx16"
+vtable,0x0063ffac,H3BaseDlg_0063FFAC::vftable,ptr[13],"vftable H3BaseDlg_0063FFAC [13], base H3BaseDlg_0063CB48"
+vtable,0x0063ffec,H3ResourceItem::vftable,ptr[3],vftable H3ResourceItem [3]
+vtable,0x00640014,H3ResourceBarPanel::vftable,ptr[1],"vftable H3ResourceBarPanel [1], base H3DlgBasePanel"
+vtable,0x006400dc,Class_006400DC::vftable,ptr[13],"vftable Class_006400DC [13], base Class_00644690"
+vtable,0x00640118,Class_00640118::vftable,ptr[3],vftable Class_00640118 [3]
+vtable,0x00640158,Class_00640158::vftable,ptr[7],vftable Class_00640158 [7]
+vtable,0x00640174,Class_00640174::vftable,ptr[7],"vftable Class_00640174 [7], base Class_00640158"
+vtable,0x006401d4,Class_006401D4::vftable,ptr[7],vftable Class_006401D4 [7]
+vtable,0x006401f0,Class_006401F0::vftable,ptr[7],"vftable Class_006401F0 [7], base Class_006401D4"
+vtable,0x00640528,Class_00640528::vftable,ptr[14],vftable Class_00640528 [14]
+vtable,0x00640560,Class_00640560::vftable,ptr[14],vftable Class_00640560 [14]
+vtable,0x00640598,H3DlgDef_00640598::vftable,ptr[14],"vftable H3DlgDef_00640598 [14], base H3DlgDef"
+vtable,0x006405d0,H3DlgDef_006405D0::vftable,ptr[14],"vftable H3DlgDef_006405D0 [14], base H3DlgDef"
+vtable,0x00640608,H3NetworkDlg_00640608::vftable,ptr[15],"vftable H3NetworkDlg_00640608 [15], base H3NetworkDlg"
+vtable,0x00640644,H3DlgDef_00640644::vftable,ptr[14],"vftable H3DlgDef_00640644 [14], base H3DlgDef"
+vtable,0x0064067c,H3NetworkDlg_0064067C::vftable,ptr[15],"vftable H3NetworkDlg_0064067C [15], base H3NetworkDlg"
+vtable,0x006406b8,H3WavFile::vftable,ptr[3],"vftable H3WavFile [3], base H3ResourceItem"
+vtable,0x006406c4,H3DlgItem_006406C4::vftable,ptr[13],"vftable H3DlgItem_006406C4 [13], base H3DlgItem"
+vtable,0x006406f8,H3NetworkDlg_006406F8::vftable,ptr[15],"vftable H3NetworkDlg_006406F8 [15], base H3NetworkDlg"
+vtable,0x00640734,Class_00640734::vftable,ptr[15],vftable Class_00640734 [15]
+vtable,0x00640770,Class_00640770::vftable,ptr[15],"vftable Class_00640770 [15], base Class_00640734"
+vtable,0x006407ac,Class_006407AC::vftable,ptr[15],"vftable Class_006407AC [15], base Class_00640734"
+vtable,0x006407e8,Class_006407E8::vftable,ptr[15],"vftable Class_006407E8 [15], base Class_00640734"
+vtable,0x00640824,Class_00640824::vftable,ptr[15],"vftable Class_00640824 [15], base Class_00640734"
+vtable,0x00640860,Class_00640860::vftable,ptr[15],"vftable Class_00640860 [15], base Class_00640734"
+vtable,0x0064089c,Class_0064089C::vftable,ptr[15],"vftable Class_0064089C [15], base Class_00640734"
+vtable,0x006408d8,Class_006408D8::vftable,ptr[15],"vftable Class_006408D8 [15], base Class_00640734"
+vtable,0x00640914,Class_00640914::vftable,ptr[15],"vftable Class_00640914 [15], base Class_00640734"
+vtable,0x00640950,Class_00640950::vftable,ptr[15],"vftable Class_00640950 [15], base Class_00640734"
+vtable,0x0064098c,H3DlgItem_0064098C::vftable,ptr[13],"vftable H3DlgItem_0064098C [13], base H3DlgItem"
+vtable,0x006409c0,H3BaseDlg_006409C0::vftable,ptr[10],"vftable H3BaseDlg_006409C0 [10], base H3BaseDlg_0063CB20"
+vtable,0x006409e8,H3DlgItem_006409E8::vftable,ptr[13],"vftable H3DlgItem_006409E8 [13], base H3DlgItem"
+vtable,0x00640a1c,H3DlgItem_00640A1C::vftable,ptr[13],"vftable H3DlgItem_00640A1C [13], base H3DlgItem"
+vtable,0x00640a50,H3BaseDlg_00640A50::vftable,ptr[10],"vftable H3BaseDlg_00640A50 [10], base H3BaseDlg_0063CB20"
+vtable,0x00640a78,H3TownAlignmentDlg::vftable,ptr[10],"vftable H3TownAlignmentDlg [10], base H3BaseDlg_0063CB20"
+vtable,0x00640aa0,H3BaseDlg_00640AA0::vftable,ptr[10],"vftable H3BaseDlg_00640AA0 [10], base H3BaseDlg_0063CB20"
+vtable,0x00640afc,Class_00640AFC::vftable,ptr[3],"vftable Class_00640AFC [3], base Class_0063F9B0"
+vtable,0x00640b08,Class_00640B08::vftable,ptr[2],vftable Class_00640B08 [2]
+vtable,0x00640b10,H3DlgEdit_00640B10::vftable,ptr[25],"vftable H3DlgEdit_00640B10 [25], base H3DlgEdit_0063FE20"
+vtable,0x00640b74,H3DlgScrollbar_00640B74::vftable,ptr[17],"vftable H3DlgScrollbar_00640B74 [17], base H3DlgScrollbar"
+vtable,0x00640bb8,H3LoadedPcx16_00640BB8::vftable,ptr[3],"vftable H3LoadedPcx16_00640BB8 [3], base H3LoadedPcx16"
+vtable,0x00640bc4,H3DlgText_00640BC4::vftable,ptr[14],"vftable H3DlgText_00640BC4 [14], base H3DlgText"
+vtable,0x00640bfc,H3DlgEdit_00640BFC::vftable,ptr[19],"vftable H3DlgEdit_00640BFC [19], base H3DlgEdit"
+vtable,0x00640c48,H3DlgEdit_00640C48::vftable,ptr[19],"vftable H3DlgEdit_00640C48 [19], base H3DlgEdit"
+vtable,0x00640c94,H3SelectScenarioDialog::vftable,ptr[15],"vftable H3SelectScenarioDialog [15], base H3NetworkDlg"
+vtable,0x00640cd0,Class_00640CD0::vftable,ptr[20],"vftable Class_00640CD0 [20], base Class_0063FF04"
+vtable,0x00640d20,Class_00640D20::vftable,ptr[3],vftable Class_00640D20 [3]
+vtable,0x00640d2c,Class_00640D2C::vftable,ptr[3],vftable Class_00640D2C [3]
+vtable,0x00640d38,H3DlgScrollbar::vftable,ptr[17],"vftable H3DlgScrollbar [17], base H3DlgItem"
+vtable,0x00640db4,H3NetworkDlg_00640DB4::vftable,ptr[15],"vftable H3NetworkDlg_00640DB4 [15], base H3NetworkDlg"
+vtable,0x00641334,H3DlgBasePanel::vftable,ptr[1],vftable H3DlgBasePanel [1]
+vtable,0x00641338,H3DlgEdit_00641338::vftable,ptr[27],"vftable H3DlgEdit_00641338 [27], base H3DlgEdit_006413A4"
+vtable,0x006413a4,H3DlgEdit_006413A4::vftable,ptr[27],"vftable H3DlgEdit_006413A4 [27], base H3DlgEdit_0063FE20"
+vtable,0x00641410,H3BaseDlg_00641410::vftable,ptr[9],"vftable H3BaseDlg_00641410 [9], base H3BaseDlg"
+vtable,0x00641434,H3SwapManager::vftable,ptr[3],"vftable H3SwapManager [3], base H3Manager"
+vtable,0x00641440,Class_00641440::vftable,ptr[4],"vftable Class_00641440 [4], base Class_0063FF04"
+vtable,0x00641450,H3NetworkDlg_00641450::vftable,ptr[15],"vftable H3NetworkDlg_00641450 [15], base H3NetworkDlg"
+vtable,0x00641c68,Class_00641C68::vftable,ptr[6],vftable Class_00641C68 [6]
+vtable,0x00641c80,Class_00641C80::vftable,ptr[6],"vftable Class_00641C80 [6], base Class_00641C68"
+vtable,0x00641c98,Class_00641C98::vftable,ptr[6],vftable Class_00641C98 [6]
+vtable,0x00641cb0,H3DlgTextScrollbar::vftable,ptr[17],"vftable H3DlgTextScrollbar [17], base H3DlgScrollbar"
+vtable,0x00641cf4,H3DlgScrollableText::vftable,ptr[13],"vftable H3DlgScrollableText [13], base H3DlgItem"
+vtable,0x00641d28,H3DlgEdit::vftable,ptr[19],"vftable H3DlgEdit [19], base H3DlgText"
+vtable,0x00641d74,H3LoadedPcx16_00641D74::vftable,ptr[3],"vftable H3LoadedPcx16_00641D74 [3], base H3LoadedPcx16"
+vtable,0x00641d80,H3TextFile::vftable,ptr[3],"vftable H3TextFile [3], base H3ResourceItem"
+vtable,0x00641d8c,H3TextTable::vftable,ptr[3],"vftable H3TextTable [3], base H3ResourceItem"
+vtable,0x00641d98,H3DlgText::vftable,ptr[14],"vftable H3DlgText [14], base H3DlgItem"
+vtable,0x00641dd0,H3DlgTextPcx::vftable,ptr[14],"vftable H3DlgTextPcx [14], base H3DlgText"
+vtable,0x00641e18,H3NetworkDlg_00641E18::vftable,ptr[15],"vftable H3NetworkDlg_00641E18 [15], base H3NetworkDlg"
+vtable,0x00642708,H3TownManager::vftable,ptr[3],"vftable H3TownManager [3], base H3Manager"
+vtable,0x00642714,H3BaseDlg_00642714::vftable,ptr[9],"vftable H3BaseDlg_00642714 [9], base H3BaseDlg"
+vtable,0x00642738,Class_00642738::vftable,ptr[5],"vftable Class_00642738 [5], base Class_0063FF04"
+vtable,0x0064274c,H3NetworkDlg_0064274C::vftable,ptr[15],"vftable H3NetworkDlg_0064274C [15], base H3NetworkDlg"
+vtable,0x00642788,H3NetworkDlg_00642788::vftable,ptr[15],"vftable H3NetworkDlg_00642788 [15], base H3NetworkDlg"
+vtable,0x006427c4,H3NetworkDlg_006427C4::vftable,ptr[15],"vftable H3NetworkDlg_006427C4 [15], base H3NetworkDlg"
+vtable,0x00642800,H3NetworkDlg_00642800::vftable,ptr[15],"vftable H3NetworkDlg_00642800 [15], base H3NetworkDlg"
+vtable,0x0064283c,H3NetworkDlg_0064283C::vftable,ptr[15],"vftable H3NetworkDlg_0064283C [15], base H3NetworkDlg_00642800"
+vtable,0x00642878,H3NetworkDlg_00642878::vftable,ptr[15],"vftable H3NetworkDlg_00642878 [15], base H3NetworkDlg_00642800"
+vtable,0x006428b4,H3NetworkDlg_006428B4::vftable,ptr[15],"vftable H3NetworkDlg_006428B4 [15], base H3NetworkDlg"
+vtable,0x006428f0,H3NetworkDlg_006428F0::vftable,ptr[15],"vftable H3NetworkDlg_006428F0 [15], base H3NetworkDlg"
+vtable,0x0064292c,H3NetworkDlg_0064292C::vftable,ptr[15],"vftable H3NetworkDlg_0064292C [15], base H3NetworkDlg"
+vtable,0x00642968,H3NetworkDlg_00642968::vftable,ptr[15],"vftable H3NetworkDlg_00642968 [15], base H3NetworkDlg"
+vtable,0x006429a4,H3NetworkDlg_006429A4::vftable,ptr[15],"vftable H3NetworkDlg_006429A4 [15], base H3NetworkDlg"
+vtable,0x006429e0,H3NetworkDlg_006429E0::vftable,ptr[15],"vftable H3NetworkDlg_006429E0 [15], base H3NetworkDlg"
+vtable,0x00642a1c,H3NetworkDlg_00642A1C::vftable,ptr[15],"vftable H3NetworkDlg_00642A1C [15], base H3NetworkDlg"
+vtable,0x00642a58,H3NetworkDlg_00642A58::vftable,ptr[15],"vftable H3NetworkDlg_00642A58 [15], base H3NetworkDlg"
+vtable,0x00642a94,H3NetworkDlg_00642A94::vftable,ptr[15],"vftable H3NetworkDlg_00642A94 [15], base H3NetworkDlg"
+vtable,0x00642ad0,H3NetworkDlg_00642AD0::vftable,ptr[15],"vftable H3NetworkDlg_00642AD0 [15], base H3NetworkDlg"
+vtable,0x00642b88,Class_00642B88::vftable,ptr[14],vftable Class_00642B88 [14]
+vtable,0x00642bc0,H3NetworkDlg_00642BC0::vftable,ptr[15],"vftable H3NetworkDlg_00642BC0 [15], base H3NetworkDlg"
+vtable,0x00642bfc,H3NetworkDlg_00642BFC::vftable,ptr[15],"vftable H3NetworkDlg_00642BFC [15], base H3NetworkDlg"
+vtable,0x00642c3c,H3NetworkDlg_00642C3C::vftable,ptr[15],"vftable H3NetworkDlg_00642C3C [15], base H3NetworkDlg"
+vtable,0x00642c78,H3DlgItem::vftable,ptr[13],vftable H3DlgItem [13]
+vtable,0x00642cac,H3BaseDlg::vftable,ptr[9],vftable H3BaseDlg [9]
+vtable,0x00642cd0,H3ExtendedDlg::vftable,ptr[14],"vftable H3ExtendedDlg [14], base H3BaseDlg"
+vtable,0x00642d08,Class_00642D08::vftable,ptr[11],vftable Class_00642D08 [11]
+vtable,0x00642d34,H3WindowManager::vftable,ptr[3],"vftable H3WindowManager [3], base H3Manager"
+vtable,0x00644584,Class_00644584::vftable,ptr[3],"vftable Class_00644584 [3], base Class_00644D18"
+vtable,0x006445a4,Class_006445A4::vftable,ptr[3],"vftable Class_006445A4 [3], base Class_00644D18"
+vtable,0x006445b4,Class_006445B4::vftable,ptr[3],vftable Class_006445B4 [3]
+vtable,0x006445e4,Class_006445E4::vftable,ptr[3],"vftable Class_006445E4 [3], base Class_00644D18"
+vtable,0x00644628,Class_00644628::vftable,ptr[3],"vftable Class_00644628 [3], base Class_00644D18"
+vtable,0x00644638,Class_00644638::vftable,ptr[1],vftable Class_00644638 [1]
+vtable,0x00644658,Class_00644658::vftable,ptr[13],"vftable Class_00644658 [13], base Class_00644690"
+vtable,0x00644690,Class_00644690::vftable,ptr[13],vftable Class_00644690 [13]
+vtable,0x006446c8,Class_006446C8::vftable,ptr[1],vftable Class_006446C8 [1]
+vtable,0x006446e0,Class_006446E0::vftable,ptr[1],vftable Class_006446E0 [1]
+vtable,0x006446e8,Class_006446E8::vftable,ptr[1],vftable Class_006446E8 [1]
+vtable,0x006446f0,Class_006446F0::vftable,ptr[7],vftable Class_006446F0 [7]
+vtable,0x00644710,Class_00644710::vftable,ptr[6],"vftable Class_00644710 [6], base Class_006446E8"
+vtable,0x0064472c,Class_0064472C::vftable,ptr[7],vftable Class_0064472C [7]
+vtable,0x0064474c,Class_0064474C::vftable,ptr[10],vftable Class_0064474C [10]
+vtable,0x00644778,Class_00644778::vftable,ptr[5],"vftable Class_00644778 [5], base Class_006446E8"
+vtable,0x00644790,Class_00644790::vftable,ptr[3],"vftable Class_00644790 [3], base Class_00644D18"
+vtable,0x006447f8,Class_006447F8::vftable,ptr[13],"vftable Class_006447F8 [13], base Class_00644690"
+vtable,0x00644840,Class_00644840::vftable,ptr[1],vftable Class_00644840 [1]
+vtable,0x00644858,Class_00644858::vftable,ptr[13],vftable Class_00644858 [13]
+vtable,0x00644890,Class_00644890::vftable,ptr[13],vftable Class_00644890 [13]
+vtable,0x006448dc,Class_006448DC::vftable,ptr[3],"vftable Class_006448DC [3], base Class_00644D18"
+vtable,0x006448ec,Class_006448EC::vftable,ptr[7],vftable Class_006448EC [7]
+vtable,0x0064490c,Class_0064490C::vftable,ptr[2],"vftable Class_0064490C [2], base Class_006446E8"
+vtable,0x00644918,Class_00644918::vftable,ptr[7],"vftable Class_00644918 [7], base Class_006446E8"
+vtable,0x00644938,Class_00644938::vftable,ptr[10],vftable Class_00644938 [10]
+vtable,0x00644964,Class_00644964::vftable,ptr[10],vftable Class_00644964 [10]
+vtable,0x00644990,Class_00644990::vftable,ptr[3],vftable Class_00644990 [3]
+vtable,0x006449a0,Class_006449A0::vftable,ptr[3],vftable Class_006449A0 [3]
+vtable,0x006449b0,Class_006449B0::vftable,ptr[4],"vftable Class_006449B0 [4], base Class_006446E8"
+vtable,0x006449c4,Class_006449C4::vftable,ptr[4],vftable Class_006449C4 [4]
+vtable,0x006449d8,Class_006449D8::vftable,ptr[6],"vftable Class_006449D8 [6], base Class_006446E8"
+vtable,0x006449f4,Class_006449F4::vftable,ptr[7],vftable Class_006449F4 [7]
+vtable,0x00644a14,Class_00644A14::vftable,ptr[10],vftable Class_00644A14 [10]
+vtable,0x00644a40,Class_00644A40::vftable,ptr[13],"vftable Class_00644A40 [13], base Class_006446E8"
+vtable,0x00644aa4,Class_00644AA4::vftable,ptr[10],"vftable Class_00644AA4 [10], base Class_006446E8"
+vtable,0x00644c18,Class_00644C18::vftable,ptr[2],"vftable Class_00644C18 [2], base Class_006446E8"
+vtable,0x00644c24,Class_00644C24::vftable,ptr[7],"vftable Class_00644C24 [7], base Class_006446E8"
+vtable,0x00644c44,Class_00644C44::vftable,ptr[10],vftable Class_00644C44 [10]
+vtable,0x00644c70,Class_00644C70::vftable,ptr[10],vftable Class_00644C70 [10]
+vtable,0x00644c9c,Class_00644C9C::vftable,ptr[3],vftable Class_00644C9C [3]
+vtable,0x00644cac,Class_00644CAC::vftable,ptr[3],vftable Class_00644CAC [3]
+vtable,0x00644cbc,Class_00644CBC::vftable,ptr[4],"vftable Class_00644CBC [4], base Class_006446E8"
+vtable,0x00644cd0,Class_00644CD0::vftable,ptr[4],vftable Class_00644CD0 [4]
+vtable,0x00644ce4,Class_00644CE4::vftable,ptr[10],"vftable Class_00644CE4 [10], base Class_006446E8"
+vtable,0x00644d10,Class_00644D10::vftable,ptr[1],vftable Class_00644D10 [1]
+vtable,0x00644d18,Class_00644D18::vftable,ptr[2],vftable Class_00644D18 [2]
+func,0x004022e0,H3DlgEdit_00639558::vfunc_24,method,virtual H3DlgEdit_00639558::vfunc_24 (slot 24); in: H3DlgEdit_00639558[24]
+func,0x00404640,Class_006445A4::vfunc_2,method,virtual Class_006445A4::vfunc_2 (slot 2); in: Class_006445A4[2]
+func,0x004046b0,Class_006445B4::vfunc_2,method,virtual Class_006445B4::vfunc_2 (slot 2); in: Class_006445B4[2]
+func,0x00405640,H3NetworkDlg_006395F0::vDestroy,method,"virtual H3NetworkDlg_006395F0::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_006395F0[0]"
+func,0x004056e0,H3NetworkDlg_006395F0::vDialogProc,method,"virtual H3NetworkDlg_006395F0::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_006395F0[9]"
+func,0x00406ba0,Class_00639664::vfunc_4,method,virtual Class_00639664::vfunc_4 (slot 4); in: Class_00639664[4]
+func,0x00406f80,H3AdventureManager::start,method,"virtual H3AdventureManager::start (slot 0, name from H3Manager); in: H3AdventureManager[0]"
+func,0x004077a0,H3AdventureManager::stop,method,"virtual H3AdventureManager::stop (slot 1, name from H3Manager); in: H3AdventureManager[1]"
+func,0x00408770,H3AdventureManager::processMessage,method,"virtual H3AdventureManager::processMessage (slot 2, name from H3Manager); in: H3AdventureManager[2]"
+func,0x004323a0,Class_0063A690::vDestroy,method,virtual Class_0063A690::vDestroy (slot 0); in: Class_0063A690[0]
+func,0x004323e0,Class_0063A698::vfunc_1,method,virtual Class_0063A698::vfunc_1 (slot 1); in: Class_0063A698[1]
+func,0x00432430,Class_0063A6A0::vfunc_1,method,virtual Class_0063A6A0::vfunc_1 (slot 1); in: Class_0063A6A0[1]
+func,0x00432470,Class_0063A6A8::vfunc_1,method,virtual Class_0063A6A8::vfunc_1 (slot 1); in: Class_0063A6A8[1]
+func,0x004324b0,Class_0063A6B0::vfunc_1,method,virtual Class_0063A6B0::vfunc_1 (slot 1); in: Class_0063A6B0[1]
+func,0x004324e0,Class_0063A6B8::vfunc_1,method,virtual Class_0063A6B8::vfunc_1 (slot 1); in: Class_0063A6B8[1]
+func,0x00432510,Class_0063A6C4::vfunc_1,method,virtual Class_0063A6C4::vfunc_1 (slot 1); in: Class_0063A6C4[1]
+func,0x004325b0,Class_0063A6CC::vfunc_1,method,virtual Class_0063A6CC::vfunc_1 (slot 1); in: Class_0063A6CC[1]
+func,0x004325f0,Class_0063A6D4::vfunc_1,method,virtual Class_0063A6D4::vfunc_1 (slot 1); in: Class_0063A6D4[1]
+func,0x00432650,Class_0063A6DC::vfunc_1,method,virtual Class_0063A6DC::vfunc_1 (slot 1); in: Class_0063A6DC[1]
+func,0x004326c0,Class_0063A6E4::vfunc_1,method,virtual Class_0063A6E4::vfunc_1 (slot 1); in: Class_0063A6E4[1]
+func,0x00432730,Class_0063A6EC::vfunc_1,method,virtual Class_0063A6EC::vfunc_1 (slot 1); in: Class_0063A6EC[1]
+func,0x00432760,Class_0063A6F4::vfunc_1,method,virtual Class_0063A6F4::vfunc_1 (slot 1); in: Class_0063A6F4[1]
+func,0x00432920,Class_0063A6FC::vfunc_1,method,virtual Class_0063A6FC::vfunc_1 (slot 1); in: Class_0063A6FC[1]
+func,0x00432a20,Class_0063A704::vfunc_1,method,virtual Class_0063A704::vfunc_1 (slot 1); in: Class_0063A704[1]
+func,0x00432aa0,Class_0063A70C::vfunc_1,method,virtual Class_0063A70C::vfunc_1 (slot 1); in: Class_0063A70C[1]
+func,0x00432b20,Class_0063A714::vfunc_1,method,virtual Class_0063A714::vfunc_1 (slot 1); in: Class_0063A714[1]
+func,0x00432c20,Class_0063A71C::vfunc_1,method,virtual Class_0063A71C::vfunc_1 (slot 1); in: Class_0063A71C[1]
+func,0x00432c70,Class_0063A724::vfunc_1,method,virtual Class_0063A724::vfunc_1 (slot 1); in: Class_0063A724[1]
+func,0x00432e90,Class_0063A72C::vfunc_1,method,virtual Class_0063A72C::vfunc_1 (slot 1); in: Class_0063A72C[1]
+func,0x00432f80,Class_0063A734::vfunc_1,method,virtual Class_0063A734::vfunc_1 (slot 1); in: Class_0063A734[1]
+func,0x00433000,Class_0063A73C::vfunc_1,method,virtual Class_0063A73C::vfunc_1 (slot 1); in: Class_0063A73C[1]
+func,0x00433270,Class_0063A744::vfunc_1,method,virtual Class_0063A744::vfunc_1 (slot 1); in: Class_0063A744[1]
+func,0x004333f0,Class_0063A758::vfunc_1,method,virtual Class_0063A758::vfunc_1 (slot 1); in: Class_0063A758[1]
+func,0x00433450,Class_0063A750::vfunc_1,method,virtual Class_0063A750::vfunc_1 (slot 1); in: Class_0063A750[1]
+func,0x004370f0,H3SpellCastInfo::vDestroy,method,virtual H3SpellCastInfo::vDestroy (slot 0); in: H3SpellCastInfo[0]
+func,0x0044a350,H3NetworkDlg_0063A8D8::vDestroy,method,"virtual H3NetworkDlg_0063A8D8::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0063A8D8[0]"
+func,0x0044a6e0,H3NetworkDlg_0063A8D8::vDialogProc,method,"virtual H3NetworkDlg_0063A8D8::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0063A8D8[9]"
+func,0x0044e5c0,H3LoadedPcx16::vDestroy,method,"virtual H3LoadedPcx16::vDestroy (slot 0, name from H3ResourceItem); in: H3LoadedPcx16[0]"
+func,0x0044e7e0,H3LoadedPcx16::vGetSize,method,"virtual H3LoadedPcx16::vGetSize (slot 2, name from H3ResourceItem); in: H3LoadedPcx16[2] H3LoadedPcx16_0063FFA0[2] H3LoadedPcx16_00640BB8[2] H3LoadedPcx16_00641D74[2]"
+func,0x0044f2c0,H3LoadedPcx24::vDestroy,method,"virtual H3LoadedPcx24::vDestroy (slot 0, name from H3ResourceItem); in: H3LoadedPcx24[0]"
+func,0x0044f580,H3LoadedPcx24::vGetSize,method,"virtual H3LoadedPcx24::vGetSize (slot 2, name from H3ResourceItem); in: H3LoadedPcx24[2]"
+func,0x0044fbd0,H3LoadedPcx::vDestroy,method,"virtual H3LoadedPcx::vDestroy (slot 0, name from H3ResourceItem); in: H3LoadedPcx[0]"
+func,0x0044ff90,H3LoadedPcx::vfunc_3,method,virtual H3LoadedPcx::vfunc_3 (slot 3); in: H3LoadedPcx[3]
+func,0x0044ffd0,H3LoadedPcx::vGetSize,method,"virtual H3LoadedPcx::vGetSize (slot 2, name from H3ResourceItem); in: H3LoadedPcx[2]"
+func,0x00450ee0,H3DlgBasePanel_0063AAE4::vDestroy,method,"virtual H3DlgBasePanel_0063AAE4::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AAE4[0]"
+func,0x004512b0,H3DlgBasePanel_0063AAEC::vDestroy,method,"virtual H3DlgBasePanel_0063AAEC::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AAEC[0]"
+func,0x00451360,H3DlgBasePanel_0063AAEC::vfunc_1,method,virtual H3DlgBasePanel_0063AAEC::vfunc_1 (slot 1); in: H3DlgBasePanel_0063AAEC[1]
+func,0x00451790,Class_00644638::vDestroy,method,virtual Class_00644638::vDestroy (slot 0); in: Class_00644638[0]
+func,0x004518b0,Class_00644658::vDestroy,method,virtual Class_00644658::vDestroy (slot 0); in: Class_00644658[0]
+func,0x00451930,H3DlgBasePanel_0063AAFC::vDestroy,method,"virtual H3DlgBasePanel_0063AAFC::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AAFC[0]"
+func,0x00451bc0,H3DlgBasePanel_0063AB04::vDestroy,method,"virtual H3DlgBasePanel_0063AB04::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AB04[0]"
+func,0x00452300,H3DlgBasePanel_0063AB0C::vDestroy,method,"virtual H3DlgBasePanel_0063AB0C::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AB0C[0]"
+func,0x00452c90,H3DlgBasePanel_0063AB14::vDestroy,method,"virtual H3DlgBasePanel_0063AB14::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AB14[0]"
+func,0x00453360,H3DlgBasePanel_0063AB1C::vDestroy,method,"virtual H3DlgBasePanel_0063AB1C::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AB1C[0]"
+func,0x00453800,H3DlgBasePanel_0063AB24::vDestroy,method,"virtual H3DlgBasePanel_0063AB24::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063AB24[0]"
+func,0x004538b0,H3DlgBasePanel_0063AB24::vfunc_1,method,virtual H3DlgBasePanel_0063AB24::vfunc_1 (slot 1); in: H3DlgBasePanel_0063AB24[1]
+func,0x00453e40,Class_00644790::vfunc_2,method,virtual Class_00644790::vfunc_2 (slot 2); in: Class_00644790[2]
+func,0x00453e60,Class_00644790::vDestroy,method,virtual Class_00644790::vDestroy (slot 0); in: Class_00644790[0]
+func,0x00454230,Class_00644690::vfunc_4,method,virtual Class_00644690::vfunc_4 (slot 4); in: Class_00644690[4]
+func,0x00454240,Class_00644690::vfunc_5,method,virtual Class_00644690::vfunc_5 (slot 5); in: H3GzInflateBuf[5] Class_006400DC[5] Class_00644658[5] Class_00644690[5]
+func,0x00454270,Class_00644690::vfunc_6,method,virtual Class_00644690::vfunc_6 (slot 6); in: H3GzInflateBuf[6] Class_006400DC[6] Class_00644658[6] Class_00644690[6] Class_006447F8[6]
+func,0x00454310,Class_00644690::vfunc_7,method,virtual Class_00644690::vfunc_7 (slot 7); in: H3GzInflateBuf[7] Class_006400DC[7] Class_00644658[7] Class_00644690[7] Class_006447F8[7]
+func,0x004543c0,Class_00644690::vfunc_8,method,virtual Class_00644690::vfunc_8 (slot 8); in: H3GzInflateBuf[8] Class_00644690[8]
+func,0x004543f0,Class_00644690::vfunc_9,method,virtual Class_00644690::vfunc_9 (slot 9); in: H3GzInflateBuf[9] Class_00644690[9]
+func,0x00454420,Class_00644690::vfunc_10,method,virtual Class_00644690::vfunc_10 (slot 10); in: H3GzInflateBuf[10] Class_006400DC[10] Class_00644658[10] Class_00644690[10]
+func,0x00454430,Class_00644690::vfunc_12,method,virtual Class_00644690::vfunc_12 (slot 12); in: H3GzInflateBuf[12] Class_006400DC[12] Class_00644658[12] Class_00644690[12] Class_006447F8[12]
+func,0x00454480,Class_006446C8::vDestroy,method,virtual Class_006446C8::vDestroy (slot 0); in: Class_006446C8[0]
+func,0x004544b0,Class_00644690::vDestroy,method,virtual Class_00644690::vDestroy (slot 0); in: Class_00644690[0]
+func,0x00454900,Class_006446E8::vDestroy,method,virtual Class_006446E8::vDestroy (slot 0); in: Class_006446E8[0]
+func,0x00454930,Class_0064472C::vfunc_6,method,virtual Class_0064472C::vfunc_6 (slot 6); in: Class_0064472C[6]
+func,0x00454c40,Class_0064472C::vfunc_5,method,virtual Class_0064472C::vfunc_5 (slot 5); in: Class_0064472C[5]
+func,0x00454ce0,Class_0064472C::vfunc_4,method,virtual Class_0064472C::vfunc_4 (slot 4); in: Class_0064472C[4]
+func,0x00454d80,Class_0064472C::vfunc_3,method,virtual Class_0064472C::vfunc_3 (slot 3); in: Class_0064472C[3]
+func,0x00454e50,Class_0064472C::vfunc_2,method,virtual Class_0064472C::vfunc_2 (slot 2); in: Class_0064472C[2]
+func,0x00454f20,Class_0064472C::vfunc_1,method,virtual Class_0064472C::vfunc_1 (slot 1); in: Class_0064472C[1]
+func,0x00455af0,Class_00644710::vfunc_1,method,virtual Class_00644710::vfunc_1 (slot 1); in: Class_00644710[1]
+func,0x00455b00,Class_00644710::vfunc_2,method,virtual Class_00644710::vfunc_2 (slot 2); in: Class_00644710[2]
+func,0x00455b10,Class_00644710::vfunc_3,method,virtual Class_00644710::vfunc_3 (slot 3); in: Class_00644710[3]
+func,0x00455be0,Class_00644710::vfunc_4,method,virtual Class_00644710::vfunc_4 (slot 4); in: Class_00644710[4]
+func,0x00455cb0,Class_00644710::vfunc_5,method,virtual Class_00644710::vfunc_5 (slot 5); in: Class_00644710[5]
+func,0x00455d80,Class_00644710::vDestroy,method,virtual Class_00644710::vDestroy (slot 0); in: Class_00644710[0]
+func,0x00457350,H3BaseDlg_0063ABE8::vDestroy,method,"virtual H3BaseDlg_0063ABE8::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063ABE8[0]"
+func,0x004575c0,H3BaseDlg_0063ABE8::vPreProcess,method,"virtual H3BaseDlg_0063ABE8::vPreProcess (slot 3, name from H3BaseDlg); in: H3BaseDlg_0063ABE8[3]"
+func,0x0045af30,H3BaseDlg_0063AC0C::vDestroy,method,"virtual H3BaseDlg_0063AC0C::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063AC0C[0]"
+func,0x0045f270,H3BaseDlg_0063AC84::vDestroy,method,"virtual H3BaseDlg_0063AC84::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063AC84[0]"
+func,0x00461c40,H3NetworkDlg_00642788::vDialogProc,method,"virtual H3NetworkDlg_00642788::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642788[9]"
+func,0x00462bb0,H3CombatManager::start,method,"virtual H3CombatManager::start (slot 0, name from H3Manager); in: H3CombatManager[0]"
+func,0x004633f0,H3CombatManager::stop,method,"virtual H3CombatManager::stop (slot 1, name from H3Manager); in: H3CombatManager[1]"
+func,0x0046bd30,H3DlgBasePanel_0063C3F0::vDestroy,method,"virtual H3DlgBasePanel_0063C3F0::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063C3F0[0]"
+func,0x0046c050,H3DlgBasePanel_0063C400::vDestroy,method,"virtual H3DlgBasePanel_0063C400::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063C400[0]"
+func,0x0046c100,H3DlgBasePanel_0063C400::vfunc_1,method,virtual H3DlgBasePanel_0063C400::vfunc_1 (slot 1); in: H3DlgBasePanel_0063C400[1]
+func,0x0046c140,H3DlgBasePanel_0063C3F0::vfunc_3,method,virtual H3DlgBasePanel_0063C3F0::vfunc_3 (slot 3); in: H3DlgBasePanel_0063C3F0[3] H3DlgBasePanel_0063C400[3]
+func,0x0046c390,H3DlgBasePanel_0063C410::vDestroy,method,"virtual H3DlgBasePanel_0063C410::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063C410[0]"
+func,0x0046c440,H3DlgBasePanel_0063C410::vfunc_3,method,virtual H3DlgBasePanel_0063C410::vfunc_3 (slot 3); in: H3DlgBasePanel_0063C410[3]
+func,0x0046cd20,H3DlgBasePanel_0063C420::vDestroy,method,"virtual H3DlgBasePanel_0063C420::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063C420[0]"
+func,0x0046dd40,H3DlgBasePanel_0063C424::vDestroy,method,"virtual H3DlgBasePanel_0063C424::vDestroy (slot 0, name from H3DlgBasePanel); in: H3DlgBasePanel_0063C424[0]"
+func,0x00471bf0,H3BaseDlg_0063C44C::vDestroy,method,"virtual H3BaseDlg_0063C44C::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063C44C[0]"
+func,0x00471ca0,H3BaseDlg_0063C44C::vShow,method,"virtual H3BaseDlg_0063C44C::vShow (slot 1, name from H3BaseDlg); in: H3BaseDlg_0063C44C[1]"
+func,0x00471d00,H3BaseDlg_0063C44C::vHide,method,"virtual H3BaseDlg_0063C44C::vHide (slot 2, name from H3BaseDlg); in: H3BaseDlg_0063C44C[2]"
+func,0x004727b0,H3DlgEdit_0063C49C::vProcessKey,method,"virtual H3DlgEdit_0063C49C::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_0063C49C[15]"
+func,0x00472860,H3DlgEdit_0063C49C::vfunc_24,method,virtual H3DlgEdit_0063C49C::vfunc_24 (slot 24); in: H3DlgEdit_0063C49C[24]
+func,0x004729a0,H3DlgEdit_0063C49C::vfunc_21,method,virtual H3DlgEdit_0063C49C::vfunc_21 (slot 21); in: H3DlgEdit_0063C49C[21]
+func,0x00472a00,H3DlgEdit_0063C49C::vfunc_19,method,virtual H3DlgEdit_0063C49C::vfunc_19 (slot 19); in: H3DlgEdit_0063C49C[19]
+func,0x00472a40,H3BaseDlg_0063C508::vDestroy,method,"virtual H3BaseDlg_0063C508::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063C508[0]"
+func,0x00472a70,H3BaseDlg_0063C508::vHide,method,"virtual H3BaseDlg_0063C508::vHide (slot 2, name from H3BaseDlg); in: H3BaseDlg_0063C508[2]"
+func,0x00472d20,H3BaseDlg_0063C508::vParentActivate_10,method,"virtual H3BaseDlg_0063C508::vParentActivate_10 (slot 4, name from H3BaseDlg); in: H3BaseDlg_0063C508[4]"
+func,0x00473490,H3BaseDlg_0063C508::vRedraw,method,"virtual H3BaseDlg_0063C508::vRedraw (slot 5, name from H3BaseDlg); in: H3BaseDlg_0063C508[5]"
+func,0x00474060,H3CombatManager::processMessage,method,"virtual H3CombatManager::processMessage (slot 2, name from H3Manager); in: H3CombatManager[2]"
+func,0x0047b890,H3ResourceItem_0063C690::vDestroy,method,"virtual H3ResourceItem_0063C690::vDestroy (slot 0, name from H3ResourceItem); in: H3ResourceItem_0063C690[0]"
+func,0x0047bcf0,H3ResourceItem_0063C690::vGetSize,method,"virtual H3ResourceItem_0063C690::vGetSize (slot 2, name from H3ResourceItem); in: H3ResourceItem_0063C690[2]"
+func,0x0047c220,H3ResourceItem_0063C69C::vDestroy,method,"virtual H3ResourceItem_0063C69C::vDestroy (slot 0, name from H3ResourceItem); in: H3ResourceItem_0063C69C[0]"
+func,0x0047c500,H3ResourceItem_0063C69C::vGetSize,method,"virtual H3ResourceItem_0063C69C::vGetSize (slot 2, name from H3ResourceItem); in: H3ResourceItem_0063C69C[2]"
+func,0x00482e80,H3BaseDlg_0063C6DC::vDestroy,method,"virtual H3BaseDlg_0063C6DC::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063C6DC[0]"
+func,0x00483560,H3BaseDlg_0063C6DC::vfunc_12,method,virtual H3BaseDlg_0063C6DC::vfunc_12 (slot 12); in: H3BaseDlg_0063C6DC[12]
+func,0x004840c0,H3GzInflateBufFile::vfunc_1,method,virtual H3GzInflateBufFile::vfunc_1 (slot 1); in: H3GzInflateBufFile[1]
+func,0x004840e0,H3GzInflateBufFile::vfunc_2,method,virtual H3GzInflateBufFile::vfunc_2 (slot 2); in: H3GzInflateBufFile[2]
+func,0x004841d0,Class_0063C918::vDestroy,method,virtual Class_0063C918::vDestroy (slot 0); in: Class_0063C918[0]
+func,0x00484250,H3CmpBonusSpell::vfunc_5,method,virtual H3CmpBonusSpell::vfunc_5 (slot 5); in: H3CmpBonusSpell[5]
+func,0x004843e0,H3CmpBonusSpell::vfunc_4,method,virtual H3CmpBonusSpell::vfunc_4 (slot 4); in: H3CmpBonusSpell[4]
+func,0x00484430,H3CmpBonusSpellScroll::vfunc_4,method,virtual H3CmpBonusSpellScroll::vfunc_4 (slot 4); in: H3CmpBonusSpellScroll[4]
+func,0x00484480,H3CmpBonusSpellScroll::vfunc_5,method,virtual H3CmpBonusSpellScroll::vfunc_5 (slot 5); in: H3CmpBonusSpellScroll[5]
+func,0x004844c0,H3CmpBonusCreatures::vfunc_5,method,virtual H3CmpBonusCreatures::vfunc_5 (slot 5); in: H3CmpBonusCreatures[5]
+func,0x004846a0,H3CmpBonusCreatures::vfunc_6,method,virtual H3CmpBonusCreatures::vfunc_6 (slot 6); in: H3CmpBonusCreatures[6]
+func,0x00484700,H3CmpBonusCreatures::vfunc_2,method,virtual H3CmpBonusCreatures::vfunc_2 (slot 2); in: H3CmpBonusCreatures[2]
+func,0x00484710,H3CmpBonusCreatures::vfunc_3,method,virtual H3CmpBonusCreatures::vfunc_3 (slot 3); in: H3CmpBonusCreatures[3]
+func,0x00484720,H3CmpBonusCreatures::vfunc_4,method,virtual H3CmpBonusCreatures::vfunc_4 (slot 4); in: H3CmpBonusCreatures[4]
+func,0x004847a0,H3CmpBonusBuilding::vfunc_6,method,virtual H3CmpBonusBuilding::vfunc_6 (slot 6); in: H3CmpBonusBuilding[6]
+func,0x004847d0,H3CmpBonusBuilding::vfunc_2,method,virtual H3CmpBonusBuilding::vfunc_2 (slot 2); in: H3CmpBonusBuilding[2]
+func,0x004847f0,H3CmpBonusBuilding::vfunc_5,method,virtual H3CmpBonusBuilding::vfunc_5 (slot 5); in: H3CmpBonusBuilding[5]
+func,0x00484940,H3CmpBonusBuilding::vfunc_4,method,virtual H3CmpBonusBuilding::vfunc_4 (slot 4); in: H3CmpBonusBuilding[4]
+func,0x00484980,H3CmpBonusBuilding::vfunc_7,method,virtual H3CmpBonusBuilding::vfunc_7 (slot 7); in: H3CmpBonusBuilding[7]
+func,0x004849b0,H3CmpBonusArtifact::vfunc_2,method,virtual H3CmpBonusArtifact::vfunc_2 (slot 2); in: H3CmpBonusArtifact[2]
+func,0x004849c0,H3CmpBonusArtifact::vfunc_4,method,virtual H3CmpBonusArtifact::vfunc_4 (slot 4); in: H3CmpBonusArtifact[4]
+func,0x00484a00,H3CmpBonusArtifact::vfunc_5,method,virtual H3CmpBonusArtifact::vfunc_5 (slot 5); in: H3CmpBonusArtifact[5]
+func,0x00484a40,H3CmpBonusArtifact::vfunc_6,method,virtual H3CmpBonusArtifact::vfunc_6 (slot 6); in: H3CmpBonusArtifact[6]
+func,0x00484a80,H3CmpBonusPrimarySkill::vfunc_2,method,virtual H3CmpBonusPrimarySkill::vfunc_2 (slot 2); in: H3CmpBonusPrimarySkill[2]
+func,0x00484a90,H3CmpBonusPrimarySkill::vfunc_3,method,virtual H3CmpBonusPrimarySkill::vfunc_3 (slot 3); in: H3CmpBonusPrimarySkill[3]
+func,0x00484ab0,H3CmpBonusPrimarySkill::vfunc_4,method,virtual H3CmpBonusPrimarySkill::vfunc_4 (slot 4); in: H3CmpBonusPrimarySkill[4]
+func,0x00484d30,H3CmpBonusPrimarySkill::vfunc_5,method,virtual H3CmpBonusPrimarySkill::vfunc_5 (slot 5); in: H3CmpBonusPrimarySkill[5]
+func,0x00484d90,H3CmpBonusPrimarySkill::vfunc_6,method,virtual H3CmpBonusPrimarySkill::vfunc_6 (slot 6); in: H3CmpBonusPrimarySkill[6]
+func,0x00484dd0,H3CmpBonusSecondarySkill::vfunc_2,method,virtual H3CmpBonusSecondarySkill::vfunc_2 (slot 2); in: H3CmpBonusSecondarySkill[2]
+func,0x00484de0,H3CmpBonusSecondarySkill::vfunc_3,method,virtual H3CmpBonusSecondarySkill::vfunc_3 (slot 3); in: H3CmpBonusSecondarySkill[3]
+func,0x00484df0,H3CmpBonusSecondarySkill::vfunc_4,method,virtual H3CmpBonusSecondarySkill::vfunc_4 (slot 4); in: H3CmpBonusSecondarySkill[4]
+func,0x00484e40,H3CmpBonusSecondarySkill::vfunc_5,method,virtual H3CmpBonusSecondarySkill::vfunc_5 (slot 5); in: H3CmpBonusSecondarySkill[5]
+func,0x00484e90,H3CmpBonusSecondarySkill::vfunc_6,method,virtual H3CmpBonusSecondarySkill::vfunc_6 (slot 6); in: H3CmpBonusSecondarySkill[6]
+func,0x00484ef0,H3CmpBonusResources::vfunc_2,method,virtual H3CmpBonusResources::vfunc_2 (slot 2); in: H3CmpBonusResources[2]
+func,0x00484f00,H3CmpBonusResources::vfunc_3,method,virtual H3CmpBonusResources::vfunc_3 (slot 3); in: H3CmpBonusResources[3]
+func,0x00484f20,H3CmpBonusResources::vfunc_4,method,virtual H3CmpBonusResources::vfunc_4 (slot 4); in: H3CmpBonusResources[4]
+func,0x00484fb0,H3CmpBonusResources::vfunc_5,method,virtual H3CmpBonusResources::vfunc_5 (slot 5); in: H3CmpBonusResources[5]
+func,0x00485090,H3CmpBonusResources::vfunc_6,method,virtual H3CmpBonusResources::vfunc_6 (slot 6); in: H3CmpBonusResources[6]
+func,0x004850e0,H3CmpStartingOptionsBase::vDestroy,method,virtual H3CmpStartingOptionsBase::vDestroy (slot 0); in: H3CmpStartingOptionsBase[0]
+func,0x00485210,H3CmpStartingOptionsBase::vfunc_7,method,virtual H3CmpStartingOptionsBase::vfunc_7 (slot 7); in: H3CmpStartingOptionsBase[7] H3CmpStartingBonusOption[7] H3CmpHeroCrossoverOptions[7]
+func,0x004852b0,H3CmpStartingBonusOption::vDestroy,method,virtual H3CmpStartingBonusOption::vDestroy (slot 0); in: H3CmpStartingBonusOption[0]
+func,0x004852e0,H3CmpStartingBonusOption::vfunc_2,method,virtual H3CmpStartingBonusOption::vfunc_2 (slot 2); in: H3CmpStartingBonusOption[2]
+func,0x00485300,H3CmpStartingBonusOption::vfunc_8,method,virtual H3CmpStartingBonusOption::vfunc_8 (slot 8); in: H3CmpStartingBonusOption[8]
+func,0x00485310,H3CmpStartingBonusOption::vfunc_9,method,virtual H3CmpStartingBonusOption::vfunc_9 (slot 9); in: H3CmpStartingBonusOption[9]
+func,0x00485500,H3CmpStartingBonusOption::vfunc_10,method,virtual H3CmpStartingBonusOption::vfunc_10 (slot 10); in: H3CmpStartingBonusOption[10]
+func,0x00485540,H3CmpStartingBonusOption::vfunc_11,method,virtual H3CmpStartingBonusOption::vfunc_11 (slot 11); in: H3CmpStartingBonusOption[11]
+func,0x00485590,H3CmpStartingBonusOption::vfunc_4,method,virtual H3CmpStartingBonusOption::vfunc_4 (slot 4); in: H3CmpStartingBonusOption[4]
+func,0x004855b0,H3CmpStartingBonusOption::vfunc_1,method,virtual H3CmpStartingBonusOption::vfunc_1 (slot 1); in: H3CmpStartingBonusOption[1]
+func,0x004855d0,H3CmpStartingBonusOption::vfunc_3,method,virtual H3CmpStartingBonusOption::vfunc_3 (slot 3); in: H3CmpStartingBonusOption[3]
+func,0x004855f0,H3CmpStartingBonusOption::vfunc_6,method,virtual H3CmpStartingBonusOption::vfunc_6 (slot 6); in: H3CmpStartingBonusOption[6]
+func,0x00485630,H3CmpHeroCrossoverOptions::vfunc_2,method,virtual H3CmpHeroCrossoverOptions::vfunc_2 (slot 2); in: H3CmpHeroCrossoverOptions[2]
+func,0x00485650,H3CmpHeroCrossoverOptions::vfunc_3,method,virtual H3CmpHeroCrossoverOptions::vfunc_3 (slot 3); in: H3CmpHeroCrossoverOptions[3]
+func,0x004856c0,H3CmpHeroCrossoverOptions::vfunc_6,method,virtual H3CmpHeroCrossoverOptions::vfunc_6 (slot 6); in: H3CmpHeroCrossoverOptions[6]
+func,0x00485920,H3CmpHeroCrossoverOptions::vfunc_8,method,virtual H3CmpHeroCrossoverOptions::vfunc_8 (slot 8); in: H3CmpHeroCrossoverOptions[8]
+func,0x00485940,H3CmpHeroCrossoverOptions::vfunc_9,method,virtual H3CmpHeroCrossoverOptions::vfunc_9 (slot 9); in: H3CmpHeroCrossoverOptions[9]
+func,0x00485b40,H3CmpHeroCrossoverOptions::vfunc_5,method,virtual H3CmpHeroCrossoverOptions::vfunc_5 (slot 5); in: H3CmpHeroCrossoverOptions[5]
+func,0x00485b70,H3CmpHeroCrossoverOptions::vfunc_12,method,virtual H3CmpHeroCrossoverOptions::vfunc_12 (slot 12); in: H3CmpHeroCrossoverOptions[12]
+func,0x00485bc0,H3CmpStartingHeroOption::vfunc_2,method,virtual H3CmpStartingHeroOption::vfunc_2 (slot 2); in: H3CmpStartingHeroOption[2]
+func,0x00485be0,H3CmpStartingHeroOption::vfunc_3,method,virtual H3CmpStartingHeroOption::vfunc_3 (slot 3); in: H3CmpStartingHeroOption[3]
+func,0x00485c10,H3CmpStartingHeroOption::vfunc_6,method,virtual H3CmpStartingHeroOption::vfunc_6 (slot 6); in: H3CmpStartingHeroOption[6]
+func,0x00485cd0,H3CmpStartingHeroOption::vfunc_8,method,virtual H3CmpStartingHeroOption::vfunc_8 (slot 8); in: H3CmpStartingHeroOption[8]
+func,0x00485ce0,H3CmpStartingHeroOption::vfunc_9,method,virtual H3CmpStartingHeroOption::vfunc_9 (slot 9); in: H3CmpStartingHeroOption[9]
+func,0x00485ee0,H3CmpStartingHeroOption::vfunc_7,method,virtual H3CmpStartingHeroOption::vfunc_7 (slot 7); in: H3CmpStartingHeroOption[7]
+func,0x00487f40,Class_0063CAA0::vDestroy,method,virtual Class_0063CAA0::vDestroy (slot 0); in: Class_0063CAA0[0]
+func,0x00488560,H3CmpHeroCrossoverOptions::vDestroy,method,virtual H3CmpHeroCrossoverOptions::vDestroy (slot 0); in: H3CmpHeroCrossoverOptions[0]
+func,0x00488590,H3CmpStartingHeroOption::vDestroy,method,virtual H3CmpStartingHeroOption::vDestroy (slot 0); in: H3CmpStartingHeroOption[0]
+func,0x0048b5e0,Class_006447F8::vfunc_1,method,virtual Class_006447F8::vfunc_1 (slot 1); in: Class_006447F8[1]
+func,0x0048b7d0,Class_006447F8::vfunc_2,method,virtual Class_006447F8::vfunc_2 (slot 2); in: Class_006447F8[2]
+func,0x0048b980,Class_006447F8::vfunc_4,method,virtual Class_006447F8::vfunc_4 (slot 4); in: Class_006447F8[4]
+func,0x0048b9b0,Class_006447F8::vfunc_5,method,virtual Class_006447F8::vfunc_5 (slot 5); in: Class_006447F8[5]
+func,0x0048bba0,Class_006447F8::vfunc_8,method,virtual Class_006447F8::vfunc_8 (slot 8); in: Class_006447F8[8]
+func,0x0048bc30,Class_006447F8::vfunc_9,method,virtual Class_006447F8::vfunc_9 (slot 9); in: Class_006447F8[9]
+func,0x0048bdc0,Class_006447F8::vfunc_10,method,virtual Class_006447F8::vfunc_10 (slot 10); in: Class_006447F8[10]
+func,0x0048be00,Class_006447F8::vfunc_11,method,virtual Class_006447F8::vfunc_11 (slot 11); in: Class_006447F8[11]
+func,0x0048be20,Class_006447F8::vDestroy,method,virtual Class_006447F8::vDestroy (slot 0); in: Class_006447F8[0]
+func,0x0048e990,Class_006446F0::vfunc_1,method,virtual Class_006446F0::vfunc_1 (slot 1); in: Class_006446F0[1]
+func,0x0048e9d0,Class_006446F0::vfunc_6,method,virtual Class_006446F0::vfunc_6 (slot 6); in: Class_006446F0[6]
+func,0x0048fc00,H3BaseDlg_0063CB20::vDestroy,method,"virtual H3BaseDlg_0063CB20::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063CB20[0]"
+func,0x00490510,H3BaseDlg_0063CB48::vDestroy,method,"virtual H3BaseDlg_0063CB48::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063CB48[0]"
+func,0x00490860,H3BaseDlg_0063CB48::vfunc_12,method,virtual H3BaseDlg_0063CB48::vfunc_12 (slot 12); in: H3BaseDlg_0063CB48[12]
+func,0x00491630,H3NetworkDlg_0063CB7C::vDestroy,method,"virtual H3NetworkDlg_0063CB7C::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0063CB7C[0]"
+func,0x004916d0,H3NetworkDlg_0063CB7C::vDialogProc,method,"virtual H3NetworkDlg_0063CB7C::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0063CB7C[9]"
+func,0x00491890,H3NetworkDlg_0063CB7C::vEndDialogOnTimeExpired,method,"virtual H3NetworkDlg_0063CB7C::vEndDialogOnTimeExpired (slot 14, name from H3NetworkDlg); in: H3NetworkDlg_0063CB7C[14]"
+func,0x00491a30,H3NetworkDlg_0063CBB8::vDestroy,method,"virtual H3NetworkDlg_0063CBB8::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0063CBB8[0]"
+func,0x00491ad0,H3NetworkDlg_0063CBB8::vDialogProc,method,"virtual H3NetworkDlg_0063CBB8::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0063CBB8[9]"
+func,0x00491c80,H3NetworkDlg_0063CBB8::vEndDialogOnTimeExpired,method,"virtual H3NetworkDlg_0063CBB8::vEndDialogOnTimeExpired (slot 14, name from H3NetworkDlg); in: H3NetworkDlg_0063CBB8[14]"
+func,0x00496a40,Class_0063CC08::vfunc_30,method,virtual Class_0063CC08::vfunc_30 (slot 30); in: Class_0063CC08[30] Class_0063CD00[30] Class_0063FCF4[30]
+func,0x00496a70,Class_0063CC08::vfunc_31,method,virtual Class_0063CC08::vfunc_31 (slot 31); in: Class_0063CC08[31] Class_0063CD00[31] Class_0063FCF4[31]
+func,0x00496a80,Class_0063CC08::vfunc_36,method,virtual Class_0063CC08::vfunc_36 (slot 36); in: Class_0063CC08[36] Class_0063CD00[36] Class_0063FCF4[36]
+func,0x00496a90,Class_0063CC08::vfunc_42,method,virtual Class_0063CC08::vfunc_42 (slot 42); in: Class_0063CC08[42] Class_0063CD00[42] Class_0063FCF4[42]
+func,0x00496ab0,Class_0063CC08::vDestroy,method,virtual Class_0063CC08::vDestroy (slot 0); in: Class_0063CC08[0]
+func,0x00496b00,Class_0063CC08::vfunc_1,method,virtual Class_0063CC08::vfunc_1 (slot 1); in: Class_0063CC08[1]
+func,0x00496b40,Class_0063CC08::vfunc_2,method,virtual Class_0063CC08::vfunc_2 (slot 2); in: Class_0063CC08[2] Class_0063CD00[2] Class_0063FCF4[2]
+func,0x00496b80,Class_0063CC08::vfunc_3,method,virtual Class_0063CC08::vfunc_3 (slot 3); in: Class_0063CC08[3] Class_0063CD00[3] Class_0063FCF4[3]
+func,0x00496c30,Class_0063CC08::vfunc_4,method,virtual Class_0063CC08::vfunc_4 (slot 4); in: Class_0063CC08[4] Class_0063CD00[4] Class_0063FCF4[4]
+func,0x00496cf0,Class_0063CC08::vfunc_24,method,virtual Class_0063CC08::vfunc_24 (slot 24); in: Class_0063CC08[24] Class_0063CD00[24] Class_0063FCF4[24]
+func,0x00496d60,Class_0063CC08::vfunc_23,method,virtual Class_0063CC08::vfunc_23 (slot 23); in: Class_0063CC08[23] Class_0063CD00[23] Class_0063FCF4[23]
+func,0x00496d90,Class_0063CC08::vfunc_7,method,virtual Class_0063CC08::vfunc_7 (slot 7); in: Class_0063CC08[7] Class_0063CD00[7] Class_0063FCF4[7]
+func,0x00496e10,Class_0063CC08::vfunc_8,method,virtual Class_0063CC08::vfunc_8 (slot 8); in: Class_0063CC08[8] Class_0063CD00[8] Class_0063FCF4[8]
+func,0x00496e40,Class_0063CC08::vfunc_9,method,virtual Class_0063CC08::vfunc_9 (slot 9); in: Class_0063CC08[9] Class_0063CD00[9] Class_0063FCF4[9]
+func,0x00496eb0,Class_0063CC08::vfunc_20,method,virtual Class_0063CC08::vfunc_20 (slot 20); in: Class_0063CC08[20] Class_0063CD00[20] Class_0063FCF4[20]
+func,0x00496f20,Class_0063CC08::vfunc_10,method,virtual Class_0063CC08::vfunc_10 (slot 10); in: Class_0063CC08[10] Class_0063CD00[10] Class_0063FCF4[10]
+func,0x00496f50,Class_0063CC08::vfunc_11,method,virtual Class_0063CC08::vfunc_11 (slot 11); in: Class_0063CC08[11] Class_0063CD00[11] Class_0063FCF4[11]
+func,0x00496f80,Class_0063CC08::vfunc_25,method,virtual Class_0063CC08::vfunc_25 (slot 25); in: Class_0063CC08[25] Class_0063CD00[25] Class_0063FCF4[25]
+func,0x00497020,Class_0063CC08::vfunc_5,method,virtual Class_0063CC08::vfunc_5 (slot 5); in: Class_0063CC08[5] Class_0063CD00[5] Class_0063FCF4[5]
+func,0x00497060,Class_0063CC08::vfunc_6,method,virtual Class_0063CC08::vfunc_6 (slot 6); in: Class_0063CC08[6] Class_0063CD00[6] Class_0063FCF4[6]
+func,0x00497090,Class_0063CC08::vfunc_27,method,virtual Class_0063CC08::vfunc_27 (slot 27); in: Class_0063CC08[27] Class_0063CD00[27] Class_0063FCF4[27]
+func,0x00497110,Class_0063CC08::vfunc_28,method,virtual Class_0063CC08::vfunc_28 (slot 28); in: Class_0063CC08[28] Class_0063CD00[28] Class_0063FCF4[28]
+func,0x00497190,Class_0063CC08::vfunc_29,method,virtual Class_0063CC08::vfunc_29 (slot 29); in: Class_0063CC08[29] Class_0063CD00[29] Class_0063FCF4[29]
+func,0x00497210,Class_0063CC08::vfunc_26,method,virtual Class_0063CC08::vfunc_26 (slot 26); in: Class_0063CC08[26] Class_0063CD00[26] Class_0063FCF4[26]
+func,0x004972d0,Class_0063CC08::vfunc_33,method,virtual Class_0063CC08::vfunc_33 (slot 33); in: Class_0063CC08[33] Class_0063CD00[33] Class_0063FCF4[33]
+func,0x00497330,Class_0063CC08::vfunc_32,method,virtual Class_0063CC08::vfunc_32 (slot 32); in: Class_0063CC08[32] Class_0063CD00[32] Class_0063FCF4[32]
+func,0x00497380,Class_0063CC08::vfunc_34,method,virtual Class_0063CC08::vfunc_34 (slot 34); in: Class_0063CC08[34] Class_0063CD00[34] Class_0063FCF4[34]
+func,0x00497480,Class_0063CC08::vfunc_37,method,virtual Class_0063CC08::vfunc_37 (slot 37); in: Class_0063CC08[37] Class_0063CD00[37] Class_0063FCF4[37]
+func,0x00497590,Class_0063CC08::vfunc_60,method,virtual Class_0063CC08::vfunc_60 (slot 60); in: Class_0063CC08[60] Class_0063CD00[60] Class_0063FCF4[60]
+func,0x004976e0,Class_0063CC08::vfunc_43,method,virtual Class_0063CC08::vfunc_43 (slot 43); in: Class_0063CC08[43] Class_0063CD00[43] Class_0063FCF4[43]
+func,0x00497860,Class_0063CC08::vfunc_58,method,virtual Class_0063CC08::vfunc_58 (slot 58); in: Class_0063CC08[58] Class_0063CD00[58] Class_0063FCF4[58]
+func,0x004978d0,Class_0063CC08::vfunc_59,method,virtual Class_0063CC08::vfunc_59 (slot 59); in: Class_0063CC08[59] Class_0063CD00[59] Class_0063FCF4[59]
+func,0x00497940,Class_0063CC08::vfunc_61,method,virtual Class_0063CC08::vfunc_61 (slot 61); in: Class_0063CC08[61] Class_0063CD00[61] Class_0063FCF4[61]
+func,0x00497a20,Class_0063CC08::vfunc_35,method,virtual Class_0063CC08::vfunc_35 (slot 35); in: Class_0063CC08[35] Class_0063CD00[35] Class_0063FCF4[35]
+func,0x00497fa0,Class_0063CC08::vfunc_55,method,virtual Class_0063CC08::vfunc_55 (slot 55); in: Class_0063CC08[55] Class_0063CD00[55]
+func,0x00497fc0,Class_0063CC08::vfunc_21,method,virtual Class_0063CC08::vfunc_21 (slot 21); in: Class_0063CC08[21] Class_0063CD00[21] Class_0063FCF4[21]
+func,0x00497ff0,Class_0063CC08::vfunc_22,method,virtual Class_0063CC08::vfunc_22 (slot 22); in: Class_0063CC08[22] Class_0063CD00[22] Class_0063FCF4[22]
+func,0x00498020,Class_0063CC08::vfunc_14,method,virtual Class_0063CC08::vfunc_14 (slot 14); in: Class_0063CC08[14] Class_0063CD00[14] Class_0063FCF4[14]
+func,0x00498070,Class_0063CC08::vfunc_19,method,virtual Class_0063CC08::vfunc_19 (slot 19); in: Class_0063CC08[19] Class_0063CD00[19] Class_0063FCF4[19]
+func,0x00498190,Class_0063CC08::vfunc_13,method,virtual Class_0063CC08::vfunc_13 (slot 13); in: Class_0063CC08[13] Class_0063CD00[13] Class_0063FCF4[13]
+func,0x004981c0,Class_0063CC08::vfunc_16,method,virtual Class_0063CC08::vfunc_16 (slot 16); in: Class_0063CC08[16] Class_0063CD00[16] Class_0063FCF4[16]
+func,0x00498280,Class_0063CC08::vfunc_12,method,virtual Class_0063CC08::vfunc_12 (slot 12); in: Class_0063CC08[12] Class_0063CD00[12] Class_0063FCF4[12]
+func,0x004982d0,Class_0063CC08::vfunc_17,method,virtual Class_0063CC08::vfunc_17 (slot 17); in: Class_0063CC08[17] Class_0063CD00[17] Class_0063FCF4[17]
+func,0x004983f0,Class_0063CC08::vfunc_15,method,virtual Class_0063CC08::vfunc_15 (slot 15); in: Class_0063CC08[15] Class_0063CD00[15] Class_0063FCF4[15]
+func,0x00498420,Class_0063CC08::vfunc_18,method,virtual Class_0063CC08::vfunc_18 (slot 18); in: Class_0063CC08[18] Class_0063CD00[18] Class_0063FCF4[18]
+func,0x004984e0,Class_0063CC08::vfunc_38,method,virtual Class_0063CC08::vfunc_38 (slot 38); in: Class_0063CC08[38] Class_0063CD00[38] Class_0063FCF4[38]
+func,0x00498570,Class_0063CC08::vfunc_39,method,virtual Class_0063CC08::vfunc_39 (slot 39); in: Class_0063CC08[39] Class_0063CD00[39] Class_0063FCF4[39]
+func,0x004985c0,Class_0063CC08::vfunc_40,method,virtual Class_0063CC08::vfunc_40 (slot 40); in: Class_0063CC08[40] Class_0063CD00[40] Class_0063FCF4[40]
+func,0x00498600,Class_0063CC08::vfunc_41,method,virtual Class_0063CC08::vfunc_41 (slot 41); in: Class_0063CC08[41] Class_0063CD00[41] Class_0063FCF4[41]
+func,0x004986d0,Class_0063CD00::vDestroy,method,virtual Class_0063CD00::vDestroy (slot 0); in: Class_0063CD00[0]
+func,0x00498770,Class_0063CD00::vfunc_62,method,virtual Class_0063CD00::vfunc_62 (slot 62); in: Class_0063CD00[62] Class_0063FCF4[62]
+func,0x00498830,Class_0063CD00::vfunc_1,method,virtual Class_0063CD00::vfunc_1 (slot 1); in: Class_0063CD00[1] Class_0063FCF4[1]
+func,0x004989f0,Class_0063CD00::vfunc_64,method,virtual Class_0063CD00::vfunc_64 (slot 64); in: Class_0063CD00[64] Class_0063FCF4[64]
+func,0x00498a20,Class_0063CD00::vfunc_65,method,virtual Class_0063CD00::vfunc_65 (slot 65); in: Class_0063CD00[65] Class_0063FCF4[65]
+func,0x004996d0,Class_0063CD00::vfunc_63,method,virtual Class_0063CD00::vfunc_63 (slot 63); in: Class_0063CD00[63] Class_0063FCF4[63]
+func,0x00499770,Class_0063CD00::vfunc_66,method,virtual Class_0063CD00::vfunc_66 (slot 66); in: Class_0063CD00[66] Class_0063FCF4[66]
+func,0x004997f0,Class_0063CD00::vfunc_67,method,virtual Class_0063CD00::vfunc_67 (slot 67); in: Class_0063CD00[67] Class_0063FCF4[67]
+func,0x00499870,Class_0063CD00::vfunc_68,method,virtual Class_0063CD00::vfunc_68 (slot 68); in: Class_0063CD00[68] Class_0063FCF4[68]
+func,0x004998f0,Class_0063CD00::vfunc_69,method,virtual Class_0063CD00::vfunc_69 (slot 69); in: Class_0063CD00[69] Class_0063FCF4[69]
+func,0x00499980,Class_0063CD00::vfunc_72,method,virtual Class_0063CD00::vfunc_72 (slot 72); in: Class_0063CD00[72] Class_0063FCF4[72]
+func,0x00499a30,Class_0063CD00::vfunc_70,method,virtual Class_0063CD00::vfunc_70 (slot 70); in: Class_0063CD00[70] Class_0063FCF4[70]
+func,0x00499e10,Class_0063CE24::vDestroy,method,virtual Class_0063CE24::vDestroy (slot 0); in: Class_0063CE24[0]
+func,0x0049a3a0,Class_0063CE54::vDestroy,method,virtual Class_0063CE54::vDestroy (slot 0); in: Class_0063CE54[0]
+func,0x0049a3d0,Class_0063CE54::vfunc_2,method,virtual Class_0063CE54::vfunc_2 (slot 2); in: Class_0063CE54[2]
+func,0x0049a3f0,Class_0063CE54::vfunc_3,method,virtual Class_0063CE54::vfunc_3 (slot 3); in: Class_0063CE54[3]
+func,0x0049a470,Class_0063CE6C::vfunc_2,method,virtual Class_0063CE6C::vfunc_2 (slot 2); in: Class_0063CE6C[2] Class_0063CE84[2]
+func,0x0049a530,Class_0063CE6C::vfunc_3,method,virtual Class_0063CE6C::vfunc_3 (slot 3); in: Class_0063CE6C[3] Class_0063CE84[3]
+func,0x0049a5a0,Class_0063CE6C::vfunc_4,method,virtual Class_0063CE6C::vfunc_4 (slot 4); in: Class_0063CE6C[4]
+func,0x0049a6f0,Class_0063CE6C::vfunc_5,method,virtual Class_0063CE6C::vfunc_5 (slot 5); in: Class_0063CE6C[5] Class_0063CE84[5]
+func,0x0049a790,Class_0063CE84::vfunc_4,method,virtual Class_0063CE84::vfunc_4 (slot 4); in: Class_0063CE84[4]
+func,0x0049a910,Class_0063CE9C::vfunc_4,method,virtual Class_0063CE9C::vfunc_4 (slot 4); in: Class_0063CE9C[4]
+func,0x0049a990,Class_0063CE9C::vfunc_5,method,virtual Class_0063CE9C::vfunc_5 (slot 5); in: Class_0063CE9C[5]
+func,0x0049a9e0,Class_0063CEB4::vfunc_4,method,virtual Class_0063CEB4::vfunc_4 (slot 4); in: Class_0063CEB4[4]
+func,0x0049aa60,Class_0063CEB4::vfunc_5,method,virtual Class_0063CEB4::vfunc_5 (slot 5); in: Class_0063CEB4[5]
+func,0x0049aab0,Class_0063CECC::vfunc_2,method,virtual Class_0063CECC::vfunc_2 (slot 2); in: Class_0063CECC[2]
+func,0x0049aba0,Class_0063CECC::vfunc_3,method,virtual Class_0063CECC::vfunc_3 (slot 3); in: Class_0063CECC[3]
+func,0x0049ac30,Class_0063CECC::vfunc_4,method,virtual Class_0063CECC::vfunc_4 (slot 4); in: Class_0063CECC[4]
+func,0x0049ac80,Class_0063CECC::vfunc_5,method,virtual Class_0063CECC::vfunc_5 (slot 5); in: Class_0063CECC[5]
+func,0x0049ace0,Class_0063CEE4::vfunc_2,method,virtual Class_0063CEE4::vfunc_2 (slot 2); in: Class_0063CEE4[2]
+func,0x0049ad40,Class_0063CEE4::vfunc_3,method,virtual Class_0063CEE4::vfunc_3 (slot 3); in: Class_0063CEE4[3]
+func,0x0049ade0,Class_0063CEE4::vfunc_4,method,virtual Class_0063CEE4::vfunc_4 (slot 4); in: Class_0063CEE4[4]
+func,0x0049aea0,Class_0063CEE4::vfunc_5,method,virtual Class_0063CEE4::vfunc_5 (slot 5); in: Class_0063CEE4[5]
+func,0x0049af20,Class_0063CEFC::vfunc_2,method,virtual Class_0063CEFC::vfunc_2 (slot 2); in: Class_0063CEFC[2]
+func,0x0049afb0,Class_0063CEFC::vfunc_3,method,virtual Class_0063CEFC::vfunc_3 (slot 3); in: Class_0063CEFC[3]
+func,0x0049b010,Class_0063CEFC::vfunc_4,method,virtual Class_0063CEFC::vfunc_4 (slot 4); in: Class_0063CEFC[4]
+func,0x0049b100,Class_0063CEFC::vfunc_5,method,virtual Class_0063CEFC::vfunc_5 (slot 5); in: Class_0063CEFC[5]
+func,0x0049b1c0,Class_0063CF14::vfunc_2,method,virtual Class_0063CF14::vfunc_2 (slot 2); in: Class_0063CF14[2]
+func,0x0049b290,Class_0063CF14::vfunc_3,method,virtual Class_0063CF14::vfunc_3 (slot 3); in: Class_0063CF14[3]
+func,0x0049b300,Class_0063CF14::vfunc_4,method,virtual Class_0063CF14::vfunc_4 (slot 4); in: Class_0063CF14[4]
+func,0x0049b410,Class_0063CF14::vfunc_5,method,virtual Class_0063CF14::vfunc_5 (slot 5); in: Class_0063CF14[5]
+func,0x0049b460,Class_0063CF2C::vfunc_2,method,virtual Class_0063CF2C::vfunc_2 (slot 2); in: Class_0063CF2C[2]
+func,0x0049b4f0,Class_0063CF2C::vfunc_3,method,virtual Class_0063CF2C::vfunc_3 (slot 3); in: Class_0063CF2C[3]
+func,0x0049b590,Class_0063CF2C::vfunc_4,method,virtual Class_0063CF2C::vfunc_4 (slot 4); in: Class_0063CF2C[4]
+func,0x0049b6f0,Class_0063CF2C::vfunc_5,method,virtual Class_0063CF2C::vfunc_5 (slot 5); in: Class_0063CF2C[5]
+func,0x0049b7d0,Class_0063CF44::vfunc_1,method,virtual Class_0063CF44::vfunc_1 (slot 1); in: Class_0063CF44[1]
+func,0x0049b7e0,Class_0063CF44::vfunc_2,method,virtual Class_0063CF44::vfunc_2 (slot 2); in: Class_0063CF44[2]
+func,0x0049b820,Class_0063CF44::vfunc_3,method,virtual Class_0063CF44::vfunc_3 (slot 3); in: Class_0063CF44[3]
+func,0x0049b850,Class_0063CF44::vfunc_4,method,virtual Class_0063CF44::vfunc_4 (slot 4); in: Class_0063CF44[4]
+func,0x0049b970,Class_0063CF5C::vDestroy,method,virtual Class_0063CF5C::vDestroy (slot 0); in: Class_0063CF5C[0]
+func,0x0049ba20,Class_0063CF5C::vfunc_1,method,virtual Class_0063CF5C::vfunc_1 (slot 1); in: Class_0063CF5C[1]
+func,0x0049ba30,Class_0063CF5C::vfunc_2,method,virtual Class_0063CF5C::vfunc_2 (slot 2); in: Class_0063CF5C[2]
+func,0x0049bb90,Class_0063CF5C::vfunc_3,method,virtual Class_0063CF5C::vfunc_3 (slot 3); in: Class_0063CF5C[3]
+func,0x0049bc00,Class_0063CF5C::vfunc_4,method,virtual Class_0063CF5C::vfunc_4 (slot 4); in: Class_0063CF5C[4]
+func,0x0049bcc0,Class_0063CF5C::vfunc_5,method,virtual Class_0063CF5C::vfunc_5 (slot 5); in: Class_0063CF5C[5]
+func,0x004ad010,Class_0063D4E8::vDestroy,method,virtual Class_0063D4E8::vDestroy (slot 0); in: Class_0063D4E8[0]
+func,0x004ad160,Class_0063D4E8::vfunc_1,method,virtual Class_0063D4E8::vfunc_1 (slot 1); in: Class_0063D4E8[1]
+func,0x004b4e70,H3ResourceItem_0063D5D4::vDestroy,method,"virtual H3ResourceItem_0063D5D4::vDestroy (slot 0, name from H3ResourceItem); in: H3ResourceItem_0063D5D4[0]"
+func,0x004b5080,H3ResourceItem_0063D5D4::vGetSize,method,"virtual H3ResourceItem_0063D5D4::vGetSize (slot 2, name from H3ResourceItem); in: H3ResourceItem_0063D5D4[2]"
+func,0x004b6520,Class_0063D5EC::vDestroy,method,virtual Class_0063D5EC::vDestroy (slot 0); in: Class_0063D5EC[0]
+func,0x004b6550,Class_0063D5F8::vDestroy,method,virtual Class_0063D5F8::vDestroy (slot 0); in: Class_0063D5F8[0]
+func,0x004b6a60,Class_0063D620::vDestroy,method,virtual Class_0063D620::vDestroy (slot 0); in: Class_0063D620[0]
+func,0x004d57d0,H3BaseDlg_0063D6B8::vDestroy,method,"virtual H3BaseDlg_0063D6B8::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063D6B8[0]"
+func,0x004d6760,H3GzInflateBuf::vDestroy,method,virtual H3GzInflateBuf::vDestroy (slot 0); in: H3GzInflateBuf[0]
+func,0x004d6890,H3GzInflateBuf::vfunc_4,method,virtual H3GzInflateBuf::vfunc_4 (slot 4); in: H3GzInflateBuf[4]
+func,0x004d6c40,Class_0063D72C::vDestroy,method,virtual Class_0063D72C::vDestroy (slot 0); in: Class_0063D72C[0]
+func,0x004d6ca0,Class_0063D724::vDestroy,method,virtual Class_0063D724::vDestroy (slot 0); in: Class_0063D724[0]
+func,0x004d6cf0,Class_0063D72C::vfunc_1,method,virtual Class_0063D72C::vfunc_1 (slot 1); in: Class_0063D72C[1]
+func,0x004d6d10,Class_0063D72C::vfunc_2,method,virtual Class_0063D72C::vfunc_2 (slot 2); in: Class_0063D72C[2]
+func,0x004dd220,H3NetworkDlg_0063DAC8::vEndDialogOnTimeExpired,method,"virtual H3NetworkDlg_0063DAC8::vEndDialogOnTimeExpired (slot 14, name from H3NetworkDlg); in: H3NetworkDlg_0063DAC8[14]"
+func,0x004dd250,H3NetworkDlg_0063DAC8::vDialogProc,method,"virtual H3NetworkDlg_0063DAC8::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0063DAC8[9]"
+func,0x004e14a0,H3NetworkDlg_0063DAC8::vDestroy,method,"virtual H3NetworkDlg_0063DAC8::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0063DAC8[0]"
+func,0x004e7b80,H3BaseDlg_0063DB48::vDestroy,method,"virtual H3BaseDlg_0063DB48::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063DB48[0]"
+func,0x004e8e40,H3HiScoreManager::start,method,"virtual H3HiScoreManager::start (slot 0, name from H3Manager); in: H3HiScoreManager[0]"
+func,0x004e94b0,H3DlgEdit_0063DBD4::vProcessKey,method,"virtual H3DlgEdit_0063DBD4::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_0063DBD4[15]"
+func,0x004e9580,H3BaseDlg_0063DB9C::vfunc_12,method,virtual H3BaseDlg_0063DB9C::vfunc_12 (slot 12); in: H3BaseDlg_0063DB9C[12]
+func,0x004e95e0,H3BaseDlg_0063DB9C::vfunc_13,method,virtual H3BaseDlg_0063DB9C::vfunc_13 (slot 13); in: H3BaseDlg_0063DB9C[13]
+func,0x004e95f0,H3BaseDlg_0063DB9C::vDestroy,method,"virtual H3BaseDlg_0063DB9C::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063DB9C[0]"
+func,0x004ec2b0,H3InputManager::start,method,"virtual H3InputManager::start (slot 0, name from H3Manager); in: H3InputManager[0]"
+func,0x004ec320,H3InputManager::stop,method,"virtual H3InputManager::stop (slot 1, name from H3Manager); in: H3InputManager[1]"
+func,0x004f0e90,H3DlgFrame_0063EE10::vDestroy,method,"virtual H3DlgFrame_0063EE10::vDestroy (slot 0, name from H3DlgFrame); in: H3DlgFrame_0063EE10[0]"
+func,0x004f0ed0,H3DlgFrame_0063EE10::vNullSub2,method,"virtual H3DlgFrame_0063EE10::vNullSub2 (slot 13, name from H3DlgFrame); in: H3DlgFrame_0063EE10[13]"
+func,0x004f9ab0,H3NetworkDlg_0063EE54::vDestroy,method,"virtual H3NetworkDlg_0063EE54::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0063EE54[0]"
+func,0x004f9b30,H3NetworkDlg_0063EE54::vDialogProc,method,"virtual H3NetworkDlg_0063EE54::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0063EE54[9]"
+func,0x004fb9e0,H3BaseDlg_0063EF40::vDestroy,method,"virtual H3BaseDlg_0063EF40::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063EF40[0]"
+func,0x0050ca80,H3MouseManager::vfunc_3,method,virtual H3MouseManager::vfunc_3 (slot 3); in: H3MouseManager[3]
+func,0x0050cab0,H3MouseManager::start,method,"virtual H3MouseManager::start (slot 0, name from H3Manager); in: H3MouseManager[0]"
+func,0x0050cb00,H3MouseManager::stop,method,"virtual H3MouseManager::stop (slot 1, name from H3Manager); in: H3MouseManager[1]"
+func,0x0050dd10,H3DlgEdit_0063F120::vProcessKey,method,"virtual H3DlgEdit_0063F120::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_0063F120[15]"
+func,0x0050dda0,H3DlgEdit_0063F200::vLoseFocus,method,"virtual H3DlgEdit_0063F200::vLoseFocus (slot 11, name from H3DlgEdit); in: H3DlgEdit_0063F200[11]"
+func,0x0050de20,H3DlgEdit_0063F200::vProcessKey,method,"virtual H3DlgEdit_0063F200::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_0063F200[15]"
+func,0x0050ec10,H3BaseDlg_0063F090::vfunc_13,method,virtual H3BaseDlg_0063F090::vfunc_13 (slot 13); in: H3BaseDlg_0063F090[13]
+func,0x0050ec20,H3DlgEdit_0063F044::vProcessKey,method,"virtual H3DlgEdit_0063F044::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_0063F044[15]"
+func,0x0050eca0,H3BaseDlg_0063F090::vDestroy,method,"virtual H3BaseDlg_0063F090::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063F090[0]"
+func,0x0050ecd0,Class_0063F028::vDestroy,method,virtual Class_0063F028::vDestroy (slot 0); in: Class_0063F028[0]
+func,0x0050f430,H3BaseDlg_0063F090::vfunc_12,method,virtual H3BaseDlg_0063F090::vfunc_12 (slot 12); in: H3BaseDlg_0063F090[12]
+func,0x0050f890,H3BaseDlg_0063F090::vfunc_9,method,virtual H3BaseDlg_0063F090::vfunc_9 (slot 9); in: H3BaseDlg_0063F090[9]
+func,0x00510720,H3DlgEdit_0063F174::vProcessKey,method,"virtual H3DlgEdit_0063F174::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_0063F174[15]"
+func,0x005107f0,H3BaseDlg_0063F0E4::vfunc_12,method,virtual H3BaseDlg_0063F0E4::vfunc_12 (slot 12); in: H3BaseDlg_0063F0E4[12]
+func,0x00510870,H3BaseDlg_0063F0E4::vfunc_13,method,virtual H3BaseDlg_0063F0E4::vfunc_13 (slot 13); in: H3BaseDlg_0063F0E4[13]
+func,0x00510880,H3BaseDlg_0063F0E4::vfunc_14,method,virtual H3BaseDlg_0063F0E4::vfunc_14 (slot 14); in: H3BaseDlg_0063F0E4[14]
+func,0x005108e0,H3BaseDlg_0063F0E4::vDestroy,method,"virtual H3BaseDlg_0063F0E4::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063F0E4[0]"
+func,0x00512350,H3BaseDlg_0063F1C8::vfunc_12,method,virtual H3BaseDlg_0063F1C8::vfunc_12 (slot 12); in: H3BaseDlg_0063F1C8[12]
+func,0x00512460,H3BaseDlg_0063F1C8::vfunc_13,method,virtual H3BaseDlg_0063F1C8::vfunc_13 (slot 13); in: H3BaseDlg_0063F1C8[13]
+func,0x00512470,H3BaseDlg_0063F1C8::vDestroy,method,"virtual H3BaseDlg_0063F1C8::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063F1C8[0]"
+func,0x00512500,Class_0063F0C8::vDestroy,method,virtual Class_0063F0C8::vDestroy (slot 0); in: Class_0063F0C8[0]
+func,0x00512960,Class_0063F254::vDestroy,method,virtual Class_0063F254::vDestroy (slot 0); in: Class_0063F254[0]
+func,0x005129c0,Class_0063F254::vfunc_1,method,virtual Class_0063F254::vfunc_1 (slot 1); in: Class_0063F254[1]
+func,0x00512a10,Class_0063F254::vfunc_2,method,virtual Class_0063F254::vfunc_2 (slot 2); in: Class_0063F254[2]
+func,0x00514040,Class_0063F2B4::vfunc_1,method,virtual Class_0063F2B4::vfunc_1 (slot 1); in: Class_0063F2B4[1]
+func,0x005140b0,Class_0063F2C4::vfunc_1,method,virtual Class_0063F2C4::vfunc_1 (slot 1); in: Class_0063F2C4[1]
+func,0x005140f0,Class_0063F2CC::vfunc_1,method,virtual Class_0063F2CC::vfunc_1 (slot 1); in: Class_0063F2CC[1]
+func,0x00514150,Class_0063F2B4::vDestroy,method,virtual Class_0063F2B4::vDestroy (slot 0); in: Class_0063F2B4[0]
+func,0x00515ee0,Class_00644778::vfunc_2,method,virtual Class_00644778::vfunc_2 (slot 2); in: Class_00644778[2]
+func,0x00515f00,Class_00644778::vfunc_1,method,virtual Class_00644778::vfunc_1 (slot 1); in: Class_00644778[1]
+func,0x00515f40,Class_00644778::vfunc_4,method,virtual Class_00644778::vfunc_4 (slot 4); in: Class_00644778[4]
+func,0x00515f60,Class_00644778::vfunc_3,method,virtual Class_00644778::vfunc_3 (slot 3); in: Class_00644778[3]
+func,0x00515fa0,Class_00644778::vDestroy,method,virtual Class_00644778::vDestroy (slot 0); in: Class_00644778[0]
+func,0x005163d0,Class_0063F2BC::vDestroy,method,virtual Class_0063F2BC::vDestroy (slot 0); in: Class_0063F2BC[0]
+func,0x00516d80,Class_0063F2E4::vfunc_2,method,virtual Class_0063F2E4::vfunc_2 (slot 2); in: Class_0063F2E4[2]
+func,0x00517c40,Class_0064474C::vfunc_9,method,virtual Class_0064474C::vfunc_9 (slot 9); in: Class_0064474C[9]
+func,0x00517ff0,Class_0064474C::vfunc_8,method,virtual Class_0064474C::vfunc_8 (slot 8); in: Class_0064474C[8]
+func,0x005183e0,Class_0064474C::vfunc_7,method,virtual Class_0064474C::vfunc_7 (slot 7); in: Class_0064474C[7]
+func,0x005187c0,Class_0064474C::vfunc_6,method,virtual Class_0064474C::vfunc_6 (slot 6); in: Class_0064474C[6]
+func,0x00518b90,Class_0064474C::vfunc_5,method,virtual Class_0064474C::vfunc_5 (slot 5); in: Class_0064474C[5]
+func,0x00518f60,Class_0064474C::vfunc_4,method,virtual Class_0064474C::vfunc_4 (slot 4); in: Class_0064474C[4]
+func,0x005193a0,Class_0064474C::vfunc_3,method,virtual Class_0064474C::vfunc_3 (slot 3); in: Class_0064474C[3]
+func,0x005197c0,Class_0064474C::vfunc_2,method,virtual Class_0064474C::vfunc_2 (slot 2); in: Class_0064474C[2]
+func,0x00519be0,Class_0064474C::vfunc_1,method,virtual Class_0064474C::vfunc_1 (slot 1); in: Class_0064474C[1]
+func,0x00520ba0,H3NetworkDlg_0063F310::vDestroy,method,"virtual H3NetworkDlg_0063F310::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0063F310[0]"
+func,0x00521840,H3NetworkDlg_0063F310::vDialogProc,method,"virtual H3NetworkDlg_0063F310::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0063F310[9]"
+func,0x005229a0,H3Palette565::vDestroy,method,"virtual H3Palette565::vDestroy (slot 0, name from H3ResourceItem); in: H3Palette565[0]"
+func,0x00522e70,H3Palette565::vGetSize,method,"virtual H3Palette565::vGetSize (slot 2, name from H3ResourceItem); in: H3Palette565[2]"
+func,0x00523180,H3ResourceItem_0063F364::vDestroy,method,"virtual H3ResourceItem_0063F364::vDestroy (slot 0, name from H3ResourceItem); in: H3ResourceItem_0063F364[0]"
+func,0x005232a0,H3ResourceItem_0063F364::vGetSize,method,"virtual H3ResourceItem_0063F364::vGetSize (slot 2, name from H3ResourceItem); in: H3ResourceItem_0063F364[2]"
+func,0x0052e4e0,H3NetworkDlg_0063F638::vDestroy,method,"virtual H3NetworkDlg_0063F638::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0063F638[0]"
+func,0x0052e740,H3NetworkDlg_0063F638::vDialogProc,method,"virtual H3NetworkDlg_0063F638::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0063F638[9]"
+func,0x0052f6d0,H3BaseDlg_0063F698::vDestroy,method,"virtual H3BaseDlg_0063F698::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063F698[0]"
+func,0x00530020,H3BaseDlg_0063F6BC::vDestroy,method,"virtual H3BaseDlg_0063F6BC::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063F6BC[0]"
+func,0x00530ad0,H3BaseDlg_0063F6E4::vDestroy,method,"virtual H3BaseDlg_0063F6E4::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063F6E4[0]"
+func,0x00531170,Class_0063F9B0::vDestroy,method,virtual Class_0063F9B0::vDestroy (slot 0); in: Class_0063F9B0[0]
+func,0x005311b0,Class_0063F9B0::vfunc_1,method,virtual Class_0063F9B0::vfunc_1 (slot 1); in: Class_0063F9B0[1]
+func,0x005312b0,Class_0063F9BC::vDestroy,method,virtual Class_0063F9BC::vDestroy (slot 0); in: Class_0063F9BC[0]
+func,0x005324c0,Class_0063F9BC::vfunc_1,method,virtual Class_0063F9BC::vfunc_1 (slot 1); in: Class_0063F9BC[1]
+func,0x00532530,Class_0063F9BC::vfunc_2,method,virtual Class_0063F9BC::vfunc_2 (slot 2); in: Class_0063F9BC[2]
+func,0x00532570,Class_0063F9BC::vfunc_3,method,virtual Class_0063F9BC::vfunc_3 (slot 3); in: Class_0063F9BC[3]
+func,0x00532590,Class_0063F9BC::vfunc_4,method,virtual Class_0063F9BC::vfunc_4 (slot 4); in: Class_0063F9BC[4]
+func,0x005325f0,Class_0063F9BC::vfunc_5,method,virtual Class_0063F9BC::vfunc_5 (slot 5); in: Class_0063F9BC[5]
+func,0x00532620,Class_0063F9BC::vfunc_6,method,virtual Class_0063F9BC::vfunc_6 (slot 6); in: Class_0063F9BC[6]
+func,0x00532650,Class_0063F9D8::vfunc_7,method,virtual Class_0063F9D8::vfunc_7 (slot 7); in: Class_0063F9D8[7]
+func,0x00532690,Class_0063F9D8::vfunc_8,method,virtual Class_0063F9D8::vfunc_8 (slot 8); in: Class_0063F9D8[8]
+func,0x00532700,Class_0063F9D8::vfunc_9,method,virtual Class_0063F9D8::vfunc_9 (slot 9); in: Class_0063F9D8[9]
+func,0x00532770,Class_0063F9D8::vfunc_11,method,virtual Class_0063F9D8::vfunc_11 (slot 11); in: Class_0063F9D8[11]
+func,0x005327e0,Class_0063F9D8::vfunc_12,method,virtual Class_0063F9D8::vfunc_12 (slot 12); in: Class_0063F9D8[12]
+func,0x00532810,Class_0063F9D8::vfunc_13,method,virtual Class_0063F9D8::vfunc_13 (slot 13); in: Class_0063F9D8[13]
+func,0x00532840,Class_0063FA10::vfunc_7,method,virtual Class_0063FA10::vfunc_7 (slot 7); in: Class_0063FA10[7]
+func,0x00532880,Class_0063FA10::vfunc_8,method,virtual Class_0063FA10::vfunc_8 (slot 8); in: Class_0063FA10[8]
+func,0x00532a90,Class_0063FA10::vfunc_9,method,virtual Class_0063FA10::vfunc_9 (slot 9); in: Class_0063FA10[9]
+func,0x00532af0,Class_0063FA10::vfunc_11,method,virtual Class_0063FA10::vfunc_11 (slot 11); in: Class_0063FA10[11]
+func,0x00532b60,Class_0063FA10::vfunc_12,method,virtual Class_0063FA10::vfunc_12 (slot 12); in: Class_0063FA10[12]
+func,0x00532b90,Class_0063FA10::vfunc_13,method,virtual Class_0063FA10::vfunc_13 (slot 13); in: Class_0063FA10[13]
+func,0x00533450,Class_0063FA64::vDestroy,method,virtual Class_0063FA64::vDestroy (slot 0); in: Class_0063FA64[0]
+func,0x005334a0,Class_0063FA64::vfunc_3,method,virtual Class_0063FA64::vfunc_3 (slot 3); in: Class_0063FA64[3] Class_0063FAD4[3]
+func,0x00533520,Class_0063FA74::vfunc_3,method,virtual Class_0063FA74::vfunc_3 (slot 3); in: Class_0063FA74[3]
+func,0x00533620,Class_0063FA84::vfunc_3,method,virtual Class_0063FA84::vfunc_3 (slot 3); in: Class_0063FA84[3]
+func,0x00533790,Class_0063FA94::vfunc_3,method,virtual Class_0063FA94::vfunc_3 (slot 3); in: Class_0063FA94[3]
+func,0x005338f0,Class_0063FAB4::vfunc_3,method,virtual Class_0063FAB4::vfunc_3 (slot 3); in: Class_0063FAB4[3]
+func,0x005339b0,Class_0063FAC4::vDestroy,method,virtual Class_0063FAC4::vDestroy (slot 0); in: Class_0063FAC4[0]
+func,0x00533a20,Class_0063FAC4::vfunc_3,method,virtual Class_0063FAC4::vfunc_3 (slot 3); in: Class_0063FAC4[3]
+func,0x00533c00,Class_0063FAD4::vfunc_2,method,virtual Class_0063FAD4::vfunc_2 (slot 2); in: Class_0063FAD4[2]
+func,0x00533ce0,Class_0063FAE4::vDestroy,method,virtual Class_0063FAE4::vDestroy (slot 0); in: Class_0063FAE4[0]
+func,0x00533d70,Class_0063FAE4::vfunc_2,method,virtual Class_0063FAE4::vfunc_2 (slot 2); in: Class_0063FAE4[2]
+func,0x00533db0,Class_0063FAF4::vfunc_3,method,virtual Class_0063FAF4::vfunc_3 (slot 3); in: Class_0063FAF4[3]
+func,0x00533fa0,Class_0063FB04::vfunc_1,method,virtual Class_0063FB04::vfunc_1 (slot 1); in: Class_0063FB04[1]
+func,0x00533fb0,Class_0063FB04::vfunc_3,method,virtual Class_0063FB04::vfunc_3 (slot 3); in: Class_0063FB04[3]
+func,0x005341a0,Class_0063FB14::vfunc_3,method,virtual Class_0063FB14::vfunc_3 (slot 3); in: Class_0063FB14[3]
+func,0x00534270,Class_0063FB24::vfunc_3,method,virtual Class_0063FB24::vfunc_3 (slot 3); in: Class_0063FB24[3]
+func,0x00534320,Class_0063FB34::vfunc_3,method,virtual Class_0063FB34::vfunc_3 (slot 3); in: Class_0063FB34[3]
+func,0x005343f0,Class_0063FB44::vfunc_3,method,virtual Class_0063FB44::vfunc_3 (slot 3); in: Class_0063FB44[3]
+func,0x005344e0,Class_0063FB54::vDestroy,method,virtual Class_0063FB54::vDestroy (slot 0); in: Class_0063FB54[0]
+func,0x00534530,Class_0063FB60::vDestroy,method,virtual Class_0063FB60::vDestroy (slot 0); in: Class_0063FB60[0]
+func,0x00534650,Class_0063FB6C::vfunc_1,method,virtual Class_0063FB6C::vfunc_1 (slot 1); in: Class_0063FB6C[1]
+func,0x005346c0,Class_0063FB6C::vDestroy,method,virtual Class_0063FB6C::vDestroy (slot 0); in: Class_0063FB6C[0]
+func,0x00534750,Class_0063FB78::vDestroy,method,virtual Class_0063FB78::vDestroy (slot 0); in: Class_0063FB78[0]
+func,0x005347d0,Class_0063FB84::vDestroy,method,virtual Class_0063FB84::vDestroy (slot 0); in: Class_0063FB84[0]
+func,0x00534860,Class_0063FB90::vDestroy,method,virtual Class_0063FB90::vDestroy (slot 0); in: Class_0063FB90[0]
+func,0x00534ad0,Class_0063FB9C::vDestroy,method,virtual Class_0063FB9C::vDestroy (slot 0); in: Class_0063FB9C[0] Class_0063FBA8[0]
+func,0x00534b30,Class_0063FBA8::vfunc_1,method,virtual Class_0063FBA8::vfunc_1 (slot 1); in: Class_0063FBA8[1]
+func,0x00534bb0,Class_0063FBB4::vDestroy,method,virtual Class_0063FBB4::vDestroy (slot 0); in: Class_0063FBB4[0]
+func,0x00534c10,Class_0063FBC0::vDestroy,method,virtual Class_0063FBC0::vDestroy (slot 0); in: Class_0063FBC0[0]
+func,0x00534cb0,Class_0063FBCC::vDestroy,method,virtual Class_0063FBCC::vDestroy (slot 0); in: Class_0063FBCC[0]
+func,0x00534d40,Class_0063FBD8::vDestroy,method,virtual Class_0063FBD8::vDestroy (slot 0); in: Class_0063FBD8[0]
+func,0x00534dd0,Class_0063FBE4::vDestroy,method,virtual Class_0063FBE4::vDestroy (slot 0); in: Class_0063FBE4[0]
+func,0x00534e30,Class_0063FBF0::vfunc_1,method,virtual Class_0063FBF0::vfunc_1 (slot 1); in: Class_0063FBF0[1]
+func,0x00534ed0,Class_0063FBF0::vDestroy,method,virtual Class_0063FBF0::vDestroy (slot 0); in: Class_0063FBF0[0]
+func,0x00535000,Class_0063FBFC::vDestroy,method,virtual Class_0063FBFC::vDestroy (slot 0); in: Class_0063FBFC[0]
+func,0x005350f0,Class_0063FC08::vDestroy,method,virtual Class_0063FC08::vDestroy (slot 0); in: Class_0063FC08[0]
+func,0x00535210,Class_0063FC14::vDestroy,method,virtual Class_0063FC14::vDestroy (slot 0); in: Class_0063FC14[0]
+func,0x005352e0,Class_0063FC20::vfunc_1,method,virtual Class_0063FC20::vfunc_1 (slot 1); in: Class_0063FC20[1]
+func,0x00535320,Class_0063FC20::vDestroy,method,virtual Class_0063FC20::vDestroy (slot 0); in: Class_0063FC20[0]
+func,0x005364c0,Class_0063FC2C::vDestroy,method,virtual Class_0063FC2C::vDestroy (slot 0); in: Class_0063FC2C[0]
+func,0x00536500,Class_0063F9D8::vDestroy,method,virtual Class_0063F9D8::vDestroy (slot 0); in: Class_0063F9D8[0]
+func,0x00537510,Class_0063FC2C::vfunc_1,method,virtual Class_0063FC2C::vfunc_1 (slot 1); in: Class_0063FC2C[1]
+func,0x00537c60,Class_0063FA48::vDestroy,method,virtual Class_0063FA48::vDestroy (slot 0); in: Class_0063FA48[0]
+func,0x00537c90,Class_0063FA10::vDestroy,method,virtual Class_0063FA10::vDestroy (slot 0); in: Class_0063FA10[0]
+func,0x00538110,Class_0063FC34::vDestroy,method,virtual Class_0063FC34::vDestroy (slot 0); in: Class_0063FC34[0]
+func,0x005405f0,Class_0063FC34::vfunc_1,method,virtual Class_0063FC34::vfunc_1 (slot 1); in: Class_0063FC34[1]
+func,0x0054ffd0,H3BaseDlg_0063FC3C::vDestroy,method,"virtual H3BaseDlg_0063FC3C::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063FC3C[0]"
+func,0x00550380,H3RecruitMgr::start,method,"virtual H3RecruitMgr::start (slot 0, name from H3Manager); in: H3RecruitMgr[0]"
+func,0x005507b0,H3RecruitMgr::stop,method,"virtual H3RecruitMgr::stop (slot 1, name from H3Manager); in: H3RecruitMgr[1]"
+func,0x00550e20,H3RecruitMgr::processMessage,method,"virtual H3RecruitMgr::processMessage (slot 2, name from H3Manager); in: H3RecruitMgr[2]"
+func,0x00551b90,H3BaseDlg_0063FC6C::vDestroy,method,"virtual H3BaseDlg_0063FC6C::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063FC6C[0]"
+func,0x005527d0,Class_0063FCF4::vDestroy,method,virtual Class_0063FCF4::vDestroy (slot 0); in: Class_0063FCF4[0]
+func,0x00552a10,Class_0063FCF4::vfunc_55,method,virtual Class_0063FCF4::vfunc_55 (slot 55); in: Class_0063FCF4[55]
+func,0x00552c20,Class_0063FCF4::vfunc_50,method,virtual Class_0063FCF4::vfunc_50 (slot 50); in: Class_0063FCF4[50]
+func,0x00552e00,Class_0063FCF4::vfunc_57,method,virtual Class_0063FCF4::vfunc_57 (slot 57); in: Class_0063FCF4[57]
+func,0x00553020,Class_0063FCF4::vfunc_56,method,virtual Class_0063FCF4::vfunc_56 (slot 56); in: Class_0063FCF4[56]
+func,0x005546e0,H3DlgEdit_0063FE20::vfunc_19,method,virtual H3DlgEdit_0063FE20::vfunc_19 (slot 19); in: H3DlgEdit_00639558[19] H3DlgEdit_0063FE20[19] H3DlgEdit_00640B10[19] H3DlgEdit_00641338[19] H3DlgEdit_006413A4[19]
+func,0x00554720,H3DlgEdit_0063FE20::vProcessKey,method,"virtual H3DlgEdit_0063FE20::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_0063FE20[15] H3DlgEdit_00640B10[15]"
+func,0x00554810,H3DlgEdit_0063FE20::vfunc_22,method,virtual H3DlgEdit_0063FE20::vfunc_22 (slot 22); in: H3DlgEdit_00639558[22] H3DlgEdit_0063C49C[22] H3DlgEdit_0063FE20[22] H3DlgEdit_00640B10[22] H3DlgEdit_00641338[22] H3DlgEdit_006413A4[22]
+func,0x00554860,H3DlgEdit_0063FE20::vfunc_20,method,virtual H3DlgEdit_0063FE20::vfunc_20 (slot 20); in: H3DlgEdit_00639558[20] H3DlgEdit_0063C49C[20] H3DlgEdit_0063FE20[20] H3DlgEdit_00640B10[20] H3DlgEdit_00641338[20] H3DlgEdit_006413A4[20]
+func,0x005548a0,H3DlgEdit_0063FE20::vfunc_21,method,virtual H3DlgEdit_0063FE20::vfunc_21 (slot 21); in: H3DlgEdit_0063FE20[21] H3DlgEdit_00640B10[21]
+func,0x005548c0,H3DlgEdit_0063FE20::vfunc_23,method,virtual H3DlgEdit_0063FE20::vfunc_23 (slot 23); in: H3DlgEdit_00639558[23] H3DlgEdit_0063C49C[23] H3DlgEdit_0063FE20[23] H3DlgEdit_00640B10[23] H3DlgEdit_00641338[23] H3DlgEdit_006413A4[23]
+func,0x00554f60,H3BaseDlg_0063FE84::vDestroy,method,"virtual H3BaseDlg_0063FE84::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063FE84[0]"
+func,0x00555270,H3BaseDlg_0063FE84::vPreProcess,method,"virtual H3BaseDlg_0063FE84::vPreProcess (slot 3, name from H3BaseDlg); in: H3BaseDlg_0063FE84[3]"
+func,0x00555650,Class_0063FEF4::vfunc_1,method,virtual Class_0063FEF4::vfunc_1 (slot 1); in: Class_0063FEF4[1]
+func,0x00555660,Class_0063FEF4::vfunc_3,method,virtual Class_0063FEF4::vfunc_3 (slot 3); in: Class_0063FEF4[3]
+func,0x00555670,H3BaseDlg_0063FE84::vfunc_17,method,virtual H3BaseDlg_0063FE84::vfunc_17 (slot 17); in: H3BaseDlg_0063FE84[17]
+func,0x00555990,H3BaseDlg_0063FE84::vfunc_14,method,virtual H3BaseDlg_0063FE84::vfunc_14 (slot 14); in: H3BaseDlg_0063FE84[14]
+func,0x00557050,Class_0063FF30::vDestroy,method,virtual Class_0063FF30::vDestroy (slot 0); in: Class_0063FF30[0]
+func,0x00557100,Class_0063FF30::vfunc_3,method,virtual Class_0063FF30::vfunc_3 (slot 3); in: Class_0063FF30[3]
+func,0x00557540,Class_0063FF68::vDestroy,method,virtual Class_0063FF68::vDestroy (slot 0); in: Class_0063FF68[0]
+func,0x005575d0,Class_0063FF68::vfunc_3,method,virtual Class_0063FF68::vfunc_3 (slot 3); in: Class_0063FF68[3]
+func,0x00557c40,H3BaseDlg_0063FFAC::vDestroy,method,"virtual H3BaseDlg_0063FFAC::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_0063FFAC[0]"
+func,0x00557c70,H3BaseDlg_0063FFAC::vfunc_12,method,virtual H3BaseDlg_0063FFAC::vfunc_12 (slot 12); in: H3BaseDlg_0063FFAC[12]
+func,0x00557cf0,Class_0063FF04::vDestroy,method,virtual Class_0063FF04::vDestroy (slot 0); in: Class_0063FF04[0]
+func,0x00557d40,Class_0063FF04::vfunc_1,method,virtual Class_0063FF04::vfunc_1 (slot 1); in: Class_00639664[1] Class_0063FF04[1] Class_00641440[1] Class_00642738[1]
+func,0x00558390,Class_0063FEF4::vDestroy,method,virtual Class_0063FEF4::vDestroy (slot 0); in: Class_0063FEF4[0]
+func,0x005588f0,Class_0063FF14::vDestroy,method,virtual Class_0063FF14::vDestroy (slot 0); in: Class_0063FF14[0]
+func,0x00558bd0,H3ResourceItem::vDestroy,method,"virtual H3ResourceItem::vDestroy (slot 0, name from H3ResourceItem); in: H3ResourceItem[0]"
+func,0x00559550,Class_00640118::vfunc_1,method,virtual Class_00640118::vfunc_1 (slot 1); in: Class_00640118[1]
+func,0x0055d0e0,H3ResourceItem::vEraseFromResourceManager,method,"virtual H3ResourceItem::vEraseFromResourceManager (slot 1, name from H3ResourceItem); in: H3LoadedPcx16[1] H3LoadedPcx24[1] H3LoadedPcx[1] H3ResourceItem_0063C69C[1] H3ResourceItem_0063D5D4[1] H3Palette565[1] H3ResourceItem_0063F364[1] H3LoadedPcx16_0063FFA0[1] H3ResourceItem[1] H3WavFile[1] H3LoadedPcx16_00640BB8[1] H3LoadedPcx16_00641D74[1] H3TextFile[1] H3TextTable[1]"
+func,0x0055d190,H3ResourceItem_0063C690::vEraseFromResourceManager,method,"virtual H3ResourceItem_0063C690::vEraseFromResourceManager (slot 1, name from H3ResourceItem); in: H3ResourceItem_0063C690[1]"
+func,0x0055d5f0,Class_006400DC::vfunc_1,method,virtual Class_006400DC::vfunc_1 (slot 1); in: Class_006400DC[1]
+func,0x0055d7a0,Class_006400DC::vfunc_2,method,virtual Class_006400DC::vfunc_2 (slot 2); in: Class_006400DC[2]
+func,0x0055d800,Class_006400DC::vfunc_4,method,virtual Class_006400DC::vfunc_4 (slot 4); in: Class_006400DC[4]
+func,0x0055d860,Class_006400DC::vfunc_8,method,virtual Class_006400DC::vfunc_8 (slot 8); in: Class_006400DC[8]
+func,0x0055d9c0,Class_006400DC::vfunc_9,method,virtual Class_006400DC::vfunc_9 (slot 9); in: Class_006400DC[9]
+func,0x0055dad0,Class_006400DC::vDestroy,method,virtual Class_006400DC::vDestroy (slot 0); in: Class_006400DC[0]
+func,0x0055ed80,Class_00640158::vDestroy,method,virtual Class_00640158::vDestroy (slot 0); in: Class_00640158[0] Class_00640174[0]
+func,0x0055ee30,Class_00640158::vfunc_5,method,virtual Class_00640158::vfunc_5 (slot 5); in: Class_00640158[5] Class_00640174[5]
+func,0x0055eed0,Class_00640174::vfunc_6,method,virtual Class_00640174::vfunc_6 (slot 6); in: Class_00640174[6]
+func,0x0055f330,Class_006401D4::vDestroy,method,virtual Class_006401D4::vDestroy (slot 0); in: Class_006401D4[0] Class_006401F0[0]
+func,0x0055f370,Class_006401D4::vfunc_5,method,virtual Class_006401D4::vfunc_5 (slot 5); in: Class_006401D4[5] Class_006401F0[5]
+func,0x0055f410,Class_006401F0::vfunc_6,method,virtual Class_006401F0::vfunc_6 (slot 6); in: Class_006401F0[6]
+func,0x0055fcc0,Class_00640528::vfunc_13,method,virtual Class_00640528::vfunc_13 (slot 13); in: Class_00640528[13]
+func,0x0055fcf0,Class_00640560::vfunc_13,method,virtual Class_00640560::vfunc_13 (slot 13); in: Class_00640560[13]
+func,0x0055fd20,H3DlgDef_00640598::vNullSub2,method,"virtual H3DlgDef_00640598::vNullSub2 (slot 13, name from H3DlgDef); in: H3DlgDef_00640598[13]"
+func,0x0055fd50,H3DlgDef_006405D0::vNullSub2,method,"virtual H3DlgDef_006405D0::vNullSub2 (slot 13, name from H3DlgDef); in: H3DlgDef_006405D0[13]"
+func,0x00560300,H3NetworkDlg_00640608::vDestroy,method,"virtual H3NetworkDlg_00640608::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00640608[0]"
+func,0x00565360,H3NetworkDlg_00640608::vShowAndRun,method,"virtual H3NetworkDlg_00640608::vShowAndRun (slot 6, name from H3NetworkDlg); in: H3NetworkDlg_00640608[6]"
+func,0x005653a0,H3NetworkDlg_00640608::vParentActivate_10,method,"virtual H3NetworkDlg_00640608::vParentActivate_10 (slot 4, name from H3NetworkDlg); in: H3NetworkDlg_00640608[4]"
+func,0x00565410,H3NetworkDlg_00640608::vEndDialogOnTimeExpired,method,"virtual H3NetworkDlg_00640608::vEndDialogOnTimeExpired (slot 14, name from H3NetworkDlg); in: H3NetworkDlg_00640608[14]"
+func,0x005654c0,H3DlgDef_00640644::vNullSub2,method,"virtual H3DlgDef_00640644::vNullSub2 (slot 13, name from H3DlgDef); in: H3DlgDef_00640644[13]"
+func,0x00565f30,H3NetworkDlg_0064067C::vDestroy,method,"virtual H3NetworkDlg_0064067C::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0064067C[0]"
+func,0x00566720,H3NetworkDlg_0064067C::vParentActivate_10,method,"virtual H3NetworkDlg_0064067C::vParentActivate_10 (slot 4, name from H3NetworkDlg); in: H3NetworkDlg_0064067C[4]"
+func,0x00566e30,H3WavFile::vDestroy,method,"virtual H3WavFile::vDestroy (slot 0, name from H3ResourceItem); in: H3WavFile[0]"
+func,0x00566e90,H3WavFile::vGetSize,method,"virtual H3WavFile::vGetSize (slot 2, name from H3ResourceItem); in: H3WavFile[2]"
+func,0x005693a0,H3DlgItem_006406C4::vDrawToWindow,method,"virtual H3DlgItem_006406C4::vDrawToWindow (slot 4, name from H3DlgItem); in: H3DlgItem_006406C4[4]"
+func,0x00569740,H3DlgItem_006406C4::vDestroy,method,"virtual H3DlgItem_006406C4::vDestroy (slot 0, name from H3DlgItem); in: H3DlgItem_006406C4[0]"
+func,0x005697d0,H3NetworkDlg_006406F8::vDestroy,method,"virtual H3NetworkDlg_006406F8::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_006406F8[0]"
+func,0x005698a0,H3NetworkDlg_006406F8::vOnLeftClick,method,"virtual H3NetworkDlg_006406F8::vOnLeftClick (slot 12, name from H3NetworkDlg); in: H3NetworkDlg_006406F8[12]"
+func,0x005699c0,H3NetworkDlg_006406F8::vOnRightClick,method,"virtual H3NetworkDlg_006406F8::vOnRightClick (slot 11, name from H3NetworkDlg); in: H3NetworkDlg_006406F8[11]"
+func,0x0056cbe0,Class_00640734::vDestroy,method,virtual Class_00640734::vDestroy (slot 0); in: Class_00640734[0]
+func,0x0056cd00,Class_00640734::vfunc_11,method,virtual Class_00640734::vfunc_11 (slot 11); in: Class_00640734[11]
+func,0x0056ce50,Class_00640734::vfunc_12,method,virtual Class_00640734::vfunc_12 (slot 12); in: Class_00640734[12]
+func,0x0056cf70,Class_00640734::vfunc_13,method,virtual Class_00640734::vfunc_13 (slot 13); in: Class_00640734[13]
+func,0x0056d3e0,Class_00640770::vfunc_6,method,virtual Class_00640770::vfunc_6 (slot 6); in: Class_00640770[6]
+func,0x0056d410,Class_00640770::vfunc_7,method,virtual Class_00640770::vfunc_7 (slot 7); in: Class_00640770[7]
+func,0x0056d4a0,Class_00640770::vfunc_2,method,virtual Class_00640770::vfunc_2 (slot 2); in: Class_00640770[2]
+func,0x0056d4c0,Class_00640770::vfunc_4,method,virtual Class_00640770::vfunc_4 (slot 4); in: Class_00640770[4]
+func,0x0056d560,Class_00640770::vfunc_5,method,virtual Class_00640770::vfunc_5 (slot 5); in: Class_00640770[5]
+func,0x0056d600,Class_00640770::vfunc_11,method,virtual Class_00640770::vfunc_11 (slot 11); in: Class_00640770[11]
+func,0x0056d640,Class_00640770::vfunc_14,method,virtual Class_00640770::vfunc_14 (slot 14); in: Class_00640770[14]
+func,0x0056d8b0,Class_006407AC::vfunc_6,method,virtual Class_006407AC::vfunc_6 (slot 6); in: Class_006407AC[6]
+func,0x0056d8e0,Class_006407AC::vfunc_7,method,virtual Class_006407AC::vfunc_7 (slot 7); in: Class_006407AC[7]
+func,0x0056d9d0,Class_006407AC::vfunc_2,method,virtual Class_006407AC::vfunc_2 (slot 2); in: Class_006407AC[2]
+func,0x0056da30,Class_006407AC::vfunc_4,method,virtual Class_006407AC::vfunc_4 (slot 4); in: Class_006407AC[4]
+func,0x0056dcc0,Class_006407AC::vfunc_5,method,virtual Class_006407AC::vfunc_5 (slot 5); in: Class_006407AC[5]
+func,0x0056ddc0,Class_006407AC::vfunc_11,method,virtual Class_006407AC::vfunc_11 (slot 11); in: Class_006407AC[11]
+func,0x0056ddf0,Class_006407AC::vfunc_12,method,virtual Class_006407AC::vfunc_12 (slot 12); in: Class_006407AC[12]
+func,0x0056de20,Class_006407AC::vfunc_13,method,virtual Class_006407AC::vfunc_13 (slot 13); in: Class_006407AC[13]
+func,0x0056e030,Class_006407AC::vfunc_14,method,virtual Class_006407AC::vfunc_14 (slot 14); in: Class_006407AC[14]
+func,0x0056e1a0,Class_006407E8::vfunc_6,method,virtual Class_006407E8::vfunc_6 (slot 6); in: Class_006407E8[6]
+func,0x0056e2a0,Class_006407E8::vfunc_7,method,virtual Class_006407E8::vfunc_7 (slot 7); in: Class_006407E8[7]
+func,0x0056e340,Class_006407E8::vfunc_2,method,virtual Class_006407E8::vfunc_2 (slot 2); in: Class_006407E8[2]
+func,0x0056e370,Class_006407E8::vfunc_4,method,virtual Class_006407E8::vfunc_4 (slot 4); in: Class_006407E8[4]
+func,0x0056e410,Class_006407E8::vfunc_5,method,virtual Class_006407E8::vfunc_5 (slot 5); in: Class_006407E8[5]
+func,0x0056e4b0,Class_006407E8::vfunc_9,method,virtual Class_006407E8::vfunc_9 (slot 9); in: Class_006407E8[9]
+func,0x0056e4e0,Class_006407E8::vfunc_11,method,virtual Class_006407E8::vfunc_11 (slot 11); in: Class_006407E8[11]
+func,0x0056e550,Class_006407E8::vfunc_13,method,virtual Class_006407E8::vfunc_13 (slot 13); in: Class_006407E8[13]
+func,0x0056e650,Class_006407E8::vfunc_14,method,virtual Class_006407E8::vfunc_14 (slot 14); in: Class_006407E8[14]
+func,0x0056e8f0,Class_00640824::vfunc_6,method,virtual Class_00640824::vfunc_6 (slot 6); in: Class_00640824[6]
+func,0x0056e9f0,Class_00640824::vfunc_7,method,virtual Class_00640824::vfunc_7 (slot 7); in: Class_00640824[7]
+func,0x0056ea90,Class_00640824::vfunc_2,method,virtual Class_00640824::vfunc_2 (slot 2); in: Class_00640824[2]
+func,0x0056eac0,Class_00640824::vfunc_4,method,virtual Class_00640824::vfunc_4 (slot 4); in: Class_00640824[4]
+func,0x0056eb60,Class_00640824::vfunc_5,method,virtual Class_00640824::vfunc_5 (slot 5); in: Class_00640824[5]
+func,0x0056ec00,Class_00640824::vfunc_10,method,virtual Class_00640824::vfunc_10 (slot 10); in: Class_00640824[10]
+func,0x0056ec50,Class_00640824::vfunc_11,method,virtual Class_00640824::vfunc_11 (slot 11); in: Class_00640824[11]
+func,0x0056ece0,Class_00640824::vfunc_13,method,virtual Class_00640824::vfunc_13 (slot 13); in: Class_00640824[13]
+func,0x0056ede0,Class_00640824::vfunc_14,method,virtual Class_00640824::vfunc_14 (slot 14); in: Class_00640824[14]
+func,0x0056f360,Class_00640860::vDestroy,method,virtual Class_00640860::vDestroy (slot 0); in: Class_00640860[0]
+func,0x0056f460,Class_00640860::vfunc_1,method,virtual Class_00640860::vfunc_1 (slot 1); in: Class_00640860[1]
+func,0x0056f4b0,Class_00640860::vfunc_6,method,virtual Class_00640860::vfunc_6 (slot 6); in: Class_00640860[6]
+func,0x0056f5f0,Class_00640860::vfunc_7,method,virtual Class_00640860::vfunc_7 (slot 7); in: Class_00640860[7]
+func,0x0056f6d0,Class_00640860::vfunc_2,method,virtual Class_00640860::vfunc_2 (slot 2); in: Class_00640860[2]
+func,0x0056f730,Class_00640860::vfunc_3,method,virtual Class_00640860::vfunc_3 (slot 3); in: Class_00640860[3]
+func,0x0056f770,Class_00640860::vfunc_4,method,virtual Class_00640860::vfunc_4 (slot 4); in: Class_00640860[4]
+func,0x0056fa90,Class_00640860::vfunc_5,method,virtual Class_00640860::vfunc_5 (slot 5); in: Class_00640860[5]
+func,0x0056fb80,Class_00640860::vfunc_11,method,virtual Class_00640860::vfunc_11 (slot 11); in: Class_00640860[11]
+func,0x0056fd70,Class_00640860::vfunc_12,method,virtual Class_00640860::vfunc_12 (slot 12); in: Class_00640860[12]
+func,0x0056ff70,Class_00640860::vfunc_13,method,virtual Class_00640860::vfunc_13 (slot 13); in: Class_00640860[13]
+func,0x005700a0,Class_00640860::vfunc_14,method,virtual Class_00640860::vfunc_14 (slot 14); in: Class_00640860[14]
+func,0x00570240,Class_0064089C::vDestroy,method,virtual Class_0064089C::vDestroy (slot 0); in: Class_0064089C[0]
+func,0x00570350,Class_0064089C::vfunc_1,method,virtual Class_0064089C::vfunc_1 (slot 1); in: Class_0064089C[1]
+func,0x005703b0,Class_0064089C::vfunc_6,method,virtual Class_0064089C::vfunc_6 (slot 6); in: Class_0064089C[6]
+func,0x00570560,Class_0064089C::vfunc_7,method,virtual Class_0064089C::vfunc_7 (slot 7); in: Class_0064089C[7]
+func,0x00570640,Class_0064089C::vfunc_2,method,virtual Class_0064089C::vfunc_2 (slot 2); in: Class_0064089C[2]
+func,0x005706a0,Class_0064089C::vfunc_3,method,virtual Class_0064089C::vfunc_3 (slot 3); in: Class_0064089C[3]
+func,0x00570760,Class_0064089C::vfunc_4,method,virtual Class_0064089C::vfunc_4 (slot 4); in: Class_0064089C[4]
+func,0x00570a60,Class_0064089C::vfunc_5,method,virtual Class_0064089C::vfunc_5 (slot 5); in: Class_0064089C[5]
+func,0x00570d40,Class_0064089C::vfunc_11,method,virtual Class_0064089C::vfunc_11 (slot 11); in: Class_0064089C[11]
+func,0x00570f50,Class_0064089C::vfunc_12,method,virtual Class_0064089C::vfunc_12 (slot 12); in: Class_0064089C[12]
+func,0x00571160,Class_0064089C::vfunc_13,method,virtual Class_0064089C::vfunc_13 (slot 13); in: Class_0064089C[13]
+func,0x005712a0,Class_0064089C::vfunc_14,method,virtual Class_0064089C::vfunc_14 (slot 14); in: Class_0064089C[14]
+func,0x00571410,Class_006408D8::vfunc_1,method,virtual Class_006408D8::vfunc_1 (slot 1); in: Class_006408D8[1]
+func,0x00571430,Class_006408D8::vfunc_6,method,virtual Class_006408D8::vfunc_6 (slot 6); in: Class_006408D8[6]
+func,0x00571590,Class_006408D8::vfunc_7,method,virtual Class_006408D8::vfunc_7 (slot 7); in: Class_006408D8[7]
+func,0x00571670,Class_006408D8::vfunc_2,method,virtual Class_006408D8::vfunc_2 (slot 2); in: Class_006408D8[2]
+func,0x005716c0,Class_006408D8::vfunc_3,method,virtual Class_006408D8::vfunc_3 (slot 3); in: Class_006408D8[3]
+func,0x00571700,Class_006408D8::vfunc_4,method,virtual Class_006408D8::vfunc_4 (slot 4); in: Class_006408D8[4]
+func,0x005719a0,Class_006408D8::vfunc_5,method,virtual Class_006408D8::vfunc_5 (slot 5); in: Class_006408D8[5]
+func,0x00571a40,Class_006408D8::vfunc_11,method,virtual Class_006408D8::vfunc_11 (slot 11); in: Class_006408D8[11]
+func,0x00571a70,Class_006408D8::vfunc_12,method,virtual Class_006408D8::vfunc_12 (slot 12); in: Class_006408D8[12]
+func,0x00571aa0,Class_006408D8::vfunc_13,method,virtual Class_006408D8::vfunc_13 (slot 13); in: Class_006408D8[13]
+func,0x00571b80,Class_006408D8::vfunc_14,method,virtual Class_006408D8::vfunc_14 (slot 14); in: Class_006408D8[14]
+func,0x00571e60,Class_00640914::vfunc_2,method,virtual Class_00640914::vfunc_2 (slot 2); in: Class_00640914[2]
+func,0x00571e80,Class_00640914::vfunc_4,method,virtual Class_00640914::vfunc_4 (slot 4); in: Class_00640914[4]
+func,0x00571f20,Class_00640914::vfunc_5,method,virtual Class_00640914::vfunc_5 (slot 5); in: Class_00640914[5]
+func,0x00571fc0,Class_00640914::vfunc_6,method,virtual Class_00640914::vfunc_6 (slot 6); in: Class_00640914[6]
+func,0x005720c0,Class_00640914::vfunc_7,method,virtual Class_00640914::vfunc_7 (slot 7); in: Class_00640914[7]
+func,0x00572160,Class_00640914::vfunc_11,method,virtual Class_00640914::vfunc_11 (slot 11); in: Class_00640914[11]
+func,0x005722c0,Class_00640914::vfunc_14,method,virtual Class_00640914::vfunc_14 (slot 14); in: Class_00640914[14]
+func,0x00572540,Class_00640950::vfunc_2,method,virtual Class_00640950::vfunc_2 (slot 2); in: Class_00640950[2]
+func,0x00572560,Class_00640950::vfunc_4,method,virtual Class_00640950::vfunc_4 (slot 4); in: Class_00640950[4]
+func,0x00572600,Class_00640950::vfunc_5,method,virtual Class_00640950::vfunc_5 (slot 5); in: Class_00640950[5]
+func,0x005726a0,Class_00640950::vfunc_6,method,virtual Class_00640950::vfunc_6 (slot 6); in: Class_00640950[6]
+func,0x005726c0,Class_00640950::vfunc_7,method,virtual Class_00640950::vfunc_7 (slot 7); in: Class_00640950[7]
+func,0x00572870,Class_00640950::vfunc_11,method,virtual Class_00640950::vfunc_11 (slot 11); in: Class_00640950[11]
+func,0x005728b0,Class_00640950::vfunc_13,method,virtual Class_00640950::vfunc_13 (slot 13); in: Class_00640950[13]
+func,0x00572990,Class_00640950::vfunc_14,method,virtual Class_00640950::vfunc_14 (slot 14); in: Class_00640950[14]
+func,0x00575280,H3DlgItem_0064098C::vDestroy,method,"virtual H3DlgItem_0064098C::vDestroy (slot 0, name from H3DlgItem); in: H3DlgItem_0064098C[0]"
+func,0x005752b0,H3DlgItem_0064098C::vProcessMsg,method,"virtual H3DlgItem_0064098C::vProcessMsg (slot 2, name from H3DlgItem); in: H3DlgItem_0064098C[2]"
+func,0x005754e0,H3BaseDlg_006409C0::vDestroy,method,"virtual H3BaseDlg_006409C0::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_006409C0[0]"
+func,0x00575780,H3DlgItem_006409E8::vDrawToWindow,method,"virtual H3DlgItem_006409E8::vDrawToWindow (slot 4, name from H3DlgItem); in: H3DlgItem_006409E8[4]"
+func,0x00575a40,H3DlgItem_00640A1C::vDrawToWindow,method,"virtual H3DlgItem_00640A1C::vDrawToWindow (slot 4, name from H3DlgItem); in: H3DlgItem_00640A1C[4]"
+func,0x005770b0,Class_00640AFC::vDestroy,method,virtual Class_00640AFC::vDestroy (slot 0); in: Class_00640AFC[0]
+func,0x00577320,Class_00640AFC::vfunc_1,method,virtual Class_00640AFC::vfunc_1 (slot 1); in: Class_00640AFC[1]
+func,0x00577340,Class_00640AFC::vfunc_2,method,virtual Class_00640AFC::vfunc_2 (slot 2); in: Class_00640AFC[2]
+func,0x005778a0,Class_00640B08::vDestroy,method,virtual Class_00640B08::vDestroy (slot 0); in: Class_00640B08[0]
+func,0x00577970,Class_00640B08::vfunc_1,method,virtual Class_00640B08::vfunc_1 (slot 1); in: Class_00640B08[1]
+func,0x00577a30,Class_00640CD0::vfunc_18,method,virtual Class_00640CD0::vfunc_18 (slot 18); in: Class_00640CD0[18]
+func,0x00577a50,Class_00640CD0::vfunc_19,method,virtual Class_00640CD0::vfunc_19 (slot 19); in: Class_00640CD0[19]
+func,0x00577d90,Class_00640D20::vDestroy,method,virtual Class_00640D20::vDestroy (slot 0); in: Class_00640D20[0]
+func,0x00577e00,Class_00640D20::vfunc_1,method,virtual Class_00640D20::vfunc_1 (slot 1); in: Class_00640D20[1]
+func,0x00578950,Class_00640D20::vfunc_2,method,virtual Class_00640D20::vfunc_2 (slot 2); in: Class_00640D20[2]
+func,0x00578a10,Class_00640D2C::vDestroy,method,virtual Class_00640D2C::vDestroy (slot 0); in: Class_00640D2C[0]
+func,0x00578ab0,Class_00640D2C::vfunc_1,method,virtual Class_00640D2C::vfunc_1 (slot 1); in: Class_00640D2C[1]
+func,0x005795c0,Class_00640D2C::vfunc_2,method,virtual Class_00640D2C::vfunc_2 (slot 2); in: Class_00640D2C[2]
+func,0x0057c9f0,H3DlgScrollbar_00640B74::vSetTickCount,method,"virtual H3DlgScrollbar_00640B74::vSetTickCount (slot 13, name from H3DlgScrollbar); in: H3DlgScrollbar_00640B74[13]"
+func,0x0057ca20,H3DlgScrollbar_00640B74::vChangeTickPosition,method,"virtual H3DlgScrollbar_00640B74::vChangeTickPosition (slot 14, name from H3DlgScrollbar); in: H3DlgScrollbar_00640B74[14]"
+func,0x0057cab0,H3DlgText_00640BC4::vDrawToWindow,method,"virtual H3DlgText_00640BC4::vDrawToWindow (slot 4, name from H3DlgText); in: H3DlgText_00640BC4[4]"
+func,0x0057cb60,H3LoadedPcx16_00640BB8::vDestroy,method,"virtual H3LoadedPcx16_00640BB8::vDestroy (slot 0, name from H3ResourceItem); in: H3LoadedPcx16_00640BB8[0]"
+func,0x0057cb90,H3DlgText_00640BC4::vDestroy,method,"virtual H3DlgText_00640BC4::vDestroy (slot 0, name from H3DlgText); in: H3DlgText_00640BC4[0]"
+func,0x0057cc20,H3DlgEdit_00640B10::vfunc_24,method,virtual H3DlgEdit_00640B10::vfunc_24 (slot 24); in: H3DlgEdit_00640B10[24]
+func,0x0057cd20,H3DlgEdit_00640B10::vIsTabEscEnter,method,"virtual H3DlgEdit_00640B10::vIsTabEscEnter (slot 16, name from H3DlgEdit); in: H3DlgEdit_00640B10[16]"
+func,0x0057cdc0,H3DlgEdit_00640BFC::vProcessKey,method,"virtual H3DlgEdit_00640BFC::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_00640BFC[15]"
+func,0x0057cee0,H3DlgEdit_00640BFC::vLoseFocus,method,"virtual H3DlgEdit_00640BFC::vLoseFocus (slot 11, name from H3DlgEdit); in: H3DlgEdit_00640BFC[11]"
+func,0x0057cfe0,H3DlgEdit_00640C48::vIsTabEscEnter,method,"virtual H3DlgEdit_00640C48::vIsTabEscEnter (slot 16, name from H3DlgEdit); in: H3DlgEdit_00640C48[16]"
+func,0x0057d0b0,H3DlgEdit_00640C48::vProcessKey,method,"virtual H3DlgEdit_00640C48::vProcessKey (slot 15, name from H3DlgEdit); in: H3DlgEdit_00640C48[15]"
+func,0x00589100,Class_00640CD0::vfunc_7,method,virtual Class_00640CD0::vfunc_7 (slot 7); in: Class_00640CD0[7]
+func,0x00589150,Class_00640CD0::vfunc_4,method,virtual Class_00640CD0::vfunc_4 (slot 4); in: Class_00640CD0[4]
+func,0x0058e150,Class_00640CD0::vDestroy,method,virtual Class_00640CD0::vDestroy (slot 0); in: Class_00640CD0[0]
+func,0x0058e180,Class_00640CD0::vfunc_1,method,virtual Class_00640CD0::vfunc_1 (slot 1); in: Class_00640CD0[1]
+func,0x0058e1b0,Class_00640CD0::vfunc_3,method,virtual Class_00640CD0::vfunc_3 (slot 3); in: Class_00640CD0[3]
+func,0x00599c60,H3SoundManager::start,method,"virtual H3SoundManager::start (slot 0, name from H3Manager); in: H3SoundManager[0]"
+func,0x00599f20,H3SoundManager::stop,method,"virtual H3SoundManager::stop (slot 1, name from H3Manager); in: H3SoundManager[1]"
+func,0x0059cd50,H3NetworkDlg_00640DB4::vDestroy,method,"virtual H3NetworkDlg_00640DB4::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00640DB4[0]"
+func,0x0059ce00,H3NetworkDlg_00640DB4::vShow,method,"virtual H3NetworkDlg_00640DB4::vShow (slot 1, name from H3NetworkDlg); in: H3NetworkDlg_00640DB4[1]"
+func,0x0059ce20,H3NetworkDlg_00640DB4::vHide,method,"virtual H3NetworkDlg_00640DB4::vHide (slot 2, name from H3NetworkDlg); in: H3NetworkDlg_00640DB4[2]"
+func,0x0059d4d0,H3NetworkDlg_00640DB4::vDialogProc,method,"virtual H3NetworkDlg_00640DB4::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00640DB4[9]"
+func,0x005ae7c0,H3DlgEdit_00641338::vfunc_24,method,virtual H3DlgEdit_00641338::vfunc_24 (slot 24); in: H3DlgEdit_00641338[24]
+func,0x005ae7e0,H3BaseDlg_00641410::vDestroy,method,"virtual H3BaseDlg_00641410::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_00641410[0]"
+func,0x005aeba0,H3SwapManager::start,method,"virtual H3SwapManager::start (slot 0, name from H3Manager); in: H3SwapManager[0]"
+func,0x005aef50,Class_00641440::vfunc_3,method,virtual Class_00641440::vfunc_3 (slot 3); in: Class_00641440[3]
+func,0x005af170,H3SwapManager::stop,method,"virtual H3SwapManager::stop (slot 1, name from H3Manager); in: H3SwapManager[1]"
+func,0x005b01c0,H3SwapManager::processMessage,method,"virtual H3SwapManager::processMessage (slot 2, name from H3Manager); in: H3SwapManager[2]"
+func,0x005b33e0,H3NetworkDlg_00641450::vDestroy,method,"virtual H3NetworkDlg_00641450::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00641450[0]"
+func,0x005b3510,H3NetworkDlg_00641450::vDialogProc,method,"virtual H3NetworkDlg_00641450::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00641450[9]"
+func,0x005b3c10,Class_00641C80::vfunc_1,method,virtual Class_00641C80::vfunc_1 (slot 1); in: Class_00641C80[1]
+func,0x005b3c30,Class_00641C80::vfunc_2,method,virtual Class_00641C80::vfunc_2 (slot 2); in: Class_00641C80[2]
+func,0x005b3c50,Class_00641C80::vfunc_3,method,virtual Class_00641C80::vfunc_3 (slot 3); in: Class_00641C80[3]
+func,0x005b3c60,Class_00641C80::vfunc_4,method,virtual Class_00641C80::vfunc_4 (slot 4); in: Class_00641C80[4]
+func,0x005b3cc0,Class_00641C80::vfunc_5,method,virtual Class_00641C80::vfunc_5 (slot 5); in: Class_00641C80[5]
+func,0x005b3e10,Class_00641C98::vfunc_1,method,virtual Class_00641C98::vfunc_1 (slot 1); in: Class_00641C98[1]
+func,0x005b3e50,Class_00641C98::vfunc_3,method,virtual Class_00641C98::vfunc_3 (slot 3); in: Class_00641C98[3]
+func,0x005b3e70,Class_00641C98::vfunc_4,method,virtual Class_00641C98::vfunc_4 (slot 4); in: Class_00641C98[4]
+func,0x005b3eb0,Class_00641C98::vfunc_5,method,virtual Class_00641C98::vfunc_5 (slot 5); in: Class_00641C98[5]
+func,0x005bbfd0,H3TextFile::vDestroy,method,"virtual H3TextFile::vDestroy (slot 0, name from H3ResourceItem); in: H3TextFile[0]"
+func,0x005bc280,H3TextFile::vGetSize,method,"virtual H3TextFile::vGetSize (slot 2, name from H3ResourceItem); in: H3TextFile[2]"
+func,0x005bc2a0,H3TextTable::vDestroy,method,"virtual H3TextTable::vDestroy (slot 0, name from H3ResourceItem); in: H3TextTable[0]"
+func,0x005bc5c0,H3TextTable::vGetSize,method,"virtual H3TextTable::vGetSize (slot 2, name from H3ResourceItem); in: H3TextTable[2]"
+func,0x005c2b20,H3NetworkDlg_00641E18::vDestroy,method,"virtual H3NetworkDlg_00641E18::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00641E18[0]"
+func,0x005c3020,H3NetworkDlg_00641E18::vDialogProc,method,"virtual H3NetworkDlg_00641E18::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00641E18[9]"
+func,0x005c6090,H3BaseDlg_00642714::vDestroy,method,"virtual H3BaseDlg_00642714::vDestroy (slot 0, name from H3BaseDlg); in: H3BaseDlg_00642714[0]"
+func,0x005c6ba0,H3TownManager::start,method,"virtual H3TownManager::start (slot 0, name from H3Manager); in: H3TownManager[0]"
+func,0x005c6e90,Class_00642738::vfunc_4,method,virtual Class_00642738::vfunc_4 (slot 4); in: Class_00642738[4]
+func,0x005c7990,H3TownManager::stop,method,"virtual H3TownManager::stop (slot 1, name from H3Manager); in: H3TownManager[1]"
+func,0x005c9e40,H3NetworkDlg_0064274C::vDestroy,method,"virtual H3NetworkDlg_0064274C::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0064274C[0]"
+func,0x005ca110,H3NetworkDlg_0064274C::vDialogProc,method,"virtual H3NetworkDlg_0064274C::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0064274C[9]"
+func,0x005cd0c0,H3NetworkDlg_00642788::vDestroy,method,"virtual H3NetworkDlg_00642788::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642788[0]"
+func,0x005ce900,H3NetworkDlg_006427C4::vDestroy,method,"virtual H3NetworkDlg_006427C4::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_006427C4[0]"
+func,0x005ceb50,H3NetworkDlg_006427C4::vDialogProc,method,"virtual H3NetworkDlg_006427C4::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_006427C4[9]"
+func,0x005d0d30,H3NetworkDlg_00642800::vDestroy,method,"virtual H3NetworkDlg_00642800::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642800[0]"
+func,0x005d10f0,H3NetworkDlg_00642800::vDialogProc,method,"virtual H3NetworkDlg_00642800::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642800[9] H3NetworkDlg_0064283C[9] H3NetworkDlg_00642878[9]"
+func,0x005d1540,H3NetworkDlg_0064283C::vDestroy,method,"virtual H3NetworkDlg_0064283C::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0064283C[0]"
+func,0x005d1870,H3NetworkDlg_00642878::vDestroy,method,"virtual H3NetworkDlg_00642878::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642878[0]"
+func,0x005d21e0,H3NetworkDlg_006428B4::vDestroy,method,"virtual H3NetworkDlg_006428B4::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_006428B4[0]"
+func,0x005d2440,H3NetworkDlg_006428B4::vDialogProc,method,"virtual H3NetworkDlg_006428B4::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_006428B4[9]"
+func,0x005d2ce0,H3NetworkDlg_006428F0::vDestroy,method,"virtual H3NetworkDlg_006428F0::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_006428F0[0]"
+func,0x005d2d80,H3NetworkDlg_006428F0::vDialogProc,method,"virtual H3NetworkDlg_006428F0::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_006428F0[9]"
+func,0x005d3a20,H3TownManager::processMessage,method,"virtual H3TownManager::processMessage (slot 2, name from H3Manager); in: H3TownManager[2]"
+func,0x005d6320,H3NetworkDlg_0064292C::vDestroy,method,"virtual H3NetworkDlg_0064292C::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_0064292C[0]"
+func,0x005d6ff0,H3NetworkDlg_0064292C::vDialogProc,method,"virtual H3NetworkDlg_0064292C::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_0064292C[9]"
+func,0x005d8060,H3NetworkDlg_00642968::vDestroy,method,"virtual H3NetworkDlg_00642968::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642968[0]"
+func,0x005d8310,H3NetworkDlg_00642968::vDialogProc,method,"virtual H3NetworkDlg_00642968::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642968[9]"
+func,0x005d8600,H3NetworkDlg_00642968::vShow,method,"virtual H3NetworkDlg_00642968::vShow (slot 1, name from H3NetworkDlg); in: H3NetworkDlg_00642968[1]"
+func,0x005d8650,H3NetworkDlg_00642968::vHide,method,"virtual H3NetworkDlg_00642968::vHide (slot 2, name from H3NetworkDlg); in: H3NetworkDlg_00642968[2]"
+func,0x005dd330,H3NetworkDlg_006429A4::vDestroy,method,"virtual H3NetworkDlg_006429A4::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_006429A4[0]"
+func,0x005dd760,H3NetworkDlg_006429A4::vDialogProc,method,"virtual H3NetworkDlg_006429A4::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_006429A4[9]"
+func,0x005e1e00,H3NetworkDlg_006429E0::vDestroy,method,"virtual H3NetworkDlg_006429E0::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_006429E0[0]"
+func,0x005e3e70,H3NetworkDlg_00642A1C::vDestroy,method,"virtual H3NetworkDlg_00642A1C::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642A1C[0]"
+func,0x005e5e70,H3NetworkDlg_00642A58::vDestroy,method,"virtual H3NetworkDlg_00642A58::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642A58[0]"
+func,0x005e83c0,H3NetworkDlg_00642A94::vDestroy,method,"virtual H3NetworkDlg_00642A94::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642A94[0]"
+func,0x005ea460,H3NetworkDlg_00642AD0::vDestroy,method,"virtual H3NetworkDlg_00642AD0::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642AD0[0]"
+func,0x005ed7c0,H3NetworkDlg_006429E0::vDialogProc,method,"virtual H3NetworkDlg_006429E0::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_006429E0[9]"
+func,0x005edd30,H3NetworkDlg_00642A1C::vDialogProc,method,"virtual H3NetworkDlg_00642A1C::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642A1C[9]"
+func,0x005ee1c0,H3NetworkDlg_00642A58::vDialogProc,method,"virtual H3NetworkDlg_00642A58::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642A58[9]"
+func,0x005ee740,H3NetworkDlg_00642A94::vDialogProc,method,"virtual H3NetworkDlg_00642A94::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642A94[9]"
+func,0x005ef070,H3NetworkDlg_00642AD0::vDialogProc,method,"virtual H3NetworkDlg_00642AD0::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642AD0[9]"
+func,0x005efc80,Class_00642B88::vfunc_13,method,virtual Class_00642B88::vfunc_13 (slot 13); in: Class_00642B88[13]
+func,0x005f0f50,H3NetworkDlg_00642BC0::vDestroy,method,"virtual H3NetworkDlg_00642BC0::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642BC0[0]"
+func,0x005f1210,H3NetworkDlg_00642BC0::vShowAndRun,method,"virtual H3NetworkDlg_00642BC0::vShowAndRun (slot 6, name from H3NetworkDlg); in: H3NetworkDlg_00642BC0[6]"
+func,0x005f15b0,H3NetworkDlg_00642BC0::vParentActivate_10,method,"virtual H3NetworkDlg_00642BC0::vParentActivate_10 (slot 4, name from H3NetworkDlg); in: H3NetworkDlg_00642BC0[4]"
+func,0x005f42e0,H3NetworkDlg_00642BFC::vDestroy,method,"virtual H3NetworkDlg_00642BFC::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642BFC[0]"
+func,0x005f5010,H3NetworkDlg_00642BFC::vDialogProc,method,"virtual H3NetworkDlg_00642BFC::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642BFC[9]"
+func,0x005fc4f0,H3NetworkDlg_00642C3C::vDestroy,method,"virtual H3NetworkDlg_00642C3C::vDestroy (slot 0, name from H3NetworkDlg); in: H3NetworkDlg_00642C3C[0]"
+func,0x005fd2d0,H3NetworkDlg_00642C3C::vDialogProc,method,"virtual H3NetworkDlg_00642C3C::vDialogProc (slot 9, name from H3NetworkDlg); in: H3NetworkDlg_00642C3C[9]"
+func,0x00600350,Class_00642D08::vfunc_2,method,virtual Class_00642D08::vfunc_2 (slot 2); in: Class_00642D08[2]
+func,0x00600360,Class_00642D08::vDestroy,method,virtual Class_00642D08::vDestroy (slot 0); in: Class_00642D08[0]
+func,0x006003b0,Class_00642D08::vfunc_1,method,virtual Class_00642D08::vfunc_1 (slot 1); in: Class_00642D08[1]
+func,0x00600440,Class_00642D08::vfunc_4,method,virtual Class_00642D08::vfunc_4 (slot 4); in: Class_00642D08[4]
+func,0x00600470,Class_00642D08::vfunc_3,method,virtual Class_00642D08::vfunc_3 (slot 3); in: Class_00642D08[3]
+func,0x006004a0,Class_00642D08::vfunc_7,method,virtual Class_00642D08::vfunc_7 (slot 7); in: Class_00642D08[7]
+func,0x006004c0,Class_00642D08::vfunc_6,method,virtual Class_00642D08::vfunc_6 (slot 6); in: Class_00642D08[6]
+func,0x006004e0,Class_00642D08::vfunc_8,method,virtual Class_00642D08::vfunc_8 (slot 8); in: Class_00642D08[8]
+func,0x00600510,Class_00642D08::vfunc_5,method,virtual Class_00642D08::vfunc_5 (slot 5); in: Class_00642D08[5]
+func,0x00600560,Class_00642D08::vfunc_9,method,virtual Class_00642D08::vfunc_9 (slot 9); in: Class_00642D08[9]
+func,0x00600580,Class_00642D08::vfunc_10,method,virtual Class_00642D08::vfunc_10 (slot 10); in: Class_00642D08[10]
+func,0x006029a0,H3WindowManager::start,method,"virtual H3WindowManager::start (slot 0, name from H3Manager); in: H3WindowManager[0]"
+func,0x00602ac0,H3WindowManager::stop,method,"virtual H3WindowManager::stop (slot 1, name from H3Manager); in: H3WindowManager[1]"
+func,0x00602b10,H3WindowManager::processMessage,method,"virtual H3WindowManager::processMessage (slot 2, name from H3Manager); in: H3WindowManager[2]"
+func,0x00603d34,Class_0063D5F8::vfunc_6,method,virtual Class_0063D5F8::vfunc_6 (slot 6); in: Class_0063D5F8[6]
+func,0x00603d3a,Class_0063D5F8::vfunc_5,method,virtual Class_0063D5F8::vfunc_5 (slot 5); in: Class_0063D5F8[5]
+func,0x00603d40,Class_0063D5F8::vfunc_4,method,virtual Class_0063D5F8::vfunc_4 (slot 4); in: Class_0063D5F8[4]
+func,0x00603d46,Class_0063D5F8::vfunc_3,method,virtual Class_0063D5F8::vfunc_3 (slot 3); in: Class_0063D5F8[3]
+func,0x00603d4c,Class_0063D5F8::vfunc_2,method,virtual Class_0063D5F8::vfunc_2 (slot 2); in: Class_0063D5F8[2]
+func,0x00603d52,Class_0063D5F8::vfunc_1,method,virtual Class_0063D5F8::vfunc_1 (slot 1); in: Class_0063D5F8[1]
+func,0x00603d58,Class_0063D620::vfunc_6,method,virtual Class_0063D620::vfunc_6 (slot 6); in: Class_0063D620[6]
+func,0x00603d5e,Class_0063D620::vfunc_5,method,virtual Class_0063D620::vfunc_5 (slot 5); in: Class_0063D620[5]
+func,0x00603d64,Class_0063D620::vfunc_4,method,virtual Class_0063D620::vfunc_4 (slot 4); in: Class_0063D620[4]
+func,0x00603d6a,Class_0063D620::vfunc_3,method,virtual Class_0063D620::vfunc_3 (slot 3); in: Class_0063D620[3]
+func,0x00603d70,Class_0063D620::vfunc_2,method,virtual Class_0063D620::vfunc_2 (slot 2); in: Class_0063D620[2]
+func,0x00603d76,Class_0063D620::vfunc_1,method,virtual Class_0063D620::vfunc_1 (slot 1); in: Class_0063D620[1]
+func,0x0060a232,Class_00644584::vfunc_2,method,virtual Class_00644584::vfunc_2 (slot 2); in: Class_00644584[2]
+func,0x0060a24f,Class_00644584::vDestroy,method,virtual Class_00644584::vDestroy (slot 0); in: Class_00644584[0]
+func,0x0060a3f9,Class_006445E4::vfunc_2,method,virtual Class_006445E4::vfunc_2 (slot 2); in: Class_006445E4[2]
+func,0x0060a416,Class_006445E4::vDestroy,method,virtual Class_006445E4::vDestroy (slot 0); in: Class_006445E4[0]
+func,0x0060a693,Class_00644658::vfunc_1,method,virtual Class_00644658::vfunc_1 (slot 1); in: Class_00644658[1]
+func,0x0060a7fc,Class_00644658::vfunc_2,method,virtual Class_00644658::vfunc_2 (slot 2); in: Class_00644658[2]
+func,0x0060a845,Class_00644658::vfunc_4,method,virtual Class_00644658::vfunc_4 (slot 4); in: Class_00644658[4]
+func,0x0060a890,Class_00644658::vfunc_8,method,virtual Class_00644658::vfunc_8 (slot 8); in: Class_00644658[8]
+func,0x0060a9ce,Class_00644658::vfunc_9,method,virtual Class_00644658::vfunc_9 (slot 9); in: Class_00644658[9]
+func,0x0060aee1,Class_006446E0::vDestroy,method,virtual Class_006446E0::vDestroy (slot 0); in: Class_006446E0[0]
+func,0x0060cb4b,Class_00644890::vfunc_4,method,virtual Class_00644890::vfunc_4 (slot 4); in: Class_00644890[4]
+func,0x0060cb50,Class_00644890::vfunc_5,method,virtual Class_00644890::vfunc_5 (slot 5); in: Class_00644890[5]
+func,0x0060cc80,Class_00644890::vfunc_8,method,virtual Class_00644890::vfunc_8 (slot 8); in: Class_00644890[8]
+func,0x0060cca4,Class_00644890::vfunc_9,method,virtual Class_00644890::vfunc_9 (slot 9); in: Class_00644890[9]
+func,0x0060ccc8,Class_00644890::vfunc_10,method,virtual Class_00644890::vfunc_10 (slot 10); in: Class_00644890[10]
+func,0x0060cd40,Class_00644858::vfunc_1,method,virtual Class_00644858::vfunc_1 (slot 1); in: Class_00644858[1]
+func,0x0060ce88,Class_00644858::vfunc_2,method,virtual Class_00644858::vfunc_2 (slot 2); in: Class_00644858[2]
+func,0x0060cf3f,Class_00644858::vfunc_4,method,virtual Class_00644858::vfunc_4 (slot 4); in: Class_00644858[4]
+func,0x0060cf6d,Class_00644858::vfunc_5,method,virtual Class_00644858::vfunc_5 (slot 5); in: Class_00644858[5]
+func,0x0060d08b,Class_00644858::vfunc_8,method,virtual Class_00644858::vfunc_8 (slot 8); in: Class_00644858[8]
+func,0x0060d0fa,Class_00644858::vfunc_9,method,virtual Class_00644858::vfunc_9 (slot 9); in: Class_00644858[9]
+func,0x0060d1a9,Class_00644858::vfunc_10,method,virtual Class_00644858::vfunc_10 (slot 10); in: Class_00644858[10]
+func,0x0060d1d7,Class_00644858::vfunc_11,method,virtual Class_00644858::vfunc_11 (slot 11); in: Class_00644858[11]
+func,0x0060d20f,Class_00644840::vDestroy,method,virtual Class_00644840::vDestroy (slot 0); in: Class_00644840[0]
+func,0x0060d24a,Class_00644890::vDestroy,method,virtual Class_00644890::vDestroy (slot 0); in: Class_00644890[0]
+func,0x0060d266,Class_00644858::vDestroy,method,virtual Class_00644858::vDestroy (slot 0); in: Class_00644858[0]
+func,0x0060d4e6,Class_006448DC::vfunc_2,method,virtual Class_006448DC::vfunc_2 (slot 2); in: Class_006448DC[2]
+func,0x0060d503,Class_006448DC::vDestroy,method,virtual Class_006448DC::vDestroy (slot 0); in: Class_006448DC[0]
+func,0x0060da9c,Class_006448EC::vfunc_4,method,virtual Class_006448EC::vfunc_4 (slot 4); in: Class_006448EC[4]
+func,0x0060db1e,Class_006448EC::vfunc_5,method,virtual Class_006448EC::vfunc_5 (slot 5); in: Class_006448EC[5]
+func,0x0060dbf1,Class_006448EC::vfunc_6,method,virtual Class_006448EC::vfunc_6 (slot 6); in: Class_006448EC[6]
+func,0x0060dc40,Class_006448EC::vfunc_1,method,virtual Class_006448EC::vfunc_1 (slot 1); in: Class_006448EC[1]
+func,0x0060dc4a,Class_00644A40::vfunc_2,method,virtual Class_00644A40::vfunc_2 (slot 2); in: Class_00644A40[2]
+func,0x0060dc71,Class_00644A40::vfunc_1,method,virtual Class_00644A40::vfunc_1 (slot 1); in: Class_00644A40[1]
+func,0x0060dcb0,Class_00644A40::vfunc_3,method,virtual Class_00644A40::vfunc_3 (slot 3); in: Class_00644A40[3]
+func,0x0060dcdc,Class_00644A40::vfunc_4,method,virtual Class_00644A40::vfunc_4 (slot 4); in: Class_00644A40[4]
+func,0x0060dd08,Class_00644A40::vfunc_6,method,virtual Class_00644A40::vfunc_6 (slot 6); in: Class_00644A40[6]
+func,0x0060dd39,Class_00644A40::vfunc_5,method,virtual Class_00644A40::vfunc_5 (slot 5); in: Class_00644A40[5]
+func,0x0060dd66,Class_00644A40::vfunc_8,method,virtual Class_00644A40::vfunc_8 (slot 8); in: Class_00644A40[8]
+func,0x0060dd97,Class_00644A40::vfunc_7,method,virtual Class_00644A40::vfunc_7 (slot 7); in: Class_00644A40[7]
+func,0x0060ddc4,Class_00644A40::vfunc_10,method,virtual Class_00644A40::vfunc_10 (slot 10); in: Class_00644A40[10]
+func,0x0060ddd3,Class_00644A40::vfunc_9,method,virtual Class_00644A40::vfunc_9 (slot 9); in: Class_00644A40[9]
+func,0x0060de00,Class_00644A40::vfunc_12,method,virtual Class_00644A40::vfunc_12 (slot 12); in: Class_00644A40[12]
+func,0x0060de0d,Class_00644A40::vfunc_11,method,virtual Class_00644A40::vfunc_11 (slot 11); in: Class_00644A40[11]
+func,0x0060de39,Class_0064490C::vfunc_1,method,virtual Class_0064490C::vfunc_1 (slot 1); in: Class_0064490C[1]
+func,0x0060df15,Class_00644A14::vfunc_9,method,virtual Class_00644A14::vfunc_9 (slot 9); in: Class_00644A14[9]
+func,0x0060e0bf,Class_00644A14::vfunc_8,method,virtual Class_00644A14::vfunc_8 (slot 8); in: Class_00644A14[8]
+func,0x0060e18b,Class_00644A14::vfunc_7,method,virtual Class_00644A14::vfunc_7 (slot 7); in: Class_00644A14[7]
+func,0x0060e253,Class_00644A14::vfunc_6,method,virtual Class_00644A14::vfunc_6 (slot 6); in: Class_00644A14[6]
+func,0x0060e301,Class_00644A14::vfunc_5,method,virtual Class_00644A14::vfunc_5 (slot 5); in: Class_00644A14[5]
+func,0x0060e3af,Class_00644A14::vfunc_4,method,virtual Class_00644A14::vfunc_4 (slot 4); in: Class_00644A14[4]
+func,0x0060e459,Class_00644A14::vfunc_3,method,virtual Class_00644A14::vfunc_3 (slot 3); in: Class_00644A14[3]
+func,0x0060e503,Class_00644A14::vfunc_2,method,virtual Class_00644A14::vfunc_2 (slot 2); in: Class_00644A14[2]
+func,0x0060e5ad,Class_00644A14::vfunc_1,method,virtual Class_00644A14::vfunc_1 (slot 1); in: Class_00644A14[1]
+func,0x0060e6ab,Class_006449F4::vfunc_6,method,virtual Class_006449F4::vfunc_6 (slot 6); in: Class_006449F4[6]
+func,0x0060e85e,Class_006449F4::vfunc_5,method,virtual Class_006449F4::vfunc_5 (slot 5); in: Class_006449F4[5]
+func,0x0060e8b6,Class_006449F4::vfunc_4,method,virtual Class_006449F4::vfunc_4 (slot 4); in: Class_006449F4[4]
+func,0x0060e90e,Class_006449F4::vfunc_3,method,virtual Class_006449F4::vfunc_3 (slot 3); in: Class_006449F4[3]
+func,0x0060e98c,Class_006449F4::vfunc_2,method,virtual Class_006449F4::vfunc_2 (slot 2); in: Class_006449F4[2]
+func,0x0060ea0a,Class_006449F4::vfunc_1,method,virtual Class_006449F4::vfunc_1 (slot 1); in: Class_006449F4[1]
+func,0x0060eb4d,Class_006449C4::vfunc_1,method,virtual Class_006449C4::vfunc_1 (slot 1); in: Class_006449C4[1]
+func,0x0060eb90,Class_006449C4::vfunc_2,method,virtual Class_006449C4::vfunc_2 (slot 2); in: Class_006449C4[2]
+func,0x0060ec67,Class_006449C4::vfunc_3,method,virtual Class_006449C4::vfunc_3 (slot 3); in: Class_006449C4[3]
+func,0x0060ec89,Class_006449B0::vfunc_2,method,virtual Class_006449B0::vfunc_2 (slot 2); in: Class_006449B0[2]
+func,0x0060ecfa,Class_006449A0::vfunc_2,method,virtual Class_006449A0::vfunc_2 (slot 2); in: Class_006449A0[2]
+func,0x0060ee2f,Class_006449A0::vfunc_1,method,virtual Class_006449A0::vfunc_1 (slot 1); in: Class_006449A0[1]
+func,0x0060eeb9,Class_00644990::vfunc_2,method,virtual Class_00644990::vfunc_2 (slot 2); in: Class_00644990[2]
+func,0x0060efed,Class_00644990::vfunc_1,method,virtual Class_00644990::vfunc_1 (slot 1); in: Class_00644990[1]
+func,0x0060f1ae,Class_00644918::vfunc_2,method,virtual Class_00644918::vfunc_2 (slot 2); in: Class_00644918[2]
+func,0x0060f272,Class_00644918::vfunc_3,method,virtual Class_00644918::vfunc_3 (slot 3); in: Class_00644918[3]
+func,0x0060f3a3,Class_00644918::vfunc_4,method,virtual Class_00644918::vfunc_4 (slot 4); in: Class_00644918[4]
+func,0x0060f3e1,Class_00644918::vfunc_5,method,virtual Class_00644918::vfunc_5 (slot 5); in: Class_00644918[5]
+func,0x0060f41f,Class_00644918::vfunc_6,method,virtual Class_00644918::vfunc_6 (slot 6); in: Class_00644918[6]
+func,0x0060f485,Class_00644A40::vDestroy,method,virtual Class_00644A40::vDestroy (slot 0); in: Class_00644A40[0]
+func,0x0060f4c1,Class_0064490C::vDestroy,method,virtual Class_0064490C::vDestroy (slot 0); in: Class_0064490C[0]
+func,0x0060f4f7,Class_006449D8::vDestroy,method,virtual Class_006449D8::vDestroy (slot 0); in: Class_006449D8[0]
+func,0x0060f53f,Class_006449B0::vDestroy,method,virtual Class_006449B0::vDestroy (slot 0); in: Class_006449B0[0]
+func,0x0060f5b6,Class_00644918::vDestroy,method,virtual Class_00644918::vDestroy (slot 0); in: Class_00644918[0]
+func,0x0060f62e,Class_00644AA4::vDestroy,method,virtual Class_00644AA4::vDestroy (slot 0); in: Class_00644AA4[0]
+func,0x006138b3,Class_00644CD0::vfunc_1,method,virtual Class_00644CD0::vfunc_1 (slot 1); in: Class_00644CD0[1]
+func,0x006138f1,Class_00644CD0::vfunc_2,method,virtual Class_00644CD0::vfunc_2 (slot 2); in: Class_00644CD0[2]
+func,0x006139c0,Class_00644CD0::vfunc_3,method,virtual Class_00644CD0::vfunc_3 (slot 3); in: Class_00644CD0[3]
+func,0x006139e6,Class_00644CBC::vfunc_2,method,virtual Class_00644CBC::vfunc_2 (slot 2); in: Class_00644CBC[2]
+func,0x00613a57,Class_00644CAC::vfunc_2,method,virtual Class_00644CAC::vfunc_2 (slot 2); in: Class_00644CAC[2]
+func,0x00613b85,Class_00644CAC::vfunc_1,method,virtual Class_00644CAC::vfunc_1 (slot 1); in: Class_00644CAC[1]
+func,0x00613c0f,Class_00644C9C::vfunc_2,method,virtual Class_00644C9C::vfunc_2 (slot 2); in: Class_00644C9C[2]
+func,0x00613d39,Class_00644C9C::vfunc_1,method,virtual Class_00644C9C::vfunc_1 (slot 1); in: Class_00644C9C[1]
+func,0x00613f07,Class_00644C24::vfunc_2,method,virtual Class_00644C24::vfunc_2 (slot 2); in: Class_00644C24[2]
+func,0x00613fb8,Class_00644C24::vfunc_3,method,virtual Class_00644C24::vfunc_3 (slot 3); in: Class_00644C24[3]
+func,0x006140cd,Class_00644C24::vfunc_4,method,virtual Class_00644C24::vfunc_4 (slot 4); in: Class_00644C24[4]
+func,0x0061410b,Class_00644C24::vfunc_5,method,virtual Class_00644C24::vfunc_5 (slot 5); in: Class_00644C24[5]
+func,0x00614149,Class_00644C24::vfunc_6,method,virtual Class_00644C24::vfunc_6 (slot 6); in: Class_00644C24[6]
+func,0x006141af,Class_00644C18::vfunc_1,method,virtual Class_00644C18::vfunc_1 (slot 1); in: Class_00644C18[1]
+func,0x00614288,Class_00644CBC::vDestroy,method,virtual Class_00644CBC::vDestroy (slot 0); in: Class_00644CBC[0]
+func,0x006142e3,Class_00644C24::vDestroy,method,virtual Class_00644C24::vDestroy (slot 0); in: Class_00644C24[0]
+func,0x00614322,Class_00644C18::vDestroy,method,virtual Class_00644C18::vDestroy (slot 0); in: Class_00644C18[0]
+func,0x00614391,Class_00644CE4::vDestroy,method,virtual Class_00644CE4::vDestroy (slot 0); in: Class_00644CE4[0]
+func,0x00616516,Class_00644D10::vDestroy,method,virtual Class_00644D10::vDestroy (slot 0); in: Class_00644D10[0]
+func,0x00616ae1,Class_00644D18::vDestroy,method,virtual Class_00644D18::vDestroy (slot 0); in: Class_00644D18[0]
+func,0x00616b9a,Class_00644D18::vfunc_1,method,virtual Class_00644D18::vfunc_1 (slot 1); in: Class_0063D724[1] Class_00644790[1] Class_006448DC[1] Class_00644D18[1]
+func,0x00401510,H3AdventureMgrDlg::H3AdventureMgrDlg,ctor,constructor of H3AdventureMgrDlg (writes its vfptr 0x006395c4 last)
+func,0x00402b10,H3AdventureMgrDlg::~H3AdventureMgrDlg,dtor,"destructor of H3AdventureMgrDlg (writes its vfptr 0x006395c4 first, base vfptr later)"
+func,0x00404660,Class_006445A4::~Class_006445A4,dtor,"destructor of Class_006445A4 (writes its vfptr 0x006445a4 first, base vfptr later)"
+func,0x00405180,H3NetworkDlg_006395F0::H3NetworkDlg_006395F0,ctor,constructor of H3NetworkDlg_006395F0 (writes its vfptr 0x006395f0 last)
+func,0x00405670,H3NetworkDlg_006395F0::~H3NetworkDlg_006395F0,dtor,"destructor of H3NetworkDlg_006395F0 (writes its vfptr 0x006395f0 first, base vfptr later)"
+func,0x00406da0,H3AdventureManager::H3AdventureManager,ctor,constructor of H3AdventureManager (writes its vfptr 0x00639658 last)
+func,0x0041b0d0,H3NetworkDlg::H3NetworkDlg,ctor,constructor of H3NetworkDlg (writes its vfptr 0x00639688 last)
+func,0x0041b1b0,H3NetworkDlg::~H3NetworkDlg,dtor,"destructor of H3NetworkDlg (writes its vfptr 0x00639688 first, base vfptr later)"
+func,0x0041bf60,Class_00644628::~Class_00644628,dtor,"destructor of Class_00644628 (writes its vfptr 0x00644628 first, base vfptr later)"
+func,0x004323d0,Class_0063A690::~Class_0063A690,dtor,"destructor of Class_0063A690 (writes its vfptr 0x0063a690 first, base vfptr later)"
+func,0x00432410,Class_0063A6A0::Class_0063A6A0,ctor,constructor of Class_0063A6A0 (writes its vfptr 0x0063a6a0 last)
+func,0x00449cf0,H3NetworkDlg_0063A8D8::H3NetworkDlg_0063A8D8,ctor,constructor of H3NetworkDlg_0063A8D8 (writes its vfptr 0x0063a8d8 last)
+func,0x0044a380,H3NetworkDlg_0063A8D8::~H3NetworkDlg_0063A8D8,dtor,"destructor of H3NetworkDlg_0063A8D8 (writes its vfptr 0x0063a8d8 first, base vfptr later)"
+func,0x0044dad0,H3Manager::H3Manager,ctor,constructor of H3Manager (writes its vfptr 0x0063a99c last)
+func,0x0044e510,H3LoadedPcx16::H3LoadedPcx16,ctor,constructor of H3LoadedPcx16 (writes its vfptr 0x0063a9a8 last)
+func,0x0044e5f0,H3LoadedPcx16::H3LoadedPcx16,ctor,constructor of H3LoadedPcx16 (writes its vfptr 0x0063a9a8 last)
+func,0x0044e6a0,H3LoadedPcx16::~H3LoadedPcx16,dtor,"destructor of H3LoadedPcx16 (writes its vfptr 0x0063a9a8 first, base vfptr later)"
+func,0x0044f2f0,H3LoadedPcx24::H3LoadedPcx24,ctor,constructor of H3LoadedPcx24 (writes its vfptr 0x0063a9d4 last)
+func,0x0044f3a0,H3LoadedPcx24::~H3LoadedPcx24,dtor,"destructor of H3LoadedPcx24 (writes its vfptr 0x0063a9d4 first, base vfptr later)"
+func,0x0044fc00,H3LoadedPcx::H3LoadedPcx,ctor,constructor of H3LoadedPcx (writes its vfptr 0x0063a9f4 last)
+func,0x0044fcd0,H3LoadedPcx::~H3LoadedPcx,dtor,"destructor of H3LoadedPcx (writes its vfptr 0x0063a9f4 first, base vfptr later)"
+func,0x004500c0,H3DlgTransparentItem::H3DlgTransparentItem,ctor,constructor of H3DlgTransparentItem (writes its vfptr 0x0063aa04 last)
+func,0x00450100,H3DlgTransparentItem::~H3DlgTransparentItem,dtor,"destructor of H3DlgTransparentItem (writes its vfptr 0x0063aa04 first, base vfptr later)"
+func,0x004502f0,H3DlgFrame::H3DlgFrame,ctor,constructor of H3DlgFrame (writes its vfptr 0x0063aa3c last)
+func,0x00450390,H3DlgTransparentItem::~H3DlgTransparentItem,dtor,"destructor of H3DlgTransparentItem (writes its vfptr 0x0063aa04 first, base vfptr later)"
+func,0x00450490,H3DlgPcx::H3DlgPcx,ctor,constructor of H3DlgPcx (writes its vfptr 0x0063aa74 last)
+func,0x00450550,H3DlgPcx::~H3DlgPcx,dtor,"destructor of H3DlgPcx (writes its vfptr 0x0063aa74 first, base vfptr later)"
+func,0x00450850,H3DlgPcx16::H3DlgPcx16,ctor,constructor of H3DlgPcx16 (writes its vfptr 0x0063aaac last)
+func,0x00450910,H3DlgPcx16::~H3DlgPcx16,dtor,"destructor of H3DlgPcx16 (writes its vfptr 0x0063aaac first, base vfptr later)"
+func,0x00450f10,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x00450f90,H3DlgBasePanel_0063AAEC::H3DlgBasePanel_0063AAEC,ctor,constructor of H3DlgBasePanel_0063AAEC (writes its vfptr 0x0063aaec last)
+func,0x004512e0,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x004513e0,H3DlgBasePanel_0063AAFC::H3DlgBasePanel_0063AAFC,ctor,constructor of H3DlgBasePanel_0063AAFC (writes its vfptr 0x0063aafc last)
+func,0x00451960,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x004519e0,H3DlgBasePanel_0063AB04::H3DlgBasePanel_0063AB04,ctor,constructor of H3DlgBasePanel_0063AB04 (writes its vfptr 0x0063ab04 last)
+func,0x00451bf0,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x00451c70,H3DlgBasePanel_0063AB0C::H3DlgBasePanel_0063AB0C,ctor,constructor of H3DlgBasePanel_0063AB0C (writes its vfptr 0x0063ab0c last)
+func,0x00452330,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x004523b0,H3DlgBasePanel_0063AB14::H3DlgBasePanel_0063AB14,ctor,constructor of H3DlgBasePanel_0063AB14 (writes its vfptr 0x0063ab14 last)
+func,0x00452cc0,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x00452d40,H3DlgBasePanel_0063AB1C::H3DlgBasePanel_0063AB1C,ctor,constructor of H3DlgBasePanel_0063AB1C (writes its vfptr 0x0063ab1c last)
+func,0x00453390,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x00453410,H3DlgBasePanel_0063AB24::H3DlgBasePanel_0063AB24,ctor,constructor of H3DlgBasePanel_0063AB24 (writes its vfptr 0x0063ab24 last)
+func,0x00453830,H3DlgBasePanel_0063AAE4::~H3DlgBasePanel_0063AAE4,dtor,"destructor of H3DlgBasePanel_0063AAE4 (writes its vfptr 0x0063aae4 first, base vfptr later)"
+func,0x00453e30,Class_00644790::~Class_00644790,dtor,"destructor of Class_00644790 (writes its vfptr 0x00644790 first, base vfptr later)"
+func,0x00453e90,Class_00644790::Class_00644790,ctor,constructor of Class_00644790 (writes its vfptr 0x00644790 last)
+func,0x00454100,Class_006446C8::~Class_006446C8,dtor,"destructor of Class_006446C8 (writes its vfptr 0x006446c8 first, base vfptr later)"
+func,0x00454110,Class_00644690::Class_00644690,ctor,constructor of Class_00644690 (writes its vfptr 0x00644690 last)
+func,0x004541c0,Class_00644690::~Class_00644690,dtor,"destructor of Class_00644690 (writes its vfptr 0x00644690 first, base vfptr later)"
+func,0x004548a0,Class_0064472C::Class_0064472C,ctor,constructor of Class_0064472C (writes its vfptr 0x0064472c last)
+func,0x00454bd0,Class_00644790::Class_00644790,ctor,constructor of Class_00644790 (writes its vfptr 0x00644790 last)
+func,0x004559e0,Class_00644710::Class_00644710,ctor,constructor of Class_00644710 (writes its vfptr 0x00644710 last)
+func,0x00455db0,Class_00644710::~Class_00644710,dtor,"destructor of Class_00644710 (writes its vfptr 0x00644710 first, base vfptr later)"
+func,0x004560b0,H3DlgDefButton::H3DlgDefButton,ctor,constructor of H3DlgDefButton (writes its vfptr 0x0063ab34 last)
+func,0x004562b0,H3DlgDefButton::~H3DlgDefButton,dtor,"destructor of H3DlgDefButton (writes its vfptr 0x0063ab34 first, base vfptr later)"
+func,0x00456c10,H3DlgCaptionButton::H3DlgCaptionButton,ctor,constructor of H3DlgCaptionButton (writes its vfptr 0x0063ab68 last)
+func,0x00456db0,H3DlgCaptionButton::~H3DlgCaptionButton,dtor,"destructor of H3DlgCaptionButton (writes its vfptr 0x0063ab68 first, base vfptr later)"
+func,0x00456ef0,H3DlgCustomButton::H3DlgCustomButton,ctor,constructor of H3DlgCustomButton (writes its vfptr 0x0063ab9c last)
+func,0x00456f70,H3DlgDefButton::~H3DlgDefButton,dtor,"destructor of H3DlgDefButton (writes its vfptr 0x0063ab34 first, base vfptr later)"
+func,0x00457080,H3BaseDlg_0063ABE8::H3BaseDlg_0063ABE8,ctor,constructor of H3BaseDlg_0063ABE8 (writes its vfptr 0x0063abe8 last)
+func,0x00457380,H3BaseDlg_0063ABE8::~H3BaseDlg_0063ABE8,dtor,"destructor of H3BaseDlg_0063ABE8 (writes its vfptr 0x0063abe8 first, base vfptr later)"
+func,0x004591b0,H3BaseDlg_0063AC0C::H3BaseDlg_0063AC0C,ctor,constructor of H3BaseDlg_0063AC0C (writes its vfptr 0x0063ac0c last)
+func,0x0045b0a0,H3BaseDlg_0063AC0C::~H3BaseDlg_0063AC0C,dtor,"destructor of H3BaseDlg_0063AC0C (writes its vfptr 0x0063ac0c first, base vfptr later)"
+func,0x0045ebd0,H3BaseDlg_0063AC84::H3BaseDlg_0063AC84,ctor,constructor of H3BaseDlg_0063AC84 (writes its vfptr 0x0063ac84 last)
+func,0x0045f3a0,H3BaseDlg_0063AC84::~H3BaseDlg_0063AC84,dtor,"destructor of H3BaseDlg_0063AC84 (writes its vfptr 0x0063ac84 first, base vfptr later)"
+func,0x004628f0,H3CombatManager::H3CombatManager,ctor,constructor of H3CombatManager (writes its vfptr 0x0063c3c8 last)
+func,0x0046b7c0,H3DlgBasePanel_0063C3F0::H3DlgBasePanel_0063C3F0,ctor,constructor of H3DlgBasePanel_0063C3F0 (writes its vfptr 0x0063c3f0 last)
+func,0x0046bd60,H3DlgBasePanel_0063C3F0::~H3DlgBasePanel_0063C3F0,dtor,"destructor of H3DlgBasePanel_0063C3F0 (writes its vfptr 0x0063c3f0 first, base vfptr later)"
+func,0x0046bde0,H3DlgBasePanel_0063C400::H3DlgBasePanel_0063C400,ctor,constructor of H3DlgBasePanel_0063C400 (writes its vfptr 0x0063c400 last)
+func,0x0046c080,H3DlgBasePanel_0063C3F0::~H3DlgBasePanel_0063C3F0,dtor,"destructor of H3DlgBasePanel_0063C3F0 (writes its vfptr 0x0063c3f0 first, base vfptr later)"
+func,0x0046c200,H3DlgBasePanel_0063C410::H3DlgBasePanel_0063C410,ctor,constructor of H3DlgBasePanel_0063C410 (writes its vfptr 0x0063c410 last)
+func,0x0046c3c0,H3DlgBasePanel_0063C3F0::~H3DlgBasePanel_0063C3F0,dtor,"destructor of H3DlgBasePanel_0063C3F0 (writes its vfptr 0x0063c3f0 first, base vfptr later)"
+func,0x0046c520,H3DlgBasePanel_0063C420::H3DlgBasePanel_0063C420,ctor,constructor of H3DlgBasePanel_0063C420 (writes its vfptr 0x0063c420 last)
+func,0x0046cd50,H3DlgBasePanel_0063C420::~H3DlgBasePanel_0063C420,dtor,"destructor of H3DlgBasePanel_0063C420 (writes its vfptr 0x0063c420 first, base vfptr later)"
+func,0x0046d060,H3DlgBasePanel_0063C424::H3DlgBasePanel_0063C424,ctor,constructor of H3DlgBasePanel_0063C424 (writes its vfptr 0x0063c424 last)
+func,0x0046dd70,H3DlgBasePanel_0063C424::~H3DlgBasePanel_0063C424,dtor,"destructor of H3DlgBasePanel_0063C424 (writes its vfptr 0x0063c424 first, base vfptr later)"
+func,0x0046e560,H3BattleOptionsDlg::H3BattleOptionsDlg,ctor,constructor of H3BattleOptionsDlg (writes its vfptr 0x0063c428 last)
+func,0x0046f8b0,H3BattleOptionsDlg::~H3BattleOptionsDlg,dtor,"destructor of H3BattleOptionsDlg (writes its vfptr 0x0063c428 first, base vfptr later)"
+func,0x00470480,H3BaseDlg_0063C44C::H3BaseDlg_0063C44C,ctor,constructor of H3BaseDlg_0063C44C (writes its vfptr 0x0063c44c last)
+func,0x00471c20,H3BaseDlg_0063C44C::~H3BaseDlg_0063C44C,dtor,"destructor of H3BaseDlg_0063C44C (writes its vfptr 0x0063c44c first, base vfptr later)"
+func,0x00472380,H3BaseDlg_0063C508::H3BaseDlg_0063C508,ctor,constructor of H3BaseDlg_0063C508 (writes its vfptr 0x0063c508 last)
+func,0x00472aa0,H3BaseDlg_0063C508::~H3BaseDlg_0063C508,dtor,"destructor of H3BaseDlg_0063C508 (writes its vfptr 0x0063c508 first, base vfptr later)"
+func,0x0047b8c0,H3ResourceItem_0063C690::H3ResourceItem_0063C690,ctor,constructor of H3ResourceItem_0063C690 (writes its vfptr 0x0063c690 last)
+func,0x0047b9e0,H3ResourceItem_0063C690::~H3ResourceItem_0063C690,dtor,"destructor of H3ResourceItem_0063C690 (writes its vfptr 0x0063c690 first, base vfptr later)"
+func,0x0047c250,H3ResourceItem_0063C69C::H3ResourceItem_0063C69C,ctor,constructor of H3ResourceItem_0063C69C (writes its vfptr 0x0063c69c last)
+func,0x0047c300,H3ResourceItem_0063C69C::H3ResourceItem_0063C69C,ctor,constructor of H3ResourceItem_0063C69C (writes its vfptr 0x0063c69c last)
+func,0x0047c3d0,H3ResourceItem_0063C69C::~H3ResourceItem_0063C69C,dtor,"destructor of H3ResourceItem_0063C69C (writes its vfptr 0x0063c69c first, base vfptr later)"
+func,0x00482750,H3BaseDlg_0063C6DC::H3BaseDlg_0063C6DC,ctor,constructor of H3BaseDlg_0063C6DC (writes its vfptr 0x0063c6dc last)
+func,0x00482eb0,H3BaseDlg_0063C6DC::~H3BaseDlg_0063C6DC,dtor,"destructor of H3BaseDlg_0063C6DC (writes its vfptr 0x0063c6dc first, base vfptr later)"
+func,0x00485220,H3CmpStartingBonusOption::~H3CmpStartingBonusOption,dtor,"destructor of H3CmpStartingBonusOption (writes its vfptr 0x0063c96c first, base vfptr later)"
+func,0x004854f0,Class_0063C918::~Class_0063C918,dtor,"destructor of Class_0063C918 (writes its vfptr 0x0063c918 first, base vfptr later)"
+func,0x00488530,H3CmpStartingHeroOption::H3CmpStartingHeroOption,ctor,constructor of H3CmpStartingHeroOption (writes its vfptr 0x0063caec last)
+func,0x004885c0,H3CmpStartingOptionsBase::~H3CmpStartingOptionsBase,dtor,"destructor of H3CmpStartingOptionsBase (writes its vfptr 0x0063c938 first, base vfptr later)"
+func,0x004885f0,H3CmpStartingOptionsBase::~H3CmpStartingOptionsBase,dtor,"destructor of H3CmpStartingOptionsBase (writes its vfptr 0x0063c938 first, base vfptr later)"
+func,0x0048be50,Class_006447F8::~Class_006447F8,dtor,"destructor of Class_006447F8 (writes its vfptr 0x006447f8 first, base vfptr later)"
+func,0x0048e920,Class_006446F0::Class_006446F0,ctor,constructor of Class_006446F0 (writes its vfptr 0x006446f0 last)
+func,0x0048ea20,Class_006446E8::~Class_006446E8,dtor,"destructor of Class_006446E8 (writes its vfptr 0x006446e8 first, base vfptr later)"
+func,0x0048fb90,H3BaseDlg_0063CB20::H3BaseDlg_0063CB20,ctor,constructor of H3BaseDlg_0063CB20 (writes its vfptr 0x0063cb20 last)
+func,0x0048fc30,H3BaseDlg_0063CB20::H3BaseDlg_0063CB20,ctor,constructor of H3BaseDlg_0063CB20 (writes its vfptr 0x0063cb20 last)
+func,0x0048fc60,H3BaseDlg_0063CB20::~H3BaseDlg_0063CB20,dtor,"destructor of H3BaseDlg_0063CB20 (writes its vfptr 0x0063cb20 first, base vfptr later)"
+func,0x00490540,H3BaseDlg_0063CB20::~H3BaseDlg_0063CB20,dtor,"destructor of H3BaseDlg_0063CB20 (writes its vfptr 0x0063cb20 first, base vfptr later)"
+func,0x004905b0,H3BaseDlg_0063CB48::H3BaseDlg_0063CB48,ctor,constructor of H3BaseDlg_0063CB48 (writes its vfptr 0x0063cb48 last)
+func,0x004914c0,H3NetworkDlg_0063CB7C::H3NetworkDlg_0063CB7C,ctor,constructor of H3NetworkDlg_0063CB7C (writes its vfptr 0x0063cb7c last)
+func,0x00491660,H3NetworkDlg_0063CB7C::~H3NetworkDlg_0063CB7C,dtor,"destructor of H3NetworkDlg_0063CB7C (writes its vfptr 0x0063cb7c first, base vfptr later)"
+func,0x004918c0,H3NetworkDlg_0063CBB8::H3NetworkDlg_0063CBB8,ctor,constructor of H3NetworkDlg_0063CBB8 (writes its vfptr 0x0063cbb8 last)
+func,0x00491a60,H3NetworkDlg_0063CBB8::~H3NetworkDlg_0063CBB8,dtor,"destructor of H3NetworkDlg_0063CBB8 (writes its vfptr 0x0063cbb8 first, base vfptr later)"
+func,0x00498640,Class_0063CD00::Class_0063CD00,ctor,constructor of Class_0063CD00 (writes its vfptr 0x0063cd00 last)
+func,0x00498700,Class_0063CD00::~Class_0063CD00,dtor,"destructor of Class_0063CD00 (writes its vfptr 0x0063cd00 first, base vfptr later)"
+func,0x00499eb0,Class_00639B94::Class_00639B94,ctor,constructor of Class_00639B94 (writes its vfptr 0x00639b94 last)
+func,0x0049b790,Class_0063CE54::~Class_0063CE54,dtor,"destructor of Class_0063CE54 (writes its vfptr 0x0063ce54 first, base vfptr later)"
+func,0x0049b9a0,Class_0063CE54::~Class_0063CE54,dtor,"destructor of Class_0063CE54 (writes its vfptr 0x0063ce54 first, base vfptr later)"
+func,0x004b4ea0,H3ResourceItem_0063D5D4::H3ResourceItem_0063D5D4,ctor,constructor of H3ResourceItem_0063D5D4 (writes its vfptr 0x0063d5d4 last)
+func,0x004b4f40,H3ResourceItem_0063D5D4::~H3ResourceItem_0063D5D4,dtor,"destructor of H3ResourceItem_0063D5D4 (writes its vfptr 0x0063d5d4 first, base vfptr later)"
+func,0x004d5430,H3BaseDlg_0063D6B8::H3BaseDlg_0063D6B8,ctor,constructor of H3BaseDlg_0063D6B8 (writes its vfptr 0x0063d6b8 last)
+func,0x004d5800,H3BaseDlg_0063D6B8::~H3BaseDlg_0063D6B8,dtor,"destructor of H3BaseDlg_0063D6B8 (writes its vfptr 0x0063d6b8 first, base vfptr later)"
+func,0x004d6550,Class_0063D6E4::Class_0063D6E4,ctor,constructor of Class_0063D6E4 (writes its vfptr 0x0063d6e4 last)
+func,0x004d6790,H3GzInflateBuf::~H3GzInflateBuf,dtor,"destructor of H3GzInflateBuf (writes its vfptr 0x0063d6f0 first, base vfptr later)"
+func,0x004d6af0,Class_00639B88::Class_00639B88,ctor,constructor of Class_00639B88 (writes its vfptr 0x00639b88 last)
+func,0x004d6bc0,Class_0063D72C::Class_0063D72C,ctor,constructor of Class_0063D72C (writes its vfptr 0x0063d72c last)
+func,0x004d6c80,Class_0063D724::Class_0063D724,ctor,constructor of Class_0063D724 (writes its vfptr 0x0063d724 last)
+func,0x004d6cd0,Class_0063D72C::~Class_0063D72C,dtor,"destructor of Class_0063D72C (writes its vfptr 0x0063d72c first, base vfptr later)"
+func,0x004d6d30,Class_0063CAA0::~Class_0063CAA0,dtor,"destructor of Class_0063CAA0 (writes its vfptr 0x0063caa0 first, base vfptr later)"
+func,0x004de690,H3NetworkDlg_0063DAC8::H3NetworkDlg_0063DAC8,ctor,constructor of H3NetworkDlg_0063DAC8 (writes its vfptr 0x0063dac8 last)
+func,0x004e14d0,H3NetworkDlg_0063DAC8::~H3NetworkDlg_0063DAC8,dtor,"destructor of H3NetworkDlg_0063DAC8 (writes its vfptr 0x0063dac8 first, base vfptr later)"
+func,0x004e7390,H3BaseDlg_0063DB48::H3BaseDlg_0063DB48,ctor,constructor of H3BaseDlg_0063DB48 (writes its vfptr 0x0063db48 last)
+func,0x004e7bb0,H3BaseDlg_0063DB48::~H3BaseDlg_0063DB48,dtor,"destructor of H3BaseDlg_0063DB48 (writes its vfptr 0x0063db48 first, base vfptr later)"
+func,0x004e8e10,H3HiScoreManager::H3HiScoreManager,ctor,constructor of H3HiScoreManager (writes its vfptr 0x0063db6c last)
+func,0x004e9440,H3DlgEdit_0063DBD4::H3DlgEdit_0063DBD4,ctor,constructor of H3DlgEdit_0063DBD4 (writes its vfptr 0x0063dbd4 last)
+func,0x004e9530,H3BaseDlg_0063DB9C::~H3BaseDlg_0063DB9C,dtor,"destructor of H3BaseDlg_0063DB9C (writes its vfptr 0x0063db9c first, base vfptr later)"
+func,0x004e9670,H3HiScoreDlg::H3HiScoreDlg,ctor,constructor of H3HiScoreDlg (writes its vfptr 0x0063db78 last)
+func,0x004e9bb0,H3HiScoreDlg::~H3HiScoreDlg,dtor,"destructor of H3HiScoreDlg (writes its vfptr 0x0063db78 first, base vfptr later)"
+func,0x004ea510,H3DlgDef::H3DlgDef,ctor,constructor of H3DlgDef (writes its vfptr 0x0063dc28 last)
+func,0x004ea5a0,H3DlgDef::~H3DlgDef,dtor,"destructor of H3DlgDef (writes its vfptr 0x0063dc28 first, base vfptr later)"
+func,0x004ec240,H3InputManager::H3InputManager,ctor,constructor of H3InputManager (writes its vfptr 0x0063edf0 last)
+func,0x004f8c30,H3NetworkDlg_0063EE54::H3NetworkDlg_0063EE54,ctor,constructor of H3NetworkDlg_0063EE54 (writes its vfptr 0x0063ee54 last)
+func,0x004f9ae0,H3NetworkDlg_0063EE54::~H3NetworkDlg_0063EE54,dtor,"destructor of H3NetworkDlg_0063EE54 (writes its vfptr 0x0063ee54 first, base vfptr later)"
+func,0x004fb650,H3BaseDlg_0063EF40::H3BaseDlg_0063EF40,ctor,constructor of H3BaseDlg_0063EF40 (writes its vfptr 0x0063ef40 last)
+func,0x004fba10,H3BaseDlg_0063EF40::~H3BaseDlg_0063EF40,dtor,"destructor of H3BaseDlg_0063EF40 (writes its vfptr 0x0063ef40 first, base vfptr later)"
+func,0x0050ca10,H3MouseManager::H3MouseManager,ctor,constructor of H3MouseManager (writes its vfptr 0x0063f018 last)
+func,0x0050df10,H3BaseDlg_0063F090::H3BaseDlg_0063F090,ctor,constructor of H3BaseDlg_0063F090 (writes its vfptr 0x0063f090 last)
+func,0x0050ed00,Class_0063F0C8::~Class_0063F0C8,dtor,"destructor of Class_0063F0C8 (writes its vfptr 0x0063f0c8 first, base vfptr later)"
+func,0x0050ed90,H3BaseDlg_0063F090::~H3BaseDlg_0063F090,dtor,"destructor of H3BaseDlg_0063F090 (writes its vfptr 0x0063f090 first, base vfptr later)"
+func,0x0050ffb0,H3BaseDlg_0063F0E4::H3BaseDlg_0063F0E4,ctor,constructor of H3BaseDlg_0063F0E4 (writes its vfptr 0x0063f0e4 last)
+func,0x005106b0,H3DlgEdit_0063F174::H3DlgEdit_0063F174,ctor,constructor of H3DlgEdit_0063F174 (writes its vfptr 0x0063f174 last)
+func,0x005107a0,H3BaseDlg_0063F0E4::~H3BaseDlg_0063F0E4,dtor,"destructor of H3BaseDlg_0063F0E4 (writes its vfptr 0x0063f0e4 first, base vfptr later)"
+func,0x00511bd0,H3DlgEdit_0063F120::H3DlgEdit_0063F120,ctor,constructor of H3DlgEdit_0063F120 (writes its vfptr 0x0063f120 last)
+func,0x00511d20,H3BaseDlg_0063F1C8::H3BaseDlg_0063F1C8,ctor,constructor of H3BaseDlg_0063F1C8 (writes its vfptr 0x0063f1c8 last)
+func,0x00512300,H3BaseDlg_0063F1C8::~H3BaseDlg_0063F1C8,dtor,"destructor of H3BaseDlg_0063F1C8 (writes its vfptr 0x0063f1c8 first, base vfptr later)"
+func,0x00512990,Class_0063F254::~Class_0063F254,dtor,"destructor of Class_0063F254 (writes its vfptr 0x0063f254 first, base vfptr later)"
+func,0x00514180,Class_0063F2BC::~Class_0063F2BC,dtor,"destructor of Class_0063F2BC (writes its vfptr 0x0063f2bc first, base vfptr later)"
+func,0x00515dc0,Class_00644778::Class_00644778,ctor,constructor of Class_00644778 (writes its vfptr 0x00644778 last)
+func,0x00515fd0,Class_00644778::~Class_00644778,dtor,"destructor of Class_00644778 (writes its vfptr 0x00644778 first, base vfptr later)"
+func,0x00517be0,Class_0064474C::Class_0064474C,ctor,constructor of Class_0064474C (writes its vfptr 0x0064474c last)
+func,0x0051f880,H3NetworkDlg_0063F310::H3NetworkDlg_0063F310,ctor,constructor of H3NetworkDlg_0063F310 (writes its vfptr 0x0063f310 last)
+func,0x00520bd0,H3NetworkDlg_0063F310::~H3NetworkDlg_0063F310,dtor,"destructor of H3NetworkDlg_0063F310 (writes its vfptr 0x0063f310 first, base vfptr later)"
+func,0x00522980,H3Palette565::H3Palette565,ctor,constructor of H3Palette565 (writes its vfptr 0x0063f358 last)
+func,0x005229d0,H3Palette565::H3Palette565,ctor,constructor of H3Palette565 (writes its vfptr 0x0063f358 last)
+func,0x00522a00,H3Palette565::H3Palette565,ctor,constructor of H3Palette565 (writes its vfptr 0x0063f358 last)
+func,0x00522aa0,H3Palette565::H3Palette565,ctor,constructor of H3Palette565 (writes its vfptr 0x0063f358 last)
+func,0x00522b40,H3Palette565::H3Palette565,ctor,constructor of H3Palette565 (writes its vfptr 0x0063f358 last)
+func,0x00522c10,H3Palette565::H3Palette565,ctor,constructor of H3Palette565 (writes its vfptr 0x0063f358 last)
+func,0x00522c70,H3Palette565::~H3Palette565,dtor,"destructor of H3Palette565 (writes its vfptr 0x0063f358 first, base vfptr later)"
+func,0x00523160,H3ResourceItem_0063F364::H3ResourceItem_0063F364,ctor,constructor of H3ResourceItem_0063F364 (writes its vfptr 0x0063f364 last)
+func,0x005231b0,H3ResourceItem_0063F364::H3ResourceItem_0063F364,ctor,constructor of H3ResourceItem_0063F364 (writes its vfptr 0x0063f364 last)
+func,0x005231e0,H3ResourceItem_0063F364::H3ResourceItem_0063F364,ctor,constructor of H3ResourceItem_0063F364 (writes its vfptr 0x0063f364 last)
+func,0x00523230,H3ResourceItem_0063F364::H3ResourceItem_0063F364,ctor,constructor of H3ResourceItem_0063F364 (writes its vfptr 0x0063f364 last)
+func,0x00523290,H3ResourceItem_0063F364::~H3ResourceItem_0063F364,dtor,"destructor of H3ResourceItem_0063F364 (writes its vfptr 0x0063f364 first, base vfptr later)"
+func,0x0052c510,H3OracleDlg::H3OracleDlg,ctor,constructor of H3OracleDlg (writes its vfptr 0x0063f5f0 last)
+func,0x0052c8d0,H3OracleDlg::~H3OracleDlg,dtor,"destructor of H3OracleDlg (writes its vfptr 0x0063f5f0 first, base vfptr later)"
+func,0x0052dbf0,H3NetworkDlg_0063F638::H3NetworkDlg_0063F638,ctor,constructor of H3NetworkDlg_0063F638 (writes its vfptr 0x0063f638 last)
+func,0x0052e510,H3NetworkDlg_0063F638::~H3NetworkDlg_0063F638,dtor,"destructor of H3NetworkDlg_0063F638 (writes its vfptr 0x0063f638 first, base vfptr later)"
+func,0x0052ee00,H3BaseDlg_0063F698::H3BaseDlg_0063F698,ctor,constructor of H3BaseDlg_0063F698 (writes its vfptr 0x0063f698 last)
+func,0x0052f700,H3BaseDlg_0063F698::~H3BaseDlg_0063F698,dtor,"destructor of H3BaseDlg_0063F698 (writes its vfptr 0x0063f698 first, base vfptr later)"
+func,0x0052fbf0,H3BaseDlg_0063F6BC::H3BaseDlg_0063F6BC,ctor,constructor of H3BaseDlg_0063F6BC (writes its vfptr 0x0063f6bc last)
+func,0x00530050,H3BaseDlg_0063F6BC::~H3BaseDlg_0063F6BC,dtor,"destructor of H3BaseDlg_0063F6BC (writes its vfptr 0x0063f6bc first, base vfptr later)"
+func,0x00530450,H3BaseDlg_0063F6E4::H3BaseDlg_0063F6E4,ctor,constructor of H3BaseDlg_0063F6E4 (writes its vfptr 0x0063f6e4 last)
+func,0x00530b00,H3BaseDlg_0063F6E4::H3BaseDlg_0063F6E4,ctor,constructor of H3BaseDlg_0063F6E4 (writes its vfptr 0x0063f6e4 last)
+func,0x00530c50,H3BaseDlg_0063F6E4::~H3BaseDlg_0063F6E4,dtor,"destructor of H3BaseDlg_0063F6E4 (writes its vfptr 0x0063f6e4 first, base vfptr later)"
+func,0x00531150,Class_0063F9B0::Class_0063F9B0,ctor,constructor of Class_0063F9B0 (writes its vfptr 0x0063f9b0 last)
+func,0x005311a0,Class_0063F9B0::~Class_0063F9B0,dtor,"destructor of Class_0063F9B0 (writes its vfptr 0x0063f9b0 first, base vfptr later)"
+func,0x005313e0,Class_0063F9BC::~Class_0063F9BC,dtor,"destructor of Class_0063F9BC (writes its vfptr 0x0063f9bc first, base vfptr later)"
+func,0x00533410,Class_0063FA64::Class_0063FA64,ctor,constructor of Class_0063FA64 (writes its vfptr 0x0063fa64 last)
+func,0x005339e0,Class_0063FA64::~Class_0063FA64,dtor,"destructor of Class_0063FA64 (writes its vfptr 0x0063fa64 first, base vfptr later)"
+func,0x00533d10,Class_0063FAE4::~Class_0063FAE4,dtor,"destructor of Class_0063FAE4 (writes its vfptr 0x0063fae4 first, base vfptr later)"
+func,0x00533f90,Class_0063FA64::~Class_0063FA64,dtor,"destructor of Class_0063FA64 (writes its vfptr 0x0063fa64 first, base vfptr later)"
+func,0x00534490,Class_0063FB54::Class_0063FB54,ctor,constructor of Class_0063FB54 (writes its vfptr 0x0063fb54 last)
+func,0x00534590,Class_0063FB6C::Class_0063FB6C,ctor,constructor of Class_0063FB6C (writes its vfptr 0x0063fb6c last)
+func,0x00534d10,Class_0063FBD8::Class_0063FBD8,ctor,constructor of Class_0063FBD8 (writes its vfptr 0x0063fbd8 last)
+func,0x00534da0,Class_0063FBE4::Class_0063FBE4,ctor,constructor of Class_0063FBE4 (writes its vfptr 0x0063fbe4 last)
+func,0x005351e0,Class_0063FC14::Class_0063FC14,ctor,constructor of Class_0063FC14 (writes its vfptr 0x0063fc14 last)
+func,0x005363c0,Class_0063FC2C::Class_0063FC2C,ctor,constructor of Class_0063FC2C (writes its vfptr 0x0063fc2c last)
+func,0x00536700,Class_0063FC2C::~Class_0063FC2C,dtor,"destructor of Class_0063FC2C (writes its vfptr 0x0063fc2c first, base vfptr later)"
+func,0x00537e60,Class_0063FC34::Class_0063FC34,ctor,constructor of Class_0063FC34 (writes its vfptr 0x0063fc34 last)
+func,0x00538140,Class_0063FC34::~Class_0063FC34,dtor,"destructor of Class_0063FC34 (writes its vfptr 0x0063fc34 first, base vfptr later)"
+func,0x0054ed30,H3BaseDlg_0063FC3C::H3BaseDlg_0063FC3C,ctor,constructor of H3BaseDlg_0063FC3C (writes its vfptr 0x0063fc3c last)
+func,0x00550000,H3BaseDlg_0063FC3C::~H3BaseDlg_0063FC3C,dtor,"destructor of H3BaseDlg_0063FC3C (writes its vfptr 0x0063fc3c first, base vfptr later)"
+func,0x00551830,H3RecruitMgr::H3RecruitMgr,ctor,constructor of H3RecruitMgr (writes its vfptr 0x0063fc60 last)
+func,0x00551940,H3RecruitMgr::H3RecruitMgr,ctor,constructor of H3RecruitMgr (writes its vfptr 0x0063fc60 last)
+func,0x00551a40,H3RecruitMgr::H3RecruitMgr,ctor,constructor of H3RecruitMgr (writes its vfptr 0x0063fc60 last)
+func,0x00551bc0,H3BaseDlg_0063FC6C::~H3BaseDlg_0063FC6C,dtor,"destructor of H3BaseDlg_0063FC6C (writes its vfptr 0x0063fc6c first, base vfptr later)"
+func,0x00552800,Class_0063FCF4::~Class_0063FCF4,dtor,"destructor of Class_0063FCF4 (writes its vfptr 0x0063fcf4 first, base vfptr later)"
+func,0x00554680,H3DlgEdit_0063FE20::H3DlgEdit_0063FE20,ctor,constructor of H3DlgEdit_0063FE20 (writes its vfptr 0x0063fe20 last)
+func,0x00554f30,H3BaseDlg_0063FE84::H3BaseDlg_0063FE84,ctor,constructor of H3BaseDlg_0063FE84 (writes its vfptr 0x0063fe84 last)
+func,0x00554f90,H3BaseDlg_0063FE84::~H3BaseDlg_0063FE84,dtor,"destructor of H3BaseDlg_0063FE84 (writes its vfptr 0x0063fe84 first, base vfptr later)"
+func,0x005559c0,H3BaseDlg_0063FE84::~H3BaseDlg_0063FE84,dtor,"destructor of H3BaseDlg_0063FE84 (writes its vfptr 0x0063fe84 first, base vfptr later)"
+func,0x00556f90,Class_0063FF30::Class_0063FF30,ctor,constructor of Class_0063FF30 (writes its vfptr 0x0063ff30 last)
+func,0x00557400,Class_0063FF68::Class_0063FF68,ctor,constructor of Class_0063FF68 (writes its vfptr 0x0063ff68 last)
+func,0x005577c0,H3LoadedPcx16_0063FFA0::H3LoadedPcx16_0063FFA0,ctor,constructor of H3LoadedPcx16_0063FFA0 (writes its vfptr 0x0063ffa0 last)
+func,0x00557c00,H3BaseDlg_0063FFAC::H3BaseDlg_0063FFAC,ctor,constructor of H3BaseDlg_0063FFAC (writes its vfptr 0x0063ffac last)
+func,0x00557cd0,Class_0063FF04::Class_0063FF04,ctor,constructor of Class_0063FF04 (writes its vfptr 0x0063ff04 last)
+func,0x00558310,Class_0063FEF4::Class_0063FEF4,ctor,constructor of Class_0063FEF4 (writes its vfptr 0x0063fef4 last)
+func,0x005583c0,Class_0063FEF4::~Class_0063FEF4,dtor,"destructor of Class_0063FEF4 (writes its vfptr 0x0063fef4 first, base vfptr later)"
+func,0x00558b80,H3ResourceItem::H3ResourceItem,ctor,constructor of H3ResourceItem (writes its vfptr 0x0063ffec last)
+func,0x00558c00,H3ResourceItem::~H3ResourceItem,dtor,"destructor of H3ResourceItem (writes its vfptr 0x0063ffec first, base vfptr later)"
+func,0x00559000,H3ResourceBarPanel::H3ResourceBarPanel,ctor,constructor of H3ResourceBarPanel (writes its vfptr 0x00640014 last)
+func,0x005592e0,H3ResourceBarPanel::~H3ResourceBarPanel,dtor,"destructor of H3ResourceBarPanel (writes its vfptr 0x00640014 first, base vfptr later)"
+func,0x0055db00,Class_006400DC::~Class_006400DC,dtor,"destructor of Class_006400DC (writes its vfptr 0x006400dc first, base vfptr later)"
+func,0x0055fd80,H3NetworkDlg_00640608::H3NetworkDlg_00640608,ctor,constructor of H3NetworkDlg_00640608 (writes its vfptr 0x00640608 last)
+func,0x00562350,H3NetworkDlg_00640608::~H3NetworkDlg_00640608,dtor,"destructor of H3NetworkDlg_00640608 (writes its vfptr 0x00640608 first, base vfptr later)"
+func,0x005654f0,H3NetworkDlg_0064067C::H3NetworkDlg_0064067C,ctor,constructor of H3NetworkDlg_0064067C (writes its vfptr 0x0064067c last)
+func,0x00565f60,H3NetworkDlg_0064067C::~H3NetworkDlg_0064067C,dtor,"destructor of H3NetworkDlg_0064067C (writes its vfptr 0x0064067c first, base vfptr later)"
+func,0x00566da0,H3WavFile::H3WavFile,ctor,constructor of H3WavFile (writes its vfptr 0x006406b8 last)
+func,0x00566e60,H3WavFile::~H3WavFile,dtor,"destructor of H3WavFile (writes its vfptr 0x006406b8 first, base vfptr later)"
+func,0x00567290,H3NetworkDlg_006406F8::H3NetworkDlg_006406F8,ctor,constructor of H3NetworkDlg_006406F8 (writes its vfptr 0x006406f8 last)
+func,0x00569770,H3DlgItem_006406C4::~H3DlgItem_006406C4,dtor,"destructor of H3DlgItem_006406C4 (writes its vfptr 0x006406c4 first, base vfptr later)"
+func,0x00569800,H3NetworkDlg_006406F8::~H3NetworkDlg_006406F8,dtor,"destructor of H3NetworkDlg_006406F8 (writes its vfptr 0x006406f8 first, base vfptr later)"
+func,0x0056cb80,Class_00640734::Class_00640734,ctor,constructor of Class_00640734 (writes its vfptr 0x00640734 last)
+func,0x0056cc10,Class_00640734::~Class_00640734,dtor,"destructor of Class_00640734 (writes its vfptr 0x00640734 first, base vfptr later)"
+func,0x0056f390,Class_00640734::~Class_00640734,dtor,"destructor of Class_00640734 (writes its vfptr 0x00640734 first, base vfptr later)"
+func,0x00570270,Class_00640734::~Class_00640734,dtor,"destructor of Class_00640734 (writes its vfptr 0x00640734 first, base vfptr later)"
+func,0x00571dc0,Class_00640734::~Class_00640734,dtor,"destructor of Class_00640734 (writes its vfptr 0x00640734 first, base vfptr later)"
+func,0x00575240,H3DlgItem_0064098C::H3DlgItem_0064098C,ctor,constructor of H3DlgItem_0064098C (writes its vfptr 0x0064098c last)
+func,0x00575430,H3BaseDlg_006409C0::H3BaseDlg_006409C0,ctor,constructor of H3BaseDlg_006409C0 (writes its vfptr 0x006409c0 last)
+func,0x00575a90,H3BaseDlg_00640A50::H3BaseDlg_00640A50,ctor,constructor of H3BaseDlg_00640A50 (writes its vfptr 0x00640a50 last)
+func,0x00575e60,H3TownAlignmentDlg::H3TownAlignmentDlg,ctor,constructor of H3TownAlignmentDlg (writes its vfptr 0x00640a78 last)
+func,0x005764f0,H3BaseDlg_00640AA0::H3BaseDlg_00640AA0,ctor,constructor of H3BaseDlg_00640AA0 (writes its vfptr 0x00640aa0 last)
+func,0x00576f20,Class_00640AFC::Class_00640AFC,ctor,constructor of Class_00640AFC (writes its vfptr 0x00640afc last)
+func,0x005770e0,Class_00640AFC::~Class_00640AFC,dtor,"destructor of Class_00640AFC (writes its vfptr 0x00640afc first, base vfptr later)"
+func,0x00579980,H3SelectScenarioDialog::H3SelectScenarioDialog,ctor,constructor of H3SelectScenarioDialog (writes its vfptr 0x00640c94 last)
+func,0x0057cbc0,H3DlgText_00640BC4::~H3DlgText_00640BC4,dtor,"destructor of H3DlgText_00640BC4 (writes its vfptr 0x00640bc4 first, base vfptr later)"
+func,0x00583b00,H3SelectScenarioDialog::~H3SelectScenarioDialog,dtor,"destructor of H3SelectScenarioDialog (writes its vfptr 0x00640c94 first, base vfptr later)"
+func,0x00589190,Class_00640D20::Class_00640D20,ctor,constructor of Class_00640D20 (writes its vfptr 0x00640d20 last)
+func,0x00596540,H3DlgScrollbar::H3DlgScrollbar,ctor,constructor of H3DlgScrollbar (writes its vfptr 0x00640d38 last)
+func,0x005965f0,H3DlgScrollbar::~H3DlgScrollbar,dtor,"destructor of H3DlgScrollbar (writes its vfptr 0x00640d38 first, base vfptr later)"
+func,0x00599bf0,H3SoundManager::H3SoundManager,ctor,constructor of H3SoundManager (writes its vfptr 0x0063ee48 last)
+func,0x0059c280,H3NetworkDlg_00640DB4::H3NetworkDlg_00640DB4,ctor,constructor of H3NetworkDlg_00640DB4 (writes its vfptr 0x00640db4 last)
+func,0x0059cd80,H3NetworkDlg_00640DB4::~H3NetworkDlg_00640DB4,dtor,"destructor of H3NetworkDlg_00640DB4 (writes its vfptr 0x00640db4 first, base vfptr later)"
+func,0x005aa790,H3DlgBasePanel::H3DlgBasePanel,ctor,constructor of H3DlgBasePanel (writes its vfptr 0x00641334 last)
+func,0x005aa810,H3DlgBasePanel::H3DlgBasePanel,ctor,constructor of H3DlgBasePanel (writes its vfptr 0x00641334 last)
+func,0x005aa860,H3DlgBasePanel::~H3DlgBasePanel,dtor,"destructor of H3DlgBasePanel (writes its vfptr 0x00641334 first, base vfptr later)"
+func,0x005aaed0,H3BaseDlg_00641410::H3BaseDlg_00641410,ctor,constructor of H3BaseDlg_00641410 (writes its vfptr 0x00641410 last)
+func,0x005ae810,H3BaseDlg_00641410::~H3BaseDlg_00641410,dtor,"destructor of H3BaseDlg_00641410 (writes its vfptr 0x00641410 first, base vfptr later)"
+func,0x005ae950,H3SwapManager::H3SwapManager,ctor,constructor of H3SwapManager (writes its vfptr 0x00641434 last)
+func,0x005b1b60,H3NetworkDlg_00641450::H3NetworkDlg_00641450,ctor,constructor of H3NetworkDlg_00641450 (writes its vfptr 0x00641450 last)
+func,0x005b3410,H3NetworkDlg_00641450::~H3NetworkDlg_00641450,dtor,"destructor of H3NetworkDlg_00641450 (writes its vfptr 0x00641450 first, base vfptr later)"
+func,0x005b3c20,Class_00641C68::~Class_00641C68,dtor,"destructor of Class_00641C68 (writes its vfptr 0x00641c68 first, base vfptr later)"
+func,0x005ba400,H3DlgScrollableText::H3DlgScrollableText,ctor,constructor of H3DlgScrollableText (writes its vfptr 0x00641cf4 last)
+func,0x005ba800,H3DlgScrollableText::~H3DlgScrollableText,dtor,"destructor of H3DlgScrollableText (writes its vfptr 0x00641cf4 first, base vfptr later)"
+func,0x005bad80,H3DlgEdit::H3DlgEdit,ctor,constructor of H3DlgEdit (writes its vfptr 0x00641d28 last)
+func,0x005baf40,H3DlgEdit::~H3DlgEdit,dtor,"destructor of H3DlgEdit (writes its vfptr 0x00641d28 first, base vfptr later)"
+func,0x005bc000,H3TextFile::H3TextFile,ctor,constructor of H3TextFile (writes its vfptr 0x00641d80 last)
+func,0x005bc230,H3TextFile::~H3TextFile,dtor,"destructor of H3TextFile (writes its vfptr 0x00641d80 first, base vfptr later)"
+func,0x005bc2d0,H3TextTable::H3TextTable,ctor,constructor of H3TextTable (writes its vfptr 0x00641d8c last)
+func,0x005bc5d0,H3TextTable::~H3TextTable,dtor,"destructor of H3TextTable (writes its vfptr 0x00641d8c first, base vfptr later)"
+func,0x005bcab0,H3DlgText::H3DlgText,ctor,constructor of H3DlgText (writes its vfptr 0x00641d98 last)
+func,0x005bcbe0,H3DlgText::~H3DlgText,dtor,"destructor of H3DlgText (writes its vfptr 0x00641d98 first, base vfptr later)"
+func,0x005bcef0,H3DlgText::~H3DlgText,dtor,"destructor of H3DlgText (writes its vfptr 0x00641d98 first, base vfptr later)"
+func,0x005bcf80,H3DlgTextPcx::H3DlgTextPcx,ctor,constructor of H3DlgTextPcx (writes its vfptr 0x00641dd0 last)
+func,0x005c2290,H3NetworkDlg_00641E18::H3NetworkDlg_00641E18,ctor,constructor of H3NetworkDlg_00641E18 (writes its vfptr 0x00641e18 last)
+func,0x005c2b50,H3NetworkDlg_00641E18::~H3NetworkDlg_00641E18,dtor,"destructor of H3NetworkDlg_00641E18 (writes its vfptr 0x00641e18 first, base vfptr later)"
+func,0x005c3af0,H3TownManager::H3TownManager,ctor,constructor of H3TownManager (writes its vfptr 0x00642708 last)
+func,0x005c3cb0,H3BaseDlg_00642714::H3BaseDlg_00642714,ctor,constructor of H3BaseDlg_00642714 (writes its vfptr 0x00642714 last)
+func,0x005c60c0,H3BaseDlg_00642714::~H3BaseDlg_00642714,dtor,"destructor of H3BaseDlg_00642714 (writes its vfptr 0x00642714 first, base vfptr later)"
+func,0x005c8970,H3NetworkDlg_0064274C::H3NetworkDlg_0064274C,ctor,constructor of H3NetworkDlg_0064274C (writes its vfptr 0x0064274c last)
+func,0x005c9e70,H3NetworkDlg_0064274C::~H3NetworkDlg_0064274C,dtor,"destructor of H3NetworkDlg_0064274C (writes its vfptr 0x0064274c first, base vfptr later)"
+func,0x005ca3c0,H3NetworkDlg_00642788::H3NetworkDlg_00642788,ctor,constructor of H3NetworkDlg_00642788 (writes its vfptr 0x00642788 last)
+func,0x005cd0f0,H3NetworkDlg_00642788::~H3NetworkDlg_00642788,dtor,"destructor of H3NetworkDlg_00642788 (writes its vfptr 0x00642788 first, base vfptr later)"
+func,0x005cd160,H3NetworkDlg_006427C4::H3NetworkDlg_006427C4,ctor,constructor of H3NetworkDlg_006427C4 (writes its vfptr 0x006427c4 last)
+func,0x005ce930,H3NetworkDlg_006427C4::~H3NetworkDlg_006427C4,dtor,"destructor of H3NetworkDlg_006427C4 (writes its vfptr 0x006427c4 first, base vfptr later)"
+func,0x005cf010,H3NetworkDlg_00642800::H3NetworkDlg_00642800,ctor,constructor of H3NetworkDlg_00642800 (writes its vfptr 0x00642800 last)
+func,0x005d0d60,H3NetworkDlg_00642800::~H3NetworkDlg_00642800,dtor,"destructor of H3NetworkDlg_00642800 (writes its vfptr 0x00642800 first, base vfptr later)"
+func,0x005d1320,H3NetworkDlg_0064283C::H3NetworkDlg_0064283C,ctor,constructor of H3NetworkDlg_0064283C (writes its vfptr 0x0064283c last)
+func,0x005d1570,H3NetworkDlg_00642800::~H3NetworkDlg_00642800,dtor,"destructor of H3NetworkDlg_00642800 (writes its vfptr 0x00642800 first, base vfptr later)"
+func,0x005d15e0,H3NetworkDlg_00642878::H3NetworkDlg_00642878,ctor,constructor of H3NetworkDlg_00642878 (writes its vfptr 0x00642878 last)
+func,0x005d18a0,H3NetworkDlg_00642800::~H3NetworkDlg_00642800,dtor,"destructor of H3NetworkDlg_00642800 (writes its vfptr 0x00642800 first, base vfptr later)"
+func,0x005d1b40,H3NetworkDlg_006428B4::H3NetworkDlg_006428B4,ctor,constructor of H3NetworkDlg_006428B4 (writes its vfptr 0x006428b4 last)
+func,0x005d2210,H3NetworkDlg_006428B4::~H3NetworkDlg_006428B4,dtor,"destructor of H3NetworkDlg_006428B4 (writes its vfptr 0x006428b4 first, base vfptr later)"
+func,0x005d26d0,H3NetworkDlg_006428F0::H3NetworkDlg_006428F0,ctor,constructor of H3NetworkDlg_006428F0 (writes its vfptr 0x006428f0 last)
+func,0x005d2d10,H3NetworkDlg_006428F0::~H3NetworkDlg_006428F0,dtor,"destructor of H3NetworkDlg_006428F0 (writes its vfptr 0x006428f0 first, base vfptr later)"
+func,0x005d5da0,H3NetworkDlg_0064292C::H3NetworkDlg_0064292C,ctor,constructor of H3NetworkDlg_0064292C (writes its vfptr 0x0064292c last)
+func,0x005d6350,H3NetworkDlg_0064292C::~H3NetworkDlg_0064292C,dtor,"destructor of H3NetworkDlg_0064292C (writes its vfptr 0x0064292c first, base vfptr later)"
+func,0x005d7890,H3NetworkDlg_00642968::H3NetworkDlg_00642968,ctor,constructor of H3NetworkDlg_00642968 (writes its vfptr 0x00642968 last)
+func,0x005d8090,H3NetworkDlg_00642968::~H3NetworkDlg_00642968,dtor,"destructor of H3NetworkDlg_00642968 (writes its vfptr 0x00642968 first, base vfptr later)"
+func,0x005d8ed0,H3NetworkDlg_006429A4::H3NetworkDlg_006429A4,ctor,constructor of H3NetworkDlg_006429A4 (writes its vfptr 0x006429a4 last)
+func,0x005dd360,H3NetworkDlg_006429A4::~H3NetworkDlg_006429A4,dtor,"destructor of H3NetworkDlg_006429A4 (writes its vfptr 0x006429a4 first, base vfptr later)"
+func,0x005dfdd0,H3NetworkDlg_006429E0::H3NetworkDlg_006429E0,ctor,constructor of H3NetworkDlg_006429E0 (writes its vfptr 0x006429e0 last)
+func,0x005e1e30,H3NetworkDlg_006429E0::~H3NetworkDlg_006429E0,dtor,"destructor of H3NetworkDlg_006429E0 (writes its vfptr 0x006429e0 first, base vfptr later)"
+func,0x005e1ea0,H3NetworkDlg_00642A1C::H3NetworkDlg_00642A1C,ctor,constructor of H3NetworkDlg_00642A1C (writes its vfptr 0x00642a1c last)
+func,0x005e3ea0,H3NetworkDlg_00642A1C::~H3NetworkDlg_00642A1C,dtor,"destructor of H3NetworkDlg_00642A1C (writes its vfptr 0x00642a1c first, base vfptr later)"
+func,0x005e3f10,H3NetworkDlg_00642A58::H3NetworkDlg_00642A58,ctor,constructor of H3NetworkDlg_00642A58 (writes its vfptr 0x00642a58 last)
+func,0x005e5ea0,H3NetworkDlg_00642A58::~H3NetworkDlg_00642A58,dtor,"destructor of H3NetworkDlg_00642A58 (writes its vfptr 0x00642a58 first, base vfptr later)"
+func,0x005e5f10,H3NetworkDlg_00642A94::H3NetworkDlg_00642A94,ctor,constructor of H3NetworkDlg_00642A94 (writes its vfptr 0x00642a94 last)
+func,0x005e83f0,H3NetworkDlg_00642A94::~H3NetworkDlg_00642A94,dtor,"destructor of H3NetworkDlg_00642A94 (writes its vfptr 0x00642a94 first, base vfptr later)"
+func,0x005e8460,H3NetworkDlg_00642AD0::H3NetworkDlg_00642AD0,ctor,constructor of H3NetworkDlg_00642AD0 (writes its vfptr 0x00642ad0 last)
+func,0x005ea490,H3NetworkDlg_00642AD0::~H3NetworkDlg_00642AD0,dtor,"destructor of H3NetworkDlg_00642AD0 (writes its vfptr 0x00642ad0 first, base vfptr later)"
+func,0x005efcf0,H3NetworkDlg_00642BC0::H3NetworkDlg_00642BC0,ctor,constructor of H3NetworkDlg_00642BC0 (writes its vfptr 0x00642bc0 last)
+func,0x005f3b20,H3NetworkDlg_00642BFC::H3NetworkDlg_00642BFC,ctor,constructor of H3NetworkDlg_00642BFC (writes its vfptr 0x00642bfc last)
+func,0x005f4310,H3NetworkDlg_00642BFC::H3NetworkDlg_00642BFC,ctor,constructor of H3NetworkDlg_00642BFC (writes its vfptr 0x00642bfc last)
+func,0x005f49d0,H3NetworkDlg_00642BFC::H3NetworkDlg_00642BFC,ctor,constructor of H3NetworkDlg_00642BFC (writes its vfptr 0x00642bfc last)
+func,0x005f4da0,H3NetworkDlg_00642BFC::~H3NetworkDlg_00642BFC,dtor,"destructor of H3NetworkDlg_00642BFC (writes its vfptr 0x00642bfc first, base vfptr later)"
+func,0x005fadc0,H3NetworkDlg_00642C3C::H3NetworkDlg_00642C3C,ctor,constructor of H3NetworkDlg_00642C3C (writes its vfptr 0x00642c3c last)
+func,0x005fc520,H3NetworkDlg_00642C3C::~H3NetworkDlg_00642C3C,dtor,"destructor of H3NetworkDlg_00642C3C (writes its vfptr 0x00642c3c first, base vfptr later)"
+func,0x005feb00,H3DlgItem::H3DlgItem,ctor,constructor of H3DlgItem (writes its vfptr 0x00642c78 last)
+func,0x005febd0,H3DlgItem::H3DlgItem,ctor,constructor of H3DlgItem (writes its vfptr 0x00642c78 last)
+func,0x005febf0,H3DlgItem::~H3DlgItem,dtor,"destructor of H3DlgItem (writes its vfptr 0x00642c78 first, base vfptr later)"
+func,0x005ff1d0,H3BaseDlg::H3BaseDlg,ctor,constructor of H3BaseDlg (writes its vfptr 0x00642cac last)
+func,0x005ff260,H3BaseDlg::~H3BaseDlg,dtor,"destructor of H3BaseDlg (writes its vfptr 0x00642cac first, base vfptr later)"
+func,0x005ffe30,H3ExtendedDlg::H3ExtendedDlg,ctor,constructor of H3ExtendedDlg (writes its vfptr 0x00642cd0 last)
+func,0x00602960,H3WindowManager::H3WindowManager,ctor,constructor of H3WindowManager (writes its vfptr 0x00642d34 last)
+func,0x0060ca01,Class_00644840::~Class_00644840,dtor,"destructor of Class_00644840 (writes its vfptr 0x00644840 first, base vfptr later)"
+func,0x0060cb33,Class_00644890::~Class_00644890,dtor,"destructor of Class_00644890 (writes its vfptr 0x00644890 first, base vfptr later)"
+func,0x0060d4c2,Class_006448DC::Class_006448DC,ctor,constructor of Class_006448DC (writes its vfptr 0x006448dc last)
+func,0x0060d4db,Class_006448DC::~Class_006448DC,dtor,"destructor of Class_006448DC (writes its vfptr 0x006448dc first, base vfptr later)"
+func,0x0060d51f,Class_006448DC::Class_006448DC,ctor,constructor of Class_006448DC (writes its vfptr 0x006448dc last)
+func,0x0060dc43,Class_006446E8::~Class_006446E8,dtor,"destructor of Class_006446E8 (writes its vfptr 0x006446e8 first, base vfptr later)"
+func,0x0060f4a1,Class_00644A40::~Class_00644A40,dtor,"destructor of Class_00644A40 (writes its vfptr 0x00644a40 first, base vfptr later)"
+func,0x0060f4dd,Class_0064490C::~Class_0064490C,dtor,"destructor of Class_0064490C (writes its vfptr 0x0064490c first, base vfptr later)"
+func,0x0060f513,Class_006449D8::~Class_006449D8,dtor,"destructor of Class_006449D8 (writes its vfptr 0x006449d8 first, base vfptr later)"
+func,0x0060f55b,Class_006449B0::~Class_006449B0,dtor,"destructor of Class_006449B0 (writes its vfptr 0x006449b0 first, base vfptr later)"
+func,0x0060f5d2,Class_00644918::~Class_00644918,dtor,"destructor of Class_00644918 (writes its vfptr 0x00644918 first, base vfptr later)"
+func,0x0060f5fa,Class_00644AA4::~Class_00644AA4,dtor,"destructor of Class_00644AA4 (writes its vfptr 0x00644aa4 first, base vfptr later)"
+func,0x006142a4,Class_00644CBC::~Class_00644CBC,dtor,"destructor of Class_00644CBC (writes its vfptr 0x00644cbc first, base vfptr later)"
+func,0x006142ff,Class_00644C24::~Class_00644C24,dtor,"destructor of Class_00644C24 (writes its vfptr 0x00644c24 first, base vfptr later)"
+func,0x0061433e,Class_00644C18::~Class_00644C18,dtor,"destructor of Class_00644C18 (writes its vfptr 0x00644c18 first, base vfptr later)"
+func,0x0061435d,Class_00644CE4::~Class_00644CE4,dtor,"destructor of Class_00644CE4 (writes its vfptr 0x00644ce4 first, base vfptr later)"
+func,0x006164ed,Class_00644D10::~Class_00644D10,dtor,"destructor of Class_00644D10 (writes its vfptr 0x00644d10 first, base vfptr later)"
+func,0x00616afd,Class_00644D18::Class_00644D18,ctor,constructor of Class_00644D18 (writes its vfptr 0x00644d18 last)
+func,0x00616b3a,Class_00644D18::Class_00644D18,ctor,constructor of Class_00644D18 (writes its vfptr 0x00644d18 last)
+func,0x00616b84,Class_00644D18::~Class_00644D18,dtor,"destructor of Class_00644D18 (writes its vfptr 0x00644d18 first, base vfptr later)"

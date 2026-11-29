@@ -1,0 +1,3 @@
+kind,address,name,convention,nargs,confidence,type,source,aliases
+func,0x0047b0d0,H3Creature::HasUpgrade,__thiscall,1,high,,H3AdventureMap/H3MapCreatureBank.cpp:82 | eng 0x0047aa50 via masked_unique,H3CreatureBank::UpgradeStack
+func,0x0047b150,H3Creature::GetUpgrade,__thiscall,1,high,,H3AdventureMap/H3MapCreatureBank.cpp:83 | eng 0x0047aad0 via masked_unique,H3CreatureBank::UpgradeStack

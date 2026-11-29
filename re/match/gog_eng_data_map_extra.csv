@@ -1,0 +1,2 @@
+gog,eng,note
+0x0067f554,0x0067f554,the resource mode int (GOG default 3; the HD exe inserts 0x5c bytes after it, default 2)

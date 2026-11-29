@@ -1,0 +1,4 @@
+vtable,name,reason
+0x0063f358,H3Palette565,"its constructor 0x522c10 is H3Palette565::CopyPalette in H3API; derives from H3ResourceItem like other resources"
+0x00641d80,H3TextFile,"constructor 0x5bc000 parses text lines; size 0x30 and fields match H3API H3TextFile; built by H3TextFile::Load 0x55be80"
+0x00641d8c,H3TextTable,"constructor 0x5bc2d0 parses tab-separated rows; size 0x34 matches H3API H3TextTable; built by 0x55c050 (H3TextTable::Load)"

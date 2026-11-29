@@ -1,0 +1,3 @@
+decl,method,ret,args,reason
+h3::H3BaseDlg,vDestroy,h3::H3BaseDlg*,char,"H3API declares vDestroy() without args, but all 8 implementations in RUS end with RET 4 (deallocate flag, as H3DlgItem::vDestroy)"
+h3::H3Dlg,vDestroy,h3::H3Dlg*,char,same as H3BaseDlg::vDestroy (override of the same slot)

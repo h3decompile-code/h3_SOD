@@ -1,0 +1,50 @@
+#pragma once
+// The heroes in the players' taverns: game::setWeeklyRecruits 0x4c8110 (0x4c8210) with game::getNewHeroId 0x4bb2a0
+// (0x4bb3b0), checked against the instructions (identical in both builds). game::newMap calls setWeeklyRecruits for
+// every player that is not dead; the new week calls it too.
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "h3/core/random.h"
+#include "h3/game/hero_state.h"
+#include "h3/map/h3m_scenario.h"
+
+namespace h3::map {
+
+// What the two functions read and write besides the heroes, heroOwner and heroMayBeHiredBy.
+struct RecruitWorld {
+    std::array<int32_t, 8> townType{};                 // game+0x1f6b0: playersInfo.townType
+    std::array<std::array<int32_t, 2>, 8> recruits{};  // playersInfo (game+0x20ad0 + p·0x168) +0x28, +0x2c
+    int32_t resourceMode = 3;                          // *[0x69928c] (0x6982b4)
+    bool tutorial = false;                             // game+0x1f69d
+    uint16_t day = 0;                                  // game+0x1f640
+};
+
+constexpr int kHeroClassCount = 18;
+
+// getNewHeroId(player, excludeClass, preferNative, forcedClass): among the heroes not owned (heroOwner 0xFF) and, for
+// player ≥ 0, hirable by the player, a class is drawn with the weights of the player's town type (hctraits' tavern
+// chances; player −1 or a negative town type reads the byte before them) over the classes present — without the
+// Conflux classes 16, 17 (unless forced) on SoD maps in resource mode 2 when other classes are left and the town is not
+// Conflux, without excludeClass when other heroes are left, and with preferNative only the town's own classes if they
+// have weight —, unless forcedClass (< 18) has weight; then the n-th such hero of the class, n = Range(1, count).
+// −1 if no hero is free. nullopt: a player outside −1..7 (bitset::test throws; in RUS also −1 when a hero is free:
+// that build has no test for −1), a town type outside −1..8, a hero class
+// outside 0..17 or a forced class above 18 (stack indices past the arrays).
+std::optional<int32_t> GetNewHeroId(int32_t player, int32_t excludeClass, bool preferNative, int32_t forcedClass,
+                                    const std::vector<game::HeroState>& heroes, const ScenarioState& sc,
+                                    const RecruitWorld& rw, const game::HeroTables& t, const game::HeroWorld& w,
+                                    Random& rng);
+
+// setWeeklyRecruits(player): each empty tavern slot (first slot 0, then 1) gets a hero — in the tutorial on days 0..2
+// the first free hero of class 1 (day 1) or 6/7, otherwise getNewHeroId(player, the other slot's hero class or 18,
+// slot == 0, 18). A hero found becomes heroOwner 0x40, moves what it can of its backpack (from the end) onto its body,
+// gets spell points trunc((intelligence power) · 10 · knowledge (1..99)) and random troops (setRandomHeroArmies).
+// 0 or kNotReproduced (what GetNewHeroId, IntelligencePower or SetRandomHeroArmies do not reproduce, a player outside
+// 0..7, no free hero of the tutorial class, or another slot's hero past the heroes).
+int SetWeeklyRecruits(int32_t player, std::vector<game::HeroState>& heroes, ScenarioState& sc, RecruitWorld& rw,
+                      const game::HeroTables& t, const game::HeroWorld& w, Random& rng);
+
+}  // namespace h3::map

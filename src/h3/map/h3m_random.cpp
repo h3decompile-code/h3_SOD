@@ -1,0 +1,349 @@
+#include "h3/map/h3m_random.h"
+
+#include <algorithm>
+
+#include <bitset>
+#include <cstdio>
+#include <string>
+
+#include "h3/map/h3m_place.h"
+
+namespace h3::map {
+
+namespace {
+
+constexpr int32_t kArtifact = 5, kBoat = 8, kHero = 34, kMonster = 54, kRandomMonster = 71, kRandomTown = 77,
+                  kResource = 79, kTown = 98;
+constexpr uint16_t kEntrance = 0x1000;
+
+// The DEF name tables of RefreshMapItemAppearance (char* arrays in .data; ENG addresses, the strings are the same in
+// RUS): resources 0x677958, towns without a fort 0x677a0c, with a fort, citadel or castle 0x677a30, with a capitol
+// 0x677a54 (game::TownMapArt picks 0, 1, 2); the artifact format is [0x677974].
+constexpr const char* kResourceDefs[7] = {"avtwood0.def", "avtmerc0.def", "avtore0.def", "avtsulf0.def",
+                                          "avtcrys0.def", "avtgems0.def", "avtgold0.def"};
+constexpr const char* kTownDefs[9] = {"AVCcast0.def", "AVCramp0.def", "AVCtowr0.def", "AVCinft0.def", "AVCnecr0.def",
+                                      "AVCdung0.def", "AVCstro0.def", "AVCftrt0.def", "AVChfor0.def"};
+constexpr const char* kFortDefs[9] = {"AVCcasx0.def", "AVCramx0.def", "AVCtowx0.def", "AVCinfx0.def", "AVCnecx0.def",
+                                      "AVCdunx0.def", "AVCstrx0.def", "AVCftrx0.def", "AVChforx.def"};
+constexpr const char* kCapitolDefs[9] = {"AVCcasz0.def", "AVCramz0.def", "AVCtowz0.def", "AVCinfz0.def", "AVCnecz0.def",
+                                         "AVCdunz0.def", "AVCstrz0.def", "AVCforz0.def", "AVChforz.def"};
+
+constexpr int32_t kRandomPool = 145;  // getRandomMonster's bitset<145>: creatures 0..144
+
+MapCell* CellAt(MapBody& m, int64_t index) {
+    return index >= 0 && index < int64_t(m.cells.size()) ? &m.cells[size_t(index)] : nullptr;
+}
+
+int64_t CellIndex(const MapBody& m, int32_t x, int32_t y, int32_t z) {
+    return (int64_t(z) * m.size + y) * m.size + x;
+}
+
+// An enabled artifact of a class in the mask.
+bool OfLevel(const game::ArtifactInfo& a, int32_t level) { return a.disabled == 0 && (a.artClass & level) != 0; }
+
+}  // namespace
+
+void ResetPlayers(std::array<PlayerState, kPlayerCount>& players) {
+    for (int p = 0; p < kPlayerCount; ++p) {
+        PlayerState& pl = players[size_t(p)];
+        pl.owner = int8_t(p);
+        pl.townCount = 0;
+        pl.currentTown = -1;
+        pl.heroCount = 0;
+        pl.currentHero = -1;
+    }
+}
+
+void InitPlayerData(PlayerState& p, PlayerTowns& towns, const char* defaultName, adv::VisitState::Player* visits,
+                    std::array<uint8_t, 0x168>* record) {
+    if (visits) {
+        visits->puzzleGuess |= 0x3fff03ffu;
+        visits->gardens = visits->springs = visits->corpses = visits->leanTos = 0;
+        visits->extraPieces = 0;
+    }
+    if (record) {
+        std::array<uint8_t, 0x168>& r = *record;
+        r[0x30] = 0;
+        r[0x3d] = 0xff;
+        std::fill(r.begin() + 0x70, r.begin() + 0x88, uint8_t(0xff));  // the town row past the model's 48 slots
+        r[0x88] = 1;
+        r[0xe1] = 0;
+        std::fill(r.begin() + 0xe4, r.begin() + 0xe8, uint8_t(0));
+        std::fill(r.begin() + 0xf0, r.end(), uint8_t(0));  // the AI block (its bytes outside the model too)
+    }
+    p.heroCount = 0;
+    p.currentHero = -1;
+    p.currentTown = 0;
+    p.shipyards.clear();
+    p.tavernHeroes = {-1, -1};
+    p.aiType = 0;
+    p.income = {};  // the AI block (+0xf0..+0x167) is zeroed whole: its production row, values, average
+    p.aiResourceValue = {};
+    p.aiAverageResourceValue = 0;
+    p.aiTurnValueOfAvgArtifact = 0;
+    p.heroes.fill(-1);
+    towns.count = 0;
+    p.townCount = 0;
+    towns.towns.fill(-1);
+    p.human = 0;
+    p.combinations = 0;
+    // clearNetInfo: strcpy of the default name (the bytes after its terminator keep their values), the DirectPlay id 0.
+    if (defaultName)
+        for (size_t i = 0; i < p.name.size(); ++i) {
+            p.name[i] = defaultName[i];
+            if (!defaultName[i]) break;
+        }
+    if (record) std::fill(record->begin() + 0xc8, record->begin() + 0xcc, uint8_t(0));
+}
+
+// playerData::playerData GOG 0x4b9df0: the members' constructors (the shipyard vector); playerData::init sets the
+// fields.
+PlayerState::PlayerState() {}
+
+void ClearEventRecords(std::vector<ShroudRecord>& records) { records.clear(); }
+
+bool InitRandomArtifacts(const RandomObjectsContext& ctx) {
+    ArtifactFlags& used = *ctx.randomArtifacts;
+    used = *ctx.artifactBanned;
+    MapBody& m = *ctx.body;
+    for (int32_t z = 0; z < int32_t(m.underground) + 1; ++z)
+        for (int32_t x = 0; x < ctx.mapWidth; ++x)
+            for (int32_t y = 0; y < ctx.mapHeight; ++y) {
+                const MapCell* c = CellAt(m, CellIndex(m, x, y, z));
+                if (!c) return false;
+                if (c->objectType != kArtifact || !(c->flags & kEntrance)) continue;
+                const int32_t artifact = c->objectSubtype;  // MOVSX: game+0x4e224 + subtype
+                if (artifact < 0 || artifact >= game::kArtifactCount) return false;
+                used[size_t(artifact)] = 1;
+            }
+    return true;
+}
+
+std::optional<int32_t> RandomArtifactOfLevel(int32_t level, const RandomObjectsContext& ctx) {
+    const std::vector<game::ArtifactInfo>& arts = *ctx.artifacts;
+    if (arts.size() < size_t(game::kArtifactCount)) return std::nullopt;
+    ArtifactFlags& used = *ctx.randomArtifacts;
+    const ArtifactFlags& banned = *ctx.artifactBanned;
+    int32_t count = 0;
+    for (;;) {
+        count = 0;
+        for (size_t i = 0; i < size_t(game::kArtifactCount); ++i)
+            if (OfLevel(arts[i], level) && !used[i]) ++count;
+        if (count != 0) break;
+        // All of them used: they become available again, except the banned ones.
+        int32_t freed = 0;
+        for (size_t i = 0; i < size_t(game::kArtifactCount); ++i) {
+            if (!OfLevel(arts[i], level)) continue;
+            used[i] = banned[i];
+            if (!banned[i]) ++freed;
+        }
+        if (freed < 1) {
+            if (level == 0x1E) return std::nullopt;  // the original loops forever
+            level = 0x1E;
+        }
+    }
+    const int32_t pick = ctx.rng->Range(0, count - 1);
+    int32_t seen = 0;
+    size_t i = 0;
+    for (; i < size_t(game::kArtifactCount); ++i) {
+        if (!OfLevel(arts[i], level) || used[i]) continue;
+        if (seen == pick) break;
+        ++seen;
+    }
+    used[i] = 1;  // i < 144: pick < count
+    return int32_t(i);
+}
+
+std::optional<int32_t> RandomMonster(int32_t minLevel, int32_t maxLevel, const RandomObjectsContext& ctx) {
+    const std::vector<game::CreatureInfo>& creatures = *ctx.creatures;
+    if (creatures.size() < size_t(kRandomPool)) return std::nullopt;
+    std::bitset<kRandomPool> pool;
+    pool.set();
+    if (ctx.mapKind == 0) {
+        for (int32_t i = 118; i < kRandomPool; ++i) pool.reset(size_t(i));  // RoE: no Conflux, no neutral upgrades
+    } else {
+        for (int32_t i = 132; i <= 137; ++i) pool.reset(size_t(i));
+        if (ctx.campaign && ctx.bigCampaignIndex >= 13)
+            for (int32_t i : {118, 119, 120, 121, 123, 125, 127, 129, 130, 131}) pool.reset(size_t(i));
+    }
+    for (int32_t i = 0; i < kRandomPool; ++i) {
+        const int32_t level = creatures[size_t(i)].level;
+        if (level < minLevel || level > maxLevel) pool.reset(size_t(i));
+    }
+    int32_t pick = ctx.rng->Range(0, int32_t(pool.count()) - 1);
+    for (int32_t i = 0; i < kRandomPool; ++i) {
+        if (!pool.test(size_t(i))) continue;
+        if (pick == 0) return i;
+        --pick;
+    }
+    return std::nullopt;  // bitset<145>::test(145) throws std::out_of_range
+}
+
+std::optional<int32_t> CellObjectType(const MapCell& c, const MapObjects& s,
+                                      const std::vector<game::HeroState>* heroes) {
+    if (c.objectType == kHero) {
+        if (!heroes || c.setup >= heroes->size()) return std::nullopt;
+        const game::HeroState& h = (*heroes)[c.setup];
+        return h.isVisible ? h.objectTypeUnder : 0;
+    }
+    if (c.objectType == kBoat) {
+        if (c.setup >= s.boats.size()) return std::nullopt;
+        const Boat& b = s.boats[c.setup];
+        return b.obscuring ? b.cellObjectType : 0;
+    }
+    return c.objectType;
+}
+
+std::optional<uint32_t> CellObjectData(const MapCell& c, const MapObjects& s,
+                                       const std::vector<game::HeroState>* heroes) {
+    if (c.objectType == kHero) {
+        if (!heroes || c.setup >= heroes->size()) return std::nullopt;
+        return (*heroes)[c.setup].objectBelowSetup;
+    }
+    if (c.objectType == kBoat) {
+        if (c.setup >= s.boats.size()) return std::nullopt;
+        return s.boats[c.setup].cellSetup;
+    }
+    return c.setup;
+}
+
+// NewfullMap::findObjectType GOG 0x505ea0 (type, extra): the last template of the type's library list whose subtype is
+// `extra`. nullptr where the original's search runs out: it then returns entry −1 (the 0x40 bytes before the list).
+const ObjectTemplate* FindObjectType(const ObjectLibrary& library, int32_t type, int32_t extra) {
+    const std::vector<ObjectTemplate>& list = library[size_t(type)];
+    size_t i = list.size();
+    while (i-- > 0)
+        if (list[i].subtype == extra) return &list[i];
+    return nullptr;
+}
+
+int RefreshMapItemAppearance(MapCell& c, MapObjects& s, const RandomObjectsContext& ctx) {
+    const int32_t index = int16_t(c.drawnObject);  // MOVSX
+    if (index < 0 || size_t(index) >= s.objects.size()) return kNotReproduced;
+    MapObject& o = s.objects[size_t(index)];
+    if (o.templateIndex >= s.templates.size()) return kNotReproduced;
+    {
+        const ObjectTemplate copy = s.templates[o.templateIndex];  // AddObjectAttribute(end, 1, &template)
+        s.templates.push_back(copy);
+    }
+    if (!(c.flags & kEntrance)) return kNotReproduced;  // the name is copied from an uninitialized buffer
+    const std::optional<int32_t> type = CellObjectType(c, s, ctx.heroes);
+    if (!type) return kNotReproduced;
+    int32_t newType = *type;
+    const int32_t subtype = c.objectSubtype;  // MOVSX
+    std::string name;
+    switch (*type) {
+    case kArtifact: {
+        char buf[100];
+        std::snprintf(buf, sizeof buf, "ava%04d.def", subtype);
+        name = buf;
+        break;
+    }
+    case kMonster:
+    case kRandomMonster: {
+        if (!ctx.library) return kNotReproduced;
+        const ObjectTemplate* found = FindObjectType(*ctx.library, kMonster, subtype);
+        if (!found) return kNotReproduced;  // entry −1
+        name = found->defName.c_str();  // strcpy into the 100-byte buffer
+        if (name.size() >= 100) return kNotReproduced;
+        newType = kMonster;
+        c.objectType = kMonster;
+        break;
+    }
+    case kRandomTown:
+    case kTown: {
+        const std::optional<uint32_t> town = CellObjectData(c, s, ctx.heroes);
+        // −1: a NULL town; another index outside the vector reads past it.
+        if (!town || !ctx.towns || int32_t(*town) < 0 || size_t(int32_t(*town)) >= ctx.towns->size())
+            return kNotReproduced;
+        if (subtype < 0 || subtype >= 9) return kNotReproduced;  // read past the table
+        static constexpr const char* const* kTables[3] = {kTownDefs, kFortDefs, kCapitolDefs};
+        name = kTables[game::TownMapArt((*ctx.towns)[size_t(int32_t(*town))])][subtype];
+        break;
+    }
+    case kResource:
+        if (subtype < 0 || subtype >= 7) return kNotReproduced;
+        name = kResourceDefs[subtype];
+        break;
+    default:
+        return kNotReproduced;
+    }
+    ObjectTemplate& t = s.templates.back();
+    const int32_t oldType = t.type;
+    t.defName = name;
+    t.type = newType;
+    t.subtype = subtype;
+    s.templateDefs.push_back(res::LoadDef(*ctx.resources, t.defName.c_str()));
+
+    // The template's cells (rows from the bottom, columns from the right) inside the map.
+    MapBody& m = *ctx.body;
+    PlaceContext pctx;
+    pctx.body = &m;
+    pctx.mapWidth = ctx.mapWidth;
+    pctx.mapHeight = ctx.mapHeight;
+    pctx.heroes = ctx.heroes;
+    pctx.heroCell = ctx.heroCell;
+    const uint16_t last = uint16_t(s.templates.size() - 1);
+    for (int32_t dy = 0; dy < int8_t(t.height); ++dy) {
+        if (o.y - dy < 0 || o.y - dy >= ctx.mapHeight) continue;
+        for (int32_t dx = 0; dx < int8_t(t.width); ++dx) {
+            if (o.x - dx < 0 || o.x - dx >= ctx.mapWidth) continue;
+            MapCell* cell = CellAt(m, CellIndex(m, o.x - dx, o.y - dy, o.z));
+            if (!cell) return kNotReproduced;
+            for (const ObjectDraw& d : cell->draws) {
+                if (d.object != uint16_t(index)) continue;
+                o.templateIndex = last;
+                if (cell->objectType == oldType && !(cell->flags & kEntrance)) cell->objectType = newType;
+            }
+            if (CalculateCellExtra(*cell, 0, s, pctx) != 0) return kNotReproduced;
+        }
+    }
+    return 0;
+}
+
+int ProcessRandomObjects(MapObjects& s, const RandomObjectsContext& ctx) {
+    MapBody& m = *ctx.body;
+    for (int32_t z = 0; z < int32_t(m.underground) + 1; ++z)
+        for (int32_t y = 0; y < ctx.mapHeight; ++y)
+            for (int32_t x = 0; x < ctx.mapWidth; ++x) {
+                MapCell* c = CellAt(m, CellIndex(m, x, y, z));
+                if (!c) return kNotReproduced;
+                if (!(c->flags & kEntrance)) continue;
+                std::optional<int32_t> subtype;
+                auto artifact = [&](int32_t level) {
+                    c->objectType = kArtifact;
+                    subtype = RandomArtifactOfLevel(level, ctx);
+                };
+                auto monster = [&](int32_t minLevel, int32_t maxLevel) {
+                    c->objectType = kMonster;
+                    subtype = RandomMonster(minLevel, maxLevel, ctx);
+                };
+                switch (c->objectType) {
+                case 65: artifact(0x0E); break;  // random artifact: treasure, minor or major
+                case 66: artifact(0x02); break;  // random treasure artifact
+                case 67: artifact(0x04); break;  // random minor artifact
+                case 68: artifact(0x08); break;  // random major artifact
+                case 69: artifact(0x10); break;  // random relic
+                case 71: monster(0, 6); break;   // random monster
+                case 72: monster(0, 0); break;   // random monster 1..4
+                case 73: monster(1, 1); break;
+                case 74: monster(2, 2); break;
+                case 75: monster(3, 3); break;
+                case 162: monster(4, 4); break;  // random monster 5..7
+                case 163: monster(5, 5); break;
+                case 164: monster(6, 6); break;
+                case 76:                         // random resource
+                    c->objectType = kResource;
+                    subtype = ctx.rng->Range(0, 6);
+                    break;
+                default:
+                    continue;
+                }
+                if (!subtype) return kNotReproduced;
+                c->objectSubtype = int16_t(*subtype);
+                if (RefreshMapItemAppearance(*c, s, ctx) != 0) return kNotReproduced;
+            }
+    return 0;
+}
+
+}  // namespace h3::map

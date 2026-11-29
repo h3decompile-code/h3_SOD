@@ -1,0 +1,12 @@
+address,name,eng_address,convention,ret,args,argnames,nsites,conflict,source
+0x00450080,H3DlgItem::vFocusNop,,__thiscall,void,h3::H3DlgItem*,this,0,False,manual
+0x004502e0,H3DlgItem::vNullSub2_ret0,,__thiscall,char,h3::H3DlgItem*; int; int,this; unk1; unk2,0,False,manual
+0x00450660,H3DlgPcx::vGetWidth,,__thiscall,int,h3::H3DlgPcx*,this,0,False,manual
+0x00450670,H3DlgPcx::vGetHeight,,__thiscall,int,h3::H3DlgPcx*,this,0,False,manual
+0x005970b0,H3DlgDef::vGetWidth,,__thiscall,int,h3::H3DlgDef*,this,0,False,manual
+0x005970c0,H3DlgDef::vGetHeight,,__thiscall,int,h3::H3DlgDef*,this,0,False,manual
+0x005ba910,H3DlgItem::vDrawPcx8Nop,,__thiscall,void,h3::H3DlgItem*; unsigned short*; unsigned short,this; buffer; color,0,False,manual
+0x005fec90,H3DlgItem::vInitiate,,__thiscall,int,h3::H3DlgItem*; short; h3::H3BaseDlg*,this; zorder; parent,0,False,manual
+0x005fecb0,H3DlgItem::vNop,,__thiscall,void,h3::H3DlgItem*,this,0,False,manual
+0x005ff1a0,VirtualNop1,,__thiscall,void,void*; int,this; unused,0,False,manual
+0x006173fa,_purecall,,__cdecl,void,,,0,False,manual
