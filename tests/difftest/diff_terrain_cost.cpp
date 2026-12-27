@@ -11,6 +11,7 @@
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
 #include "difftest/throw_catch.h"
+#include "h3/mod/hdplus.h"
 #include "h3/map/h3m_random.h"
 #include "h3/map/newmap_gates_grail.h"
 #include "h3/adv/terrain_cost.h"
@@ -195,7 +196,8 @@ TEST(Diff_TerrainCost_Synthetic) {
                     dig.objects = &s;
                     dig.heroes = &kNoHeroes;
                     const bool digs = (c.flags & 0x40) && c.terrain != 8 && c.terrain != 9;
-                    const bool special = (c.flags & 0x1000) != 0;
+                    // (with SoD_SP the special terrain reads hero 0 for a -1 and does not fault)
+                    const bool special = (c.flags & 0x1000) != 0 && !h3::mod::SodSpLoaded();
                     const uint32_t f1 = special ? throwcatch::CallGuarded([&] { ref::CallThis<int32_t>(tc::kSpecialTerrain, e); })
                                                 : uint32_t(EXCEPTION_ACCESS_VIOLATION);
                     const uint32_t f2 = throwcatch::CallGuarded([&] { ref::CallThis<int32_t>(tc::kGetMapObject, e); });
@@ -288,4 +290,19 @@ TEST(Diff_TerrainCost_AiExamineMap) {
     }
     std::printf("  %d maps compared, %d skipped (not loaded alike)\n", compared, skipped);
     CHECK_EQ(bad, 0);
+}
+
+// GF-IO-22: aiExamineMap's counters are type_point's signed 10-bit x and y (GOG 0x52ba31..0x52ba47), so a map size of
+// 512 or more loops forever in the original (511 + 1 wraps to -512) and reads cells before the array: ours refuses
+// there (not run on the image, which hangs). 511 is the last size it examines.
+TEST(Diff_GfIo22_AiExamineMapSizeLimit) {
+    for (const int32_t size : {1, 36, 511, 512, 600, 1024}) {
+        h3::map::MapBody body;
+        CHECK(h3::map::InitMapBody(body, size, 0));
+        h3::map::MapObjects objects;
+        const std::optional<h3::adv::AiTerrainStats> wide = h3::adv::AiExamineMap(body, size, 1, objects, {});
+        const std::optional<h3::adv::AiTerrainStats> tall = h3::adv::AiExamineMap(body, 1, size, objects, {});
+        CHECK_EQ(wide.has_value(), size < 512);
+        CHECK_EQ(tall.has_value(), size < 512);
+    }
 }

@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "h3/map/newmap_recruits.h"
+#include "h3/map/newmap_tail.h"
 
 namespace h3::campaign {
 
@@ -125,9 +126,16 @@ int GiveCrossoverArtifacts(map::NewMapGame& g, const Scenario& sc, const Campaig
                 if (!heroSlot) return kNotReproduced;
                 const int32_t id = *heroSlot;
                 if (id < 0 || size_t(id) >= g.heroes.size()) return kNotReproduced;
-                const game::GiveArtifactResult r = game::GiveArtifact(g.heroes[size_t(id)], a, *bc.tables, hw);
-                if (r == game::GiveArtifactResult::NotModelled) return kNotReproduced;
-                if (r != game::GiveArtifactResult::None) break;
+                // hero::giveArtifact(art, 0, 0): for the player's hero a combination part that completes the set (and
+                // a combination artifact) only sets the player's combination bit (QR-Q8-6).
+                map::OwnedArtifactContext oc;
+                oc.tables = bc.tables;
+                oc.world = &hw;
+                oc.players = &g.players;
+                bool placed = false;
+                if (map::GiveArtifactToHero(g.heroes[size_t(id)], a, false, false, oc, &placed) != 0)
+                    return kNotReproduced;
+                if (placed) break;
             }
         }
     }

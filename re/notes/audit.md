@@ -11,6 +11,7 @@ Script: `tools/scripts/callgraph_audit.py` (Python only, ~5 s). Outputs in `re/a
 |---|---|
 | `missing_calls.csv` | every unmarked missing call: tier, kind, status, level, our function, file:line, original (GOG + name), callee (GOG, ENG, name), why |
 | `marked_calls.csv` | the deliberate gaps found by their markers (below) |
+| `covered_via.csv` | callees covered by a checked `covers: ... via A -> B` chain (below) |
 | `ports.csv` | original -> our function (or module) |
 | `summary.md` | counts by tier and status, the top of the list |
 | `baseline.csv` | the accepted missing rows (original + callee); `--check` fails on any row not in it |
@@ -38,15 +39,24 @@ Script: `tools/scripts/callgraph_audit.py` (Python only, ~5 s). Outputs in `re/a
   one in parentheses right after another address is its RUS twin; after any address read as ENG a parenthesized twin
   is RUS too (`save 0x49ae60 (0x49afb0)`).
 - **Coverage** of a callee C of an original F: our port of F reaches (through our call graph: helpers that claim
-  nothing, functions that claim F, overrides of a host interface's virtual) a function claiming C, or a comment inside
-  the port or a helper it reaches names C, or a callback member whose comment names C is called (`w.aiEquip(hero)`
-  with `// aiEquipArtifacts(hero) 0x433b40` on the member; also when the member is passed on, `Call(w.host->castSpell,
-  spell)`), or C is in `implicit.csv`. A function claiming another original G is a leaf (G's callees are G's own
-  audit) only when F calls G directly; when GOG inlines G into F (G is no direct callee of F) the walk goes through it
-  like a helper's body.
+  nothing, functions that claim F, overrides of a host interface's virtual) a function claiming C, or a callback
+  member whose comment names C is called (`w.aiEquip(hero)` with `// aiEquipArtifacts(hero) 0x433b40` on the member;
+  also when the member is passed on, `Call(w.host->castSpell, spell)`), or C is in `implicit.csv`, or an `Inlined
+  here` comment names C (not for sound/video), or a `host:` marker names C and a callback the port calls. A plain
+  comment naming C gives no credit (since 2026-11-30). Calls resolve by name and by how they are called (`F(` free
+  functions and the caller's class, preferring the caller's namespace; `x.F(` methods; `Q::F(` Q's class or
+  namespace; `std::make_unique<T>(` and, since 2026-12-14, a local `T name(...)` / `T name;` / `T name{...}` call T's
+  constructor only, a method of class T named T), so a free call no longer reaches same-named host methods or another
+  module's function of the same name;
+  the walk stops 4 calls deep (by-name member calls reach any class's method of that name, and the long chains gave
+  false credit); a same-named method counts as an override of the port only when it claims no other original. A
+  function claiming another original G is a leaf (G's callees are G's own audit), unless G is no direct callee of F
+  and shares callees with F (GOG inlined G into F): then the walk goes through it like a helper's body.
+  `--explain <GOG>` prints, for each callee of one original, what covers it and the call path.
 - **Status** of a missing row: `unreached` (C is ported, this port does not reach it: the likeliest real omission),
   `unported` (C is ported nowhere), `near` (the port reaches the module porting C, not the function: usually our split
-  differs from the original's), `mentioned` (C is only named in some unrelated comment).
+  differs from the original's), `mentioned` (C is only named in some unrelated comment), `host` / `covers` (a `host:`
+  or `covers:` marker that does not check out).
 - **Tier** (from the callee's name and homm3-decomp unit): 1 init/clear/reset/load, 2 state writes, 3 other logic and
   constructors, 4 UI and destructors, 5 sound/video, 6 network/debug/cheats. Rows are sorted tier, status, level.
 
@@ -59,9 +69,25 @@ list): `// advManager::doCombat GOG 0x4ad470: ...`. Then, for each callee of the
 - **Keep the claim's line free of marker words**: a comment line holding an address and a marker word (`skips`,
   `kNotReproduced`, `refuses`, `partial`, ...) marks a gap instead of claiming the address (readBlackBox and
   doEventWarriorTomb stayed unclaimed for this). Put the reason for a refusal on the next line.
-- **Inlined**: name it with its address in a comment inside the port: `// Inlined here: armyGroup::load GOG 0x44aa40`,
-  `// (the human battle: the host's humanCombat runs combatManager::setupCombat GOG 0x4639f0)`. A callback member
-  stands for the original its comment names.
+- **Inlined**: name it with its address in a comment inside the port that says so: `// Inlined here: armyGroup::load
+  GOG 0x44aa40`. The word `inlined` is the marker; a plain comment that only names the callee gives no credit (the
+  strict rule, 2026-11-30, docs/parity-plan.md: a comment never stands in for a call). A sound/video callee (tier 5)
+  cannot be inlined: it needs a call, `host:` or a gap marker. A callback member stands for the original its comment
+  names (calling it covers that original).
+- **Done by the host** (`host:`): `// host: <callback> — launchSample GOG 0x59a590` (a qualified name is fine:
+  `w.host->eventSample`, `HumanTurn::eventSample`; the last name counts). The audit checks that the callback exists (a
+  function or a callback member of that name) and that the port reaches a call of it; otherwise the row stays missing
+  with the status `host`. Use it where the effect (a sample, a redraw, a dialog) is the host's and the port calls the
+  host's callback, e.g. the level-up's `levelUp` callback that plays `nwherolv.82m`.
+- **Covered through a chain** (`covers:`, 2026-12-11): `// covers: launchSample GOG 0x59a590 via EraseAndFizzle ->
+  FizzleCenter -> FizzleCenterSound -> LaunchSample` (the address and `via` with the whole chain on one comment line,
+  inside the port or in its header comment). For a call the port does issue, but deeper than the 4-call walk follows
+  or through a port of another original that the walk treats as a leaf (GOG calls fizzleCenter directly, so
+  `Visit::FizzleCenter` is a leaf of doCustomArtifact and its sample is not counted). The audit checks the chain: its
+  first link is called from the port's reach, each link calls the next (by name), and the last link claims the callee
+  (or is a callback member whose comment names it). A chain that holds covers the row (`covered_via.csv`, with the
+  comment); a broken one stays a missing row with the status `covers` and what breaks (`X does not call Y`). The
+  links are our function names (the last `::` part counts). A `covers:` line claims nothing, also at file level.
 - **Deliberately left out**: a comment with a marker word and the callee's address:
   - `// not ported: <name> <GOG addr> — <reason>` (UI only, sound, video, network, platform, the real-time timer...)
   - `// stub: ...` in the function's header comment: the whole port is a stub, all callees are marked;
@@ -83,6 +109,11 @@ marking it). For each new row: port the call, or mark the gap as above; only a r
 script (wrong attribution) may be accepted with `--update-baseline`, saying so in the report. Rows that disappear
 (fixed or marked) are fine; refresh the baseline with `--update-baseline` after a block so it only shrinks. ctest
 runs the same check (`audit_callgraph`, when Python is found).
+
+The baseline's `rule` column says where an accepted row came from: `old` (accepted before 2026-11-30), `strict` (a
+comment used to cover it), `reach` (the narrowed call resolution and leaf rule exposed it), `host` (a `host:` marker
+that does not check out), `later` (accepted afterwards). The P1 inventory (re/notes/parity-p1.md) works down the
+non-`old` rows; a fix removes its row, a reworded comment (`Inlined here:` / `host:`) moves it to covered or marked.
 
 ## Triage of the first run (2026-10-31)
 
@@ -195,3 +226,136 @@ Checked and named (`Inlined here`, an address on the port, or a marker), by clas
   makes the audit precise; do that when touching a module.
 - A mention counts as coverage: a comment naming a callee that the code does not really do hides a gap. Name a callee
   only where the port really does it.
+
+### Tier-3 `near` rows (wave 10 block C, AUD-NEAR-10, 2026-12-15)
+
+All 491 tier-3 `near` rows (409 logic, 82 constructor) are explained; 0 are left. Most were callees ported only at
+module level: function-level claims now sit on their ports (the ai_event `Eval` evaluators, the AI purchasers and
+spell values, the hero factors in battle_end.h / damage.h / hero_magic.h / hero_level.h, the RMG painters' and
+zones' constructors, ...). The rest got `Inlined here:` (host-supplied localPlayer, formatString as Format/snprintf,
+getCell's cell index, small reads), `covers:` chains, `host:` lines (GameTime::get as `Time`, the market, the disk
+space) and a few gap markers. implicit.csv: memError (every site tests a failed `new`), searchArray's constructor,
+baseManager's constructor, victor's freeimage, TRmgMapPosition's constructor.
+
+Real differences fixed (diff-tested by their callers' tests): SCampaign::campaignComplete (App::EndOfGame was false
+for no map scores; now campaign::CampaignComplete), writeHighScores' fileError box when HiScore.dat cannot be
+written (the host's WriteHighScores), the hero list's town rollover type name (town::getTypeName: a signed char + 1),
+the pit lord's scratch demon gets army::army's members (ConstructStack, no read member differed).
+
+Audit lessons: an `Inlined here:` credits only the addresses on its own line (not a continuation line); an address in
+the comment block above a definition claims it even in an explanatory sentence (ai_melee's fire shield, adv_cheat's
+inlined list); the `Type name;` constructor rule now also sees the first statement of a body.
+
+### Tier-3 `mentioned` rows and the lobby constructor's claim (wave 11 block A, AUD-MENT-11, 2026-12-15)
+
+The 10 tier-3 `mentioned` rows are explained, no behaviour change:
+
+- NewfullMap::zCell GOG 0x408770 in drawHeroPart / drawHeroPartShadow / drawBoatPart / drawBoatPartShadow /
+  drawUnderlay / drawAdvObjShadow: getCell inlined in each original; CellOfPoint does it (`Inlined here:` in
+  DrawHeroPart, DrawBoatPart, DrawUnderlay, DrawAdvObjShadow).
+- TPoint<int>::operator+= GOG 0x4fa540 in recalcLineShape: it sat on an `Inlined here:` continuation line, which
+  credits nothing; now on its own line (Step).
+- CampaignHeaderStruct::freeData GOG 0x4887e0 in selectCampaign and loadCampaignList: memory only (the header's
+  stream and bytes); `not ported:` at SelectCampaign and LoadCampaignList, as at Campaign::~Campaign.
+- TRuntimeError::TRuntimeError GOG 0x49a0c0 in TGzInflateBuf's constructor: the TAllocationFailure of a failed
+  512-byte new[]; `not ported:` (std::vector throws bad_alloc).
+
+TSingleSelectionWindow::TSingleSelectionWindow GOG 0x579960 is claimed on LobbyWindow::LobbyWindow (it was claimed
+only by src/app/win_wrappers' module comment). The callees the claim brought in: the window's members' constructors
+(NewSMapHeader, SGameSetupOptions, SavedGameHeader: localHeader's SelectionHeader; CNetPlayerHandlerPlayer: the
+seats' records), CLogFile::log GOG 0x404df0 (a bare ret in retail), getCurrentScenario (the host's
+campaignScenarioCompleted), stopMouseThread's setPointer (`host: MouseThread`), the TFileVersionInfo destructor
+(AppNetLobby::GameVersion's local). Four tier-4 widget constructors built through std::make_unique (bitmapBorder,
+iconWidget, CHotspotWidget, textWidget) went into the baseline, as wave 10's BlacksmithWindow ones did.
+
+getAvailableDiskSpace GOG 0x50c7a0 (GF-DISK-11) is ported as app::GetAvailableDiskSpace; it was a constant
+0x7fffffff in App. Diff_AvailableDiskSpace compares it with the image (its GetDiskFreeSpaceA import hooked).
+### Tier-1 and tier-2 `near` rows (wave 11 block B, AUD-NEAR-11, 2026-12-15)
+
+All 5 rows explained, no real difference:
+- CampaignHeaderStruct::loadScenario GOG 0x488810 -> load GOG 0x488880: load() returns true at once when the stream is
+  set; the brief's constructor loaded the file (a failed load leaves the brief), so ReadScenarioHeader inlines it.
+- townManager::doTownGate GOG 0x5d8480 -> setCommandAndText GOG 0x5c77a0: part of the inlined changeTown(1), which the
+  town screen's TownManager::ChangeTown runs after Game::CastleGate returns (marked `ui only`, as the mouse threads).
+- townManager::buyBuild -> town::getBuildCost GOG 0x5c1180: RunBuyBuild calls BuildCostList; the address now sits on
+  its declaration (it was only in town_rules.h's module list).
+- handleCastSpell -> army::setInsideAreaEffect GOG 0x43efe0: ClearAreaHighlights (the inlined clearAreaHighlights) is
+  setInsideAreaEffect(0) over every stack without creatureImmobilized (0x200000 = kStackGone): no pose for 0,
+  MarkRedraw = markCreatureEffect. `Inlined here:`.
+- THallWindow::windowHandler -> town::canBuildDock GOG 0x5bf4e0: the hall's inline `boatX == kNoDock` now calls
+  game::TownCanBuildDock (same result).
+
+On original-freeze, `--decomp` listed 54 tier-1/2 `near` rows (51 after the same 5 edits there): they are the ones
+the earlier triages explained with markers on master only (freeze takes behaviour fixes); none is open on master.
+
+### Tier-4 rows: UI, host and destructors (wave 13 block B, AUD-UI-13, 2026-12-16)
+
+All 688 tier-4 rows of the 2026-12-15 run (642 ui `near`, 17 `mentioned`, 3 `host`, 1 `unreached`, 25 destructor
+`near`) are resolved; tiers 1-4 are empty, tier 5/6 went from 121 to 112 rows (none new).
+
+Script rules added (each explains a whole class of rows the parser could not see; `callgraph_audit.py`):
+- a constructor's initializer list calls the base and member constructors (kind `ctor`);
+- base classes are parsed: an unqualified call in a method finds the class's and its bases' members first, and a
+  `Base::F(` of a class that inherits F resolves to the bases' F (C++ qualified lookup);
+- a local `T name(...)` or `std::make_unique<T>` runs `~T` at the scope's end (kind `dtor`);
+- typed locals (`T x`, `T* x`, `T& x`): `x.F(` resolves to T's, its bases' and (a virtual call) its derived classes'
+  F (kind `r:T`), else to any method;
+- a class with no constructor of its own (`using Base::Base`, or the compiler's) runs its bases' constructors.
+
+implicit.csv rows added: widget::~widget, CampaignHeaderStruct::~CampaignHeaderStruct, type_progress_bar's
+destructor, TSubWindow::TSubWindow, the spellbook / view-army / sacrifice windows' destructors, textWidget::dim (the
+folded empty function), Bitmap16Bit::~Bitmap16Bit, TRmgVoronoi::~TRmgVoronoi, type_random_map::~type_random_map,
+GameSelectionHeadersStruct::operator= (all our defaulted or compiler-generated members).
+
+Most rows were module-level addresses the name match attached to the wrong function (`open`, `main`, `update`,
+`setText` of several classes in one header): the addresses now sit on their definitions. The rest are marked: the
+window manager's and the mouse's calls through the host (`host:` lines), the turn hooks' screen updates, retail's
+inlined helpers (`Inlined here:`, checked against the call sites in the GOG exe where the decompilation calls a
+helper retail inlines: THeroScreenWindow::windowHandler's updateSlot, TOverviewWindow::windowHandler's
+updateFlaggableIcons, TMultiPlayerWindow::OnSearch's deleteWidgets).
+
+Real differences fixed (master and freeze):
+- AdvWindow::~AdvWindow did not delete its widgets (TAdventureMapWindow's destructor calls deleteWidgets);
+- ResourceDisplay::Update / Clear now draw through SubWindow::Draw as TResourceDisplay's do;
+- Game::OpenScreen (advManager::open GOG 0x406fd0): setNoDialogMenus(localHuman), showProgressBar and the fade out
+  before the screen, the fade in after it outside hot seat were missing;
+- advManager::bvMessage GOG 0x416210 from the network lobby's save transfer reached only the log: App::bvMessage now
+  shows it on the adventure screen's bottom view while the screen is open.
+
+On original-freeze (`--decomp`) the same marks, script rules and fixes were carried (a 3-way apply; the freeze's
+literals kept). The new rules exposed 7 rows there that master had marked earlier but the freeze lacked
+(game::isLocalHuman, armyGroup::hasCreatures twice, getNumArmies, getLocalPlayerGamePos, getCreatureTotal, oldmain's
+GetPalette / GetPalette24): master's marks were copied. Tier 4 is empty there too; the freeze baseline is 150 rows.
+
+### Tier-5 and tier-6 rows (wave 13 block A, AUD-AVNET-13, 2026-12-16)
+
+All 121 rows explained. Real differences fixed (h3_game, master and freeze):
+- App::DoNormalDialog: videoPause GOG 0x5977a0 / videoResume GOG 0x597850 around the box, as normalDialog does (a
+  playing video went on under the box). Diff_UiNormalDialogVideoPause.
+- the messages nextPlayer / doNewTurn record without an answer (the new week's or month's, the death countdown's,
+  waitForPlayer's without its screen) were never shown: AiTurnHooks::messageRecorded now shows each (normalDialog).
+- doAI's first call, pollSound GOG 0x4ed490 (AiTurnSteps::pollSound).
+- advManager::open's adjustSoundVolumes GOG 0x59a0c0 (Game::OpenScreen).
+- doCombat's turnOffAIMusic GOG 0x4c6fd0 before a computer's attack on a local human ("under attack"): the battle was
+  silent (m_playSounds stayed 0 from the computer's turn).
+- processSearch's switchAmbientMusic GOG 0x59a1e0 after a human's Grail messages (SearchHooks::ambientMusic).
+- the network chat: CChatManager::systemMsg GOG 0x553aa0, playerDropMsg GOG 0x553b60 and receiveChat GOG 0x554a20
+  reached NetSession, which only logged them; they now go into the adventure chat (NetSession::Adventure hooks).
+
+The rest are markers: the dialogs the logic records and the host shows (`host: answer` / `RunNormalDialog` /
+`HelpPopup` / `rightClickHelp`, `ui only:` where the caller shows the returned text), the samples the combat screen
+plays (`host: playSample / playSound / waitSound / WaitResourceSound / StackAdded`), the save transfer's video
+(`host: SmackSetup / SmackStart / Close`), constructors the audit cannot follow (base initializers, inherited
+constructors, locals' destructors: `Inlined here:`), the debug FPS chat line (m_debugShowFps, never set in retail) and
+the CD drive's archive path (`not ported:`). sample::sample GOG 0x566da0 is claimed on SampleResource's constructor,
+CChatEdit::CChatEdit GOG 0x5541a0 on ChatEdit's.
+
+## The literal baseline of the replay viewer (2026-12-27)
+
+`src/app/replay` came after the baseline and had none. Its numbers with a meaning got names (the pointers' frames, the key codes, the hashes, the
+battle laboratory's odds and the file formats in `src/app/control`); the rest is accepted, since the rule is wrong for it:
+- `pictures.cpp` (about 450): the corners of the signs drawn by the program, in a square of side 1. They are the drawing itself, as a
+  .def file is; a name for each corner would say nothing.
+- `panel_draw.cpp`, `panel_rows.cpp` (about 150): insets of one to four pixels inside a rectangle that has a name, and the size of one sign at its only place.
+- `packing.cpp`, `store.cpp`, `file_tool.cpp`: the number of a word in a line, the bytes of a field at the line that reads or writes it.
+The module may only go down from there, as every other.

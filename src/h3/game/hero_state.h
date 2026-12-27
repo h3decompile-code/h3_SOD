@@ -14,6 +14,7 @@
 // HD Mod and SoD_SP hook some of these (hd_sodsp_patches.csv: setRandomHeroArmies 0x4c9497/0x4c9519, giveSS
 // 0x4e259b, equipArtifact 0x4e2c70/0x4e2ccb/0x4e2d73/0x4e2dfe, getMobility 0x4e4d40); the hooks are not ported.
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -39,6 +40,7 @@ constexpr int kBackpackSize = 64;
 constexpr int kHeroNameSize = 13;       // HeroState::name: char[13] (12 characters and the NUL)
 constexpr int kMaxSecondarySkills = 8;  // giveSS: CMP [this+0x101], 8
 constexpr int kSignedByteWindow = 256;  // a table indexed by a signed char without a check: index + 128
+constexpr int kSignedByteWindowZero = kSignedByteWindow / 2;  // the window's index of a signed char's 0
 // HeroState::flags bits (+0x105).
 constexpr uint32_t kHeroFlagStables = 1u << 1;      // visited the stables this week
 constexpr int kHeroInBoatBit = 18;                  // in a boat
@@ -127,9 +129,22 @@ struct HeroField {
 };
 const std::vector<HeroField>& HeroFields();
 constexpr uint32_t kHeroBiographyOffset = 0x3da;
+constexpr uint32_t kHeroBiographySize = 0x10;  // the biography's VC6 std::string
 // Every field but the biography to/from the original's layout (the 16 biography bytes are left alone / ignored).
 void HeroToBytes(const HeroState& h, uint8_t* out);
 void HeroFromBytes(const uint8_t* in, HeroState& h);
+
+// A byte of the original's hero records read or written at `off` from hero h's start, as an unchecked index into one of
+// its arrays does (a skill, spell or primary skill id past its array): the record's other fields in the exe's layout
+// (HeroToBytes) and, past 0x492 or before 0, the neighbouring records (game::m_heroes is contiguous). h must be an
+// element of `heroes`. nullopt outside the records or in a biography (a VC6 std::string: heap memory).
+std::optional<uint8_t> HeroRecordByte(const std::vector<HeroState>& heroes, const HeroState& h, int64_t off);
+bool SetHeroRecordByte(std::vector<HeroState>& heroes, const HeroState& h, int64_t off, uint8_t v);
+// hero::giveSS GOG 0x4e22d0 on the record's bytes, for a skill past 0..27: a level above 0 gets the levels added (byte
+// arithmetic); else with m_skillCount (+0x101, int) below 8 the level is set, m_skillOrder[skill] (+0xe5) becomes the
+// count's low byte + 1 and the count grows; then a level above 3 is set to 3. Each read and write in the asm's order
+// (the arrays may overlap the count). false: a byte outside the records.
+bool GiveSecondarySkillRaw(std::vector<HeroState>& heroes, const HeroState& h, int32_t skill, int32_t levels);
 
 // The hero's name as the original reads it. hero::name is char[13] at +0x23; every reader (sprintf "%s", strcpy,
 // strlen) runs to the first NUL without a bound. A name with no NUL in its 13 bytes (a hacked map or save) runs on into
@@ -207,9 +222,29 @@ struct HeroTables {
     // UI round 22: advmgr.obj's DEF name tables (CreatureWindowExeData::advNameTables, kAdvNameTablesSize): the rows
     // inside (-596) are read from `exe` too (game::CreatureRowAt). 0: refused.
     uint32_t creatureAdvNames = 0;
+    // QR-F-2: akHeroClassTraits' address (CreatureWindowExeData::heroClassTraits): the static rows past the table are
+    // read from `exe` (game::HeroClassTownAt). 0: refused.
+    uint32_t heroClassTraits = 0;
+    // QR-F-10: g_difficultyRatingPercent's address (CreatureWindowExeData::difficultyRating): the static words past
+    // its five entries are read from `exe` (the scenario info's rating). 0: refused.
+    uint32_t difficultyRating = 0;
     // g_deathCreature's address (GOG 0x6412fc, .rdata: 145 int32 entries the skeleton transformer indexes unchecked):
     // a type past them reads the exe's constant data there (town::DeathCreatureAt). 0: refused.
     uint32_t deathCreature = 0;
+    // g_creatureGenerator1Types' address (GOG 0x63d570, .rdata: 80 int32 creatures by first-dwelling subtype). A subtype
+    // past them (generator::initialize's signed byte, getSoundId's signed word) reads the exe's code / constant data
+    // there: every index of an int16 stays inside .text / .rdata (game::Generator1CreatureAt). 0: refused.
+    uint32_t generator1Types = 0;
+    // ADV-F09: the game's hero records (game::m_heroes, contiguous in the original) for the unchecked writes into them:
+    // hero::updateSpellList's m_availableSpells[scroll spell] past 0..69 writes the record's later fields or another
+    // hero's record (game::SetHeroRecordByte). Unset, or a hero not in it: only a byte of its own record is written,
+    // the rest refused.
+    std::vector<HeroState>* records = nullptr;
+    // With `records` (the game's 156 records): a byte the write puts outside them - past hero 155's record the game's
+    // tail from m_heroAvailability (game+0x4df18: heroOwner, ...), before hero 0's the fields before (the player
+    // records) - goes to the game object's byte at that offset (map::GameMemory, set by the caller); false: not held.
+    // Unset: dropped.
+    std::function<bool(int64_t gameOffset, uint8_t v)> gameByte;
 };
 
 // The rest of the game state the functions read (the game object, globals).
@@ -269,6 +304,10 @@ bool CanPlaceArtifact(const HeroState& h, int artifact, int slot, const HeroTabl
 // sets its spell; an artifact with grantsSpells ORs in its spells (normalizing the bytes to 0/1), and so do the parts
 // with grantsSpells of a combination artifact. A scroll's spell: 0..69.
 void UpdateAvailableSpells(HeroState& h, const HeroTables& t);
+// Whether UpdateAvailableSpells models a body scroll of `spell` on `h` (SP-24): 0..69, or the byte at
+// +0x430 + spell it writes unchecked (another field of the record or, with t.records, of another record; not a
+// biography's std::string). The loaders refuse only a scroll this is false for.
+bool ScrollSpellModelled(const HeroState& h, const HeroTables& t, int32_t spell);
 
 // hero::giveArtifact(art, false, false) (as setRandomHeroArmies calls it): the first body slot that takes it
 // (hero::equipArtifact: Titan's Thunder also brings a spellbook, a combination artifact blocks its parts' slots and adds
@@ -279,6 +318,21 @@ void UpdateAvailableSpells(HeroState& h, const HeroTables& t);
 // free entry (the original writes over the following fields).
 enum class GiveArtifactResult { None, Body, Backpack, NotModelled };
 GiveArtifactResult GiveArtifact(HeroState& h, const HeroArtifact& art, const HeroTables& t, const HeroWorld& w);
+
+// wzx_HW's fog at once (LoHooks 0x4d7c4b, 0x4a3d9a, 0x4e259b, HiHook 0x4e2c70; its 0x10006910): a hero placed on the map
+// or freed, one whose Scouting grew, one that put on the Speculum or the Spyglass sees around it straight away, not at
+// its next step (mod::HdMapRules). The functions have no map: whoever runs them gives the look for its lifetime (the
+// newest one is asked). HeroLooks does nothing without a look, with the rule off or for a hero that is not on the map.
+class HeroLook {
+public:
+    explicit HeroLook(std::function<void(const HeroState&)> look);
+    ~HeroLook();
+    HeroLook(const HeroLook&) = delete;
+    HeroLook& operator=(const HeroLook&) = delete;
+};
+void HeroLooks(const HeroState& h);
+// The look of a hero that has just put `artifact` on: only the Speculum and the Spyglass give one.
+void LookThrough(const HeroState& h, int32_t artifact);
 
 // hero::equipArtifact 0x4e2c70 (0x4e2970)(art, slot): slot −1 takes the first body slot CanPlaceArtifact allows
 // (none: false); Titan's Thunder also brings a spellbook, a combination artifact blocks its parts' slots and adds their
@@ -307,7 +361,8 @@ int32_t CreatureUpgrade(int32_t creature, const HeroTables& t);
 // it. Further out lie UI state and heap pointers (g_currentHero): nullopt for a level outside -22..8.
 std::optional<int32_t> SeaMovement(const MovementTable& mv, int32_t navigation);
 
-// hero::getMobility GOG 0x4e4990 () [H3Hero::CalcMaxMovement]: hero::getMobility(in a boat = flags bit 18). The speed
+// hero::getMobility(bool) GOG 0x4e4990 [H3Hero::CalcMaxMovement], as hero::getMobility() GOG 0x4e4d90 calls it (in a boat =
+// flags bit 18). The speed
 // cheat (bit 24) gives 1000000. Land: movement.txt land[slowest speed] (20 without creatures; a creature specialty
 // gives +1 to its creature and its upgrade — not for the ballista specialty, nor for elementals in RoE) times 1 +
 // Logistics (with the Logistics specialty: * (1 + 0.05 * level)), plus boots of speed, equestrian's gloves and stables.

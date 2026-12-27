@@ -4,6 +4,8 @@
 #include <cstring>
 
 #include "h3/game/hero_skills.h"
+#include "h3/mod/hd_invite.h"
+#include "h3/mod/options.h"
 #include "h3/ui/screens/hero_screen.h"
 
 namespace h3::ui::screens {
@@ -36,26 +38,29 @@ std::string HeroSummary(const ScreenWorld& w, const game::HeroState& h) {
 }
 }  // namespace
 
-TavernWindow::TavernWindow(ScreenWorld& w, int x0, int y0) : AdvPopup(w, x0, y0, 0x18b, 0x1f8, 0x12) {
+// TTavernWindow::TTavernWindow GOG 0x5d70b0
+TavernWindow::TavernWindow(ScreenWorld& w, int x0, int y0)
+    : AdvPopup(w, x0, y0, 0x18b, 0x1f8, 0x12), hdMouse_(w.ui->input, mod::HdInviteOn()) {
     Ui& u = *w.ui;
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "TPTavern.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 29, 372, 234, 36, 10, "TPTavDes.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 7, 478, 381, 19, 13, "TPTavRol.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 70, 297, 62, 68, int(kSelector0), "TPTavSel.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 160, 297, 62, 68, int(kSelector1), "TPTavSel.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 0, 20, width, 30, nullptr, "bigfont.fnt", 7, 1, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 35, 188, 326, 80, nullptr, "smalfont.fnt", 1, int(kRumorText), 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 29, 271, 233, 30, nullptr, "bigfont.fnt", 7, 3, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 273, 320, 94, 20, nullptr, "smalfont.fnt", 1, int(kPrice), 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 29, 372, 234, 40, nullptr, "smalfont.fnt", 1, int(kSummary), 1, 0, 8));
-    rolloverText = Own(std::make_unique<TextWidget>(u, 7, 478, 381, 20, nullptr, "smalfont.fnt", 1, 14, 1, 0, 8));
-    Own(std::make_unique<BitmapBorder>(u, 72, 299, 58, 64, kRecruit0, nullptr, 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 162, 299, 58, 64, kRecruit1, nullptr, 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "TPTavern.pcx", kPictureBorder));
+    Own(std::make_unique<BitmapBorder>(u, 29, 372, 234, 36, 10, "TPTavDes.pcx", kPictureBorder));
+    Own(std::make_unique<BitmapBorder>(u, 7, 478, 381, 19, 13, "TPTavRol.pcx", kPictureBorder));
+    Own(std::make_unique<BitmapBorder>(u, 70, 297, 62, 68, int(kSelector0), "TPTavSel.pcx", kPictureBorder));
+    Own(std::make_unique<BitmapBorder>(u, 160, 297, 62, 68, int(kSelector1), "TPTavSel.pcx", kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, 0, 20, width, 30, nullptr, "bigfont.fnt", 7, 1, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 35, 188, 326, 80, nullptr, "smalfont.fnt", 1, int(kRumorText), 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 29, 271, 233, 30, nullptr, "bigfont.fnt", 7, 3, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 273, 320, 94, 20, nullptr, "smalfont.fnt", 1, int(kPrice), 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 29, 372, 234, 40, nullptr, "smalfont.fnt", 1, int(kSummary), 1, 0, kTextKind));
+    rolloverText = Own(std::make_unique<TextWidget>(u, 7, 478, 381, 20, nullptr, "smalfont.fnt", 1, 14, 1, 0, kTextKind));
+    Own(std::make_unique<BitmapBorder>(u, 72, 299, 58, 64, kRecruit0, nullptr, kPictureBorder));
+    Own(std::make_unique<BitmapBorder>(u, 162, 299, 58, 64, kRecruit1, nullptr, kPictureBorder));
     Own(std::make_unique<Border>(u, 272, 285, 96, 54, kRumor, 1));
-    Own(std::make_unique<Button>(u, 272, 355, 96, 54, kHire, "TPTav01.def", 0, 1, false, 28, 2));
-    Own(std::make_unique<Button>(u, 22, 428, 64, 30, kThievesGuild, "TPTav02.def", 0, 1, false, 20, 2));
-    Own(std::make_unique<Button>(u, 310, 428, 64, 30, kCancel, "iCancel.def", 0, 1, true, 1, 2));
+    Own(std::make_unique<Button>(u, 272, 355, 96, 54, kHire, "TPTav01.def", 0, 1, false, 28, kButtonStyle));
+    Own(std::make_unique<Button>(u, 22, 428, 64, 30, kThievesGuild, "TPTav02.def", 0, 1, false, 20, kButtonStyle));
+    Own(std::make_unique<Button>(u, 310, 428, 64, 30, kCancel, mod::SodSpCancelPicture(), 0, 1, true, 1, kButtonStyle));
     for (Widget* wd : widgets) AddWidget(wd, -1);
+    HdMakeWidgets();
 }
 
 int TavernWindow::Open(int newPriority, bool update) {
@@ -71,6 +76,7 @@ void TavernWindow::Close(bool update) {
 }
 
 void TavernWindow::SetRolloverText(int codeY) {
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (players[world.localPlayer], host-supplied).
     const map::PlayerState& local = world.game->players[size_t(world.localPlayer)];
     std::string text;
     switch (codeY) {
@@ -116,7 +122,7 @@ void TavernWindow::SetRolloverText(int codeY) {
     DrawWindow(false, 13, 14);
 }
 
-int TavernWindow::WindowHandler(Message& msg) {
+int TavernWindow::HandleOriginal(Message& msg) {
     const int result = AdvPopup::WindowHandler(msg);
     if (result) return result;
     const map::PlayerState& local = world.game->players[size_t(world.localPlayer)];
@@ -173,7 +179,8 @@ int TavernWindow::WindowHandler(Message& msg) {
     return 1;
 }
 
-bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
+bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero, bool look) {
+    mapTavern |= look;
     world.castleOpen = 1;
     bool hire;
     {
@@ -185,10 +192,11 @@ bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
         msg.id = kMsgWidget;
         msg.codeX = kCmdSetPlayerColors;
         msg.codeY = 0;
+        // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
         msg.extra = world.localPlayer;
         window.BroadcastMessage(msg);
         std::string rumour;
-        if (world.LocalHuman(world.currentPlayer)) {
+        if (!look && world.LocalHuman(world.currentPlayer)) {
             // a map rumour longer than its buffer runs on over the canned rumours' flags (map::RumourCString)
             const std::string text = h3::map::RumourCString(world.game->rumour).value_or(world.game->rumour.text);
             rumour = Format1(world.General(kTextRumor), text.c_str());
@@ -201,6 +209,7 @@ bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
         msg.text = price.c_str();
         msg.codeY = TavernWindow::kPrice;
         window.BroadcastMessage(msg);
+        // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (world.localPlayer's record)
         const map::PlayerState& local = world.game->players[size_t(world.localPlayer)];
         tavernHero = -1;
         int recruit = local.tavernHeroes[0];
@@ -217,6 +226,8 @@ bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
         recruit = local.tavernHeroes[1];
         // With the first slot empty the message still has the last command: for a current player other than the
         // local human it sets the second portrait's player colours from the portrait name's address.
+        // SoD_SP's LoHook 0x5d84d0 sets the command: the second portrait is shown.
+        if (recruit != -1 && mod::SodSpLoaded()) msg.codeX = kCmdSetImage;
         if (recruit != -1 && local.tavernHeroes[0] == -1 && msg.codeX == kCmdSetPlayerColors) world.Refuse(__LINE__);
         if (recruit == -1) {
             window.WidgetClearStatus(TavernWindow::kSelector1, kStDrawn);
@@ -243,7 +254,7 @@ bool RunTavern(ScreenWorld& world, bool mapTavern, int& tavernHero) {
             dim.extra = kStDimmedNoDraw;
             window.BroadcastMessage(dim);
         }
-        if (!world.LocalHuman(world.currentPlayer)) window.GetWidget(TavernWindow::kHire)->Enable(false);
+        if (look || !world.LocalHuman(world.currentPlayer)) window.GetWidget(TavernWindow::kHire)->Enable(false);
         window.tavernHero = tavernHero;
         window.DoModal(false);
         tavernHero = window.tavernHero;

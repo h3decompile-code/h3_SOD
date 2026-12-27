@@ -3,6 +3,9 @@
 #include <filesystem>
 #include <system_error>
 
+#include "h3/core/text.h"
+#include "h3/mod/options.h"
+
 namespace h3::res {
 namespace {
 
@@ -31,18 +34,58 @@ const char* const LodSet::kFileNames[kLodCount] = {
 // lods_'s default constructors; this opens every archive of the data directory (tests and tools; the game opens the
 // mode's lists through OpenArchives).
 void LodSet::Open(const std::string& dataDir) {
+    // Inlined here: LODFile::open GOG 0x4fa8a0 is LodArchive::Open (a member call the audit's by-name walk does not resolve)
     for (int i = 0; i < kLodCount; ++i) lods_[i].Open(dataDir + "/" + kFileNames[i]);
 }
 
 int LodSet::ListSize(int mode, LodList list) { return kLists[mode][int(list)].count; }
 int LodSet::ListItem(int mode, LodList list, int i) { return kLists[mode][int(list)].items[i]; }
 
+bool LodSet::IsPackArchiveName(const std::string& fileName) {
+    constexpr size_t kExtension = 3;  // compared characters: whatever follows them is ignored
+    const size_t dot = fileName.rfind('.');
+    if (dot == std::string::npos || dot == 0) return false;
+    const std::string extension = fileName.substr(dot + 1, kExtension);
+    return StrCmpI(extension.c_str(), "lod") == 0 || StrCmpI(extension.c_str(), "pac") == 0;
+}
+
+int LodSet::AddPackFolder(const std::string& folder) {
+    int opened = 0;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code type;
+        if (it->is_directory(type) || type) continue;
+        std::string name;
+        try {
+            name = it->path().filename().string();
+        } catch (const std::system_error&) {
+            continue;  // not in the system's code page
+        }
+        if (!IsPackArchiveName(name)) continue;
+        if (kFirstPackArchive + PackArchives() >= kArchiveLimit) break;
+        const std::string* path = looseArchive ? looseArchive(name.c_str()) : nullptr;
+        auto archive = std::make_unique<LodArchive>();
+        if (!path || !archive->Open(*path)) continue;
+        packs_.push_back(std::move(archive));
+        ++opened;
+    }
+    return opened;
+}
+
 int LodSet::Find(int mode, LodList list, const char* name, int* entry) const {
+    if (list != LodList::Mixed)
+        for (int i = PackArchives() - 1; i >= 0; --i)
+            if (const int idx = packs_[size_t(i)]->FindIndex(name); idx >= 0) {
+                if (entry) *entry = idx;
+                mod::NoteChange("H3.LodTable: a pack's archive");
+                return kFirstPackArchive + i;
+            }
     const List& l = kLists[mode][int(list)];
     for (int i = 0; i < l.count; ++i) {
         const LodArchive& lod = lods_[l.items[i]];
         // FindFileInLod (0x4fae20): an archive that did not open finds nothing.
         if (!lod.IsOpen()) continue;
+        // Inlined here: LODFile::pointAt GOG 0x4faa70 (its lookup; the seek is the reader's ReadRaw / ReadStream)
         int idx = lod.FindIndex(name);
         if (idx >= 0) {
             if (entry) *entry = idx;
@@ -77,6 +120,12 @@ bool LodSet::OpenArchives(const std::string& resourcePath, int mode, bool openSp
         for (int i = 0; i < l.count; ++i) {
             const int index = l.items[i];
             if (!open(index, resourcePath + kFileNames[index])) {
+                // HD.Fix.LodNotFoundExeptionOff: the throw for an archive that is not the required one (0x55a5e6,
+                // 0x55a6a1) does nothing, the walk goes on; the required one's throw stays.
+                if (index != pass.required && mod::Current().hd.lodNotFoundOff) {
+                    mod::NoteChange("HD.Fix.LodNotFoundExeptionOff");
+                    continue;
+                }
                 if (errorCode) *errorCode = index == pass.required ? 1 : 0;
                 return false;
             }
@@ -89,6 +138,8 @@ bool LodSet::OpenArchives(const std::string& resourcePath, int mode, bool openSp
                           int* errorCode) {
     return OpenArchives(resourcePath, mode, openSprites, openBitmaps, errorCode,
                         [this](int index, const std::string& path) {
+                            const std::string* loose = looseArchive ? looseArchive(kFileNames[index]) : nullptr;
+                            if (loose) return lods_[index].Open(*loose);
                             return lods_[index].Open(pathOverride[index].empty() ? path : pathOverride[index]);
                         });
 }

@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "h3/game/hero_level.h"
+#include "h3/game/player_did.h"
 
 namespace h3::game {
 namespace {
@@ -28,6 +29,7 @@ std::optional<bool> HasCombinationParts(const HeroState& h, int combo, const Her
 }
 
 std::optional<bool> AssembleCombination(HeroState& h, int combo, int slot, const HeroTables& t, const HeroWorld& w) {
+    const Doing doing(Did::kAssemble, h.id);
     uint32_t parts[kArtifactSetWords];
     std::memcpy(parts, t.combinations[combo].parts, sizeof parts);
     if (slot != -1) {
@@ -51,6 +53,7 @@ std::optional<bool> AssembleCombination(HeroState& h, int combo, int slot, const
 }
 
 bool DisassembleCombination(HeroState& h, int slot, const HeroTables& t, const HeroWorld& w) {
+    const Doing doing(Did::kDisassemble, h.id);
     const int32_t id = h.bodyArtifacts[slot].id;
     if (!InArtifacts(id)) return false;
     const int32_t combo = (*t.artifacts)[size_t(id)].comboIndex;
@@ -62,6 +65,7 @@ bool DisassembleCombination(HeroState& h, int slot, const HeroTables& t, const H
     return true;
 }
 
+// hero::offerCombinationArtifactAssembly GOG 0x4dc100 (slot): the owner's bits are the caller's (OfferOwnerCombinationAssembly).
 int OfferCombinationAssembly(HeroState& h, int slot, uint32_t& combinationBits, const std::function<bool(int32_t)>& ask,
                              const HeroTables& t, const HeroWorld& w) {
     const int32_t id = h.bodyArtifacts[slot].id;
@@ -81,6 +85,8 @@ int OfferCombinationAssembly(HeroState& h, int slot, uint32_t& combinationBits, 
     if (!*all) return 0;
     combinationBits |= 1u << target;
     if (ask(t.combinations[target].id) && !AssembleCombination(h, target, slot, t, w)) return kOfferNotReproduced;
+    // Inlined here: formatString GOG 0x50c600 (the prompt, genrltxt line 733 with the combination's name, is built by the caller's ask callback)
+    // ui only: normalDialog GOG 0x4f6570 - the question is shown by the caller's ask callback (the hero screen's, the meeting's)
     return 0;
 }
 

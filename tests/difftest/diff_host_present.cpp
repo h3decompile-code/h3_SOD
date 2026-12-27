@@ -19,7 +19,7 @@ TEST(Diff_HostPresentRect) {
     p.headless = true;
     int presents = 0;
     p.presented = [&presents](int, int, int, int) { ++presents; };
-    constexpr int W = app::Platform::kWidth, H = app::Platform::kHeight;
+    const int W = p.Width(), H = p.Height();
     uint16_t* buf = p.Pixels();
     // What the display holds after each blit, kept by the test the way the primary surface does.
     std::vector<uint16_t> shown(size_t(W) * H, 0);
@@ -51,13 +51,13 @@ TEST(Diff_HostPresentRect) {
                     shown[size_t(y) * W + size_t(x)] = buf[size_t(y) * W + size_t(x)];
         }
         ++cases;
-        if (std::memcmp(p.Frame().data(), shown.data(), shown.size() * 2) != 0) {
+        if (std::memcmp(p.Frame().Map(0, 0), shown.data(), shown.size() * 2) != 0) {
             size_t k = 0;
-            while (p.Frame()[k] == shown[k]) ++k;
+            while (p.Frame().Map(0, 0)[k] == shown[k]) ++k;
             test::Fail(__FILE__, __LINE__,
                        "step " + std::to_string(it) + " kind " + std::to_string(kind) + ": the display at (" +
                            std::to_string(k % W) + "," + std::to_string(k / W) + ") is " +
-                           std::to_string(p.Frame()[k]) + ", the blitted surface " + std::to_string(shown[k]));
+                           std::to_string(p.Frame().Map(0, 0)[k]) + ", the blitted surface " + std::to_string(shown[k]));
             ++bad;
         }
     }

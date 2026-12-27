@@ -3,12 +3,26 @@
 // the public map headers keep their own names. Each constant keeps the type of the literal it replaced (a plain `int`
 // for a decimal / small hex literal, `uint32_t` for a `u` one), so the expressions compute exactly as before.
 
+#include <cstddef>
 #include <cstdint>
 
 #include "h3/content/ids.h"
 #include "h3/game/game_ids.h"
 
 namespace h3::map {
+
+// The bytes readObjectType / SetImageName take from an object's .msk: width, height, 6 colour bytes, 6 shadow bytes.
+constexpr size_t kMaskBytes = 14;
+
+// The block the 32-bit image's heap always gave a map reader's vector resize (VC6 operator new: NULL, no throw, on a
+// failure; n * size wraps in 32 bits): 64 MB, as kPlaceholderGrowthLimit measured (h3m_header.h). A count whose
+// elements take more is refused as host-dependent; the counts below it run as the original (GF-IO-04b, GF-IO13-B6).
+constexpr uint64_t kHostBlockLimit = 0x4000000;
+constexpr bool HostAllocates(uint64_t count, uint64_t elementSize) { return count * elementSize <= kHostBlockLimit; }
+// NewmapCell's size in the image (NewfullMap::init GOG 0x4fd4f0 allocates levels * size * size of them; GF-IO-16).
+constexpr uint64_t kImageCellSize = 0x26;
+// TTimedEvent's size in the image (NewfullMap::readTimedEventList GOG 0x4fc000 resizes the list to the file's count).
+constexpr uint64_t kImageTimedEventSize = 0x34;
 
 // The artifact class mask of H3Main::GetRandomArtifactOfLevel (RandomArtifactOfLevel, h3m_random.h) and of the artifact
 // table's class field (H3API eArtifactType: SPECIAL 1, TREASURE 2, MINOR 4, MAJOR 8, RELIC 16).

@@ -13,6 +13,7 @@ constexpr int kGzMagic1 = 0x8b;
 constexpr int kOsCode = 0x0b;
 }  // namespace
 
+// TGzFile::~TGzFile GOG 0x4d6d60
 GzWriter::~GzWriter() {
     if (open_) Close();
 }

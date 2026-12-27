@@ -4,13 +4,16 @@
 #include <cstring>
 
 #include "h3/net/save_diff.h"
+#include "h3/ui/layout.h"
 
 namespace h3::net {
 
 namespace {
 
 constexpr int kTextSendingGame = 99, kTextReceivingGame = 100, kTextSendRetry = 82, kTextReceiveRetry = 15,
-              kTextSessionDestroyed = 329, kTextPlayerLeft = 432, kTextLocalPlayerIsHost = 471;
+              kTextSessionDestroyed = 329, kTextPlayerLeft = 432, kTextLocalPlayerIsHost = 471,
+              kTextDefaultPlayerName = 469;
+constexpr int64_t kGamePlayerRecords = 0x20ad0;  // game::m_players
 constexpr int32_t kStatusActive = 1, kDialogAccept = 0x7805, kMpTcp = 2, kBottomViewDefault = 0;
 constexpr int32_t kOBinary = 0x8000, kOCreate = 0x100, kOTrunc = 0x200, kOWrite = 1, kSWrite = 0x80;
 constexpr uint32_t kBroadcastDpid = 0;
@@ -55,7 +58,49 @@ void Unwind(SaveTransferHost& t) {
     t.PauseEnd();
 }
 
+// The original's shutDown never returns (exit(0)); the host's ShutDown does, so the transfer stops there: the scope's locals
+// torn down (built: after the transfer's window and animation were constructed; before them only the pause).
+int32_t ShutDownStop(NetGameHost& h, SaveTransferHost& t, bool built) {
+    h.ShutDown();
+    if (built) Unwind(t);
+    else t.PauseEnd();
+    return 0;
+}
+// A refusal (a hostile or corrupt message, an overflow the original runs into): the scope's locals torn down too.
+std::optional<int32_t> Refused(SaveTransferHost& t, bool built) {
+    if (built) Unwind(t);
+    else t.PauseEnd();
+    return std::nullopt;
+}
+
+// playerData::clearNetInfo GOG 0x4ba170 on m_players[who]: the default name (strcpy), dpid 0, isHuman 0, isLocal 0, in
+// that order. A record past the 8 (toWho 127 of a broadcast) is the game object's bytes at game +0x20ad0 + who * 0x168
+// (127: +0x2bd68, hero 36's backpack slots 54..57; GF-IO-17), written through the host. false: not held.
+bool ClearNetInfoOf(NetGameState& s, NetGameHost& h, SaveTransferHost& t, int32_t who) {
+    if (who >= 0 && who < kNumPlayers) {
+        ClearNetInfo(s, h, who);
+        return true;
+    }
+    const int64_t base = kGamePlayerRecords + int64_t(who) * kPlayerRecordSize;
+    if (base < 0 || base > int64_t(UINT32_MAX) - kPlayerRecordSize) return false;
+    const char* name = h.GeneralText(kTextDefaultPlayerName);
+    const uint8_t zero[sizeof(uint32_t)] = {};
+    const uint32_t at = uint32_t(base);
+    return t.WriteGameBytes(at + player_field::kName, reinterpret_cast<const uint8_t*>(name), std::strlen(name) + 1) &&
+           t.WriteGameBytes(at + player_field::kDpid, zero, sizeof zero) && t.WriteGameBytes(at + player_field::kIsHuman, zero, 1) &&
+           t.WriteGameBytes(at + player_field::kIsLocal, zero, 1);
+}
+
 }  // namespace
+
+int SaveTransferVideoX() {
+    constexpr int kX = 622;
+    return kX + ui::Layout().dx;
+}
+int SaveTransferVideoY() {
+    constexpr int kY = 403, kLongListsY = 0x1d3;
+    return ui::Lists().Long() ? kLongListsY : kY;
+}
 
 // game::transmitSaveGame GOG 0x4cafd0.
 // Inlined here: CGameTransmitMainMsg::createMsg / update, the messages' constructors, CMessageKill's destructor
@@ -87,6 +132,7 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
     s.playSounds = 1;
     t.SwitchAmbientMusic(-1);
     s.playSounds = changeSounds;
+    // host: BvMessage - advManager::bvMessage GOG 0x416210
     if (t.AdvStatus() == kStatusActive) t.BvMessage(h.GeneralText(kTextSendingGame));
     t.SaveGame(s.scFile, false, false, !inGame, true);
     std::string fileName = std::string(".\\DATA\\") + s.scFile;
@@ -102,15 +148,18 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
         t.FileClose();
         const DiffMaker maker(old.data(), int32_t(oldSize), fresh.data(), int32_t(newSize));
         const std::optional<std::vector<uint8_t>> diff = maker.MakeDiff();
-        if (!diff) return std::nullopt;
+        if (!diff) return Refused(t, false);  // the original overruns its buffer
         diffSize = uint32_t(diff->size());
         t.FileDelete(kDiffFile);
-        if (!t.GzOpen(kDiffFile, "wb6")) return std::nullopt;  // TOpenFailure: the count is left undefined
+        if (!t.GzOpen(kDiffFile, "wb6")) {  // TOpenFailure's catch (game.cpp:8647): fileError, shutDown
+            t.FileError(kDiffFile);
+            return ShutDownStop(h, t, false);
+        }
         const int32_t written = t.GzWrite(diff->data(), int32_t(diffSize));
         t.GzClose();
         if (written != int32_t(diffSize)) {
             t.FileError(kDiffFile);
-            h.ShutDown();
+            return ShutDownStop(h, t, false);
         }
         fileName = kDiffFile;
         isDiff = true;
@@ -123,7 +172,7 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
         t.PauseEnd();
         return 0;
     }
-    if (fileSize < 0) return std::nullopt;  // new[] of a negative size
+    if (fileSize < 0) return Refused(t, false);  // new[] of a negative size
     std::vector<uint8_t> data(static_cast<size_t>(fileSize));
     t.CrtRead(handle, data.data(), fileSize);
     t.CrtClose(handle);
@@ -133,9 +182,9 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
         std::vector<uint8_t> init = Message(kRsGameTransmitInit, 0x24, {uint32_t(fileSize), crc, uint32_t(thisPlayerDead)});
         init[0x20] = isDiff;
         init[0x21] = makeOrig;
-        if (!h.Transmit(Msg(init), toWho, false, true)) h.ShutDown();
+        if (!h.Transmit(Msg(init), toWho, false, true)) return ShutDownStop(h, t, false);
     }
-    if (fileSize == 0) return std::nullopt;  // totalBlocks % fileSize: a division by zero
+    if (fileSize == 0) return Refused(t, false);  // totalBlocks % fileSize: a division by zero
     int32_t totalBlocks = fileSize / kTransmitPayload;
     if (totalBlocks % fileSize) ++totalBlocks;  // the original's test (not fileSize % payload)
     s.playerDrop = 0;
@@ -143,7 +192,7 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
     t.DialogCtor(1);
     const int which = inGame ? 0 : 1;
     if (inGame) {
-        t.SmackSetup(0, 622, 403, 1, 1);
+        t.SmackSetup(0, SaveTransferVideoX(), SaveTransferVideoY(), 1, 1);
         t.SmackSaveScreen(0);
     } else {
         t.DialogSetup();
@@ -191,7 +240,7 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
                 h.NormalDialog(h.GeneralText(kTextSendRetry), kYesNo);
                 if (h.DialogReturn() != kDialogAccept) {
                     if (inGame && toWho != 0x7f) {
-                        if (toWho < 0 || toWho >= kNumPlayers) return std::nullopt;  // another record
+                        if (toWho < 0 || toWho >= kNumPlayers) return Refused(t, true);  // another record
                         const uint32_t killDpid = s.Dpid(toWho);
                         t.DestroyPlayer(s.Dpid(toWho));
                         t.HandlePlayerDrop(s.Dpid(toWho));
@@ -204,12 +253,11 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
                     }
                     for (int i = 0; i < kNumPlayers; ++i) {
                         if (!waiting(i)) continue;
-                        // The original clears m_players[toWho]: toWho is 127 here (or a player when not in a game).
-                        if (toWho < 0 || toWho >= kNumPlayers) return std::nullopt;
                         const uint32_t killDpid = s.Dpid(i);
                         t.DestroyPlayer(s.Dpid(i));
                         t.HandlePlayerDrop(s.Dpid(i));
-                        ClearNetInfo(s, h, toWho);
+                        // The original clears m_players[toWho]: toWho is 127 here (or a player when not in a game).
+                        if (!ClearNetInfoOf(s, h, t, toWho)) return Refused(t, true);
                         const std::vector<uint8_t> destroy = Message(kRsDestroyPlayer, 0x18, {killDpid});
                         h.TransmitDpid(Msg(destroy), kBroadcastDpid, false, true);
                     }
@@ -233,7 +281,7 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
                 const int64_t offset = int64_t(blockNbr) * kTransmitPayload;
                 if (offset < 0 || offset > fileSize) {  // a pointer outside the save
                     DestroyMsg(confirm);
-                    return std::nullopt;
+                    return Refused(t, true);
                 }
                 const int32_t bytesLeft = fileSize - int32_t(offset);
                 const int32_t blockSize = bytesLeft >= kTransmitPayload ? kTransmitPayload : bytesLeft;
@@ -258,7 +306,7 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
                 if (toWho == 0x7f) {
                     if (confirm->from < 0 || confirm->from >= kNumPlayers) {  // playerDone[m_from]: outside the array
                         DestroyMsg(confirm);
-                        return std::nullopt;
+                        return Refused(t, true);
                     }
                     playerDone[size_t(confirm->from)] = 1;
                     for (int i = 0; i < kNumPlayers; ++i)
@@ -312,11 +360,13 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
 // not ported: the TOpenFailure catch funclets FUN_004cb206 GOG 0x4cb206 / FUN_004cc580 GOG 0x4cc580 (refused: the
 // not ported: count is undefined after them); the log file's lines FUN_00404df0 GOG 0x404df0 (empty in retail)
 // not ported (the host's): CGameTransferSmack::stop GOG 0x5575e0
+// host: DialogSetup - CTextDialog::setup GOG 0x490820 (the transfer dialog's text)
 std::optional<int32_t> ReceiveSaveGame(NetGameState& s, NetGameHost& h, SaveTransferHost& t, int32_t fileSize,
                                        int32_t fullGameCrc, int32_t fromWho, uint8_t inGame, uint8_t isDiff) {
     (void)fullGameCrc;  // not checked by the original
     t.PauseBegin();
     t.TrimLoopingSounds(4);
+    // host: BvMessage - advManager::bvMessage GOG 0x416210
     if (t.AdvStatus() == kStatusActive) t.BvMessage(h.GeneralText(kTextReceivingGame));
     uint32_t lastReceive = h.Time();
     const int32_t changeSounds = s.currentTerrainMusic;
@@ -324,7 +374,7 @@ std::optional<int32_t> ReceiveSaveGame(NetGameState& s, NetGameHost& h, SaveTran
     s.playSounds = 1;
     t.SwitchAmbientMusic(-1);
     s.playSounds = soundWasEnabled;
-    if (fileSize < 0) return std::nullopt;  // new[] of a negative size
+    if (fileSize < 0) return Refused(t, false);  // new[] of a negative size
     std::vector<uint8_t> data(static_cast<size_t>(fileSize));
     int32_t totalBlocks = fileSize / kTransmitPayload;
     if (fileSize % kTransmitPayload) ++totalBlocks;
@@ -337,12 +387,14 @@ std::optional<int32_t> ReceiveSaveGame(NetGameState& s, NetGameHost& h, SaveTran
     const uint32_t fromDpid = s.Dpid(fromWho);
     const int which = inGame ? 0 : 1;
     if (inGame) {
-        t.SmackSetup(0, 622, 403, 0, 1);
+        // host: SmackSetup — CGameTransferSmack::setup GOG 0x557460 (the corner video's place)
+        t.SmackSetup(0, SaveTransferVideoX(), SaveTransferVideoY(), 0, 1);
         t.SmackSaveScreen(0);
     } else {
         t.DialogSetup();
         t.DialogOpen();
     }
+    // host: SmackStart — CGameTransferSmack::start GOG 0x557480 (the video opened)
     t.SmackStart(which);
     const auto requestMissing = [&](uint32_t dpid) {
         for (int32_t i = 0; i < totalBlocks; ++i) {
@@ -387,7 +439,7 @@ std::optional<int32_t> ReceiveSaveGame(NetGameState& s, NetGameHost& h, SaveTran
             if (offset < 0 || offset + int64_t(blockSize) > fileSize || blockNbr >= totalBlocks ||
                 blockSize + 0x1c > msg->size) {  // a write or read outside the buffers
                 DestroyMsg(msg);
-                return std::nullopt;
+                return Refused(t, true);
             }
             std::memcpy(data.data() + offset, reinterpret_cast<const uint8_t*>(msg) + 0x1c, blockSize);
             if (!waitingForRetransmit) {
@@ -458,40 +510,43 @@ std::optional<int32_t> ReceiveSaveGame(NetGameState& s, NetGameHost& h, SaveTran
         t.FileDelete(kDiffFile);
         if (!t.FileOpen(kDiffFile, kModeWrite)) {
             t.FileError(kDiffFile);
-            h.ShutDown();
+            return ShutDownStop(h, t, true);
         }
         if (!t.FileWrite(data.data(), uint32_t(fileSize))) {
             t.FileClose();
             t.FileError(kDiffFile);
-            h.ShutDown();
+            return ShutDownStop(h, t, true);
         }
         t.FileClose();
         std::vector<uint8_t> newSave(diffSize);
-        if (!t.GzOpen(kDiffFile, "rb")) return std::nullopt;  // TOpenFailure: bytesRead left undefined
+        if (!t.GzOpen(kDiffFile, "rb")) {  // TOpenFailure's catch (game.cpp:9171): fileError, shutDown
+            t.FileError(kDiffFile);
+            return ShutDownStop(h, t, true);
+        }
         const int32_t bytesRead = t.GzRead(newSave.data(), int32_t(diffSize));
         t.GzClose();
         if (uint32_t(bytesRead) != diffSize) {
             t.FileError(kDiffFile);
-            h.ShutDown();
+            return ShutDownStop(h, t, true);
         }
         if (!t.FileOpen(kOrigFile, kModeRead)) {
             t.FileError(kOrigFile);
-            h.ShutDown();
+            return ShutDownStop(h, t, true);
         }
         const uint32_t size = t.FileLength();
         if (!size) {
             t.FileError(kOrigFile);
-            h.ShutDown();
+            return ShutDownStop(h, t, true);
         }
         std::vector<uint8_t> orig(size);
         if (!t.FileRead(orig.data(), size)) {
             t.FileClose();
             t.FileError(kOrigFile);
-            h.ShutDown();
+            return ShutDownStop(h, t, true);
         }
         t.FileClose();
         const std::optional<std::vector<uint8_t>> rebuilt = ApplyDiff(newSave.data(), newSave.size(), orig.data(), size);
-        if (!rebuilt || newSave.size() < 4) return std::nullopt;
+        if (!rebuilt || newSave.size() < 4) return Refused(t, true);  // a desync or corrupt data: the original overreads
         std::memcpy(&fileSize, newSave.data(), 4);  // CDiffFile::m_numBytes
         data = *rebuilt;
     }

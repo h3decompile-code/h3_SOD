@@ -5,7 +5,13 @@ set(H3_DATA_DEFS H3_ORIGINAL_DIR="${H3_ORIGINAL_DIR}"
 add_executable(h3_unit
     unit/main.cpp
     unit/test_text.cpp
+    unit/test_format_string.cpp
+    unit/test_ui_faults.cpp
+    unit/test_level_deadline.cpp
+    unit/test_hd_folders.cpp
+    unit/test_lobby_header_text.cpp
     unit/test_def.cpp
+    unit/test_true32.cpp
     unit/test_inflate.cpp
     unit/test_deflate.cpp
     unit/test_lod.cpp
@@ -21,18 +27,60 @@ add_executable(h3_unit
     unit/test_model.cpp
     unit/test_model_play.cpp
     unit/test_control.cpp
+    unit/test_play_look.cpp
+    ../src/app/control/battle_look.cpp
     unit/test_hero_name.cpp
+    unit/test_game_memory.cpp
     unit/test_overlaid_player.cpp
     unit/test_lang.cpp
     unit/test_sodsp_overflow.cpp
     unit/test_sodsp_combat.cpp
+    unit/test_hd_a7.cpp
+    unit/test_hd_sound.cpp
+    unit/test_hd_rmg_prison.cpp
+    unit/test_sodsp_blob.cpp
+    unit/test_sodsp_adventure.cpp
+    unit/test_sodsp_save.cpp
     unit/test_save_records.cpp
+    unit/test_save_extension.cpp
+    unit/test_replay_recording.cpp
+    unit/test_replay_store.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/replay/entries.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/replay/holding.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/replay/index_file.cpp
     unit/test_mods.cpp
+    unit/test_mods_window.cpp
+    unit/test_builtin_options.cpp
+    unit/test_net_rules.cpp
+    unit/test_our_mod.cpp
+    unit/test_option_chain.cpp
+    unit/test_layout.cpp
+    unit/test_overlay.cpp
+    unit/test_hd_packs.cpp
+    unit/test_hd_random_map.cpp
+    unit/test_hd_adventure.cpp
+    unit/test_hd_ui.cpp
+    unit/test_hd_town.cpp
+    unit/test_hd_combat.cpp
+    unit/test_media.cpp
+    unit/test_random.cpp
+    unit/test_ai_values.cpp
+    unit/test_x87_compares.cpp
+    unit/test_ai_float_order.cpp
+    unit/test_claim_town_oor.cpp
+    unit/test_town_gate_frame.cpp
     ${CMAKE_SOURCE_DIR}/src/app/gpu_layout.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/hd_scale.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/graphics_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/system_cursor.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/media/smacker.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/media/bink.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/media/wav.cpp
 )
 target_link_libraries(h3_unit PRIVATE h3core)
 if(WIN32)
-    target_link_libraries(h3_unit PRIVATE h3control)
+    target_sources(h3_unit PRIVATE unit/test_hd_widgets.cpp unit/test_smooth_walk.cpp unit/test_hd_scale.cpp ${CMAKE_SOURCE_DIR}/src/app/hd_window.cpp ${CMAKE_SOURCE_DIR}/src/app/gpu_scale.cpp)
+    target_link_libraries(h3_unit PRIVATE h3control h3replayfile msacm32)
 endif()
 target_include_directories(h3_unit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(h3_unit PRIVATE ${H3_DATA_DEFS} H3_LANG_DIR="${CMAKE_SOURCE_DIR}/lang"
@@ -69,6 +117,7 @@ endif()
 if(WIN32 AND H3_X86)
     add_executable(h3_difftest
         difftest/main.cpp
+        difftest/rng_trace.cpp
         difftest/redzone.cpp
         difftest/sbh_check.cpp
         difftest/leak_trace.cpp
@@ -80,6 +129,7 @@ if(WIN32 AND H3_X86)
         difftest/diff_combat_move.cpp
         difftest/diff_combat_cast.cpp
         difftest/diff_campaign.cpp
+        difftest/diff_puzzle_share.cpp
         difftest/diff_combat_ai.cpp
         difftest/diff_combat_ai_spells.cpp
         difftest/diff_combat_ai_retreat.cpp
@@ -106,6 +156,7 @@ if(WIN32 AND H3_X86)
         difftest/diff_town_actions.cpp
         difftest/diff_ai_move.cpp
         difftest/diff_object_visit.cpp
+        difftest/diff_visit_targeted.cpp
         difftest/diff_ai_turn.cpp
         difftest/ai_artifact_stand.cpp
         difftest/diff_combat_damage.cpp
@@ -122,6 +173,7 @@ if(WIN32 AND H3_X86)
         difftest/diff_gz_inflate.cpp
         difftest/diff_zinflate.cpp
         difftest/diff_town_buy_build.cpp
+        difftest/diff_town_generators.cpp
         difftest/diff_h3m.cpp
         difftest/diff_h3m_events.cpp
         difftest/diff_h3m_library.cpp
@@ -129,6 +181,7 @@ if(WIN32 AND H3_X86)
         difftest/diff_h3m_newmap_misc.cpp
         difftest/diff_newmap.cpp
         difftest/diff_new_week.cpp
+        difftest/diff_rng_gen.cpp
         difftest/diff_fresh_game.cpp
         difftest/diff_game_helpers.cpp
         difftest/diff_notify_defeated.cpp
@@ -161,6 +214,7 @@ if(WIN32 AND H3_X86)
         difftest/diff_save_game.cpp
         difftest/diff_e2e.cpp
         difftest/e2e_human.cpp
+        difftest/human_battle_stand.cpp
         difftest/e2e_stand.cpp
         difftest/save_legacy.cpp
         difftest/save_stand.cpp
@@ -171,6 +225,8 @@ if(WIN32 AND H3_X86)
         difftest/diff_video_player.cpp
         difftest/diff_force_feedback.cpp
         difftest/diff_remote_local.cpp
+        difftest/diff_net_header_msg.cpp
+        difftest/diff_lobby_sort.cpp
         difftest/diff_dplay.cpp
         difftest/diff_remote_session.cpp
         difftest/diff_net_msg.cpp
@@ -200,6 +256,8 @@ if(WIN32 AND H3_X86)
         difftest/diff_video.cpp
         difftest/diff_av_cov.cpp
     )
+    # The RNG trace (difftest/rng_trace.h) names our caller of a diverging draw from the linker's map.
+    target_link_options(h3_difftest PRIVATE /MAP)
     # Branch coverage round 8: direct cases for the logic tier's gaps.
     target_sources(h3_difftest PRIVATE
         difftest/diff_cov8_logic.cpp
@@ -239,7 +297,8 @@ if(WIN32 AND H3_X86)
     )
     target_link_libraries(h3_difftest PRIVATE h3core)
     target_include_directories(h3_difftest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(h3_difftest PRIVATE ${H3_DATA_DEFS})
+    target_compile_definitions(h3_difftest PRIVATE ${H3_DATA_DEFS} H3_REPO_DIR="${CMAKE_SOURCE_DIR}"
+                               H3_E2E_REPROS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/difftest/e2e_repros")
     # The Heroes3.exe image is loaded at its own base 0x400000 (no relocations): our exe goes higher, without ASLR.
     target_link_options(h3_difftest PRIVATE /BASE:0x20000000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE:NO)
     # The UI base (src/h3/ui).
@@ -278,6 +337,7 @@ if(WIN32 AND H3_X86)
     # The town and hero screens (src/h3/ui/screens).
     target_sources(h3_difftest PRIVATE
         difftest/diff_hero_screen.cpp
+        difftest/diff_hd_spellbook.cpp
         difftest/diff_level_up.cpp
         difftest/diff_uitest7_game.cpp
         difftest/diff_town_screens.cpp
@@ -316,12 +376,14 @@ if(WIN32 AND H3_X86)
         difftest/diff_combat_window.cpp
         difftest/diff_combat_chat.cpp
         difftest/diff_combat_results.cpp
+        difftest/diff_lobby_version.cpp
         difftest/diff_oor_battle.cpp
         difftest/diff_oor_combat.cpp
     )
     # The end-to-end test from the main menu: the image's oldmain against h3_game's App (src/app, headless).
     target_sources(h3_difftest PRIVATE
         difftest/e2e_menu_stand.cpp
+        difftest/e2e_monkey.cpp
         difftest/diff_e2e_menu.cpp
         difftest/diff_net_e2e.cpp
         difftest/diff_recorded_dialogs.cpp
@@ -347,6 +409,269 @@ if(WIN32)
     add_dependencies(h3_control_smoke h3_game h3_mcp)
     add_test(NAME control_smoke COMMAND h3_control_smoke $<TARGET_FILE:h3_game> $<TARGET_FILE:h3_mcp>)
     set_tests_properties(control_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    add_test(NAME control_smoke_hd COMMAND h3_control_smoke $<TARGET_FILE:h3_game> $<TARGET_FILE:h3_mcp> --hd)
+    set_tests_properties(control_smoke_hd PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+
+# A network game of two running games over 127.0.0.1, with HD Mod on (tests/net_smoke.cpp). Skipped (77) without the
+# game data.
+if(WIN32)
+    add_executable(h3_net_smoke net_smoke.cpp)
+    target_link_libraries(h3_net_smoke PRIVATE h3control)
+    target_include_directories(h3_net_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_net_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_net_smoke h3_game)
+    foreach(case hd host guest hotseat)
+        add_test(NAME net_smoke_${case} COMMAND h3_net_smoke $<TARGET_FILE:h3_game> ${case})
+        set_tests_properties(net_smoke_${case} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endforeach()
+endif()
+
+# The mod version's Mods window over the main menu keeps its pixels while the menu video runs
+# (tests/mods_menu_smoke.cpp, re/tasks/mods-window-bleed.md). Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_mods_menu_smoke mods_menu_smoke.cpp)
+    target_include_directories(h3_mods_menu_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_mods_menu_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_mods_menu_smoke h3_game)
+    add_test(NAME mods_menu_smoke COMMAND h3_mods_menu_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(mods_menu_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 200)
+endif()
+
+# The replay viewer: a short game recorded, watched, jumped in, commented, played on (tests/replay_viewer_smoke.cpp).
+# Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_replay_viewer_smoke replay_viewer_smoke.cpp)
+    target_include_directories(h3_replay_viewer_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_viewer_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_viewer_smoke PRIVATE h3replayfile)
+    add_dependencies(h3_replay_viewer_smoke h3_game h3_replay_file)
+    add_test(NAME replay_viewer_smoke COMMAND h3_replay_viewer_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_viewer_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
+    # The window over the viewer's jumps: real windows on a desktop of the test's own.
+    add_test(NAME replay_viewer_jumps COMMAND h3_replay_viewer_smoke $<TARGET_FILE:h3_game> jumps)
+    set_tests_properties(replay_viewer_jumps PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2400)
+    add_test(NAME replay_viewer_places COMMAND h3_replay_viewer_smoke $<TARGET_FILE:h3_game> places)
+    set_tests_properties(replay_viewer_places PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
+endif()
+
+# Every deed of the player has a row of its own kind in the viewer's list (tests/replay_rows_smoke.cpp): a game on a map
+# of our own (tests/deeds_map.h), played through the control pipe and recorded. Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_replay_rows_smoke replay_rows_smoke.cpp ${CMAKE_SOURCE_DIR}/src/app/replay/entries.cpp ${CMAKE_SOURCE_DIR}/src/app/replay/index_file.cpp)
+    target_include_directories(h3_replay_rows_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_rows_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_rows_smoke PRIVATE h3control h3replayfile)
+    add_dependencies(h3_replay_rows_smoke h3_game)
+    add_test(NAME replay_rows_smoke COMMAND h3_replay_rows_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_rows_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+
+    # Every way a battle ends, and where "to the end of the battle" stops then.
+    add_executable(h3_replay_ends_smoke replay_ends_smoke.cpp ${CMAKE_SOURCE_DIR}/src/app/replay/entries.cpp ${CMAKE_SOURCE_DIR}/src/app/replay/index_file.cpp)
+    target_include_directories(h3_replay_ends_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_ends_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_ends_smoke PRIVATE h3control h3replayfile)
+    add_dependencies(h3_replay_ends_smoke h3_game)
+    add_test(NAME replay_ends_smoke COMMAND h3_replay_ends_smoke $<TARGET_FILE:h3_game>)
+    add_executable(h3_replay_boxes_smoke replay_boxes_smoke.cpp ${CMAKE_SOURCE_DIR}/src/app/replay/entries.cpp ${CMAKE_SOURCE_DIR}/src/app/replay/index_file.cpp)
+    target_include_directories(h3_replay_boxes_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_boxes_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_boxes_smoke PRIVATE h3control h3replayfile)
+    add_dependencies(h3_replay_boxes_smoke h3_game)
+    add_test(NAME replay_boxes_smoke COMMAND h3_replay_boxes_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_ends_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+    set_tests_properties(replay_boxes_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+    add_executable(h3_replay_leave_smoke replay_leave_smoke.cpp)
+    target_include_directories(h3_replay_leave_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_leave_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_leave_smoke PRIVATE h3control)
+    add_dependencies(h3_replay_leave_smoke h3_game)
+    add_test(NAME replay_leave_smoke COMMAND h3_replay_leave_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_leave_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+
+    # The same walk through the list of any recording, by hand.
+    add_executable(h3_replay_walk_smoke replay_walk_smoke.cpp)
+    target_include_directories(h3_replay_walk_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_walk_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_walk_smoke PRIVATE h3control)
+
+    # Any recording's list folded and unfolded, play on from it, and every picture shown without the mouse, by hand.
+    add_executable(h3_replay_fold_smoke replay_fold_smoke.cpp)
+    target_include_directories(h3_replay_fold_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_fold_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_fold_smoke PRIVATE h3control)
+
+    # The film of a battle's results while the screen is made anew under it, by hand (any recording with a battle).
+    add_executable(h3_replay_film_smoke replay_film_smoke.cpp)
+    target_include_directories(h3_replay_film_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_film_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_film_smoke PRIVATE h3control)
+    add_dependencies(h3_replay_film_smoke h3_game)
+    # What stands on a stop of any recording is what is: the selected hero, a computer's banner, the way's end; by hand.
+    add_executable(h3_replay_stops_smoke replay_stops_smoke.cpp)
+    target_include_directories(h3_replay_stops_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_stops_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_stops_smoke PRIVATE h3control)
+
+    # Played on from the end of a recording, wherever that is.
+    add_executable(h3_replay_play_on_smoke replay_play_on_smoke.cpp)
+    target_include_directories(h3_replay_play_on_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_play_on_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_play_on_smoke PRIVATE h3control)
+    add_dependencies(h3_replay_play_on_smoke h3_game)
+    add_test(NAME replay_play_on_smoke COMMAND h3_replay_play_on_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_play_on_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
+
+    # What music plays where the viewer stops, by hand (the steps are of one recording).
+    add_executable(h3_replay_music_smoke replay_music_smoke.cpp)
+    target_include_directories(h3_replay_music_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_music_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_music_smoke PRIVATE h3control)
+    add_dependencies(h3_replay_music_smoke h3_game)
+
+    # When a game is recorded, and the switch of it, rule by rule.
+    add_executable(h3_replay_switch_smoke replay_switch_smoke.cpp)
+    target_include_directories(h3_replay_switch_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_switch_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_switch_smoke PRIVATE h3control h3replayfile)
+    add_dependencies(h3_replay_switch_smoke h3_game)
+    add_test(NAME replay_switch_smoke COMMAND h3_replay_switch_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_switch_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1800)
+
+    # Two clicks taken for a double one: the recording says it, a repeat goes the same way.
+    add_executable(h3_replay_clicks_smoke replay_clicks_smoke.cpp)
+    target_include_directories(h3_replay_clicks_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_clicks_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_clicks_smoke PRIVATE h3control)
+    add_dependencies(h3_replay_clicks_smoke h3_game h3_replay_file)
+    add_test(NAME replay_clicks_smoke COMMAND h3_replay_clicks_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_clicks_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+
+    # One game gone on with two ways from its saves, one of them moved and renamed, with an option and cheats: one file, both ways to the same sums.
+    add_executable(h3_replay_ways_smoke replay_ways_smoke.cpp)
+    target_include_directories(h3_replay_ways_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_ways_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_ways_smoke PRIVATE h3control h3replayfile)
+    add_dependencies(h3_replay_ways_smoke h3_game)
+    add_test(NAME replay_ways_smoke COMMAND h3_replay_ways_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_ways_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
+
+    # The viewer's pictures are the game's: HD's frame round a town after a jump, the small map with "show the whole map".
+    add_executable(h3_replay_pictures_smoke replay_pictures_smoke.cpp)
+    target_include_directories(h3_replay_pictures_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_replay_pictures_smoke PRIVATE ${H3_DATA_DEFS})
+    target_link_libraries(h3_replay_pictures_smoke PRIVATE h3control h3replayfile)
+    add_dependencies(h3_replay_pictures_smoke h3_game h3_replay_file)
+    add_test(NAME replay_pictures_smoke COMMAND h3_replay_pictures_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(replay_pictures_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
+endif()
+
+# The HD Mod / SoD_SP options reach a started game (tests/options_smoke.cpp, task HD-R): h3_mod.ini's SoD_SP switch
+# shows in newMap's noted changes. Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_options_smoke options_smoke.cpp)
+    target_include_directories(h3_options_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_options_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_options_smoke h3_game)
+    add_test(NAME options_smoke COMMAND h3_options_smoke $<TARGET_FILE:h3_game> --window)
+    set_tests_properties(options_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 400)
+endif()
+
+# Block B0 part 3: HD.UI.AdvMgr.SkipMapMsgs in play (tests/hd_status_smoke.cpp): with the HD group on, a visit opens a
+# message box with skipMapMessages off and shows HD's status line instead with it on. Skipped (77) without the game
+# data or a target object in reach.
+if(WIN32)
+    add_executable(h3_hd_status_smoke hd_status_smoke.cpp)
+    target_link_libraries(h3_hd_status_smoke PRIVATE h3control)
+    target_include_directories(h3_hd_status_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_hd_status_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_hd_status_smoke h3_game)
+    add_test(NAME hd_status_smoke COMMAND h3_hd_status_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(hd_status_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+endif()
+
+# Block C6: leaving a battle through HD's options window, the meeting's "select the right hero" and the clicks with
+# held keys in play (tests/hd_windows_smoke.cpp), a game for each part. Skipped (77) without the game data or the map.
+if(WIN32)
+    add_executable(h3_hd_windows_smoke hd_windows_smoke.cpp)
+    target_link_libraries(h3_hd_windows_smoke PRIVATE h3control h3core gdiplus)
+    target_include_directories(h3_hd_windows_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_hd_windows_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_hd_windows_smoke h3_game h3_replay_file)
+    foreach(part menu load restart key meeting army map battle quick folders options tavern wheel focus replay advmenu route middle suits walk leave gates exchange exchangeplain exchangeoff briefing random objects lobby mods rows effects effectshd effectssod values)
+        add_test(NAME hd_windows_smoke_${part} COMMAND h3_hd_windows_smoke $<TARGET_FILE:h3_game> ${part})
+        set_tests_properties(hd_windows_smoke_${part} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    endforeach()
+    foreach(size 800x600 1707x1067)  # a recording of each size is watched at the others
+        add_test(NAME hd_windows_smoke_exchange_${size} COMMAND h3_hd_windows_smoke $<TARGET_FILE:h3_game> exchange)
+        set_tests_properties(hd_windows_smoke_exchange_${size} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 ENVIRONMENT "H3_HD_WINDOWS_SIZE=${size}")
+    endforeach()
+    set_tests_properties(hd_windows_smoke_exchange hd_windows_smoke_exchangeplain PROPERTIES TIMEOUT 900)
+    set_tests_properties(hd_windows_smoke_rows hd_windows_smoke_effects hd_windows_smoke_effectshd hd_windows_smoke_effectssod hd_windows_smoke_values PROPERTIES TIMEOUT 1600)  # a game of many steps
+endif()
+
+# Block C1: the same game at 800x600, 1024x768 and 1707x1067 (tests/layout_smoke.cpp): the generator's draws and the
+# autosaves are equal. Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_layout_smoke layout_smoke.cpp)
+    target_link_libraries(h3_layout_smoke PRIVATE h3control)
+    target_include_directories(h3_layout_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_layout_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_layout_smoke h3_game)
+    add_test(NAME layout_smoke COMMAND h3_layout_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(layout_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+endif()
+
+# Block C1 part 2: a closed window leaves nothing of itself on a larger screen (tests/repaint_smoke.cpp): wide and long
+# messages, the windows over the map and over the town. Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_repaint_smoke repaint_smoke.cpp)
+    target_link_libraries(h3_repaint_smoke PRIVATE h3control h3core)
+    target_include_directories(h3_repaint_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_repaint_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_repaint_smoke h3_game)
+    add_test(NAME repaint_smoke COMMAND h3_repaint_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(repaint_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200)
+    add_test(NAME repaint_smoke_32bit COMMAND h3_repaint_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(repaint_smoke_32bit PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200
+        ENVIRONMENT "H3_REPAINT_DEPTH=32;H3_REPAINT_SIZE=1707x1067")
+endif()
+
+# The graphics settings window in play (tests/graphics_smoke.cpp): opened from the main menu and from a running game,
+# every setting changed and stored, the live change equal to a restart. Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_graphics_smoke graphics_smoke.cpp)
+    target_link_libraries(h3_graphics_smoke PRIVATE h3control)
+    target_include_directories(h3_graphics_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_graphics_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_graphics_smoke h3_game)
+    foreach(part start menu map filter cursor)
+        add_test(NAME graphics_smoke_${part} COMMAND h3_graphics_smoke $<TARGET_FILE:h3_game> ${part})
+        set_tests_properties(graphics_smoke_${part} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+    endforeach()
+endif()
+
+# The mod version's data in the running game's saves (tests/save_extension_smoke.cpp, docs/save-extension.md): written,
+# loaded, damaged, a later version's, HD's own data kept. Skipped (77) without the game data.
+if(WIN32)
+    add_executable(h3_save_extension_smoke save_extension_smoke.cpp)
+    target_link_libraries(h3_save_extension_smoke PRIVATE h3control h3core)
+    target_include_directories(h3_save_extension_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_save_extension_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_save_extension_smoke h3_game)
+    add_test(NAME save_extension_smoke COMMAND h3_save_extension_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(save_extension_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 2400)
+endif()
+
+# The campaign screens' videos in a running h3_game (tests/video_smoke.cpp): the campaign window's hovered preview
+# animates, the prologue shows its video frame. Skipped (77) without the game data or the video DLLs.
+if(WIN32)
+    add_executable(h3_video_smoke video_smoke.cpp)
+    target_include_directories(h3_video_smoke PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(h3_video_smoke PRIVATE ${H3_DATA_DEFS})
+    add_dependencies(h3_video_smoke h3_game)
+    add_test(NAME video_smoke COMMAND h3_video_smoke $<TARGET_FILE:h3_game>)
+    set_tests_properties(video_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()
 
 # The HD stand: the HD options' diff tests against the regenerated ENG exe with HD Mod and its packs loaded from a
@@ -360,13 +685,63 @@ if(WIN32 AND H3_X86)
         difftest/hd_main.cpp
         difftest/hd_stand.cpp
         difftest/hd_diff_sodsp.cpp
+        difftest/hd_diff_sodsp_save.cpp
         difftest/hd_diff_week.cpp
+        difftest/hd_diff_stand.cpp
+        difftest/hd_diff_single_rows.cpp
+        difftest/hd_diff_sound.cpp
+        difftest/hd_diff_ui.cpp
+        difftest/hd_diff_true32.cpp
+        difftest/hd_diff_scale.cpp
+        difftest/hd_diff_sprites.cpp
+        difftest/hd_diff_layout.cpp
+        difftest/hd_diff_startup.cpp
+        difftest/hd_diff_menus.cpp
+        difftest/hd_diff_folders.cpp
+        difftest/hd_diff_random_map.cpp
+        difftest/hd_diff_superrus.cpp
+        difftest/hd_diff_widgets.cpp
+        difftest/hd_diff_resources.cpp
+        difftest/hd_diff_combat.cpp
+        difftest/hd_diff_combat_size.cpp
+        difftest/hd_diff_combat_sodsp.cpp
+        difftest/hd_diff_combat_panels.cpp
+        difftest/hd_diff_adventure.cpp
+        difftest/hd_diff_town.cpp
+        difftest/hd_diff_town_layout.cpp
+        difftest/hd_diff_exchange.cpp
+        difftest/hd_diff_windows.cpp
+        difftest/hd_diff_hero_windows.cpp
+        difftest/hd_diff_pass_through.cpp
+        difftest/hd_diff_town_panel.cpp
+        difftest/hd_diff_gaps.cpp
+        difftest/hd_diff_map_repair.cpp
+        difftest/hd_diff_net.cpp
+        difftest/hd_diff_battle_extras.cpp
+        difftest/hd_diff_costumes.cpp
+        difftest/hd_diff_sodsp_dialogs.cpp
+        difftest/hd_diff_sodsp_rest.cpp
+        difftest/hd_diff_sodsp_writes.cpp
+        difftest/hd_diff_hdplus.cpp
+        difftest/hd_diff_hdplus_battle.cpp
+        difftest/hd_diff_hdplus_windows.cpp
+        difftest/hd_diff_maprules.cpp
+        difftest/hd_diff_sodsp_windows.cpp
+        difftest/hd_diff_sodsp_options.cpp
+        difftest/hd_picture.cpp
+        difftest/hd_diff_map.cpp
+        difftest/hd_picture_windows.cpp
+        difftest/hd_picture_battle.cpp
+        difftest/hd_picture_popups.cpp
+        difftest/hd_picture_video.cpp
         ${H3_DIFF_SOURCES}
     )
     target_link_libraries(h3_hdstand PRIVATE h3core h3app psapi)
     target_include_directories(h3_hdstand PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_compile_definitions(h3_hdstand PRIVATE ${H3_DATA_DEFS} H3_REPO_DIR="${CMAKE_SOURCE_DIR}" H3_HD_STAND)
-    target_link_options(h3_hdstand PRIVATE /BASE:0x20000000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE:NO)
+    target_compile_definitions(h3_hdstand PRIVATE ${H3_DATA_DEFS} H3_REPO_DIR="${CMAKE_SOURCE_DIR}" H3_HD_STAND
+                               H3_E2E_REPROS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/difftest/e2e_repros")
+    target_link_options(h3_hdstand PRIVATE /BASE:0x20000000 /FIXED /DYNAMICBASE:NO /LARGEADDRESSAWARE:NO
+        "/MAP:$<TARGET_FILE_DIR:h3_hdstand>/h3_hdstand.map")  # names a crash's module offset
 endif()
 
 # The refactoring's whole-game checks: the replay recorder (h3_replay, ctest replays) and the frozen-build oracle
@@ -374,4 +749,5 @@ endif()
 # original.
 if(WIN32 AND H3_X86)
     add_subdirectory(oracle)
+    add_subdirectory(replay)
 endif()

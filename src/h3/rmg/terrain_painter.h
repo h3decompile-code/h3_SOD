@@ -12,6 +12,7 @@
 // getRmgTerrainNeighbourKind 0x5b3e40; the rules (TRmgPatternTerrainRule 0x5b3780.., TRmgTableTerrainRule
 // 0x5b3a20..) and their tables at 0x6424a8 (rock transitions), 0x642628/0x6428a0/0x642a10/0x642ad0 (land, dirt, sand,
 // water patterns), the rule pointers at 0x642bd8; buildTileNeighbourMask 0x5bc910, g_tileDirections 0x6a80a8.
+// not ported: TRuntimeError::TRuntimeError GOG 0x49a0c0 - TTerrainPlacementOp's throw when new of its painter fails.
 #include <cstdint>
 #include <set>
 #include <utility>

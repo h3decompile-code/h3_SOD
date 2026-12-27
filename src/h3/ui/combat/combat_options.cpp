@@ -1,4 +1,7 @@
 #include "h3/ui/combat/combat_options.h"
+#include "h3/mod/options.h"
+
+#include <algorithm>
 
 #include "h3/ui/screens/screen.h"
 
@@ -34,6 +37,15 @@ constexpr int kAcceptKey = kKeyEnter, kCloseKey = kKeyEscape;
 constexpr int kVolumeLevels = 10;  // the volume marks 0..9 (kMusicVolume0.., kEffectsVolume0..)
 constexpr int kPlayerColors = content::IdTraits<content::PlayerColor>::kOriginalCount;  // 8
 
+// FUN_10038d50: 195 x 40 pixels of the picture from (25, 300) to (25, 222), what of them lies inside.
+void CopySpeedStrip(res::Pcx8& p) {
+    constexpr int kX = 25, kFromY = 300, kToY = 222, kWidth = 195, kHeight = 40;
+    const int w = std::min(kWidth, p.width - kX), h = std::min(kHeight, p.height - kFromY);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            p.pixels[size_t((kToY + y) * p.scanline + kX + x)] = p.pixels[size_t((kFromY + y) * p.scanline + kX + x)];
+}
+
 }  // namespace
 
 // TCombatOptionsWindow::TCombatOptionsWindow GOG 0x46e3b0 (highlightCombatSpeed, highlightGrid,
@@ -60,9 +72,13 @@ CombatOptionsWindow::CombatOptionsWindow(Ui& u, const CombatOptionsInputs& in)
     for (int i = 0; i < kVolumeLevels; ++i)
         Own(std::make_unique<IconWidget>(u, 29 + i * 19, 369, 18, 36, kEffectsVolume0 + i, "syslb.def", 0, 0, false, 0,
                                          0x10));
-    Own(std::make_unique<Button>(u, 28, 225, 62, 32, kCombatSpeed0, "sysopb9.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 92, 225, 62, 32, kCombatSpeed1, "sysob10.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 156, 225, 62, 32, kCombatSpeed2, "sysob11.def", 0, 1, false, 0, 2));
+    // SoD_SP loaded: ten speed marks as the volumes' instead of the three buttons (added last, below).
+    sodSpSpeeds_ = mod::SodSpLoaded();
+    if (!sodSpSpeeds_) {
+        Own(std::make_unique<Button>(u, 28, 225, 62, 32, kCombatSpeed0, "sysopb9.def", 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, 92, 225, 62, 32, kCombatSpeed1, "sysob10.def", 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, 156, 225, 62, 32, kCombatSpeed2, "sysob11.def", 0, 1, false, 0, 2));
+    }
     static const struct {
         int x, y, id;
     } kChecks[] = {{246, 84, kAutoCreatures}, {246, 114, kAutoSpells},   {246, 144, kAutoCatapult},
@@ -97,7 +113,6 @@ CombatOptionsWindow::CombatOptionsWindow(Ui& u, const CombatOptionsInputs& in)
     for (const auto& t : kTexts)
         Own(std::make_unique<TextWidget>(u, t.x, t.y, t.w, t.h, general(t.text), t.font, t.color, -1, t.justify, 0, 8));
     for (Widget* wd : widgets) AddWidget(wd, -1);
-
     ShowVolume(kMusicVolume0, cfg.musicVolume);
     ShowVolume(kEffectsVolume0, cfg.soundVolume);
     HighlightCombatSpeed();
@@ -113,6 +128,19 @@ CombatOptionsWindow::CombatOptionsWindow(Ui& u, const CombatOptionsInputs& in)
     SetFrame(kInfoCompact, cfg.combatArmyInfoLevel == kInfoLevelCompact);
     SetFrame(kAnimateSpellbook, cfg.animateSpellBook);
     ui.host->SetPointer(0);  // mouseManager::setPointer(0, DEFAULT_SET)
+    HdMakeWidgets(*background);  // HD's hook on the constructor, so before SoD_SP's in the caller
+    if (sodSpSpeeds_) {
+        // SoD_SP's LoHook after the constructor (0x4682b9, handler 0x10001c10): the music volume's strip of the
+        // picture over the buttons' place, then the marks.
+        if (background->image) CopySpeedStrip(background->image->pcx);
+        for (int i = 0; i <= mod::kSodSpLastCombatSpeed; ++i) {
+            Widget* mark = Own(std::make_unique<IconWidget>(u, 29 + i * 19, 225, 18, 36, kSodSpSpeed0 + i, "syslb.def",
+                                                            i, 0, false, 0, 0x10));
+            AddWidget(mark, -1);
+        }
+        ShowSodSpSpeed();
+        mod::NoteChange("SoD_SP loaded: ten combat speeds");
+    }
 }
 
 // TCombatOptionsWindow::~TCombatOptionsWindow GOG 0x46f700
@@ -138,26 +166,58 @@ void CombatOptionsWindow::ShowVolume(int first, int volume) {
 
 // TCombatOptionsWindow::highlightCombatSpeed (inlined in the original)
 void CombatOptionsWindow::HighlightCombatSpeed() {
+    // SoD_SP's own Default reads the missing buttons here (null); ours moves the mark to the default speed.
+    if (sodSpSpeeds_) return ShowSodSpSpeed();
     for (int id = kCombatSpeed0; id <= kCombatSpeed2; ++id)
         if (Widget* w = GetWidget(id)) w->SendMessage(kCmdClearStatus, kStDimmedNoDraw);
     if (Widget* w = GetWidget(in_.config->combatSpeed + kCombatSpeed0)) w->SendMessage(kCmdSetStatus, kStDimmedNoDraw);
+}
+
+// SoD_SP's marks: only the current speed's is drawn.
+void CombatOptionsWindow::ShowSodSpSpeed() {
+    for (int i = 0; i <= mod::kSodSpLastCombatSpeed; ++i)
+        if (Widget* w = GetWidget(kSodSpSpeed0 + i)) {
+            if (i == in_.config->combatSpeed)
+                w->status = int16_t(w->status | kStDrawn);
+            else
+                w->status = int16_t(w->status & ~kStDrawn);
+        }
 }
 
 // TCombatOptionsWindow::doModal GOG 0x46f780 (updateCombatOptions(1) draws nothing)
 void CombatOptionsWindow::RunModal() {
     prefsChanged = false;
     ui.wm->DoDialog(this, OptionsHandler, 0);
-    if (prefsChanged && in_.writePrefs) in_.writePrefs();  // writePrefs GOG 0x50c1b0
+    if (leave == -1 && !quit && prefsChanged && in_.writePrefs) in_.writePrefs();  // writePrefs GOG 0x50c1b0
 }
 
 // combatOptionsWindowHandler GOG 0x46f7b0
 int CombatOptionsWindow::OptionsHandler(Message& msg) {
     CombatOptionsWindow& w = *static_cast<CombatOptionsWindow*>(msg.window);
     game::Config& cfg = *w.in_.config;
-    bool exit = false;
+    // SoD_SP's HiHook 0x46f300 (handler 0x10001de0), before the original: a click on a speed mark (the prefs are not
+    // written for it alone), a right click on one as on the button it stands for (the first as on none).
+    if (w.sodSpSpeeds_ && msg.id == kMsgWidget) {
+        const uint32_t mark = uint32_t(msg.codeY) - uint32_t(kSodSpSpeed0);
+        if (mark <= uint32_t(mod::kSodSpLastCombatSpeed)) {
+            if (msg.codeX == kEvDeselect) {
+                cfg.combatSpeed = int32_t(mark);
+                w.ShowSodSpSpeed();
+                w.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+                return kConsume;
+            }
+            if (msg.codeX == kEvRightSelect) msg.codeY = int32_t((mark - 1) / 3 + uint32_t(kCombatSpeed0));
+        }
+    }
+    bool exit = w.HdHandler(msg);
+    if (exit) {
+        msg.id = kMsgWidget;
+        msg.codeX = msg.codeY = kEvEndDialog;
+        return kForward;
+    }
     w.ui.host->PollSound();
-    // The host's: normalDialog 0x4f6570 (HelpPopup, the message), soundManager::memorySample 0x59a210 (ClickSound),
-    // soundManager::adjustMusicVolumes 0x59a1b0 and adjustSoundVolumes 0x59a0c0 (the inputs' callbacks).
+    // The host's: normalDialog (HelpPopup, the inputs' message), soundManager::memorySample (ClickSound), the volumes
+    // (the inputs' adjustMusicVolumes / adjustSoundVolumes).
     if (msg.qualifier & kModRight) {
         if (msg.codeX == kEvSelect || msg.codeX == kEvRightSelect) {
             const int id = msg.codeY;

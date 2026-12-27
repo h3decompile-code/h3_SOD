@@ -20,6 +20,7 @@ constexpr const char* kChildEnv = "H3_DIFFTEST_CHILD";
 bool g_loaded = false;
 Build g_build = Build::Eng;
 std::vector<std::string> g_stubNames;  // names of game DLL imports by trap number
+std::vector<uint8_t*> g_stubCode;       // their traps
 
 // Trap call: push <number>; mov eax, Trap; call eax. The number lies above the return address.
 void __cdecl Trap(int index) {
@@ -160,6 +161,7 @@ bool LoadReference(Build build, const std::string& exePath, std::string& err) {
             if (!p) {
                 g_stubNames.push_back(std::string(dll) + "!" + fn);
                 p = reinterpret_cast<FARPROC>(MakeStub(int(g_stubNames.size()) - 1));
+                g_stubCode.push_back(reinterpret_cast<uint8_t*>(p));
             }
             iat->u1.Function = static_cast<DWORD>(reinterpret_cast<uintptr_t>(p));
         }
@@ -212,6 +214,7 @@ void InitRefLods(const std::string& dataDir) {
 }
 
 void SetRefMode(int mode) { g_refMode = mode; }
+int RefMode() { return g_refMode; }
 
 void InitRefResourceManager() {
     static bool done = false;
@@ -236,8 +239,23 @@ std::vector<RefCacheEntry> RefCacheItems() {
     } w;
     w.nil = *reinterpret_cast<uint8_t**>(uint32_t(addr::kResMgrNil));
     uint8_t* head = *reinterpret_cast<uint8_t**>(uint32_t(addr::kResMgr) + 4);
+    if (!head || !w.nil) return {};  // the resource manager not made yet (InitRefResourceManager)
     w.Go(*reinterpret_cast<uint8_t**>(head + 4));
     return w.out;
+}
+
+bool BindTrap(const char* dll, const char* func, const void* target) {
+    const std::string name = std::string(dll) + "!" + func;
+    for (size_t i = 0; i < g_stubNames.size(); ++i)
+        if (_stricmp(g_stubNames[i].c_str(), name.c_str()) == 0) {
+            uint8_t* p = g_stubCode[i];
+            const uint32_t to = uint32_t(uintptr_t(target));
+            p[0] = 0xB8, std::memcpy(p + 1, &to, 4);  // mov eax, target
+            p[5] = 0xFF, p[6] = 0xE0;                 // jmp eax
+            FlushInstructionCache(GetCurrentProcess(), p, 7);
+            return true;
+        }
+    return false;
 }
 
 bool HookImport(const char* dll, const char* func, const void* replacement) {

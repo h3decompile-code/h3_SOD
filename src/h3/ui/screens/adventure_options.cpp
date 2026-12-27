@@ -34,7 +34,8 @@ AdventureOptionsWindow::AdventureOptionsWindow(ScreenWorld& w, bool hasCurrentHe
     // 0x49da70, getCurrHeroId and playerData::isLocalHuman 0x4bad80 the caller's flags.
     Ui& u = *w.ui;
     widgets.reserve(8);
-    BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 289, 387, kBackground, "AdvOpts.pcx", 0x800));
+    BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 289, 387, kBackground, "AdvOpts.pcx", kPictureBorder));
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (w.localPlayer, host-supplied).
     background->SetPlayerColors(w.localPlayer);
     struct Spec {
         int y, id;
@@ -47,14 +48,14 @@ AdventureOptionsWindow::AdventureOptionsWindow(ScreenWorld& w, bool hasCurrentHe
                                      {198, kViewScenario, "AdvInfo.def", kInfoHotkey},
                                      {256, kReplay, "AdvTurn.def", kTurnHotkey}};
     for (const Spec& b : kButtons) {
-        Button* action = Own(std::make_unique<Button>(u, 25, b.y, 49, 51, b.id, b.def, 0, 1, false, 0, 2));
+        Button* action = Own(std::make_unique<Button>(u, 25, b.y, 49, 51, b.id, b.def, 0, 1, false, 0, kButtonStyle));
         if (b.id == kReplay) action->Enable(replayAvailable);
         action->SetHotkey(b.hotkey);
     }
-    Button* accept = Own(std::make_unique<Button>(u, 203, 313, 64, 32, kAccept, "iOk6432.def", 0, 1, true, 0, 2));
+    Button* accept = Own(std::make_unique<Button>(u, 203, 313, 64, 32, kAccept, "iOk6432.def", 0, 1, true, 0, kButtonStyle));
     accept->SetHotkey(kAcceptHotkey1);
     accept->SetHotkey(kAcceptHotkey2);
-    rollover = Own(std::make_unique<TextWidget>(u, 6, 360, 275, 20, "", "smalfont.fnt", kColorPrimary, kRollover, 5, 0, 8));
+    rollover = Own(std::make_unique<TextWidget>(u, 6, 360, 275, 20, "", "smalfont.fnt", kColorPrimary, kRollover, 5, 0, kTextKind));
     for (Widget* wd : widgets) AddWidget(wd, -1);
     if (!hasCurrentHero) GetWidget(kDig)->Enable(false);
     if (!localHuman) {

@@ -18,11 +18,15 @@
 #include <vector>
 
 #include "difftest/ai_artifact_stand.h"
+#include "difftest/hd_army_bias.h"
 #include "difftest/newmap_stand.h"
+#include "difftest/throw_catch.h"
+#include "h3/map/overlaid_player.h"
 #include "h3/adv/ai_event.h"
 #include "h3/adv/hero_magic.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/adv/terrain_cost.h"
+#include "h3/map/player_record.h"
 #include "h3/combat/ai_spell_value.h"
 #include "h3/res/gzip.h"
 #include "test.h"
@@ -123,6 +127,7 @@ void RandomHero(HeroState& h, int owner, const std::vector<h3::combat::CreatureS
         h.armyTypes[k] = r() % 3 == 0 ? -1 : r() % 10 == 0 ? (r() % 2 ? 10 : 11) : RealCreature(stats, r);
         h.armyCounts[k] = h.armyTypes[k] == -1 ? 0 : int32_t(1 + r() % (r() % 4 == 0 ? 2000 : 60));
     }
+    hdbias::BiasArmy(h.armyTypes, h.armyCounts, 7, r, true);  // the HD stand's H3_HD_ARMY_BIAS (QCoverflow)
     for (int k = 0; k < 70; ++k) {
         h.learnedSpells[k] = uint8_t(r() % 5 == 0);
         h.availableSpells[k] = uint8_t(h.learnedSpells[k] || r() % 8 == 0);
@@ -315,11 +320,26 @@ TEST(Diff_AiValueOfEvent) {
     }
     h3mtest::LoadMapStand& ls = *s.ls;
     uint8_t* g = ls.g;
+    // The players' records as the image holds them (DI-Q8-11: a resource 7..15 reads the record past m_resources).
+    h3::map::ScopedPlayerRecordSource recordSource([g](int p, h3::map::PlayerRecordBytes& rec) {
+        std::memcpy(rec.data(), nmtest::PlayerAt(g, p), rec.size());
+        return true;
+    });
+    int oddResources = 0;  // DI-Q8-11: priced artifacts and campfires of a resource 7..15
 
     NewMapGame game;
-    int bad = 0, maps0 = 0, calls = 0, refused = 0, rngDiff = 0, defended = 0, priced = 0, noneArtifacts = 0, luckHuts = 0;
+    int bad = 0, maps0 = 0, calls = 0, refused = 0, rngDiff = 0, defended = 0, priced = 0, noneArtifacts = 0, luckHuts = 0, f04Hacks = 0, f04Mine7 = 0, f04Scrolls = 0;
+    int swanWraps = 0;  // OOR-12a: swan ponds valued with a movement near INT_MAX
     int townModeCounts[4] = {};  // cov20: the forced town entrances valued, by TownRound's mode
     int displacedTowns = 0;      // oor-recheck: town records moved off their entrance
+    int hillFortCosts = 0;       // L1-01: Hill Fort valuations with a modded upgrade cost
+    int ownerlessCompared = 0, ownerlessNonTrigger = 0, ownerlessRefused = 0, ownerlessFaults = 0;  // OORR-Q7-10
+    std::map<int32_t, int> ownerlessGaps;  // OORR-Q7-10: ours refused, the image ran, by object type
+    int spoiledMaps = 0;  // maps left after an image fault (its half-done work stays in the image's game)
+    // AI-11: the synthetic entrances by object type (compared / both refused or faulted / ours refused, the image ran /
+    // the image faulted, ours ran), and the donors' share.
+    std::map<int32_t, std::array<int, 4>> synthByType;
+    int synthDonor = 0, synthBare = 0, synthListed = 0, synthDwellings = 0, synthNoList = 0;  // AI-11: bare setups indexing a list, dwellings moved
     std::map<std::string, int> skipped;
     std::map<int32_t, TypeCount> byType;
     auto fail = [&](const std::string& what) {
@@ -355,8 +375,20 @@ TEST(Diff_AiValueOfEvent) {
                           z = int32_t(i / (size_t(size) * size_t(size)));
             if ((body.cells[i].flags & 0x1000) || r() % 200 == 0) points.push_back(h3::adv::MakePoint(x, y, z));
         }
+        // AI-11: the map's entrance cells by object type (the donors of the synthetic entrances) and its plain land
+        // cells (the hosts).
+        std::map<int32_t, std::vector<size_t>> donors;
+        std::vector<size_t> hosts;
+        for (size_t i = 0; i < body.cells.size(); ++i) {
+            const MapCell& c = body.cells[i];
+            if (c.flags & 0x1000) donors[c.objectType].push_back(i);
+            else if (c.objectType == 0 && c.terrain < 8 && (i * 2654435761u >> 24) % 16 == 0) hosts.push_back(i);
+        }
         std::string where;
-        for (int round = 0; round < 3 && where.empty(); ++round) {
+        // A fault of the image (CallGuarded) drops its stack without unwinding: what aiValueOfEvent had half done
+        // (canReplaceArtifactInSlot's artifacts taken off the heroes) stays in the image's game, so the map ends there.
+        bool spoiled = false;
+        for (int round = 0; round < 3 && where.empty() && !spoiled; ++round) {
             const int cp = int(r() % 8);
             // The players' AI values, resources and visit flags.
             for (int p = 0; p < 8; ++p) {
@@ -445,6 +477,27 @@ TEST(Diff_AiValueOfEvent) {
                     std::memcpy(huts + i * 19 + 13, &hut.reward2, 4);
                     ++luckHuts;
                 }
+                // AI-F04 (a stream of its own): one seer hut in five rewards a secondary skill past the 28 or a spell
+                // past the 70 (getSeerSkillRewardValue / valueOfLearning read the hero record unchecked).
+                static std::mt19937 f04Huts(0xa1f04);
+                for (size_t i = 0; i < objects.seerHuts.size() && i < hutCount; ++i) {
+                    if (f04Huts() % 5) continue;
+                    h3::map::SeerHut& hut = objects.seerHuts[i];
+                    static const int32_t kSkills[] = {28, 29, 40, 56, 100, -1, -10};
+                    static const int32_t kSpells[] = {70, 75, 80, 81, -1, -5};
+                    if (f04Huts() % 2) {
+                        hut.rewardType = 7;
+                        hut.reward = kSkills[f04Huts() % 7];
+                        hut.reward2 = int32_t(1 + f04Huts() % 3);
+                    } else {
+                        hut.rewardType = 9;
+                        hut.reward = kSpells[f04Huts() % 6];
+                    }
+                    std::memcpy(huts + i * 19 + 5, &hut.rewardType, 4);
+                    std::memcpy(huts + i * 19 + 9, &hut.reward, 4);
+                    std::memcpy(huts + i * 19 + 13, &hut.reward2, 4);
+                    ++f04Hacks;
+                }
                 const uint32_t* quests = reinterpret_cast<const uint32_t*>(uintptr_t(I32At(fm + 0xB4)));
                 questStates.assign(objects.quests.size(), h3::adv::QuestState{});
                 for (size_t i = 0; i < objects.quests.size() && i < questCount && quests; ++i) {
@@ -457,6 +510,37 @@ TEST(Diff_AiValueOfEvent) {
                         qs.killer = int32_t(r() % 10) - 1;
                         Put(q + 0x4c, &qs.killer, 4);
                     }
+                }
+            }
+            // AI-F04 (a stream of its own): one mine / lighthouse and one garrison in three owned by a player byte past
+            // 7 (onSameTeam reads the map header's next bytes: header+0x0d+owner).
+            {
+                static std::mt19937 f04Owners(0xa1f05);
+                static const uint8_t kOwners[] = {8, 10, 15, 18, 40, 100, 127};
+                auto hackOwners = [&](uint32_t vecOff, auto& list) {
+                    const uint8_t* base = reinterpret_cast<const uint8_t*>(uintptr_t(I32At(g + vecOff + 4)));
+                    const size_t n = base ? size_t(I32At(g + vecOff + 8) - I32At(g + vecOff + 4)) / 0x40 : 0;
+                    for (size_t i = 0; i < list.size() && i < n; ++i) {
+                        if (f04Owners() % 3) continue;
+                        const uint8_t owner = kOwners[f04Owners() % 7];
+                        list[i].owner = owner;
+                        const_cast<uint8_t*>(base)[i * 0x40] = owner;
+                        ++f04Hacks;
+                    }
+                };
+                hackOwners(0x4e388, objects.mines);
+                hackOwners(0x4e3a8, objects.garrisons);
+                // q6 (a stream of its own): one mine in three of type 7 (valueOfMine reads the exe word after
+                // g_mineCharacteristics and the player record's bytes after rv[6]).
+                static std::mt19937 f04Mines(0xa1f06);
+                const uint8_t* mineBase = reinterpret_cast<const uint8_t*>(uintptr_t(I32At(g + 0x4e388 + 4)));
+                const size_t mineCount = mineBase ? size_t(I32At(g + 0x4e388 + 8) - I32At(g + 0x4e388 + 4)) / 0x40 : 0;
+                for (size_t i = 0; i < objects.mines.size() && i < mineCount; ++i) {
+                    if (f04Mines() % 3 || objects.mines[i].type > 6) continue;
+                    objects.mines[i].type = 7;
+                    const_cast<uint8_t*>(mineBase)[i * 0x40 + 1] = 7;
+                    ++f04Hacks;
+                    ++f04Mine7;
                 }
             }
             *At<int32_t>(kLocalPlayer) = cp;
@@ -472,6 +556,14 @@ TEST(Diff_AiValueOfEvent) {
             for (const int id : heroIds) {
                 HeroState& h = game.heroes[size_t(id)];
                 RandomHero(h, cp, av.stats, r);
+                // OORR-Q7-10 (its own stream): one hero in four of a hacked save with an owner byte 0x80..0xFF:
+                // hero::getPlayer GOG 0x4e56b0 gives NULL (block 0x4e56b7), which aiValueOfEvent stores first
+                // (0x52804d) and reads only in the arms that use the player.
+                static std::mt19937 ownerless(0x4e56b7);
+                if (ownerless() % 4 == 0) {
+                    static const int8_t kOwners[] = {-1, -1, -128, -50, -2};
+                    h.owner = kOwners[ownerless() % 5];
+                }
                 nmtest::WriteHero(nmtest::HeroAt(g, id), h);
             }
             // cov20 (its own stream): valueOfTown's rare states on one of the map's towns, its entrance valued by every
@@ -485,6 +577,8 @@ TEST(Diff_AiValueOfEvent) {
             // aiGetValueOfArtifact's canReplaceArtifactInSlot takes artifacts off the players' heroes and puts them back
             // (not always as they were): it works on the game's heroes on both sides.
             av.w.heroes = &game.heroes;
+            // OORR-Q7-10: an ownerless hero's playerData over the game object (both sides' bytes are the same).
+            av.w.overlaidPlayerByte = [&game](int32_t p, uint32_t off) { return h3::map::OverlaidPlayer(game, p).U8(off); };
             std::vector<h3::adv::HeroUnder> under(game.heroes.size());
             for (size_t i = 0; i < under.size(); ++i)
                 under[i] = {game.heroes[i].isVisible, game.heroes[i].objectTypeUnder, game.heroes[i].objectBelowFlag};
@@ -591,7 +685,7 @@ TEST(Diff_AiValueOfEvent) {
             for (const int id : heroIds) {
                 const HeroState& h = game.heroes[size_t(id)];
                 uint8_t* he = nmtest::HeroAt(g, id);
-                for (size_t pi = 0; pi < points.size() + townRound.points.size() && where.empty(); ++pi) {
+                for (size_t pi = 0; pi < points.size() + townRound.points.size() && where.empty() && !spoiled; ++pi) {
                     const bool forced = pi >= points.size();
                     if (!forced && points.size() > 150 && r() % points.size() >= 150) continue;
                     const uint32_t point = forced ? townRound.points[pi - points.size()] : points[pi];
@@ -627,10 +721,38 @@ TEST(Diff_AiValueOfEvent) {
                         // net/debug round 2: an artifact for a price (2 / 3: Wisdom / Leadership; 1: 2000 gold; 4 / 5: gold and 3 / 5 of the
                         // resource in bits 13..16): netValueOfArtifact (the owner's gold and resource against it).
                         static const uint32_t kPrices[] = {1, 2, 3, 4, 5};
-                        const uint32_t s2 = (savedSetup & ~0x0001e00fu) | kPrices[rx() % 5] | ((rx() % 7) << 13);
+                        const uint32_t price = kPrices[rx() % 5];
+                        uint32_t resource = rx() % 7;
+                        // DI-Q8-11 (its own stream): one time in three a hacked resource 7..15 (the 4-bit field).
+                        std::mt19937 rq(seed ^ 0x529810u);
+                        if (price >= 4 && rq() % 3 == 0) {
+                            resource = 7 + rq() % 9;
+                            ++oddResources;
+                        }
+                        const uint32_t s2 = (savedSetup & ~0x0001e00fu) | price | (resource << 13);
                         body.cells[cellIndex].setup = s2;
                         std::memcpy(imageCell, &s2, 4);
                         ++priced;
+                    } else if (cell.objectType == 12 && (cell.flags & 0x1000)) {
+                        // DI-Q8-11 (its own stream): a campfire of a hacked resource 7..15 one time in two.
+                        std::mt19937 rq(seed ^ 0x12c4u);
+                        if (rq() % 2 == 0) {
+                            const uint32_t s2 = (savedSetup & ~0xfu) | (7 + rq() % 9);
+                            body.cells[cellIndex].setup = s2;
+                            std::memcpy(imageCell, &s2, 4);
+                            ++oddResources;
+                        }
+                    } else if (cell.objectType == 93 && (cell.flags & 0x1000) && int32_t(cell.setup) >= 0) {
+                        // q6 AI-F04 (a stream of its own): a spell scroll of a spell past the 70 one time in two
+                        // (valueOfScroll's spellIsAvailable and aiGetValueOfArtifact read the hero record unchecked).
+                        std::mt19937 rs(seed ^ 0x5c7011u);
+                        static const uint32_t kSpells[] = {70, 72, 75, 80, 81, 100, 127, 200, 255};
+                        if (rs() % 2 == 0) {
+                            const uint32_t s2 = kSpells[rs() % 9];
+                            body.cells[cellIndex].setup = s2;
+                            std::memcpy(imageCell, &s2, 4);
+                            ++f04Scrolls;
+                        }
                     }
                     struct RestoreSetup {
                         MapCell& c;
@@ -660,17 +782,91 @@ TEST(Diff_AiValueOfEvent) {
                             std::memcpy(image + 0x22, &v, 2);
                         }
                     } restoreSubtype{body.cells[cellIndex], imageCell, savedSubtype};
+                    // L1-01 (a stream of its own): at a Hill Fort, one time in two, a modded creature table where the
+                    // first upgradable stack's upgrade is cheaper in a resource than its base and the second's costs
+                    // more of it than the current player has: getUpgradeCost GOG 0x54e750 gives the cheaper one 0
+                    // (the second stays unaffordable); an unclamped negative cost would raise the funds and buy it.
+                    struct CostPatch {
+                        int32_t type, resource, ours, theirs;
+                        uint8_t* image;
+                    };
+                    std::vector<CostPatch> costPatches;
+                    std::mt19937 rh(seed ^ 0x54e750u);
+                    if (cell.objectType == 35 && (cell.flags & 0x1000) && rh() % 2 == 0) {
+                        uint8_t* table = *At<uint8_t*>(ref::Addr{0x6747b0, 0x6737d0});
+                        const int resource = int(rh() % 6);  // not gold (its upgrade factor)
+                        const int32_t funds = w.players[size_t(cp)].resources[size_t(resource)];
+                        int slots[2] = {-1, -1}, found = 0;
+                        int32_t ups[2] = {-1, -1};
+                        for (int k = 0; k < 7 && found < 2; ++k) {
+                            const int32_t t = h.armyTypes[k];
+                            if (t < 0 || t >= 145 || h.armyCounts[k] <= 0 || h.armyCounts[k] > 10000) continue;
+                            if (w.mapKind == 0 && t >= 112 && t <= 115) continue;  // RoE elementals: no upgrade
+                            const int32_t up = h3::game::CreatureUpgrade(t, av.tables);
+                            if (up < 0 || up >= 145 || (found == 1 && (up == ups[0] || t == ups[0] ||
+                                                                       up == h.armyTypes[slots[0]])))
+                                continue;
+                            slots[found] = k;
+                            ups[found++] = up;
+                        }
+                        if (found == 2 && funds >= 0 && funds < 1000000) {
+                            const int32_t n0 = h.armyCounts[slots[0]], n1 = h.armyCounts[slots[1]];
+                            const int32_t base0 = av.stats[size_t(h.armyTypes[slots[0]])].cost[resource];
+                            const int32_t base1 = av.stats[size_t(h.armyTypes[slots[1]])].cost[resource];
+                            const int32_t need1 = funds / n1 + 1;              // > funds for the second stack
+                            const int32_t give0 = (need1 * n1 - funds) / n0 + 1;  // what an unclamped first adds back
+                            const int32_t newCost[2] = {base0 - give0, base1 + need1};
+                            for (int j = 0; j < 2; ++j) {
+                                uint8_t* p = table + size_t(ups[j]) * 0x74 + 0x20 + 4 * size_t(resource);
+                                int32_t theirs;
+                                std::memcpy(&theirs, p, 4);
+                                costPatches.push_back({ups[j], resource, av.stats[size_t(ups[j])].cost[resource], theirs, p});
+                                av.stats[size_t(ups[j])].cost[resource] = newCost[j];
+                                std::memcpy(p, &newCost[j], 4);
+                            }
+                            ++hillFortCosts;
+                        }
+                    }
+                    struct RestoreCosts {
+                        std::vector<CostPatch>& v;
+                        std::vector<h3::combat::CreatureStats>& stats;
+                        ~RestoreCosts() {
+                            for (auto it = v.rbegin(); it != v.rend(); ++it) {
+                                stats[size_t(it->type)].cost[it->resource] = it->ours;
+                                std::memcpy(it->image, &it->theirs, 4);
+                            }
+                        }
+                    } restoreCosts{costPatches, av.stats};
                     // aiGetValueOfArtifact's canReplaceArtifactInSlot takes artifacts off our heroes (av.w.heroes) and
                     // puts them back: a refusal half way leaves them changed while the image does not run - our heroes
                     // as they were then.
                     const std::vector<HeroState> heroesBefore = game.heroes;
                     const std::optional<int32_t> ours = h3::adv::AiValueOfEvent(h, point, ourCost, w);
+                    if (!ours && h.owner < 0) {
+                        // OORR-Q7-10: an ownerless hero's refusal must be the image's fault through the NULL player.
+                        game.heroes = heroesBefore;
+                        ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
+                        int32_t theirCost = cost0;
+                        const uint32_t fault = throwcatch::CallGuarded([&] {
+                            ref::CallFast<int32_t>(kValueOfEvent, static_cast<void*>(he), static_cast<void*>(&theirCost),
+                                                   point);
+                        });
+                        // OORR-Q7-10: an ownerless hero's refusal: the image's fault through the NULL player (alike; the
+                        // map ends), or a gap where the image reads on (counted by type, as the test's other refusals).
+                        ++ownerlessRefused;
+                        ownerlessFaults += fault != 0;
+                        if (fault) spoiled = true;
+                        else ++ownerlessGaps[cell.objectType];
+                        continue;
+                    }
                     if (!ours) {
                         game.heroes = heroesBefore;
                         ++tc.refused;
                         ++refused;
                         continue;
                     }
+                    ownerlessCompared += h.owner < 0;
+                    ownerlessNonTrigger += h.owner < 0 && !(cell.flags & 0x1000);
                     const int ourRand = ref::CallCdecl<int>(h3mtest::o::kRand);
                     ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
                     int32_t theirCost = cost0;
@@ -690,9 +886,176 @@ TEST(Diff_AiValueOfEvent) {
                                 std::to_string(*ours) + " (cost " + std::to_string(ourCost) + "), theirs " +
                                 std::to_string(theirs) + " (cost " + std::to_string(theirCost) + ")" +
                                 (ourRand != theirRand ? ", rand" : "");
+                    // OOR-12a: a swan pond with a hacked save's movement near INT_MAX (the image's moveCost + 200 by LEA
+                    // wraps; the larger of cost and movement after it): value and cost compared once more.
+                    if (where.empty() && cell.objectType == 14 && (cell.flags & 0x1000)) {
+                        std::mt19937 rw(seed ^ 0x5a4a11u);
+                        HeroState& hm = game.heroes[size_t(id)];
+                        const int32_t savedMove = hm.movement;
+                        const int32_t move = INT32_MAX - int32_t(rw() % 300);
+                        const int32_t cost1 = move - int32_t(rw() % 400) + 100;
+                        hm.movement = move;
+                        std::memcpy(he + 0x4d, &move, 4);
+                        int32_t ourCost1 = cost1, theirCost1 = cost1;
+                        ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
+                        game.rng.Seed(seed);
+                        const std::optional<int32_t> ours1 = h3::adv::AiValueOfEvent(hm, point, ourCost1, w);
+                        if (ours1) {
+                            ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
+                            const int32_t theirs1 = ref::CallFast<int32_t>(kValueOfEvent, static_cast<void*>(he),
+                                                                           static_cast<void*>(&theirCost1), point);
+                            ++swanWraps;
+                            if (theirs1 != *ours1 || theirCost1 != ourCost1)
+                                where = name + ": swan pond, movement " + std::to_string(move) + " cost " +
+                                        std::to_string(cost1) + ": ours " + std::to_string(*ours1) + " (cost " +
+                                        std::to_string(ourCost1) + "), theirs " + std::to_string(theirs1) +
+                                        " (cost " + std::to_string(theirCost1) + ")";
+                        }
+                        hm.movement = savedMove;
+                        std::memcpy(he + 0x4d, &savedMove, 4);
+                    }
+                }
+                // AI-11 (re/tasks/ai.md; its own stream, the main stream's cases unchanged): synthetic entrances of every
+                // object type 0..231 in turn on a plain land cell of the map (four per hero and round; 12 under
+                // H3_FULL), so the types no sampled map holds are valued too. The cell takes the type with the
+                // subtype and setup of a donor (an entrance of that type elsewhere on the map: its records are the
+                // map's own) or, without one, subtype 0..7 and setup 0..3 (the first records of the type's list).
+                // The players' visit flags, resources and the heroes' armies are the round's random ones. Value, cost
+                // and the RNG compared; the image runs guarded: a fault of the image where ours refuses is alike, a
+                // fault where ours runs is counted (a type whose records the bare setup misses).
+                static std::mt19937 synth(0xa111);
+                static uint32_t synthNext = 0;
+                for (int k = 0; k < (test::Full() ? 12 : 4) && where.empty() && !spoiled && !hosts.empty(); ++k) {
+                    const int32_t type = int32_t(synthNext++ % 232);
+                    const size_t ci = hosts[synth() % hosts.size()];
+                    MapCell& hc = body.cells[ci];
+                    uint8_t* ic = const_cast<uint8_t*>(h3mtest::Ptr(g + h3mtest::o::kFullMap + 0xD0)) +
+                                  ci * h3::map::kCellSize;
+                    const MapCell savedCell = hc;
+                    std::array<uint8_t, 0x26> savedImage{};
+                    std::memcpy(savedImage.data(), ic, savedImage.size());
+                    bool noList = false;
+                    const auto donor = donors.find(type);
+                    if (donor != donors.end() && !donor->second.empty()) {
+                        const MapCell& dc = body.cells[donor->second[synth() % donor->second.size()]];
+                        hc.objectSubtype = dc.objectSubtype;
+                        hc.setup = dc.setup;
+                        ++synthDonor;
+                    } else {
+                        hc.objectSubtype = int16_t(synth() % 8);
+                        hc.setup = synth() % 4;
+                        // A type whose setup indexes a record list: a record of this map (the original reads past
+                        // the vector for an index beyond it - heap memory, not reproduced).
+                        auto index = [&](size_t n, uint32_t shift) {
+                            if (n) hc.setup = uint32_t(synth() % n) << shift;
+                            else noList = true;
+                            ++synthListed;
+                        };
+                        switch (type) {
+                        case 6: index(std::min<size_t>(objects.blackBoxes.size(), 0x400), 0); break;
+                        case 7: index(game.lists.blackMarkets.size(), 0); break;
+                        case 16: case 24: case 25: case 84: case 85:
+                            index(std::min<size_t>(game.lists.creatureBanks.size(), 0x1000), 13);
+                            break;
+                        case 33: case 219: index(objects.garrisons.size(), 0); break;
+                        case 42: case 53: case 220: index(objects.mines.size(), 0); break;
+                        case 83: index(objects.seerHuts.size(), 0); break;
+                        case 104: index(std::min<size_t>(game.lists.universities.size(), 0x1000), 13); break;
+                        default: break;
+                        }
+                        ++synthBare;
+                    }
+                    if (noList || ((type == 17 || type == 20) && objects.dwellings.empty())) {
+                        hc = savedCell;  // no record of the type's list on this map
+                        ++synthNoList;
+                        continue;
+                    }
+                    // Dwellings (17, 20) are found by their entrance: one of the map's moved onto the cell, both
+                    // sides, put back after the case.
+                    struct MovedDwelling {
+                        h3::map::Dwelling* d = nullptr;
+                        uint8_t* image = nullptr;
+                        uint8_t was[3] = {};
+                        ~MovedDwelling() {
+                            if (!d) return;
+                            d->x = was[0];
+                            d->y = was[1];
+                            d->z = was[2];
+                            std::memcpy(image, was, 3);
+                        }
+                    } moved;
+                    if ((type == 17 || type == 20) && !objects.dwellings.empty()) {
+                        const h3mtest::ImageVec v = h3mtest::Vec(g + 0x4e398, 0x5c);
+                        const size_t di = synth() % objects.dwellings.size();
+                        if (v.count == objects.dwellings.size()) {
+                            moved.d = &objects.dwellings[di];
+                            moved.image = const_cast<uint8_t*>(v.At(di, 0x5c)) + 0x54;
+                            std::memcpy(moved.was, moved.image, 3);
+                            const size_t hi = size_t(&hc - body.cells.data());
+                            moved.d->x = uint8_t(hi % size_t(size));
+                            moved.d->y = uint8_t(hi / size_t(size) % size_t(size));
+                            moved.d->z = uint8_t(hi / (size_t(size) * size_t(size)));
+                            const uint8_t xyz[3] = {moved.d->x, moved.d->y, moved.d->z};
+                            std::memcpy(moved.image, xyz, 3);
+                            ++synthDwellings;
+                        }
+                    }
+                    hc.objectType = type;
+                    hc.flags = uint16_t(hc.flags | 0x1000);
+                    std::memcpy(ic, &hc.setup, 4);
+                    std::memcpy(ic + 0x0c, &hc.flags, 2);
+                    std::memcpy(ic + 0x1e, &hc.objectType, 4);
+                    std::memcpy(ic + 0x22, &hc.objectSubtype, 2);
+                    struct RestoreCell {
+                        MapCell& c;
+                        const MapCell& was;
+                        uint8_t* image;
+                        const std::array<uint8_t, 0x26>& bytes;
+                        ~RestoreCell() {
+                            c = was;
+                            std::memcpy(image, bytes.data(), bytes.size());
+                        }
+                    } restoreCell{hc, savedCell, ic, savedImage};
+                    const int32_t x = int32_t(ci % size_t(size)), y = int32_t(ci / size_t(size) % size_t(size)),
+                                  z = int32_t(ci / (size_t(size) * size_t(size)));
+                    const uint32_t point = h3::adv::MakePoint(x, y, z);
+                    const int32_t cost0 = int32_t(synth() % 3000);
+                    int32_t ourCost = cost0, theirCost = cost0;
+                    const uint32_t seed = synth();
+                    ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
+                    game.rng.Seed(seed);
+                    const std::vector<HeroState> heroesBefore = game.heroes;
+                    const std::optional<int32_t> ours = h3::adv::AiValueOfEvent(h, point, ourCost, w);
+                    const int ourRand = ref::CallCdecl<int>(h3mtest::o::kRand);
+                    if (!ours) game.heroes = heroesBefore;
+                    ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
+                    int32_t theirs = 0;
+                    const uint32_t fault = throwcatch::CallGuarded([&] {
+                        theirs = ref::CallFast<int32_t>(kValueOfEvent, static_cast<void*>(he),
+                                                        static_cast<void*>(&theirCost), point);
+                    });
+                    const int theirRand = ref::CallCdecl<int>(h3mtest::o::kRand);
+                    std::array<int, 4>& st = synthByType[type];
+                    if (fault) spoiled = true;
+                    if (ours && !fault) {
+                        ++st[0];
+                        if (theirs != *ours || theirCost != ourCost || ourRand != theirRand)
+                            where = name + ": AI-11 synthetic type " + std::to_string(type) + "/" +
+                                    std::to_string(hc.objectSubtype) + " setup " + std::to_string(hc.setup) +
+                                    " hero " + std::to_string(id) + ": ours " + std::to_string(*ours) + " (cost " +
+                                    std::to_string(ourCost) + "), theirs " + std::to_string(theirs) + " (cost " +
+                                    std::to_string(theirCost) + ")" + (ourRand != theirRand ? ", rand" : "");
+                    } else if (!ours && fault) {
+                        ++st[1];
+                    } else if (!ours) {
+                        ++st[2];
+                    } else {
+                        ++st[3];
+                    }
                 }
             }
         }
+        spoiledMaps += spoiled;
         if (!where.empty()) fail(where);
     }
     *bitSlot = savedBit;
@@ -702,10 +1065,48 @@ TEST(Diff_AiValueOfEvent) {
     std::printf("  %d maps after newMap; %d values compared, %d not reproduced; %d artifacts made defended, %d priced, %d "
                 "of subtype -1\n", maps0, calls, refused, defended, priced, noneArtifacts);
     std::printf("  %d seer huts made luck rewards (uitest14)\n", luckHuts);
+    std::printf("  AI-F04: %d mines, garrisons and seer huts given an owner or an id past their arrays\n", f04Hacks);
+    std::printf("  AI-F04: %d mines of type 7\n", f04Mine7);
+    std::printf("  AI-F04: %d spell scrolls of a spell past 69 valued\n", f04Scrolls);
+    std::printf("  OOR-12a: %d swan ponds valued with a movement near INT_MAX\n", swanWraps);
+    CHECK(f04Mine7 > 0);
     std::printf("  town states (cov20): %d visited enemy towns, %d grail / transport victory towns, %d capture targets by "
                 "a town's id byte valued\n", townModeCounts[1], townModeCounts[2], townModeCounts[3]);
     std::printf("  oor-recheck: %d town records moved off their entrance (valueOfTown's no-town return)\n", displacedTowns);
     CHECK(displacedTowns > 0);
+    std::printf("  DI-Q8-11: %d priced artifacts and campfires of a resource past the seven\n", oddResources);
+    CHECK(oddResources > 0);
+    std::printf("  L1-01: %d Hill Fort valuations with a cheaper and a dearer upgrade cost\n", hillFortCosts);
+    CHECK(hillFortCosts > 0);
+    std::printf("  OORR-Q7-10: ownerless heroes' values compared %d (on cells without a trigger %d); ours refused %d, "
+                "the image faulted there %d\n", ownerlessCompared, ownerlessNonTrigger, ownerlessRefused, ownerlessFaults);
+    CHECK(ownerlessCompared > 0 && ownerlessNonTrigger > 0);
+    {
+        std::string gaps;
+        for (const auto& e : ownerlessGaps) gaps += " " + std::to_string(e.first) + ":" + std::to_string(e.second);
+        std::printf("  OORR-Q7-10: ours refused where the image ran, by type:%s; maps ended at an image fault %d\n",
+                    gaps.c_str(), spoiledMaps);
+    }
+    {
+        int types = 0, compared = 0, alike = 0, refusedRan = 0, faultedRan = 0;
+        std::string refusedTypes, faultedTypes;
+        for (const auto& e : synthByType) {
+            types += e.second[0] > 0;
+            compared += e.second[0];
+            alike += e.second[1];
+            refusedRan += e.second[2];
+            faultedRan += e.second[3];
+            if (e.second[2] && refusedTypes.size() < 300) refusedTypes += " " + std::to_string(e.first);
+            if (e.second[3] && faultedTypes.size() < 300) faultedTypes += " " + std::to_string(e.first);
+        }
+        std::printf("  AI-11: bare setups of a listed type %d (a record of the map), dwellings moved onto the cell %d, "
+                    "skipped without a record of the list %d\n", synthListed, synthDwellings, synthNoList);
+        std::printf("  AI-11: synthetic entrances: %d types compared (%d values; %d from a donor, %d bare), %d both "
+                    "refused / faulted, %d ours refused where the image ran (types%s), %d the image faulted where ours "
+                    "ran (types%s)\n", types, compared, synthDonor, synthBare, alike, refusedRan, refusedTypes.c_str(),
+                    faultedRan, faultedTypes.c_str());
+        CHECK(types >= (test::Full() ? 200 : 100));
+    }
     for (const auto& e : byType)
         std::printf("  type %d: %d compared (%d not 0, %d moved), %d not reproduced\n", e.first, e.second.compared,
                     e.second.nonzero, e.second.moved, e.second.refused);

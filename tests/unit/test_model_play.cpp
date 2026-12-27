@@ -10,6 +10,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -19,6 +20,8 @@
 #include "h3/game/town_data.h"
 #include "h3/game/victory.h"
 #include "h3/model/game.h"
+#include "h3/play/ai_turn.h"
+#include "h3/play/turn_worlds.h"
 #include "h3/play/headless.h"
 #include "h3/play/next_player.h"
 #include "test.h"
@@ -475,4 +478,57 @@ TEST(ModelPlay_FacadeTiming) {
     std::printf("  getGrowthRate: classic %.3f us, extended %.3f us per call\n", growth(classic), growth(extended));
     std::printf("  takesTurn + isHuman: classic %.1f ns, extended %.1f ns per player\n", turns(classic), turns(extended));
     CHECK(true);
+}
+
+// The checks of a computer's turn (and of nextPlayer / doNewTurn, whose worlds are the same) show their messages: a hero
+// the map must not lose falls to a computer and the game says so before it ends (it went to the main menu without a word).
+TEST(Play_ComputersTurnShowsLossMessage) {
+    constexpr size_t kLossType = 0x7c, kLossHeroId = 0x98, kLossMet = 0x9e, kVictoryType = 0x30, kTeams = 0x0d, kLossLoser = 0x9f, kHeroLost = 1;
+    constexpr size_t kTextHeroLost = 254;
+    constexpr int32_t kHero = 5;
+    auto state = std::make_unique<play::GameState>();
+    play::GameState& st = *state;
+    st.game.heroes.resize(156);
+    st.game.heroes[size_t(kHero)].id = int16_t(kHero);
+    std::snprintf(st.game.heroes[size_t(kHero)].name, sizeof st.game.heroes[size_t(kHero)].name, "Astral");
+    st.game.players[0].human = 1;
+    for (size_t p = 0; p < st.game.players.size(); ++p) {
+        st.game.players[p].heroCount = st.game.players[p].townCount = 1;
+        st.game.isDead[p] = p > 1;  // the human and one computer
+    }
+    auto& raw = st.game.map.header.raw;
+    raw[kVictoryType] = 0xff, raw[kTeams + 1] = 1;
+    raw[kLossType] = uint8_t(kHeroLost), raw[kLossHeroId] = uint8_t(kHero), raw[kLossMet] = 1, raw[kLossLoser] = 0;
+    std::vector<std::string> general(800);
+    general[kTextHeroLost] = "Lost %s";
+    play::AiData data;
+    game::HeroTables tables = Shared().heroTables;
+    const std::remove_const_t<std::remove_pointer_t<decltype(tables.movement)>> movement{};
+    tables.movement = &movement;
+    const std::remove_const_t<std::remove_pointer_t<decltype(map::NewMapContext::objectTypes)>> objectTypes{};
+    const auto newMapHeap = std::make_unique<map::NewMapContext>();
+    map::NewMapContext& newMap = *newMapHeap;
+    newMap.objectTypes = &objectTypes;
+    newMap.tables = &tables;
+    newMap.townConstants = &Shared().townConstants;
+    data.tables = &tables;
+    data.newMap = &newMap;
+    data.townConstants = &Shared().townConstants;
+    data.creatures = &Shared().creatures;
+    data.general = &general;
+    data.adventureControl = true;
+    const auto session = std::make_unique<play::AiSession>();
+    play::AiTurnHooks hooks;
+    std::vector<game::EndGameDialog> recorded;
+    std::vector<std::string> shown;
+    hooks.dialogs = &recorded;
+    hooks.messageRecorded = [&](const game::EndGameDialog& e) { shown.push_back(e.text); };
+    {
+        play::AiTurn turn(st, data, *session, hooks, 1);
+        CHECK(!turn.worlds().mw.GameOver());
+        CHECK(game::CheckEndGame(st.game, 0, turn.worlds().vc) == 0);
+        CHECK(turn.worlds().mw.GameOver());  // moveAllHeroes stops at once (it walked on: Elbow Room on the stand, 2026-12-26)
+    }
+    CHECK(st.gameOver == 1);
+    CHECK(shown.size() == 1 && shown[0] == "Lost Astral");
 }

@@ -1,0 +1,144 @@
+until M
+wait 500
+key 0x14
+wait 500
+key 0x1c
+wait 2500
+click 37 475
+wait 1500
+click 308 344
+wait 300
+click 386 344
+wait 1500
+click 332 425
+wait 500
+click 332 515
+wait 800
+click 332 515
+wait 500
+hold 1
+key 0x2a
+wait 300
+click 457 515
+hold 0
+wait 500
+wait 1000
+click 330 222
+wait 300
+key 0x1c
+wait 1000
+key 0x01
+wait 1500
+key 0x14
+wait 500
+click 640 227
+wait 700
+click 640 227
+wait 1500
+click 108 522
+wait 500
+hold 1
+click 304 522
+hold 0
+wait 500
+wait 1000
+click 330 222
+wait 300
+key 0x1c
+wait 1000
+key 0x01
+wait 800
+wait 800
+until M
+key 0x14
+wait 500
+click 640 227
+wait 600
+click 402 312
+wait 700
+click 402 312
+wait 4000
+key 0x14
+wait 500
+key 0x1c
+wait 2500
+click 600 215
+wait 1500
+click 521 428
+wait 1500
+key 0x01
+wait 1500
+key 0x14
+wait 500
+click 640 227
+wait 800
+click 640 265
+wait 1000
+click 368 298
+wait 700
+click 368 298
+wait 3000
+click 84 133
+wait 500
+hold 1
+click 192 133
+hold 0
+wait 500
+wait 1000
+click 330 222
+wait 300
+key 0x1c
+wait 1000
+click 356 136
+wait 800
+key 0x01
+wait 1500
+click 640 227
+wait 1000
+click 450 231
+wait 700
+click 450 231
+wait 4000
+click 293 147
+wait 700
+click 293 147
+wait 1000
+until B
+wait 300
+key 0x2e
+until W
+wait 500
+click 146 90
+until SB
+wait 300
+click 455 355
+wait 1000
+until BA
+key 0x20
+wait 1000
+until B
+hold 4
+key 0x2c
+hold 0
+wait 500
+wait 3000
+until B
+click 400 250
+wait 1000
+until B
+key 0x1e
+wait 500
+until W
+wait 500
+key 0x1c
+wait 1000
+until M
+key 0x12
+until W
+wait 500
+key 0x1c
+wait 1000
+until M
+wait 500
+key 0x14
+wait 1000

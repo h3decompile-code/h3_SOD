@@ -45,6 +45,15 @@ bool SoundSet::Open(const std::string& gameDir, int mode) {
     return true;
 }
 
+std::string SoundSet::DiscFallbackPath(const std::string& gameDir) {
+    const std::string base = gameDir.empty() || gameDir.back() == '\\' || gameDir.back() == '/' ? gameDir : gameDir + '\\';
+    const std::string path = base + "_HD3_Data\\CD Data\\heroes3.snd";
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return {};
+    std::fclose(f);
+    return path;
+}
+
 bool SoundSet::Find(int mode, const char* name, std::vector<uint8_t>& out) const {
     std::string key = name;
     const size_t dot = key.find('.');

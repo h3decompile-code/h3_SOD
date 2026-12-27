@@ -6,23 +6,31 @@
 // windows.h without the macros that rename the game's methods.
 #include "app/win.h"
 
+#include <algorithm>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
+#include <array>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <map>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "app/app.h"
+#include "app/recorder.h"
 #include "difftest/combat_stand.h"
 #include "difftest/e2e_menu_stand.h"
+#include "difftest/e2e_monkey.h"
 #include "difftest/e2e_stand.h"
 #include "difftest/h3m_objects_stand.h"
+#include "difftest/newmap_stand.h"
 #include "difftest/ref_image.h"
 #include "difftest/save_stand.h"
 #include "difftest/whole_compare.h"
+#include "difftest/rng_trace.h"
 #include "h3/game/hero_state.h"
 #include "h3/game/town_state.h"
 #include "h3/map/h3m_io.h"
@@ -49,7 +57,7 @@ namespace fs = std::filesystem;
 struct Case {
     const char* map;  // null: the random map's panel
     enum Script { kJourney, kDays, kSaveLoad, kRestart, kCampaign, kBattle, kWin, kLose, kCampaignMenu, kMenuPaths, kHotSeat,
-                  kCampaignAb, kCampaignEnds, kTutorial, kCampaignRestart } script;
+                  kCampaignAb, kCampaignEnds, kTutorial, kCampaignRestart, kCustomEnd } script;
     bool advanced, begin;
     int days, fullDays;
     bool optIn = false;  // run only when H3_E2E_MENU_ONLY names it (an open divergence; re/notes/e2e_menu.md, "Open")
@@ -100,7 +108,96 @@ struct Case {
     // game::load puts it into g_netLocalGamePos unchecked and the game runs a player record laid over the game
     // object (re/notes/oor-close-player.md). INT_MIN: not used. H3_E2E_OOR_PLAYER overrides the value.
     int oorPlayer = INT_MIN;
+    // combat-result (kBattle only; 2026-11-30, a won battle in h3_game ended in "does not reproduce this yet: doCombat:
+    // the combat screen"): battles played to their end through the results window, the level-up and the messages
+    // after it, in both games. 1: five pixies in Christian's first empty slot; the first stack to act (the pixies,
+    // speed 7) flies to the next hex of its row (44 pixels: army::fly's flap loop runs no time - ours refused it), then
+    // auto combat. 2: Christian gets expert Necromancy: the raised skeletons and doCombat's necromancy message. 3: the
+    // placement phase of Case::tactics 1 (set it too), then auto combat instead of stopping after it. 4 (parity P4): the
+    // quick combat option on in both games (g_config +0x24): the battle runs hidden (combatManager::isQuickCombat, the
+    // computer plays the human's stacks), then the results window; h3_game had fought it on the screen. 5 (R-1): a
+    // computer's hero with nine backpack artifacts, beaten by the combat chat's nwcredpill: the looted artifacts' pages.
+    // 6 (H-1): the host-only fixes of sub-block 1 on Christian's first turns: F5..F8 (processCombatMsg, setCombatGrid's
+    // writePrefs) and the options window after them, a right click on each bar button (processRightSelect's help),
+    // a plain line and a cheat (nwcthereisnospoon) in the combat chat (sendChat), Land Mine (the zombies walk into the
+    // mines on their turn: checkLandmine) and Chain Lightning (hidePointer / showPointer around the bolts) cast from the
+    // spell book, then auto combat to the end. 7 (R-4): the map's victory rewritten to acquiring the spell book
+    // (artifact 0) and Christian's book taken in both games; nwcthereisnospoon in the combat chat gives it back
+    // (hero::giveArtifact's checkForArtifactWin: checkEndGame inside the battle, its victory message), nwcredpill ends
+    // the battle, the won game leaves the turn: the congratulations and the high scores.
+    int battleKind = 0;
+    // heroes-invisible: the map revealed after the start messages (nwcwhatisthematrix typed into the chat), so the
+    // computers' heroes walk where the local player sees them: each step is shown (getMoveShowIt) and the walking hero,
+    // off its cell, drawn as the cursor. Ours once took every computer's move as blacked out (the context's
+    // blackoutComputer left at 1, g_config's 0 never copied): the heroes vanished while they moved. The cases' hero
+    // steps (Side::moves) are compared at every step.
+    bool reveal = false;
+    // Parity P2 (re/notes/parity-p2.md): the monkey player (e2e_monkey.h) after the game's start - `monkeySteps`
+    // steps of seeded input (H3_FULL: monkeyFullSteps; H3_E2E_MONKEY_SEED / H3_E2E_MONKEY_STEPS override), stopped at
+    // the first divergence, whose step list is written for a replay (H3_E2E_REPLAY) and the minimizer.
+    uint64_t monkeySeed = 0;
+    int monkeySteps = 0, monkeyFullSteps = 0;
+    int quickCombat = 0;  // the registry's "Quick Combat" (both sides): the computers' and the human's quick battles
+    // An open finding of parity P2 (re/notes/parity-p2.md) that makes this case's host effects differ: their
+    // differences are reported as known, not failed (H3_E2E_STRICT=1 fails them).
+    const char* effectsOpen = nullptr;
+    // A regression repro of parity P2: a minimized step list (tests/difftest/e2e_repros/<file>) replayed after the
+    // game's start, as H3_E2E_REPLAY does.
+    const char* replayFile = nullptr;
+    // R-6 (q7-combat): the end of the game decided by checkEndGame(0) from inside a command of the human's turn, run to
+    // the main menu in both games. 1 (kBattle): the loss "lose the hero" set to Christian (map header +0x7c type 1,
+    // +0x98 his id); he retreats from the zombies: heroLoses' heroKilled, checkEndGame, the defeat. 2 (kDays): the
+    // victory "acquire the artifact" set to the nearest free artifact lying on the map around the current hero, who
+    // walks to it: hero::giveArtifact's checkForArtifactWin, checkEndGame, the victory. 3 (kBattle): the victory
+    // "defeat the hero" set to a computer's hero moved next to Christian (as case 51's); nwcredpill in the combat chat
+    // beats him: doCombat's hero-defeat victory and checkEndGame, the victory.
+    int endGame = 0;
+    // AI-8 (re/tasks/combat.md; battleKind 8, Diff_E2EAiBattles): the zombie two cells east becomes `aiType` creatures
+    // (a seeded count, never fleeing, no joining) and Christian learns Magic Arrow; in the visible battle his stacks act
+    // by a seeded script (scriptSeed: attacks and shots at a random point of an enemy's hex, steps to random hexes,
+    // wait, defend, Magic Arrow at an enemy once a round), the computer plays the monsters; after the script's actions
+    // auto combat ends the battle, then its windows are closed and the map compared.
+    int aiType = -1;
+    int scriptSeed = 0;
 };
+
+// A case with an open finding of its host effects (Case::effectsOpen).
+Case WithOpen(Case c, const char* finding) {
+    c.effectsOpen = finding;
+    return c;
+}
+
+// A case run only when H3_E2E_MENU_ONLY names it.
+Case OptIn(Case c) {
+    c.optIn = true;
+    return c;
+}
+
+// An end-of-game case (Case::endGame): the map, how it begins, the kind.
+Case EndGameCase(const char* map, Case::Script script, int kind) {
+    Case c{map, script, false, true, 0, 0};
+    c.endGame = kind;
+    return c;
+}
+
+// A repro case: the map, how it begins, the step list's file in tests/difftest/e2e_repros.
+Case ReplayCase(const char* map, Case::Script script, const char* file, int quickCombat = 0) {
+    Case c{map, script, false, true, 0, 0};
+    c.replayFile = file;
+    c.quickCombat = quickCombat;
+    return c;
+}
+
+// A monkey case: the map, how it begins (kDays: a single scenario; kHotSeat: two humans), the seed and the steps.
+Case MonkeyCase(const char* map, Case::Script script, uint64_t seed, int steps, int fullSteps, int quickCombat = 0,
+                bool optIn = false) {
+    Case c{map, script, false, true, 0, 0, optIn};
+    c.monkeySeed = seed;
+    c.monkeySteps = steps;
+    c.monkeyFullSteps = fullSteps;
+    c.quickCombat = quickCombat;
+    return c;
+}
 const Case kCases[] = {
     {"A Hard Journey.h3m", Case::kJourney, false, true, 2, 6},
     {"Ina the mage.h3m", Case::kDays, true, true, 0, 0},
@@ -134,10 +231,10 @@ const Case kCases[] = {
     // UI round 5: the hot seat - the multiplayer window's hot seat, a second name, the lobby with two humans seated,
     // begin: advManager::open's hot seat arm (the first player's blackout and "player's turn" box,
     // game::waitForPlayer), then each turn's end hands over to the other human through nextPlayer's waitForPlayer
-    // (the blackout screen) and to the computers through showComputerScreen. One day: the computers' visible moves
-    // move the image's view (moveHero's frames, not ported: app's ComputerStep puts the origin back), so the next
-    // day's handover shows another part of the map (re/notes/e2e_menu.md, "Open").
-    {"RUS/Arrogance.h3m", Case::kHotSeat, false, true, 1, 1},
+    // (the blackout screen) and to the computers through showComputerScreen. One day. (The computers' visible moves
+    // move the view on both sides since heroes-invisible: animateMove's frames are drawn for them as in moveHero;
+    // before, app's ComputerStep put the origin back - re/notes/heroes-invisible.md.)
+    Case{"RUS/Arrogance.h3m", Case::kHotSeat, false, true, 1, 1},
     // UI round 7: the Armageddon's Blade set (doCampaignWindow's AB arm: TCampaignWindow(1, 1) with the pack's
     // pictures), its first campaign chosen (the pack's ab.h3c fails to load: the damaged file's message); then the custom campaigns by their plate's click (one in the
     // list: good1.h3c), accepted and its briefing cancelled, accepted again and begun (doCampaignWindow returns 1 from
@@ -192,7 +289,128 @@ const Case kCases[] = {
     // stack, the process cannot survive it.)
     {"A Hard Journey.h3m", Case::kSaveLoad, false, true, 0, 0, false, false, nullptr, false, 0, 0, true, false, false, -370},
     {"A Hard Journey.h3m", Case::kSaveLoad, false, true, 0, 0, false, false, nullptr, false, 0, 0, true, false, false, -365},
+    // combat-result: battles played to their end (see Case::battleKind): a flier's one-hex flight, a necromancer, the
+    // placement phase.
+    {"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0, false, false, nullptr, false, 0, 0, false, false,
+     false, INT_MIN, 1},
+    {"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0, false, false, nullptr, false, 0, 0, false, false,
+     false, INT_MIN, 2},
+    {"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0, false, false, nullptr, false, 1, 0, false, false,
+     false, INT_MIN, 3},
+    // heroes-invisible: the journey on a revealed map (Case::reveal): the computers' walks shown and their heroes drawn.
+    {"A Hard Journey.h3m", Case::kJourney, false, true, 2, 6, false, false, nullptr, false, 0, 0, false, false, false,
+     INT_MIN, 0, true},
+    // parity P4: the same battle as a quick combat (Case::battleKind 4): both games fight it hidden under the
+    // executive's loop, one action per pass (C34: the retaliation's 150 ms delay and doCombat's pointer).
+    {"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0, false, false, nullptr, false, 0, 0, false, false,
+     false, INT_MIN, 4},
+    // heroes-invisible, allies (opt-in: H3_E2E_MENU_ONLY=35, an open divergence): Ina the mage seats the human on
+    // player 1, allied with the computer player 2 (the map's teams); the map revealed, two days: the ally's walks are
+    // shown and drawn as the enemies' (getMoveShowIt has no team arm), the view follows them - the hero steps and the
+    // pixels match. Open: after the computers' turns some underground heroes' destZ is 1 in the image, 0 in ours.
+    // aiMakeMove's HeroDestination is left uninitialized but for x -1 (type_point() {}): with no destination
+    // chosen its z is the stack's leftover, written to m_pathTargetZ (ours: 0x3ff, z 0; re/notes/heroes-invisible.md).
+    {"Ina the mage.h3m", Case::kDays, false, true, 2, 4, true, false, nullptr, false, 0, 0, false, false, false,
+     INT_MIN, 0, true},
+    // ... and a hot seat on Arrogance Allied: humans 0 and 1, each with a computer ally (5 and 6), two days: the
+    // handovers between the humans and the allies' turns. The computers' shown contexts set the elevation button's
+    // image (setHeroContext's setElevationToggleImage, redrawAdvScreen(0, 0) when it changed): ours once kept the
+    // old one on the second day.
+    Case{"RUS/Arrogance Allied.h3m", Case::kHotSeat, false, true, 2, 2},
+    // ... the same with nwcwhatisthematrix typed into the chat (opt-in: H3_E2E_MENU_ONLY=37, an open divergence):
+    // sendChat takes no cheat in a hot seat (g_game->isMultiplayer; ours once revealed the map). Open: the chat
+    // line sent in a hot seat leaves the computer's screen's sky at another frame (re/notes/heroes-invisible.md).
+    {"RUS/Arrogance Allied.h3m", Case::kHotSeat, false, true, 2, 2, true, false, nullptr, false, 0, 0, false, false,
+     false, INT_MIN, 0, true},
+    // Parity P2: the monkey player (Case::monkeySeed). A single scenario, a hot seat of two humans (a playtest's
+    // release-1 game: a random map, players 0 and 1 human), a random map's file played as a scenario with quick combat,
+    // a battle map: cases 38-41. The sample's seeds play their steps alike; 39 (seed 2) diverges at step 65 (F19, after
+    // F18's fix) and stays opt-in; 40 is sampled since q7-p2 (F17, checkCastSpell's mobilize; re/notes/q7-p2.md).
+    MonkeyCase("A Hard Journey.h3m", Case::kDays, 1, 60, 400),
+    MonkeyCase("RUS/Arrogance.h3m", Case::kHotSeat, 2, 60, 400, 0, true),
+    MonkeyCase("../Random_Maps/random_map_1.h3m", Case::kDays, 3, 40, 400, 1),
+    MonkeyCase("RUS/Knee Deep in the Dead.h3m", Case::kDays, 11, 40, 300),
+    // Parity P2's minimized repros (tests/difftest/e2e_repros): regression cases of the fixed findings, in the sample.
+    // 42: a route clicked on an object: the image keeps the rollover text ("Fountain of Youth (not visited)"); ours
+    // once cleared it (F11: doAdvCommand's window redraw).
+    ReplayCase("RUS/Knee Deep in the Dead.h3m", Case::kDays, "route_rollover.steps"),
+    // 43: the hero clicked twice (a one-step walk): the screen keeps animateMove's last frame; ours once redrew the
+    // standing hero (F12).
+    ReplayCase("A Hard Journey.h3m", Case::kDays, "hero_facing.steps"),
+    // 44: the hot seat's kingdom overview, Enter, Enter: hero 5 and the town's visiting hero once differed (F13: the
+    // overview's demobilize past the input's copy).
+    ReplayCase("RUS/Arrogance.h3m", Case::kHotSeat, "hotseat_hero_screen.steps"),
+    // 45: the hot seat's save, then a route: half the screen once differed (F14).
+    ReplayCase("RUS/Arrogance.h3m", Case::kHotSeat, "hotseat_save_route.steps"),
+    // 46 (opt-in: H3_E2E_MENU_ONLY=46): the view of the world on a map without an underground: the original's level
+    // button test reads the new window's m_origin.m_z before it is set (heap memory: the sun button shown or not by
+    // what the allocation held; F15, not a port bug).
+    OptIn(ReplayCase("RUS/Knee Deep in the Dead.h3m", Case::kDays, "view_world_level_button.steps")),
+    // 47: F13 in a single scenario (minimized from case 38 seed 4's 26 steps): the kingdom overview, Enter, end turn,
+    // Escape, dig.
+    ReplayCase("A Hard Journey.h3m", Case::kDays, "kingdom_enter_single.steps"),
+    // 48: F16 - the hot seat, end turn twice: the waitForPlayer screen after the computers' turns shows the map
+    // shrouded (ours once drew the map again at its origin: g_completeDrawEnabled was not ours' draw flag) and the
+    // new day's bottom view (doAI's updBottomView was missing).
+    ReplayCase("RUS/Arrogance.h3m", Case::kHotSeat, "hotseat_computer_handover.steps"),
+    // 49: F17 - the RMG file with quick combat, two turns, the save window: the image lists AUTOSAVE (ours did not
+    // autosave at a human's turn end).
+    ReplayCase("../Random_Maps/random_map_1.h3m", Case::kDays, "rmg_save_window.steps", 1),
+    // 50 (DI-Q7-7): a custom campaign (good1.h3c from the LODs: selectCampaign's index 20) won to its end: the
+    // congratulations, the high scores and the main menu - the original never reruns the finished game there.
+    {"A Hard Journey.h3m", Case::kCustomEnd, false, false, 0, 0, false, false, "good1.h3c"},
+    // 51 (R-1, q7-combat): a computer's hero with nine backpack artifacts moved next to Christian (as case 19's, no
+    // Tactics) and attacked; nwcredpill in the combat chat wins the battle on Christian's first turn. doVictory's
+    // showLootedArtifacts shows two pages, each after its pickup sample's roll: the samples (host effects), the
+    // pages (extended dialogs) and the RNG in the game state compared after each page (Case::battleKind 5).
+    {"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0, false, false, nullptr, false, 0, 0, false, false,
+     false, INT_MIN, 5},
+    // 52 (H-1, q7-combat): the host-only fixes of sub-block 1 in Christian's battle against the zombies (Case::battleKind
+    // 6): option keys, bar help, combat chat, Land Mine and Chain Lightning, then auto combat to the end.
+    {"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0, false, false, nullptr, false, 0, 0, false, false,
+     false, INT_MIN, 6},
+    // 53 (R-4, q7-combat): the combat cheat's spell book on a map won by acquiring it: checkEndGame inside the battle
+    // (Case::battleKind 7).
+    {"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0, false, false, nullptr, false, 0, 0, false, false,
+     false, INT_MIN, 7},
+    // 54..56 (R-6, q7-combat): checkEndGame from inside the human's commands (Case::endGame): the hero lost by a
+    // retreat on a "lose the hero" map, the victory artifact picked up on the map, the victory hero beaten.
+    EndGameCase("RUS/Knee Deep in the Dead.h3m", Case::kBattle, 1),
+    // (A generated map with a free artifact four cells from the start hero; its name's Russian words, "by default",
+    // in the ANSI code page's bytes: fs::path reads a char string so.)
+    EndGameCase("../Random_Maps/Lucifer 2024.12.19 20;02 \xef\xee \xf3\xec\xee\xeb\xf7\xe0\xed\xe8\xfe.h3m", Case::kDays, 2),
+    EndGameCase("RUS/Knee Deep in the Dead.h3m", Case::kBattle, 3),
+    // 57: F18 - the hot seat's save, end turn, Enter, Enter, a click on the bottom bar under Bob's event message, Enter:
+    // doNewTurn's setHeroContext queues a mouse move (forceMouseMove) that the same executive loop hands to
+    // advManager::main, whose checkScreenScroll scrolls the view south (the pointer at y 594) and demobilizes the hero
+    // (ours lost the move: no hook in the turn's context, and a flush when the next turn's loop began).
+    ReplayCase("RUS/Arrogance.h3m", Case::kHotSeat, "hotseat_save_town_hero.steps"),
+    // 58: L1-03 - Christian walks on day 1, the turn ends, and on day 2 (after the computers' turns) the pointer
+    // passes over a grid of cells: setInitialMapOrigin's reseed(0, 0) in doNewTurn's newTurnScreen clears
+    // m_seedingValid, so the first hover searches again; ours once kept the flag and hovered on the old search.
+    ReplayCase("A Hard Journey.h3m", Case::kDays, "new_day_hover.steps"),
 };
+constexpr size_t kCaseCount = sizeof kCases / sizeof kCases[0];
+
+// AI-8: the creature types a wandering monster can be (0..144 without the unused rows 122, 124, 126, 128; the war
+// machines 145..149 are not monsters), each in two battles (two script seeds): 282 cases, run as the child cases
+// kAiBattleBase + k of Zz_E2EMenuCase.
+constexpr size_t kAiBattleBase = 1000;
+std::vector<int> AiBattleTypes() {
+    std::vector<int> v;
+    for (int t = 0; t < 145; ++t)
+        if (t != 122 && t != 124 && t != 126 && t != 128) v.push_back(t);
+    return v;
+}
+size_t AiBattleCount() { return 2 * AiBattleTypes().size(); }
+Case AiBattleCase(size_t k) {
+    const std::vector<int> types = AiBattleTypes();
+    Case c{"RUS/Knee Deep in the Dead.h3m", Case::kBattle, false, true, 0, 0};
+    c.battleKind = 8;
+    c.aiType = types[k % types.size()];
+    c.scriptSeed = int(k / types.size());
+    return c;
+}
 
 // UI round 17 (Case::computerSave): the save the case made (the image's games folder; its first .GM1 that is not one
 // of the broken ones) read and made a hot-seat save: a second seat in play human (the map header's maximum of humans
@@ -208,12 +426,14 @@ void ComputerCurrentSave(const std::string& root) {
         if (e.is_regular_file() && n.rfind("bad_", 0) != 0 && e.path().extension() == ".GM1") from = e.path();
     }
     if (from.empty()) return;
-    h3::res::GzReader gz;
-    if (!gz.Open(from.string())) return;
     h3::save::SaveGameState st;
-    if (h3::save::ReadSavedGame(gz.Data().data(), gz.Data().size(), h3::save::SaveDialect::Plain, st, nullptr,
-                                nullptr) != 0)
-        return;
+    {
+        h3::res::GzReader gz;  // closed before the file is written again
+        if (!gz.Open(from.string())) return;
+        if (h3::save::ReadSavedGame(gz.Data().data(), gz.Data().size(), h3::save::SaveDialect::Plain, st, nullptr,
+                                    nullptr) != 0)
+            return;
+    }
     std::vector<int> others;
     for (int p = 0; p < 8; ++p) {
         const size_t sl = h3::map::kSlotOffset + h3::map::kSlotSize * size_t(p);
@@ -230,7 +450,7 @@ void ComputerCurrentSave(const std::string& root) {
     std::printf("  the save made a hot seat's: seat %d human, the current player %d\n",human, computer);
     savetest::Recording rec;
     savetest::OurFile f(rec);
-    if (h3::save::SaveGame(st, f) != 0) return;
+    if (h3::save::SaveGameData(st, f) != 0) return;
     fs::path to = from.filename();
     to.replace_extension(".GM2");
     for (const fs::path dir : {fs::path(root) / "games", fs::path(root) / "ours" / "games"}) {
@@ -255,17 +475,19 @@ void OorPlayerSave(const std::string& root, int value) {
             from = e.path();
     }
     if (from.empty()) return;
-    h3::res::GzReader gz;
-    if (!gz.Open(from.string())) return;
     h3::save::SaveGameState st;
-    if (h3::save::ReadSavedGame(gz.Data().data(), gz.Data().size(), h3::save::SaveDialect::Plain, st, nullptr,
-                                nullptr) != 0)
-        return;
+    {
+        h3::res::GzReader gz;  // closed before the file is written again
+        if (!gz.Open(from.string())) return;
+        if (h3::save::ReadSavedGame(gz.Data().data(), gz.Data().size(), h3::save::SaveDialect::Plain, st, nullptr,
+                                    nullptr) != 0)
+            return;
+    }
     std::printf("  the save: current player %d, rewritten as %d\n", st.currentPlayer, value);
     st.currentPlayer = value;
     savetest::Recording rec;
     savetest::OurFile f(rec);
-    if (h3::save::SaveGame(st, f) != 0) return;
+    if (h3::save::SaveGameData(st, f) != 0) return;
     for (const fs::path dir : {fs::path(root) / "games", fs::path(root) / "ours" / "games"}) {
         h3::res::GzWriter w;
         if (!w.Open((dir / from.filename()).string(), "wb6")) continue;
@@ -340,6 +562,8 @@ struct Checker {
     int bad = 0;
     int adopted = 0;       // the game (App::gamesMade) whose garbage (newMap's or game::load's) ours took from the image
     int aligned = 0;       // the animation tick's alignments
+    int knownSteps = 0;    // steps whose host effects differed only by the open findings (CompareHostEffects)
+    const char* effectsOpen = nullptr;  // Case::effectsOpen
     bool briefSinceGame = false;  // a campaign briefing was open since the game was made (newMap or a load)
 
     // The whole game state once both sides have one (ours: newMap or a load made it).
@@ -371,6 +595,28 @@ struct Checker {
             if (dynamic_cast<h3::ui::menu::CampaignBrief*>(w)) briefSinceGame = true;
         if (s.app->state.game.campaign && (!s.app->loadedGame || briefSinceGame))
             AdoptCampaignGarbage(g, s.app->state.game);
+        // ADV-F42: the save window (S) with a save's row selected: setCurrentMap / updateGameVars copy the row's map
+        // header into the game (NewSMapHeader::assignData), and getHeaders read every save into one stack row
+        // (GameSelectionHeadersStruct temp), whose header SavedGameHeader::load leaves partly as the stack had it
+        // (the other condition types' data: UndefinedHeaderByte, as Diff_MainMenu's load and save modes). Closing
+        // the window puts the game's own header back (backupGameHeaders(g_game, g_saveHeader)).
+        for (h3::ui::Window* w = s.app->wm->headWindow; w; w = w->nextWindow)
+            if (auto* lw = dynamic_cast<h3::ui::menu::LobbyWindow*>(w))
+                if (lw->saveMode && lw->currentMap != -1)
+                    for (size_t off = 0; off < 0x2d0; ++off)
+                        if (e2etest::UndefinedHeaderByte(off))
+                            s.app->state.game.map.header.raw[off] = g[0x1f86c + off];
+        // AI-01 (re/notes/q4-adv-ai.md): a hero whose target was lost (x -1 on both sides) keeps the inner moveHero's
+        // uninitialised HeroDestination z: the stack dword stopCursor, demobilizeCurrHero, town::swapHeroes,
+        // armyGroup::merge, doQuickView, ... (and the host's own calls) left there - a heap pointer's bits, no model.
+        // Nothing reads it while x is -1: the image's z is taken from ours.
+        for (size_t i = 0; i < s.app->state.game.heroes.size(); ++i) {
+            const h3::game::HeroState& h = s.app->state.game.heroes[i];
+            uint8_t* ih = g + 0x21620 + i * h3::game::kHeroStateSize;
+            int32_t imageDestX = 0;
+            std::memcpy(&imageDestX, ih + 0x35, 4);
+            if (h.destX == -1 && imageDestX == -1) std::memcpy(ih + 0x3d, &h.destZ, 2);
+        }
         wholecmp::Options wo;
         if (std::getenv("H3_E2E_ALLDIFFS")) wo.maxDiffs = 64;
         return wholecmp::CompareGame(g, s.app->state, wo);
@@ -511,7 +757,7 @@ struct Checker {
         std::string note;
         // (Not once the image has faulted: its adventure manager is what it was at the fault - oor-close-player's
         // overlaid current player faulted again here, in drawAdventureMapGems, outside the image's guard.)
-        if (!s.image.finished && s.app->mapAnimCounter && s.app->redrawMapView) {
+        if (!s.image.finished && s.app->mapAnimCounter && s.app->redrawMapAlone) {
             const uint8_t* adv = reinterpret_cast<const uint8_t*>(uintptr_t(*reinterpret_cast<const uint32_t*>(uintptr_t(0x699268))));
             int32_t imageTick = 0;
             if (adv) std::memcpy(&imageTick, adv + 0x100, 4);
@@ -536,14 +782,33 @@ struct Checker {
                     if (above) ref::CallThis<void>(0x5ff020u, reinterpret_cast<void*>(uintptr_t(w)), 0, -65535, 65535);
                     if (w == advWindow) above = true;
                 }
-                s.app->redrawMapView();
+                s.app->redrawMapAlone();
                 ++aligned;
             }
         }
         const std::string f = Frame();
         if (!f.empty()) add("screen: " + f);
+        // The replay viewer's redraw leaves the shield over the radar where the game shows it (m_heroLogoShowing +0x38c).
+        if (f.empty() && !s.image.finished && !s.ours.finished && s.app->redrawMapView) {
+            const uint8_t* adv = reinterpret_cast<const uint8_t*>(uintptr_t(*reinterpret_cast<const uint32_t*>(uintptr_t(0x699268))));
+            int32_t shield = 0;
+            if (adv) std::memcpy(&shield, adv + 0x38c, 4);
+            if (shield) {
+                // Only there: between two players' turns the map is black in the game, the viewer shows it.
+                uint16_t* const ours = s.app->platform.Pixels();
+                const std::vector<uint16_t> before(ours, ours + 800 * 600);
+                s.app->redrawMapView();
+                int other = 0;
+                for (int y = 26; y < 26 + 144; ++y)
+                    for (int x = 630; x < 630 + 144; ++x) other += ours[y * 800 + x] != before[size_t(y * 800 + x)];
+                std::copy(before.begin(), before.end(), ours);
+                if (other) add("the radar after the viewer's redraw: " + std::to_string(other) + " pixels differ");
+                note += std::string(note.empty() ? "" : "; ") + "the shield compared after the viewer's redraw";
+            }
+        }
         // The CRT rand (the original has one; ours: the game's, earlySetup's before the game).
         const uint32_t imageRand = s.ImageRandState(), ourRand = s.app->state.game.rng.State();
+        if (!rngtrace::Compare(s.app->state.game.rng, "e2e step")) add("rand trace: " + rngtrace::LastReport());
         if (imageRand != ourRand)
             add("rand: image " + std::to_string(imageRand) + " ours " + std::to_string(ourRand) + " (earlySetup's " +
                 std::to_string(s.app->data.rng.State()) + ")");
@@ -565,6 +830,30 @@ struct Checker {
             if (!(s.image.dialogs[i] == s.ours.dialogs[i]))
                 add("dialog " + std::to_string(i) + ": image " + s.image.dialogs[i].Describe() + " / ours " +
                     s.ours.dialogs[i].Describe());
+        // The heroes' steps of the step (the human's walks, the computers' turns): shown or not, the walking hero drawn
+        // or not. A computer's hero walking where the local player sees it was once hidden on our side (the context's
+        // blackoutComputer never followed g_config): the screens at the waits matched, the walks between them did not.
+        if (s.image.moves != s.ours.moves) {
+            size_t i = 0;
+            while (i < s.image.moves.size() && i < s.ours.moves.size() && s.image.moves[i] == s.ours.moves[i]) ++i;
+            add("hero steps: image " + std::to_string(s.image.moves.size()) + ", ours " +
+                std::to_string(s.ours.moves.size()) + "; first difference at " + std::to_string(i) + ": image " +
+                (i < s.image.moves.size() ? s.image.moves[i] : std::string("-")) + " / ours " +
+                (i < s.ours.moves.size() ? s.ours.moves[i] : std::string("-")));
+        }
+        // Parity P2: the host effects (sound, music and video requests, the dialogs' answers, the pointer) and ours'
+        // refusals.
+        std::string known;
+        const std::string effects = CompareHostEffects(s.image, s.ours, &known);
+        if (!effects.empty() && effectsOpen && !std::getenv("H3_E2E_STRICT"))
+            known += (known.empty() ? "" : "; ") + std::string(effectsOpen) + " (" + effects + ")";
+        else
+            add(effects);
+        add(RefusalFailure(s.image, s.ours));
+        if (!known.empty()) {
+            ++knownSteps;
+            std::printf("    known: %s\n", known.c_str());
+        }
         std::printf("  [e2e] step %d %s: image %s (polls %llu, blits %d), ours %s (polls %llu, blits %d)%s%s\n", step,
                     what, s.image.finished ? ("finished: " + s.image.end).c_str() : "waiting",
                     (unsigned long long)s.image.polls, s.image.blits,
@@ -594,6 +883,9 @@ struct Checker {
             }
             std::printf("    image records:");
             for (const auto& t : types) std::printf(" %06x x%d", t.first, t.second);
+            if (const uint32_t adv = *reinterpret_cast<const uint32_t*>(uintptr_t(0x699268)))  // advManager +0x20c
+                std::printf("\n    curHeroMobile: image %d ours %d", *reinterpret_cast<const int32_t*>(uintptr_t(adv + 0x20c)),
+                            s.app->curHeroMobile ? int(*s.app->curHeroMobile) : -1);
             std::printf("\n    ours: shroud %zu, show hero %zu, play %zu\n", s.app->state.game.shroudRecords.size(),
                         s.app->state.game.showHeroRecords.size(), s.app->state.game.playRecords.size());
         }
@@ -602,10 +894,17 @@ struct Checker {
             for (h3::ui::Window* w = s.app->wm->headWindow; w; w = w->nextWindow) ++windows;
             std::printf("    ours: dialog nest %d, windows %d\n", s.app->ui.dialogNestCount, windows);
         }
+        if (!s.image.moves.empty() || !s.ours.moves.empty())
+            std::printf("    hero steps: image %zu, ours %zu\n", s.image.moves.size(), s.ours.moves.size());
         for (const Dialog& dl : s.image.dialogs) std::printf("    image dialog: %s\n", dl.Describe().c_str());
         for (const Dialog& dl : s.ours.dialogs) std::printf("    ours dialog: %s\n", dl.Describe().c_str());
         for (const std::string& c : s.image.calls) std::printf("    image: %s\n", c.c_str());
         for (const std::string& c : s.ours.calls) std::printf("    ours: %s\n", c.c_str());
+        if (!d.empty() || std::getenv("H3_E2E_EFFECTS")) {
+            for (const std::string& e : s.image.effects) std::printf("    image effect: %s\n", e.c_str());
+            for (const std::string& e : s.ours.effects) std::printf("    ours effect: %s\n", e.c_str());
+            for (const std::string& e : s.ours.refusals) std::printf("    ours refusal: %s\n", e.c_str());
+        }
         if ((!d.empty() || std::getenv("H3_E2E_SHOTS_ALL")) && !shots.empty()) {
             SavePpm(shots + "/step" + std::to_string(step) + "_image.ppm", s.image.screen.data());
             SavePpm(shots + "/step" + std::to_string(step) + "_ours.ppm", s.app->platform.Pixels());
@@ -661,6 +960,29 @@ std::string MakeRoot(const Case& c) {
     return dir.string();
 }
 
+// ADV-F43: philAI::doAI's danger map is new long[mapSize] (GOG 0x525e80), cleared only when a hero other than the
+// current one moves: a current hero that moves first - after a hot-seat save loaded on a computer's turn open's
+// setHeroContext makes m_heroes[0] current - searches with the block as the heap left it. The image's blocks are
+// copied as they come from operator new (doAI's call patched), in order, and ours reads them through
+// App::aiUninitializedDanger (each doAI asks once, before its first move).
+std::deque<std::vector<uint8_t>> g_dangerBlocks;
+void* __cdecl DangerNew(uint32_t size) {
+    void* p = ref::CallCdecl<void*>(ref::Addr{0x617492, 0x616532}, size);  // operator new
+    if (p) {
+        const uint8_t* b = static_cast<const uint8_t*>(p);
+        g_dangerBlocks.emplace_back(b, b + size);
+    }
+    return p;
+}
+bool TakeDangerBlock(std::vector<int32_t>& v) {
+    if (g_dangerBlocks.empty()) return false;
+    const std::vector<uint8_t> b = std::move(g_dangerBlocks.front());
+    g_dangerBlocks.pop_front();
+    if (b.size() != v.size() * sizeof(int32_t)) return false;
+    std::memcpy(v.data(), b.data(), b.size());
+    return true;
+}
+
 }  // namespace
 
 // One case in this process (started by Diff_E2EMenu with H3_E2E_MENU_CASE).
@@ -669,12 +991,16 @@ TEST(Zz_E2EMenuCase) {
     if (which.empty()) SKIP("run by Diff_E2EMenu");
     if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
     const size_t caseIndex = size_t(std::atoi(which.c_str()));
-    if (caseIndex >= sizeof kCases / sizeof kCases[0]) SKIP("no such case");
-    Case c = kCases[caseIndex];
+    const bool aiBattle = caseIndex >= kAiBattleBase && caseIndex < kAiBattleBase + AiBattleCount();
+    if (caseIndex >= kCaseCount && !aiBattle) SKIP("no such case");
+    Case c = aiBattle ? AiBattleCase(caseIndex - kAiBattleBase) : kCases[caseIndex];
     // H3_E2E_MAP: another test map for this case's script (a path under Maps).
     const std::string mapOverride = Env("H3_E2E_MAP");
     if (!mapOverride.empty()) c.map = mapOverride.c_str();
     std::printf("  case %zu: %s\n", caseIndex, c.map ? c.map : "a random map");
+    // The process's own folder: the stand makes the image's current directory its temporary folder (removed at the
+    // end), so the monkey's step lists are written relative to this one.
+    const fs::path startDir = fs::current_path();
     const std::string root = MakeRoot(c);
     CHECK(!root.empty());
     if (root.empty()) return;
@@ -683,12 +1009,20 @@ TEST(Zz_E2EMenuCase) {
         Stand s(root);
         CHECK(s.Ok());
         if (!s.Ok()) return;
+        if (c.quickCombat) s.registryDwords.push_back({"Quick Combat", uint32_t(c.quickCombat)});
         if (!s.Start()) {
             std::printf("  start: %s\n", s.Error().c_str());
             CHECK(false);
             return;
         }
+        // ADV-F43: doAI's danger blocks from the image to ours (see DangerNew).
+        g_dangerBlocks.clear();
+        const nmtest::CallPatch dangerPatch(ref::Addr{0x526360, 0}, ref::Addr{0x617492, 0x616532}, 0, 0x362,
+                                            reinterpret_cast<const void*>(&DangerNew));
+        CHECK(dangerPatch.Ok());
+        s.app->aiUninitializedDanger = TakeDangerBlock;
         Checker ch{s};
+        ch.effectsOpen = c.effectsOpen;
         ch.Check("main menu");
         auto live = [&] { return !s.image.finished && !s.ours.finished; };
         auto step = [&](const char* what, const std::vector<Input>& in) {
@@ -698,12 +1032,33 @@ TEST(Zz_E2EMenuCase) {
         };
         // A dialog of ours is open (the adventure screen itself is an executive's loop: no dialog nesting).
         auto dialogOpen = [&] { return s.app->ui.dialogNestCount > 0; };
+        // R-6 (Case::endGame): the game ended inside a command - its messages closed (the artifact's, the victory's or
+        // the defeat's), then a won game's congratulations, the high score's name and the high scores, a lost game's
+        // last screen; the main menu again, ours with the game over.
+        const int gamesEndedBefore = s.app->gamesEnded;
+        auto endOfGame = [&](bool win) {
+            for (int k = 0; k < 4 && live() && dialogOpen(); ++k) step("the end message closed", Key(0x1c));
+            if (win) {
+                step("a key on the congratulations", Key(0x1c));
+                step("the high score's name: a letter", Key(0x1e));
+                step("the high score's name taken", Key(0x1c));
+                step("the high scores closed", Key(0x01));
+            } else {
+                step("a key on the defeat", Key(0x1c));
+            }
+            step("the main menu again", Move(400, 300));
+            // oldmain's end of the game ran once (App::EndOfGame: the turn's g_gameOver).
+            const bool ended = s.app->gamesEnded == gamesEndedBefore + 1;
+            std::printf("  [e2e] R-6: ours %s\n", ended ? "ended the game" : "DID NOT END THE GAME");
+            if (!ended) ++ch.bad;
+        };
         // The cheat code typed into the adventure window's chat (Tab opens it, Enter sends it).
         auto type = [&](const char* what, const char* text) {
             static const std::map<char, int> kScan = {{'a', 0x1e}, {'b', 0x30}, {'c', 0x2e}, {'d', 0x20}, {'e', 0x12},
                                                       {'i', 0x17}, {'l', 0x26}, {'n', 0x31}, {'p', 0x19}, {'r', 0x13},
                                                       {'u', 0x16}, {'w', 0x11}, {'g', 0x22}, {'o', 0x18},
-                                                      {'s', 0x1f}};
+                                                      {'s', 0x1f}, {'h', 0x23}, {'t', 0x14}, {'m', 0x32},
+                                                      {'x', 0x2d}};
             std::vector<Input> in;
             for (const char* c = text; *c; ++c) {
                 const std::vector<Input> k = Key(kScan.at(*c));
@@ -768,7 +1123,7 @@ TEST(Zz_E2EMenuCase) {
             step("the campaign window left", Key(0x01));
             step("the main menu again", Move(400, 300));
         }
-        if (c.script == Case::kCampaignEnds || c.script == Case::kCampaignRestart) {
+        if (c.script == Case::kCampaignEnds || c.script == Case::kCampaignRestart || c.script == Case::kCustomEnd) {
             // Our windows open now (the image's mirror them; the screens are compared after every step).
             const auto opened = [&](auto pred) {
                 for (h3::ui::Window* w = s.app->wm->headWindow; w; w = w->nextWindow)
@@ -873,10 +1228,87 @@ TEST(Zz_E2EMenuCase) {
                 step("the names accepted", Click(345, 450));
                 step("the hot seat lobby cancelled", Key(0x01));
             }
+            if (c.script == Case::kCustomEnd) {
+                // DI-Q7-7: a custom campaign (selectCampaign's index 20, g_campaignOrdinalLast) won to its end. The
+                // end-of-game arm's not-scored branch shows the congratulations and the high scores, then
+                // `cmp [esi+4],0x14; jz 0x4eff2b`: the main menu, without testing the stale dialogReturn.
+                step("campaign", Click(646, 298));
+                step("the custom campaigns", Click(638, 413));
+                step("the custom campaign begun", Click(497, 555));
+                beginFromBrief("begin the custom campaign");
+                for (int scenario = 0; scenario < 8 && live() && winScenario(scenario); ++scenario)
+                    beginFromBrief("begin the next scenario");
+                for (int k = 0; k < 4 && live() && !inMainMenu(); ++k) step("after the last scenario: a key", Key(0x1c));
+                step("the main menu", Move(400, 300));
+                if (!inMainMenu()) {
+                    std::printf("  [e2e] not at the main menu after the custom campaign\n");
+                    ++ch.bad;
+                }
+                // OORR-Q7-3: the campaign's last save loaded - scored and complete, campaign 20. runGame's scored arm
+                // shows the bar the load left (g_progressCount 20 drawn), sets g_defeatedAllPlayers 2 and unloads it;
+                // the end of the game skips doCampaignWindow for the last campaign index and tests the load window's
+                // stale dialogReturn (not CANCEL): runGame again, now with no bar - loadbar.pcx and loadprog.def
+                // loaded (GOG 0x4efcc1 / 0x4efccb / 0x4efcda), the count reset to 0, the empty bar drawn. The
+                // original loops so for ever with no input poll; each side is ended at its third runGame entry and
+                // the two rounds' bars are compared (ours stops after a hundred rounds: the only deviation).
+                struct Round {
+                    std::vector<std::string> log;
+                };
+                Round imageRounds, ourRounds;
+                const int runGamesBefore = s.image.runGames, ourRunGamesBefore = s.ours.runGames;
+                s.onRunGame = [&](Side& side, bool blit) {
+                    const bool image = &side == &s.image;
+                    Round& r = image ? imageRounds : ourRounds;
+                    const int round = side.runGames - (image ? runGamesBefore : ourRunGamesBefore);
+                    if (!blit) {
+                        if (round >= 3) FinishSide(side, "the scored runGame loop: round 3 entered");
+                        return;
+                    }
+                    int32_t count = 0, defeated = 0;
+                    bool bar = false, dots = false;
+                    const uint16_t* px = nullptr;
+                    if (image) {
+                        std::memcpy(&count, reinterpret_cast<const void*>(uintptr_t(0x699574)), 4);
+                        std::memcpy(&defeated, reinterpret_cast<const void*>(uintptr_t(0x699510)), 4);
+                        bar = *reinterpret_cast<const uint32_t*>(uintptr_t(0x69956c)) != 0;
+                        dots = *reinterpret_cast<const uint32_t*>(uintptr_t(0x699570)) != 0;
+                        px = s.image.screen.data();
+                    } else {
+                        count = s.app->loadingBar.count;
+                        defeated = s.app->state.defeatedAllPlayers;
+                        bar = s.app->loadingBar.loadBar != nullptr;
+                        dots = s.app->loadingBar.dots != nullptr;
+                        px = s.app->platform.Pixels();
+                    }
+                    uint32_t hash = 2166136261u;
+                    for (int i = 0; i < 800 * 600; ++i) hash = (hash ^ px[i]) * 16777619u;
+                    char b[200];
+                    std::snprintf(b, sizeof b, "round %d: count %d bar %d dots %d defeated %d dialogReturn %d screen %08x",
+                                  round, count, int(bar), int(dots), defeated,
+                                  image ? s.ImageDialogReturn() : s.OursDialogReturn(), hash);
+                    r.log.push_back(b);
+                };
+                step("load game", Key(0x26));
+                step("load: campaign", Key(0x2e));
+                step("load the last scenario's save", Click(497, 555));
+                for (int k = 0; k < 3 && live(); ++k) step("after the scored load: a key", Key(0x1c));
+                s.onRunGame = nullptr;
+                const bool bothLooped = s.image.finished && s.ours.finished && s.image.end == s.ours.end &&
+                                        s.image.end == "the scored runGame loop: round 3 entered";
+                for (const std::string& l : imageRounds.log) std::printf("  [e2e] OORR-Q7-3 image %s\n", l.c_str());
+                for (const std::string& l : ourRounds.log) std::printf("  [e2e] OORR-Q7-3 ours  %s\n", l.c_str());
+                if (!bothLooped || imageRounds.log.size() != 2 || imageRounds.log != ourRounds.log) {
+                    std::printf("  [e2e] OORR-Q7-3: the scored runGame rounds differ (image end \"%s\", ours \"%s\")\n",
+                                s.image.end.c_str(), s.ours.end.c_str());
+                    ++ch.bad;
+                }
+            }
+            if (c.script != Case::kCustomEnd) {
             step("campaign", Click(646, 298));
             step("the RoE campaigns", Click(637, 181));
             step("the first campaign", Click(190, 130));
             beginFromBrief("begin the scenario");
+            }
             if (c.script == Case::kCampaignRestart) {
                 // oldmain's restart arm in a campaign (g_inCampaign: game::resetGame with the campaign's scenario).
                 step("the system options", Key(0x18));
@@ -969,6 +1401,10 @@ TEST(Zz_E2EMenuCase) {
             step("the custom campaigns again", Key(0x2e));
             step("the custom campaigns cancelled", Key(0x01));
             step("the set chooser left", Key(0x01));
+            // DI-Q7-8: doCampaignWindow's 0 clears g_inCampaign (GOG 0x4eed09), so Single Scenario opens the normal
+            // scenario list, not the campaign one.
+            step("single scenario after the campaigns", Click(649, 65));
+            step("the scenario list cancelled", Key(0x01));
             step("the game type window left", Key(0x01));
         }
         if (c.script == Case::kCampaignAb) {
@@ -1046,7 +1482,7 @@ TEST(Zz_E2EMenuCase) {
         }
         if (c.script != Case::kCampaign && c.script != Case::kCampaignMenu && c.script != Case::kMenuPaths &&
             c.script != Case::kHotSeat && c.script != Case::kCampaignAb && c.script != Case::kCampaignEnds &&
-            c.script != Case::kTutorial && c.script != Case::kCampaignRestart)
+            c.script != Case::kTutorial && c.script != Case::kCampaignRestart && c.script != Case::kCustomEnd)
             step("single scenario", Click(649, 65));
         if (!c.map) step("the random map's options", Click(514, 115));  // Begin from this panel generates the map
         if (c.advanced && Env("H3_E2E_NO_ADVANCED").empty()) {
@@ -1058,6 +1494,11 @@ TEST(Zz_E2EMenuCase) {
         if (c.begin) step("begin", Click(497, 555));
         // The first day's messages (events, a scenario's text).
         for (int k = 0; k < 4 && live() && dialogOpen(); ++k) step("a start message closed", Key(0x1c));
+        if (c.reveal) {
+            step("the chat line for the cheat", Key(0x0f));  // Tab
+            type("nwcwhatisthematrix typed", "nwcwhatisthematrix");
+            step("the map revealed", Key(0x1c));           // Enter: the cheat
+        }
         if (!Env("H3_E2E_FIND_GUARDS").empty() && s.app->gameReady) {
             const auto& g = s.app->state.game;
             const auto& body = g.map.map.body;
@@ -1095,12 +1536,45 @@ TEST(Zz_E2EMenuCase) {
             step("the chest's choice", Click(344, 280));    // gold or experience (normalDialog type 7)
             step("the gold chosen", Click(335, 345));
             step("the chest taken", Click(400, 445));
+            // MC-Q8-2: the town screen entered with the pointer over the map (the chest's cell, where the hero now
+            // stands) and closed: executive::callManager's return (the default bottom view, the menu, forceNewHover at
+            // the pointer: the rollover line and the pointer's frame on the screens) and advManager's fields.
+            step("hover over the hero at the chest", Move(344, 280));
             step("next town", Key(0x14));                   // T: the town the context
             step("the town screen", Key(0x1c));             // Enter: town::view
             step("the town screen closed", Key(0x01));      // Escape
+            if (live() && s.app->advReturnFields) {
+                const uint8_t* adv = reinterpret_cast<const uint8_t*>(
+                    uintptr_t(*reinterpret_cast<const uint32_t*>(uintptr_t(0x699268))));  // advManager (GOG)
+                if (adv) {
+                    static const uint32_t kOffsets[5] = {0x394, 0x398, 0xec, 0xf0, 0x40};
+                    static const char* const kNames[5] = {"bottom view", "its override", "hover x", "hover y",
+                                                          "command"};
+                    const std::array<int32_t, 5> ours = s.app->advReturnFields();
+                    std::string d;
+                    for (int k = 0; k < 5; ++k) {
+                        int32_t image = 0;
+                        std::memcpy(&image, adv + kOffsets[k], 4);
+                        if (image != ours[size_t(k)])
+                            d += std::string(d.empty() ? "" : ", ") + kNames[k] + " image " + std::to_string(image) +
+                                 " ours " + std::to_string(ours[size_t(k)]);
+                    }
+                    std::printf("  MC-Q8-2: the town screen's return: %s\n", d.empty() ? "alike" : d.c_str());
+                    if (!d.empty()) ++ch.bad;
+                }
+            }
             step("next hero", Key(0x23));                   // H
             step("the hero screen", Key(0x1c));
             step("the hero screen closed", Key(0x01));
+            // heroes-invisible: the view scrolled with the hero the context (mobile, drawn as the cursor at the view's
+            // centre): processKeyPress's Ctrl+keypad arm, screenScroll's demobilizeCurrHero(0, 0) puts the hero back
+            // on its cell before the origin moves. Ours once left the hook empty: the hero stayed mobile and was drawn
+            // at the centre of the scrolled view, away from its cell. H first: the hero screen demobilized the hero,
+            // setHeroContext mobilizes it again.
+            step("the hero the context again", Key(0x23));  // H
+            step("the view scrolled east", Key(0x4d, 4));   // Ctrl+Right
+            step("the view scrolled south", Key(0x50, 4));  // Ctrl+Down
+            step("hover after the scroll", Move(344, 344));
         }
         if (c.script == Case::kSaveLoad) {
             step("route to the sulfur", Click(344, 344));
@@ -1180,17 +1654,46 @@ TEST(Zz_E2EMenuCase) {
             } else {
                 step("load the save", Click(497, 555));
             }
-            // (computerSave: the case ends on the computer's "player's turn" box; closing it runs the computers'
-            // turns, which differ after this load - an open divergence, re/notes/uitest17.md)
-            for (int k = 0; k < 4 && !c.computerSave && live() && dialogOpen(); ++k) step("a message closed", Key(0x1c));
+            // computerSave: closing the computer's "player's turn" box runs the computers' turns up to the human's
+            // (ADV-F43: doAI's uninitialized danger blocks come from the image, see DangerNew; open's setHeroContext
+            // redraws for the other level). The cases with an overlaid current player (oorPlayer) end on the box
+            // unless H3_E2E_CS_PLAY=1.
+            const bool closeBox = !c.computerSave || c.oorPlayer == INT_MIN || !Env("H3_E2E_CS_PLAY").empty();
+            for (int k = 0; k < 4 && closeBox && live() && dialogOpen(); ++k) step("a message closed", Key(0x1c));
         }
         if (c.script == Case::kRestart) {
             step("route to the sulfur", Click(344, 344));
             step("walk to the sulfur", Click(344, 344));
+            // DI-Q8-10: each player's name a short name over a longer one ("Bob\0xander\0..." and the like) on both
+            // sides: the restart's strcpy keeps the bytes resetGame wrote after the NUL (compared below, all 21).
+            auto nameAt = [&](int p) { return s.ImageGame() + 0x20ad0 + size_t(p) * 0x168 + 0xcc; };
+            // The image's names before (put back after the comparison: later tests in the process read them).
+            std::array<std::array<uint8_t, 21>, 8> before{};
+            const bool crafted = s.app->gameReady;
+            if (crafted)
+                for (int p = 0; p < 8; ++p) {
+                    std::memcpy(before[size_t(p)].data(), nameAt(p), 21);
+                    char n[21] = {};
+                    std::snprintf(n, sizeof n, "B%d", p);
+                    std::memcpy(n + 3, "xandersonxander", 15);
+                    std::memcpy(nameAt(p), n, 21);
+                    std::memcpy(s.app->state.game.players[size_t(p)].name.data(), n, 21);
+                }
             step("the system options", Key(0x18));          // O
             step("restart", Click(455, 437));
             step("yes: to oldmain's restart arm", Key(0x1c));
             for (int k = 0; k < 4 && live() && dialogOpen(); ++k) step("a start message closed", Key(0x1c));
+            if (s.app->gameReady && !s.image.finished)
+                for (int p = 0; p < 8; ++p)
+                    if (std::memcmp(nameAt(p), s.app->state.game.players[size_t(p)].name.data(), 21) != 0) {
+                        std::printf("  [e2e] restart: player %d's 21 name bytes differ\n", p);
+                        ++ch.bad;
+                    }
+            if (crafted && !s.image.finished)
+                for (int p = 0; p < 8; ++p) {
+                    std::memcpy(nameAt(p), before[size_t(p)].data(), 21);
+                    if (s.app->gameReady) std::memcpy(s.app->state.game.players[size_t(p)].name.data(), before[size_t(p)].data(), 21);
+                }
             // A hover only: a route left pending over the end of the turn shows the move button enabled on the next
             // day in the original, dimmed in ours (the human turn's start; re/notes/e2e_menu.md, "Open").
             step("hover over the sulfur", Move(344, 344));
@@ -1199,7 +1702,7 @@ TEST(Zz_E2EMenuCase) {
             // Knee Deep in the Dead: Christian (with a spell book) between four zombies two cells away; the one to
             // the east is attacked from the adventure map, the battle is played on the combat screen.
             int attackX = 376, attackY = 280;  // the screen point attacked: the zombie two cells east
-            if (c.tactics == 3 && s.app->gameReady) {
+            if ((c.tactics == 3 || c.battleKind == 5 || c.endGame == 3) && s.app->gameReady) {
                 h3::play::GameState& st = s.app->state;
                 auto& body = st.game.map.map.body;
                 int own = -1, enemy = -1;
@@ -1239,7 +1742,25 @@ TEST(Zz_E2EMenuCase) {
                         at.flags |= 0x1000;
                         at.objectType = 0x22;
                         at.setup = uint32_t(e.id);
-                        if (e.secSkill[19] == 0) {
+                        if (c.battleKind == 5) {
+                            // R-1: nine artifacts in the computer's hero's backpack (hero +0x1d4, 8 bytes each; the
+                            // count at +0x3d4): looted, they fill two pages of showLootedArtifacts.
+                            for (int k = 0; k < 9; ++k) {
+                                const int32_t art = 7 + k, none = -1;
+                                e.backpack[e.backpackCount] = {art, none};
+                                std::memcpy(ih + 0x1d4 + 8 * size_t(e.backpackCount), &art, 4);
+                                std::memcpy(ih + 0x1d4 + 8 * size_t(e.backpackCount) + 4, &none, 4);
+                                ++e.backpackCount;
+                            }
+                            ih[0x3d4] = e.backpackCount;
+                        } else if (c.endGame == 3) {
+                            // R-6: the victory "defeat the hero" (header +0x30 type 5, +0x64 the hero's id).
+                            uint8_t* const header = s.ImageGame() + 0x1f86c;
+                            const int32_t id = e.id;
+                            st.game.map.header.raw[0x30] = header[0x30] = 5;
+                            std::memcpy(st.game.map.header.raw.data() + 0x64, &id, 4);
+                            std::memcpy(header + 0x64, &id, 4);
+                        } else if (e.secSkill[19] == 0) {
                             e.secSkill[19] = 1;
                             e.secSkillPosition[19] = int8_t(++e.secSkillCount);
                             ih[0xc9 + 19] = 1;
@@ -1247,7 +1768,10 @@ TEST(Zz_E2EMenuCase) {
                             std::memcpy(ih + 0x101, &e.secSkillCount, 4);
                         }
                         attackX = 344;
-                        std::printf("  [e2e] hero %d (player %d) moved next to hero %d, Tactics 1\n", enemy, e.owner, own);
+                        std::printf("  [e2e] hero %d (player %d) moved next to hero %d, %s\n", enemy, e.owner, own,
+                                    c.battleKind == 5 ? "nine backpack artifacts"
+                                    : c.endGame == 3  ? "the victory: defeat him"
+                                                      : "Tactics 1");
                     }
                 }
             }
@@ -1302,6 +1826,138 @@ TEST(Zz_E2EMenuCase) {
                     h.spellPoints = 30;
                     std::memcpy(img + 0x18, &h.spellPoints, 2);
                     std::printf("  [e2e] hero %zu: one pikeman, Fire Wall, 30 spell points\n", i);
+                }
+            }
+            if (c.battleKind == 6 && s.app->gameReady) {  // H-1: Land Mine and Chain Lightning, 60 spell points
+                h3::play::GameState& st = s.app->state;
+                for (size_t i = 0; i < st.game.heroes.size(); ++i) {
+                    h3::game::HeroState& h = st.game.heroes[i];
+                    if (h.owner != 0) continue;
+                    uint8_t* const img = s.ImageGame() + 0x21620 + i * 0x492;
+                    for (int sp : {11, 19}) {  // Land Mine, Chain Lightning
+                        h.learnedSpells[sp] = h.availableSpells[sp] = 1;
+                        img[0x3ea + sp] = img[0x430 + sp] = 1;
+                    }
+                    h.spellPoints = 60;
+                    std::memcpy(img + 0x18, &h.spellPoints, 2);
+                    constexpr int kFireMagic = 14;  // expert: eight mines
+                    if (h.secSkill[kFireMagic] == 0) {
+                        h.secSkillPosition[kFireMagic] = int8_t(++h.secSkillCount);
+                        img[0xe5 + kFireMagic] = uint8_t(h.secSkillCount);
+                        std::memcpy(img + 0x101, &h.secSkillCount, 4);
+                    }
+                    h.secSkill[kFireMagic] = 3;
+                    img[0xc9 + kFireMagic] = 3;
+                    std::printf("  [e2e] hero %zu: Land Mine, Chain Lightning, 60 spell points, expert Fire Magic\n", i);
+                }
+            }
+            if (c.endGame == 1 && s.app->gameReady) {
+                // R-6: the loss "lose the hero" (header +0x7c type 1, +0x98 the hero's id) set to Christian.
+                h3::play::GameState& st = s.app->state;
+                uint8_t* const header = s.ImageGame() + 0x1f86c;
+                for (const h3::game::HeroState& h : st.game.heroes) {
+                    if (h.owner != 0) continue;
+                    const int32_t id = h.id;
+                    st.game.map.header.raw[0x7c] = header[0x7c] = 1;
+                    std::memcpy(st.game.map.header.raw.data() + 0x98, &id, 4);
+                    std::memcpy(header + 0x98, &id, 4);
+                    std::printf("  [e2e] hero %d: the loss: lose this hero\n", id);
+                    break;
+                }
+            }
+            if (c.battleKind == 7 && s.app->gameReady) {
+                // R-4: the victory condition "acquire the artifact" (map header +0x30 type 0, +0x34 artifact 0: the
+                // spell book; game +0x1f86c the image's header) and Christian's book (body slot 17, hero +0x12d) taken.
+                h3::play::GameState& st = s.app->state;
+                uint8_t* const header = s.ImageGame() + 0x1f86c;
+                const int32_t book = 0;
+                st.game.map.header.raw[0x30] = header[0x30] = 0;
+                std::memcpy(st.game.map.header.raw.data() + 0x34, &book, 4);
+                std::memcpy(header + 0x34, &book, 4);
+                for (size_t i = 0; i < st.game.heroes.size(); ++i) {
+                    h3::game::HeroState& h = st.game.heroes[i];
+                    if (h.owner != 0) continue;
+                    uint8_t* const img = s.ImageGame() + 0x21620 + i * 0x492;
+                    const int32_t none = -1;
+                    h.bodyArtifacts[17].id = h.bodyArtifacts[17].extra = none;
+                    std::memcpy(img + 0x12d + 8 * 17, &none, 4);
+                    std::memcpy(img + 0x12d + 8 * 17 + 4, &none, 4);
+                    std::printf("  [e2e] hero %zu: the spell book taken; the victory: acquire the spell book\n", i);
+                }
+            }
+            // Case::battleKind 4: the quick combat option in both games (put back after the case).
+            int32_t* const imageQuick = At<int32_t>(ref::Addr{0x6987cc, 0x6977ec});  // g_config.m_quickCombat
+            const int32_t savedImageQuick = *imageQuick;
+            int32_t& oursQuick = s.app->data.early.startup.prefs.config.quickCombat;
+            const int32_t savedOursQuick = oursQuick;
+            if (c.battleKind == 4) {
+                *imageQuick = 1;
+                oursQuick = 1;
+                std::printf("  [e2e] quick combat on in both games\n");
+            }
+            if ((c.battleKind == 1 || c.battleKind == 2) && s.app->gameReady) {
+                h3::play::GameState& st = s.app->state;
+                for (size_t i = 0; i < st.game.heroes.size(); ++i) {
+                    h3::game::HeroState& h = st.game.heroes[i];
+                    if (h.owner != 0) continue;
+                    uint8_t* const img = s.ImageGame() + 0x21620 + i * 0x492;
+                    if (c.battleKind == 1) {
+                        int k = 0;
+                        while (k < 6 && h.armyTypes[k] != -1) ++k;
+                        h.armyTypes[k] = 118;  // pixies (one-hex fliers, as in the reported battle)
+                        h.armyCounts[k] = 5;
+                        std::memcpy(img + 0x91, h.armyTypes, sizeof h.armyTypes);
+                        std::memcpy(img + 0xad, h.armyCounts, sizeof h.armyCounts);
+                        std::printf("  [e2e] hero %zu: five pixies in slot %d\n", i, k);
+                    } else {
+                        constexpr int kNecromancy = 12;
+                        if (h.secSkill[kNecromancy] == 0) {
+                            h.secSkillPosition[kNecromancy] = int8_t(++h.secSkillCount);
+                            img[0xe5 + kNecromancy] = uint8_t(h.secSkillCount);
+                            std::memcpy(img + 0x101, &h.secSkillCount, 4);
+                        }
+                        h.secSkill[kNecromancy] = 3;
+                        img[0xc9 + kNecromancy] = 3;
+                        std::printf("  [e2e] hero %zu: expert Necromancy\n", i);
+                    }
+                }
+            }
+            if (c.battleKind == 8 && s.app->gameReady) {
+                // AI-8: the zombie's cell (two cells east of Christian) holds aiType creatures now (the cell's subtype
+                // and data: a seeded count, disposition 15 and never fleeing, no message - the monsters always fight),
+                // in both games; Christian learns Magic Arrow with 40 spell points.
+                h3::play::GameState& st = s.app->state;
+                auto& body = st.game.map.map.body;
+                uint8_t* const ig = s.ImageGame();
+                const uint8_t* const fm = ig + h3mtest::o::kFullMap;
+                uint32_t cellsAt = 0;
+                std::memcpy(&cellsAt, fm + 0xd0, 4);
+                std::mt19937 rc(uint32_t(c.aiType) * 0x9e3779b9u + uint32_t(c.scriptSeed) * 7919u + 1u);
+                for (size_t i = 0; i < st.game.heroes.size(); ++i) {
+                    h3::game::HeroState& h = st.game.heroes[i];
+                    if (h.owner != 0) continue;
+                    const int zx = h.x + 2, zy = h.y, zz = h.z;
+                    const size_t q = size_t((int64_t(zz) * body.size + zy) * body.size + zx);
+                    if (zx >= body.size || q >= body.cells.size() || body.cells[q].objectType != 0x36) {
+                        std::printf("  [e2e] FAIL: no monster two cells east of hero %zu\n", i);
+                        break;
+                    }
+                    h3::map::MapCell& cell = body.cells[q];
+                    uint8_t* const ic = reinterpret_cast<uint8_t*>(uintptr_t(cellsAt)) + q * 0x26;
+                    const uint32_t count = 1 + rc() % 12;
+                    cell.setup = count | 15u << 12 | 0x20000u;  // count, disposition 15, never flees
+                    cell.objectSubtype = int16_t(c.aiType);
+                    std::memcpy(ic, &cell.setup, 4);
+                    std::memcpy(ic + 0x22, &cell.objectSubtype, 2);
+                    uint8_t* const img = ig + 0x21620 + i * 0x492;
+                    constexpr int kMagicArrow = 15;
+                    h.learnedSpells[kMagicArrow] = h.availableSpells[kMagicArrow] = 1;
+                    img[0x3ea + kMagicArrow] = img[0x430 + kMagicArrow] = 1;
+                    h.spellPoints = 40;
+                    std::memcpy(img + 0x18, &h.spellPoints, 2);
+                    std::printf("  [e2e] AI-8: %u creatures of type %d at (%d, %d, %d); hero %zu: Magic Arrow, 40 spell "
+                                "points; script seed %d\n", count, c.aiType, zx, zy, zz, i, c.scriptSeed);
+                    break;
                 }
             }
             if (c.oor && s.app->gameReady) {
@@ -1395,10 +2051,29 @@ TEST(Zz_E2EMenuCase) {
                     break;
                 }
             }
+            // combat-result: the zombie's cell (two cells east of Christian) and his experience before the battle.
+            int ownHero = -1, zombieX = 0, zombieY = 0, zombieZ = 0;
+            int32_t expBefore = 0;
+            if (c.battleKind && s.app->gameReady)
+                for (size_t i = 0; i < s.app->state.game.heroes.size(); ++i) {
+                    const h3::game::HeroState& h = s.app->state.game.heroes[i];
+                    if (h.owner != 0) continue;
+                    ownHero = int(i), zombieX = h.x + 2, zombieY = h.y, zombieZ = h.z, expBefore = h.experience;
+                    break;
+                }
+            const int battlesAtWalk = s.app->battlesFought;  // a quick combat is fought on the walk
             if (!c.goSolo) {
             step("route to the zombie", Click(attackX, attackY));
             step("walk into the zombie", Click(attackX, attackY));
-            for (int k = 0; k < 3 && live() && dialogOpen(); ++k) step("a prompt answered", Key(0x1c));
+            if (c.battleKind == 4) {
+                // The quick combat runs under the executive's loop, one action per pass, the input polled between
+                // them (callManager GOG 0x4b0c70): it takes steps of the stand, like auto combat, until the results
+                // window; the pointer only moves meanwhile.
+                for (int k = 0; k < 400 && live() && !dialogOpen() && s.app->battle; ++k)
+                    step("the quick combat goes on", Move(400 + k % 2, 300));
+            } else {
+                for (int k = 0; k < 3 && live() && dialogOpen(); ++k) step("a prompt answered", Key(0x1c));
+            }
             if (c.tactics == 1) {
                 // The placement phase: the help closed above (its OK), a stack moved to an empty hex of the
                 // placement columns (row 5, column 2), the placement's wait (Space), then its end (the bar's second
@@ -1432,6 +2107,183 @@ TEST(Zz_E2EMenuCase) {
                     step("a key on the defeat", Key(0x1c));
                     step("the main menu again", Move(400, 300));
                 }
+            } else if (c.battleKind == 1) {
+                // The acting stack (the pixies, speed 7) flies to the next hex of its row: one hex, no flap loop.
+                const h3::combat::Battle* b = s.app->battle;
+                if (b && b->currentMonSide == 0 && b->currentMonIndex >= 0) {
+                    const int32_t p = b->At({0, int8_t(b->currentMonIndex)}).position;
+                    const int row = p / 17, col = p % 17 + 1;
+                    std::printf("  [e2e] stack 0/%d (type %d) from hex %d to %d\n", b->currentMonIndex,
+                                b->At({0, int8_t(b->currentMonIndex)}).type, p, p + 1);
+                    step("the pointer over the next hex", Move(36 + 44 * col + (row % 2 ? 0 : 22) + 2, 107 + 42 * row + 2));
+                    hex("the pixies fly one hex", row, col);
+                } else {
+                    std::printf("  [e2e] FAIL: no stack of the human side acts first\n");
+                    ++ch.bad;
+                }
+            } else if (c.battleKind == 5) {
+                // R-1: nwcredpill in the combat chat (Tab, the code, Enter): checkCombatCheatCode's cheatKillSide of
+                // the other side; the battle is won before the computer's first turn (its AI is not compared here).
+                step("the combat chat", Key(0x0f));
+                type("nwcredpill typed in the combat", "nwcredpill");
+                step("sent: the other side killed", Key(0x1c));
+            } else if (c.battleKind == 6) {
+                // H-1. F5..F8: processCombatMsg's option keys (setCombatGrid and the others, g_config + writePrefs);
+                // the options window shows the boxes as set, closed again.
+                for (int f = 0; f < 4; ++f) step("an option key (F5..F8)", Key(0x3f + f));
+                step("the options window", Click(3 + 23, 578));
+                step("the options window closed", Key(0x1c));
+                // A right click on each bar button: processRightSelect's help, a popup centred by getQuickviewSize.
+                for (int x : {3, 54, 105, 156, 645, 696, 747}) step("a bar button's help", Click(x + 23, 578, true));
+                // The combat chat: a plain line (sendChat; the cheat comes after the spells, it fills the book).
+                step("the combat chat", Key(0x0f));
+                type("a line typed in the combat", "hello");
+                step("the line sent", Key(0x1c));
+                // Land Mine (the book's first icon) on the field; the zombies' walks cross the mines (checkLandmine).
+                step("the spell book", Click(668, 578));
+                step("Land Mine chosen", Click(90 + 117 + 39, 2 + 89 + 32));
+                for (int k = 0; k < 2 && live() && dialogOpen(); ++k) step("a prompt answered", Key(0x1c));
+                // Every stack defends for three rounds: the zombies come over the field and its mines.
+                const int32_t round = s.app->battle ? s.app->battle->turnNumber : 0;
+                for (int k = 0; k < 60 && live() && !dialogOpen() && s.app->battle && s.app->battle->turnNumber < round + 3; ++k)
+                    step("defend", Click(772, 578));
+                std::printf("  [e2e] round %d -> %d\n", round, s.app->battle ? s.app->battle->turnNumber : -1);
+                // Next round: Chain Lightning (the book's second icon, right of the first) at a zombie.
+                step("the spell book again", Click(668, 578));
+                step("Chain Lightning chosen", Click(90 + 117 + 39 + 84, 2 + 89 + 32));
+                // The target: the first zombie stack still standing (its hex: row p / 17, column p % 17).
+                int zx = 710, zy = 180;
+                if (const h3::combat::Battle* b = s.app->battle)
+                    for (const h3::combat::BattleStack& z : b->stacks[1])
+                        if (z.count > 0 && z.position >= 0) {
+                            const int row = z.position / 17, col = z.position % 17;
+                            zx = 36 + 44 * col + (row % 2 ? 0 : 22) + 2;
+                            zy = 107 + 42 * row + 2;
+                            std::printf("  [e2e] Chain Lightning at the zombies on hex %d\n", z.position);
+                            break;
+                        }
+                step("the pointer over a zombie", Move(zx, zy));
+                step("Chain Lightning cast", Click(zx, zy));
+                // checkCombatCheatCode's third code: 999 spell points and every spell for the acting side's hero.
+                step("the combat chat for a cheat", Key(0x0f));
+                type("a cheat typed in the combat", "nwcthereisnospoon");
+                step("the cheat sent", Key(0x1c));
+            } else if (c.endGame == 1) {
+                // R-6: the retreat (the bar's third button) and its question; the results window of the lost battle.
+                step("the retreat", Click(105 + 23, 578));
+                for (int k = 0; k < 2 && live() && dialogOpen() && s.app->battle; ++k) step("the retreat confirmed", Key(0x1c));
+            } else if (c.endGame == 3) {
+                step("the combat chat", Key(0x0f));
+                type("nwcredpill typed in the combat", "nwcredpill");
+                step("sent: the hero beaten", Key(0x1c));
+            } else if (c.battleKind == 7) {
+                // R-4: the spell book given back by the cheat wins the game inside the battle (its message), then
+                // nwcredpill ends the battle.
+                step("the combat chat for the book", Key(0x0f));
+                type("the book's cheat typed", "nwcthereisnospoon");
+                step("the book's cheat sent", Key(0x1c));
+                for (int k = 0; k < 3 && live() && dialogOpen(); ++k) step("the victory message closed", Key(0x1c));
+                step("the combat chat again", Key(0x0f));
+                type("nwcredpill typed in the won game", "nwcredpill");
+                step("sent: the zombies killed", Key(0x1c));
+            } else if (c.battleKind == 8) {
+                // AI-8: Christian's stacks by the seeded script, the computer's monsters between his turns (the
+                // pointer moves while they act); a message or a window in the battle is closed (Enter, then Escape).
+                std::mt19937 rs(uint32_t(c.scriptSeed) * 0x85ebca6bu + uint32_t(c.aiType) * 0x9e3779b9u + 8u);
+                const auto hexPoint = [](int32_t p) {
+                    const int row = p / 17, col = p % 17;
+                    return std::array<int, 2>{36 + 44 * col + (row % 2 ? 0 : 22), 107 + 42 * row};
+                };
+                int human = 0, waits = 0, polls = 0, closed = 0, roundCast = -1;
+                int kinds[5] = {};  // attack or shot, step, wait, defend, Magic Arrow
+                for (int k = 0; k < 600 && live() && s.app->battle && human < 30; ++k) {
+                    if (dialogOpen()) {
+                        const int nest = s.app->ui.dialogNestCount;
+                        step("a window in the battle: Enter", Key(0x1c));
+                        if (live() && s.app->ui.dialogNestCount >= nest && dialogOpen())
+                            step("a window in the battle: Escape", Key(0x01));
+                        ++closed;
+                        continue;
+                    }
+                    const h3::combat::Battle& b = *s.app->battle;
+                    if (b.currentMonSide != 0 || b.currentMonIndex < 0) {
+                        step("the computer's stack acts", Move(400 + k % 2, 300));
+                        ++polls;
+                        continue;
+                    }
+                    std::vector<int32_t> enemies;
+                    for (const h3::combat::BattleStack& z : b.stacks[1])
+                        if (z.count > 0 && z.position >= 0 && z.position < 187) enemies.push_back(z.position);
+                    int pick = int(rs() % 12);
+                    if (pick == 11 && (roundCast == b.turnNumber || enemies.empty())) pick = 0;
+                    if (pick <= 6 && enemies.empty()) pick = 7;
+                    ++human;
+                    if (pick <= 4) {  // an attack or a shot: a point of an enemy's hex (the side it is hit from)
+                        const auto pt = hexPoint(enemies[rs() % enemies.size()]);
+                        const int x = pt[0] + int(rs() % 29) - 14, y = pt[1] + int(rs() % 29) - 14;
+                        step("the pointer over an enemy", Move(x, y));
+                        step("the stack attacks (or shoots)", Click(x, y));
+                        ++kinds[0];
+                    } else if (pick <= 6) {  // a step: a random hex (out of reach: nothing happens)
+                        const auto pt = hexPoint(int32_t(17 * (rs() % 11) + 1 + rs() % 15));
+                        step("the pointer over a hex", Move(pt[0] + 2, pt[1] + 2));
+                        step("the stack moves", Click(pt[0] + 2, pt[1] + 2));
+                        ++kinds[1];
+                    } else if (pick <= 8) {
+                        step("wait", Click(718, 578));
+                        ++kinds[2];
+                        ++waits;
+                    } else if (pick <= 10) {
+                        step("defend", Click(772, 578));
+                        ++kinds[3];
+                    } else {  // Magic Arrow (the book's only spell: its first icon) at an enemy
+                        roundCast = b.turnNumber;
+                        const auto pt = hexPoint(enemies[rs() % enemies.size()]);
+                        step("the spell book", Click(668, 578));
+                        step("Magic Arrow chosen", Click(90 + 117 + 39, 2 + 89 + 32));
+                        step("the pointer over the target", Move(pt[0] + 2, pt[1] + 2));
+                        step("Magic Arrow cast", Click(pt[0] + 2, pt[1] + 2));
+                        ++kinds[4];
+                    }
+                }
+                std::printf("  [e2e] AI-8: %d scripted actions (attacks/shots %d, steps %d, waits %d, defends %d, "
+                            "Magic Arrow %d), %d polls while the computer acted, %d windows closed\n", human, kinds[0],
+                            kinds[1], kinds[2], kinds[3], kinds[4], polls, closed);
+                // The rest of the battle in auto combat (the computer plays both sides).
+                // The game turns auto combat off on its own at times (combatManager's autoCombat 0 on the human's
+                // turn): it is turned on again, at most 20 times.
+                int autoAgain = 0;
+                if (live() && s.app->battle && !dialogOpen()) {
+                    step("auto combat", Click(180, 578));
+                    for (int k = 0; k < 300 && live() && !dialogOpen() && s.app->battle; ++k) {
+                        const h3::combat::Battle& b = *s.app->battle;
+                        if (!b.autoCombat && b.currentMonSide == 0 && b.currentMonIndex >= 0 && autoAgain < 20) {
+                            step("auto combat again", Click(180, 578));
+                            ++autoAgain;
+                            continue;
+                        }
+                        step("auto combat goes on", Move(400 + k % 2, 300));
+                    }
+                }
+                if (autoAgain) std::printf("  [e2e] AI-8: auto combat turned on again %d times\n", autoAgain);
+                // The results window, a level-up (Enter keeps it open when there are two skills: the first one and
+                // OK), the messages after the battle.
+                for (int k = 0; k < 8 && live() && dialogOpen(); ++k) {
+                    const int nest = s.app->ui.dialogNestCount;
+                    step("a window after the battle: Enter", Key(0x1c));
+                    if (live() && dialogOpen() && s.app->ui.dialogNestCount >= nest) {
+                        step("the level-up: the first skill", Click(205 + 124 + 22, 65 + 326 + 22));
+                        step("the level-up accepted", Click(205 + 296 + 32, 65 + 413 + 15));
+                    }
+                }
+                step("the map after the battle", Move(400, 300));
+                const std::string state = ch.State();
+                std::printf("  [e2e] AI-8: the battle %s (winner %d), the whole game %s\n",
+                            s.app->battle ? "STILL RUNS" : "over", s.app->lastBattleWinner,
+                            state.empty() ? "equal to the image's" : ("DIFFERS: " + state).c_str());
+                if (s.app->battle || !state.empty()) ++ch.bad;
+            } else if (c.battleKind == 2 || c.battleKind == 4) {
+                // The necromancer goes straight to auto combat; the quick combat was fought on the walk.
             } else if (c.tactics == 1) {
                 // After the placement: the first stack waits, the others defend until the waiting one's turn
                 // comes back in the wait phase (getControl's dimmed wait button, GOG 0x478780).
@@ -1449,22 +2301,123 @@ TEST(Zz_E2EMenuCase) {
             // The placement cases end in the battle: its rest (auto combat, the results, the level-up) is case 2's.
             // Against the computer's hero auto combat and the retreat's message diverge (re/notes/cov24-logic.md,
             // "Open").
-            if (c.tactics != 1 && c.tactics != 3 && !c.fireWall && !c.oor) {
-                step("auto combat", Click(180, 578));
-                // The computer plays both sides while the pointer only moves (a key or a click would stop it).
-                for (int k = 0; k < 80 && live() && !dialogOpen() && s.app->battle; ++k)
-                    step("auto combat goes on", Move(400 + k % 2, 300));
+            const int battlesBefore = s.app->battlesFought;
+            if (c.endGame) {
+                // R-6: the results window, Christian's level-up after a won battle, then the end of the game's messages
+                // and screens to the main menu (endOfGame).
                 step("the results window closed", Key(0x1c));
+                if (c.endGame == 3) {
+                    // The beaten hero's artifacts (showLootedArtifacts' pages), then Christian's level-up.
+                    for (int k = 0; k < 3 && live() && dialogOpen(); ++k) step("a looted artifacts page closed", Key(0x1c));
+                    step("the level-up: the first skill", Click(205 + 124 + 22, 65 + 326 + 22));
+                    step("the level-up accepted", Click(205 + 296 + 32, 65 + 413 + 15));
+                }
+                endOfGame(c.endGame != 1);
+            } else if (c.battleKind == 7) {
+                // The results, Christian's level-up, then the game won in the battle ends after it: the high score's
+                // name, the high scores, the main menu.
+                step("the results window closed", Key(0x1c));
+                step("the level-up: the first skill", Click(205 + 124 + 22, 65 + 326 + 22));
+                step("the level-up accepted: the game ends", Click(205 + 296 + 32, 65 + 413 + 15));
+                step("the high score's name: a letter", Key(0x1e));
+                step("the high score's name taken", Key(0x1c));
+                step("the high scores closed", Key(0x01));
+                step("the main menu again", Move(400, 300));
+            } else if ((c.tactics != 1 || c.battleKind == 3) && c.tactics != 3 && !c.fireWall && !c.oor &&
+                       c.battleKind != 8) {
+                if (c.battleKind != 4 && c.battleKind != 5) {
+                    step("auto combat", Click(180, 578));
+                    // The computer plays both sides while the pointer only moves (a key or a click would stop it).
+                    for (int k = 0; k < 80 && live() && !dialogOpen() && s.app->battle; ++k)
+                        step("auto combat goes on", Move(400 + k % 2, 300));
+                }
+                step("the results window closed", Key(0x1c));
+                // R-1: showLootedArtifacts' pages (each: launchSample("pickup%02d.82M", sRandom(1, 7)), then
+                // extendedDialog): ours draws both rolls before the first page is shown.
+                if (c.battleKind == 5)
+                    for (int k = 0; k < 2 && live() && dialogOpen(); ++k) step("a looted artifacts page closed", Key(0x1c));
                 // Christian's level-up (TLevelUpWindow at 205, 65): the first skill, then OK.
                 step("the level-up: the first skill", Click(205 + 124 + 22, 65 + 326 + 22));
                 step("the level-up accepted", Click(205 + 296 + 32, 65 + 413 + 15));
+                // Case 51: the beaten hero (moved by the stand next to Christian) leaves the map through heroLoses'
+                // draw and fizzle (task R-5 in re/tasks/combat.md).
                 for (int k = 0; k < 3 && live() && dialogOpen(); ++k) step("a message closed", Key(0x1c));
                 step("the map after the battle", Move(400, 300));
                 step("the hero's screen after the battle", Key(0x23));  // H: the next hero
                 step("the hero screen", Key(0x1c));
                 step("the hero screen closed", Key(0x01));
             }
+            if (c.battleKind && c.battleKind != 8) {
+                // The battle ended with a result h3_game's doCombat took (no "does not reproduce" message): won by the
+                // human side.
+                const int before = c.battleKind == 4 ? battlesAtWalk : battlesBefore;
+                const bool won = s.app->battlesFought == before + 1 && s.app->lastBattleWinner == 0;
+                std::printf("  [e2e] %s: battles %d -> %d, winner %d\n", won ? "the battle won" : "FAIL: the battle",
+                            battlesBefore, s.app->battlesFought, s.app->lastBattleWinner);
+                if (!won) ++ch.bad;
+                // doCombat's combatFinished ran: the zombie is gone from its cell, the hero gained experience, and the
+                // whole game (the object layer, the heroes with their armies, experience and positions) equals the
+                // image's (the steps compare it too; here it is required once more after the battle's last message).
+                if (ownHero >= 0 && s.app->gameReady) {
+                    const auto& body = s.app->state.game.map.map.body;
+                    const size_t q = size_t((int64_t(zombieZ) * body.size + zombieY) * body.size + zombieX);
+                    const bool gone = c.battleKind == 5 || (q < body.cells.size() && body.cells[q].objectType != 0x36);
+                    const h3::game::HeroState& h = s.app->state.game.heroes[size_t(ownHero)];
+                    const std::string state = ch.State();
+                    std::printf("  [e2e] after the battle: the zombie's cell (%d, %d, %d) %s, experience %d -> %d, "
+                                "army %d x%d / %d x%d, the whole game %s\n",
+                                zombieX, zombieY, zombieZ, gone ? "emptied" : "STILL HOLDS THE MONSTER", expBefore,
+                                h.experience, h.armyTypes[0], h.armyCounts[0], h.armyTypes[1], h.armyCounts[1],
+                                state.empty() ? "equal to the image's" : ("DIFFERS: " + state).c_str());
+                    if (!gone || h.experience <= expBefore || !state.empty()) ++ch.bad;
+                }
+            }
+            *imageQuick = savedImageQuick;
+            oursQuick = savedOursQuick;
             }  // !c.goSolo
+        }
+        if (c.endGame == 2 && s.app->gameReady) {
+            // R-6: the nearest free artifact (object 5, setup bit 31 and the price bits clear) within nine cells of the
+            // current hero on its level, seen in the adventure view (m_radarOrigin: the view's top left cell at
+            // (8, 8), 32 pixels a cell); the victory "acquire the artifact" set to it (header +0x30 type 0, +0x34).
+            h3::play::GameState& st = s.app->state;
+            const auto& body = st.game.map.map.body;
+            uint32_t origin = 0;
+            std::memcpy(&origin, reinterpret_cast<uint8_t*>(uintptr_t(*At<uint32_t>(ref::Addr{0x6992b8, 0x6982e0}))) + 0xe4, 4);
+            const int ox = int32_t(origin << 22) >> 22, oy = int32_t(origin << 6) >> 22;
+            const h3::game::HeroState* own = nullptr;
+            for (const h3::game::HeroState& h : st.game.heroes)
+                if (h.owner == st.currentPlayer && !own) own = &h;
+            int best = -1, bx = 0, by = 0, art = -1;
+            if (own) std::printf("  [e2e] R-6: the hero %d at (%d, %d, %d)\n", own->id, own->x, own->y, own->z);
+            for (int dy = -8; own && dy <= 8; ++dy)
+                for (int dx = -9; dx <= 9; ++dx) {
+                    const int x = own->x + dx, y = own->y + dy;
+                    if (x < 0 || y < 0 || x >= body.size || y >= body.size) continue;
+                    if (x - ox < 0 || x - ox > 17 || y - oy < 0 || y - oy > 16) continue;
+                    const h3::map::MapCell& cell = body.cells[size_t((int64_t(own->z) * body.size + y) * body.size + x)];
+                    if (cell.objectType == 5)
+                        std::printf("  [e2e] R-6: an artifact %d at (%d, %d), setup 0x%x\n", cell.objectSubtype, x, y,
+                                    cell.setup);
+                    if (cell.objectType != 5 || (cell.setup >> 31) || (cell.setup & 0xf)) continue;
+                    const int d = std::max(std::abs(dx), std::abs(dy));
+                    if (best < 0 || d < best) best = d, bx = x, by = y, art = cell.objectSubtype;
+                }
+            std::printf("  [e2e] R-6: the view's origin (%d, %d); the artifact %d at (%d, %d), %d cells away\n", ox, oy,
+                        art, bx, by, best);
+            if (best < 0) {
+                std::printf("  [e2e] FAIL: no free artifact around the hero\n");
+                ++ch.bad;
+            } else {
+                uint8_t* const header = s.ImageGame() + 0x1f86c;
+                st.game.map.header.raw[0x30] = header[0x30] = 0;
+                std::memcpy(st.game.map.header.raw.data() + 0x34, &art, 4);
+                std::memcpy(header + 0x34, &art, 4);
+                const int px = 8 + 32 * (bx - ox) + 16, py = 8 + 32 * (by - oy) + 16;
+                step("route to the artifact", Click(px, py));
+                step("walk to the artifact", Click(px, py));
+                endOfGame(true);
+            }
         }
         if (c.script == Case::kWin || c.script == Case::kLose) {
             const bool win = c.script == Case::kWin;
@@ -1490,6 +2443,72 @@ TEST(Zz_E2EMenuCase) {
             std::printf("  [e2e] day %d/%d/%d\n", s.app->state.game.date.month, s.app->state.game.date.week,
                         s.app->state.game.date.day);
         }
+        // Parity P2: the monkey player, or a replay of a recorded step list (H3_E2E_REPLAY).
+        std::string replay = Env("H3_E2E_REPLAY");
+        if (replay.empty() && c.replayFile) replay = std::string(H3_E2E_REPROS_DIR) + "/" + c.replayFile;
+        if ((c.monkeySteps > 0 || !replay.empty()) && live() && s.app->gameReady) {
+            std::vector<e2emonkey::Step> played, script;
+            if (!replay.empty()) {
+                std::string text;
+                if (std::FILE* f = std::fopen((startDir / fs::path(replay)).string().c_str(), "rb")) {
+                    char buf[4096];
+                    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+                    std::fclose(f);
+                }
+                CHECK(e2emonkey::Parse(text, &script));
+                std::printf("  [e2e] replay: %zu steps from %s\n", script.size(), replay.c_str());
+            }
+            const uint64_t seed = Env("H3_E2E_MONKEY_SEED").empty()
+                                      ? c.monkeySeed
+                                      : std::strtoull(Env("H3_E2E_MONKEY_SEED").c_str(), nullptr, 0);
+            int steps = test::Full() ? c.monkeyFullSteps : c.monkeySteps;
+            if (!Env("H3_E2E_MONKEY_STEPS").empty()) steps = std::atoi(Env("H3_E2E_MONKEY_STEPS").c_str());
+            if (!replay.empty()) steps = int(script.size());
+            e2emonkey::Options mo;
+            mo.hotSeat = c.script == Case::kHotSeat;
+            e2emonkey::Monkey monkey(seed, mo);
+            std::printf("  [e2e] monkey: seed %llu, %d steps after step %d\n", (unsigned long long)seed, steps, ch.step);
+            const int badBefore = ch.bad;
+            int k = 0;
+            for (; k < steps && live() && s.app->gameReady; ++k) {
+                const e2emonkey::Step st = replay.empty() ? monkey.Next(*s.app) : script[size_t(k)];
+                played.push_back(st);
+                if (!step(st.what.c_str(), st.in)) break;  // the first divergence: the sides differ from here on
+                if (k % 25 == 24)
+                    std::printf("  [e2e] monkey step %d, day %d/%d/%d, player %d\n", k + 1,
+                                s.app->state.game.date.month, s.app->state.game.date.week, s.app->state.game.date.day,
+                                s.app->state.currentPlayer);
+            }
+            std::printf("  [e2e] monkey: %d steps played, %s; %d steps with known open host effects\n", k,
+                        ch.bad > badBefore ? "DIVERGED" : "alike", ch.knownSteps);
+            // The step list (the case's beginning is fixed by the case): replayed with H3_E2E_REPLAY, minimized by
+            // tools/scripts/e2e_minimize.py.
+            if (ch.bad > badBefore || !Env("H3_E2E_MONKEY_SAVE").empty()) {
+                const fs::path dir = Env("H3_E2E_MONKEY_OUT").empty() ? startDir / "e2e_monkey"
+                                                                       : startDir / fs::path(Env("H3_E2E_MONKEY_OUT"));
+                std::error_code mec;
+                fs::create_directories(dir, mec);
+                const fs::path out =
+                    dir / ("case" + Env("H3_E2E_MENU_CASE") + "_seed" + std::to_string(seed) + ".steps");
+                if (std::FILE* f = std::fopen(out.string().c_str(), "wb")) {
+                    const std::string text = "# case " + Env("H3_E2E_MENU_CASE") + " seed " + std::to_string(seed) +
+                                             "\n" + e2emonkey::Serialize(played);
+                    std::fwrite(text.data(), 1, text.size(), f);
+                    std::fclose(f);
+                    std::printf("  [e2e] monkey steps written: %s\n", out.string().c_str());
+                }
+            }
+        }
+        if (const app::Recorder* recorder = s.app->recorder.get()) {
+            size_t files = 0;
+            std::error_code fec;
+            for (const auto& e : fs::directory_iterator(fs::path(root) / "ours" / "recorded", fec)) files += e.path().extension() == ".h3r";
+            std::printf("  [e2e] recorded: %d inputs, %zu games\n", recorder->Given(), files);
+            // 1 and 12 end where the map opens; 3 and 9 begin no game.
+            const std::string k = Env("H3_E2E_MENU_CASE");
+            if (s.app->gamesMade) CHECK(files > 0 && (recorder->Given() > 0 || k == "1" || k == "12"));
+            else CHECK(k == "3" || k == "9");
+        }
         bad = ch.bad;
     }
     std::error_code ec;
@@ -1498,18 +2517,24 @@ TEST(Zz_E2EMenuCase) {
 }
 
 // Every case in its own child process, with a time limit.
-TEST(Diff_E2EMenu) {
-    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
-    if (!fs::exists(fs::path(test::OriginalDir()) / "Data" / "H3bitmap.lod")) SKIP("no game data");
-    char selfPath[MAX_PATH];
-    GetModuleFileNameA(nullptr, selfPath, MAX_PATH);
-    // The child is a copy of this program without IMAGE_DLLCHARACTERISTICS_NX_COMPAT: with DEP on (the program is
-    // linked /NXCOMPAT) Windows refuses the SEH handlers of the image (it is not a loaded module), and the whole game
-    // throws and catches C++ exceptions (a missing archive, the force-feedback mouse, ...). DEP's policy on this machine
-    // is OptIn, so the copy runs without it.
-    std::error_code ec;
-    const fs::path childExe = fs::temp_directory_path(ec) / ("h3_e2e_child_" + std::to_string(GetCurrentProcessId()) + ".exe");
-    {
+namespace {
+
+// The child program of the case runs (Diff_E2EMenu, Diff_E2EAiBattles): a copy of this program without
+// IMAGE_DLLCHARACTERISTICS_NX_COMPAT: with DEP on (the program is linked /NXCOMPAT) Windows refuses the SEH handlers of
+// the image (it is not a loaded module), and the whole game throws and catches C++ exceptions (a missing archive, the
+// force-feedback mouse, ...). DEP's policy on this machine is OptIn, so the copy runs without it. This process is the
+// harness's reserved child (ref::RunInReservedChild): the case's program must reserve the image's addresses itself, so
+// H3_DIFFTEST_CHILD is cleared while the cases run.
+struct CaseChildren {
+    fs::path exe;
+    bool ok = false, hadChildFlag = false;
+    char childFlag[8] = {};
+    DWORD limitMs = 600000;
+    CaseChildren() {
+        char selfPath[MAX_PATH];
+        GetModuleFileNameA(nullptr, selfPath, MAX_PATH);
+        std::error_code ec;
+        exe = fs::temp_directory_path(ec) / ("h3_e2e_child_" + std::to_string(GetCurrentProcessId()) + ".exe");
         std::FILE* in = std::fopen(selfPath, "rb");
         std::vector<uint8_t> bytes;
         if (in) {
@@ -1520,53 +2545,156 @@ TEST(Diff_E2EMenu) {
         uint32_t pe = 0;
         if (bytes.size() > 0x40) std::memcpy(&pe, bytes.data() + 0x3c, 4);
         const size_t at = size_t(pe) + 24 + 70;  // IMAGE_OPTIONAL_HEADER32::DllCharacteristics
-        CHECK(at + 2 <= bytes.size());
         if (at + 2 > bytes.size()) return;
         bytes[at + 1] &= uint8_t(~0x01);  // 0x0100 NX_COMPAT (the high byte of the word)
-        std::FILE* out = std::fopen(childExe.string().c_str(), "wb");
-        CHECK(out != nullptr);
+        std::FILE* out = std::fopen(exe.string().c_str(), "wb");
         if (!out) return;
         std::fwrite(bytes.data(), 1, bytes.size(), out);
         std::fclose(out);
+        ok = true;
+        limitMs = DWORD(std::atoi(Env("H3_E2E_MENU_LIMIT").empty() ? "600" : Env("H3_E2E_MENU_LIMIT").c_str())) * 1000;
+        hadChildFlag = GetEnvironmentVariableA("H3_DIFFTEST_CHILD", childFlag, sizeof childFlag) != 0;
+        SetEnvironmentVariableA("H3_DIFFTEST_CHILD", nullptr);
     }
-    const std::string self = childExe.string();
-    const int cases = int(sizeof kCases / sizeof kCases[0]);
-    const DWORD limitMs = DWORD(std::atoi(Env("H3_E2E_MENU_LIMIT").empty() ? "600" : Env("H3_E2E_MENU_LIMIT").c_str())) * 1000;
-    int failed = 0;
-    // This process is the harness's reserved child (ref::RunInReservedChild): the case's program must reserve the
-    // image's addresses itself.
-    char childFlag[8] = {};
-    const bool hadChildFlag = GetEnvironmentVariableA("H3_DIFFTEST_CHILD", childFlag, sizeof childFlag) != 0;
-    SetEnvironmentVariableA("H3_DIFFTEST_CHILD", nullptr);
-    for (int k = 0; k < cases; ++k) {
-        if (!Env("H3_E2E_MENU_ONLY").empty() && std::atoi(Env("H3_E2E_MENU_ONLY").c_str()) != k) continue;
-        if (kCases[k].optIn && Env("H3_E2E_MENU_ONLY").empty()) {
-            std::printf("  case %d: opt-in (H3_E2E_MENU_ONLY=%d), skipped\n", k, k);
-            continue;
-        }
-        SetEnvironmentVariableA("H3_E2E_MENU_CASE", std::to_string(k).c_str());
-        std::string cmd = std::string("\"") + self + "\" --gog Zz_E2EMenuCase";
+    ~CaseChildren() {
+        SetEnvironmentVariableA("H3_E2E_MENU_CASE", nullptr);
+        if (hadChildFlag) SetEnvironmentVariableA("H3_DIFFTEST_CHILD", childFlag);
+        std::error_code ec;
+        fs::remove(exe, ec);
+    }
+    // Case `index` of Zz_E2EMenuCase in a child process: its exit code (0 passed). `limitScale` multiplies the time
+    // limit (the computerSave case plays the computers' turns: three times the limit). H3_E2E_MENU_LIMIT: seconds
+    // of CPU time (600).
+    DWORD Run(size_t index, const char* label, DWORD limitScale = 1) const {
+        SetEnvironmentVariableA("H3_E2E_MENU_CASE", std::to_string(index).c_str());
+        std::string cmd = std::string("\"") + exe.string() + "\" --gog Zz_E2EMenuCase";
         STARTUPINFOA si{};
         si.cb = sizeof si;
         PROCESS_INFORMATION pi{};
-        if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
-            CHECK(false);
-            continue;
+        // The limit is CPU time of the case's processes (the child and the reserved child it restarts itself in, one
+        // job), not wall time: the suite runs at Idle priority, and under other sessions' load a case of 45 s of CPU
+        // took more than 600 s of wall time (master 2026-12-15: cases 30 and 32 killed in the middle of auto
+        // combat). A case whose processes wait without running is cut at eight times the limit of wall time.
+        HANDLE job = CreateJobObjectA(nullptr, nullptr);
+        if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+            if (job) CloseHandle(job);
+            return 1;
         }
+        if (job && !AssignProcessToJobObject(job, pi.hProcess)) CloseHandle(job), job = nullptr;
+        ResumeThread(pi.hThread);
+        const uint64_t limit = uint64_t(limitMs) * limitScale, wallLimit = limit * 8;
+        const ULONGLONG start = GetTickCount64();
+        auto cpuMs = [&]() -> uint64_t {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION a{};
+            if (job && QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &a, sizeof a, nullptr))
+                return uint64_t(a.TotalUserTime.QuadPart + a.TotalKernelTime.QuadPart) / 10000;
+            FILETIME c, e, k, u;  // no job: the child's own times
+            if (!GetProcessTimes(pi.hProcess, &c, &e, &k, &u)) return 0;
+            return ((uint64_t(k.dwHighDateTime) << 32 | k.dwLowDateTime) + (uint64_t(u.dwHighDateTime) << 32 | u.dwLowDateTime)) / 10000;
+        };
         DWORD code = 1;
-        if (WaitForSingleObject(pi.hProcess, limitMs) == WAIT_TIMEOUT) {
-            std::printf("  case %d (%s): time limit, killed\n", k, kCases[k].map ? kCases[k].map : "a random map");
+        while (WaitForSingleObject(pi.hProcess, 2000) == WAIT_TIMEOUT) {
+            const uint64_t cpu = cpuMs(), wall = GetTickCount64() - start;
+            if (cpu < limit && wall < wallLimit) continue;
+            std::printf("  case %zu (%s): time limit (%llu s of CPU, %llu s of wall time), killed\n", index, label,
+                        static_cast<unsigned long long>(cpu / 1000), static_cast<unsigned long long>(wall / 1000));
+            if (job) TerminateJobObject(job, 9);
             TerminateProcess(pi.hProcess, 9);
             WaitForSingleObject(pi.hProcess, 5000);
+            break;
         }
         GetExitCodeProcess(pi.hProcess, &code);
+        if (job) CloseHandle(job);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        std::printf("  case %d (%s): exit %lu\n", k, kCases[k].map ? kCases[k].map : "a random map", code);
-        if (code != 0) ++failed;
+        std::printf("  case %zu (%s): exit %lu\n", index, label, code);
+        return code;
     }
-    SetEnvironmentVariableA("H3_E2E_MENU_CASE", nullptr);
-    if (hadChildFlag) SetEnvironmentVariableA("H3_DIFFTEST_CHILD", childFlag);
-    fs::remove(childExe, ec);
+};
+
+}  // namespace
+
+TEST(Diff_E2EMenu) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (!fs::exists(fs::path(test::OriginalDir()) / "Data" / "H3bitmap.lod")) SKIP("no game data");
+    CaseChildren children;
+    CHECK(children.ok);
+    if (!children.ok) return;
+    int failed = 0;
+    for (size_t k = 0; k < kCaseCount; ++k) {
+        if (!test::InPart(k)) continue;  // the suite runner's split: each case is its own process
+        if (!Env("H3_E2E_MENU_ONLY").empty() && size_t(std::atoi(Env("H3_E2E_MENU_ONLY").c_str())) != k) continue;
+        if (kCases[k].optIn && Env("H3_E2E_MENU_ONLY").empty()) {
+            std::printf("  case %zu: opt-in (H3_E2E_MENU_ONLY=%zu), skipped\n", k, k);
+            continue;
+        }
+        const DWORD limitScale = kCases[k].computerSave && kCases[k].oorPlayer == INT_MIN ? 3 : 1;
+        if (children.Run(k, kCases[k].map ? kCases[k].map : "a random map", limitScale) != 0) ++failed;
+    }
     CHECK_EQ(failed, 0);
 }
+
+// Split by case across the suite runner's workers (every case runs in a child process of its own).
+TEST_PARTS(Diff_E2EMenu);
+
+// The recorder changes nothing in the game it records: whole cases against the original again, with our side's game recorded - the same
+// checks after every step (the state, the generator, the screen, sounds and dialogs, the clock's reads). Only the recorder's own random
+// numbers are off (Recorder, ownNumbers): with them a battle draws other numbers than a game not recorded, by design.
+// A new game with the walks, battles on the screen, a game saved and loaded, a campaign; H3_FULL: every case.
+TEST(Diff_E2ERecorded) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (!fs::exists(fs::path(test::OriginalDir()) / "Data" / "H3bitmap.lod")) SKIP("no game data");
+    constexpr size_t kSample[] = {0, 2, 4, 6, 17};
+    CaseChildren children;
+    CHECK(children.ok);
+    if (!children.ok) return;
+    SetEnvironmentVariableA("H3_E2E_RECORD", "1");
+    int failed = 0;
+    for (size_t k = 0; k < kCaseCount; ++k) {
+        if (!test::InPart(k) || kCases[k].optIn) continue;
+        if (!test::Full() && std::find(std::begin(kSample), std::end(kSample), k) == std::end(kSample)) continue;
+        if (!Env("H3_E2E_MENU_ONLY").empty() && size_t(std::atoi(Env("H3_E2E_MENU_ONLY").c_str())) != k) continue;
+        if (children.Run(k, kCases[k].map ? kCases[k].map : "a random map", kCases[k].computerSave ? 3 : 1) != 0) ++failed;
+    }
+    SetEnvironmentVariableA("H3_E2E_RECORD", nullptr);
+    CHECK_EQ(failed, 0);
+}
+TEST_PARTS(Diff_E2ERecorded);
+
+// AI-8 (re/tasks/combat.md): the computer's monsters against a human who plays by a seeded script, on the combat
+// screen (Case::aiType): every creature type a wandering monster can be, two battles each (H3_FULL: all 282; the
+// sample: every 47th case, six battles; H3_AI8_STRIDE / H3_AI8_FROM select other strides).
+// The state, the RNG, the screen and the host effects after every step (the E2E checker), the whole game after the
+// battle. H3_AI8_ONLY=<k> runs case k alone.
+TEST(Diff_E2EAiBattles) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (!fs::exists(fs::path(test::OriginalDir()) / "Data" / "H3bitmap.lod")) SKIP("no game data");
+    CaseChildren children;
+    CHECK(children.ok);
+    if (!children.ok) return;
+    const size_t count = AiBattleCount();
+    const size_t stride = test::Full() ? 1 : size_t(std::max(1, std::atoi(Env("H3_AI8_STRIDE").empty() ? "47" : Env("H3_AI8_STRIDE").c_str())));
+    const bool only = !Env("H3_AI8_ONLY").empty();
+    const size_t from = only ? size_t(std::atoi(Env("H3_AI8_ONLY").c_str())) : size_t(std::atoi(Env("H3_AI8_FROM").c_str()));
+    std::vector<size_t> ks;
+    for (size_t k = only ? from : from % stride; k < count; k += stride) {
+        if (only && k != from) break;
+        ks.push_back(k);
+    }
+    // AI-12's finding, always in the sample: k 91, the ogre mage (type 91) casting Bloodlust - its shot sample
+    // ("ogrmshot.82m", army::loadResources GOG 0x43d9f0) before the spell's own.
+    if (!only && stride > 1 && std::find(ks.begin(), ks.end(), size_t(91)) == ks.end()) ks.push_back(91);
+    int failed = 0, run = 0;
+    size_t item = 0;  // the selected cases' running number: the suite runner's parts split them evenly
+    for (const size_t k : ks) {
+        if (!test::InPart(item++)) continue;
+        const Case c = AiBattleCase(k);
+        const std::string label = "type " + std::to_string(c.aiType) + ", seed " + std::to_string(c.scriptSeed);
+        ++run;
+        if (children.Run(kAiBattleBase + k, label.c_str()) != 0) ++failed;
+    }
+    std::printf("  %d battles, %d failed\n", run, failed);
+    CHECK_EQ(failed, 0);
+}
+
+TEST_PARTS(Diff_E2EAiBattles);

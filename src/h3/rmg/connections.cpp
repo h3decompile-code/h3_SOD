@@ -485,7 +485,7 @@ void Generator::OpenConnectionPath(MapPosition position, bool narrow) {
                 }
         }
         position = previous;
-        c = &Walk(position);
+        c = &Walk(position, "connection path");
     }
 }
 
@@ -1116,7 +1116,7 @@ void Generator::PrepareJunctionZone(Zone& zone) {
         MapPosition previous{from.x, from.y, level};
         while (c->cost > 0) {
             previous = {c->previousX, c->previousY, c->previousZ};
-            c = &Walk(previous);
+            c = &Walk(previous, "junction entrance");
         }
         ConnectJunctionEntrance(from, {previous.x, previous.y}, zone);
         FloodConnectionCosts({from.x, from.y, level}, false);

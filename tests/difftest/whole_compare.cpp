@@ -14,6 +14,7 @@
 #include "h3/game/hero_state.h"
 #include "h3/game/town_state.h"
 #include "h3/map/h3m_randomize.h"
+#include "h3/mod/options.h"
 #include "h3/play/game_state.h"
 
 namespace wholecmp {
@@ -26,6 +27,45 @@ using h3mtest::VcStr;
 namespace {
 
 // ---- The layout table ----
+
+// Regions given back by CompareGame after a comparison (Recycle): a new region takes one, so its key and vectors
+// keep their storage instead of a fresh allocation per region and comparison (thousands of comparisons per test).
+// Per thread; only the storage is reused, every field is set again (reason cleared: allocated on its first use).
+std::vector<Region>& SparePool() {
+    thread_local std::vector<Region>* const p = new std::vector<Region>;
+    return *p;
+}
+// Only small regions are kept (a region takes any spare one, so a kept large buffer would sit in a small region
+// and the next large region would allocate again: memory grows), at most kSpareBytes in all; the large ones go
+// back to the heap (the test exe's large-block cache, redzone.cpp).
+constexpr size_t kSpareMax = 4096, kSpareBytes = size_t(64) << 20;
+size_t& SpareBytes() {
+    thread_local size_t n = 0;
+    return n;
+}
+size_t Footprint(const Region& r) {
+    return r.key.capacity() + r.bytes.capacity() + r.ignore.capacity() + 2 * r.reason.capacity();
+}
+Region SpareRegion() {
+    std::vector<Region>& pool = SparePool();
+    if (pool.empty()) return Region();
+    Region r = std::move(pool.back());
+    pool.pop_back();
+    SpareBytes() -= Footprint(r);
+    r.reason.clear();
+    return r;
+}
+void Recycle(Flat& f) {
+    std::vector<Region>& pool = SparePool();
+    for (Region& r : f.regions) {
+        const size_t n = Footprint(r);
+        if (r.bytes.capacity() > kSpareMax || r.reason.capacity() > kSpareMax || SpareBytes() + n > kSpareBytes) continue;
+        SpareBytes() += n;
+        pool.push_back(std::move(r));
+    }
+    f.regions.clear();
+    f.index.clear();
+}
 
 class Flattener;
 using CustomFn = void (*)(Flattener& f, size_t region, size_t at, const uint8_t* slot, const std::string& key);
@@ -95,9 +135,27 @@ std::vector<std::string>& ReasonList() {
     static std::vector<std::string> r{""};
     return r;
 }
+// Region::reason is allocated with its first ignored byte (most regions have none: zero-filling it was ~5% of the
+// visit tests' time).
+void SetReason(Region& r, size_t at, uint16_t id) {
+    if (r.reason.empty()) r.reason.assign(r.bytes.size(), 0);
+    r.reason[at] = id;
+}
+
 uint16_t ReasonId(const char* text) {
-    static std::map<const char*, uint16_t> byPointer;  // the reasons are literals: by address first
+    // The reasons are literals: by address first, the last few in a small cache (Ignore runs per field of every
+    // record; the map lookup alone was ~5% of the visit tests' time).
+    static const char* lastText[8] = {};
+    static uint16_t lastId[8] = {};
+    const size_t slot = (uintptr_t(text) >> 3) & 7;
+    if (lastText[slot] == text) return lastId[slot];
+    static std::map<const char*, uint16_t> byPointer;
     auto p = byPointer.find(text);
+    if (p != byPointer.end()) {
+        lastText[slot] = text;
+        lastId[slot] = p->second;
+        return p->second;
+    }
     if (p != byPointer.end()) return p->second;
     static std::map<std::string, uint16_t> ids;
     auto it = ids.find(text);
@@ -157,13 +215,17 @@ bool NeedsKeys(const Layout& l);
 // One side's flattening.
 class Flattener {
 public:
-    Flattener(Flat& out, const uint8_t* game, const uint8_t* objects) : out_(out), game_(game), objects_(objects) {}
+    // bytesOnly: the regions' bytes and keys only, no exceptions (FlattenOurs' second layout, read for its bytes).
+    Flattener(Flat& out, const uint8_t* game, const uint8_t* objects, bool bytesOnly = false)
+        : out_(out), game_(game), objects_(objects), bytesOnly_(bytesOnly) {}
 
     const uint8_t* Game() const { return game_; }
     const uint8_t* Objects() const { return objects_ ? objects_ : Ptr(game_ + 0x1fb70 + 0x10 + 4); }
+    // The objects' vector's end on the image's side (null for a side laid out by the test: its pointers are valid).
+    const uint8_t* ObjectsEnd() const { return objects_ ? nullptr : Ptr(game_ + 0x1fb70 + 0x10 + 8); }
 
     size_t NewRegion(const std::string& key, const Layout* l, uint32_t elem, const uint8_t* src, size_t n) {
-        Region r;
+        Region r = SpareRegion();
         r.key = key;
         r.layout = l;
         r.elemSize = elem;
@@ -189,11 +251,11 @@ public:
                 return NewRegion(key + " (" + t + ")", nullptr, 0, nullptr, 0);
             }
         }
-        r.ignore.assign(n, 0);
-        r.reason.assign(n, 0);
-        if (readable < n) {
+        if (!bytesOnly_) r.ignore.assign(n, 0);
+        else r.ignore.clear();
+        if (readable < n && !bytesOnly_) {
             const uint16_t id = ReasonId(kPastReadable);
-            for (size_t k = readable; k < n; ++k) r.ignore[k] = 0xff, r.reason[k] = id;
+            for (size_t k = readable; k < n; ++k) r.ignore[k] = 0xff, SetReason(r, k, id);
         }
         out_.index[key] = out_.regions.size();
         out_.regions.push_back(std::move(r));
@@ -218,8 +280,8 @@ public:
         for (const Field& f : l.fields) {
             const size_t at = base + f.off;
             const uint8_t* slot = rec + f.off;
-            const bool named = f.kind != Kind::kSkip && f.kind != Kind::kMask && f.kind != Kind::kName;
-            const std::string sub = named ? key + "." + f.name : std::string();
+            // The field's key, built only where a region is named after it.
+            auto sub = [&] { return key + "." + f.name; };
             switch (f.kind) {
             case Kind::kSkip: Ignore(r, at, f.size, 0xff, f.reason); break;
             case Kind::kMask:
@@ -229,7 +291,7 @@ public:
             case Kind::kString: {
                 const std::string s = SafeStr(slot);
                 Container(r, at, uint32_t(s.size()));
-                if (!s.empty()) NewRegion(sub, nullptr, 0, reinterpret_cast<const uint8_t*>(s.data()), s.size());
+                if (!s.empty()) NewRegion(sub(), nullptr, 0, reinterpret_cast<const uint8_t*>(s.data()), s.size());
                 break;
             }
             case Kind::kVector: {
@@ -237,31 +299,36 @@ public:
                 const uint8_t* b = Ptr(slot + 4);
                 const size_t n = b ? size_t(Ptr(slot + 8) - b) / elem : 0;
                 Container(r, at, uint32_t(n));
-                if (n) Records(sub, f.sub, elem, b, n);
+                if (n) Records(sub(), f.sub, elem, b, n);
                 break;
             }
             case Kind::kObject: {
                 const uint8_t* p = Ptr(slot);
                 Put32(r, at, p ? 1u : 0u);
                 Ignore(r, at, 4, 0xfe, kPointer);
-                if (p) Records(sub, f.sub, 0, p, 1, true);
+                if (p) Records(sub(), f.sub, 0, p, 1, true);
                 break;
             }
-            case Kind::kArray:
+            case Kind::kArray: {
+                const std::string prefix = sub() + "[";
                 for (uint32_t i = 0; i < f.count; ++i)
-                    Apply(r, at + i * f.sub->size, slot + i * f.sub->size, *f.sub, sub + "[" + std::to_string(i) + "]");
+                    Apply(r, at + i * f.sub->size, slot + i * f.sub->size, *f.sub, prefix + std::to_string(i) + "]");
                 break;
-            case Kind::kCustom: f.fn(*this, r, at, slot, sub); break;
+            }
+            case Kind::kCustom: f.fn(*this, r, at, slot, sub()); break;
             }
         }
         if (l.post) l.post(*this, r, base, rec);
     }
 
     void Ignore(size_t r, size_t at, size_t n, uint8_t bits, const char* why) {
+        if (!bits || bytesOnly_) return;
         Region& g = out_.regions[r];
+        const size_t end = at + n < g.bytes.size() ? at + n : g.bytes.size();
+        if (at >= end) return;
         const uint16_t id = ReasonId(why);
-        for (size_t k = at; k < at + n && k < g.bytes.size(); ++k) {
-            if (!bits) continue;
+        SetReason(g, at, id);  // allocates the reasons with the first ignored byte
+        for (size_t k = at; k < end; ++k) {
             g.ignore[k] |= bits;
             g.reason[k] = id;
         }
@@ -285,6 +352,7 @@ private:
     Flat& out_;
     const uint8_t* game_;
     const uint8_t* objects_;
+    bool bytesOnly_;
 };
 
 // ---- Custom fields ----
@@ -294,6 +362,17 @@ void ObjectIndex(Flattener& f, size_t r, size_t at, const uint8_t* slot, const s
     const uint8_t* p = Ptr(slot);
     const uint8_t* b = f.Objects();
     f.Put32(r, at, p && b ? uint32_t(int32_t((p - b) / 0xc)) : 0xffffffffu);
+}
+// A random dwelling's or a placeholder's CObject*: read by newMap only (resolveRandomDwellings, the placeholders'
+// heroes). Once the objects' vector grew past its capacity (a dug hole's object), the original's pointer is left into
+// the freed block - never read again; its index here would be garbage (parity P2 finding F13, case 47).
+void ResolvedObjectIndex(Flattener& f, size_t r, size_t at, const uint8_t* slot, const std::string& key) {
+    ObjectIndex(f, r, at, slot, key);
+    const uint8_t* p = Ptr(slot);
+    const uint8_t* b = f.Objects();
+    const uint8_t* e = f.ObjectsEnd();
+    if (p && b && e && (p < b || p >= e))
+        f.Ignore(r, at, 4, 0xff, "a pointer into the objects' vector newMap read and its growth left dangling");
 }
 
 // NewfullMap's cells: (underground ? 2 : 1) · size² records.
@@ -600,11 +679,12 @@ const Layout& TownEventLayout() {
     return l;
 }
 const Layout& PlaceholderLayout() {
-    static const Layout l{"placeholder", 0x10, {Custom(0, 4, "object", &ObjectIndex)}, &PlaceholderPost};
+    static const Layout l{"placeholder", 0x10, {Custom(0, 4, "object", &ResolvedObjectIndex)}, &PlaceholderPost};
     return l;
 }
 const Layout& RandomDwellingLayout() {
-    static const Layout l{"randomDwelling", 0x10, {Custom(0x0c, 4, "object", &ObjectIndex)}, &RandomDwellingPost};
+    static const Layout l{"randomDwelling", 0x10, {Custom(0x0c, 4, "object", &ResolvedObjectIndex)},
+                          &RandomDwellingPost};
     return l;
 }
 const Layout& FullMapLayout() {
@@ -765,7 +845,7 @@ void Append(std::vector<uint8_t>& b, const T& v) {
     b.insert(b.end(), p, p + sizeof(T));
 }
 
-void OurGlobals(Flat& out, const h3::play::GameState& st, const uint8_t* g) {
+void OurGlobals(Flat& out, const h3::play::GameState& st, const uint8_t* g, bool bytesOnly) {
     const h3::map::NewMapGame& m = st.game;
     std::vector<uint8_t> b;
     Append(b, st.currentPlayer);
@@ -783,7 +863,7 @@ void OurGlobals(Flat& out, const h3::play::GameState& st, const uint8_t* g) {
     Append(b, int32_t(m.newMapFlag ? 1 : 0));
     Append(b, m.start.lobbyHeroes);
     Append(b, m.lobbyBonus);
-    Flattener f(out, g, nullptr);
+    Flattener f(out, g, nullptr, bytesOnly);
     f.NewRegion("globals", &GlobalsLayout(), 0, b.data(), b.size());
     const std::vector<uint8_t>& v = m.map.map.body.tileVision;
     if (!v.empty()) f.NewRegion("globals.tileVision", nullptr, 2, v.data(), v.size());
@@ -988,6 +1068,13 @@ bool Skipped(const std::string& key, const Options& o) {
     return false;
 }
 
+// 8 bytes at p (unaligned).
+uint64_t Load8(const uint8_t* p) {
+    uint64_t v;
+    std::memcpy(&v, p, 8);
+    return v;
+}
+
 // Differences of one region pair (a, b: the same key) into out; contiguous bytes are one difference.
 void DiffRegion(const Region& a, const Region& b, const Region* a0, const Region* b0, std::vector<std::string>& out,
                 size_t& total) {
@@ -999,6 +1086,10 @@ void DiffRegion(const Region& a, const Region& b, const Region* a0, const Region
             out.push_back(a.key + ": size " + std::to_string(a.bytes.size()) + " / " + std::to_string(b.bytes.size()));
     }
     for (size_t i = 0; i < n;) {
+        // 8 bytes at a time while nothing compared differs (a region with ignored bytes that differ, the cells').
+        while (i + 8 <= n && ((Load8(&a.bytes[i]) ^ Load8(&b.bytes[i])) & ~(Load8(&a.ignore[i]) | Load8(&b.ignore[i]))) == 0)
+            i += 8;
+        if (i >= n) break;
         const uint8_t keep = uint8_t(~(a.ignore[i] | b.ignore[i]));
         bool differs = ((a.bytes[i] ^ b.bytes[i]) & keep) != 0;
         if (differs && a0 && b0) {  // changes only: both unchanged is no difference
@@ -1038,8 +1129,14 @@ size_t Flat::Bytes() const {
 }
 size_t Flat::Ignored() const {
     size_t n = 0;
-    for (const Region& r : regions)
-        for (uint8_t b : r.ignore) n += b == 0xff;
+    for (const Region& r : regions) {
+        const size_t m = r.ignore.size();
+        size_t i = 0;
+        for (; i + 8 <= m; i += 8)
+            if (Load8(&r.ignore[i]))  // most bytes are compared (0): 8 at a time
+                for (size_t k = i; k < i + 8; ++k) n += r.ignore[k] == 0xff;
+        for (; i < m; ++i) n += r.ignore[i] == 0xff;
+    }
     return n;
 }
 
@@ -1053,20 +1150,28 @@ Flat FlattenImage(const uint8_t* g, const Options& o) {
 
 Flat FlattenOurs(const h3::play::GameState& st, const Options& o, std::string* why) {
     Flat out;
-    h3::save::SaveGameState s;
+    // One saved game per thread, assigned whole by ToSaveState (s = st.rest first): its map's cells keep their
+    // storage from the last comparison instead of a fresh allocation per cell.
+    thread_local h3::save::SaveGameState* const kSaved = new h3::save::SaveGameState;
+    h3::save::SaveGameState& s = *kSaved;
     std::unique_ptr<Timer> tm = std::make_unique<Timer>(2);
     if (!h3::play::ToSaveState(st, s)) {
         if (why) *why = "our state does not convert (ToSaveState)";
         return out;
     }
     if (o.setupOptions) std::memcpy(s.setupOptions.data(), o.setupOptions, s.setupOptions.size());
+    // With SoD_SP loaded the image's live events carry what its save hook appended and dropped (ours models it in
+    // the session, outside the state).
+    if (h3::mod::SodSpLoaded()) h3::save::SodSpApplyLiveEvents(s, h3::mod::SodSpSessionState());
     // Laid out twice, over memory holding 0x00 and 0xff: a byte that differs is one the mapping does not write.
+    // The second layout is read for its bytes only (the mask below), so it is flattened without the exceptions.
     auto lay = [&](uint8_t fill, Flat& into) {
         savetest::ImageGame ig(s, fill);
         PutUnsaved(ig, st, s);
-        Flattener f(into, ig.Game(), nullptr);
+        const bool bytesOnly = &into != &out;
+        Flattener f(into, ig.Game(), nullptr, bytesOnly);
         f.Records("game", &GameLayout(), 0, ig.Game(), 1, true);
-        if (o.globals) OurGlobals(into, st, ig.Game());
+        if (o.globals) OurGlobals(into, st, ig.Game(), bytesOnly);
     };
     tm.reset();
     Flat other;
@@ -1081,23 +1186,34 @@ Flat FlattenOurs(const h3::play::GameState& st, const Options& o, std::string* w
         if (it == other.index.end()) continue;
         const Region& b = other.regions[it->second];
         if (r.bytes == b.bytes) continue;
-        for (size_t i = 0; i < r.bytes.size() && i < b.bytes.size(); ++i)
+        const size_t n = r.bytes.size() < b.bytes.size() ? r.bytes.size() : b.bytes.size();
+        for (size_t i = 0; i < n; ++i) {
+            while (i + 8 <= n && Load8(&r.bytes[i]) == Load8(&b.bytes[i])) i += 8;  // 8 equal bytes at a time
+            if (i >= n) break;
             if (r.bytes[i] != b.bytes[i] && r.ignore[i] != 0xff) {
                 if (g_histogram) NoteUnheld(r, i);
                 r.ignore[i] = 0xff;
-                r.reason[i] = id;
+                SetReason(r, i, id);
             }
+        }
     }
+    Recycle(other);
     return out;
 }
 
 Flat FlattenOurs(const h3::map::NewMapGame& game, const uint8_t* g, int32_t currentPlayer, uint8_t g69955c,
                  const Options& o, std::string* why) {
-    auto st = std::make_unique<h3::play::GameState>();
+    // One state per thread: `game` assigned whole (the cells' vectors keep their storage), the rest fresh as before.
+    thread_local h3::play::GameState* const kState = new h3::play::GameState;
+    h3::play::GameState* const st = kState;
     {
         Timer t(0);
         st->game = game;
     }
+    st->rest = h3::save::SaveGameState();
+    st->gameOver = 0;
+    st->defeatedAllPlayers = 0;
+    st->normalVictory = 0;
     {
         Timer t(1);
         savetest::ReadImageGame(g, st->rest);
@@ -1173,26 +1289,46 @@ std::string CompareChanges(const Flat& imageBefore, const Flat& imageAfter, cons
 
 std::string CompareGame(const uint8_t* g, const h3::play::GameState& st, const Options& o) {
     std::string why;
-    const Flat ours = FlattenOurs(st, o, &why);
-    if (!why.empty()) return why;
-    return Compare(FlattenImage(g, o), ours, o);
+    Flat ours = FlattenOurs(st, o, &why);
+    if (!why.empty()) {
+        Recycle(ours);
+        return why;
+    }
+    Flat image = FlattenImage(g, o);
+    std::string d = Compare(image, ours, o);
+    Recycle(image);
+    Recycle(ours);
+    return d;
 }
 
 std::string CompareGame(const uint8_t* g, const h3::map::NewMapGame& game, int32_t currentPlayer, uint8_t g69955c,
                         const Options& o) {
     std::string why;
-    const Flat ours = FlattenOurs(game, g, currentPlayer, g69955c, o, &why);
-    if (!why.empty()) return why;
+    Flat ours = FlattenOurs(game, g, currentPlayer, g69955c, o, &why);
+    if (!why.empty()) {
+        Recycle(ours);
+        return why;
+    }
     Flat image;
     {
         Timer t(5);
         image = FlattenImage(g, o);
     }
     Timer t(6);
-    return Compare(image, ours, o);
+    std::string d = Compare(image, ours, o);
+    Recycle(image);
+    Recycle(ours);
+    return d;
 }
 
 Stats& Counters() { return g_stats; }
+
+std::vector<std::pair<uint8_t*, size_t>> ImageGlobalSpans() {
+    std::vector<std::pair<uint8_t*, size_t>> v;
+    for (const Global& x : kGlobals) v.push_back({const_cast<uint8_t*>(At<uint8_t>(x.addr)), x.size});
+    v.push_back({const_cast<uint8_t*>(At<uint8_t>(kTileVision)), 4});
+    return v;
+}
 
 void PrintTimes() {
     for (int i = 0; i < 8; ++i) std::printf("[whole] %-14s %8.2f s\n", kPhases[i], g_time[i]);

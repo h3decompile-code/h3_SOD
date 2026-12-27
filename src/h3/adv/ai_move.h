@@ -13,8 +13,9 @@
 //  - philAI's moveHero 0x5267b0 (ENG 0x526c90) and moveHero 0x5261f0 (ENG 0x5266d0) with the inlined markShipyards and
 //    clearShipyards, determineHeroToMove 0x526a90 (ENG 0x526f70), philAI::doAI 0x525e80 (ENG 0x526360) with the
 //    inlined moveAllHeroes (twice) and incrementHourGlass, type_AI_player::resetMagusHutValue 0x429ab0.
-// The adventure window's calls (animateBottomView, checkDoMain), the mouse (hidePointer, restoreMouse, showPointer) and
-// the sound do nothing here; g_completeDrawEnabled is set as moveHero does (MoveWorld::context). The adventure manager's side
+// The adventure window's animateBottomView goes to the host (DestinationWorld::animateBottomView); checkDoMain and the
+// sound do nothing here; the mouse goes through
+// MoveWorld's pointer hooks (BT2-A2 / BT2-B2); g_completeDrawEnabled is set as moveHero does (MoveWorld::context). The adventure manager's side
 // of the moves — the hero's step, the events, the spells' effects, the hero context — is not ported yet: AdvMoveHost.
 #include <array>
 #include <cstdint>
@@ -70,9 +71,25 @@ struct MoveWorld {
     // (g_completeDrawEnabled); null: not modelled.
     HeroContextWorld* context = nullptr;
     int32_t gameOver = 0;          // g_gameOver [0x6972b8] (ENG 0x697308); the host's functions may set it
+    // The same flag where the turn's checkEndGame writes it (the victory context's): a battle or a visit of this turn
+    // that ends the game stops the computer's heroes at once. Null: gameOver alone.
+    const int32_t* endedByCheck = nullptr;
+    bool GameOver() const { return gameOver != 0 || (endedByCheck && *endedByCheck != 0); }
+    // The mouse manager (BT2-A2 / BT2-B2): pointerVisible is mouseManager::isVis (its +0x68 is 0); hidePointer (GOG
+    // 0x50d540) and showPointer(0) (GOG 0x50d5b0) are called with g_completeDrawEnabled set to 1 for the call
+    // (attemptStep's inlined considerHidingMouse, moveHero's inlined restoreMouse). Unset pointerVisible: a hidden
+    // pointer (both arms skip their calls).
+    std::function<bool()> pointerVisible;
+    std::function<void()> hidePointer, showPointer;
+    // doAI's showPointer(1) GOG 0x50d5b0 at its end (also after a game over). Unset: nothing (ADV-F44).
+    std::function<void()> turnEndPointer;
     int32_t limitPlayer = 0;       // [0x6994f0] (ENG 0x699540): 0, or the only player doAI moves
     uint8_t goSolo = 0;            // [0x691209] (ENG 0x691259)
     int32_t aiHeroMoveActive = 0;  // [0x69ccd4] (ENG 0x69cd20): written by moveHero
+    // AI-01: the inner moveHero's HeroDestination (its stack slot [EBP-0x28], GOG 0x5267b0) as the previous inner
+    // moveHero of this doAI left it: the original sets only its x to -1 (an OR of the x field), so with no destination chosen
+    // aiChooseDestination writes the leftover's z to the hero's target. Kept across the doAI calls (the same stack depth).
+    uint32_t lastDestinationPoint = kPointXMask;
     int32_t hourGlass = 0;         // [0x691684] (ENG 0x6916d4): incrementHourGlass' counter
     // doAI's danger map comes from new long[] and is cleared only when a hero other than the current one moves: a
     // move of the current hero before that reads uninitialized memory (refused).
@@ -80,6 +97,11 @@ struct MoveWorld {
     // h3_game (not the diff tests): play on with that memory as zeros instead of refusing (a computer whose current
     // hero survived a save and moves first after the load).
     bool zeroUninitializedDanger = false;
+    // ADV-F43: new long[]'s contents (what the heap left in the block: any value is the original's), asked once per
+    // doAI before its first move; filled into the danger map and taken as initialized. Unset: the two flags above. The
+    // E2E stand gives the image's own block (a hot-seat save loaded on a computer's turn: open's setHeroContext makes
+    // m_heroes[0] the current hero, so it moves with that memory and no aiMarkDangerZones).
+    std::function<bool(std::vector<int32_t>& dangerZones)> uninitializedDanger;
     // The valuation worlds keep copies of the players' resources and the magus hut values: called after a move bought
     // a building or a boat or changed a magus hut value.
     std::function<void()> playersChanged;
@@ -187,6 +209,12 @@ int DetermineHeroToMove(MoveWorld& w, int32_t player, uint8_t& isLastHero, int& 
 // type_AI_player::endTurn. Each returns 0 or kNotReproduced.
 struct AiTurnSteps {
     std::function<int()> startTurn, turnVars, endTurn;
+    // pollSound GOG 0x4ed490: doAI's first call (the host's sound poll: timers, colour cycling, the network's poll).
+    // Unset: none.
+    std::function<void()> pollSound;
+    // advManager::updBottomView(0, 1, 1) GOG 0x415de0 at doAI's start, before the game-over check (the host's: the
+    // computer's turn view replaces a human's new-turn view). Unset: none.
+    std::function<void()> bottomView;
 };
 
 // philAI::doAI(player): unless the game is over or another player is the limit: startTurn, getTurnAIVars,

@@ -156,7 +156,8 @@ constexpr int32_t kMessageKeyDown = 1, kMessageLeftDown = 8, kMessageRightDown =
 
 bool VideoPlayer::UseSmacker(int32_t id) const {
     const VideoDescriptor& d = kVideoDescriptorTable[size_t(id)];
-    return !d.useBink || !g_.binkVideo ||
+    // UI.HiRezCore: `xor eax, eax` where the setting is read (ENG 0x5975f5, 0x597888): the Smacker version always.
+    return !d.useBink || !g_.binkVideo || g_.hdScreens ||
            (id == kVideoStateGated && g_.videoGameState != 2 && g_.videoGameState != 3);
 }
 
@@ -327,8 +328,9 @@ bool VideoPlayer::Playing() const {
     return false;
 }
 
-// videoDrawRects GOG 0x5979d0: the decoded frame's dirty rectangles merged into one screen update (the merge compares
-// the unsigned Smacker rects as unsigned, and moves x / y before the extents as the original does); Bink's id 0x1d
+// videoDrawRects GOG 0x5979d0: the decoded frame's dirty rectangles merged into one screen update (the merge keeps the
+// Smacker rects as signed ints and compares signed - JGE 0x597a5b / 0x597a6a, JLE 0x597a7d / 0x597a96, CV-F02 - with
+// the sums wrapping, and moves x / y before the extents as the original does); Bink's id 0x1d
 // blits the whole back surface instead. Both "needs update" flags cleared.
 void VideoPlayer::DrawRects() {
     if ((s_.smack.smack || s_.smack.smack2) && !s_.smack.paused) {
@@ -338,10 +340,13 @@ void VideoPlayer::DrawRects() {
         int32_t w = int32_t(v.lastRectW), h = int32_t(v.lastRectH), x = int32_t(v.lastRectX), y = int32_t(v.lastRectY);
         while (api_.SmackToBufferRect(smk, s_.smack.bufferFlags)) {
             v = api_.Smack(smk);
-            if (v.lastRectX < uint32_t(x)) x = int32_t(v.lastRectX);
-            if (v.lastRectY < uint32_t(y)) y = int32_t(v.lastRectY);
-            if (v.lastRectW + v.lastRectX > uint32_t(w + x)) w = int32_t(v.lastRectW + v.lastRectX - uint32_t(x));
-            if (v.lastRectH + v.lastRectY > uint32_t(h + y)) h = int32_t(v.lastRectH + v.lastRectY - uint32_t(y));
+            auto sum = [](uint32_t a, int32_t b) { return int32_t(a + uint32_t(b)); };  // 32-bit wrap
+            if (int32_t(v.lastRectX) < x) x = int32_t(v.lastRectX);
+            if (int32_t(v.lastRectY) < y) y = int32_t(v.lastRectY);
+            if (sum(v.lastRectW, int32_t(v.lastRectX)) > sum(uint32_t(w), x))
+                w = int32_t(v.lastRectW + v.lastRectX - uint32_t(x));
+            if (sum(v.lastRectH, int32_t(v.lastRectY)) > sum(uint32_t(h), y))
+                h = int32_t(v.lastRectH + v.lastRectY - uint32_t(y));
         }
         host_.UpdateScreen(x, y, w, h);
     } else if ((s_.bink.bink || s_.bink.bink2) && !s_.bink.paused) {
@@ -403,7 +408,9 @@ bool VideoPlayer::OpenSmacker(int32_t id, int32_t x, int32_t y, int32_t w, int32
                               bool advance) {
     if (!Tabled(id)) return false;
     s_.smackSound = !g_.noSound && g_.soundDriver && g_.soundVolume ? 1 : 0;
-    Close();  // videoClose inlined, with videoResume's videoSoundOnOff GOG 0x5971b0
+    // GOG inlines videoClose here, with videoResume and its sound switch:
+    // covers: videoSoundOnOff GOG 0x5971b0 via Close -> Resume -> SoundOnOff
+    Close();
     api_.SmackUseMmx(1);
     const uint32_t trackMask = s_.smackSound ? kSmackTracks : 0;
     const uint32_t videoMode = kVideoDescriptorTable[s_.smackNum].noFrameSkip ? kSmackPreloadAll : 0;
@@ -484,7 +491,7 @@ void VideoPlayer::NextSmackerFrame() {
         if (kVideoDescriptorTable[size_t(s_.smack.id)].fadeOnAbort)
             host_.FadeScreen(1, 4, 0);
         else
-            host_.UpdateScreen(0, 0, 800, 600);
+            host_.UpdateWholeScreen();
         return;
     }
     if (s_.smackUpdateScreen) DrawRects();

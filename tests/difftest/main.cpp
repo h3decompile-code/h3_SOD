@@ -6,24 +6,38 @@
 #include <crtdbg.h>
 
 #include <algorithm>
+#include <cctype>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "difftest/coverage.h"
+#include "difftest/e2e_human.h"
 #include "difftest/leak_trace.h"
 #include "difftest/whole_compare.h"
+#include "h3/core/refusal.h"
+#include "h3/game/spells.h"
+#include "h3/game/town_past.h"
+#include "h3/res/exe_image.h"
 #include "difftest/ref_image.h"
+#include "difftest/rng_trace.h"
+#include "difftest/ui_stand.h"
+#include "h3/res/loader.h"
+#include "h3/res/def.h"
 #include "test.h"
 
-// h3_difftest [--gog|--rus|--eng] [filter]: compares the implementation with the game exe's functions on the same
-// inputs. --gog (default): the reference, the original English HEROES3.EXE (H3_GOG_EXE, by default
+// h3_difftest [--gog|--rus|--eng] [--list|--stdin] [filter]: compares the implementation with the game exe's functions
+// on the same inputs. --gog (default): the reference, the original English HEROES3.EXE (H3_GOG_EXE, by default
 // Reference\GOG_Complete\Heroes3_GOG_Complete.exe); --rus: the second reference Original\Heroes3.exe; --eng: the exe HD
 // Mod regenerates (Original\_HD3_Data\Heroes3.exe).
+// --list prints the selected tests' names and exits; --stdin runs the tests named on standard input, one per line
+// (tools/scripts/run_suite.py feeds its workers this way).
 namespace sbhcheck {
 void Install();
 }  // namespace sbhcheck
@@ -324,7 +338,14 @@ bool ImageFrameFirst() {
     return false;
 }
 LONG CALLBACK ReportImageFault(EXCEPTION_POINTERS* e) {
+    // At most 20 reports per test (it was 20 per process: an earlier test's caught faults used them up, and a later
+    // test that died in the image - whose SEH frames the OS refuses, so the crash filter never runs - left no trace).
     static int reported = 0;
+    static const char* reportedIn = nullptr;
+    if (test::Current().name != reportedIn) {
+        reportedIn = test::Current().name;
+        reported = 0;
+    }
     const DWORD code = e->ExceptionRecord->ExceptionCode;
     const uint32_t eip = e->ContextRecord->Eip;
     if (code == 0xE06D7363 || code == 0x80000003 || code == 0x80000004 || reported >= 20 || t_inLogException)
@@ -355,6 +376,35 @@ LONG CALLBACK ReportImageFault(EXCEPTION_POINTERS* e) {
     const CONTEXT* c = e->ContextRecord;
     std::fprintf(stderr, "\n[image fault]   eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx ebp %08lx\n", c->Eax,
                  c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp);
+    // H3_FAULT_PEEK=<address>,<address>...: the dwords there (addresses as they are, GOG), and the 32 dwords on top
+    // of the stack (a probe for what an earlier step left behind).
+    if (const char* peek = std::getenv("H3_FAULT_PEEK")) {
+        std::fprintf(stderr, "[image fault]   peek:");
+        for (const char* p = peek; *p;) {
+            char* end = nullptr;
+            const uint32_t at = uint32_t(std::strtoul(p, &end, 16));
+            if (end == p) break;
+            uint32_t v = 0;
+            __try {
+                v = *reinterpret_cast<const uint32_t*>(uintptr_t(at));
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                v = 0xdeaddead;
+            }
+            std::fprintf(stderr, " [%08x]=%08x", at, v);
+            p = *end == ',' ? end + 1 : end;
+        }
+        std::fprintf(stderr, "\n[image fault]   stack:");
+        for (int k = 0; k < 32; ++k) {
+            uint32_t v = 0;
+            __try {
+                v = reinterpret_cast<const uint32_t*>(uintptr_t(c->Esp))[k];
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                break;
+            }
+            std::fprintf(stderr, " %08x", v);
+        }
+        std::fprintf(stderr, "\n");
+    }
     std::fflush(stderr);
     t_inLogException = false;
     return EXCEPTION_CONTINUE_SEARCH;
@@ -520,6 +570,109 @@ void CodeCheck(const char* test) {
     }
 }
 
+// H3_WATCH=<ENG address>: a hardware write watch (DR0, 4 bytes) on the image's address; every write is printed with
+// the test, the writer's eip and the return addresses on its stack (a probe for state a test leaves to a later one);
+// H3_WATCH_TEST=<name> prints only that test's writes. H3_WATCH==<address>: that address as it is (a heap block of a
+// run whose allocations repeat, e.g. an image hero's field).
+LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* e) {
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !(e->ContextRecord->Dr6 & 1))
+        return EXCEPTION_CONTINUE_SEARCH;
+    static int shown = 0;
+    // H3_WATCH_TEST=<name>: only the writes during that test are printed (and counted against the 400).
+    static const char* const only = std::getenv("H3_WATCH_TEST");
+    const bool other = only && (!test::Current().name || std::strcmp(only, test::Current().name) != 0);
+    // H3_WATCH_MAX=<n>: at most n lines (400 by default).
+    static const int most = std::getenv("H3_WATCH_MAX") ? std::atoi(std::getenv("H3_WATCH_MAX")) : 400;
+    if (!other && shown++ < most) {
+        std::printf("[watch] %s: eip %08lx", test::Current().name ? test::Current().name : "?", e->ContextRecord->Eip);
+        const uint32_t* sp = reinterpret_cast<const uint32_t*>(uintptr_t(e->ContextRecord->Esp));
+        for (int k = 0; k < 160; ++k)
+            if ((sp[k] >= 0x401000 && sp[k] < 0x640000) || std::getenv("H3_WATCH_RAW")) std::printf(" %08x", sp[k]);
+        if (e->ContextRecord->Eip >= 0x61dd1a && e->ContextRecord->Eip < 0x61dd50) {  // _write_char(ch, FILE*, int*)
+            const uint32_t* f = reinterpret_cast<const uint32_t*>(uintptr_t(sp[3]));
+            std::printf(" [sprintf into %08x:", f[2]);
+            for (int k = 0; k < 160; ++k) std::printf(" %02x", reinterpret_cast<const uint8_t*>(uintptr_t(f[2]))[k]);
+            std::printf("]");
+        }
+        std::printf("\n");
+        std::fflush(stdout);
+    }
+    e->ContextRecord->Dr6 = 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+void InstallWatch() {
+    const char* w = std::getenv("H3_WATCH");
+    if (!w) return;
+    // "=<address>": the address as it is (a heap block of a run whose allocations repeat), not translated.
+    const uint32_t at = w[0] == '=' ? uint32_t(std::strtoul(w + 1, nullptr, 16))
+                                    : ref::GogOf(uint32_t(std::strtoul(w, nullptr, 16)));
+    AddVectoredExceptionHandler(1, &WatchHandler);
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    HANDLE t = GetCurrentThread();
+    GetThreadContext(t, &c);
+    c.Dr0 = at;
+    c.Dr7 = (c.Dr7 & ~0xF0003ul) | 1ul | (1ul << 16) | (3ul << 18);  // L0, write, 4 bytes
+    SetThreadContext(t, &c);
+    std::printf("[watch] on %08x\n", at);
+}
+
+// H3_CACHE_DIFF (diagnostics): after every test, the image's resource cache against the UI stand's (both live as long
+// as the process): the keys only one side holds, and for the pictures both hold (Bitmap816, DEF) a sum of the 565
+// palette's player colors (224..255, which setPlayerColors rewrites in the cached item). Printed when it changes.
+uint32_t PlayerColorSum(const uint16_t* colors) {
+    uint32_t sum = 0;
+    for (int i = 224; i < 256; ++i) sum = sum * 31 + colors[i];
+    return sum;
+}
+std::string RefItemColors(const uint8_t* p) {
+    int32_t type = 0;
+    std::memcpy(&type, p + 0x14, 4);
+    if (type == 0x10) return std::to_string(PlayerColorSum(reinterpret_cast<const uint16_t*>(p + 0x50)));
+    if (type >= 0x40 && type <= 0x49) {  // a DEF (its kind in the low digit)
+        const uint8_t* pal = *reinterpret_cast<const uint8_t* const*>(p + 0x20);
+        if (pal) return std::to_string(PlayerColorSum(reinterpret_cast<const uint16_t*>(pal + 0x1c)));
+    }
+    return "-";
+}
+void CacheDiff(const char* test) {
+    static std::string last;
+    if (!*reinterpret_cast<uint32_t*>(uintptr_t(uint32_t(ref::addr::kResMgr) + 4))) return;
+    uistand::Stand* st = uistand::Built();
+    std::string line;
+    std::set<std::string> seen;
+    for (const ref::RefCacheEntry& e : ref::RefCacheItems()) {
+        const uint8_t* p = static_cast<const uint8_t*>(e.item);
+        std::string key = e.key;
+        for (char& ch : key) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        seen.insert(key);
+        int32_t refs = 0, type = 0;
+        std::memcpy(&refs, p + 0x18, 4);
+        std::memcpy(&type, p + 0x14, 4);
+        h3::res::ResourceItem* mine = st ? st->cache.Find(e.key.c_str()) : nullptr;
+        if (!mine) {
+            line += " image-only:" + key + "(t" + std::to_string(type) + ",r" + std::to_string(refs) + ")";
+            continue;
+        }
+        std::string myColors = "-";
+        if (auto* pcx = dynamic_cast<h3::res::Pcx8Resource*>(mine)) myColors = std::to_string(PlayerColorSum(pcx->pcx.pal16.data()));
+        if (auto* def = dynamic_cast<h3::res::Def*>(mine)) myColors = std::to_string(PlayerColorSum(def->pal16.data()));
+        const std::string refColors = RefItemColors(p);
+        if (refColors != myColors || type != mine->Type())
+            line += " differ:" + key + "(t" + std::to_string(type) + "/" + std::to_string(mine->Type()) + ",r" +
+                    std::to_string(refs) + "/" + std::to_string(mine->Refs()) + ",c" + refColors + "/" + myColors + ")";
+    }
+    if (st)
+        for (const auto& kv : st->cache.Items()) {
+            std::string key = kv.first;
+            for (char& ch : key) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+            if (!seen.count(key)) line += " ours-only:" + key + "(r" + std::to_string(kv.second->Refs()) + ")";
+        }
+    if (line == last) return;
+    last = line;
+    std::printf("[cachediff] after %s:%s\n", test, line.empty() ? " none" : line.c_str());
+}
+
 void HeapProbe(const char* test) {
     static const ref::Addr kNew = {0x617492, 0x616532}, kFree = {0x60b0f0, 0x60a190};
     static const unsigned kSizes[] = {8, 16, 24, 40, 64, 96, 128, 200, 300, 500, 700, 1000};
@@ -612,21 +765,53 @@ void Install() {
 
 constexpr int kSkipCode = 77;  // SKIP_RETURN_CODE in tests/CMakeLists.txt
 
+#if defined(_M_IX86)
+// The x87 stack emptied after a test (main's AfterTest; see there), the control word kept.
+void EmptyX87(const char* name) {
+    uint8_t env[28];
+    __asm {
+        fnstenv env
+        fldenv env
+    }
+    uint16_t cw = 0, sw = 0, tw = 0;
+    std::memcpy(&cw, env, 2);
+    std::memcpy(&sw, env + 4, 2);
+    std::memcpy(&tw, env + 8, 2);
+    if (tw == 0xffff && (sw & 0x3800) == 0) return;  // every register empty, TOP 0
+    int used = 0;
+    for (int r = 0; r < 8; ++r) used += ((tw >> (2 * r)) & 3) != 3;
+    if (std::getenv("H3_FPU_TRACE"))
+        std::printf("[fpu] after %s: %d x87 registers in use (status 0x%04x, tags 0x%04x)\n", name, used, unsigned(sw),
+                    unsigned(tw));
+    __asm {
+        fninit
+        fldcw cw
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     NoDialogs();
-    int code;
-    if (ref::RunInReservedChild(code)) return code;
-    StartWatchdog();
-    std::setvbuf(stdout, nullptr, _IONBF, 0);  // output must not be lost if the reference crashes
     ref::Build build = ref::Build::Gog;
     const char* filter = nullptr;
+    bool list = false, fromStdin = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--rus") build = ref::Build::Rus;
         else if (a == "--eng") build = ref::Build::Eng;
         else if (a == "--gog") build = ref::Build::Gog;
+        else if (a == "--list") list = true;  // the selected tests' names, one per line; nothing is run
+        else if (a == "--stdin") fromStdin = true;  // run the tests named on stdin (test::RunFromStdin)
         else filter = argv[i];
     }
+    if (list) {
+        test::List(filter);
+        return 0;
+    }
+    int code;
+    if (ref::RunInReservedChild(code)) return code;
+    StartWatchdog();
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // output must not be lost if the reference crashes
     const std::string exe = ref::ExePath(build);
     if (std::FILE* f = std::fopen(exe.c_str(), "rb")) {
         std::fclose(f);
@@ -640,12 +825,201 @@ int main(int argc, char** argv) {
         return 2;
     }
     guard::Install();
+    // The spell texts' addresses an unchecked index reads as numbers: the image's own (e2e_human.h).
+    h3::game::SetSpellTextSource(&e2ehuman::ImageSpellText);
+    // QR-F-5 / TH-Q1: the town tables' .data past their rows (a hacked town type 9..127) from the exe file, for every
+    // test (the app registers its own exe the same way).
+    static h3::res::ExeImage townPastExe;
+    static std::unique_ptr<h3::game::ScopedTownPastTables> townPast;
+    if (townPastExe.Open(exe))
+        townPast = std::make_unique<h3::game::ScopedTownPastTables>(townPastExe, ref::ExeFor<h3::game::TownPastTables>());
     if (build == ref::Build::Gog) SilenceImageCrt();
+    if (build == ref::Build::Gog) InstallWatch();
+    // The RNG trace (rng_trace.h): before the code check takes its copy, so the hooks count as the image's code.
+    if (build == ref::Build::Gog && rngtrace::Install()) std::printf("[rng] trace on\n");
     // The image's allocator through trampolines (leak_trace.h): the stand blocks given back after each test; with
     // H3_LEAK_TRACE what each test left, by call site. Not under H3_COVERAGE (its breakpoints sit on the entries).
     const bool imageHeap = build == ref::Build::Gog && !std::getenv("H3_COVERAGE");
     if (imageHeap) leaktrace::Install(std::getenv("H3_LEAK_TRACE") != nullptr);
     if (std::getenv("H3_HEAP_PROBE")) test::AfterTest() = &HeapProbe;
+    // H3_RESTORE_DATA=<file>|<lo>-<hi>,... with H3_RESTORE_DATA_TEST=<name prefix> (diagnostics): before each test so
+    // named, the image's .data bytes in those ranges are put back from an H3_DUMP_DATA file (bisecting which global
+    // earlier tests left changed).
+    if (const char* spec = std::getenv("H3_RESTORE_DATA")) {
+        const char* which = std::getenv("H3_RESTORE_DATA_TEST");
+        const std::string prefix = which ? which : "", all = spec;
+        auto before = test::BeforeTest();
+        test::BeforeTest() = [before, prefix, all](const char* name) {
+            if (before) before(name);
+            if (std::strncmp(name, prefix.c_str(), prefix.size()) != 0) return;
+            const size_t semi = all.find('|');
+            std::vector<uint8_t> data(0x4ee60);
+            if (FILE* f = std::fopen(all.substr(0, semi).c_str(), "rb")) {
+                std::fread(data.data(), 1, data.size(), f);
+                std::fclose(f);
+            }
+            for (size_t at = semi + 1; at < all.size();) {
+                const size_t end = (std::min)(all.find(',', at), all.size());
+                unsigned lo = 0, hi = 0;
+                if (std::sscanf(all.substr(at, end - at).c_str(), "%x-%x", &lo, &hi) == 2 && lo >= 0x65e000 &&
+                    hi <= 0x6ace60 && lo < hi) {
+                    std::memcpy(reinterpret_cast<void*>(uintptr_t(lo)), data.data() + (lo - 0x65e000), hi - lo);
+                    std::printf("[restore] %x-%x\n", lo, hi);
+                }
+                at = end + 1;
+            }
+        };
+    }
+    // H3_DUMP_DATA=<file> with H3_DUMP_DATA_TEST=<name prefix> (diagnostics): before the first test so named, the
+    // image's .data section (GOG 0x65e000..0x6ace60) is written to the file - compare a fresh run with a chain to see
+    // which globals earlier tests left changed.
+    if (const char* file = std::getenv("H3_DUMP_DATA")) {
+        const char* which = std::getenv("H3_DUMP_DATA_TEST");
+        const std::string prefix = which ? which : "", path = file;
+        auto before = test::BeforeTest();
+        test::BeforeTest() = [before, prefix, path](const char* name) {
+            if (before) before(name);
+            static bool done = false;
+            if (done || std::strncmp(name, prefix.c_str(), prefix.size()) != 0) return;
+            done = true;
+            if (FILE* f = std::fopen(path.c_str(), "wb")) {
+                std::fwrite(reinterpret_cast<const void*>(uintptr_t(0x65e000)), 1, 0x4ee60, f);
+                std::fclose(f);
+            }
+        };
+    }
+    // H3_FULL_TESTS=<a,b,...> (diagnostics): the tests whose names begin with one of these run full, the others take
+    // the sample - a long full chain's state for the tests named, reached in a fraction of its time.
+    if (const char* only = std::getenv("H3_FULL_TESTS")) {
+        auto before = test::BeforeTest();
+        const std::string prefixes = only;
+        test::BeforeTest() = [before, prefixes](const char* name) {
+            bool full = false;
+            for (size_t at = 0; at <= prefixes.size();) {
+                const size_t end = std::min(prefixes.find(',', at), prefixes.size());
+                const std::string one = prefixes.substr(at, end - at);
+                if (!one.empty() && std::strncmp(name, one.c_str(), one.size()) == 0) full = true;
+                at = end + 1;
+            }
+            _putenv_s("H3_FULL", full ? "1" : "0");
+            if (before) before(name);
+        };
+    }
+    // H3_SHOTS_TESTS=<a,b,...> (diagnostics): H3_BLIT_SHOTS on for the tests whose names begin with one of these only.
+    if (const char* only = std::getenv("H3_SHOTS_TESTS")) {
+        auto before = test::BeforeTest();
+        const std::string prefixes = only;
+        test::BeforeTest() = [before, prefixes](const char* name) {
+            bool on = false;
+            for (size_t at = 0; at <= prefixes.size();) {
+                const size_t end = std::min(prefixes.find(',', at), prefixes.size());
+                const std::string one = prefixes.substr(at, end - at);
+                if (!one.empty() && std::strncmp(name, one.c_str(), one.size()) == 0) on = true;
+                at = end + 1;
+            }
+            _putenv_s("H3_BLIT_SHOTS", on ? "1" : "");
+            if (before) before(name);
+        };
+    }
+    if (std::getenv("H3_CACHE_DIFF")) {
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            CacheDiff(name);
+        };
+    }
+    // H3_EAT_ADDRESS_MB=<n> (diagnostics): address space is reserved until the largest free block is under <n> MB - a
+    // worker late in a long chain, reproduced at once (the image's big allocations fail as they did there).
+    if (const char* eat = std::getenv("H3_EAT_ADDRESS_MB")) {
+        const size_t target = size_t((std::max)(1, std::atoi(eat))) << 20;
+        for (;;) {
+            size_t largest = 0;
+            MEMORY_BASIC_INFORMATION m{};
+            for (uintptr_t a = 0x10000; a < 0x80000000u && VirtualQuery(reinterpret_cast<void*>(a), &m, sizeof m);
+                 a = uintptr_t(m.BaseAddress) + m.RegionSize) {
+                if (m.State == MEM_FREE) largest = (std::max)(largest, size_t(m.RegionSize));
+                if (m.RegionSize == 0) break;
+            }
+            if (largest < target) {
+                std::printf("[eat] the largest free block is %zu MB\n", largest >> 20);
+                break;
+            }
+            if (!VirtualAlloc(nullptr, (largest / 2 + 0xFFFF) & ~size_t(0xFFFF), MEM_RESERVE, PAGE_NOACCESS)) break;
+        }
+    }
+    // A --stdin worker that has run tests leaves the next one to a fresh process (the suite runner starts one) when
+    // its largest free block of address space is under what the test needs: the image's own big allocations (its
+    // STL's _Nomemory: terminate -> abort; operator new's NULL) fail in a 2 GB address space that the tests before
+    // have filled and fragmented. A fresh worker has about 1200 MB in one block. Measured with H3_EAT_ADDRESS_MB:
+    // Diff_H3m_FieldFuzz faults at 602 MB and passes at 1204 MB (a 208 MB quest-guard string at 0x404cb0 in a full
+    // run's worker); Diff_LoadGame_StringLadder aborted at GOG 0x61d466 with 169 MB. Every other test needs
+    // H3_RESTART_FREE_MB (default 640; 0: never restart): Diff_E2E_HumanCrashProbes and Diff_RmgCustomTemplates pass
+    // at 602 MB and abort at 301 (their full-run crashes came late in 4-6 h worker chains); 145 sampled tests of
+    // two workers never fell under 640.
+    {
+        const char* mb = std::getenv("H3_RESTART_FREE_MB");
+        const size_t floor = size_t((std::max)(0, (std::min)(mb ? std::atoi(mb) : 640, 4095))) << 20;
+        if (floor)
+            test::StopWorker() = [floor](const char* name) {
+                static const struct { const char* test; size_t mb; } kNeeds[] = {
+                    {"Diff_H3m_FieldFuzz", 1100},
+                    {"Diff_LoadGame_StringLadder", 600},  // passes at 602 MB, aborts at 301,
+                    {"Diff_H3m_StringLadder", 600},
+                    {"Diff_LoadGame_ManyTemplates", 600},  // it skips itself under 512 MB
+                };
+                size_t need = floor;
+                for (const auto& n : kNeeds)
+                    if (std::strcmp(n.test, name) == 0) need = (std::max)(need, n.mb << 20);
+                size_t largest = 0;
+                MEMORY_BASIC_INFORMATION m{};
+                for (uintptr_t a = 0x10000; a < 0x80000000u && VirtualQuery(reinterpret_cast<void*>(a), &m, sizeof m);
+                     a = uintptr_t(m.BaseAddress) + m.RegionSize) {
+                    if (m.State == MEM_FREE) largest = (std::max)(largest, size_t(m.RegionSize));
+                    if (m.RegionSize == 0) break;
+                }
+                if (largest >= need) return false;
+                std::printf("[restart] the largest free block is %zu MB, %s needs %zu: a fresh worker\n", largest >> 20,
+                            name, need >> 20);
+                return true;
+            };
+    }
+    // H3_HEAP_FILL=<byte> (diagnostics): before every test the image's heap gets blocks of 16 bytes .. 1 MB (64 of
+    // each size) from its operator new, filled with that byte and given back - what the image reads of a block it did
+    // not write (a vector resize leaves, a string read past its end) is then that byte, not what earlier tests left:
+    // a difference that depends on the tests run before may show up in a short run this way.
+    if (const char* fill = std::getenv("H3_HEAP_FILL")) {
+        const int byte = std::atoi(fill) & 0xff;
+        test::BeforeTest() = [byte](const char*) {
+            constexpr ref::Addr kNew = {0x617492, 0x616532};     // cdecl operator new(size)
+            constexpr ref::Addr kDelete = {0x60b0f0, 0x60a190};  // cdecl operator delete(p)
+            std::vector<void*> blocks;
+            for (size_t size = 16; size <= (size_t(1) << 20); size *= 2)
+                for (int k = 0; k < 64; ++k) {
+                    const size_t n = size + size_t(k) * size / 64;
+                    void* p = ref::CallCdecl<void*>(kNew, n);
+                    if (!p) break;
+                    std::memset(p, byte, n);
+                    blocks.push_back(p);
+                }
+            for (auto it = blocks.rbegin(); it != blocks.rend(); ++it) ref::CallCdecl<void>(kDelete, *it);
+        };
+    }
+    // The town tables' exe as registered above, after every test: Apps created and dropped out of order (each
+    // GameData's ScopedTownPastTables restores the one before it) left it pointing at a freed App's image, and a
+    // later test crashed reading it. Put back and named, so the next test runs as in a fresh process.
+    {
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            const h3::res::ExeImage* want = townPast ? &townPastExe : nullptr;
+            if (h3::game::RegisteredTownPastExe() == want) return;
+            std::printf("[order] %s left the town tables' exe registered to another image: put back\n", name);
+            if (townPast) {
+                (void)townPast.release();  // its destructor would restore the stale pointer
+                townPast = std::make_unique<h3::game::ScopedTownPastTables>(townPastExe, ref::ExeFor<h3::game::TownPastTables>());
+            }
+        };
+    }
     {
         ThreadCheck("the start");  // the threads before the first test
         const bool code = !std::getenv("H3_COVERAGE");
@@ -657,6 +1031,21 @@ int main(int argc, char** argv) {
             if (code) CodeCheck(name);
         };
     }
+    // The x87 state after every test: a stand that calls an image function returning float or double through a
+    // wrapper of another type leaves the value on the x87 stack (our code uses SSE2 and never pops it). Eight such
+    // values fill the stack; the image's next x87 code then pushes into a full stack and computes the indefinite
+    // NaN (Diff_AiValueOfEvent left the stack so: Diff_CombatScreen_Ballistic's shootBallisticMissile after it got
+    // y = INT_MIN from _ftol and an update rectangle from the top, 0 vs 281). Emptied with the CRT's control word kept;
+    // H3_FPU_TRACE names the tests that left values.
+#if defined(_M_IX86)
+    {
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            EmptyX87(name);
+        };
+    }
+#endif
     // The image's g_config (212 bytes) as the reference loads it, put back after every test: a test that leaves its
     // random options there (H3_FULL: a combat speed past 0..2, which army::doAttack indexes a float table with) made a
     // later test fault where it passes alone. H3_CONFIG_TRACE names the tests that left it changed.
@@ -674,6 +1063,202 @@ int main(int argc, char** argv) {
                 std::printf("\n");
             }
             std::memcpy(config, initial.data(), initial.size());
+        };
+    }
+    // The image's game globals the whole-structure comparison reads (campaign, week and month, the map size, the
+    // lobby's heroes, ...; wholecmp::ImageGlobalSpans) as the reference loads them, put back after every test like
+    // g_config: stands draw them at random and left them so, and a later test that compares the globals without
+    // setting them (Diff_TownMarket, Diff_TownServices) failed where it passes alone. H3_GLOBALS_TRACE names the
+    // tests that left them changed.
+    {
+        struct Span {
+            uint8_t* p;
+            std::vector<uint8_t> initial;
+        };
+        static std::vector<Span> spans = [] {
+            std::vector<Span> v;
+            for (const auto& s : wholecmp::ImageGlobalSpans()) v.push_back({s.first, std::vector<uint8_t>(s.first, s.first + s.second)});
+            // g_completeDrawEnabled (GOG 0x6989c0): a stand left it on, and a later battle's saveFizzleSourceX
+            // (GOG 0x602cc0) grabbed through the window manager that stand had left (Diff_CombatTargeted faulted and
+            // the process died after Diff_LoadGame_Errors and the tests before it).
+            if (ref::CurrentBuild() == ref::Build::Gog) {
+                uint8_t* p = reinterpret_cast<uint8_t*>(uintptr_t(0x6989c0));
+                v.push_back({p, std::vector<uint8_t>(p, p + 4)});
+                // g_chatMan (GOG 0x69d7b0, CChatManager 0x44 bytes): a lobby test left m_changed set and m_lastWidget
+                // on its freed widget, and a later battle's drawFrame (GOG 0x494440, chatChanged) redrew the chat
+                // through the stand's combat window and faulted (Diff_Uitest11_LobbyTransmit, then
+                // Diff_CombatSequence_Wall). The arrays a test made are left behind.
+                uint8_t* chat = reinterpret_cast<uint8_t*>(uintptr_t(0x69d7b0));
+                v.push_back({chat, std::vector<uint8_t>(chat, chat + 0x44)});
+            }
+            return v;
+        }();
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            for (Span& s : spans) {
+                if (std::memcmp(s.p, s.initial.data(), s.initial.size()) == 0) continue;
+                if (std::getenv("H3_GLOBALS_TRACE"))
+                    std::printf("[globals] after %s: %p changed\n", name, static_cast<void*>(s.p));
+                std::memcpy(s.p, s.initial.data(), s.initial.size());
+            }
+        };
+    }
+    // The image CRT's lock table (__locktable, GOG 0x68faa0, 48 CRITICAL_SECTION pointers, made on first _lock and
+    // never freed): it sits right before the classification table, and isalpha/isupper of a negative char reads it
+    // (__pctype GOG 0x68fb76, a byte 0x80..0xff indexes 128..1 words back). A test that opened its tenth FILE stream
+    // left lock 37 set, and checkCombatCheatCode (Diff_CombatCheatCode) then took 0xe0 for a letter where it does
+    // not alone. The entries that were empty at start are emptied again after every test (the critical section is
+    // left behind; the next _lock of that number makes a new one).
+    if (ref::CurrentBuild() == ref::Build::Gog) {
+        static uint32_t* const locks = reinterpret_cast<uint32_t*>(uintptr_t(0x68faa0));
+        static const std::vector<uint32_t> initialLocks(locks, locks + 48);
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            for (int i = 0; i < 48; ++i) {
+                if (initialLocks[i] != 0 || locks[i] == 0) continue;
+                if (std::getenv("H3_GLOBALS_TRACE")) std::printf("[globals] after %s: CRT lock %d made\n", name, i);
+                locks[i] = 0;
+            }
+        };
+    }
+    // H3_STREAM_TRACE: after each test, the image CRT's FILE streams (_iob, GOG 0x68fd78, 20 entries of 32 bytes; _flag
+    // at +0xc, _file at +0x10) that are open now and were not at start - a probe for a test that leaves a stream open,
+    // so that a later test's fopen takes a higher stream number and makes its lock (see the lock table above).
+    if (ref::CurrentBuild() == ref::Build::Gog && std::getenv("H3_STREAM_TRACE")) {
+        static uint8_t* const iob = reinterpret_cast<uint8_t*>(uintptr_t(0x68fd78));
+        static const std::vector<uint8_t> initialIob(iob, iob + 20 * 32);
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            for (int i = 0; i < 20; ++i) {
+                uint32_t flag, initialFlag, file;
+                std::memcpy(&flag, iob + i * 32 + 0xc, 4);
+                std::memcpy(&initialFlag, initialIob.data() + i * 32 + 0xc, 4);
+                std::memcpy(&file, iob + i * 32 + 0x10, 4);
+                if ((flag & 0x83) == 0 || (initialFlag & 0x83) != 0) continue;
+                std::printf("[stream] after %s: stream %d open (flag %x, handle %d)\n", name, i, flag, int(file));
+            }
+        };
+    }
+    // The game mode the image's LOD search reads (its mode pointer aims at ref::SetRefMode's variable): a test that set
+    // one (Diff_Loaders_Mode2: 2) left it for the next, and a later lobby read its texts from another archive list
+    // than alone (Diff_UiNormalDialog, Diff_Loaders_Mode2, then Diff_LobbyLoadHandicaps). Back to the start's value.
+    {
+        static const int initialMode = ref::RefMode();
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            if (ref::RefMode() == initialMode) return;
+            if (std::getenv("H3_GLOBALS_TRACE")) std::printf("[globals] after %s: mode %d\n", name, ref::RefMode());
+            ref::SetRefMode(initialMode);
+        };
+    }
+    // H3_CACHE_TRACE=<key>: after each test, the image's resource cache entry of that name (e.g. iam015.def) - its
+    // address, reference count and the first dwords - while it stays cached (a probe for a resource a test leaves).
+    if (const char* key = std::getenv("H3_CACHE_TRACE")) {
+        static const std::string wanted = key;
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            for (const ref::RefCacheEntry& e : ref::RefCacheItems()) {
+                if (e.key != wanted) continue;
+                const uint32_t* w = static_cast<const uint32_t*>(e.item);
+                std::printf("[cache] after %s: %s at %p refs %d:", name, e.key.c_str(), e.item, int(w[6]));
+                for (int k = 0; k < 16; ++k) std::printf(" %08x", w[k]);
+                std::printf("\n");
+            }
+        };
+    }
+    // H3_CACHE_LEFT: after each test, the image's resource cache entries it added and left (key, item, references) - a
+    // probe for a cached resource one test leaves and a later one finds already loaded (or changed).
+    if (std::getenv("H3_CACHE_LEFT")) {
+        static std::set<std::pair<std::string, void*>> seen;
+        if (*reinterpret_cast<uint32_t*>(uintptr_t(uint32_t(ref::addr::kResMgr) + 4)))
+            for (const ref::RefCacheEntry& e : ref::RefCacheItems()) seen.insert({e.key, e.item});
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            if (!*reinterpret_cast<uint32_t*>(uintptr_t(uint32_t(ref::addr::kResMgr) + 4))) return;
+            std::set<std::pair<std::string, void*>> now;
+            for (const ref::RefCacheEntry& e : ref::RefCacheItems()) {
+                now.insert({e.key, e.item});
+                if (seen.count({e.key, e.item})) continue;
+                int32_t refs = 0;
+                if (e.item) std::memcpy(&refs, static_cast<const uint8_t*>(e.item) + 0x18, 4);
+                std::printf("[cache-left] after %s: %s at %p refs %d\n", name, e.key.c_str(), e.item, int(refs));
+            }
+            seen = std::move(now);
+        };
+    }
+    // H3_DATA_TRACE: the ranges of the image's writable sections a test left changed (a probe for the state that
+    // makes a later test fail where it passes alone; prints only, restores nothing).
+    if (std::getenv("H3_DATA_TRACE")) {
+        struct Sec {
+            uint8_t* p;
+            std::vector<uint8_t> was;
+        };
+        static std::vector<Sec> secs = [] {
+            std::vector<Sec> v;
+            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(uintptr_t(0x400000));
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(uintptr_t(0x400000) + dos->e_lfanew);
+            const IMAGE_SECTION_HEADER* sh = IMAGE_FIRST_SECTION(nt);
+            for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i)
+                if (sh[i].Characteristics & IMAGE_SCN_MEM_WRITE) {
+                    uint8_t* p = reinterpret_cast<uint8_t*>(uintptr_t(0x400000) + sh[i].VirtualAddress);
+                    v.push_back({p, std::vector<uint8_t>(p, p + sh[i].Misc.VirtualSize)});
+                }
+            return v;
+        }();
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            // H3_DATA_RESTORE=<test>:<lo>:<hi>: after that test, the changed ranges numbered lo..hi-1 (over all the
+            // sections, in address order) are put back - a bisection over what the test left.
+            std::string only;
+            long lo = 0, hi = 0;
+            if (const char* r = std::getenv("H3_DATA_RESTORE")) {
+                const std::string v = r;
+                const size_t a = v.find(':'), b = v.find(':', a + 1);
+                if (a != std::string::npos && b != std::string::npos) {
+                    only = v.substr(0, a);
+                    lo = std::atol(v.c_str() + a + 1);
+                    hi = std::atol(v.c_str() + b + 1);
+                }
+            }
+            const bool restoring = only == name;
+            long index = 0;
+            for (Sec& s : secs) {
+                int shown = 0;
+                for (size_t i = 0; i < s.was.size();) {
+                    if (s.p[i] == s.was[i]) { ++i; continue; }
+                    size_t j = i;
+                    while (j < s.was.size() && (s.p[j] != s.was[j] || (j + 8 < s.was.size() && s.p[j + 8] != s.was[j + 8]))) ++j;
+                    if (shown++ < std::atoi(std::getenv("H3_DATA_TRACE")) + 200) std::printf("[data] after %s: %p +%zu\n", name, static_cast<void*>(s.p + i), j - i);
+                    if (restoring && index >= lo && index < hi) std::memcpy(s.p + i, s.was.data() + i, j - i);
+                    ++index;
+                    i = j;
+                }
+                s.was.assign(s.p, s.p + s.was.size());
+            }
+        };
+    }
+    // The port's refusal sites a test reached (h3/core/refusal.h; parity P4): every site that noted a refusal, the
+    // deepest and the ones it passed on its way out, most frequent first. A refusal on real data is a failure; this
+    // line says where each test's refusals come from.
+    {
+        auto before = test::AfterTest();
+        test::AfterTest() = [before](const char* name) {
+            if (before) before(name);
+            const std::string sites = h3::refusal::SitesText(12);
+            h3::refusal::ResetSites();
+            if (sites.empty()) return;
+            std::printf("[refusals] %s:\n", name);
+            for (size_t a = 0, b; a < sites.size(); a = b + 1) {
+                b = sites.find('\n', a);
+                std::printf("    %s\n", sites.substr(a, b - a).c_str());
+            }
         };
     }
     // H3_MEM_TRACE: the process's memory after each test (the full run's late aborts: address space or heap used up).
@@ -717,14 +1302,19 @@ int main(int argc, char** argv) {
             std::printf("[coverage] %s\n", err.c_str());
             return 2;
         }
+        // The `compared` column (parity P4): a segment ends at each refusal::Clear and at the end of each test.
+        h3::refusal::SetClearHook([](bool noted) { cov::Segment(noted); });
+        // ... and at each case of a random test (test::Cases in its loop condition; COV-2).
+        test::CaseBoundaryHook() = [] { h3::refusal::Clear(); };
         // Written after every test as well: a crash that ends the process past the filters keeps what was reached.
         auto before = test::AfterTest();
         test::AfterTest() = [before](const char* name) {
             if (before) before(name);
+            h3::refusal::Clear();  // the test's last segment
             cov::Flush(true);
         };
     }
-    const int r = test::RunAll(filter) ? 1 : 0;
+    const int r = (fromStdin ? test::RunFromStdin() : test::RunAll(filter)) ? 1 : 0;
     cov::Flush();
     const wholecmp::Stats& w = wholecmp::Counters();
     std::printf("[whole] %zu whole-structure comparisons, %zu bytes compared, %zu bytes excepted\n", w.compares,

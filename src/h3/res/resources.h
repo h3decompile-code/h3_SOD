@@ -61,6 +61,8 @@ public:
     // false - no such key, item untouched.
     bool Erase(ResourceItem* item);
     size_t Size() const { return items_.size(); }
+    // Not the original's: a sprite nobody holds stays for the next who asks (a watched recording opens the map and the battles again and again).
+    bool keepSprites = false;
     // The resources in key order (the map's walk), for a change of each.
     std::vector<ResourceItem*> MutableItems() {
         std::vector<ResourceItem*> v;

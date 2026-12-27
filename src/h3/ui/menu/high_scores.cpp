@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "h3/mod/options.h"
+#include "h3/ui/screens/sodsp_options_window.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui::menu {
@@ -36,25 +38,76 @@ void ResetHighScores(const game::HighScores& defaults, HighScoreState& state) {
     }
 }
 
+namespace {
+// highScoreManager::HighScoreRec's fields in HiScore.dat (the record as it is in memory).
+constexpr size_t kRecName = 0x00, kRecLand = 0x29, kRecPad52 = 0x52, kRecScore = 0x54, kRecDays = 0x58,
+                 kRecDifficulty = 0x5c, kRecCheated = 0x60, kRecPad61 = 0x61;
+constexpr size_t kRecTextBytes = 41, kRecIntBytes = sizeof(int32_t);
+}  // namespace
+
+std::array<uint8_t, kHighScoreFileBytes> HighScoresToBytes(const HighScoreState& state) {
+    std::array<uint8_t, kHighScoreFileBytes> b{};
+    for (size_t t = 0; t < kHighScoreTables; ++t)
+        for (size_t i = 0; i < size_t(kHighScoreRows); ++i) {
+            uint8_t* e = b.data() + (t * kHighScoreRows + i) * kHighScoreRowBytes;
+            const HighScoreRow& row = state.rows[t][i];
+            std::memcpy(e + kRecName, row.name.data(), kRecTextBytes);
+            std::memcpy(e + kRecLand, row.land.data(), kRecTextBytes);
+            std::memcpy(e + kRecPad52, row.pad52.data(), kHighScorePad52Bytes);
+            std::memcpy(e + kRecScore, &row.score, kRecIntBytes);
+            std::memcpy(e + kRecDays, &row.days, kRecIntBytes);
+            std::memcpy(e + kRecDifficulty, &row.difficulty, kRecIntBytes);
+            e[kRecCheated] = row.cheated;
+            std::memcpy(e + kRecPad61, row.pad61.data(), kHighScorePad61Bytes);
+        }
+    return b;
+}
+
+void HighScoresFromBytes(const uint8_t* bytes, size_t size, HighScoreState& state) {
+    std::array<uint8_t, kHighScoreFileBytes> b = HighScoresToBytes(state);
+    std::memcpy(b.data(), bytes, size < b.size() ? size : b.size());
+    for (size_t t = 0; t < kHighScoreTables; ++t)
+        for (size_t i = 0; i < size_t(kHighScoreRows); ++i) {
+            const uint8_t* e = b.data() + (t * kHighScoreRows + i) * kHighScoreRowBytes;
+            HighScoreRow& row = state.rows[t][i];
+            std::memcpy(row.name.data(), e + kRecName, kRecTextBytes);
+            std::memcpy(row.land.data(), e + kRecLand, kRecTextBytes);
+            std::memcpy(row.pad52.data(), e + kRecPad52, kHighScorePad52Bytes);
+            std::memcpy(&row.score, e + kRecScore, kRecIntBytes);
+            std::memcpy(&row.days, e + kRecDays, kRecIntBytes);
+            std::memcpy(&row.difficulty, e + kRecDifficulty, kRecIntBytes);
+            row.cheated = e[kRecCheated];
+            std::memcpy(row.pad61.data(), e + kRecPad61, kHighScorePad61Bytes);
+        }
+}
+
 std::string HighScoreWindow::CreatureImage(int index, int type) {
+    // host: monsterImage - NewfullMap::findObjectType GOG 0x505ea0 (MONSTER, the rank's creature: its image name)
     const int32_t score = world.state->rows[size_t(type)][size_t(index)].score;
     const std::optional<int32_t> creature = campaign::MonType(score, type, *world.scores);
     if (!creature) {
         world.menu->screens->Refuse(__LINE__);  // past the creature table
         return "";
     }
-    return world.monsterImage(*creature);
+    std::string image = world.monsterImage(*creature);
+    // ADV-F21: no record of the creature (a modded objects.txt): findObjectType returns entry -1 of the type's list.
+    // With no MONSTER rows at all the list's buffer is NULL and the caller's [eax+4] read faults (the window never
+    // draws); with other rows it reads the heap bytes before the buffer as a name. Neither is modelled: refuse.
+    if (image.empty()) world.menu->screens->Refuse(__LINE__);
+    return image;
 }
 
+// THighScoreWindow::THighScoreWindow GOG 0x4e9880 (with highScoreCreatureImageName).
 HighScoreWindow::HighScoreWindow(HighScoreWorld& w) : Window(*w.menu->screens->ui, 0, 0, 800, 600, 0), world(w) {
     isStandard = w.state->type == 1;
+    // host: Time - GameTime::get GOG 0x4f82e0 (the creatures' animation clock)
     lastServe = ui.Time();
     g_highScoreWindow = this;
-    Button* okay = Own(std::make_unique<Button>(ui, 726, 346, 41, 199, kOk, "HiScExt.def", 0, 1, false, 28, 2));
+    Button* okay = Own(std::make_unique<Button>(ui, 726, 346, 41, 199, kOk, "HiScExt.def", 0, 1, false, 28, kButtonStyle));
     okay->SetHotkey(1);
-    Own(std::make_unique<Button>(ui, 726, 114, 41, 199, kReset, "HiScRes.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(ui, 31, 114, 41, 199, kCampaign, "HiScCam.def", 0, 1, false, 46, 2));
-    Own(std::make_unique<Button>(ui, 31, 346, 41, 199, kStandard, "HiScSta.def", 0, 1, false, 31, 2));
+    Own(std::make_unique<Button>(ui, 726, 114, 41, 199, kReset, "HiScRes.def", 0, 1, false, 0, kButtonStyle));
+    Own(std::make_unique<Button>(ui, 31, 114, 41, 199, kCampaign, "HiScCam.def", 0, 1, false, 46, kButtonStyle));
+    Own(std::make_unique<Button>(ui, 31, 346, 41, 199, kStandard, "HiScSta.def", 0, 1, false, 31, kButtonStyle));
     for (int type : {1, 0})
         for (int i = 0; i < kHighScoreRows; ++i) {
             const std::string image = CreatureImage(i, type);
@@ -86,10 +139,14 @@ void HighScoreWindow::Update() {
     GetWidget(kStandard)->SendMessage(kCmdClearStatus, kStHighlighted);
     GetWidget(kCampaign)->SendMessage(kCmdClearStatus, kStHighlighted);
     GetWidget(isStandard ? kStandard : kCampaign)->SendMessage(kCmdSetStatus, kStHighlighted);
-    if (res::Pcx8Resource* b = back[isStandard ? 1 : 0]) DrawPcx8(b->pcx, x, y, width, height, ui.Screen(), 0, 0, false);
+    // SoD_SP's own writes at its start (0x1000fa70, ten sites in update, no option): the campaigns' table is drawn on the
+    // scenarios' picture and has their column of days too.
+    const bool withDays = isStandard || mod::SodSpLoaded();
+    if (!isStandard && withDays) mod::NoteChange("SoD_SP: the campaigns' days");
+    if (res::Pcx8Resource* b = back[withDays ? 1 : 0]) DrawPcx8(b->pcx, x, y, width, height, ui.Screen(), 0, 0, false);
     screens::ScreenWorld& sw = *world.menu->screens;
     Bitmap16& screen = ui.Screen();
-    const res::TextSurface surface{reinterpret_cast<uint8_t*>(screen.Map(0, 0)), screen.Pitch()};
+    const res::TextSurface surface = screen.Text();
     const auto draw = [&](const char* s, int x0, int y0, int w0, int color) {
         if (!mediumFont) return;
         mediumFont->SetSignedIndex(ui.signedFontIndex);
@@ -97,11 +154,13 @@ void HighScoreWindow::Update() {
         mediumFont->DrawBoundedString(s, surface, x0, y0, w0, 0x1a, color, kCentered, -1, &hung, &notReproduced);
         if (hung || notReproduced) ++ui.textNotReproduced;
     };
-    draw(sw.General(kTextRank), 0x58, 0xb, 0x3a, kPrimary);
+    // The days' column, where the campaigns' wider score stands alone, and the score's beside it.
+    constexpr int kHeadY = 0xb, kDaysX = 0x213, kDaysW = 0x34, kScoreX = 0x259, kScoreW = 0x7a;
+    draw(sw.General(kTextRank), 0x58, kHeadY, 0x3a, kPrimary);
     draw(sw.General(kTextPlayer), 0xa3, 0xb, 0x7a, kPrimary);
     draw(sw.General(isStandard ? kTextLand : kTextCampaign), 0x12f, 0xb, 0xd2, kPrimary);
-    draw(sw.General(isStandard ? kTextDays : kTextScore), 0x213, 0xb, isStandard ? 0x34 : 0x7a, kPrimary);
-    if (isStandard) draw(sw.General(kTextScore), 0x259, 0xb, 0x34, kPrimary);
+    draw(sw.General(withDays ? kTextDays : kTextScore), kDaysX, kHeadY, withDays ? kDaysW : kScoreW, kPrimary);
+    if (withDays) draw(sw.General(kTextScore), kScoreX, kHeadY, kDaysW, kPrimary);
     int i = 0;
     for (int y0 = 0x35; y0 < 0x25b; ++i, y0 += 0x32) {
         const int color = world.state->ranks[isStandard ? 1 : 0] == i ? kHeadingHighlight : kPrimary;
@@ -117,11 +176,11 @@ void HighScoreWindow::Update() {
         std::string land(row.land.data(), strnlen(row.land.data(), 41));
         if (land.size() == 41) sw.Refuse(__LINE__);  // runs on into the padding and the score's bytes
         draw(land.c_str(), 0x12f, y0, 0xd2, color);
-        std::snprintf(text, sizeof text, "%d", isStandard ? row.days : row.score);
-        draw(text, 0x213, y0, isStandard ? 0x34 : 0x7a, color);
-        if (isStandard) {
+        std::snprintf(text, sizeof text, "%d", withDays ? row.days : row.score);
+        draw(text, kDaysX, y0, withDays ? kDaysW : kScoreW, color);
+        if (withDays) {
             std::snprintf(text, sizeof text, "%d", row.score);
-            draw(text, 0x259, y0, 0x34, color);
+            draw(text, kScoreX, y0, kDaysW, color);
         }
     }
 }
@@ -139,6 +198,7 @@ void HighScoreWindow::UpdateCreatures() {
 int HighScoreWindow::ScoreHandler(Message& msg) {
     HighScoreWindow* w = g_highScoreWindow;
     Ui& ui = w->ui;
+    screens::SodSpOptionsKey(w->world.menu->Screens(), msg, kMsgKeyUp);
     bool endDialog = false;
     ui.host->PollSound();
     if (msg.id == kMsgKeyDown) {
@@ -164,6 +224,7 @@ int HighScoreWindow::ScoreHandler(Message& msg) {
             w->world.menu->Screens().NormalDialog(a);
             if (ui.wm->dialogReturn != kReturnAccept) return kConsume;
             ResetHighScores(w->world.menu->screens->db->texts.highScores, *w->world.state);
+            // host: writeHighScores - fileError GOG 0x4f3a60 (the file not opened: an OK box)
             w->world.writeHighScores();
             for (int reset = 0; reset < kHighScoreRows; ++reset)
                 for (int type : {1, 0}) {
@@ -203,6 +264,7 @@ int HighScoreWindow::ScoreHandler(Message& msg) {
 
 // ---- addScoreToHighScore 0x4e91d0 with CHSInputDlg ----
 
+// CHighScoreEdit::CHighScoreEdit GOG 0x4e96a0: the name's text entry (no next or previous edit).
 HighScoreEdit::HighScoreEdit(Ui& u)
     : TextEntry(u, 18, 105, 199, 23, 40, "", "smalfont.fnt", 4, 4, nullptr, 0, HighScoreNameDialog::kField, 0x100, 0, 7, 5) {}
 
@@ -214,13 +276,13 @@ int HighScoreEdit::OnKeyPress(Message& msg) {
 
 HighScoreNameDialog::HighScoreNameDialog(Ui& u, const char* prompt) : WindowEx(u, 284, 194, 232, 212, 0x12) {
     widgets.reserve(3);
-    Own(std::make_unique<BitmapBorder>(ui, 0, 0, width, height, 500, "HighName.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(ui, 0, 0, width, height, 500, "HighName.pcx", kPictureBorder));
     auto edit = std::make_unique<HighScoreEdit>(ui);
-    auto header = std::make_unique<TextWidget>(ui, 13, 13, 205, 100, prompt, "smalfont.fnt", 4, -1, 1, 0, 8);
+    auto header = std::make_unique<TextWidget>(ui, 13, 13, 205, 100, prompt, "smalfont.fnt", 4, -1, 1, 0, kTextKind);
     field = Own(std::move(edit));
     Own(std::move(header));
-    Own(std::make_unique<Button>(ui, 84, 143, 64, 32, kOkay, "mubchck.def", 0, 1, false, 28, 2));
-    rollover = Own(std::make_unique<TextWidget>(ui, 8, 186, 216, 18, nullptr, "smalfont.fnt", 1, kRollover, 1, 32, 8));
+    Own(std::make_unique<Button>(ui, 84, 143, 64, 32, kOkay, "mubchck.def", 0, 1, false, 28, kButtonStyle));
+    rollover = Own(std::make_unique<TextWidget>(ui, 8, 186, 216, 18, nullptr, "smalfont.fnt", 1, kRollover, 1, 32, kTextKind));
     AddWidgetsToMessageStream();
     SetFocus(field->id);
     field->SetFocus(true);
@@ -237,6 +299,7 @@ int HighScoreNameDialog::OnWidgetDeselect(int id, bool& exitFlag) {
 }
 
 int AddScoreToHighScore(HighScoreWorld& w, const NewHighScore& s) {
+    // Inlined here: playerData::getName GOG 0x4badb0 is the caller's (NewHighScore::playerName: PlayerDataName)
     HighScoreState& st = *w.state;
     uint8_t cheater = s.gameCheater ? 1 : 0;
     st.type = s.scoreType;
@@ -267,6 +330,7 @@ int AddScoreToHighScore(HighScoreWorld& w, const NewHighScore& s) {
         HighScoreRow& row = rows[size_t(rank)];
         row = HighScoreRow{};
         std::strncpy(row.name.data(), dlg.field->text.c_str(), 40);
+        // Inlined here: heroWindow::deleteWidgets GOG 0x5ff510 (the dialog's destructor: Window's owned widgets freed)
     }
     HighScoreRow& row = rows[size_t(rank)];
     const char* land = cheater ? sw.General(kTextCheater) : s.land.c_str();
@@ -278,6 +342,7 @@ int AddScoreToHighScore(HighScoreWorld& w, const NewHighScore& s) {
     row.difficulty = s.difficulty;
     row.cheated = cheater;
     st.ranks[s.scoreType == 1 ? 1 : 0] = rank;
+    // host: writeHighScores - fileError GOG 0x4f3a60 (the file not opened: an OK box)
     if (w.writeHighScores) w.writeHighScores();
     if (w.showHighScore) *w.showHighScore = 1;
     return 0;

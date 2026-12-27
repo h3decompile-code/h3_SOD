@@ -1,7 +1,10 @@
 #include "h3/ui/screens/screen.h"
+#include "h3/map/overlaid_player.h"
 #include "h3/ui/screens/morale_texts.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/normal_dialog.h"
+#include "h3/ui/sprite.h"
+#include "h3/ui/widgets.h"
 
 #include <cstdio>
 
@@ -36,6 +39,61 @@ const char* HelpText(const game::GameTexts& t, int block, int entry, bool rclick
     for (int b = 0; b < block; ++b) at += game::kHelpBlocks[b].count;
     const auto& v = rclick ? t.Table(game::TextTableId::Help).b : t.Table(game::TextTableId::Help).a;
     return size_t(at + entry) < v.size() && v[size_t(at + entry)] ? v[size_t(at + entry)] : "";
+}
+
+std::optional<const char*> SkillLevelNameCell(const game::GameTexts& t, int32_t level) {
+    constexpr int kHelpRecruit = 13, kHelpSystemOptions = 5;  // Help.txt's blocks (g_recruitHelp, g_systemOptionsHelp)
+    constexpr int kZeroCell = 4, kSystemOptionsFirst = 5, kSystemOptionsCells = 2 * 48, kCreditsFirst = 101;
+    if (level >= 1 && level <= 3) return TextLine(t, game::TextFileId::SkillLevelNames, level - 1);
+    if (level >= -5 && level <= 0) {  // g_recruitHelp's three {text, right click} pairs end at 0x6a756c
+        const int cell = level + 5;
+        return HelpText(t, kHelpRecruit, cell / 2, (cell & 1) != 0);
+    }
+    if (level == kZeroCell) return nullptr;  // 0x6a757c: no global, zero (sprintf prints "(null)")
+    if (level >= kSystemOptionsFirst && level < kSystemOptionsFirst + kSystemOptionsCells) {
+        const int cell = level - kSystemOptionsFirst;  // g_systemOptionsHelp at 0x6a7580
+        return HelpText(t, kHelpSystemOptions, cell / 2, (cell & 1) != 0);
+    }
+    if (level == kCreditsFirst || level == kCreditsFirst + 1)  // g_credits[0 / 1]
+        return TextLine(t, game::TextFileId::Credits, level - kCreditsFirst);
+    return std::nullopt;
+}
+
+std::optional<const char*> SkillNameCell(const game::GameDatabase& db, int32_t skill) {
+    constexpr int kHeroNamesFirst = 28, kHeroNamesStride = 4;  // akSSkillTraits' 0x10-byte rows over heroStrings[156]
+    if (skill >= 0 && size_t(skill) < db.secondarySkills.size()) return db.secondarySkills[size_t(skill)].name.c_str();
+    const int64_t hero = (int64_t(skill) - kHeroNamesFirst) * kHeroNamesStride;
+    if (skill >= kHeroNamesFirst && hero < int64_t(db.heroes.size())) return db.heroes[size_t(hero)].name.c_str();
+    return std::nullopt;
+}
+
+std::optional<const char*> SkillTraitsCell(const game::GameDatabase& db, int32_t skill, int32_t field) {
+    constexpr int kFields = 4, kLevels = 3, kLastSkill = game::kSecondarySkillCount - 1;
+    constexpr int kHeroNamesFirst = game::kSecondarySkillCount, kClassNamesFirst = 67, kClassNamesEnd = 72;
+    if (field < 0 || field >= kFields) return std::nullopt;
+    const auto& skills = db.secondarySkills;
+    if (skill == -1) {  // secondarySkillLevelNames' flat 81 + field: skill 27's descriptions, then unknown
+        if (field >= kLevels || skills.size() <= size_t(kLastSkill)) return std::nullopt;
+        return skills[size_t(kLastSkill)].description[field].c_str();
+    }
+    if (skill >= 0 && size_t(skill) < skills.size())
+        return field == 0 ? skills[size_t(skill)].name.c_str() : skills[size_t(skill)].description[field - 1].c_str();
+    if (skill >= kHeroNamesFirst && skill < kClassNamesFirst) {
+        const size_t hero = size_t(skill - kHeroNamesFirst) * kFields + size_t(field);
+        if (hero < db.heroes.size()) return db.heroes[hero].name.c_str();
+        return std::nullopt;
+    }
+    if (skill >= kClassNamesFirst && skill < kClassNamesEnd) {
+        const size_t heroClass = size_t(skill - kClassNamesFirst) * kFields + size_t(field);
+        if (heroClass < db.heroClasses.size()) return db.heroClasses[heroClass].name.c_str();
+    }
+    return std::nullopt;
+}
+
+void CheckIconFrame(const ScreenWorld& w, Window& window, int id) {
+    const auto* icon = dynamic_cast<const IconWidget*>(window.GetWidget(id));
+    if (icon && icon->frame != -1 && (!icon->sprite || !SpriteFrame(*icon->sprite, icon->seqId, icon->frame)))
+        w.Refuse(__LINE__);
 }
 
 int ScreenHost::EventWindowHandler(Ui& ui, Message& msg) {
@@ -85,6 +143,8 @@ combat::LuckMoraleWorld TownsOf(const ScreenWorld& w) {
     }
     lw.masks = w.buildingMasks;
     lw.mapKind = w.game->mapKind;
+    map::NewMapGame* game = w.game;  // QR1-T12a: an owner 8..127's record over the hero records
+    lw.overlaidByte = [game](int32_t player, uint32_t off) { return map::OverlaidPlayer(*game, player).I8(off); };
     return lw;
 }
 
@@ -110,7 +170,7 @@ bool ScreenWorld::MoraleInfoDialog(const game::HeroState& h, NormalDialogArgs& a
     if (!box) return false;
     a.text = box->text;
     a.x = -1;
-    a.y = 28;
+    a.y = InfoBoxY();
     a.res1 = box->icon;
     a.extra1 = 0;
     return true;
@@ -121,7 +181,7 @@ bool ScreenWorld::LuckInfoDialog(const game::HeroState& h, NormalDialogArgs& a) 
     if (!box) return false;
     a.text = box->text;
     a.x = -1;
-    a.y = 28;
+    a.y = InfoBoxY();
     a.res1 = box->icon;
     a.extra1 = 0;
     return true;
@@ -133,14 +193,17 @@ int ScreenWorld::HeroMorale(const game::HeroState& h) const {
     return v.value_or(0);
 }
 
-int ExecutiveDialog(ScreenWorld& world, Manager& manager) {
+int ExecutiveDialog(ScreenWorld& world, Manager& manager, bool flush) {
     if (!manager.status && manager.Open()) return -1;
     Ui& ui = *world.ui;
-    ui.input->Flush();
+    if (flush) ui.input->Flush();
     int dialogReturn = 0;
     bool done = false;
     while (!done) {
         ui.IdlePoll();
+        // HD's window procedure (HD_SOD 0x0101b090) puts the wheel into the queue whatever loop runs: the town's list and
+        // the sliders of the windows shown by an executive (the recruit window) take it from there.
+        if (!manager.OwnWheel()) ui.wm->PostWheel();
         Message msg = ui.input->GetEvent();
         bool dispatch = true;
         for (int m = 0; m < 2 && dispatch && !done; ++m) {
@@ -182,8 +245,15 @@ int ResourceHelpDialog(const ScreenWorld& w, int resource, int qualifier, Normal
         art.id = int32_t(uint32_t(qualifier) & 0xffff);
         art.extra = int32_t(uint32_t(qualifier) >> 16);
         if (size_t(art.id) >= w.heroTables->artifacts->size()) return -1;
-        if (art.id == kSpellScroll && size_t(art.extra) >= w.db->spells.size()) return -1;
+        // A scroll's spell (the high word, 0..0xffff) is read unchecked by getDescription: rows 81..255 past
+        // akSpellTraits are the exe's static data (game::SpellNameAt); where that faults or leaves the modelled rows
+        // ArtifactDescription refuses, and so does this popup.
+        const bool refusedBefore = w.refused;
+        w.refused = false;
         a.text = ArtifactDescription(w, art);  // type_artifact::getDescription GOG 0x4db3e0
+        const bool refusedHere = w.refused;
+        w.refused = refusedBefore || refusedHere;
+        if (refusedHere) return -1;
         if (art.id == kSpellScroll) {
             a.res1 = kSpell;
             a.extra1 = art.extra;
@@ -245,7 +315,7 @@ NormalDialogArgs NormalDialogTimeOut(const std::string& text, int mbType, int ti
 
 // fileError GOG 0x4f3a60.
 std::optional<NormalDialogArgs> FileErrorDialog(const char* format, const char* name) {
-    // The caller runs normalDialog GOG 0x4f6570 with these arguments.
+    // ui only: normalDialog GOG 0x4f6570 - the caller runs it with these arguments.
     char temp[4096];
     const int n = std::snprintf(temp, sizeof temp, format ? format : "", name ? name : "(null)");
     if (n < 0 || n >= 500) return std::nullopt;

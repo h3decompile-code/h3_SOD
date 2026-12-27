@@ -27,9 +27,12 @@
 #include "h3/campaign/campaign_start.h"
 #include "h3/campaign/campaign_file.h"
 #include "h3/campaign/score.h"
+#include "h3/core/crt.h"
+#include "h3/play/game_state.h"
 #include "h3/campaign/campaign_state.h"
 #include "h3/res/exe_image.h"
 #include "h3/res/inflate.h"
+#include "h3/ui/menu/high_scores.h"
 #include "test.h"
 #include "difftest/leak_trace.h"
 
@@ -298,6 +301,18 @@ TEST(Diff_Campaign_Files) {
         return;
     }
     CHECK(k.numRegions[1] == 3 && k.numRegions[13] == 8 && k.numRegions[19] == 12);
+    // GF-CAMP-02: the counts past the table as the running image holds them (the region byte 21..255).
+    {
+        int past = 0;
+        for (int i = h3::campaign::kCampaignMapCount; i < h3::campaign::kRegionByteCount; ++i) {
+            const uint32_t at = ref::ExeFor<CampaignExeData>().mapTraits + uint32_t(i) * 0x10 + 8;
+            int32_t live = 0;
+            std::memcpy(&live, reinterpret_cast<const void*>(uintptr_t(at)), 4);
+            if (live != k.numRegions[size_t(i)] && past++ < 4)
+                test::Fail(__FILE__, __LINE__, "region byte " + S(i) + ": count " + S(live) + "/" + S(k.numRegions[size_t(i)]));
+        }
+        CHECK_EQ(past, 0);
+    }
 
     // The bonus classes' vftables: one record with every bonus type, read by the image.
     InitBonusTypes();
@@ -408,6 +423,44 @@ TEST(Diff_Campaign_Files) {
     CHECK_EQ(recBad, 0);
 }
 
+// The inflated header member's first scenario with a map: {offset of its start option type byte, end of its options},
+// or empty. The header's fields are skipped as ReadCampaignHeader reads them, each record read by ReadScenario.
+static std::vector<size_t> StartOptionSpan(const std::vector<uint8_t>& header, const CampaignConstants& k) {
+    h3::map::MemoryMapFile f(header);
+    int32_t version = 0;
+    uint8_t region = 0;
+    if (f.Read(&version, 4) != 4 || f.Read(&region, 1) != 1) return {};
+    for (int str = 0; str < 2; ++str) {
+        uint32_t len = 0;
+        if (f.Read(&len, 4) != 4 || len > header.size()) return {};
+        f.Seek(f.Position() + len);
+    }
+    f.Seek(f.Position() + (version >= 5 ? 2 : 1));  // the variable difficulty and the music bytes
+    const int32_t n = k.numRegions[region];
+    for (int32_t i = 0; i < n; ++i) {
+        Scenario s;
+        if (!ReadScenario(f, n, version, s)) return {};
+        if (!s.HasMap()) continue;
+        // The option bytes after the type byte (TCampaignStart*Option::read): a bonus option's player and count and
+        // per bonus its type byte and fields; a crossover's count and 2 bytes each; a hero option's count and 3 each.
+        size_t optionBytes = 0;
+        switch (s.options.type) {
+        case kStartOptionBonus: {
+            static const int kBonusBytes[8] = {3, 6, 1, 4, 3, 6, 4, 5};
+            optionBytes = 2;
+            for (const Bonus& b : s.options.bonuses) optionBytes += 1 + size_t(kBonusBytes[b.type & 7]);
+            break;
+        }
+        case kStartOptionCrossover: optionBytes = 1 + 2 * s.options.crossovers.size(); break;
+        case kStartOptionHero: optionBytes = 1 + 3 * s.options.heroes.size(); break;
+        default: break;
+        }
+        const size_t end = f.Position();
+        return {end - optionBytes - 1, end};
+    }
+    return {};
+}
+
 // The first gzip member's 10-byte header (flags 0) and where its deflate data ends (or nullopt).
 static std::optional<size_t> FirstMemberEnd(const std::vector<uint8_t>& f, std::vector<uint8_t>* inflated) {
     if (f.size() < 18 || f[0] != 0x1f || f[1] != 0x8b || f[2] != 8 || f[3] != 0) return std::nullopt;
@@ -427,6 +480,73 @@ static std::optional<size_t> FirstMemberEnd(const std::vector<uint8_t>& f, std::
 // ours, the header, the scenarios and the map headers compared as in Diff_Campaign_Files. The inflater's raw mode (a
 // source without the gzip magic) cannot run in the image here: its constructor finds it by a throw it catches itself,
 // and the stand cannot run the image's catch handlers (throw_catch.h); Diff_GzInflateBuf_Malformed covers it.
+// GF-CAMP-03: TCampaignBuildingBonus::setTown GOG 0x4847e0 with the main town type and the building byte outside the
+// 9 x 41 table (g_eventBuildingIds[town][building], both unchecked: the flat index over the exe's words around it).
+// The task's grid (town -1, 0, 8, 9, 255 x building 0, 40, 41, 100, 255) and every pair of town -1..9 x building
+// 0..255: the image's setTown on a bare object (+4 m_town, +8 m_building) against ours. Ours refuses town 10 and up
+// (the .data's live globals there); those are counted.
+TEST(Diff_Campaign_BuildingBonusTown) {
+    const std::string game = test::OriginalDir();
+    MapStand st(game);
+    if (!st.Ready()) SKIP("no game data");
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    h3::res::ExeImage exe;
+    CampaignConstants k;
+    if (!exe.Open(ref::ExePath()) || !LoadCampaignConstants(exe, ref::ExeFor<CampaignExeData>(), k)) {
+        test::Fail(__FILE__, __LINE__, "campaign constants");
+        return;
+    }
+    // The image's words over the flat range as the exe file has them while the test runs (what it holds in a fresh
+    // process; ours reads the file): an earlier test wrote words before the table (town -1 read 0x90003 there and
+    // failed after it). What was there comes back after.
+    struct FileWords {
+        uint8_t* p = nullptr;
+        std::vector<uint8_t> live;
+        FileWords(const std::vector<int32_t>& file, uint32_t table) {  // CampaignConstants::eventBuildingsFlat
+            const size_t n = file.size() * 4;
+            p = reinterpret_cast<uint8_t*>(uintptr_t(table + uint32_t(kEventBuildingFlatFirst * 4)));
+            live.assign(p, p + n);
+            std::memcpy(p, file.data(), n);
+        }
+        ~FileWords() {
+            if (p) std::memcpy(p, live.data(), live.size());
+        }
+    } fileWords(k.eventBuildingsFlat, ref::ExeFor<CampaignExeData>().eventBuildings);
+    std::vector<std::pair<int32_t, int32_t>> cases;
+    for (const int32_t t : {-1, 0, 8, 9, 255})
+        for (const int32_t b : {0, 40, 41, 100, 255}) cases.push_back({t, b});
+    for (int32_t t = -1; t <= 9; ++t)
+        for (int32_t b = 0; b < 256; ++b) cases.push_back({t, b});
+    int bad = 0, equal = 0, outside = 0, refused = 0;
+    for (const auto& [town, building] : cases) {
+        alignas(4) uint8_t obj[12] = {};
+        std::memcpy(obj + 8, &building, 4);
+        ref::CallThis<void>(0x4847e0u, static_cast<void*>(obj), town);
+        int32_t theirTown = 0, theirBuilding = 0;
+        std::memcpy(&theirTown, obj + 4, 4);
+        std::memcpy(&theirBuilding, obj + 8, 4);
+        Bonus b;
+        b.type = kBonusBuilding;
+        b.value = building;
+        if (!SetBuildingBonusTown(b, town, k)) {
+            ++refused;
+            continue;
+        }
+        outside += town < 0 || town > 8 || building > 40;
+        if (b.town == theirTown && b.value == theirBuilding) {
+            ++equal;
+        } else if (bad++ < 8) {
+            test::Fail(__FILE__, __LINE__, "town " + std::to_string(town) + " building " + std::to_string(building) +
+                                               ": image " + std::to_string(theirBuilding) + ", ours " +
+                                               std::to_string(b.value));
+        }
+    }
+    std::printf("  %zu cases: %d equal (%d outside the table), %d refused (town 10 and up)\n",
+                cases.size(), equal, outside, refused);
+    CHECK_EQ(bad, 0);
+    CHECK(outside > 0);
+}
+
 TEST(Diff_Campaign_Inflater) {
     const std::string game = test::OriginalDir();
     MapStand st(game);
@@ -449,7 +569,8 @@ TEST(Diff_Campaign_Inflater) {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir / "maps", ec);
-    int files = 0, compared = 0, refused = 0, bad = 0;
+    int files = 0, compared = 0, refused = 0, bad = 0, regionCases = 0, regionRefused = 0, optionCases = 0,
+        optionFaults = 0;
     for (int l = 0; l < h3::res::LodSet::kLodCount; ++l) {
         const h3::res::LodArchive& lod = st.set.Lod(l);
         if (!lod.IsOpen()) continue;
@@ -462,6 +583,71 @@ TEST(Diff_Campaign_Inflater) {
             const std::optional<size_t> end = FirstMemberEnd(orig, &header);
             if (!end) continue;
             ++files;
+            // GF-CAMP-02: the region byte 21, 22, 40, 100, 255 with the versions 4, 5, 6 (the first file): the count
+            // from the .data words past g_campaignMapTraits (120 or above 10^9) makes readScenario's prerequisite read
+            // overrun its 4-byte int (the original smashes its stack: not run); ours reads the count and refuses there.
+            if (regionCases == 0 && header.size() > 5) {
+                for (const int rb : {21, 22, 40, 100, 255})
+                    for (const int32_t version : {4, 5, 6}) {
+                        std::vector<uint8_t> edited = header;
+                        std::memcpy(edited.data(), &version, 4);
+                        edited[4] = uint8_t(rb);
+                        h3::res::GzWriter w;
+                        if (!w.OpenMemory("wb") || w.Write(edited.data(), unsigned(edited.size())) != int(edited.size()) ||
+                            w.Close() != 0)
+                            continue;
+                        std::vector<uint8_t> bytes = w.Data();
+                        bytes.insert(bytes.end(), orig.begin() + long(*end), orig.end());
+                        ++regionCases;
+                        const int32_t n = k.numRegions[size_t(rb)];
+                        if (n <= 32) {
+                            test::Fail(__FILE__, __LINE__, "region byte " + S(rb) + ": count " + S(n) + " fits the int");
+                            continue;
+                        }
+                        if (LoadCampaign(bytes, ctx)) test::Fail(__FILE__, __LINE__, "region byte " + S(rb) + " loaded");
+                        else ++regionRefused;
+                    }
+            }
+            // GF-CAMP-01: the first scenario with a map gets the start option type 0 and 4 (its option bytes dropped).
+            // ScenarioStruct::read leaves m_options NULL for both; applyCampaignMapHeader's setTown is a virtual call
+            // through it (GOG 0x488da0 mov ecx,[esi+0xa4]; 0x488da6 mov eax,[ecx]): the image faults there, ours
+            // refuses the file.
+            if (optionCases == 0) {
+                const std::vector<size_t> at = StartOptionSpan(header, k);
+                if (!at.empty()) {
+                    for (const int type : {0, 4}) {
+                        std::vector<uint8_t> edited(header.begin(), header.begin() + long(at[0]));
+                        edited.push_back(uint8_t(type));
+                        edited.insert(edited.end(), header.begin() + long(at[1]), header.end());
+                        h3::res::GzWriter w;
+                        if (!w.OpenMemory("wb") || w.Write(edited.data(), unsigned(edited.size())) != int(edited.size()) ||
+                            w.Close() != 0)
+                            continue;
+                        std::vector<uint8_t> bytes = w.Data();
+                        bytes.insert(bytes.end(), orig.begin() + long(*end), orig.end());
+                        ++optionCases;
+                        const std::string fileName = "o" + S(type) + "_" + name;
+                        FILE* fp = std::fopen((dir / "maps" / fileName).string().c_str(), "wb");
+                        if (!fp) continue;
+                        std::fwrite(bytes.data(), 1, bytes.size(), fp);
+                        std::fclose(fp);
+                        const bool oursLoaded = LoadCampaign(bytes, ctx).has_value();
+                        _chdir(dir.string().c_str());
+                        uint8_t* h = ImageAlloc(0x60);
+                        HeaderCtor(h, fileName.c_str());
+                        const uint32_t fault =
+                            throwcatch::CallGuarded([&] { ref::CallThis<uint8_t>(cp::kLoad, h); });
+                        const uint32_t faultAt = throwcatch::g_faultAt;
+                        _chdir(cwd);
+                        const uint32_t expectAt = ref::CurrentBuild() == ref::Build::Gog ? 0x488da6u : 0u;
+                        if (!oursLoaded && fault == EXCEPTION_ACCESS_VIOLATION && (!expectAt || faultAt == expectAt))
+                            ++optionFaults;
+                        else
+                            test::Fail(__FILE__, __LINE__, "option type " + S(type) + ": ours loaded " + S(int(oursLoaded)) +
+                                                               ", image fault " + S(int(fault)) + " at " + S(int(faultAt)));
+                    }
+                }
+            }
             // Round 9: variants 2 and 3 - the header member written again (h3::res::GzWriter) with the version 3
             // (below 4: file error 2) and 4 (below 5: no music byte, music 0x25), the scenario members as they are.
             for (int variant = 0; variant < 4; ++variant) {
@@ -540,8 +726,14 @@ TEST(Diff_Campaign_Inflater) {
     }
     _chdir(cwd);
     std::filesystem::remove_all(dir, ec);
-    std::printf("  campaign files %d, variants compared %d, refused %d\n", files, compared, refused);
+    std::printf("  campaign files %d, variants compared %d, refused %d; region bytes past the table %d (refused at the "
+                "prerequisites' overrun %d); start option 0/4 with a map %d (image faults, ours refuses: %d)\n", files,
+                compared, refused, regionCases, regionRefused, optionCases, optionFaults);
     CHECK(compared > 0);
+    CHECK_EQ(regionCases, 15);
+    CHECK_EQ(regionRefused, 15);
+    CHECK_EQ(optionCases, 2);
+    CHECK_EQ(optionFaults, 2);
     CHECK_EQ(bad, 0);
 }
 
@@ -635,6 +827,24 @@ TEST(Diff_Campaign_Scores) {
     for (int i = 0; i < 4; ++i) *globals[i] = saved[i];
     *normalVictory = savedVictory;
 
+    // DI-Q7-10: showCongrats' rating (inline there: _ftol(fld float factor[(signed char)difficulty]; fmul 100.0f)) for
+    // every difficulty byte, against the factor dwords the image holds in its own memory around the table.
+    int ratings = 0;
+    {
+        const uint32_t table = ref::ExeFor<ScoreExeData>().difficultyFactors;
+        CHECK(k.hasDifficultyWindow);
+        for (int d = -128; d < 128; ++d) {
+            float f = 0;
+            std::memcpy(&f, reinterpret_cast<const void*>(uintptr_t(table + 4 * d)), 4);
+            const int32_t theirs = h3::Ftol(double(f) * double(100.0f));
+            const std::optional<int32_t> ours = DifficultyRating(d, k);
+            ++ratings;
+            if ((!ours || *ours != theirs) && bad++ < 6)
+                test::Fail(__FILE__, __LINE__, "rating of difficulty " + S(d) + ": image " + S(theirs) + ", ours " +
+                                                   (ours ? S(*ours) : std::string("refused")));
+        }
+    }
+
     // The rating's creature for scenario and campaign scores.
     int types = 0, typeRefused = 0;
     for (int it = 0; it < test::Cases(20000); ++it) {
@@ -650,6 +860,28 @@ TEST(Diff_Campaign_Scores) {
         if (theirs != *ours && bad++ < 6)
             test::Fail(__FILE__, __LINE__, "getMonType(" + S(score) + ", " + S(type) + ") " + S(theirs) + "/" + S(*ours));
     }
+
+    // GF-VIC-04 (a): the table's last row is (32767, 13) and the loop compares the score with each row's word
+    // sign-extended (movsx), so a score above 32767 (after the / 5 of type 0) runs on past the table through every word
+    // of .data and .rsrc until it reads unmapped memory: a fault for every such score. Ours refuses exactly there.
+    int typeFaults = 0;
+    const int32_t edges[] = {-5, 0, 4, 5, 397, 398, 32767, 32768, 40000, 100000, 163839, 163840, 163844, 163845};
+    for (const int32_t score : edges)
+        for (int32_t type = 0; type < 2; ++type) {
+            const std::optional<int32_t> ours = MonType(score, type, k);
+            int32_t theirs = 0;
+            const uint32_t fault =
+                throwcatch::CallGuarded([&] { theirs = ref::CallFast<int32_t>(sc::kMonType, score, type); });
+            if (!ours) {
+                if (fault) ++typeFaults;
+                else if (bad++ < 6)
+                    test::Fail(__FILE__, __LINE__, "getMonType(" + S(score) + ", " + S(type) + ") ran, ours refused");
+            } else if ((fault || theirs != *ours) && bad++ < 6) {
+                test::Fail(__FILE__, __LINE__, "getMonType(" + S(score) + ", " + S(type) + ") " + S(theirs) + "/" +
+                                                   S(*ours) + " fault " + S(fault));
+            }
+        }
+    CHECK_EQ(typeFaults, 10);  // type 1: 32768 and up (7 values); type 0: 163840, 163844, 163845 (/ 5 above 32767)
 
     // SCampaign::getScore / getTotalTime on random scenario results (+0x5c the vector of 0x14-byte records).
     int campaigns = 0;
@@ -681,9 +913,145 @@ TEST(Diff_Campaign_Scores) {
             test::Fail(__FILE__, __LINE__, "campaign " + S(it) + ": score " + S(is) + "/" + S(CampaignScore(res)) +
                                                " time " + S(it2) + "/" + S(CampaignTotalTime(res)));
     }
+    std::printf("  ratings of difficulty bytes %d (DI-Q7-10)\n", ratings);
     std::printf("  local player %d, base scores %d, map scores %d (refused %d), rating creatures %d (refused %d), "
                 "campaign scores %d\n", positions, bases, scores, refused, types, typeRefused, campaigns);
     CHECK_EQ(bad, 0);
+}
+
+// GF-VIC-04 (b): HiScore.dat through highScoreManager::open 0x4e90a0 (::read of the file straight into m_highScores at
+// manager +0x38: a short file leaves the rest as it was) and writeHighScores (the whole array, padding included: the
+// image has no write of its own outside addScoreToHighScore and the Reset handler, so the image's array after open is
+// what it writes). Fuzzed files of 14 sizes, random bytes everywhere (the padding +0x52, +0x53, +0x61..+0x63 too), over
+// a random earlier table: ours (HighScoresFromBytes, then HighScoresToBytes) against the image's array.
+TEST(Diff_Campaign_HighScoreFile) {
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("the GOG and ENG images");
+    const std::string game = test::OriginalDir();
+    MapStand st(game);
+    if (!st.Ready()) SKIP("no game data");
+    constexpr ref::Addr kOpen = {0x4e9160, 0};  // thiscall highScoreManager::open(int newPriority)
+    namespace hs = h3::ui::menu;
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path(ec) / "h3_difftest_hiscore";
+    std::filesystem::create_directories(dir / "DATA", ec);
+    if (ec) {
+        test::Fail(__FILE__, __LINE__, "temp folder");
+        return;
+    }
+    char cwd[MAX_PATH];
+    GetCurrentDirectoryA(MAX_PATH, cwd);
+    std::mt19937 r(4404);
+    const size_t sizes[] = {0, 1, 0x52, 0x53, 0x63, 0x64, 0x65, 0x400, 0x44c, 0x897, 0x898, 0x899, 0x1000, 0x898};
+    int bad = 0, cases = 0;
+    for (int c = 0; c < test::Cases(56); ++c) {
+        const size_t size = sizes[size_t(c) % std::size(sizes)];
+        std::vector<uint8_t> file(size);
+        for (uint8_t& b : file) b = uint8_t(r() % 4 ? r() : 0);
+        hs::HighScoreState before;
+        {
+            std::array<uint8_t, hs::kHighScoreFileBytes> prior{};
+            for (uint8_t& b : prior) b = uint8_t(r());
+            hs::HighScoresFromBytes(prior.data(), prior.size(), before);
+        }
+        const auto priorBytes = hs::HighScoresToBytes(before);
+        std::vector<uint8_t> manager(0x900, 0);
+        std::memcpy(manager.data() + 0x38, priorBytes.data(), priorBytes.size());
+        {
+            FILE* f = std::fopen((dir / "DATA" / "HiScore.dat").string().c_str(), "wb");
+            if (!f) {
+                test::Fail(__FILE__, __LINE__, "write HiScore.dat");
+                break;
+            }
+            if (!file.empty()) std::fwrite(file.data(), 1, file.size(), f);
+            std::fclose(f);
+        }
+        SetCurrentDirectoryA(dir.string().c_str());
+        ref::CallThis<int32_t>(kOpen, manager.data(), 0);
+        SetCurrentDirectoryA(cwd);
+        hs::HighScoreState ours = before;
+        hs::HighScoresFromBytes(file.data(), file.size(), ours);
+        const auto bytes = hs::HighScoresToBytes(ours);
+        ++cases;
+        if (std::memcmp(bytes.data(), manager.data() + 0x38, bytes.size()) != 0) {
+            size_t at = 0;
+            while (bytes[at] == manager[0x38 + at]) ++at;
+            if (bad++ < 6)
+                test::Fail(__FILE__, __LINE__, "file of " + std::to_string(size) + " bytes: first difference at byte " +
+                                                   std::to_string(at));
+        }
+    }
+    std::filesystem::remove_all(dir, ec);
+    std::printf("  %d HiScore.dat files\n", cases);
+    CHECK_EQ(bad, 0);
+}
+
+// GF-VIC-01: showCongrats' base score with the grail's finder from the game state (h3::play::GrailOwner over the
+// state's byte, as App::ShowCongrats passes it) against getBaseMapScore with g_grailOwner set as the image sets it:
+// the local player and -1 (setupOrigData's, a new game's default through ApplyOrigData) for each difficulty.
+TEST(Diff_Campaign_GrailOwnerScore) {
+    const std::string game = test::OriginalDir();
+    MapStand st(game);
+    if (!st.Ready()) SKIP("no game data");
+    uint8_t* g = st.gameObj.data();
+    int32_t* globals[4] = {h3mtest::At<int32_t>(sc::kProtocol), h3mtest::At<int32_t>(sc::kNetLocal),
+                           h3mtest::At<int32_t>(sc::kLocal), h3mtest::At<int32_t>(sc::kGrailOwner)};
+    int32_t saved[4];
+    for (int i = 0; i < 4; ++i) saved[i] = *globals[i];
+    const uint8_t savedVictory = *h3mtest::At<uint8_t>(sc::kNormalVictory);
+    h3::play::GameState fresh;
+    h3::map::OrigData orig;
+    orig.grailFinder = -1;  // map::SetupOrigData's (game::setupOrigData: g_grailOwner = -1)
+    h3::play::ApplyOrigData(orig, fresh);  // a new game's state
+    CHECK_EQ(h3::play::GrailOwner(fresh), -1);
+    int cases = 0, bad = 0, withBonus = 0;
+    for (int diff = 0; diff < 5; ++diff)
+        for (const bool owner : {true, false}) {
+            const int32_t local = 2;
+            h3::play::GameState gs;
+            gs.g69955c = owner ? uint8_t(local) : fresh.g69955c;
+            ScoreGame o;
+            o.day = 3;
+            o.week = 2;
+            o.month = 4;
+            o.difficulty = int8_t(diff);
+            o.human[size_t(local)] = 1;
+            o.towns[size_t(local)] = 5;
+            o.netProtocol = 0;
+            o.netLocalGamePos = local;
+            o.localGamePos = local;
+            o.normalVictory = 1;
+            o.grailOwner = h3::play::GrailOwner(gs);
+            Put32(g + 0x1f63e, uint32_t(o.day) | uint32_t(o.week) << 16);
+            std::memcpy(g + 0x1f642, &o.month, 2);
+            g[0x1f6d8] = uint8_t(o.difficulty);
+            for (int p = 0; p < 8; ++p) {
+                g[sc::kPlayers + sc::kPlayerSize * p + 0x3e] = uint8_t(o.towns[size_t(p)]);
+                g[sc::kPlayers + sc::kPlayerSize * p + 0xe2] = o.human[size_t(p)];
+            }
+            *globals[0] = 0;
+            *globals[1] = local;
+            *globals[2] = local;
+            *globals[3] = owner ? local : -1;  // the image's int
+            *h3mtest::At<uint8_t>(sc::kNormalVictory) = o.normalVictory;
+            const std::optional<int16_t> base = BaseMapScore(o);
+            const int16_t ib = int16_t(ref::CallThis<int32_t>(sc::kBaseScore, g));
+            ++cases;
+            if (!base || *base != ib) {
+                ++bad;
+                test::Fail(__FILE__, __LINE__, "difficulty " + S(diff) + " owner " + S(owner) + ": " + S(ib) + "/" +
+                                                   (base ? S(*base) : std::string("refused")));
+            }
+            if (owner) {
+                o.grailOwner = -1;
+                const std::optional<int16_t> without = BaseMapScore(o);
+                if (base && without && *base - *without == 25) ++withBonus;
+            }
+        }
+    for (int i = 0; i < 4; ++i) *globals[i] = saved[i];
+    *h3mtest::At<uint8_t>(sc::kNormalVictory) = savedVictory;
+    std::printf("  %d cases, %d with the 25-point grail bonus\n", cases, withBonus);
+    CHECK_EQ(bad, 0);
+    CHECK_EQ(withBonus, 5);
 }
 
 namespace {
@@ -877,10 +1245,37 @@ TEST(Diff_Campaign_CompleteMap) {
     std::mt19937 r(777);
     int runs = 0, refused = 0, bad = 0, secret = 0, kept = 0, artifacts = 0, available = 0, crashes = 0;
     int nullPoolCases = 0, emptiedOptionCases = 0, hackedIndexCases = 0;
+    int oddArtifactCases = 0, tieCases = 0;  // GF-CAMP-07
     std::vector<HeroBytes> heroes(156);
+    int oddPlaceholders = 0, oddPlaceholderRuns = 0;
     for (int it = 0; it < test::Cases(2000); ++it) {
-        const Loaded& L = campaigns[r() % campaigns.size()];
+        Loaded& L = campaigns[r() % campaigns.size()];
         const size_t ns = L.ours.scenarios.size();
+        // DI-Q8-5 (2): every fifth case one scenario's first hero placeholder 156..171 on both sides
+        // (markCrossoverHeroes' wanted[id] on pruneCrossoverHeroes' temporaries: no effect); restored after the case.
+        // The image's scenarios: the header's pointer vector at +0x40, each scenario's placeholder ints at +0x70.
+        struct PlaceholderSwap {
+            int32_t* image = nullptr;
+            int32_t* ours = nullptr;
+            int32_t was = 0;
+            ~PlaceholderSwap() {
+                if (image) *image = *ours = was;
+            }
+        } swap;
+        if (it % 5 == 4) {
+            const size_t m = size_t(it / 5) % ns;
+            uint8_t* const* scen = *reinterpret_cast<uint8_t* const* const*>(L.image + 0x40);
+            int32_t* first = *reinterpret_cast<int32_t**>(scen[m] + 0x70);
+            int32_t* last = *reinterpret_cast<int32_t**>(scen[m] + 0x74);
+            std::vector<int32_t>& ph = L.ours.scenarios[m].placeholders;
+            if (first && last > first && !ph.empty() && *first == ph[0]) {
+                swap.image = first;
+                swap.ours = &ph[0];
+                swap.was = ph[0];
+                *first = ph[0] = 156 + (it / 5) % 16;
+                ++oddPlaceholders;
+            }
+        }
         CampaignState s;
         s.isCheater = uint8_t(r() % 6 == 0);
         s.secretActive = uint8_t(r() % 5 == 0);
@@ -1002,6 +1397,25 @@ TEST(Diff_Campaign_CompleteMap) {
             }
             emptiedOptionCases += campaign == &craftedCampaign;
         }
+        // GF-CAMP-07 (a stream of its own, the case's draws unchanged): one case in five puts artifact ids past the
+        // table (144..65535, and negative) into a pool (collectCrossoverArtifacts and the pools only copy them); one in
+        // five gives a pool a copy of one of its heroes (two heroes of the same power: the sort's tie order).
+        {
+            std::mt19937 rf(uint32_t(it) * 40503u + 17u);
+            if (!crash && rf() % 5 == 0 && !s.artifactPools.empty()) {
+                auto& pool = s.artifactPools[rf() % s.artifactPools.size()];
+                for (size_t n = 1 + rf() % 3; n--;)
+                    pool.push_back({rf() % 4 ? int32_t(144 + rf() % 65392) : -int32_t(2 + rf() % 100), int32_t(rf() % 70)});
+                ++oddArtifactCases;
+            }
+            if (!crash && rf() % 5 == 0)
+                for (auto& pool : s.heroPools)
+                    if (!pool.empty()) {
+                        pool.insert(pool.begin() + ptrdiff_t(rf() % (pool.size() + 1)), pool[rf() % pool.size()]);
+                        ++tieCases;
+                        break;
+                    }
+        }
         std::memcpy(g, savedGame.data(), savedGame.size());
         Put32(g + 0x1f63e, uint32_t(o.day) | uint32_t(o.week) << 16);
         std::memcpy(g + 0x1f642, &o.month, 2);
@@ -1062,6 +1476,7 @@ TEST(Diff_Campaign_CompleteMap) {
         }
         ref::CallThis<void>(cs::kComplete, g + cs::kCampaign, L.image);
         ++runs;
+        oddPlaceholderRuns += swap.image != nullptr;
         secret += ours.secretActive && !s.secretActive;
         for (const auto& p : ours.heroPools) kept += int(p.size());
         for (const auto& p : ours.artifactPools) artifacts += int(p.size());
@@ -1077,6 +1492,12 @@ TEST(Diff_Campaign_CompleteMap) {
     std::printf("  %d cases with the pool list never allocated (%d with a pool index past it), %d with emptied bonus "
                 "options\n", nullPoolCases, hackedIndexCases, emptiedOptionCases);
     g_nullEmptyPools = false;
+    std::printf("  DI-Q8-5: %d cases with a placeholder 156..171, %d of them completed alike\n", oddPlaceholders,
+                oddPlaceholderRuns);
+    NEED_AT_LEAST("placeholders_on_temporaries", oddPlaceholderRuns, 5);
+    std::printf("  GF-CAMP-07: %d cases with artifact ids past the table in a pool, %d with a same-power hero pair\n",
+                oddArtifactCases, tieCases);
+    CHECK(oddArtifactCases > 0 && tieCases > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -1111,7 +1532,8 @@ TEST(Diff_Campaign_Bonuses) {
     CHECK_EQ(int(vtables.size()), 8);
     uint8_t* g = s.ls->g;
     h3::map::NewMapGame game;
-    int bad = 0, ran = 0, applied = 0, refused = 0, changed = 0;
+    int bad = 0, ran = 0, applied = 0, refused = 0, changed = 0, odd = 0, oddCreatures = 0, oddCreaturesRan = 0;
+    int comboBonuses = 0, partSequences = 0;  // QR-Q8-6
     std::map<std::string, int> skipped;
     std::array<int, 8> byType{};
     for (size_t mi = 0; mi < maps.size(); ++mi) {
@@ -1168,37 +1590,97 @@ TEST(Diff_Campaign_Bonuses) {
             case kBonusSecondarySkill: b.value = int32_t(r() % 28); b.amount = int32_t(r() % 4); break;
             case kBonusResource: b.value = int32_t(r() % 10) - 3; b.amount = int32_t(r() % 5000); break;
             }
+            // GF-CAMP-04: one spell or secondary skill bonus in three with the byte outside the hero's arrays (the
+            // record's next fields, the next heroes' records), from its own stream.
+            {
+                std::mt19937 r2(uint32_t(mi * 7919 + size_t(round) * 104729 + 1));
+                static const int32_t kSpells[] = {69, 70, 71, 97, 98, 128, 200, 255};
+                static const int32_t kSkills[] = {27, 28, 29, 31, 56, 59, 100, 255};
+                static const int32_t kLevels[] = {0, 1, 3, 4, 255};
+                if (r2() % 3 == 0 && b.type == kBonusSpell) {
+                    b.value = kSpells[r2() % 8];
+                    ++odd;
+                } else if (r2() % 3 == 0 && b.type == kBonusSecondarySkill) {
+                    b.value = kSkills[r2() % 8];
+                    b.amount = kLevels[r2() % 5];
+                    ++odd;
+                } else if (r2() % 2 == 0 && b.type == kBonusCreature) {
+                    // The creature (a signed short) outside the table: the town scenarios' getAlignment reads the
+                    // exe's row there; the armies take the type as it is.
+                    static const int32_t kCreatures[] = {-1, -2, 150, 151, 155, 200, 500, 32767, -32768};
+                    b.value = kCreatures[r2() % 9];
+                    ++oddCreatures;
+                } else if (r2() % 3 == 0 && b.type == kBonusArtifact) {
+                    // An artifact outside the table: refused (giveArtifact past g_artifactTraits not modelled).
+                    static const int32_t kArtifacts[] = {-1, 144, 1000, 32767};
+                    b.value = kArtifacts[r2() % 4];
+                }
+            }
+            // QR-Q8-6: one artifact bonus in two (a stream of its own) is a combination's parts given in turn to the
+            // same hero (the last part completes the set on an SoD map: the player's combination bit) or, one in
+            // three of those, the combination artifact itself (its own bit).
+            std::vector<Bonus> seq{b};
+            {
+                std::mt19937 r3(uint32_t(mi * 6151 + size_t(round) * 389 + 3));
+                if (b.type == kBonusArtifact && r3() % 2 == 0) {
+                    const h3::game::CombinationArtifact& combo =
+                        s.tables.combinations[r3() % size_t(h3::game::kCombinationArtifactCount)];
+                    if (r3() % 3 == 0) {
+                        seq[0].value = combo.id;
+                        ++comboBonuses;
+                    } else {
+                        seq.clear();
+                        for (int32_t a = 0; a < h3::game::kArtifactCount; ++a)
+                            if ((combo.parts[a >> 5] >> (a & 31)) & 1) {
+                                Bonus part = b;
+                                part.value = a;
+                                seq.push_back(part);
+                            }
+                        if (seq.empty()) seq.push_back(b);
+                        else ++partSequences;
+                    }
+                }
+            }
             const h3::map::NewMapGame before = game;
-            if (ApplyBonus(game, b, player, bc) != 0) {
+            bool oursRefused = false;
+            for (const Bonus& x : seq)
+                if (ApplyBonus(game, x, player, bc) != 0) {
+                    oursRefused = true;
+                    break;
+                }
+            if (oursRefused) {
                 ++refused;
                 game = before;  // the state is partly changed: the image is not run
                 continue;
             }
-            uint8_t* obj = ImageAlloc(0x20);
-            nmtest::Put32(obj, vtables[b.type]);
-            switch (b.type) {
-            case kBonusBuilding:
-                nmtest::Put32(obj + 4, 0);
-                nmtest::Put32(obj + 8, uint32_t(b.value));
-                break;
-            case kBonusResource:
-                nmtest::Put32(obj + 4, uint32_t(b.value));
-                nmtest::Put32(obj + 8, uint32_t(b.amount));
-                break;
-            case kBonusPrimarySkill:
-                nmtest::Put32(obj + 4, uint32_t(b.hero));
-                std::memcpy(obj + 8, b.skills.data(), 4);
-                break;
-            default:
-                nmtest::Put32(obj + 4, uint32_t(b.hero));
-                nmtest::Put32(obj + 8, uint32_t(b.value));
-                nmtest::Put32(obj + 0xc, uint32_t(b.amount));
-                break;
+            for (const Bonus& x : seq) {
+                uint8_t* obj = ImageAlloc(0x20);
+                nmtest::Put32(obj, vtables[x.type]);
+                switch (x.type) {
+                case kBonusBuilding:
+                    nmtest::Put32(obj + 4, 0);
+                    nmtest::Put32(obj + 8, uint32_t(x.value));
+                    break;
+                case kBonusResource:
+                    nmtest::Put32(obj + 4, uint32_t(x.value));
+                    nmtest::Put32(obj + 8, uint32_t(x.amount));
+                    break;
+                case kBonusPrimarySkill:
+                    nmtest::Put32(obj + 4, uint32_t(x.hero));
+                    std::memcpy(obj + 8, x.skills.data(), 4);
+                    break;
+                default:
+                    nmtest::Put32(obj + 4, uint32_t(x.hero));
+                    nmtest::Put32(obj + 8, uint32_t(x.value));
+                    nmtest::Put32(obj + 0xc, uint32_t(x.amount));
+                    break;
             }
-            const uint32_t apply = U32At(reinterpret_cast<const uint8_t*>(uintptr_t(vtables[b.type] + 5 * 4)));
+            const uint32_t apply = U32At(reinterpret_cast<const uint8_t*>(uintptr_t(vtables[x.type] + 5 * 4)));
             ref::CallThis<void>(apply, obj, player);
             ++applied;
-            ++byType[size_t(b.type)];
+            ++byType[size_t(x.type)];
+            if (x.type == kBonusCreature && (x.value < 0 || x.value >= 150)) ++oddCreaturesRan;
+            }
             const std::string d = run.Compare(false);
             if (!d.empty()) where = "round " + S(round) + " type " + S(b.type) + " hero " + S(b.hero) + " value " +
                                     S(b.value) + " player " + S(player) + ": " + d;
@@ -1207,11 +1689,15 @@ TEST(Diff_Campaign_Bonuses) {
     }
     std::printf("  maps %d, bonuses applied %d (by type", ran, applied);
     for (int t = 0; t < 8; ++t) std::printf(" %d", byType[size_t(t)]);
-    std::printf("), refused %d\n", refused);
+    std::printf("), refused %d; %d spell / secondary skill bonuses outside the arrays, %d creatures outside the table "
+                "(%d applied) (GF-CAMP-04)\n", refused, odd, oddCreatures, oddCreaturesRan);
+    std::printf("  QR-Q8-6: %d combination artifacts and %d combinations' parts in turn as artifact bonuses\n",
+                comboBonuses, partSequences);
     for (const auto& [k, v] : skipped) std::printf("  skipped (%s): %d\n", k.c_str(), v);
     (void)changed;
     CHECK(applied > 0);
     CHECK_EQ(bad, 0);
+    NEED_AT_LEAST("combination_part_sequences", partSequences, 1);
 }
 
 // A hacked save's -1 inside the bonus player's hero list (playerData +8, within the count at +1) or town list (+0x40,
@@ -1910,6 +2396,56 @@ HeroBytes PoolHero(std::mt19937& r, int32_t id, const nmtest::Stand& s, const h3
     return b;
 }
 
+// GF-CAMP-06's source heroes: kind 0 plain (hero::initialize only), 1 every body slot and the 64 backpack entries
+// given through giveArtifact (a Spell Scroll and a combination artifact among them), 2 a spellbook and nothing else,
+// 3 seven stacks with type -1 gaps, 4 a custom biography, 5 female with random skills.
+HeroBytes CarryHero(std::mt19937& r, int32_t id, int kind, const nmtest::Stand& s, const h3::game::HeroWorld& w) {
+    using namespace h3::game;
+    HeroState h;
+    h3::Random rng;
+    rng.Seed(r());
+    InitializeHero(h, int16_t(id), s.tables, rng);
+    for (HeroArtifact& a : h.bodyArtifacts) a = HeroArtifact{-1, -1};
+    for (int i = 0; i < 7; ++i) {
+        h.armyTypes[i] = -1;
+        h.armyCounts[i] = 0;
+    }
+    if (kind != 0) {
+        h.experience = int32_t(r() % 60000);
+        h.level = int16_t(1 + r() % 25);
+        for (int8_t& v : h.primarySkill) v = int8_t(r() % 20);
+        for (int k = int(r() % 5); k > 0; --k) LearnSecondarySkill(h, int(r() % 28), int(1 + r() % 3));
+        for (int i = 0; i < kHeroSpellCount; ++i) h.learnedSpells[i] = h.availableSpells[i] = uint8_t(r() % 5 == 0);
+    }
+    switch (kind) {
+    case 1:
+        GiveArtifact(h, HeroArtifact{1, int32_t(r() % 70)}, s.tables, w);  // a Spell Scroll
+        GiveArtifact(h, HeroArtifact{int32_t(129 + r() % 15), -1}, s.tables, w);
+        for (int k = 0; k < 19 + 64; ++k) GiveArtifact(h, HeroArtifact{int32_t(7 + r() % 122), -1}, s.tables, w);
+        h.bodyArtifacts[17] = HeroArtifact{0, -1};
+        for (int i = 0; i < 7; ++i) {
+            h.armyTypes[i] = int32_t(r() % 145);
+            h.armyCounts[i] = int32_t(1 + r() % 500);
+        }
+        break;
+    case 2: h.bodyArtifacts[17] = HeroArtifact{0, -1}; break;
+    case 3:
+        for (int i = 0; i < 7; ++i) {
+            h.armyTypes[i] = i % 3 == 1 ? -1 : int32_t(r() % 145);
+            h.armyCounts[i] = h.armyTypes[i] == -1 ? 0 : int32_t(1 + r() % 100);
+        }
+        break;
+    case 4: h.customBio = 1; break;
+    case 5: h.isFemale = 1; break;
+    default: break;
+    }
+    HeroBytes b{};
+    HeroToBytes(h, b.data());
+    std::memset(b.data() + 0x3da, 0, 16);
+    if (kind == 4) b.biography = "Carried biography " + std::to_string(id);
+    return b;
+}
+
 std::array<uint8_t, 20> CreatureBits(const Scenario& sc) {
     std::array<uint8_t, 20> v{};
     for (size_t i = 0; i < size_t(kCrossoverCreatures); ++i)
@@ -1985,6 +2521,9 @@ TEST(Diff_Campaign_ScenarioStart) {
     size_t mi = 0;
     enum Outcome { kRanAlike, kRefused, kDiffers };
     int retainOverride = -1;  // >= 0: the scenario's retention flags for the next start (bits 0..4)
+    constexpr int kNoChoice = -1000;
+    int forcedChoice = kNoChoice;  // GF-CAMP-05: the briefing choice of the next start (-1 .. count)
+    int creatureMask = -1, artifactMask = -1;  // GF-CAMP-06: the crossover planes (0 none, 1 all, 2 odd ids)
     // One scenario start on both sides from st (written into the image first). st is updated by ours.
     auto start = [&](Loaded& c, size_t i, CampaignState& st, std::mt19937& r, const std::string& name) -> Outcome {
         const Scenario& base = c.ours.scenarios[i];
@@ -2020,6 +2559,13 @@ TEST(Diff_Campaign_ScenarioStart) {
             const std::array<uint8_t, 20> plane = CreatureBits(sc);
             std::memcpy(imageScenario + 0x7c, plane.data(), 19);
         }
+        // GF-CAMP-06: the crossover planes set on both sides (put back after the start with the other planes).
+        if (creatureMask >= 0) {
+            for (size_t i = 0; i < size_t(kCrossoverCreatures); ++i)
+                sc.crossoverCreatures[i] = creatureMask == 1 || (creatureMask == 2 && i % 2 == 1);
+            const std::array<uint8_t, 20> plane = CreatureBits(sc);
+            std::memcpy(imageScenario + 0x7c, plane.data(), 19);
+        }
         // UI round 13: one start in four (a stream of its own) puts war machines into the artifact pools and the
         // scenario's crossover artifacts (a crafted campaign's plane): giveCrossoverArtifacts offers one to a hero
         // that already has it - the slot taken and the backpack refuses war machines, the next hero is asked
@@ -2042,8 +2588,17 @@ TEST(Diff_Campaign_ScenarioStart) {
                 ++warMachinePools;
             }
         }
+        if (artifactMask >= 0) {
+            for (size_t i = 0; i < size_t(kCrossoverArtifacts); ++i) {
+                const bool on = artifactMask == 1 || (artifactMask == 2 && i % 2 == 1);
+                sc.crossoverArtifacts[i] = on;
+                if (on) imageScenario[0x90 + i / 8] |= uint8_t(1u << (i % 8));
+                else imageScenario[0x90 + i / 8] &= uint8_t(~(1u << (i % 8)));
+            }
+        }
         const int32_t count = OptionCount(sc.options);
-        st.briefingChoice = count > 0 && (r() % 5 || sc.options.type == 3) ? int32_t(r() % uint32_t(count)) : -1;
+        if (forcedChoice != kNoChoice) st.briefingChoice = forcedChoice;
+        else st.briefingChoice = count > 0 && (r() % 5 || sc.options.type == 3) ? int32_t(r() % uint32_t(count)) : -1;
         WriteState(g + cs::kCampaign, st);
         game.campaign = true;
         game.bigCampaignIndex = st.currentCampaign;
@@ -2275,6 +2830,100 @@ TEST(Diff_Campaign_ScenarioStart) {
             }
         }
     }
+    // 3. GF-CAMP-05: every briefing choice of the scenario's option (-1, 0 .. count-1 and count, one past), each with
+    // no crossover pool and with a pool of three carried heroes (its artifacts too). Every 4th scenario sampled.
+    int choiceStarts = 0, choiceAlike = 0, choiceRefused = 0, pastChoiceRefused = 0;
+    {
+        size_t scen = 0;
+        for (size_t ci = 0; ci < loaded.size(); ++ci) {
+            Loaded& c = loaded[ci];
+            for (size_t i = 0; i < c.ours.scenarios.size(); ++i) {
+                if (!c.ours.scenarios[i].HasMap()) continue;
+                if (scen++ % (test::Full() ? 1 : 4) != 0) continue;
+                const int32_t count = OptionCount(c.ours.scenarios[i].options);
+                for (int32_t choice = -1; choice <= count; ++choice)
+                    for (int pool = 0; pool < 2; ++pool) {
+                        std::mt19937 r(uint32_t(ci * 100003 + i * 1009 + size_t(choice + 1) * 7 + size_t(pool)));
+                        CampaignState st;
+                        st.currentCampaign = int32_t(ci % 21);
+                        st.currentMap = int8_t(i);
+                        st.numMapRegions = int32_t(c.ours.scenarios.size());
+                        st.results.resize(c.ours.scenarios.size());
+                        st.crossoverIndex = -1;
+                        if (pool) {
+                            const h3::game::HeroWorld hw = h3::map::HeroWorldOf(game, !nmtest::Eng());
+                            st.heroPools.resize(1);
+                            st.artifactPools.resize(1);
+                            const std::vector<int32_t>& ids = c.ours.scenarios[i].placeholders;
+                            for (int n = 0; n < 3; ++n) {
+                                const int32_t id = !ids.empty() && n < int(ids.size()) && ids[size_t(n)] >= 0 &&
+                                                           ids[size_t(n)] < 156
+                                                       ? ids[size_t(n)]
+                                                       : int32_t(r() % 156);
+                                st.heroPools[0].push_back(CarryHero(r, id, 1, s, hw));
+                            }
+                            for (int n = 0; n < 3; ++n) st.artifactPools[0].push_back({int32_t(7 + r() % 122), -1});
+                            st.crossoverIndex = 0;
+                            for (ScenarioResult& x : st.results) x.index = 0;
+                        }
+                        forcedChoice = choice;
+                        const Outcome o = start(c, i, st, r,
+                                                c.name + " #" + S((long long)i) + " choice " + S(choice) +
+                                                    (pool ? " pool" : ""));
+                        forcedChoice = kNoChoice;
+                        ++choiceStarts;
+                        choiceAlike += o == kRanAlike;
+                        choiceRefused += o == kRefused;
+                        pastChoiceRefused += o == kRefused && choice == count;
+                    }
+            }
+        }
+    }
+    // 4. GF-CAMP-06: the carry-over matrix: retention flags 0..31 x the crossover creature plane {none, all, odd ids}
+    // x the artifact plane {none, all, odd ids} x the source hero (CarryHero's six kinds), on the scenarios with hero
+    // placeholders in turn (1728 starts, every 8th sampled). The scripted heroes 151 / 155 and campaign 9 are pass 1's.
+    int carryStarts = 0, carryAlike = 0, carryPlaced = 0;
+    {
+        std::vector<std::pair<size_t, size_t>> withPlaceholders;
+        for (size_t ci = 0; ci < loaded.size(); ++ci)
+            for (size_t i = 0; i < loaded[ci].ours.scenarios.size(); ++i)
+                if (loaded[ci].ours.scenarios[i].HasMap() && !loaded[ci].ours.scenarios[i].placeholders.empty())
+                    withPlaceholders.push_back({ci, i});
+        for (int k = 0; k < 32 * 3 * 3 * 6 && !withPlaceholders.empty(); ++k) {
+            if (!test::Full() && k % 8 != 0) continue;
+            const auto [ci, i] = withPlaceholders[size_t(k / 8) % withPlaceholders.size()];
+            Loaded& c = loaded[ci];
+            std::mt19937 r(uint32_t(k * 6151 + 3));
+            CampaignState st;
+            st.currentCampaign = int32_t(ci % 21);
+            st.currentMap = int8_t(i);
+            st.numMapRegions = int32_t(c.ours.scenarios.size());
+            st.results.resize(c.ours.scenarios.size());
+            for (ScenarioResult& x : st.results) x.index = 0;
+            st.crossoverIndex = 0;
+            const h3::game::HeroWorld hw = h3::map::HeroWorldOf(game, !nmtest::Eng());
+            st.heroPools.resize(1);
+            st.artifactPools.resize(1);
+            for (const int32_t id : c.ours.scenarios[i].placeholders)
+                if (id >= 0 && id < 156 && st.heroPools[0].size() < 4)
+                    st.heroPools[0].push_back(CarryHero(r, id, k / 288, s, hw));
+            for (int n = 0; n < 4; ++n) st.heroPools[0].push_back(CarryHero(r, int32_t(r() % 156), k / 288, s, hw));
+            for (int n = 0; n < 4; ++n) st.artifactPools[0].push_back({int32_t(7 + r() % 137), -1});
+            retainOverride = k % 32;
+            creatureMask = (k / 32) % 3;
+            artifactMask = (k / 96) % 3;
+            const Outcome o = start(c, i, st, r, c.name + " #" + S((long long)i) + " carry " + S(k));
+            retainOverride = creatureMask = artifactMask = -1;
+            ++carryStarts;
+            carryAlike += o == kRanAlike;
+            carryPlaced += o == kRanAlike && !st.assigned.empty();
+        }
+    }
+    std::printf("  briefing choices: %d starts, %d alike, %d refused (%d of them one past the options)\n", choiceStarts,
+                choiceAlike, choiceRefused, pastChoiceRefused);
+    std::printf("  carry-over matrix: %d starts, %d alike (%d with heroes placed)\n", carryStarts, carryAlike,
+                carryPlaced);
+    CHECK(choiceAlike > 0 && carryAlike > 0);
     std::printf("  scenario starts %d (with crossover heroes %d, heroes assigned %d), scenarios won %d (%d after an "
                 "earlier one), refused %d\n", ran, crossover, placed, completed, chained, refused);
     std::printf("  %d starts with a crafted map state at placeCrossoverHeroes, %d with war machines in the pools\n",
@@ -2420,6 +3069,46 @@ TEST(Diff_Campaign_ScenarioTexts) {
     }
     _chdir(cwd);
     std::printf("  %d cases (%d refused: the map or a score outside its vector), %d calls\n", cases, refused, texts);
+    CHECK(cases > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// OOR-12: SCampaign::getCurrentScenario GOG 0x57c780 (&m_mapScores[m_currentMap], the signed byte unchecked) over
+// every current map byte (-128..127) and random score counts 0..40 (random completed flags). The image's pointer is
+// first + index * 0x14 for every byte; inside the scores ours answers the score's completed flag, outside them ours
+// refuses (the read leaves the vector: heap not modelled).
+TEST(Diff_Campaign_CurrentScenario) {
+    constexpr ref::Addr kGetCurrentScenario = {0x57cb00, 0};  // thiscall SCampaign::getCurrentScenario()
+    std::mt19937 r(1212);
+    int cases = 0, inside = 0, refused = 0, bad = 0;
+    for (int c = 0; c < test::Cases(4000) && bad < 6; ++c) {
+        CampaignState s;
+        s.currentMap = int8_t(c < 256 ? c - 128 : int(r() % 256) - 128);
+        s.results.resize(r() % 41);
+        for (ScenarioResult& res : s.results) res.completed = r() % 2 != 0;
+        std::vector<uint8_t> camp(0x80, 0);
+        std::vector<uint8_t> scores(0x14 * (s.results.size() + 1), 0);
+        for (size_t i = 0; i < s.results.size(); ++i) scores[i * 0x14] = s.results[i].completed;
+        camp[2] = uint8_t(s.currentMap);
+        const uint32_t first = uint32_t(uintptr_t(scores.data())), last = first + uint32_t(0x14 * s.results.size());
+        std::memcpy(camp.data() + 0x60, &first, 4);
+        std::memcpy(camp.data() + 0x64, &last, 4);
+        std::memcpy(camp.data() + 0x68, &last, 4);
+        const uint32_t got = uint32_t(uintptr_t(ref::CallThis<const uint8_t*>(kGetCurrentScenario, camp.data())));
+        const std::optional<bool> ours = CurrentScenarioCompleted(s);
+        ++cases;
+        std::string why;
+        if (got != first + uint32_t(int32_t(s.currentMap) * 0x14)) why = "the image's pointer is not first + map * 0x14";
+        const bool imageInside = got >= first && got < last;
+        if (imageInside != ours.has_value()) why = "inside the scores differs";
+        else if (ours && (*reinterpret_cast<const uint8_t*>(uintptr_t(got)) != 0) != *ours) why = "completed differs";
+        if (ours) ++inside;
+        else ++refused;
+        if (!why.empty() && bad++ < 6)
+            test::Fail(__FILE__, __LINE__, "map " + std::to_string(int(s.currentMap)) + " of " +
+                                               std::to_string(s.results.size()) + ": " + why);
+    }
+    std::printf("  %d cases (%d inside the scores, %d refused: outside them)\n", cases, inside, refused);
     CHECK(cases > 0);
     CHECK_EQ(bad, 0);
 }

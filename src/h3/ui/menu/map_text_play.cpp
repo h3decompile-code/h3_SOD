@@ -7,6 +7,8 @@
 #include "h3/res/font.h"
 #include "h3/ui/bitmap16.h"
 #include "h3/ui/input.h"
+#include "h3/ui/layout.h"
+#include "h3/ui/menu/campaign_brief.h"
 #include "h3/ui/window.h"
 #include "h3/ui/screens/screen.h"
 
@@ -68,6 +70,40 @@ bool PastTableVideo(const MapTextPlayState& s, int32_t video, int32_t& id, std::
 
 }  // namespace
 
+// An audio byte past the 49 music cues (QR1-T7: the h3c's u8, 49..255; never -1): the original's
+// g_campaignMusicTraits[audio].m_name - the .data dwords after the cues (static: g_campaignMusicTraits itself, then
+// other initialized data). A 0 plays no music (null, as the original's `music` stays 0); a pointer to read-only or
+// initialized data names the MP3 startMP3 gets. false: not reproduced - .bss, memory outside the image, or a name that
+// runs into a cue's m_track (CmpMusic.txt's heap text set at the start).
+bool PastTableMusic(const MapTextPlayState& s, int32_t audio, std::string& name, bool& null) {
+    constexpr uint32_t kCueSize = 8, kNameSize = 4;
+    constexpr size_t kCueCount = 49;
+    if (!s.exe || s.musicCount != kCueCount) return false;
+    const uint8_t* q = s.exe->At(s.exeData.musicCues + uint32_t(audio) * kCueSize, 4);
+    if (!q) return false;
+    uint32_t p = 0;
+    std::memcpy(&p, q, 4);
+    null = p == 0;
+    if (null) return true;
+    const uint32_t begin = s.exeData.musicCues, end = begin + uint32_t(kCueCount) * kCueSize;
+    if (p >= begin && p < end) {  // inside the cues: only a name that ends within its own static m_name dword
+        const uint32_t inCue = (p - begin) % kCueSize;
+        if (inCue >= kNameSize) return false;
+        const uint8_t* b = s.exe->At(p, kNameSize - inCue);
+        if (!b) return false;
+        for (uint32_t k = 0; k < kNameSize - inCue; ++k)
+            if (!b[k]) {
+                name.assign(reinterpret_cast<const char*>(b), k);
+                return true;
+            }
+        return false;
+    }
+    if (s.exe->ReadOnlyString(p, name)) return true;
+    if (!s.exe->At(p, 1)) return false;
+    name = s.exe->CString(p);
+    return true;
+}
+
 int32_t CampaignVideoId(int32_t video) { return video >= 0 && video < kCampaignVideoCount ? kVideoIds[video] : -1; }
 const char* CampaignVideoSound(int32_t video) {
     return video >= 0 && video < kCampaignVideoCount ? kVideoSounds[video] : nullptr;
@@ -82,9 +118,15 @@ bool PlayMapText(MenuWorld& w, MapTextPlayHost& host, const MapTextPlayState& s,
     std::string pastSpeech;  // the speech name read past the table
     if (video < kCampaignVideoCount) videoId = kVideoIds[video];
     else if (!PastTableVideo(s, video, videoId, pastSpeech)) return false;
-    if (t.audio != -1 && (!s.music || t.audio < 0 || size_t(t.audio) >= s.musicCount))
-        return false;  // g_campaignMusicTraits[m_audio] read outside the table
+    std::string pastMusic;  // the music name read past the cues
+    bool pastMusicNull = false;
+    const bool musicPast = t.audio != -1 && (!s.music || t.audio < 0 || size_t(t.audio) >= s.musicCount);
+    if (musicPast && (t.audio < 0 || !s.music || !PastTableMusic(s, t.audio, pastMusic, pastMusicNull)))
+        return false;  // g_campaignMusicTraits[m_audio] read outside what is known
     Ui& ui = *w.screens->ui;
+    const WindowManager::CentredScope centred(*ui.wm);  // the briefing below it may stand off the centre
+    // HD.UI.HiRezCore: HiHook 0x488af0 (HD_SOD 0x010138b0): HD's frame first, the briefing's shadow again at the end.
+    const bool hdFrame = ui.wm->HdFrame(false);
     res::Font* font = ui.GetFont("bigfont.fnt");  // g_bigFont GOG 0x698a10
     if (!font) return false;
     font->SetSignedIndex(ui.signedFontIndex);
@@ -114,14 +156,15 @@ bool PlayMapText(MenuWorld& w, MapTextPlayHost& host, const MapTextPlayState& s,
         speechName = video < kCampaignVideoCount ? kVideoSounds[video] : pastSpeech.c_str();
         if (!*speechName) speechName = nullptr;  // GOG 0x489099
     }
-    if (t.audio != -1) music = s.music[size_t(t.audio)].c_str();
+    if (t.audio != -1)
+        music = !musicPast ? s.music[size_t(t.audio)].c_str() : pastMusicNull ? nullptr : pastMusic.c_str();
 
     ui.Screen().FillRect(0, 0, 800, 600, 0);  // Bitmap16Bit::FillRect GOG 0x44e4c0
     if (!t.subtitles.empty() && (s.videoSubtitles || !speechName)) {
         if (textHeight < kSubtitleHeight) textHeight = kSubtitleHeight;
         strip = std::make_unique<Bitmap16>(kSubtitleWidth, textHeight + fontHeight);  // Bitmap16Bit GOG 0x44df70
         strip->FillRect(0, 0, strip->Width(), strip->Height(), 0);
-        res::TextSurface surface{reinterpret_cast<uint8_t*>(strip->Map(0, 0)), strip->Pitch()};
+        const res::TextSurface surface = strip->Text();
         bool notReproduced = false;
         font->DrawBoundedString(t.subtitles.c_str(), surface, 0, 0, strip->Width(), strip->Height(), kSubtitleColor,
                                 res::kAlignCenter, -1, &hung, &notReproduced);  // font::DrawBoundedString GOG 0x4b5490
@@ -168,15 +211,14 @@ bool PlayMapText(MenuWorld& w, MapTextPlayHost& host, const MapTextPlayState& s,
                 // The original clears the window's rectangle of the strip, not of the screen (see the header).
                 strip->FillRect(kSubtitleX, kSubtitleY, kSubtitleWidth, kSubtitleHeight, 0);
                 if (scrollDelay) {
-                    strip->Draw(0, 0, kSubtitleWidth, kSubtitleHeight - scrollDelay, screen.Map(0, 0), kSubtitleX,
-                                kSubtitleY + scrollDelay, screen.Width(), screen.Height(), screen.Pitch(), false);
+                    strip->Draw(0, 0, kSubtitleWidth, kSubtitleHeight - scrollDelay, screen, kSubtitleX,
+                                kSubtitleY + scrollDelay, false);
                 } else {
                     if (scrollY >= textHeight - kSubtitleHeight) {
                         if (!textDone) textEnd = ui.Time();
                         textDone = true;
                     }
-                    strip->Draw(0, scrollY, kSubtitleWidth, kSubtitleHeight, screen.Map(0, 0), kSubtitleX, kSubtitleY,
-                                screen.Width(), screen.Height(), screen.Pitch(), false);
+                    strip->Draw(0, scrollY, kSubtitleWidth, kSubtitleHeight, screen, kSubtitleX, kSubtitleY, false);
                 }
                 if (redraw) {
                     ui.wm->UpdateScreen(kSubtitleX, kSubtitleY, kSubtitleWidth, kSubtitleHeight);
@@ -222,6 +264,7 @@ bool PlayMapText(MenuWorld& w, MapTextPlayHost& host, const MapTextPlayState& s,
     *s.musicVolume = savedVolume;
     w.Screens().VideoClose();  // videoClose GOG 0x5975f0
     ui.Dispose(font);
+    if (hdFrame) ui.wm->HdShadow(Layout().GuildX(), Layout().GuildY(), CampaignBrief::kHdWidth, CampaignBrief::kHdHeight);
     return true;
 }
 

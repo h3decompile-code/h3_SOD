@@ -67,7 +67,9 @@ struct AiTerrainStats {
 };
 
 // aiExamineMap: levels, then columns (x < mapWidth), then rows (y < mapHeight) — the global map size; the cells of the
-// body. nullopt: what CalcTerrainCost does not reproduce.
+// body. nullopt: what CalcTerrainCost does not reproduce, or a map size of 512 or more: the loop counters are
+// type_point's signed 10-bit x and y (GOG 0x52ba31..0x52ba47: shl 6 / movsx / sar 6), so 511 + 1 wraps to -512, the
+// loop never ends and reads cells before the array (GF-IO-22).
 std::optional<AiTerrainStats> AiExamineMap(const map::MapBody& m, int32_t mapWidth, int32_t mapHeight, const map::MapObjects& s,
                                            const std::vector<HeroUnder>& heroes);
 

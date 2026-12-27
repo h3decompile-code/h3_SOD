@@ -27,8 +27,9 @@ struct AdvSpellWorld {
     HeroContextWorld* context = nullptr;   // the game, the current player, the advManager fields
     OwnershipContext* own = nullptr;       // tables, the local player (records, setVisibility), replaying
     const game::HeroLevelConstants* levels = nullptr;  // hero::getVisibility's scouting radii
-    // normalDialog(text, 1, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0) of the spells (genrltxt's rows); unset: refused.
+    // genrltxt's rows (the spells' messages).
     const std::vector<std::string>* general = nullptr;
+    // normalDialog(text, 1, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0) GOG 0x4f6570 of the spells; unset: refused.
     std::function<void(const std::string& text)> message;
 };
 
@@ -45,14 +46,31 @@ int HideRoute(HeroContextWorld& w, bool updateScreen, bool removeTarget, bool ch
 // radius, isRemoteMove); unless drawing for an own move the cursor is not drawn (a remote hero back on its cell);
 // demobilizeCurrHero(0, drawChanges) when the hero was not mobile; the ambient terrain when drawing; reseed. 0 or
 // kNotReproduced.
-int TeleportTo(AdvSpellWorld& w, int32_t hero, uint32_t point, bool isRemoteMove, bool drawChanges, bool isReplay);
+// The sample (null: none: the computer's moves, the gates, the whirlpools) is loadPlaySample'd when drawing or for a
+// local human player, and waited for after the fizzle (drawn only).
+int TeleportTo(AdvSpellWorld& w, int32_t hero, uint32_t point, bool isRemoteMove, bool drawChanges, bool isReplay,
+               const char* sample = nullptr);
 // game::recordTeleport GOG 0x49cf50 (hero, point): the type_record_teleport TeleportTo pushes (player: the byte of
 // g_netLocalGamePos; the source's bits outside x / y / z are the original's stack garbage, 0 here).
 map::PlayRecord TeleportRecord(const game::HeroState& h, int32_t hero, uint8_t player, uint32_t point);
 
+// summonBoat's / skuttleBoat's fizzle of a boat at (x, y) of the view: SLimitData(32·(x - origin.x) - 32, 32·(y -
+// origin.y) - 32, 32·(x - origin.x + 3), 32·(y - origin.y + 2)) clipped to g_advMapViewLimits (8, 8, 615, 551), then
+// saveFizzleSourceX, completeDraw(0), fizzleForwardX(.., -1) and, with updateScreen, updateScreen(0, 0)
+// (HeroContextWorld::areaFizzle).
+void BoatFizzle(HeroContextWorld& c, int32_t x, int32_t y, bool updateScreen);
+
+// hero::useSpell GOG 0x4d92d0 (cost): the mana less the cost, at least 0; with the adventure manager active and
+// g_currentPlayer a local human, m_advWindow->updateHeroLocator(-1, 1, 1) (HeroContextWorld::heroLocatorRedraw).
+void UseSpellCost(game::HeroState& h, int32_t cost, HeroContextWorld& c);
+
+// akSpellTraits[spell].m_sample, the spell's sound for loadPlaySample / launchSample (null: past the table).
+const char* SpellSample(const AdvSpellWorld& w, int32_t spell);
 // hero::useSpell(getManaCost(spell, NULL, the hero's magic ground)) 0x4d92d0: the mana less the cost, not below 0.
 // 0 or kNotReproduced.
 int UseSpell(game::HeroState& h, int32_t spell, const AdvSpellWorld& w);
+// hero::getManaCost(spell, 0, getSpecialTerrain()) of UseSpell without the charge. nullopt: not reproduced.
+std::optional<int32_t> HeroSpellCost(const game::HeroState& h, int32_t spell, const AdvSpellWorld& w);
 // hero::getSpellLevel(spell, the hero's magic ground). nullopt: not reproduced.
 std::optional<int32_t> HeroSpellLevel(const game::HeroState& h, int32_t spell, const AdvSpellWorld& w);
 

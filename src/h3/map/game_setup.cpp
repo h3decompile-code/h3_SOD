@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "h3/map/map_ids.h"
+#include "h3/mod/sodsp_map.h"
 
 namespace h3::map {
 
@@ -12,6 +13,8 @@ void Put32(uint8_t* p, uint32_t v) { std::memcpy(p, &v, 4); }
 
 void ResetHeroSetup(ScenarioState& s, int hero) {
     uint8_t* e = s.Setup(hero);
+    // SoD_SP's HiHook 0x4b8150: the previous game's artifacts, backpack count, custom skills and spells cleared first.
+    if (mod::SodSpLoaded()) mod::SodSpClearHeroSetup(e);
     // The argument slot itself: its low word |= 0x3ff, its high word |= 0x3fff — the position words x and y.
     const uint32_t arg = uint32_t(hero);
     e[0x00] = 0xff;

@@ -11,11 +11,8 @@ std::function<std::optional<int32_t>(int32_t, int32_t)> CategoryStatCall(map::Ne
         ui::screens::ScreenWorld w;
         w.game = &g;
         w.heroTables = &t;
-        std::array<int32_t, 8> value{};
-        std::array<int8_t, 8> index{};
-        if (!ui::screens::CategoryStats(w, category, value, index)) return std::nullopt;
-        if (player < 0 || player >= 8) return std::nullopt;
-        return value[size_t(player)];
+        // One player's value (players 8 and 9 of a save's m_numPlayers 9 / 10 from their overlaid records).
+        return ui::screens::PlayerCategoryStat(w, category, player);
     };
 }
 

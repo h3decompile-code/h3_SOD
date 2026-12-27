@@ -14,12 +14,16 @@ class InputHost {
 public:
     virtual ~InputHost() = default;
     virtual int CurrentQualifiers() { return 0; }  // getCurrQuals: Ctrl 4, Alt 0x20, Shift 1 (GetKeyState)
+    virtual bool VirtualKeyHeld(int /*virtualKey*/) { return false; }  // GetKeyState's down bit
     virtual void PollSound() {}                    // pollSound 0x4ed490 (getEvent, peekEvent)
     virtual void ProcessWindowsMessage() {}        // process1WindowsMessage 0x4f7fb0 (flush)
-    virtual void MouseCoords(int& x, int& y) { x = y = 0; }  // mouseManager::mouseCoords (forceMouseMove)
+    virtual void MouseCoords(int& x, int& y) { x = y = 0; }  // mouseManager::mouseCoords GOG 0x50d500 (forceMouseMove)
     // The keyboard handler's F1 (help) and F4 (full screen) menu commands while the window manager is open and the
     // adventure chat line has no focus.
     virtual void KeyCommand(int /*scanCode*/) {}
+    // HD.UI.Ext.TextEditBox: the character the current keyboard layout gives the virtual key (ToAscii with Shift as
+    // `shift`), 0 when it is not exactly one character from 0x20.
+    virtual int LayoutCharacter(int /*virtualKey*/, bool /*shift*/) { return 0; }
 };
 
 class InputManager {
@@ -31,7 +35,10 @@ public:
         kWmLButtonDblClk = 0x203, kWmRButtonDown = 0x204, kWmRButtonUp = 0x205, kWmRButtonDblClk = 0x206,
     };
 
-    explicit InputManager(InputHost& host) : host_(host) {}
+    explicit InputManager(InputHost& host) : host_(host) {
+        // Inlined here: baseManager::baseManager GOG 0x44d530 - the base part's links, priority, id and name; this
+        // class has no base part (no game state: the executive opens the input manager directly, never in its list)
+    }
 
     int Open(int keyboardFilter);
     void Close();
@@ -53,16 +60,35 @@ public:
     int keyboardFilter = 1;
     int keyCodeType = 1;  // 0: getEvent converts key-down codes to ASCII
     int extendFlag = 0;
+    // HD.SoD's own messages (the wheel, the released mouse buttons) are posted while one of its windows is open.
+    int hdMouseWindows = 0;
     int currWidgetId = -1;
     int prevDialog = 0;
     Message buffer[kQueue];
     int16_t scanCodeTable[128] = {};
 
 private:
+    void AsciiConvertHd(Message& msg) const;
     void MakeScanCodeTable();
     Message* Slot();
     void Commit(Message* e);
     InputHost& host_;
+};
+
+// A window that takes HD's own mouse messages, for its life.
+class HdMouseScope {
+public:
+    HdMouseScope(InputManager* input, bool on) : input_(on ? input : nullptr) {
+        if (input_) ++input_->hdMouseWindows;
+    }
+    ~HdMouseScope() {
+        if (input_) --input_->hdMouseWindows;
+    }
+    HdMouseScope(const HdMouseScope&) = delete;
+    HdMouseScope& operator=(const HdMouseScope&) = delete;
+
+private:
+    InputManager* input_;
 };
 
 }  // namespace h3::ui

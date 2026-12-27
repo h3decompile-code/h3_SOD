@@ -38,11 +38,11 @@ ALLOWED_PATHS = ('c:\\program files', 'c:/program files', 'c:\\windows', 'c:/win
                  # NWC source paths recorded in the game exes themselves (also in VC6 decorated names)
                  'c:\\hero3.prj', 'c:\\dev\\heroes 3 exp 2')
 HOME_PATH = re.compile(r'(?i)[\\/](?:users|home|documents and settings)[\\/]+[^\\/\s"\'`]+|appdata[\\/]+(?:local|roaming)')
-EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}')
+EMAIL = re.compile(r'(?<![\w.+-])(?!0x[0-9A-Fa-f]+@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}')  # not 0x<addr>@<module>
 ALLOWED_EMAILS = {'h3.decompile@gmail.com', 'h3decompile-code@github.com', 'noreply@anthropic.com',
                   'noreply@github.com'}
 # Internal wording of the working project: references to its owner and to its working sessions and branches.
-INTERNAL = re.compile(r"(?i)\bthe user(?:'s)?\b|\buser's\b|\(user,|\(user\)\s*$|\b(?:worktree|side|worker|decompilation|publishing|"
+INTERNAL = re.compile(r"(?i)\bthe user(?:'s)?\b(?! interface)|\buser's\b|\((?:the )?user,\s*(?:\d{4}-|the |2)|\(user\)\s*$|\b(?:worktree|side|worker|decompilation|publishing|"
                       r"coordinator(?:'s)?) sessions?\b|\bcoordinator\b|\bclaude/[a-z0-9-]+|\.claude[\\/]")
 BYTE_RUN = re.compile(r'(?:0x[0-9A-Fa-f]{2}\s*,\s*){256,}|(?<![0-9A-Fa-f])[0-9A-Fa-f]{1024,}')
 CRLF_EXT = {'.cmd', '.bat'}
@@ -201,7 +201,8 @@ def main():
         if path.lower().endswith(GZ_TEXT):
             try: text = gzip.decompress(data)
             except OSError: errors.append(f'{path}: not a gzip file'); continue
-        if b'\0' in text: errors.append(f'{path}: binary file')
+        if b'\0' in text:
+            if (path, 'binary file') not in allow: errors.append(f'{path}: binary file')
         else: errors += leaks(path, text.decode('utf-8', 'replace'), deny, allow)
         content[dst] = data if path.lower().endswith(GZ_TEXT) else normalize(dst, data)
 

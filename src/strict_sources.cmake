@@ -5,16 +5,35 @@ set(H3_STRICT_SOURCES
     app/app_menu.cpp
     app/av.cpp
     app/av_dlls.cpp
+    app/av_own.cpp
     app/campaign.cpp
     app/combat.cpp
     app/game_data.cpp
     app/gpu_layout.cpp
     app/gpu_output.cpp
+    app/graphics.cpp
+    app/menu_letters.cpp
+    app/graphics_model.cpp
     app/main.cpp
+    app/media/bink.cpp
+    app/media/smacker.cpp
+    app/media/wav.cpp
     app/net.cpp
+    app/replay/entries.cpp
+    app/replay/holding.cpp
+    app/replay/look.cpp
+    app/replay/next_copy.cpp
+    app/replay/panel.cpp
+    app/replay/player.cpp
+    app/replay/player_files.cpp
+    app/replay/recording.cpp
+    app/replay/replay_menu.cpp
+    app/replay/viewer_start.cpp
+    app/replay/watcher.cpp
     app/net_lobby.cpp
     app/new_game.cpp
     app/oldmain.cpp
+    app/platform/audio_win.cpp
     app/platform.cpp
     app/texts.cpp
     app/mods.cpp
@@ -54,6 +73,7 @@ set(H3_STRICT_SOURCES
     h3/adv/object_visit_moves.cpp
     h3/adv/object_visit_owned.cpp
     h3/adv/object_visit_pickups.cpp
+    h3/adv/object_visit_hd.cpp
     h3/adv/object_visit_quests.cpp
     h3/adv/ownership.cpp
     h3/adv/pathfinder.cpp
@@ -78,6 +98,8 @@ set(H3_STRICT_SOURCES
     h3/combat/ai_melee.cpp
     h3/combat/ai_order.cpp
     h3/combat/ai_retreat.cpp
+    h3/combat/hd_quick_finish.cpp
+    h3/town/hd_qam.cpp
     h3/combat/ai_spell_value.cpp
     h3/combat/ai_spellcaster.cpp
     h3/combat/ai_targets.cpp
@@ -183,6 +205,7 @@ set(H3_STRICT_SOURCES
     h3/res/loader.cpp
     h3/res/lod.cpp
     h3/res/lodset.cpp
+    h3/res/overlay.cpp
     h3/res/pcx.cpp
     h3/res/resources.cpp
     h3/res/snd.cpp
@@ -193,6 +216,7 @@ set(H3_STRICT_SOURCES
     h3/rmg/boundaries.cpp
     h3/rmg/connections.cpp
     h3/rmg/generator.cpp
+    h3/rmg/hd_setup.cpp
     h3/rmg/line_painter.cpp
     h3/rmg/objects.cpp
     h3/rmg/placement.cpp
@@ -231,18 +255,29 @@ set(H3_STRICT_SOURCES
     h3/ui/combat/combat_spells.cpp
     h3/ui/combat/combat_view.cpp
     h3/ui/combat/spell_hints.cpp
+    h3/ui/combat/hd_hover.cpp
+    h3/ui/combat/sodsp_hints.cpp
+    h3/ui/combat/sodsp_queue.cpp
+    h3/ui/combat/sodsp_quick.cpp
+    h3/ui/combat/sodsp_panels.cpp
     h3/ui/dialog.cpp
+    h3/ui/layer.cpp
+    h3/ui/mods/button_art.cpp
     h3/ui/mods/mods_widgets.cpp
     h3/ui/mods/mods_popups.cpp
     h3/ui/mods/mods_window.cpp
+    h3/ui/mods/graphics_window.cpp
+    h3/ui/mods/replays_window.cpp
     h3/ui/mods/quick_panel.cpp
     h3/ui/executive.cpp
     h3/ui/input.cpp
     h3/ui/menu/campaign_brief.cpp
     h3/ui/menu/campaign_window.cpp
     h3/ui/menu/custom_campaign.cpp
+    h3/ui/menu/hd_random_map.cpp
     h3/ui/menu/lobby_popups.cpp
     h3/ui/menu/main_menu.cpp
+    h3/ui/menu/menu_art.cpp
     h3/ui/menu/map_text_play.cpp
     h3/ui/menu/multiplayer_window.cpp
     h3/ui/menu/progress_bar.cpp

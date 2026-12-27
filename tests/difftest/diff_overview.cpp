@@ -24,8 +24,11 @@
 #include <string>
 #include <vector>
 
+#include "difftest/blank_text.h"
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
+#include "difftest/scroll_dress.h"
+#include "difftest/rng_trace.h"
 #include "h3/game/town_data.h"
 #include "h3/ui/screens/overview.h"
 #include "test.h"
@@ -36,12 +39,13 @@ using namespace h3::ui::screens;
 namespace {
 
 namespace ov {  // GOG addresses
-constexpr uint32_t kOverview = 0x51e8d0, kTrimSounds = 0x41a1e0, kDemobilize = 0x417680, kAdvManager = 0x699268;
-constexpr uint32_t kQuickRecruitTown = 0x551750, kQuickRecruit = 0x551780, kHeroView = 0x4e1800, kExecutive = 0x699500;
-constexpr uint32_t kType = 0x69cc54, kTop = 0x69cc58, kItemCounts = 0x69cbbc, kItemCount = 0x69cc34,
+constexpr uistand::GogAddr kOverview = 0x51e8d0, kTrimSounds = 0x41a1e0, kDemobilize = 0x417680, kAdvManager = 0x699268;
+constexpr uistand::GogAddr kQuickRecruitTown = 0x551750, kQuickRecruit = 0x551780, kHeroView = 0x4e1800, kExecutive = 0x699500;
+constexpr uistand::GogAddr kType = 0x69cc54, kTop = 0x69cc58, kItemCounts = 0x69cbbc, kItemCount = 0x69cc34,
                    kHeroIds = 0x69cbec, kBackpackStart = 0x69cbc4, kArtifactPage = 0x69cc10, kLastType = 0x69cbe8,
                    kLastTop = 0x69cbd0, kFlaggableTop = 0x69cbe4, kReturnAction = 0x6985c0, kReturnExtra = 0x69873c;
-constexpr uint32_t kRand = 0x61842c, kSrand = 0x61841f, kAddManager = 0x4b0b20;
+constexpr ref::Addr kRand = {0x61842c, 0}, kSrand = {0x61841f, 0};
+constexpr uistand::GogAddr kAddManager = 0x4b0b20;
 // Game object fields: the vectors (allocator, first, last, end), the map's cells and size, a player's shipyards.
 constexpr uint32_t kMines = 0x4e388, kDwellings = 0x4e398, kGarrisons = 0x4e3a8, kCells = 0x1fc40, kMapSize = 0x1fc44;
 constexpr uint32_t kShipyards = 0x8c;
@@ -363,12 +367,20 @@ TEST(Diff_MapKingdomOverview) {
     s.st.ui.rng = &rng;
     const std::vector<Rect> targets = Targets();
     int bad = 0, cases = 0, refused = 0, dialogs = 0, calls = 0, towns = 0, leaves = 0, hackedCases = 0, hackedRefused = 0;
+    int pastClassCases = 0, pastClassCompared = 0, pastLevelCases = 0, pastLevelCompared = 0;
+    int pastTypeCases = 0, pastTypeCompared = 0;
     std::map<int, int> refusedAt;
     ImageObjects objects;
     std::vector<std::vector<char>> names;
     OverviewState state;  // carried from case to case, as the globals are
     const int n = test::Cases(600);
+    int blankCases = 0;  // OORU3-T2
     for (int c = 0; c < n && bad < 8; ++c) {
+        // OORU3-T2: genrltxt.txt's lines all empty on both sides (an edited LOD) on every 9th case: processIconSelect's
+        // and the rows' texts formatted from empty lines (the c_str NULL arms).
+        blanktext::BlankGeneralText blank(s.port.db.texts, c % 9 == 5);
+        blankCases += blank.On();
+        bool pastClassCase = false, pastLevelCase = false, pastTypeCase = false;
         h3::map::NewMapGame& g = s.game;
         g.mapKind = int32_t(r() % 3);
         g.players = {};
@@ -400,6 +412,13 @@ TEST(Diff_MapKingdomOverview) {
             h.owner = int8_t(local);
             h.picture = uint8_t(r() % 156);
             h.heroClass = int32_t(r() % 18);
+            // QR-F-7, a stream of its own: now and then class 18 (a hacked save: its name reads ""; the other rows past
+            // the table read an unknown pointer, which ours refuses and the image may fault on).
+            static std::mt19937 pastClass(0x18c1a57);
+            if (pastClass() % 12 == 0) {
+                h.heroClass = 18;
+                pastClassCase = true;
+            }
             std::snprintf(h.name, sizeof h.name, "Hero %d", int(r() % 1000));
             h.x = int16_t(r() % 18), h.y = int16_t(r() % 18), h.z = 0;
             h.isVisible = 0, h.objectTypeUnder = 0, h.objectBelowFlag = 0;
@@ -414,6 +433,26 @@ TEST(Diff_MapKingdomOverview) {
                 if (h.secSkill[s2]) h.secSkillPosition[s2] = int8_t(++placed);
             h.secSkillCount = r() % 8 == 0 ? int32_t(r() % 9) : placed;
             if (r() % 25 == 0) h.secSkill[r() % 28] = int8_t(r() % 2 ? 4 : -1);  // odd levels
+            // QR-F-6, a stream of its own: a placed skill with a level outside 1..3 whose secsk32.def frame
+            // (skill * 3 + level + 2) exists: doRollover reads g_secondarySkillLevels[level - 1] unchecked (the help
+            // texts around it, a zero cell's "(null)"); the skill icons are hovered below.
+            static std::mt19937 pastLevel(0x5210ee);
+            if (pastLevel() % 6 == 0) {
+                static const int kLevels[] = {-5, -4, -3, -2, -1, 0, 4, 5, 6, 7, 10, 20, 40, 60, 84};
+                const int level = kLevels[pastLevel() % 15];
+                const int lo = std::max(0, (-level - 2 + 2) / 3), hi = std::min(27, (84 - level) / 3);
+                if (lo <= hi) {
+                    const int skill = lo + int(pastLevel() % uint32_t(hi - lo + 1));
+                    if (!h.secSkillPosition[skill]) {
+                        int last = 0;
+                        for (int s2 = 0; s2 < h3::game::kSecondarySkillCount; ++s2)
+                            last = std::max(last, int(h.secSkillPosition[s2]));
+                        if (last < 8) h.secSkillPosition[skill] = int8_t(last + 1), h.secSkillCount = last + 1;
+                    }
+                    h.secSkill[skill] = int8_t(level);
+                    pastLevelCase = h.secSkillPosition[skill] != 0;
+                }
+            }
             if (r() % 3 == 0) h.bodyArtifacts[17] = {0, -1};                     // a spellbook
             if (r() % 3 == 0) {  // a backpack past the row's 8 slots: the row's scroll arrows act
                 const int pack = Between(r, 9, 64);
@@ -446,6 +485,7 @@ TEST(Diff_MapKingdomOverview) {
                     for (int a = 0; a < 17; ++a) h.bodyArtifacts[a] = {-1, -1};
                 }
             }
+            scrolldress::Dress(h, s.port.heroTables, h3::map::HeroWorldOf(g, false));
             g.heroes[size_t(id)] = h;
             g.players[size_t(local)].heroes[size_t(k)] = id;
         }
@@ -521,6 +561,33 @@ TEST(Diff_MapKingdomOverview) {
             pt.count = int8_t(count);
             g.players[size_t(local)].townCount = int8_t(count);
         }
+        // QR-F-5, a stream of its own: the first listed town gets a type past the 9 (a hacked save's signed byte). With
+        // a fort, 9..17 (itpt.def's frames 18..35): setupDynamicStuff reads g_dwellingType's, s_constHordeEffects' and
+        // g_siloIncome's .data after their rows for the built dwellings and the silo. Without a fort, -9..-1 (frames
+        // 0..16) with no dwelling and no silo (those would read the run-time globals before the tables). The towns'
+        // page from the top, no input: the rows as drawn.
+        std::mt19937 rq5(uint32_t(c) * 2891336453u + 5u);
+        if (townCount > 0 && rq5() % 5 == 0) {
+            h3::game::TownState& t = g.towns[size_t(uint8_t(pt.towns[0]))];
+            constexpr int kFort = 7, kSilo = 15, kFirstDwelling = 30, kLastDwelling = 43;
+            if (rq5() % 4) {
+                t.type = uint8_t(9 + rq5() % 9);
+                t.built |= h3::game::BuildingBit(kFort);
+                t.builtIncluded |= h3::game::BuildingBit(kFort);
+                if (rq5() % 2) t.built |= h3::game::BuildingBit(kSilo), t.builtIncluded |= h3::game::BuildingBit(kSilo);
+            } else {
+                t.type = uint8_t(-1 - int(rq5() % 9));
+                for (int b : {kFort, kFort + 1, kFort + 2, kSilo}) {
+                    t.built &= ~h3::game::BuildingBit(b);
+                    t.builtIncluded &= ~h3::game::BuildingBit(b);
+                }
+                for (int b = kFirstDwelling; b <= kLastDwelling; ++b) {
+                    t.built &= ~h3::game::BuildingBit(b);
+                    t.builtIncluded &= ~h3::game::BuildingBit(b);
+                }
+            }
+            pastTypeCase = true;
+        }
         // The flaggable objects.
         auto& o = g.map.map.objects;
         o.mines.clear();
@@ -593,6 +660,7 @@ TEST(Diff_MapKingdomOverview) {
         for (auto& p : state.artifactPage) p = uint8_t(allBackpacks ? 2 : r() % 3);
         if (allBackpacks) state.type = 0;  // the heroes' page
         if (hackedTowns) state.type = 1;   // the towns' page
+        if (pastTypeCase) state.type = 1, state.top[1] = 0;
         // A hero with a backpack page and a long backpack.
         s.world.playerIsLocal = {};
         s.world.playerIsLocal[size_t(local)] = 1;
@@ -614,7 +682,7 @@ TEST(Diff_MapKingdomOverview) {
         s.Reset(uint32_t(r()));
         PutGlobals(state);
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(ov::kSrand), seed);
+        ref::CallCdecl<void>(ov::kSrand, seed);
         rng.Seed(seed);
 
         h3::map::OwnedArtifactContext art;
@@ -632,6 +700,7 @@ TEST(Diff_MapKingdomOverview) {
         rw.tables = &s.port.heroTables;
         rw.localPlayer = local;
         rw.currentPlayer = local;
+        rw.watchPlayer = s.world.watchPlayer;
         rw.artifacts = &art;
         rw.rng = &rng;
 
@@ -640,6 +709,16 @@ TEST(Diff_MapKingdomOverview) {
         Message lost;
         lost.id = kMsgMouseMove;
         s.Post(lost);
+        if (pastLevelCase) {  // QR-F-6: every row's skill icons hovered (433 + 36 * item, row * 116 + 29)
+            for (int row = 0; row < 4; ++row)
+                for (int item = 0; item < 8; ++item) {
+                    Message m;
+                    m.codeX = m.mouseX = 449 + 36 * item;
+                    m.codeY = m.mouseY = row * 116 + 45;
+                    m.id = kMsgMouseMove;
+                    s.Post(m);
+                }
+        }
         // uitest14, a stream of its own: on half of the cases the input starts aimed at the heroes' page - its button,
         // the first row's portrait (heroView: the dismissal above on the dismissing cases), then on each row the
         // backpack page button, a hover and a click on the first backpack slot and the two arrows (the row past the
@@ -769,6 +848,11 @@ TEST(Diff_MapKingdomOverview) {
                 k.id = kMsgKeyUp;
                 s.Post(k);
             }
+        if (pastTypeCase) {  // QR-F-5: no input, the stand's Enters close the overview
+            s.refScript.clear();
+            s.myScript.clear();
+            s.generator = nullptr;
+        }
         for (int k = 0; k < 8; ++k) s.Answer(0x7801);
         s.escapeWhenDone = true;
         s.escapeKey = kKeyEnter;
@@ -800,8 +884,10 @@ TEST(Diff_MapKingdomOverview) {
         ow.state = &state;
         ow.trimLoopingSounds = [&s](int k) { s.host.calls.push_back("trim " + std::to_string(k)); };
         ow.demobilizeCurrHero = [&s] { s.host.calls.push_back("demobilize 0 1"); };
+        const auto book = s.world.spellbook;
         RunOverview(ow);
         if (s.world.refused) {
+            s.world.spellbook = book;  // the image does not run this case: its book's page and hover latch stay
             ++cases;
             ++refused;
             hackedCases += hackedTowns;
@@ -826,11 +912,13 @@ TEST(Diff_MapKingdomOverview) {
         if (d.empty()) d = CompareGlobals(state);
         if (d.empty()) d = s.CompareHeroes();
         if (d.empty()) {
-            const int theirs = ref::CallCdecl<int>(ref::GogOf(ov::kRand));
-            if (theirs != rng.Next()) d = "the rand state";
+            if (!rngtrace::SameRng(ov::kRand, rng)) d = "the rand state";
         }
         ++cases;
         hackedCases += hackedTowns;
+        pastClassCases += pastClassCase;
+        pastLevelCases += pastLevelCase;
+        pastTypeCases += pastTypeCase;
         if (s.Refused()) {
             ++refused;
             hackedRefused += hackedTowns;
@@ -838,6 +926,9 @@ TEST(Diff_MapKingdomOverview) {
             // The globals as the image left them, for the next case.
             continue;
         }
+        pastClassCompared += pastClassCase;
+        pastLevelCompared += pastLevelCase;
+        pastTypeCompared += pastTypeCase;
         if (!d.empty() && bad < 8 && std::getenv("H3_DUMP")) {
             const std::string dir = std::getenv("H3_DUMP");
             DumpScreen(s.st.refScreen, dir + "/ov" + std::to_string(c) + "_ref.bmp");
@@ -871,8 +962,16 @@ TEST(Diff_MapKingdomOverview) {
                 "other windows' calls\n",
                 cases, refused, towns, leaves, dialogs, calls);
     std::printf("  %d with a hacked town count (%d not reproduced)\n", hackedCases, hackedRefused);
+    std::printf("  QR-F-7: %d with a hero of class 18 (%d compared)\n", pastClassCases, pastClassCompared);
+    std::printf("  QR-F-6: %d with a skill level outside 1..3 (%d compared)\n", pastLevelCases, pastLevelCompared);
+    std::printf("  QR-F-5: %d with a town type past the 9 (%d compared)\n", pastTypeCases, pastTypeCompared);
+    CHECK(pastTypeCases == 0 || pastTypeCompared > 0);
     RemoveVectoredExceptionHandler(veh);
     CHECK(cases > 0);
+    CHECK(pastClassCompared > 0);
+    CHECK(pastLevelCompared > 0);
     CHECK(hackedCases > hackedRefused);
+    std::printf("  %d cases with genrltxt.txt blank (OORU3-T2)\n", blankCases);
+    CHECK(blankCases > 0);
     CHECK_EQ(bad, 0);
 }

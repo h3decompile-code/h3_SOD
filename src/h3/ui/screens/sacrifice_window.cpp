@@ -7,6 +7,9 @@
 #include "h3/combat/battle_end.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_skills.h"
+#include "h3/game/player_did.h"
+#include "h3/mod/options.h"
+#include "h3/ui/hd_spell_scroll.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/screens/spellbook.h"
 
@@ -50,6 +53,7 @@ constexpr int kOfferings[2][2] = {{334, 109}, {417, 305}};
 
 SacrificeWindow& Of(const Message& msg) { return *static_cast<SacrificeWindow*>(msg.window); }
 
+// widget::setVisible GOG 0x5629b0.
 void SetVisible(Widget* w, bool on) { w->SendMessage(on ? kCmdSetStatus : kCmdClearStatus, kStDrawn); }
 void Hide(Widget* w) { w->SendMessage(kCmdClearStatus, kStActive | kStDrawn); }
 void Show(Widget* w) { w->SendMessage(kCmdSetStatus, kStActive | kStDrawn); }
@@ -74,6 +78,7 @@ bool LeftUp(const Message& msg) { return msg.codeX == kEvDeselect && !(msg.quali
 std::string Commas(int32_t value) {
     char buf[32];
     std::snprintf(buf, sizeof buf, "%d", value);
+    // Inlined here: formatString GOG 0x50c600 ("%d": snprintf)
     std::string s = buf;
     int digits = 0;
     size_t position = s.size();
@@ -86,23 +91,53 @@ std::string Commas(int32_t value) {
     return s;
 }
 
-// An artifact's name (akArtifactTraits[id].m_name).
-const char* ArtifactName(const ScreenWorld& w, int id) {
+// akArtifactTraits[id]'s name and class as the window reads them. Ids 144 and 145 (a hacked save; artifact.def has
+// 146 frames, so they are drawn) read past the 144 rows (0x6939f8, 0x20 bytes each) into the artifact slots' table
+// that follows (g_artifactSlotTraitsStorage 0x694bf8: 19 x {name, m_type}, 8 bytes each): row 144 is slots 0..3, row
+// 145 slots 4..7; the name (+0) is slot 4k's name, the class (+0xc) slot 4k+1's m_type. Other ids have no frame (the
+// draw reads heap memory): refused (QR-F-1, QR-F-11).
+struct ArtifactRow {
+    const char* name = nullptr;
+    int32_t artClass = 0;
+};
+std::optional<ArtifactRow> ArtifactRowAt(const ScreenWorld& w, int id) {
     const auto& a = *w.heroTables->artifacts;
-    if (id < 0 || size_t(id) >= a.size()) {
-        w.Refuse(__LINE__);  // akArtifactTraits past the table
-        return "";
-    }
-    return a[size_t(id)].name.c_str();
+    if (id >= 0 && size_t(id) < a.size()) return ArtifactRow{a[size_t(id)].name.c_str(), a[size_t(id)].artClass};
+    constexpr int kFirstPast = 144, kFrames = 146, kSlotsPerRow = 4;  // 0x20 / 8
+    const auto& slots = w.db->artifactSlots;
+    if (size_t(kFirstPast) != a.size() || id < kFirstPast || id >= kFrames) return std::nullopt;
+    const size_t k = size_t(id - kFirstPast) * kSlotsPerRow;
+    if (k + 1 >= slots.size()) return std::nullopt;
+    return ArtifactRow{slots[k].name.c_str(), slots[k + 1].position};
 }
 
-// updateArtifactWidget: hidden without an artifact, else its frame and its name as the help text.
-void UpdateArtifactWidget(const ScreenWorld& w, IconWidget* icon, int id) {
+// An artifact's name (akArtifactTraits[id].m_name).
+const char* ArtifactName(const ScreenWorld& w, int id) {
+    const std::optional<ArtifactRow> row = ArtifactRowAt(w, id);
+    if (!row) {
+        w.Refuse(__LINE__);  // akArtifactTraits past the table, no frame
+        return "";
+    }
+    return row->name;
+}
+
+bool HdScrolls() { return mod::Current().hd.spellScroll; }
+
+// updateArtifactWidget: hidden without an artifact, else its frame and its name as the help text. spell: with HD's
+// setIconFrame hook (0x4eb0d0 -> HD_SOD 0x0103a790, by its caller) what a spell scroll of an offering, of the held
+// artifact or of the backpack shows; the doll's slots have it from UpdateSlot (null here).
+// hdKnown: false for the call HD's hook does not know (its return address is not in the list): the icon keeps the
+// pictures it had, the scrolls' too, and takes the plain frame.
+void UpdateArtifactWidget(const ScreenWorld& w, IconWidget* icon, int id, const int32_t* spell = nullptr, bool hdKnown = true) {
     if (id == kNone) {
         SetVisible(icon, false);
         icon->SetHelpText(nullptr, nullptr, true);
     } else {
-        icon->SetIconFrame(id);
+        if (HdScrolls() && hdKnown) HdHideSpellScroll(icon);
+        if (HdScrolls() && hdKnown && spell && id == kHdSpellScroll)
+            HdShowSpellScroll(icon, *spell);
+        else
+            icon->SetIconFrame(id);
         SetVisible(icon, true);
         icon->SetHelpText(ArtifactName(w, id), nullptr, true);
     }
@@ -110,7 +145,7 @@ void UpdateArtifactWidget(const ScreenWorld& w, IconWidget* icon, int id) {
 
 // updateOffering(icon, value text, offering).
 void UpdateOffering(const ScreenWorld& w, IconWidget* icon, TextWidget* value, const ArtifactOffering& o) {
-    UpdateArtifactWidget(w, icon, o.id);
+    UpdateArtifactWidget(w, icon, o.id, &o.extra);
     if (o.id == kNone) {
         icon->SetHelpText(Help(w, kHelpEmptyOffering, false), nullptr, true);
         SetVisible(value, false);
@@ -146,6 +181,11 @@ int32_t SacrificeValue(const ScreenWorld& w, int type) {
 
 int32_t Ftol(double v) { return int32_t(v); }
 
+// An offering's experience: fild the integer, fstp dword (rounded to a float: past 2^24 the low bits go), fmul by
+// getExperienceBonusFactor's result, _ftol (GOG 0x55fca1, 0x562e54, 0x564c6e / 0x564c8e). Without the float store
+// 4999 Azure Dragons gave 49,265,145 where the original shows 49,265,144.
+int32_t OfferingExperience(int32_t product, double factor) { return Ftol(double(float(product)) * factor); }
+
 int ScrollLeft(Message& msg) {
     SacrificeWindow& win = Of(msg);
     if (msg.codeX == kEvRightSelect) return RightHelp(win, kHelpScrollLeft);
@@ -166,11 +206,15 @@ int ScrollRight(Message& msg) {
     return kConsume;
 }
 
+// type_sacrifice_window::emptyBackpack GOG 0x564060 (the button's callback)
 int EmptyBackpackClick(Message& msg) {
     SacrificeWindow& win = Of(msg);
     if (msg.codeX == kEvRightSelect) return RightHelp(win, kHelpEmptyBackpack);
     if (!LeftUp(msg)) return 0;
-    win.EmptyBackpack();
+    // covers: hero::getExperienceBonusFactor GOG 0x4e4840 via EmptyBackpack -> AddArtifact -> Offering -> ExperienceFactor -> ExperienceBonusFactor
+    // covers: widget::setVisible GOG 0x5629b0 via EmptyBackpack -> UpdateBackpack -> UpdateArtifactWidget -> SetVisible
+    // covers: widget::setHelpText GOG 0x5fe840 via EmptyBackpack -> UpdateBackpack -> UpdateArtifactWidget -> SetHelpText
+    win.EmptyBackpack(false);
     win.UpdateExperience();
     win.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
     return kConsume;
@@ -184,6 +228,8 @@ int AllArtifacts(Message& msg) {
     for (int slot = 0; slot < 16; ++slot) {
         const HeroArtifact a = h.bodyArtifacts[slot];
         if (a.id == kNone) continue;
+        // covers: hero::getExperienceBonusFactor GOG 0x4e4840 via AddArtifact -> Offering -> ExperienceFactor -> ExperienceBonusFactor
+        // covers: updateOffering GOG 0x562c70 via AddArtifact -> UpdateArtifactOffering -> UpdateOffering
         if (!win.AddArtifact(a, slot)) break;
         if (!game::RemoveArtifact(h, slot, *win.world.heroTables)) win.world.Refuse(__LINE__);
         win.UpdateSlot(slot);
@@ -195,6 +241,7 @@ int AllArtifacts(Message& msg) {
     return kConsume;
 }
 
+// type_sacrifice_window::sacrifice GOG 0x5646a0 (the button's callback)
 int SacrificeClick(Message& msg) {
     SacrificeWindow& win = Of(msg);
     if (msg.codeX == kEvRightSelect) return RightHelp(win, kHelpSacrificeArtifacts);
@@ -289,6 +336,7 @@ bool SacrificeSlot::HandleClick(bool down, bool right) {
     return true;
 }
 
+// type_sacrifice_window::type_sacrifice_window GOG 0x55fdd0
 SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, GiveExperience give)
     : AdvPopup(w, 0, 0, 800, 600, 0), hero(heroId), giveExperience(std::move(give)) {
     Ui& u = *w.ui;
@@ -302,9 +350,9 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
     const auto art = [&](Widget* wd) { artifactWidgets.push_back(wd); };
     const auto cre = [&](Widget* wd) { creatureWidgets.push_back(wd); };
 
-    // createArtifactWidgets.
+    // Inlined here: type_sacrifice_window::createArtifactWidgets GOG 0x560380.
     BitmapBorder* artBackground =
-        Own(std::make_unique<BitmapBorder>(u, 0, 0, 600, 593, id++, sod ? "AltrArt2.pcx" : "AltarArt.pcx", 0x800));
+        Own(std::make_unique<BitmapBorder>(u, 0, 0, 600, 593, id++, sod ? "AltrArt2.pcx" : "AltarArt.pcx", kPictureBorder));
     artBackground->SetPlayerColors(curPlayer);
     art(artBackground);
     for (int i = 0; i < (sod ? game::kArtifactSlotCount : game::kArtifactSlotCount - 1); ++i) {
@@ -334,7 +382,7 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
         const int ty = iy + 47;
         for (int n = kRowSize[j]; n > 0; --n) {
             TextWidget* t = Own(std::make_unique<TextWidget>(u, tx, ty, 48, 16, "", "smalfont.fnt", kColorPrimary,
-                                                             id++, 1, 0, 8));
+                                                             id++, 1, 0, kTextKind));
             art(t);
             offeringValues.push_back(t);
             IconWidget* o = Own(std::make_unique<SacrificeSlot>(u, ix, iy, 44, 44, id++, "artifact.def",
@@ -347,7 +395,7 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
         }
     }
     currentArtifactValue =
-        Own(std::make_unique<TextWidget>(u, 269, 492, 66, 16, "0", "smalfont.fnt", kColorPrimary, id++, 1, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 269, 492, 66, 16, "0", "smalfont.fnt", kColorPrimary, id++, 1, 0, kTextKind));
     art(currentArtifactValue);
     currentArtifact = Own(std::make_unique<IconWidget>(u, 279, 440, 44, 44, id++, "artifact.def", 0, 0, false, 0,
                                                        IconWidget::kPlain));
@@ -364,23 +412,23 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
     creaturesButton->SetHelpText(Help(w, kHelpSacrificeCreaturesButton, false), nullptr, true);
     art(creaturesButton);
     art(Own(std::make_unique<TextWidget>(u, 317, 23, 256, 18, w.General(kTextArtifactsTitle), "smalfont.fnt", kHeading,
-                                         id++, 1, 0, 8)));
+                                         id++, 1, 0, kTextKind)));
     art(Own(std::make_unique<TextWidget>(u, 159, 415, 283, 18, w.General(kTextCreaturesTitle), "smalfont.fnt", kHeading,
-                                         id++, 1, 0, 8)));
+                                         id++, 1, 0, kTextKind)));
 
-    // createCreatureWidgets GOG 0x5610f0.
-    BitmapBorder* monsters = Own(std::make_unique<BitmapBorder>(u, 0, 0, 600, 593, id++, "AltarMon.pcx", 0x800));
+    // Inlined here: type_sacrifice_window::createCreatureWidgets GOG 0x5610f0.
+    BitmapBorder* monsters = Own(std::make_unique<BitmapBorder>(u, 0, 0, 600, 593, id++, "AltarMon.pcx", kPictureBorder));
     monsters->SetPlayerColors(curPlayer);
     cre(monsters);
     const HeroState& h = Hero();
     const std::string title = Format1(w.General(kTextHeroName), game::HeroNameText(h).c_str());
-    cre(Own(std::make_unique<TextWidget>(u, 28, 21, 256, 18, title.c_str(), "smalfont.fnt", kHeading, id++, 1, 0, 8)));
-    creatureName = Own(std::make_unique<TextWidget>(u, 29, 56, 256, 42, "", "medfont.fnt", kHeading, id++, 1, 0, 8));
+    cre(Own(std::make_unique<TextWidget>(u, 28, 21, 256, 18, title.c_str(), "smalfont.fnt", kHeading, id++, 1, 0, kTextKind)));
+    creatureName = Own(std::make_unique<TextWidget>(u, 29, 56, 256, 42, "", "medfont.fnt", kHeading, id++, 1, 0, kTextKind));
     cre(creatureName);
     cre(Own(std::make_unique<TextWidget>(u, 317, 21, 256, 18, w.General(kTextSourceCreatures), "smalfont.fnt", kHeading,
-                                         id++, 1, 0, 8)));
+                                         id++, 1, 0, kTextKind)));
     cre(Own(std::make_unique<TextWidget>(u, 318, 56, 256, 42, w.General(kTextOfferedCreatures), "smalfont.fnt",
-                                         kHeading, id++, 1, 0, 8)));
+                                         kHeading, id++, 1, 0, kTextKind)));
     // createCreatureIcons over the two grids (the source pane, then the offered one).
     for (int pane = 0; pane < 2; ++pane) {
         const bool left = pane == 0;
@@ -393,7 +441,7 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
             for (int row = 0; row < rows; ++row) {
                 for (int column = 0; column < columns; ++column) {
                     TextWidget* t = Own(std::make_unique<TextWidget>(u, tx, ty, 66, 16, "", "smalfont.fnt",
-                                                                     kColorPrimary, id++, 1, 0, 8));
+                                                                     kColorPrimary, id++, 1, 0, kTextKind));
                     t->SetHelpText(Help(w, kHelpCreatureSlot, false), nullptr, true);
                     cre(t);
                     IconWidget* icon = Own(std::make_unique<SacrificeSlot>(u, ix, iy, 58, 64, id++, "twcrport.def",
@@ -425,7 +473,7 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
         }
     }
     current.countText =
-        Own(std::make_unique<TextWidget>(u, 145, 493, 66, 16, "", "smalfont.fnt", kColorPrimary, id++, 1, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 145, 493, 66, 16, "", "smalfont.fnt", kColorPrimary, id++, 1, 0, kTextKind));
     current.countText->SetHelpText(Help(w, kHelpCurrentCreatureAmount, false), nullptr, true);
     cre(current.countText);
     current.icon = Own(std::make_unique<SacrificeSlot>(u, 149, 421, 58, 64, id++, "Twcrport.def", SacrificeSlot::kArmy,
@@ -433,7 +481,7 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
     current.icon->SetHelpText(Help(w, kHelpCurrentSourceCreature, false), nullptr, true);
     cre(current.icon);
     current.experienceText =
-        Own(std::make_unique<TextWidget>(u, 391, 493, 66, 16, "", "smalfont.fnt", kColorPrimary, id++, 1, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 391, 493, 66, 16, "", "smalfont.fnt", kColorPrimary, id++, 1, 0, kTextKind));
     current.experienceText->SetHelpText(Help(w, kHelpCurrentOfferingAmount, false), nullptr, true);
     cre(current.experienceText);
     current.selection = Own(std::make_unique<SacrificeSlot>(u, 395, 421, 58, 64, id++, "TwCrPort.def",
@@ -455,42 +503,42 @@ SacrificeWindow::SacrificeWindow(ScreenWorld& w, int heroId, int curPlayer, Give
 
     // The constructor's own widgets.
     Own(std::make_unique<TextWidget>(u, 24, 414, 104, 50, w.General(kTextNextLevel), "smalfont.fnt", kHeading, id++, 1,
-                                     0, 8));
-    experienceText = Own(std::make_unique<TextWidget>(u, 44, 468, 66, 16, "0", "smalfont.fnt", kColorPrimary, id++, 1, 0, 8));
+                                     0, kTextKind));
+    experienceText = Own(std::make_unique<TextWidget>(u, 44, 468, 66, 16, "0", "smalfont.fnt", kColorPrimary, id++, 1, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 24, 492, 104, 42, w.General(kTextTotalExperience), "smalfont.fnt", kHeading,
-                                     id++, 1, 0, 8));
+                                     id++, 1, 0, kTextKind));
     experienceTotalText =
-        Own(std::make_unique<TextWidget>(u, 41, 536, 66, 16, "0", "smalfont.fnt", kColorPrimary, id++, 1, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 41, 536, 66, 16, "0", "smalfont.fnt", kColorPrimary, id++, 1, 0, kTextKind));
     sacrificeButton = Own(std::make_unique<FuncButton>(u, 269, 520, 64, 32, id++, "AltSacr.def", &SacrificeClick, 0, 1));
     FuncButton* exit = Own(std::make_unique<FuncButton>(u, 515, 520, 64, 30, id++, "iOkay.def", &ExitClick, 0, 1));
     exit->SetHotkey(28);
     exit->SetHelpText(Help(w, kHelpExit, false), nullptr, true);
-    rollover = Own(std::make_unique<TextWidget>(u, 8, 567, 584, 18, "", "smalfont.fnt", kColorPrimary, id++, 1, 0, 8));
+    rollover = Own(std::make_unique<TextWidget>(u, 8, 567, 584, 18, "", "smalfont.fnt", kColorPrimary, id++, 1, 0, kTextKind));
 
-    const auto& classes = w.db->heroClasses;
-    if (h.heroClass < 0 || size_t(h.heroClass) >= classes.size()) {
-        w.Refuse(__LINE__);  // akHeroClassTraits past the table
+    // akHeroClassTraits[class].m_townType, only compared (a class past the table: its static row, QR-F-2).
+    if (const std::optional<int32_t> town = game::HeroClassTownAt(*w.heroTables, h.heroClass)) {
+        canSacrificeArtifacts = !(*town > kTower && *town < kStronghold);
+        canSacrificeCreatures = *town > kTower;
     } else {
-        const int town = classes[size_t(h.heroClass)].town;
-        canSacrificeArtifacts = !(town > kTower && town < kStronghold);
-        canSacrificeCreatures = town > kTower;
+        w.Refuse(__LINE__);  // akHeroClassTraits past the table: run-time memory
     }
     totalExperience = 0;
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
 
+// type_artifact_offering::set GOG 0x55fc30
 ArtifactOffering SacrificeWindow::Offering(const HeroArtifact& a, int source) const {
     ArtifactOffering o;
     o.id = a.id;
     o.extra = a.extra;
     o.source = source;
     o.value = 0;
-    const auto& arts = *world.heroTables->artifacts;
-    if (a.id < 0 || size_t(a.id) >= arts.size()) {
-        world.Refuse(__LINE__);  // akArtifactTraits past the table
+    const std::optional<ArtifactRow> row = ArtifactRowAt(world, a.id);
+    if (!row) {
+        world.Refuse(__LINE__);  // akArtifactTraits past the table, no frame
         return o;
     }
-    switch (arts[size_t(a.id)].artClass) {
+    switch (row->artClass) {
     case kClassTreasure: o.value = 1000; break;
     case kClassMinor: o.value = 1500; break;
     case kClassMajor: o.value = 3000; break;
@@ -499,7 +547,7 @@ ArtifactOffering SacrificeWindow::Offering(const HeroArtifact& a, int source) co
     }
     const std::optional<double> f = ExperienceFactor(world, Hero());
     if (!f) world.Refuse(__LINE__);
-    o.value = Ftol(double(o.value) * f.value_or(1.0));
+    o.value = OfferingExperience(o.value, f.value_or(1.0));
     return o;
 }
 
@@ -531,6 +579,13 @@ void SacrificeWindow::UpdateSlot(int slot) {
         SetVisible(slotBacks[size_t(slot)], false);
         UpdateArtifactWidget(world, slots[size_t(slot)], a.id);
     }
+    // HD.UI.Ext.SpellScroll's HiHook 0x562ad0 (HD_SOD 0x0103a6d0): both of the slot's widgets show the scroll's spell,
+    // the frame under a held artifact that fits too.
+    if (HdScrolls())
+        for (IconWidget* icon : {slotBacks[size_t(slot)], slots[size_t(slot)]}) {
+            HdHideSpellScroll(icon);
+            if (a.id == kHdSpellScroll) HdShowSpellScroll(icon, a.extra);
+        }
     if (a.id == kNone) {
         const auto& names = world.db->artifactSlots;
         if (size_t(slot) >= names.size()) {
@@ -546,9 +601,10 @@ void SacrificeWindow::UpdateAllSlots() {
     for (int slot = 0; slot < count; ++slot) UpdateSlot(slot);
 }
 
-void SacrificeWindow::UpdateBackpack() {
+void SacrificeWindow::UpdateBackpack(bool hdKnown) {
     const HeroState& h = Hero();
-    for (size_t i = 0; i < backpack.size(); ++i) UpdateArtifactWidget(world, backpack[i], h.backpack[i].id);
+    for (size_t i = 0; i < backpack.size(); ++i)
+        UpdateArtifactWidget(world, backpack[i], h.backpack[i].id, &h.backpack[i].extra, hdKnown);
     const bool scroll = game::LastBackpackIndex(h) + 1 > int32_t(backpack.size());
     leftBackpack->Enable(scroll);
     rightBackpack->Enable(scroll);
@@ -568,10 +624,12 @@ void SacrificeWindow::SetArtifactMode() {
     UpdateOffering(world, currentArtifact, currentArtifactValue, holding);
     sacrificingArtifacts = true;
     const HeroState& h = Hero();
+    // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (with 1: the signed count byte, int8_t(backpackCount)).
     emptyBackpack->Enable(int8_t(h.backpackCount) > 0);
     sacrificeButton->Enable(false);
     sacrificeButton->SetHelpText(Help(world, kHelpSacrificeArtifacts, false), nullptr, true);
-    // hero::getEquippedArtifacts(1) counts nothing: its war machine test is inverted.
+    // not called: hero::getEquippedArtifacts GOG 0x4d9070 (1) - always 0 (its `!countWarMachines` term fails for
+    // every slot), so `|| getEquippedArtifacts(1) > 0` adds nothing.
     allArtifactsButton->Enable(int8_t(h.backpackCount) > 0);
     creaturesButton->Enable(canSacrificeCreatures);
     UpdateExperience();
@@ -594,13 +652,15 @@ void SacrificeWindow::UpdateCreatureOffering(CreatureOffering& c) {
     } else {
         const std::optional<double> f = ExperienceFactor(world, h);
         if (!f) world.Refuse(__LINE__);
-        const int32_t total = Ftol(double(int32_t(uint32_t(SacrificeValue(world, creature)) * uint32_t(c.amount))) * f.value_or(1.0));
+        const int32_t total =
+            OfferingExperience(int32_t(uint32_t(SacrificeValue(world, creature)) * uint32_t(c.amount)), f.value_or(1.0));
         c.icon->SetIconFrame(creature + kCreatureIconFrame0);
         SetVisible(c.icon, true);
         c.countText->SetText(Commas(c.sourceFrame ? available : c.amount).c_str());
         SetVisible(c.countText, true);
         c.selection->SetIconFrame(creature + kCreatureIconFrame0);
         SetVisible(c.selection, c.amount > 0);
+        // Inlined here: formatString GOG 0x50c600 (Format1's snprintf of the experience and the creature's help)
         const std::string text = Format1(world.General(kTextExperience), Commas(total).c_str());
         c.experienceText->SetText(text.c_str());
         SetVisible(c.experienceText, c.amount > 0);
@@ -679,6 +739,7 @@ void SacrificeWindow::ArtifactClick(int slot, bool right) {
             return;
         }
         if (old.id == kSpellbook) {
+            // host: HeroMagicTerrain - hero::getSpecialTerrain GOG 0x4e4fa0 (the hero's magic ground)
             RunSpellbook(world, hero, world.host->HeroMagicTerrain(hero));
             return;
         }
@@ -720,6 +781,7 @@ void SacrificeWindow::BackpackClick(int slot, bool right) {
     }
     if (right) return;
     if (!PutInBackpack(h, HeroArtifact{holding.id, holding.extra}, slot)) {
+        // Inlined here: hero::getBackpackError GOG 0x4e2ed0 (the full backpack's line, else the artifact's format)
         NormalDialogArgs a;  // hero::getBackpackError
         a.text = int8_t(h.backpackCount) >= game::kBackpackSize
                      ? std::string(world.General(kTextBackpackFull))
@@ -728,6 +790,7 @@ void SacrificeWindow::BackpackClick(int slot, bool right) {
         return;
     }
     UpdateBackpack();
+    // covers: type_sacrifice_window::updateSlot GOG 0x562840 via PutDownArtifact -> UpdateAllSlots -> UpdateSlot
     PutDownArtifact(true);
 }
 
@@ -747,6 +810,7 @@ void SacrificeWindow::OfferingClick(int slot, bool right) {
     if (right) return;
     offerings[size_t(slot)] = holding;
     UpdateArtifactOffering(slot);
+    // covers: type_sacrifice_window::updateSlot GOG 0x562840 via PutDownArtifact -> UpdateAllSlots -> UpdateSlot
     PutDownArtifact(false);
     if (old.id != kNone) PickUpArtifact(HeroArtifact{old.id, old.extra}, old.source, false);
 }
@@ -761,8 +825,10 @@ bool SacrificeWindow::AddArtifact(const HeroArtifact& a, int source) {
     return true;
 }
 
-void SacrificeWindow::EmptyBackpack() {
+void SacrificeWindow::EmptyBackpack(bool hdKnown) {
+    // ui only: normalDialog GOG 0x4f6570 - emptyBackpack's right-click help arm is EmptyBackpackClick's (RightHelp)
     HeroState& h = Hero();
+    // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (with 1: the signed count byte, int8_t(backpackCount)).
     while (int8_t(h.backpackCount) > 0) {
         HeroArtifact a;
         int i = 0;
@@ -777,7 +843,7 @@ void SacrificeWindow::EmptyBackpack() {
         if (!AddArtifact(a, kBackpackSource)) break;
         game::RemoveBackpackArtifact(h, int16_t(i));
     }
-    UpdateBackpack();
+    UpdateBackpack(hdKnown);
 }
 
 void SacrificeWindow::ReturnArtifact(const ArtifactOffering& a) {
@@ -821,6 +887,7 @@ void SacrificeWindow::Sacrifice() {
             if (h.armyCounts[group] <= 0) {
                 h.armyTypes[group] = -1;
                 h.armyCounts[group] = 0;
+                // Inlined here: armyGroup::dismiss GOG 0x44ab60
             }
             c.amount = 0;
             UpdateCreatureOffering(c);
@@ -833,6 +900,7 @@ void SacrificeWindow::Sacrifice() {
         int total = 0;
         for (int k = 0; k < 7; ++k)
             if (h.armyTypes[k] != -1) total += h.armyCounts[k];
+        // Inlined here: armyGroup::getCreatureTotal GOG 0x44ada0
         allCreaturesButton->Enable(total > 1);
         slider->SetResolution(1);
         slider->SetState(0);
@@ -840,7 +908,7 @@ void SacrificeWindow::Sacrifice() {
         maxCreaturesButton->Enable(false);
     }
     DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
-    // hero::giveExperience GOG 0x4e33b0 through the caller's callback.
+    // host: giveExperience - hero::giveExperience GOG 0x4e33b0 (total, 1, 1): Visit::AltarOfSacrifice's callback.
     if (!giveExperience || !giveExperience(hero, totalExperience)) world.Refuse(__LINE__);
     totalExperience = 0;
     UpdateExperience();
@@ -854,8 +922,8 @@ void SacrificeWindow::SetCreatureSacrifice(int slot, int amount) {
     const int32_t value = SacrificeValue(world, h.armyTypes[slot]);
     const std::optional<double> f = ExperienceFactor(world, h);
     if (!f) world.Refuse(__LINE__);
-    const int32_t before = Ftol(double(int32_t(uint32_t(value) * uint32_t(c.amount))) * f.value_or(1.0));
-    totalExperience += Ftol(double(int32_t(uint32_t(value) * uint32_t(amount))) * f.value_or(1.0)) - before;
+    const int32_t before = OfferingExperience(int32_t(uint32_t(value) * uint32_t(c.amount)), f.value_or(1.0));
+    totalExperience += OfferingExperience(int32_t(uint32_t(value) * uint32_t(amount)), f.value_or(1.0)) - before;
     c.amount = amount;
     UpdateCreatureOffering(c);
     if (current.group == slot) {
@@ -891,6 +959,7 @@ void SacrificeWindow::CreatureClick(int slot, bool right, bool leftPane) {
         const int creature = h.armyTypes[slot];
         int amount = creatures[size_t(slot)].amount;
         if (leftPane) amount = h.armyCounts[slot] - amount;
+        // host: ViewCreatureCentered - TQuickTownWindow::quickWindowWait GOG 0x530d30 (the right click's quick view)
         if (creature != kNone && amount > 0) world.host->ViewCreatureCentered(creature, 0x77, 0x20, !right, right);
         return;
     }
@@ -905,6 +974,7 @@ void SacrificeWindow::CreatureClick(int slot, bool right, bool leftPane) {
     if (h.armyTypes[slot] == kNone) {
         SetVisible(creatureName, false);
     } else {
+        // Inlined here: formatString GOG 0x50c600 (Format1's snprintf)
         const std::string text = Format1(world.General(kTextCreatureName), ArmyName(world, h.armyTypes[slot], 0));
         creatureName->SetText(text.c_str());
         SetVisible(creatureName, true);
@@ -953,6 +1023,7 @@ int SacrificeWindow::ExitDialog(Message& msg) {
 }
 
 void RunSacrifice(ScreenWorld& world, int hero, int curPlayer, SacrificeWindow::GiveExperience giveExperience) {
+    const game::Doing doing(game::Did::kSacrifice, hero);
     SacrificeWindow window(world, hero, curPlayer, std::move(giveExperience));
     window.CenterWindow(-1, -1);
     window.DoModal(false);

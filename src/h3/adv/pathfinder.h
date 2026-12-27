@@ -98,7 +98,8 @@ extern const std::array<Direction, kDirectionCount> kDirections;
 extern const std::array<int32_t, 10> kTownNativeTerrain;
 
 // town::getNativeTerrain GOG 0x5c1440: townManager::getNativeTerrain(type) = kTownNativeTerrain[type + 1] (the type a
-// signed char). nullopt: a type outside -1..8 (past the table).
+// signed char). A type outside -1..8 reads the exe's constant data around the table (ADV-F33, game::NativeTerrainAt);
+// nullopt: outside it, or no exe registered.
 std::optional<int32_t> TownNativeTerrain(const game::TownState& t);
 // pathCell (0x1E bytes): one record of the search.
 struct PathCell {
@@ -202,6 +203,12 @@ struct SearchWorld {
     std::array<int8_t, game::kHeroCount> heroOwner{};  // game+0x4df18
     std::array<uint8_t, game::kPlayerCount> keymasters{};  // game+0x4e364: per keymaster colour, the players who visited
     const VisitState* visits = nullptr;             // what a keymaster colour past 7 reads (KeymasterByte); null: refused
+    // Hacked maps/saves (DI-Q8-3): an owner byte of 8..127 reads mapInfo past the 8 teams (header +0x0d + owner); a
+    // negative keymaster colour reads the game's bytes before the keymaster flags (map::GameTailByte: the info flags,
+    // m_artifactDisabled, m_artifactUsed, ...). Read only. Null: refused.
+    const map::MapHeader* header = nullptr;
+    map::ScenarioState* scenario = nullptr;
+    std::array<uint8_t, game::kArtifactCount>* randomArtifacts = nullptr;  // game+0x4e224 (GameTailByte's tail)
     SearchFlags* advFlags = nullptr;                // the advManager's search flags; null: the caller's
     uint8_t playerBit = 0;                          // u8 0x69cd10 (0x69bd34): the bit of the current player
     struct Player {                                 // playerData (game+0x20ad0 + i·0x168)
@@ -211,6 +218,9 @@ struct SearchWorld {
     };
     std::array<Player, game::kPlayerCount> players{};
     int32_t currentPlayer = 0;                      // [0x69ccfc] (0x69bd20) points at players[currentPlayer]
+    // [[0x69ccfc]+4]: the current player's current hero, live (SoD_SP's HeroFusion test in testPossibleDirections
+    // reads it, not the searching hero). Null: no hero.
+    const int32_t* currentHero = nullptr;
     // Type 3: the exits of the monoliths and whirlpools (randomizeEvents), the subterranean gates.
     std::array<std::vector<uint32_t>, 8> oneWayExits;  // game+0x4e6fc + 16·subtype: type 44 entrances
     std::array<std::vector<uint32_t>, 8> twoWay;       // game+0x4e67c + 16·subtype: type 45 entrances

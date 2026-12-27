@@ -9,6 +9,7 @@
 // a key or a button press; once the script ends, Escape. GOG with game data only.
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -141,6 +142,15 @@ public:
     void VideoDrawRects() override { g_s->host.calls.push_back("videoDrawRects"); }
 };
 
+// MapTextStruct::play reads speechEnd ([EBP-0x38]) without a speech sample (campaign 20, an empty name) before
+// anything writes it: the stack's earlier bytes (the previous case's speechEnd at the same depth; H3_FULL case 42 ended
+// 1686 rounds in where ours, which takes 0 there, ended at 614). The stack below the caller is cleared before each
+// play, so the image reads 0 as ours does.
+__declspec(noinline) void ClearStackBelow() {
+    volatile uint8_t pad[0x4000];
+    for (size_t i = 0; i < sizeof pad; ++i) pad[i] = 0;
+}
+
 int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
 
 std::string RandomText(std::mt19937& r) {
@@ -194,9 +204,11 @@ TEST(Diff_MapTextPlay) {
     std::mt19937 r(7104);
     int bad = 0, cases = 0, refused = 0, music1 = 0, timedOut = 0, blits = 0;
     int pastFaults = 0, pastRefused = 0, pastPlayed = 0, pastSilent = 0;
+    int pastMusic = 0, pastMusicNull = 0, pastMusicRefused = 0;  // QR1-T7: audio bytes past the 49 cues
     long rounds = 0;
     // oor-recheck-game: after the random cases every video byte past the tables once (101..255).
-    const int nRandom = test::Cases(120), n = nRandom + 155;
+    // QR1-T7: then every audio byte past the 49 cues once (49..255) with a video inside the table.
+    const int nRandom = test::Cases(120), nVideoSweep = nRandom + 155, n = nVideoSweep + 207;
     for (int c = 0; c < n && bad < 4; ++c) {
         s.Reset(uint32_t(r()));
         h3::campaign::MapText t;
@@ -204,11 +216,17 @@ TEST(Diff_MapTextPlay) {
         // oor-recheck-game: one case in ten a video byte past the tables (a hacked campaign file's 101..255).
         t.video = pick == 0 ? -1 - int(r() % 3) : pick == 1 ? Between(r, 95, 100) : pick == 2 ? Between(r, 101, 255)
                                                                                     : Between(r, 0, 100);
-        if (c >= nRandom) t.video = 101 + (c - nRandom);
+        if (c >= nRandom && c < nVideoSweep) t.video = 101 + (c - nRandom);
+        if (c >= nVideoSweep) t.video = Between(r, 0, 100);
         t.audio = r() % 4 == 0 ? -1 : Between(r, 0, int(music.size()) - 1);
+        // QR1-T7: one case in four with a video inside the table (a negative one returns before the music is read)
+        // an audio byte past the 49 cues (the h3c's u8).
+        if (r() % 4 == 0 && t.video >= 0 && t.video < 101) t.audio = Between(r, int(music.size()), 255);
+        if (c >= nVideoSweep) t.audio = int(music.size()) + (c - nVideoSweep);
         t.subtitles = RandomText(r);
         int32_t campaign = r() % 5 == 0 ? 20 : Between(r, 0, 21);
-        if (c >= nRandom) campaign = (c - nRandom) % 3 ? 7 : 20;  // the sweep: the speech names read past the table
+        // the video sweep: the speech names read past the table
+        if (c >= nRandom && c < nVideoSweep) campaign = (c - nRandom) % 3 ? 7 : 20;
         const int32_t volume = Between(r, 0, 9) * (r() % 2 ? 1 : -1);
         const bool subtitles = r() % 2 != 0;
         g_updatePattern = uint32_t(r()) & uint32_t(r());
@@ -267,8 +285,28 @@ TEST(Diff_MapTextPlay) {
             else if (namePtr >= 0x400000 && namePtr < 0x6b6000) past = kRefusedSkip;
             else past = kFaults;
         }
+        // An audio byte past the cues: the image reads g_campaignMusicTraits' file value (the cues, not the stand's
+        // copy of the names) and what follows; a name ours does not know is not run on the image (ours refuses).
+        bool musicKnown = true;
+        const uint32_t standTraits = uistand::At<uint32_t>(kMusicTraits);
+        if (t.audio >= int(music.size())) {
+            MapTextPlayState probe;
+            probe.music = music.data();
+            probe.musicCount = music.size();
+            probe.exe = &s.port.exe;
+            probe.exeData = ref::ExeFor<MapTextExeData>();
+            std::string name;
+            bool null = false;
+            musicKnown = PastTableMusic(probe, t.audio, name, null);
+            uistand::At<uint32_t>(kMusicTraits) = probe.exeData.musicCues;
+            ++pastMusic;
+            pastMusicNull += musicKnown && null;
+        }
         bool imageRan = false;
-        if (inTable) {
+        if (inTable && !musicKnown) {
+            // not run: ours must refuse
+        } else if (inTable) {
+            ClearStackBelow();
             imageRan = Guarded([&] { ref::CallThis<void>(kPlay, static_cast<void*>(obj)); });
             if (!imageRan) {
                 test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": the image faulted");
@@ -277,6 +315,7 @@ TEST(Diff_MapTextPlay) {
         } else if (past != kRefusedSkip) {
             // (throwcatch::CallGuarded: the image's frames are not registered SEH frames, a fault inside would pass
             // a __try; the play's own frame is unwound by the vectored handler.)
+            ClearStackBelow();
             const uint32_t fault =
                 past == kFaults ? throwcatch::CallGuarded([&] { ref::CallThis<void>(kPlay, static_cast<void*>(obj)); })
                 : Guarded([&] { ref::CallThis<void>(kPlay, static_cast<void*>(obj)); }) ? 0u : 1u;
@@ -294,6 +333,7 @@ TEST(Diff_MapTextPlay) {
             }
             if (!imageRan) ++pastFaults;  // ours on the same text must refuse
         }
+        uistand::At<uint32_t>(kMusicTraits) = standTraits;
         const int32_t refVolume = uistand::At<int32_t>(kMusicVolume);
         const uint32_t refClock = uistand::g_clock;
 
@@ -312,6 +352,12 @@ TEST(Diff_MapTextPlay) {
         st.exeData = ref::ExeFor<MapTextExeData>();
         const bool played = PlayMapText(mw, host, st, t);
         ++cases;
+        if (!musicKnown) {
+            if (played && bad++ < 4)
+                test::Fail(__FILE__, __LINE__, "audio " + std::to_string(t.audio) + ": ours played an unknown name");
+            ++pastMusicRefused;
+            continue;
+        }
         if (!inTable && past != kPlays) {
             if (played && bad++ < 4)
                 test::Fail(__FILE__, __LINE__, "video " + std::to_string(t.video) + ": ours played where the original " +
@@ -350,6 +396,15 @@ TEST(Diff_MapTextPlay) {
             d = "the script's use: " + std::to_string(s.refScript.size()) + "/" + std::to_string(s.refEscapes) + " vs " +
                 std::to_string(s.myScript.size()) + "/" + std::to_string(s.myEscapes);
         if (d.empty()) d = s.Compare();
+        if (!d.empty() && std::getenv("H3_TRACE")) {
+            const size_t n2 = std::max(s.refCalls.size(), s.host.calls.size());
+            for (size_t k = 0; k < n2; ++k)
+                std::printf("    call %zu: %s | %s\n", k, k < s.refCalls.size() ? s.refCalls[k].c_str() : "-",
+                            k < s.host.calls.size() ? s.host.calls[k].c_str() : "-");
+            std::printf("    polls %d/%d infos %d/%d streams %d/%d script %zu/%d vs %zu/%d\n", g_refPolls, g_myPolls,
+                        g_refInfos, g_myInfos, g_refStreams, g_myStreams, s.refScript.size(), s.refEscapes,
+                        s.myScript.size(), s.myEscapes);
+        }
         if (!d.empty() && bad++ < 4)
             test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " (video " + std::to_string(t.video) + " audio " +
                                                std::to_string(t.audio) + " text " + std::to_string(t.subtitles.size()) +
@@ -372,5 +427,7 @@ TEST(Diff_MapTextPlay) {
     std::printf("  videos past the tables: %d played and compared (%d without speech), %d faulting the image (ours "
                 "refused), %d refused\n",
                 pastPlayed, pastSilent, pastFaults, pastRefused);
+    std::printf("  audio past the cues: %d (%d with a 0 name, %d refused)\n", pastMusic, pastMusicNull,
+                pastMusicRefused);
     CHECK_EQ(bad, 0);
 }

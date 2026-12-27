@@ -81,9 +81,14 @@ void Executive::ShutDownSystem(ExecutiveHost& host) {
 
 void Executive::CallManager(ExecutiveHost& host, BaseManager* newManager) {
     // The host's: executive::mainLoop GOG 0x4b0e40 (MainLoop) and shutDown GOG 0x4f3690 (it exits). ui only (the
-    // host's AdvSuspended / AdvRestored): heroWindow::sleepAllWidgets GOG 0x5ff5b0, advManager::redrawAdvScreen GOG
-    // 0x417420, kbChangeMenu GOG 0x4f8180, advManager::forceNewHover GOG 0x419570, advManager::overrideBottomView GOG
-    // 0x415d60, heroWindowManager::fadeScreen GOG 0x602c50.
+    // host's AdvSuspended / AdvRestored): heroWindow::sleepAllWidgets GOG 0x5ff5b0, advManager::overrideBottomView GOG
+    // 0x415d60.
+    // ui only, the host's AdvSuspended / AdvRestored: heroWindowManager::fadeScreen GOG 0x602c50
+    // host: AdvRestored - advManager::redrawAdvScreen GOG 0x417420 (Game::AdvRestored's Redraw)
+    // host: AdvRestored - advManager::forceNewHover GOG 0x419570 (the local human's turn: the hover again)
+    // ui only, the host's AdvRestored: kbChangeMenu GOG 0x4f8180 (the adventure Game's host calls App::KbChangeMenu)
+
+    // host: AdvRestored - advManager::overrideBottomView GOG 0x415d60 (the default bottom view, time -1)
     BaseManager* saved = current;
     if (saved == adv) {
         adv->status = BaseManager::kStatusSuspended;

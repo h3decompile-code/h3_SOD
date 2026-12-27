@@ -357,7 +357,7 @@ TEST(Diff_CombatAttack_Attacks) {
             *cheater = 0;
             // One case in two in a campaign (g_inCampaign 0x69774c): markGameAsCheated marks the campaign too
             // (game+0x1f458), which CheatKillSide's `cheated` leaves to its caller (net-leftovers).
-            uint8_t* inCampaign = reinterpret_cast<uint8_t*>(uintptr_t(0x69774c));
+            uint8_t* inCampaign = At<uint8_t>(ref::Addr{0x69779c, 0});  // g_inCampaign (GOG 0x69774c)
             uint8_t* campaignCheater = s.Game() + 0x1f458;
             const uint8_t wasIn = *inCampaign, wasCampaign = *campaignCheater;
             static int flip = 0;
@@ -648,6 +648,12 @@ TEST(Diff_CombatAttack_LuckMorale) {
         }
         HeroState h[2] = {RandomHero(r), RandomHero(r)};
         for (HeroState& x : h) x.owner = int8_t(r() % 3 ? -1 : int(r() % 8));
+        // COV-3 (a stream of its own): one case in six a hacked hero's luck of -4 .. -12: armyGroup::getLuck's clamp
+        // to -3 (GOG 0x44b39d) and the hero's own.
+        {
+            std::mt19937 rl(uint32_t(it) * 0x44b39du + 1u);
+            if (rl() % 6 == 0) h[0].luckBonus = int8_t(-4 - int(rl() % 9));
+        }
         // A hacked save's -1 first in the owner's town list: getTown(-1) is NULL and the image faults reading it.
         const bool nullTown = r() % 8 == 0;
         if (nullTown) {
@@ -883,8 +889,8 @@ TEST(Diff_CombatAttack_Turn) {
 // spellbook worn or not) and other lines (near misses, non-ASCII bytes, long lines); the line, the cheater flag, the
 // whole combat manager and the heroes compared.
 namespace {
-constexpr uint32_t kCheckCombatCheatCode = 0x472010;  // the line in ECX (std::string&), no stack arguments
-constexpr uint32_t kGeneralTextPtr = 0x6a5d5c;        // g_generalText (a TTextResource: +0x20 the lines)
+constexpr ref::Addr kCheckCombatCheatCode = {0x471b60, 0};  // GOG 0x472010; the line in ECX (std::string&), no stack arguments
+constexpr ref::Addr kGeneralTextPtr = {0x6a5dc4, 0};     // g_generalText, GOG 0x6a5d5c (a TTextResource: +0x20 the lines)
 constexpr ref::Addr kStrAssignCheat = {0x404180, 0x404140};  // thiscall H3String::Assign(const char*, size_t)
 uint32_t Rd32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
 std::string CheatLine(std::mt19937& r) {
@@ -911,12 +917,12 @@ TEST(Diff_CombatCheatCode) {
     for (const std::string& l : lines) linePtrs.push_back(l.c_str());
     alignas(4) uint8_t fakeText[0x40] = {};
     Put32(fakeText + 0x20, uint32_t(uintptr_t(linePtrs.data())));
-    uint32_t* generalText = reinterpret_cast<uint32_t*>(uintptr_t(kGeneralTextPtr));
+    uint32_t* generalText = At<uint32_t>(kGeneralTextPtr);
     const uint32_t savedText = *generalText;
     *generalText = uint32_t(uintptr_t(fakeText));
     std::mt19937 r(472010);
     std::mt19937 rc(0x4721bc);  // cov23: g_inCampaign one case in two (a stream of its own)
-    uint8_t* inCampaign = reinterpret_cast<uint8_t*>(uintptr_t(0x69774c));
+    uint8_t* inCampaign = At<uint8_t>(ref::Addr{0x69779c, 0});  // g_inCampaign (GOG 0x69774c)
     const uint8_t savedInCampaign = *inCampaign;
     h3::Random rng;
     Counter cheats, rngs;

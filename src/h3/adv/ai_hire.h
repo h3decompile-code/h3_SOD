@@ -10,8 +10,8 @@
 //    0x431bd0 with the inlined type_AI_creature_swapper::doSwap (h3/adv/ai_creatures.h), town::hire 0x5c12e0 (ENG
 //    0x5c16e0) with town::placeInMap and hero::placeInMap 0x4d7900 (ENG 0x4d7b70; h3/map/newmap_heroes.h), town::
 //    giveSpells, game::replaceRecruit 0x4c86a0 (ENG 0x4c8360) with game::getNewHeroId (h3/map/newmap_recruits.h).
-// The adventure window's calls (advManager::animateBottomView, checkDoMain) do nothing here; sendMapChange (network
-// play) is not modelled.
+// The adventure window's animateBottomView goes to the host (DestinationWorld::animateBottomView); checkDoMain does
+// nothing here; sendMapChange (network play) is not modelled.
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -49,6 +49,10 @@ struct DestinationWorld {
     // g_oneUseEvents 0x693718 (ENG 0x693768): the startup marks the indices 0..36 (the count of its list of one-use
     // object types), not the types themselves.
     const std::array<uint8_t, 232>* oneUseEvents = nullptr;
+    // TAdventureMapWindow::animateBottomView(0) GOG 0x402b90 inside the searches (markDestinations, findAllDestinations,
+    // aiChooseDestination, philAI's moveHero): the enemy turn's hourglass a frame on when its delay passed (the
+    // host's). Unset: nothing (ADV-F44).
+    std::function<void()> animateBottomView;
 };
 
 // hero::isInPatrolRadius(point): no patrol (radius < 0 or x 0xff): true; else the same level and the Manhattan distance
@@ -83,12 +87,22 @@ std::optional<int32_t> FindAllDestinations(DestinationWorld& w, SearchArray& s, 
                                            bool hiringHero, bool allowSpells, bool exploreMode);
 
 // What hiring reads besides the game and the destination world.
+// The exe data hireHeroes may read past its two limit tables (HireWorld::limitsData): GOG 0x660318..0x66072c.
+constexpr uint32_t kHireLimitsWindowVa = 0x660318, kHireLimitsWindowSize = 0x414;
+
 struct HireWorld {
     DestinationWorld* dest = nullptr;      // valueOfHiring's search (dest->game is the game)
     const AiCreatureWorld* creatures = nullptr;  // the swap with the town's army and the purchase of its recruits
     TownBuyContext* buy = nullptr;         // the tavern (town::buyBuilding; buy->own: canBuy's local player, the
                                            // records' player, the tables), town::hire
     int32_t heroGoldCost = 2500;           // [0x67814c] (ENG 0x67819c)
+    // hireHeroes reads g_heroLimits[difficulty] and g_globalLimits[difficulty] with no bound (the difficulty a signed
+    // byte): limitsData is the image's bytes from kHireLimitsWindowVa (g_heroLimits[-128]) to g_globalLimits[128];
+    // empty: a difficulty outside 0..4 refuses. type_AI_player's attack bonuses (0x6604f8 / 0x6604fc, inside the
+    // window) change during the game: when set, these are read there instead of limitsData.
+    std::vector<uint8_t> limitsData;
+    const float* attackComputerBonus = nullptr;
+    const float* attackHumanBonus = nullptr;
     int32_t resourceMode = 3;              // *[0x69928c] (getNewHeroId)
     // hireHeroes compares an uninitialized value when the second tavern slot is empty: the stack slot holds the
     // address of the player's record (game + 0x20ad0 + team · 0x168), compared as a signed integer.

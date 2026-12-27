@@ -109,6 +109,7 @@ void InitRefLods(const std::string& dataDir);
 // into its own table (the HD stand passes the address its patched static constructor holds). Before InitRefLods.
 void SetRefLodArray(uint32_t address);
 void SetRefMode(int mode);
+int RefMode();  // the mode set last (0 until a test sets one)
 // Creates the resource manager 0x69d590 (initializer 0x559840 from the C++ part of _cinit). A repeated call does
 // nothing.
 void InitRefResourceManager();
@@ -121,6 +122,9 @@ std::vector<RefCacheEntry> RefCacheItems();
 // Replaces in the image's import table the address of a system DLL function (e.g. USER32.dll!MessageBoxA) with our own.
 // false — there is no such import.
 bool HookImport(const char* dll, const char* func, const void* replacement);
+// The trap of a game DLL's function (LoadReference) jumps to `target` from now on: also for a hook that HD Mod has put
+// on the import table's entry and that calls the entry's earlier value. false - no such trap.
+bool BindTrap(const char* dll, const char* func, const void* target);
 
 template <class R, class... A>
 R CallCdecl(uint32_t a, A... args) { return reinterpret_cast<R(__cdecl*)(A...)>(a)(args...); }

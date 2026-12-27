@@ -1,5 +1,6 @@
 #include "h3/ui/screens/quest_log.h"
 
+#include "h3/mod/options.h"
 #include "h3/ui/advmap/adv_hover.h"
 
 namespace h3::ui::screens {
@@ -25,11 +26,14 @@ QuestLogWindow::QuestLogWindow(ScreenWorld& w, const QuestLogWorld& l) : AdvPopu
     // happen.
     Ui& u = *w.ui;
     widgets.reserve(20);
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "QuestLog.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "QuestLog.pcx", kPictureBorder));
     for (int i = 0; i < 16; ++i)
-        Own(std::make_unique<TextWidget>(u, 45, 122 + 20 * i, 285, 20, "", "smalfont.fnt", kColorPrimary, i + 1, 1, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 45, 122 + 20 * i, 285, 20, "", "smalfont.fnt", kColorPrimary, i + 1, 1, 0, kTextKind));
     Own(std::make_unique<Slider>(u, 335, 112, 16, 343, kSlider, 10, &QuestSliderCallback, Slider::kBrown, 16, false));
-    Own(std::make_unique<Button>(u, 324, 470, 32, 32, kExit, "QLexit.def", 0, 1, true, 28, 2));
+    Button* exit = Own(std::make_unique<Button>(u, 324, 470, 32, 32, kExit, "QLexit.def", 0, 1, true, 28, kButtonStyle));
+    // wzx_HW's HiHook on this constructor (0x10004d80): Esc closes the window too.
+    constexpr int kEscape = 1;
+    if (mod::Current().hd.plus) exit->SetHotkey(kEscape);
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
 

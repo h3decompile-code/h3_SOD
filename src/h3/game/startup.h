@@ -61,6 +61,9 @@ class EarlySetupHost : public StartupHost {
 public:
     // initMainClasses 0x4edb40: new executive, inputManager, mouseManager, heroWindowManager, soundManager,
     // highScoreManager, game, advManager, combatManager, townManager, searchArray, philAI (the caller's objects).
+    // host: InitMainClasses - mouseManager::mouseManager GOG 0x50cb50, heroWindowManager::heroWindowManager GOG 0x602170
+    // host: InitMainClasses — soundManager::soundManager GOG 0x599760 (h3_game's Av holds the SoundManager, made with
+    // the App before earlySetup)
     virtual void InitMainClasses() = 0;
     // LoadMenuA(g_instance, MAKEINTRESOURCE(id)): the menu handle.
     virtual uint32_t LoadMenu(int id) = 0;
@@ -122,7 +125,8 @@ enum class EarlySetupResult {
     AlreadyDone,    // earlySetup returns 0
     Done,           // returns 1
     ShutDown,       // shutDown(*message) (does not return in the original)
-    NotReproduced,  // objects.txt missing (the original throws TRuntimeError) or a template the original mishandles
+    NotReproduced,  // objnames.txt or objects.txt missing (the original throws TRuntimeError) or a template the original
+                    // mishandles
 };
 
 EarlySetupResult EarlySetup(EarlySetupState& s, EarlySetupHost& host, Random& rng, EarlySetupContext& c,

@@ -8,6 +8,7 @@
 // The game state they read (the owner's towns, the town of the battle) is an explicit LuckMoraleWorld.
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -43,7 +44,16 @@ struct LuckMoraleWorld {
     std::array<Player, 8> players{};
     const BuildingMasks* masks = nullptr;
     int32_t mapKind = 2;               // game +0x1f698 (getAlignments: Conflux elementals have no town on RoE maps)
+    // QR1-T12a: a hacked owner 8..127's playerData, laid over the hero records past the players (map::OverlaidPlayer):
+    // its byte at `off` (m_numTowns +0x3e, m_townIds +0x40..), nullopt where the bytes are unknown. Unset: refused.
+    std::function<std::optional<int8_t>(int32_t player, uint32_t off)> overlaidByte;
 };
+
+// The owner's town count and its k-th town id as the original reads them (m_players[owner] unchecked): the players
+// 0..7 from `players` (a hacked count reads the record's next fields: map::PlayerTownAt), the owners 8..127 through
+// overlaidByte. nullopt: unknown memory.
+std::optional<int8_t> OwnerTownCount(const LuckMoraleWorld& w, int32_t owner);
+std::optional<int8_t> OwnerTownAt(const LuckMoraleWorld& w, int32_t owner, int k);
 
 // town::hasBuilding(building, second) [H3Town::IsBuildingBuilt]: the building's mask against built2 when `second`, else
 // built.

@@ -1,5 +1,8 @@
 #include "h3/ui/advmap/adv_view.h"
 
+#include <cstring>
+#include <iterator>
+
 namespace h3::ui::advmap {
 
 std::vector<AdvMapSpriteName> AdvMapSpriteNames(AdvMapSprites& s) {
@@ -42,11 +45,46 @@ std::vector<AdvMapSpriteName> AdvMapSpriteNames(AdvMapSprites& s) {
     return n;
 }
 
-bool LoadAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s) {
+// g_advCachedGraphicNames GOG 0x65f4c4 (entry 26 is pskill.def a second time).
+const char* const kAdvCachedGraphicNames[] = {
+    "diboxbck.pcx", "dialgbox.def", "iokay.def",    "icancel.def",  "resource.def", "artifact.def", "spells.def",
+    "crest58.def",  "pskill.def",   "twcrport.def", "secskill.def", "imrlb.def",    "ilckb.def",    "heroqvbk.pcx",
+    "ilck22.def",   "imrl22.def",   "cprsmall.def", "townqvbk.pcx", "itpt.def",     "itmtl.def",    "itmcl.def",
+    "CrStkPu.pcx",  "iViewCr.def",  "iViewCr2.def", "resour82.def", "spellScr.def", "pskill.def",   "secsk82.def",
+    "imrl82.def",   "ilck82.def",   "HALLCSTL.def", "HALLRAMP.def", "HALLtowr.def", "HALLINFR.def", "HALLNECR.def",
+    "HALLDUNG.def", "HALLSTRN.def", "HALLFORT.def"};
+
+bool LoadAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s, const std::function<void()>& progress) {
     bool ok = true;
+    const auto tick = [&progress] {  // incProgressBar(1) GOG 0x4ed2a0
+        if (progress) progress();
+    };
+    constexpr size_t kCachedGraphicTick = 19, kCursorIconTick = 9;  // advManager::EAdventureOpenProgress
+    // advManager::open GOG 0x406fd0, before the map's DEFs: each cached graphic through GetSprite when its reversed
+    // name starts with "fed" (case ignored: the name ends in "def"), else GetBitmap816 (null pointers are kept, as the
+    // original pushes them).
+    s.cachedGraphics.clear();
+    s.cachedGraphics.reserve(std::size(kAdvCachedGraphicNames));
+    constexpr char kDefExtension[] = "def";
+    constexpr size_t kDefExtensionLength = sizeof kDefExtension - 1;
+    for (const char* name : kAdvCachedGraphicNames) {
+        const size_t n = std::strlen(name);
+        const bool def = n >= kDefExtensionLength &&
+                         _strnicmp(name + n - kDefExtensionLength, kDefExtension, kDefExtensionLength) == 0;
+        s.cachedGraphics.push_back(def ? static_cast<res::ResourceItem*>(res::LoadDef(ctx, name))
+                                       : static_cast<res::ResourceItem*>(res::LoadPcx8(ctx, name)));
+        if (!s.cachedGraphics.back()) ok = false;
+        if (s.cachedGraphics.size() == kCachedGraphicTick + 1) tick();
+    }
+    tick();
     for (const AdvMapSpriteName& n : AdvMapSpriteNames(s)) {
         *n.slot = res::LoadDef(ctx, n.name);
         if (!*n.slot) ok = false;
+        // After the ground, river and road tiles, the single icons (the cloud is the last), the tenth hero class, all of
+        // them, and the boats.
+        for (const res::Def** last : {&s.ground.back(), &s.river[4], &s.road[3], &s.cloud, &s.heroes[kCursorIconTick],
+                                      &s.heroes.back(), &s.boatFlags[2].back()})
+            if (n.slot == last) tick();
     }
     return ok;
 }
@@ -71,9 +109,11 @@ void ConstructAdvMapView(AdvMapView& v, AdvMapSprites& s, int32_t& completeDrawE
 }
 
 void CloseAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s, int32_t preserveMode) {
-    // not ported (the host's or sound only): TAdventureMapWindow::clearBottomView GOG 0x403ee0, soundManager::
-    // switchAmbientMusic GOG 0x59a1e0 / stopAllSamples GOG 0x599d90, heroWindowManager::removeWindow GOG 0x6024a0 and
-    // the window's deleting destructor GOG 0x404140.
+    // not ported (the host's): TAdventureMapWindow::clearBottomView GOG 0x403ee0.
+    // not ported (sound only; h3_game's RunAdventure requests it before this): switchAmbientMusic GOG 0x59a1e0.
+    // not ported (sound only; the same): soundManager::stopAllSamples GOG 0x599d90.
+    // not ported (the host's: Game's close calls app.wm->RemoveWindow): heroWindowManager::removeWindow GOG 0x6024a0.
+    // not ported (the host's: the window's owner frees it): the window's deleting destructor GOG 0x404140.
     auto dispose = [&](const res::Def*& d) {
         if (d) ctx.cache->Release(const_cast<res::Def*>(d));
         d = nullptr;
@@ -82,6 +122,9 @@ void CloseAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s, int32_t pre
         dispose(s.radar);
         dispose(s.cloud);
         for (const res::Def*& d : s.heroes) dispose(d);
+        for (res::ResourceItem* r : s.cachedGraphics)
+            if (r) ctx.cache->Release(r);
+        s.cachedGraphics.clear();
         dispose(s.movingObject);
         for (int i = 0; i < 3; ++i) {
             dispose(s.boats[size_t(i)]);
@@ -99,6 +142,9 @@ void CloseAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s, int32_t pre
 }
 
 void ReleaseAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s) {
+    for (res::ResourceItem* r : s.cachedGraphics)
+        if (r) ctx.cache->Release(r);
+    s.cachedGraphics.clear();
     for (const AdvMapSpriteName& n : AdvMapSpriteNames(s)) {
         if (*n.slot) ctx.cache->Release(const_cast<res::Def*>(*n.slot));
         *n.slot = nullptr;

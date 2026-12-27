@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "h3/game/adventure_data.h"
+#include "h3/game/artifacts.h"
 #include "h3/game/creatures.h"
 #include "h3/game/heroes.h"
 #include "h3/game/spells.h"
@@ -68,6 +69,11 @@ struct HoverWorld {
     bool inCampaign = false;       // g_inCampaign and the current campaign (hero::getClassName's override for
     int32_t currentCampaign = -1;  // hero 27 in campaign 15)
     std::function<void(const std::string& text)> drawRolloverText;
+    const std::vector<game::ArtifactInfo>* artifacts = nullptr;  // akArtifactTraits: HD.TE names a lying artifact
+    // SoD_SP's AdventureCoordinates: Alt was held at the last key (its 0x10066670), and the way to a point as
+    // advManager::seedTo finds it for the current hero (the search cell's cost; nullopt: no way).
+    bool altHeld = false;
+    std::function<std::optional<int32_t>(Point at)> movementCost;
 };
 
 // The cell as type_cell_adjuster leaves it (the object's trigger cell, the hero or boat on it lifted off).
@@ -102,7 +108,13 @@ std::optional<std::string> QuickInfoText(const AdvMapWorld& w, const HoverWorld&
 // quickInfo's popup position: at the cell (32 pixels a cell), at least 8 from the left and top, inside 600 x 552.
 void QuickInfoPosition(int cellX, int cellY, int width, int height, int& x, int& y);
 // setRolloverText: the text into the status line (nothing while the chat line has the focus). false: not reproduced.
-bool SetRolloverText(const AdvMapWorld& w, const HoverWorld& h, const map::MapCell& cell, int rx, int ry);
+// `at`: the cell's point (advManager's m_lastMapHover).
+bool SetRolloverText(const AdvMapWorld& w, const HoverWorld& h, const map::MapCell& cell, int rx, int ry, Point at);
+// SoD_SP's AdventureCoordinates (LoHook 0x40d0db, handler 0x1000a3d0): the text with the point's coordinates after it;
+// with Alt held "Movement Cost: {n}" in its place where the current hero has a way there. `text` without the option
+// and in a multiplayer game.
+std::string SodSpRolloverText(const std::string& text, const AdvMapWorld& w, const HoverWorld& h,
+                              const map::MapCell& cell, Point at);
 
 // The pointer's hover over the adventure screen: advManager::processHover 0x40e360 (the local human's turn: the
 // rollover text, the pointer - arrow, walk/sail with 0..3 more turns, sword, exchange, event, anchor, the hero, town and
@@ -114,13 +126,13 @@ struct PathCellInfo {
     int32_t cost = 0;      // pathCell m_cost
 };
 struct HoverHost {
-    std::function<void(int frame)> setPointer;       // mouseManager::setPointer(frame, ADVENTURE_SET)
+    std::function<void(int frame)> setPointer;       // mouseManager::setPointer GOG 0x50cca0 (frame, ADVENTURE_SET)
     std::function<int()> pointerFrame;               // mouseManager::getFrame
-    std::function<void(int& x, int& y)> mouseCoords;  // mouseManager::mouseCoords
+    std::function<void(int& x, int& y)> mouseCoords;  // mouseManager::mouseCoords GOG 0x50d500
     std::function<void(Point target)> seedTo;        // advManager::seedTo
     std::function<std::optional<PathCellInfo>(Point p)> pathCell;  // g_searchArray->getCell(p, 0); nullopt: none
     std::function<void()> clearPath;                 // g_searchArray->clearPath
-    std::function<void(int x, int y)> windowHover;   // m_advWindow->processHover
+    std::function<void(int x, int y)> windowHover;   // TAdventureMapWindow::processHover GOG 0x403010
 };
 struct HoverControl {
     AdvMapWorld::Rect mapRect;                        // m_advWindow->m_mapWidget
@@ -135,6 +147,10 @@ bool InMapArea(const HoverControl& c, int x, int y);
 // only a shipwreck's); else the walk pointer. nullopt: not reproduced.
 std::optional<int> NormalCursor(const AdvMapView& v, const AdvMapWorld& w, const HoverControl& c,
                                 const map::MapCell& cell);
+// town::hasGarrison GOG 0x5bdfe0: a visiting hero, or creatures in town::getArmy() GOG 0x5c1460 (the garrison hero's
+// army when the town has one, else the town's own slots). nullopt: a garrison hero id past the heroes (the original
+// reads past its table).
+std::optional<bool> TownHasGarrison(const AdvMapWorld& w, const game::TownState& t);
 // processHover(mouseX, mouseY) / processWaitingHover: 1, or nullopt when not reproduced (the view may then be partly
 // changed).
 std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const HoverWorld& h, const HoverControl& c,

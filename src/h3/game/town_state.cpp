@@ -1,6 +1,9 @@
 #include "h3/game/town_state.h"
 
 #include <cstring>
+#include <iterator>
+
+#include "h3/game/town_past.h"
 
 namespace h3::game {
 
@@ -166,8 +169,9 @@ bool LoadTownConstants(const res::ExeImage& exe, const TownExeData& data, const 
         if (!ApplyList(exe, data.includedCommon, inc, nullptr, false)) return false;
         if (!ApplyList(exe, data.includedLists[t], inc, nullptr, false)) return false;
     }
-    const ResourceCost& first = costs.dwelling[0][0];
-    out.included[kTownTypeCount * kBuildingCount] = uint64_t(uint32_t(first.r[0])) | uint64_t(uint32_t(first.r[1])) << 32;
+    // The dwelling costs right after the table (initializeBuildingCostsTables' g_dwellingCosts), read as qwords.
+    static_assert(sizeof costs.dwelling == TownConstants::kIncludedPastCosts * 8, "the costs fill whole qwords");
+    std::memcpy(&out.included[kTownTypeCount * kBuildingCount], &costs.dwelling[0][0], sizeof costs.dwelling);
     // town::initializeHordes GOG 0x5bdf60: each horde creature found among the town's first 8 creatures gets its level,
     // the upgraded creature and level, and the bonus copied; the others keep the exe's values.
     const uint8_t* hordes = exe.At(data.hordes, sizeof out.hordes);
@@ -282,17 +286,98 @@ int TownMapArt(const TownState& t) {
     return 0;
 }
 
-bool CreateBuilding(TownState& t, int b, const TownConstants& c, const std::vector<CreatureInfo>& creatures) {
-    if (b < 0 || b >= kBuildingCount || !ValidType(t)) return false;
-    const int type = int8_t(t.type);
-    t.built |= BuildingBit(b);
-    t.built &= ~c.included[type * kBuildingCount + b];
-    // The four horde buildings with the town's levels: entry 0's level, its upgrade, entry 1's level, its upgrade.
-    for (int j = 0; j < kHordeBuildingCount; ++j) {
+std::optional<uint64_t> IncludedAt(const TownConstants& c, int64_t index) {
+    if (index < 0 || index >= int64_t(std::size(c.included))) return std::nullopt;
+    return c.included[size_t(index)];
+}
+
+bool UpdateFullBuildingMask(TownState& t, const TownConstants& c) {
+    t.builtIncluded = t.built;
+    const int64_t type = int8_t(t.type);
+    for (int k = 0; k < kBuildingCount; ++k) {
+        if (!(t.built & BuildingBit(k))) continue;
+        const std::optional<uint64_t> included = IncludedAt(c, type * kBuildingCount + k);
+        if (!included) return false;
+        t.builtIncluded |= *included;
+    }
+    return true;
+}
+
+namespace {
+// The level word of horde building j (s_constHordeEffects[type][j].m_dwelling, entries of 8 bytes read flat): the
+// computed rows for 0..8, the exe's .data past them for 9..127 (PastHordeEffect). nullopt: a negative type.
+std::optional<int> HordeLevel(const TownConstants& c, int32_t type, int j) {
+    if (type >= 0 && type < kTownTypeCount) {
         const Horde& h = c.hordes[type][j / 2];
-        const int level = j % 2 ? h.upgradedLevel : h.level;
-        if (level < 0 || kDwelling1Upgraded + level >= kBuildingBitCount) return false;  // past the bit table
+        return j % 2 ? h.upgradedLevel : h.level;
+    }
+    const std::optional<HordeEffectWords> e = PastHordeEffect(type, j);
+    if (!e) return std::nullopt;
+    return e->dwelling;
+}
+}  // namespace
+
+std::optional<int> CreatedBuildingId(const TownState& t, int b, const TownConstants& c, bool& crash) {
+    crash = false;
+    if (b < 0 || b >= kBuildingCount) return std::nullopt;
+    const int type = int8_t(t.type);
+    const std::optional<uint64_t> included = IncludedAt(c, int64_t(type) * kBuildingCount + b);
+    if (!included) return std::nullopt;
+    uint64_t mask = (t.built | BuildingBit(b)) & ~*included;
+    const auto inBits = [](int k) { return k >= 0 && k < kBuildingBitCount; };
+    int built = b;
+    for (int j = 0; j < kHordeBuildingCount; ++j) {
+        const std::optional<int> hordeLevel = HordeLevel(c, type, j);
+        if (!hordeLevel) return std::nullopt;
+        const int level = *hordeLevel;
         if (b == c.hordeBuildings[j]) {
+            if (!inBits(kDwelling1 + level)) return std::nullopt;
+            mask &= ~BuildingBit(kDwelling1 + level);
+            if (level < kDwellingLevelCount) {
+                if (!inBits(kDwelling1Upgraded + level)) return std::nullopt;
+                if (mask & BuildingBit(kDwelling1Upgraded + level)) {
+                    if (j == kHordeBuildingCount - 1) {  // g_hordeBuildings[4]: the word after the table
+                        crash = true;
+                        return std::nullopt;
+                    }
+                    mask &= ~(BuildingBit(b) | BuildingBit(kDwelling1Upgraded + level));
+                    built = c.hordeBuildings[j + 1];
+                    mask |= BuildingBit(built);
+                }
+            }
+        }
+        if ((mask & BuildingBit(c.hordeBuildings[j])) && b == kDwelling1Upgraded + level) {
+            if (j == kHordeBuildingCount - 1) {
+                crash = true;
+                return std::nullopt;
+            }
+            mask &= ~(BuildingBit(b) | BuildingBit(c.hordeBuildings[j]));
+            built = c.hordeBuildings[j + 1];
+            mask |= BuildingBit(built);
+        }
+    }
+    return built;
+}
+
+bool CreateBuilding(TownState& t, int b, const TownConstants& c, const std::vector<CreatureInfo>& creatures) {
+    if (b < 0 || b >= kBuildingCount) return false;
+    // The signed type byte: past 8 the included rows run on into the dwelling costs (IncludedAt), the horde rows and
+    // g_dwellingType into the exe's .data (HordeLevel, TownCreatureAt; TH-Q1).
+    const int type = int8_t(t.type);
+    const std::optional<uint64_t> included = IncludedAt(c, int64_t(type) * kBuildingCount + b);
+    if (!included) return false;
+    t.built |= BuildingBit(b);
+    t.built &= ~*included;
+    // The four horde buildings with the town's levels: entry 0's level, its upgrade, entry 1's level, its upgrade.
+    // g_bitNumber is read with a level only where createBuilding reads it (TH-T5: not for every slot).
+    const auto inBits = [](int k) { return k >= 0 && k < kBuildingBitCount; };
+    for (int j = 0; j < kHordeBuildingCount; ++j) {
+        const std::optional<int> hordeLevel = HordeLevel(c, type, j);
+        if (!hordeLevel) return false;
+        const int level = *hordeLevel;
+        if (b == c.hordeBuildings[j]) {
+            if (!inBits(kDwelling1 + level)) return false;  // past the bit table
+            if (level < kDwellingLevelCount && !inBits(kDwelling1Upgraded + level)) return false;
             t.built &= ~BuildingBit(kDwelling1 + level);
             if (level < kDwellingLevelCount && (t.built & BuildingBit(kDwelling1Upgraded + level))) {
                 if (j == 3) return false;  // the word after the horde buildings
@@ -310,9 +395,9 @@ bool CreateBuilding(TownState& t, int b, const TownConstants& c, const std::vect
         }
     }
     if (b >= kDwelling1 && b <= kDwelling7) {
-        const int32_t creature = kTownCreatures[type][b - kDwelling1];
-        if (creature < 0 || size_t(creature) >= creatures.size()) return false;
-        t.recruits[b - kDwelling1] = int16_t(creatures[size_t(creature)].grow);
+        const std::optional<int32_t> creature = TownCreatureAt(type, b - kDwelling1);
+        if (!creature || *creature < 0 || size_t(*creature) >= creatures.size()) return false;
+        t.recruits[b - kDwelling1] = int16_t(creatures[size_t(*creature)].grow);
     }
     if (b >= kDwelling1Upgraded && b <= kDwelling7Upgraded) {
         t.recruits[b - kDwelling1] = t.recruits[b - kDwelling1Upgraded];
@@ -341,6 +426,7 @@ void ChangeGeneratorBonus(TownState& t, int32_t creature, int32_t delta) {
             int32_t(uint32_t(t.dwellingBonus[k + kDwellingLevelCount]) + uint32_t(delta));
 }
 
+// armyGroup::add GOG 0x44ace0 (H3Army::AddStack) on a type and a count array (town_state.h).
 int AddStack(int32_t types[kArmySlotCount], int32_t counts[kArmySlotCount], int32_t type, int32_t amount, int slot) {
     if (slot == -1) {
         slot = 0;
@@ -421,8 +507,10 @@ NameIndex MakeNameIndex(int32_t min, int32_t max) {
     return v;
 }
 
+// TPickANumber::pick GOG 0x50c740.
 std::optional<int32_t> ChooseRandom(NameIndex& v, Random& rng) {
     if (v.available <= 0) return v.minimum - 1;
+    // rng: GOG 0x50c761 (TPickANumber::pick)
     int32_t r = v.available == 1 ? 0 : rng.Next() % v.available;
     for (size_t i = 0;; ++i) {
         if (i >= v.unused.size()) return std::nullopt;

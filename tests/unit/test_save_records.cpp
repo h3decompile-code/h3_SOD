@@ -3,9 +3,12 @@
 // the save diff tests (Diff_SaveGame_*, Diff_LoadGame_*, the round trips); inventory: re/notes/io-struct-copies.md.
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 #include "h3/io/le.h"
+#include "h3/play/game_state.h"
+#include "h3/play/next_player.h"
 #include "h3/save/save_records.h"
 #include "test.h"
 
@@ -128,4 +131,28 @@ TEST(SaveRecords_SeerHutReward) {
     map::SeerHut d;
     save::rec::DecodeSeerHutReward(b, d);
     CHECK(d.rewardType == 7 && d.reward == -1 && d.reward2 == 0x12345678);
+}
+
+// The replay's records of a loaded game: a shroud record belongs to its player like the others, so the player's next turn
+// drops the whole of the last one (game::clearEventRecords(player)), not only its first record.
+TEST(SaveRecords_LoadedShroudKeepsItsPlayer) {
+    auto s = std::make_unique<save::SaveGameState>();
+    const auto shroud = [&](uint8_t player) {
+        save::EventRecord e = save::CreateEventRecord(save::kRecordShroud);
+        e.shroud.player = player;
+        s->records.push_back(e);
+    };
+    const auto claim = [&](uint8_t player) {
+        save::EventRecord e = save::CreateEventRecord(save::kRecordClaimTown);
+        e.raw[4] = player;
+        s->records.push_back(e);
+    };
+    shroud(8), claim(1), shroud(1), claim(1), claim(5), shroud(8);
+    auto st = std::make_unique<play::GameState>();
+    CHECK(play::FromSaveState(*s, nullptr, *st));
+    CHECK_EQ(st->game.playRecords.size(), size_t(6));
+    CHECK_EQ(int(st->game.playRecords[0].player), 8);
+    CHECK_EQ(int(st->game.playRecords[2].player), 1);
+    play::ClearEventRecords(st->game, 1);
+    CHECK_EQ(st->game.playRecords.size(), size_t(2));
 }

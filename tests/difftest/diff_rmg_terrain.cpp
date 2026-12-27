@@ -13,6 +13,7 @@
 
 #include "difftest/ref_image.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 #include "h3/core/random.h"
 #include "h3/rmg/terrain_painter.h"
 #include "test.h"
@@ -203,7 +204,7 @@ TEST(Diff_RmgTerrainPainter) {
                                                    " vs " + std::to_string(ourFault));
             continue;  // both painters leak
         }
-        bool same = ref::CallCdecl<int>(g::kRand) == mine.Next();
+        bool same = rngtrace::SameRng(g::kRand, mine);
         uint32_t diff = 0;
         for (uint32_t i = 0; i < theirs.cells.size() && same; ++i) {
             const auto& a = theirs.cells[i];

@@ -11,6 +11,7 @@
 
 #include "difftest/ref_image.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 #include "h3/core/random.h"
 #include "h3/rmg/generator.h"
 #include "test.h"
@@ -36,7 +37,7 @@ TEST(Diff_RmgIslandMask) {
         h3::rmg::IslandMask(ours.data(), width, height, rng);
         ++cases;
         narrow += width == 1 || height == 1;
-        const bool sameRng = ref::CallCdecl<int>(kRand) == rng.Next();
+        const bool sameRng = rngtrace::SameRng(kRand, rng);
         if (fault != 0 || theirs != ours || !sameRng) {
             if (++bad <= 5)
                 std::printf("  differs: %d x %d seed %u (fault %08x, mask %s, rng %s)\n", width, height, seed, fault,

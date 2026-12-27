@@ -1,6 +1,7 @@
 // Diff tests of the main menu and the lobby (src/h3/ui/menu): each window built and run by the image's code and by
 // ours over the same state (screen_stand.h) with the same synthetic input; the screens, the update rectangles, the
 // message boxes, the other calls (music, video) and the menus' globals after the window closes are compared.
+#include <numeric>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -8,12 +9,16 @@
 #include <io.h>
 
 #include <algorithm>
+#include <array>
+#include <optional>
 #include <cstring>
 #include <random>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "app/win_wrappers.h"
+#include "difftest/cache_guard.h"
 #include "difftest/blank_text.h"
 #include "difftest/throw_catch.h"
 #include "difftest/whole_compare.h"
@@ -24,7 +29,12 @@
 #include "difftest/screen_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/hero_stand.h"
+#include "difftest/lobby_folders.h"
 #include "difftest/lobby_net_stand.h"
+#include "difftest/rng_trace.h"
+#include "difftest/superrus_rows.h"
+#include "h3/adv/ownership.h"
+#include "h3/game/victory.h"
 #include "h3/map/h3m_io.h"
 #include "h3/map/h3m_library.h"
 #include "h3/res/deflate.h"
@@ -38,6 +48,7 @@
 #include "h3/ui/menu/custom_campaign.h"
 #include "h3/ui/menu/high_scores.h"
 #include "h3/ui/menu/lobby.h"
+#include "h3/ui/menu/lobby_ids.h"
 #include "h3/ui/menu/hot_seat.h"
 #include "h3/ui/menu/main_menu.h"
 #include "h3/ui/mouse_thread.h"
@@ -45,6 +56,15 @@
 
 // After the game's headers: windows.h defines DialogBox.
 #include <windows.h>
+
+// The i-th cell of a sampled walk over a grid of factors: a golden-ratio stride prime to the grid, so that a run of
+// consecutive i meets every factor's values and their pairs (a stride near a multiple of a factor's product does not:
+// 7919 is -1 modulo 720 and 7920 = 9 x 44 x 20).
+static int GoldenCell(int64_t i, int grid) {
+    int m = int(grid * 0.6180339887);
+    while (std::gcd(m, grid) != 1) ++m;
+    return int(i * m % grid);
+}
 
 using namespace h3::ui;
 using namespace h3::ui::menu;
@@ -83,11 +103,11 @@ Message At(const Rect& t, int px, int py, int id, int qualifier = 0) {
 }
 
 // GOG addresses.
-constexpr uint32_t kMainMenuCtor = 0x4fb2a0, kMainMenuDtor = 0x4fb660, kMainMenuModal = 0x4fb6e0;
-constexpr uint32_t kGameTypeCtor = 0x4d54c0, kGameTypeDtor = 0x4d5890, kGameTypeModal = 0x4d5910;
-constexpr uint32_t kStartMp3 = 0x59acb0, kDiskSpace = 0x50c7a0, kVideoNeedsUpdate = 0x597930, kVideoDrawRects = 0x5979d0;
-constexpr uint32_t kNoCdRom = 0x698a2c, kCdDrive = 0x69957c, kCdShown = 0x699674, kCheckDisk = 0x67fa64;
-constexpr uint32_t kMainHover = 0x67fa60, kTypeHover = 0x6780f0, kLobbyLaunched = 0x69d80c;
+constexpr uistand::GogAddr kMainMenuCtor = 0x4fb2a0, kMainMenuDtor = 0x4fb660, kMainMenuModal = 0x4fb6e0;
+constexpr uistand::GogAddr kGameTypeCtor = 0x4d54c0, kGameTypeDtor = 0x4d5890, kGameTypeModal = 0x4d5910;
+constexpr uistand::GogAddr kStartMp3 = 0x59acb0, kDiskSpace = 0x50c7a0, kVideoNeedsUpdate = 0x597930, kVideoDrawRects = 0x5979d0;
+constexpr uistand::GogAddr kNoCdRom = 0x698a2c, kCdDrive = 0x69957c, kCdShown = 0x699674, kCheckDisk = 0x67fa64;
+constexpr uistand::GogAddr kMainHover = 0x67fa60, kTypeHover = 0x6780f0, kLobbyLaunched = 0x69d80c;
 constexpr uint32_t kGameIsTutorial = 0x1f69d;
 
 constexpr int kReturnCancel = 0x7801, kReturnAccept = 0x7805;  // DIALOG_RETURN_CANCEL, _ACCEPT
@@ -172,7 +192,7 @@ void Script(scrstand::Screens& s, std::mt19937& r, const Rect* buttons, int coun
 
 // A CDPlayHeroes stand-in for g_dPlay (0x69d808): every vtable slot answers isHost() with g_fakeIsHost (TMainMenu's
 // constructor with g_lobbyLaunched calls only isHost); m_isHost +0x56 holds the same answer.
-constexpr uint32_t kDPlayGlobal = 0x69d808;
+constexpr uistand::GogAddr kDPlayGlobal = 0x69d808;
 uint8_t g_fakeIsHost = 0;
 uint8_t __fastcall FakeIsHost(void*) { return g_fakeIsHost; }
 struct FakeDPlay {
@@ -190,25 +210,102 @@ struct FakeDPlay {
     }
 };
 
+// menu-shadow: the Russian SoD 3.2 exe (Original\Heroes3.exe, read as a file) differs from the GOG exe in the menus
+// only by its tables and immediates, fitted to the Russian pictures: the main menu's and the game type window's button
+// rectangles, the new/load picture's place and the two handlers' screen updates of the buttons' column. Its bytes put
+// into the GOG image make the image behave as the Russian exe's menus (the instructions have the same encodings), so
+// the port's Russian layout is compared pixel for pixel with it.
+struct RussianMenus {
+    // GOG / Russian addresses: the rectangle tables (5 x {x, y, w, h} int16), the push sequences.
+    static constexpr uint32_t kMainRects[2] = {0x63ff28, 0x63ef18}, kTypeRects[2] = {0x63e6b0, 0x63d690};
+    // push h; push w; push y (imm8); push x - mainMenuHandler's and gameTypeHandler's updateScreen of the buttons.
+    static constexpr uint32_t kMainUpdate[2] = {0x4fbaf4, 0x4fbea4}, kTypeUpdate[2] = {0x4d5add, 0x4d5a4d};
+    // push h (imm8); push w; push y; push x (imm8) - the game type window's new/load picture.
+    static constexpr uint32_t kPicture[2] = {0x4d55d3, 0x4d5543};
+    std::vector<Rect> main, type;
+    Rect picture{};
+    std::vector<uint8_t> mainTable, typeTable, mainUpdate, typeUpdate, pictureBytes;
+
+    // The Russian exe's bytes, each push sequence checked against the GOG image's opcodes; false without that exe.
+    bool Load() {
+        h3::res::ExeImage rus;
+        if (!rus.Open(test::OriginalDir() + "/Heroes3.exe")) return false;
+        auto bytes = [&](uint32_t va, size_t n, std::vector<uint8_t>& out) {
+            const uint8_t* p = rus.AtReadOnly(va, n);
+            if (!p) return false;
+            out.assign(p, p + n);
+            return true;
+        };
+        if (!bytes(kMainRects[1], 40, mainTable) || !bytes(kTypeRects[1], 40, typeTable) ||
+            !bytes(kMainUpdate[1], 17, mainUpdate) || !bytes(kTypeUpdate[1], 17, typeUpdate) ||
+            !bytes(kPicture[1], 14, pictureBytes))
+            return false;
+        auto sameOpcodes = [](uint32_t gogVa, const std::vector<uint8_t>& r, std::initializer_list<size_t> at) {
+            const uint8_t* g = reinterpret_cast<const uint8_t*>(uintptr_t(gogVa));
+            for (size_t i : at)
+                if (g[i] != r[i]) return false;
+            return true;
+        };
+        if (!sameOpcodes(kMainUpdate[0], mainUpdate, {0, 5, 10, 12}) ||
+            !sameOpcodes(kTypeUpdate[0], typeUpdate, {0, 5, 10, 12}) ||
+            !sameOpcodes(kPicture[0], pictureBytes, {0, 2, 7, 12}))
+            return false;
+        auto rects = [](const std::vector<uint8_t>& t) {
+            std::vector<Rect> out(5);
+            for (size_t i = 0; i < 5; ++i) {
+                int16_t v[4];
+                std::memcpy(v, t.data() + 8 * i, 8);
+                out[i] = {v[0], v[1], v[2], v[3]};
+            }
+            return out;
+        };
+        main = rects(mainTable);
+        type = rects(typeTable);
+        int32_t w = 0, y = 0;
+        std::memcpy(&w, pictureBytes.data() + 3, 4);
+        std::memcpy(&y, pictureBytes.data() + 8, 4);
+        picture = {int8_t(pictureBytes[13]), y, w, int8_t(pictureBytes[1])};
+        return true;
+    }
+    // The GOG image made to run the Russian exe's menus (undone with the stand).
+    void Patch(scrstand::Screens& s) const {
+        s.st.Patch(kMainRects[0], mainTable);
+        s.st.Patch(kTypeRects[0], typeTable);
+        s.st.Patch(kMainUpdate[0], mainUpdate);
+        s.st.Patch(kTypeUpdate[0], typeUpdate);
+        s.st.Patch(kPicture[0], pictureBytes);
+    }
+};
+
 }  // namespace
+
+// The layout of a run: the Russian exe's, the Russian MegaPack's (superrus::SuperRusScope) or the image's own.
+static MenuLayout LayoutOf(const RussianMenus* rus) {
+    return rus || uistand::g_surface.picture ? MenuLayout::Russian : h3::mod::Current().superRus ? MenuLayout::MegaPack : MenuLayout::Reference;
+}
+static void Places(const h3::ui::menu::MenuRect* from, int count, Rect* to) {
+    for (int i = 0; i < count; ++i) to[i] = {from[i].x, from[i].y, from[i].w, from[i].h};
+}
 
 // The main menu: random globals (no CD with the drive's edition, the disk space check and its low space, the hover
 // latch), random moves, clicks and right clicks over the buttons, then Escape (the quit button's key) with random
-// answers to the quit question; the image's TMainMenu and doModal against ours.
-TEST(Diff_MainMenu) {
+// answers to the quit question; the image's TMainMenu and doModal against ours. With rus: the image runs the Russian
+// exe's tables and the port its Russian layout.
+static void MainMenuCases(const RussianMenus* rus, uint32_t seed, int n) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     g_screens = &s;
     PatchMenus(s);
+    if (rus) rus->Patch(s);
     s.st.SetGlobal(kDPlayGlobal, 0);
     FakeDPlay fakeDPlay;
     TestMenuHost menuHost;
-    std::mt19937 r(7101);
+    std::mt19937 r(seed);
     int bad = 0, cases = 0, refused = 0, dialogs = 0, ends[8] = {}, autoStarts = 0, blankCds = 0;
-    const int n = test::Cases(120);
     for (int c = 0; c < n && bad < 8; ++c) {
         s.Reset(uint32_t(r()));
         MenuState m;
+        m.layout = LayoutOf(rus);
         m.noCdRom = r() % 4 == 0;
         m.cdDriveNumber = int(r() % 8);
         m.cdMessageShown = r() % 2;
@@ -241,8 +338,11 @@ TEST(Diff_MainMenu) {
         blanktext::BlankGeneralText blank(s.port.db.texts, blankCd);
         blankCds += blank.On();
         SetRefState(s, m);
-        const Rect buttons[5] = {{540, 5, 207, 121}, {520, 114, 226, 120}, {520, 224, 239, 106}, {520, 334, 173, 110},
-                                 {586, 464, 114, 102}};
+        const Rect gogButtons[5] = {{540, 5, 207, 121}, {520, 114, 226, 120}, {520, 224, 239, 106},
+                                    {520, 334, 173, 110}, {586, 464, 114, 102}};
+        Rect packButtons[5];
+        Places(PlacesOf(m.layout).mainMenu, 5, packButtons);
+        const Rect* buttons = rus ? rus->main.data() : m.layout != MenuLayout::Reference ? packButtons : gogButtons;
         // (the clock's move first: a script's click on a button would end the menu before it)
         if (m.lobbyLaunched && r() % 2) {
             s.PostHook(int32_t(9800 + r() % 400));
@@ -261,7 +361,8 @@ TEST(Diff_MainMenu) {
             wm.codeY = r() % 2 ? 100 : 106 + int(r() % 50);
             s.Post(wm);
         }
-        if (r() % 8 == 0) {
+        // (HD.SoD fades nothing here, 0x0103b8f0, so under it nothing waits for a fade-in)
+        if (r() % 8 == 0 && !uistand::g_surface.picture) {
             s.st.refWm[0x48] = 1;
             s.st.wm->waitingForFadeIn = true;
         }
@@ -308,28 +409,39 @@ TEST(Diff_MainMenu) {
     CHECK_EQ(bad, 0);
 }
 
+TEST(Diff_MainMenu) { MainMenuCases(nullptr, 7101, test::Cases(120)); }
+
 // The new/load game type window: both modes, with and without the CD (the buttons it leaves out), random moves,
-// clicks and right clicks, then Escape (the back button).
-TEST(Diff_MainMenuGameType) {
+// clicks and right clicks, then Escape (the back button). With rus: the Russian exe's tables and layout.
+static void GameTypeCases(const RussianMenus* rus, uint32_t seed, int n) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     g_screens = &s;
     PatchMenus(s);
+    if (rus) rus->Patch(s);
     TestMenuHost menuHost;
-    std::mt19937 r(7102);
+    std::mt19937 r(seed);
     int bad = 0, cases = 0, refused = 0, dialogs = 0, ends[5] = {};
-    const int n = test::Cases(120);
     for (int c = 0; c < n && bad < 8; ++c) {
         s.Reset(uint32_t(r()));
         MenuState m;
+        m.layout = LayoutOf(rus);
         m.noCdRom = r() % 4 == 0;
         m.gameTypeHover = r() % 2 ? -1 : GameTypeWindow::kSingle + int(r() % 6);
         m.isTutorial = r() % 2;
         const bool load = r() % 2;
         g_videoUpdate = r() % 5 == 0;
         SetRefState(s, m);
-        const Rect buttons[6] = {{545, 4, 209, 123},  {568, 120, 162, 120}, {541, 233, 211, 131},
-                                 {545, 358, 205, 108}, {582, 464, 127, 107}, {114, 312, 300, 48}};
+        Rect buttons[6] = {{545, 4, 209, 123},  {568, 120, 162, 120}, {541, 233, 211, 131},
+                           {545, 358, 205, 108}, {582, 464, 127, 107}, {114, 312, 300, 48}};
+        if (m.layout != MenuLayout::Reference) {
+            Places(PlacesOf(m.layout).gameType, 5, buttons);
+            Places(&PlacesOf(m.layout).newLoad, 1, buttons + 5);
+        }
+        if (rus) {
+            std::copy(rus->type.begin(), rus->type.end(), buttons);
+            buttons[5] = rus->picture;
+        }
         Script(s, r, buttons, 6);
 
         const uint32_t clock0 = uint32_t(r());
@@ -371,10 +483,12 @@ TEST(Diff_MainMenuGameType) {
     CHECK_EQ(bad, 0);
 }
 
+TEST(Diff_MainMenuGameType) { GameTypeCases(nullptr, 7102, test::Cases(120)); }
+
 
 namespace {
-constexpr uint32_t kLobbyCtor = 0x579960, kLobbyDtor = 0x583b40, kLobbyModal = 0x584bf0;
-constexpr uint32_t kStartMouseThread = 0x577790, kStopMouseThread = 0x577810;
+constexpr uistand::GogAddr kLobbyCtor = 0x579960, kLobbyDtor = 0x583b40, kLobbyModal = 0x584bf0;
+constexpr uistand::GogAddr kStartMouseThread = 0x577790, kStopMouseThread = 0x577810;
 // The selection window's mouse thread (startMouseThread, inlined in its constructor): CreateEventA fails while a
 // lobby test runs, so the image starts no thread (the pointer set before it is recorded).
 bool g_noEvents = false;
@@ -477,6 +591,117 @@ void SavePpm(const char* name, const std::vector<uint16_t>& screen) {
 }
 }  // namespace
 
+// menu-shadow (2026-11-30): the buttons' pictures have the menu background painted around their art, fitted to the
+// places their own exe puts them; the Russian data's pictures at the GOG exe's places showed a dark band of mismatched
+// background around every button. The game uses the places of the exe the installed pictures belong to
+// (DetectMenuLayout). Checked here:
+// 1. the GOG image running the Russian exe's tables (RussianMenus) against the port's Russian layout, both windows,
+//    the same kind of random input as Diff_MainMenu / Diff_MainMenuGameType: the screens, the updates, the state;
+// 2. the detection on the installed data;
+// 3. with the Russian pictures installed: each window drawn over its background (mainmenu.pcx, GamSelBk.pcx), the
+//    2-pixel ring inside every button's rectangle is the background's own pixels at the Russian places (no band),
+//    and not at the GOG places (the band seen in a playtest).
+// Two 565 pixels apart by more than the pictures' palette rounding (a few steps in a channel).
+static bool Off(uint16_t a, uint16_t b) {
+    auto d = [](int p, int q) { return p > q ? p - q : q - p; };
+    return d(a >> 11, b >> 11) > 2 || d((a >> 5) & 63, (b >> 5) & 63) > 4 || d(a & 31, b & 31) > 2;
+}
+
+TEST(Diff_MainMenuRussianLayout) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    RussianMenus rus;
+    if (!rus.Load()) SKIP("no Russian exe (Original\\Heroes3.exe)");
+    MainMenuCases(&rus, 7111, test::Cases(40));
+    if (test::Current().skipped) return;
+    GameTypeCases(&rus, 7112, test::Cases(40));
+    if (test::Current().skipped) return;
+
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    g_screens = &s;
+    Ui& ui = *s.world.ui;
+    bool russianData = true;
+    static const char* const kImages[5] = {"mmenung.def", "mmenulg.def", "mmenuhs.def", "mmenucr.def", "mmenuqt.def"};
+    for (int i = 0; i < 5; ++i) {
+        h3::res::Def* def = ui.GetSprite(kImages[i]);
+        if (!def || int(def->width) != rus.main[size_t(i)].w || int(def->height) != rus.main[size_t(i)].h)
+            russianData = false;
+        if (def) ui.Dispose(def);
+    }
+    CHECK(DetectMenuLayout(ui) == (russianData ? MenuLayout::Russian : MenuLayout::Reference));
+    if (!russianData) {
+        std::printf("  the installed pictures are not the Russian ones: no band check\n");
+        return;
+    }
+
+    // The ring inside each button's rectangle against the background under it: {mismatched, total} pixels.
+    TestMenuHost menuHost;
+    auto band = [&](bool gameType, MenuLayout layout, int& mismatched, int& total) {
+        mismatched = total = 0;
+        auto* back = ui.GetBitmap16(gameType ? "GamSelBk.pcx" : "mainmenu.pcx");
+        CHECK(back != nullptr);
+        if (!back) return;
+        Bitmap16& screen = ui.Screen();
+        // mainmenu.pcx is the menu's right column, drawn at x 460 (showCredits GOG 0x4ef0b0); GamSelBk.pcx the whole
+        // screen.
+        const int left = gameType ? 0 : 460;
+        auto inBack = [&](int x, int y) { return x >= left && x < left + back->width && y >= 0 && y < back->height; };
+        auto backAt = [&](int x, int y) { return back->pixels[size_t(y) * size_t(back->width) + size_t(x - left)]; };
+        for (int y = 0; y < screen.Height(); ++y)
+            for (int x = 0; x < screen.Width(); ++x)
+                if (inBack(x, y)) *screen.Map(x, y) = backAt(x, y);
+        MenuState m;
+        m.layout = layout;
+        m.checkDiskSpace = false;
+        MenuWorld world{&s.world, &menuHost, &m};
+        std::unique_ptr<Window> w;
+        int first = 0;
+        if (gameType) {
+            w = std::make_unique<GameTypeWindow>(world, false);
+            first = GameTypeWindow::kSingle;
+        } else {
+            w = std::make_unique<MainMenu>(world);
+            first = MainMenu::kNewGame;
+        }
+        w->DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
+        static const int kTypeIds[5] = {GameTypeWindow::kSingle, GameTypeWindow::kMultiplayer, GameTypeWindow::kCampaign,
+                                        GameTypeWindow::kTutorial, GameTypeWindow::kBack};
+        for (int i = 0; i < 5; ++i) {
+            const Widget* wd = w->GetWidget(gameType ? kTypeIds[i] : first + i);
+            if (!wd) continue;
+            for (int y = wd->y; y < wd->y + wd->height; ++y)
+                for (int x = wd->x; x < wd->x + wd->width; ++x) {
+                    const bool ring = x < wd->x + 2 || y < wd->y + 2 || x >= wd->x + wd->width - 2 ||
+                                      y >= wd->y + wd->height - 2;
+                    if (!ring || !inBack(x, y)) continue;
+                    ++total;
+                    if (Off(*screen.Map(x, y), backAt(x, y))) ++mismatched;
+                }
+        }
+        // H3_MENU_SHADOW_SHOTS=<dir>: the drawn windows as PPM pictures (a look at the band).
+        if (const char* dir = std::getenv("H3_MENU_SHADOW_SHOTS")) {
+            std::vector<uint16_t> shot(size_t(800) * 600);
+            for (int y = 0; y < 600 && y < screen.Height(); ++y)
+                for (int x = 0; x < 800 && x < screen.Width(); ++x) shot[size_t(y) * 800 + size_t(x)] = *screen.Map(x, y);
+            const std::string name = std::string(dir) + "/" + (gameType ? "gametype_" : "mainmenu_") +
+                                     (layout == MenuLayout::Russian ? "rus" : "gog") + ".ppm";
+            SavePpm(name.c_str(), shot);
+            std::printf("  %s: %dx%d background\n", name.c_str(), int(back->width), int(back->height));
+        }
+        w.reset();
+        ui.Dispose(back);
+    };
+    for (int gameType = 0; gameType < 2; ++gameType) {
+        int rusBad = 0, rusTotal = 0, gogBad = 0, gogTotal = 0;
+        band(gameType != 0, MenuLayout::Russian, rusBad, rusTotal);
+        band(gameType != 0, MenuLayout::Reference, gogBad, gogTotal);
+        std::printf("  %s: button rings off the background %d of %d at the Russian places, %d of %d at the GOG ones\n",
+                    gameType ? "game type window" : "main menu", rusBad, rusTotal, gogBad, gogTotal);
+        CHECK(rusTotal > 0 && rusBad * 50 <= rusTotal);  // at most 2% (the pictures' palette rounding)
+        CHECK(gogBad > rusBad * 10);
+    }
+}
+
 TEST(Diff_LobbyProbe) {
     if (!std::getenv("H3_LOBBY_PROBE")) SKIP("probe");
     scrstand::Screens s;
@@ -485,7 +710,7 @@ TEST(Diff_LobbyProbe) {
     PatchMenus(s);
     s.st.Patch(kStartMouseThread, uistand::Jump(kStartMouseThread, reinterpret_cast<const void*>(&RecStartMouseThread)));
     s.st.Patch(kStopMouseThread, uistand::Jump(kStopMouseThread, reinterpret_cast<const void*>(&RecStopMouseThread)));
-    s.st.Patch(0x4f3690, uistand::Jump(0x4f3690, reinterpret_cast<const void*>(&ProbeShutDown)));
+    s.st.Patch(uistand::GogAddr(0x4f3690), uistand::Jump(uistand::GogAddr(0x4f3690), reinterpret_cast<const void*>(&ProbeShutDown)));
     const std::string out = std::string(std::getenv("H3_PROBE_OUT") ? std::getenv("H3_PROBE_OUT") : ".") + "/";
     char cwd[MAX_PATH];
     GetCurrentDirectoryA(MAX_PATH, cwd);
@@ -498,14 +723,14 @@ TEST(Diff_LobbyProbe) {
     s.st.SetGlobal(uistand::g::kAdvManager, uint32_t(uintptr_t(advManager.data())));
     // game::setMapSize: g_mapWidth / g_mapHeight (kept to be restored) and g_searchArray->close() on a stand-in.
     static std::vector<uint8_t> searchArray(0x100, 0);
-    s.st.SetGlobal(0x699284, uint32_t(uintptr_t(searchArray.data())));
-    s.st.SetGlobal(0x6783c8, uistand::At<uint32_t>(0x6783c8));
-    s.st.SetGlobal(0x6783cc, uistand::At<uint32_t>(0x6783cc));
+    s.st.SetGlobal(uistand::GogAddr(0x699284), uint32_t(uintptr_t(searchArray.data())));
+    s.st.SetGlobal(uistand::GogAddr(0x6783c8), uistand::At<uint32_t>(uistand::GogAddr(0x6783c8)));
+    s.st.SetGlobal(uistand::GogAddr(0x6783cc), uistand::At<uint32_t>(uistand::GogAddr(0x6783cc)));
     // The global fonts (g_tinyFont .. g_bigFont, loaded by initMainClasses).
     const char* fonts[4] = {"tiny.fnt", "smalfont.fnt", "medfont.fnt", "bigfont.fnt"};
-    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(0x698a04 + 4 * k, uint32_t(uintptr_t(uistand::Stand::RefGetFont(fonts[k]))));
+    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(uistand::GogAddr(0x698a04) + 4 * k, uint32_t(uintptr_t(uistand::Stand::RefGetFont(fonts[k]))));
     // g_gameContextFeatures 0x699240 (bitset<4>[4], a C++ initializer the stand does not run): 1, 3, 5, 15.
-    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(0x699240 + 4 * k, k == 0 ? 1u : k == 1 ? 3u : k == 2 ? 5u : 15u);
+    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(uistand::GogAddr(0x699240) + 4 * k, k == 0 ? 1u : k == 1 ? 3u : k == 2 ? 5u : 15u);
     ref::HookImport("KERNEL32.dll", "ExitProcess", reinterpret_cast<const void*>(&ProbeExit));
     s.Reset(1);
     s.escapeWhenDone = true;
@@ -533,25 +758,27 @@ namespace {
 // The lobby's stand: the selection window's outside world on both sides. The image reads the game folder relative to
 // the current directory (the test switches to it while the image runs; nothing is written there), ours through
 // LobbyHost with absolute paths.
-constexpr uint32_t kMapFileName = 0x683238, kNewGameFileName = 0x68333c, kLastDiff = 0x683454;
-constexpr uint32_t kSaveGameSuffix = 0x691268;  // char g_saveGameSuffix[8] (saveValid appends it to the name)
-constexpr uint32_t kNumHumans = 0x699274, kSelectionCampaign = 0x69fd90, kVisibleRows = 0x69fdc8, kNotifyNoSaved = 0x69fda0;
-constexpr uint32_t kSaveGameName = 0x69fc2c;  // g_saveGameName (351)
-constexpr uint32_t kOtherHover = 0x68346c, kLobbyHover = 0x683470, kThisNetPlayer = 0x69d608, kLobbyWindow = 0x69fbe8;
-constexpr uint32_t kShowProgress = 0x4ed350, kIncProgress = 0x4ed2a0, kNewMapByName = 0x4c0520;
-constexpr uint32_t kMapName = 0x6993e0, kTurnDurationObj = 0x69d630, kMapVisibilityBit = 0x69ccbc;
-constexpr uint32_t kLocalGamePos = 0x699554, kNetLocalGamePos = 0x69cca8, kWatchPlayer = 0x69778c, kCurPlayerBit = 0x69ccc4;
-constexpr uint32_t kCurrentPlayer = 0x69ccb0, kCompleteDraw = 0x6989c0, kPlayerTurn = 0x69d810;
+constexpr uistand::GogAddr kMapFileName = 0x683238, kNewGameFileName = 0x68333c, kLastDiff = 0x683454;
+constexpr uistand::GogAddr kSaveGameSuffix = 0x691268;  // char g_saveGameSuffix[8] (saveValid appends it to the name)
+constexpr uistand::GogAddr kNumHumans = 0x699274, kSelectionCampaign = 0x69fd90, kVisibleRows = 0x69fdc8, kNotifyNoSaved = 0x69fda0;
+constexpr uistand::GogAddr kSaveGameName = 0x69fc2c;  // g_saveGameName (351)
+constexpr uistand::GogAddr kOtherHover = 0x68346c, kLobbyHover = 0x683470, kThisNetPlayer = 0x69d608, kLobbyWindow = 0x69fbe8;
+constexpr uistand::GogAddr kShowProgress = 0x4ed350, kIncProgress = 0x4ed2a0, kNewMapByName = 0x4c0520;
+constexpr uistand::GogAddr kMapName = 0x6993e0, kTurnDurationObj = 0x69d630, kMapVisibilityBit = 0x69ccbc;
+constexpr uistand::GogAddr kLocalGamePos = 0x699554, kNetLocalGamePos = 0x69cca8, kWatchPlayer = 0x69778c, kCurPlayerBit = 0x69ccc4;
+constexpr uistand::GogAddr kCurrentPlayer = 0x69ccb0, kCompleteDraw = 0x6989c0, kPlayerTurn = 0x69d810;
 constexpr uint32_t kGameDisabled = 0x1f636;
-constexpr uint32_t kStartingBonus = 0x69fbf8, kStartingHeroes = 0x69fb24, kWasHuman = 0x69fda4;
-constexpr uint32_t kNetworkName = 0x698758 + 0xbf;
-constexpr uint32_t kMpNetProtocol = 0x6989f0, kHotSeatMan = 0x69ca50;  // g_mpNetProtocol, g_hotSeatMan
-constexpr uint32_t kImageNewGog = 0x616ed2, kImageDeleteGog = 0x60ab30;  // operator new / delete
+constexpr uistand::GogAddr kStartingBonus = 0x69fbf8, kStartingHeroes = 0x69fb24, kWasHuman = 0x69fda4;
+constexpr uistand::GogAddr kNetworkName = 0x698817;  // g_config +0xbf
+constexpr uistand::GogAddr kMpNetProtocol = 0x6989f0, kHotSeatMan = 0x69ca50;  // g_mpNetProtocol, g_hotSeatMan
+constexpr uistand::GogAddr kImageNewGog = 0x616ed2, kImageDeleteGog = 0x60ab30;  // operator new / delete
 constexpr uint32_t kGameSetup = 0x1f6a0, kGameHeroOwner = 0x4df18;
 constexpr uint32_t kSrandEng = 0x61841f, kRandEng = 0x61842c;  // srand, rand (ENG addresses)
 
 std::string NewMapRecord(const char* path, const char* name, const int32_t* faces, int version);
 int g_generateResult = 0;
+int g_lobbyLongNames = 0;  // GF-F01: map file names of 64 bytes with no NUL sent
+int g_lobbyNameRows = 0;   // GF-F01: row 0's names sent (every fourth one the long name)
 std::string RequestRecord(const bool* seats, const int32_t* towns, int w, int h, int levels, int humans, int humanTeams,
                           int computers, int computerTeams, int water, int strength, int version, const char* path) {
     std::string r = std::string("generate ") + path;
@@ -562,9 +789,45 @@ std::string RequestRecord(const bool* seats, const int32_t* towns, int w, int h,
     return r + buf;
 }
 
+// BT2-B3: the generator's calls of the lobby's progress window (TRandomMapProgress, vtable slot 1 setTotal 0x577300,
+// slot 2 advance 0x577320), the same random sequence on both sides (seeded by the map's path; the total only grows, as
+// the generator raises it), then the window's steps / done and a checksum of its rectangle (240, 236, 320 x 128) on
+// the screen: the bar's drawn rows.
+int g_barReports = 0;
+template <class SetTotal, class Advance>
+void DriveProgress(const char* path, SetTotal setTotal, Advance advance, int32_t& steps, int32_t& done) {
+    uint32_t h = 2166136261u;
+    for (const char* c = path; *c; ++c) h = (h ^ uint8_t(*c)) * 16777619u;
+    std::mt19937 rr(h);
+    for (int k = int(rr() % 6); k > 0; --k) {
+        if (rr() % 3 == 0) setTotal(steps + int32_t(rr() % 400));
+        else advance(int32_t(rr() % 120));
+    }
+    (void)done;
+}
+std::string BarRecord(int32_t steps, int32_t done, const std::vector<uint16_t>& screen) {
+    return "progress " + std::to_string(steps) + "/" + std::to_string(done) + " " +
+           std::to_string(uistand::ScreenSum(screen, 240, 236, 560, 364));
+}
+
+// game::saveGame, with the folder HD put it in.
+std::string SaveRecord(const std::string& folder, const char* name, int a, int b, int c, int d) {
+    return "saveGame " + folder + "\\" + name + " " + std::to_string(a) + std::to_string(b) + std::to_string(c) + std::to_string(d);
+}
 class TestLobbyHost : public LobbyHost {
 public:
     std::string game;
+    LobbyWorld* world = nullptr;  // for SaveGameBegin
+    // getGameVersion as the image's constructor does it in this process: GetModuleFileNameA(0)'s ProductVersion.
+    const char* GameVersion() override {
+        char self[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, self, MAX_PATH);
+        app::FileVersionInfo info(self);
+        std::string productVersion;
+        version = info.GetVersionInfo("ProductVersion", &productVersion) ? productVersion.c_str() : "";
+        return version.c_str();
+    }
+    std::string version;
     void RemoteCleanup() override {
         if (g_screens) g_screens->host.calls.push_back("remoteCleanup");
     }
@@ -659,17 +922,51 @@ public:
         _findclose(h);
         return out;
     }
-    int GenerateRandomMap(h3::rmg::GeneratorRequest& q, const std::string& path) override {
+    std::vector<std::string> HdTemplates() override {
+        return lobbysetup::active ? lobbysetup::active->templates : std::vector<std::string>();
+    }
+    void ReadRmgTable(const std::string& templateName, h3::res::TextTable& table) override {
+        if (templateName.empty()) {
+            if (const auto* own = h3::res::LoadTextTable(g_screens->st.ctx, "rmg.txt")) table = own->table;
+        } else if (FILE* f = std::fopen((lobbysetup::active->templateRoot + templateName + "\\rmg.txt").c_str(), "rb")) {
+            std::vector<uint8_t> bytes(size_t(1) << 20);
+            bytes.resize(std::fread(bytes.data(), 1, bytes.size(), f));
+            std::fclose(f);
+            table.Parse(bytes.data(), bytes.size());
+        }
+    }
+    std::vector<int32_t> LoadScenarioSettings() override {
+        return lobbysetup::active ? lobbysetup::active->settings : std::vector<int32_t>();
+    }
+    void SaveScenarioSettings(const std::vector<int32_t>& settings) override {
+        if (lobbysetup::active) lobbysetup::active->settings = settings;
+    }
+    std::tm UtcNow() override {
+        const time_t now = lobbysetup::active ? lobbysetup::active->when : time(nullptr);  // (the image's minute)
+        std::tm utc{};
+        gmtime_s(&utc, &now);
+        return utc;
+    }
+    int GenerateRandomMap(h3::rmg::GeneratorRequest& q, const std::string& path, h3::rmg::ProgressBar* progress) override {
+        if (lobbysetup::active && !g_generateResult) lobbysetup::active->Generate(path);
         g_screens->host.calls.push_back(RequestRecord(q.humanSeats, q.townChoices, q.width, q.height, q.levels, q.humanPlayers,
                                                       q.humanTeams, q.computerPlayers, q.computerTeams, q.waterContent,
                                                       q.monsterStrength, q.mapVersion, path.c_str()));
+        if (!progress) {
+            g_screens->host.calls.push_back("no progress window");
+        } else {
+            DriveProgress(path.c_str(), [&](int32_t t) { progress->SetTotal(t); }, [&](int32_t a) { progress->Advance(a); },
+                          progress->steps, progress->done);
+            g_screens->host.calls.push_back(BarRecord(progress->steps, progress->done, g_screens->st.myScreen));
+        }
         return g_generateResult;
     }
-    bool ReadGz(const std::string& dir, const std::string& name, std::vector<uint8_t>& data, size_t* errorAt) override {
+    bool ReadGz(const std::string& dir, const std::string& name, std::vector<uint8_t>& data, size_t* errorAt,
+                size_t most) override {
         h3::map::GzMapFile f;
         if (!f.Open(game + "\\" + dir + "\\" + name)) return false;
         uint8_t buf[4096];
-        for (;;) {
+        while (data.size() < most) {
             const int n = f.Read(buf, int(sizeof buf));
             if (n < 0) {
                 *errorAt = data.size();
@@ -684,12 +981,31 @@ public:
         g_screens->host.calls.push_back("delete " + dir + "\\" + name);
     }
     void LoadGame(const std::string& name) override { g_screens->host.calls.push_back("loadGame " + name); }
+    std::vector<std::string> FindFolders(const std::string& dir) override {
+        std::vector<std::string> out;
+        WIN32_FIND_DATAA fd;
+        HANDLE h = FindFirstFileA((game + "\\" + dir + "\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return out;
+        do
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) out.push_back(fd.cFileName);
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+        return out;
+    }
+    bool FolderExists(const std::string& dir) override {
+        return GetFileAttributesA((game + "\\" + dir).c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
     void ProgressBar(bool show) override { g_screens->host.calls.push_back(show ? "progress show" : "progress inc"); }
     void UnloadProgressBar() override { g_screens->host.calls.push_back("progress unload"); }
     void WritePrefs() override { g_screens->host.calls.push_back("writePrefs"); }
     bool NewMap(const std::string& path, const std::string& name, const std::array<int32_t, 8>& faces, int version) override {
         g_screens->host.calls.push_back(NewMapRecord(path.c_str(), name.c_str(), faces.data(), version));
         return true;
+    }
+    void SaveGameBegin() override {
+        if (!lobbysetup::active) return;
+        const std::string folder = lobbysetup::active->folderOf(world->Game().map.header.name, world->lobby->networkDefaultName);
+        g_screens->host.calls.push_back(SaveRecord(folder, "GAME_BEGIN", 1, 1, 1, 0));
     }
 };
 
@@ -708,18 +1024,36 @@ void __fastcall RecIncProgress(int) {
     if (g_screens) g_screens->refCalls.push_back("progress inc");
 }
 // TRandomMapRequest::generate(path, progress) (thiscall): the request recorded; no file is written.
-constexpr uint32_t kRmgGenerate = 0x54c090;
-int __fastcall RecGenerate(const uint8_t* q, void*, const char* path, void*) {
+constexpr uistand::GogAddr kRmgGenerate = 0x54c090;
+int __fastcall RecGenerate(const uint8_t* q, void*, const char* path, uint8_t* progress) {
+    std::string renamed;
+    if (lobbysetup::active) {  // HD gives the file its own name inside the generator (0x54c5b4), which is not run
+        path = (renamed = "random_maps\\" + lobbysetup::active->fileName() + ".h3m").c_str();
+        lobbysetup::active->when = time(nullptr);
+        if (!g_generateResult) lobbysetup::active->Generate(path);
+    }
     bool seats[8];
     for (int i = 0; i < 8; ++i) seats[i] = q[i] != 0;
     const int32_t* v = reinterpret_cast<const int32_t*>(q + 8);
     if (g_screens)
         g_screens->refCalls.push_back(RequestRecord(seats, v, v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15], v[16],
                                                     v[17], path));
+    if (g_screens && !progress) {
+        g_screens->refCalls.push_back("no progress window");
+    } else if (g_screens) {
+        // The window's vtable slots 1 / 2 (thiscall), as the generator calls them.
+        const uint32_t* vt = *reinterpret_cast<uint32_t* const*>(progress);
+        int32_t& steps = *reinterpret_cast<int32_t*>(progress + 4);
+        int32_t& done = *reinterpret_cast<int32_t*>(progress + 8);
+        DriveProgress(path, [&](int32_t t) { ref::CallThis<void>(vt[1], progress, t); },
+                      [&](int32_t a) { ref::CallThis<void>(vt[2], progress, a); }, steps, done);
+        g_screens->refCalls.push_back(BarRecord(steps, done, g_screens->st.refScreen));
+        ++g_barReports;
+    }
     return g_generateResult;
 }
 // writePrefs (the registry): recorded; nothing is written.
-constexpr uint32_t kWritePrefsGog = 0x50c1b0;
+constexpr uistand::GogAddr kWritePrefsGog = 0x50c1b0;
 void RecWritePrefs() {
     if (g_screens) g_screens->refCalls.push_back("writePrefs");
 }
@@ -727,28 +1061,36 @@ void RecWritePrefs() {
 // protocol; the chat manager is not the lobby's).
 void RecRemoteCleanup() {
     if (g_screens) g_screens->refCalls.push_back("remoteCleanup");
-    uistand::At<uint8_t>(0x69d804) = 0;
-    uistand::At<int>(0x6989f0) = 0;
+    uistand::At<uint8_t>(uistand::GogAddr(0x69d804)) = 0;
+    uistand::At<int>(uistand::GogAddr(0x6989f0)) = 0;
     // A network lobby's: the session left (g_remoteOn 0, g_dPlay gone - the stand keeps and destroys its object).
-    if (uistand::At<int>(0x69954c)) {
-        uistand::At<int>(0x69954c) = 0;
-        uistand::At<uint32_t>(0x69d808) = 0;
+    if (uistand::At<int>(uistand::GogAddr(0x69954c))) {
+        uistand::At<int>(uistand::GogAddr(0x69954c)) = 0;
+        uistand::At<uint32_t>(uistand::GogAddr(0x69d808)) = 0;
     }
 }
 // DeleteFileA (the image's import, hooked for the process; a lobby test records the call and deletes nothing).
 bool g_recordDeletes = false;
 BOOL __stdcall LobbyDeleteFile(const char* name) {
     if (!g_recordDeletes) return DeleteFileA(name);
-    if (g_screens) g_screens->refCalls.push_back(std::string("delete games\\") + name);
+    if (g_screens) g_screens->refCalls.push_back("delete " + (lobbyfolders::active ? lobbyfolders::active->directory() : "games") + "\\" + name);
     return TRUE;
 }
 // game::loadGame(filename, isOrigData, isQuickLoad) (thiscall): recorded; nothing is loaded.
-constexpr uint32_t kLoadGame = 0x4bf330;
+constexpr uistand::GogAddr kLoadGame = 0x4bf330;
 int __fastcall RecLoadGame(void*, void*, const char* name, int, int) {
-    if (g_screens) g_screens->refCalls.push_back(std::string("loadGame ") + name);
+    // (HD's folders: loadGame's own chdir, not reached here, goes into the open one; ours says it in LoadGameFrom)
+    const std::string dir = lobbyfolders::active ? lobbyfolders::active->directory() : "games";
+    if (g_screens) g_screens->refCalls.push_back("loadGame " + (dir == "games" ? "" : dir + "\\") + name);
     return 0;
 }
 // game::newMap(path, name, faces, version) (thiscall): recorded; the game is not made.
+// game::saveGame (thiscall), with HD's folder (hd_diff_random_map.cpp only).
+constexpr uistand::GogAddr kSaveGameGog = 0x4beea0;
+uint32_t __fastcall RecSaveGame(void*, void*, const char* name, int a, int b, int c, int d) {
+    if (g_screens && lobbysetup::active) g_screens->refCalls.push_back(SaveRecord(lobbysetup::active->saveFolder(), name, a & 0xff, b & 0xff, c & 0xff, d & 0xff));
+    return 1;
+}
 uint32_t __fastcall RecNewMap(void*, void*, const char* path, const char* name, const int32_t* faces, int version) {
     if (g_screens) g_screens->refCalls.push_back(NewMapRecord(path, name, faces, version));
     return 1;
@@ -888,7 +1230,10 @@ void CraftCampaignMap(const std::filesystem::path& maps, const std::string& name
         }
     }
 }
-void CraftCampaigns(const std::filesystem::path& maps, const std::string& name, const std::vector<uint8_t>& file) {
+// slots: GF-CAMP-10's copies of the texts campaign, its first scenario's bonus option for player slot k
+// ("zz_craft_slot<k>_" + name).
+void CraftCampaigns(const std::filesystem::path& maps, const std::string& name, const std::vector<uint8_t>& file,
+                    const std::vector<int>* slots = nullptr) {
     static h3::res::ExeImage exe;
     static h3::campaign::CampaignConstants constants;
     static const bool tables = exe.Open(ref::ExePath()) &&
@@ -973,6 +1318,7 @@ void CraftCampaigns(const std::filesystem::path& maps, const std::string& name, 
     }
     // Empty texts and the primary skill bonuses: the plain member rebuilt piece by piece.
     std::vector<uint8_t> v(d.begin(), d.begin() + ptrdiff_t(descAt));
+    size_t playerAt = 0;  // the first scenario's bonus option's player byte in v
     const uint32_t zero = 0;
     v.insert(v.end(), reinterpret_cast<const uint8_t*>(&zero), reinterpret_cast<const uint8_t*>(&zero) + 4);
     v.insert(v.end(), d.begin() + ptrdiff_t(descAt + 4 + u32(d, descAt)), d.begin() + ptrdiff_t(records[0].start));
@@ -984,6 +1330,7 @@ void CraftCampaigns(const std::filesystem::path& maps, const std::string& name, 
         if (i == 0) {
             v.insert(v.end(), d.begin() + ptrdiff_t(afterRegion), d.begin() + ptrdiff_t(rec.optionAt));
             const uint8_t player = d[rec.optionAt] == 1 ? d[rec.optionAt + 1] : 0;
+            playerAt = v.size() + 1;
             const uint8_t option[] = {1, player, 3,
                                       5, 0xfd, 0xff, 1, 1, 0, 0,   // primary skills: the strongest hero, attack + defence
                                       5, 0xfd, 0xff, 0, 2, 2, 0,   // defence + power
@@ -1013,10 +1360,130 @@ void CraftCampaigns(const std::filesystem::path& maps, const std::string& name, 
             continue;
         if (std::getenv("H3_TRACE")) std::printf("  crafted texts campaign from %s (%s)\n", name.c_str(), mode);
         write("zz_craft_texts_" + name, crafted);
+        for (size_t k = 0; slots && k < slots->size(); ++k) {
+            std::vector<uint8_t> w = v;
+            w[playerAt] = uint8_t((*slots)[k]);
+            // (the first level whose member the reader takes with the maps right after it)
+            for (const char* m2 : {"wb6", "wb9", "wb1", "wb5", "wb3", "wb7", "wb2", "wb4", "wb8"}) {
+                std::vector<uint8_t> out = gz(w, m2);
+                const size_t m2Size = out.size();
+                out.insert(out.end(), mapsBytes.begin(), mapsBytes.end());
+                const std::optional<h3::campaign::Campaign> sc = h3::campaign::LoadCampaign(out, ctx);
+                if (!sc || sc->fileError != h3::campaign::kFileOk || sc->scenarios.size() != orig->scenarios.size() ||
+                    size_t(sc->scenarios[0].offset) != m2Size || h3::campaign::NumMaps(*sc) != h3::campaign::NumMaps(*orig) ||
+                    sc->scenarios[0].options.player != (*slots)[k])
+                    continue;
+                write("zz_craft_slot" + std::to_string((*slots)[k]) + "_" + name, out);
+                break;
+            }
+        }
+        // GF-CAMP-11 / DI-Q8-5 (with the slots: the texts campaign's run): copies whose embedded map header fails to
+        // read, which the image's CampaignHeaderStruct::load and loadScenario ignore. zz_craft_cut<k>_<name>: the LAST
+        // scenario's map cut after k uncompressed bytes and compressed whole again (the stream ends with the file: an
+        // EOF the read returns from; a cut member followed by more bytes would make the original's inflater loop
+        // forever, a seek past the file's end throws TDataError - neither is a case). zz_craft_badver_<name>: the
+        // first scenario's map with the version 0x99 (the read returns after the version; the header keeps what the
+        // reader's header held). Each record's size is set to its new member's.
+        if (slots && !records.empty()) {
+            std::vector<uint32_t> sizes;
+            for (const Record& rec : records) sizes.push_back(rec.sizeAt + 4 <= d.size() ? u32(d, rec.sizeAt) : 0);
+            size_t last = records.size();
+            while (last > 0 && sizes[last - 1] == 0) --last;
+            uint64_t total = 0;
+            for (uint32_t z : sizes) total += z;
+            auto plainOf = [&](size_t at, uint32_t size) {
+                std::vector<uint8_t> plain;
+                if (size == 0 || at + size > mapsBytes.size()) return plain;
+                h3::map::GzMapFile in;
+                in.OpenMemory(mapsBytes.data() + at, size);
+                uint8_t buf[4096];
+                for (int got; (got = in.Read(buf, int(sizeof buf))) > 0;) plain.insert(plain.end(), buf, buf + got);
+                return plain;
+            };
+            struct Variant {
+                std::string name;
+                size_t record;
+                std::vector<uint8_t> member;
+            };
+            std::vector<Variant> variants;
+            if (last > 0 && total == mapsBytes.size()) {
+                size_t lastAt = 0;
+                for (size_t i = 0; i + 1 < last; ++i) lastAt += sizes[i];
+                const std::vector<uint8_t> plainLast = plainOf(lastAt, sizes[last - 1]);
+                for (const size_t cut : {size_t(2), size_t(9), size_t(30), size_t(120), size_t(400)})
+                    if (cut < plainLast.size())
+                        variants.push_back({"zz_craft_cut" + std::to_string(cut) + "_" + name, last - 1,
+                                            gz(std::vector<uint8_t>(plainLast.begin(), plainLast.begin() + ptrdiff_t(cut)), "wb6")});
+                std::vector<uint8_t> plain0 = plainOf(0, sizes[0]);
+                if (plain0.size() >= 4) {
+                    const uint32_t badVersion = 0x99;
+                    std::memcpy(plain0.data(), &badVersion, 4);
+                    variants.push_back({"zz_craft_badver_" + name, 0, gz(plain0, "wb6")});
+                }
+            }
+            for (const Variant& var : variants) {
+                if (var.member.empty() || sizes[var.record] == 0) continue;
+                size_t at = 0;
+                for (size_t i = 0; i < var.record; ++i) at += sizes[i];
+                std::vector<uint8_t> mapsOut(mapsBytes.begin(), mapsBytes.begin() + ptrdiff_t(at));
+                mapsOut.insert(mapsOut.end(), var.member.begin(), var.member.end());
+                mapsOut.insert(mapsOut.end(), mapsBytes.begin() + ptrdiff_t(at + sizes[var.record]), mapsBytes.end());
+                std::vector<uint8_t> w = d;
+                const uint32_t newSize = uint32_t(var.member.size());
+                std::memcpy(w.data() + records[var.record].sizeAt, &newSize, 4);
+                for (const char* m2 : {"wb6", "wb9", "wb1", "wb5", "wb3", "wb7", "wb2", "wb4", "wb8"}) {
+                    std::vector<uint8_t> out = gz(w, m2);
+                    const size_t m2Size = out.size();
+                    out.insert(out.end(), mapsOut.begin(), mapsOut.end());
+                    const std::optional<h3::campaign::Campaign> sc = h3::campaign::LoadCampaign(out, ctx);
+                    if (std::getenv("H3_TRACE"))
+                        std::printf("  craft %s %s: %d n %zu off %d/%zu\n", var.name.c_str(), m2, int(bool(sc)),
+                                    sc ? sc->scenarios.size() : 0, sc && !sc->scenarios.empty() ? sc->scenarios[0].offset : -1, m2Size);
+                    if (!sc || sc->fileError != h3::campaign::kFileOk || sc->scenarios.size() != orig->scenarios.size() ||
+                        size_t(sc->scenarios[0].offset) != m2Size)
+                        continue;
+                    write(var.name, out);
+                    break;
+                }
+            }
+        }
         break;
+    }
+    // CV-F01: zz_craft_colour_<name> (scenario i's region colour 8, 11..15: the brief's picture reads land in the next
+    // arrays of the region's record, a conquered one's in the next record: its name, its enabled[0..4]) and
+    // zz_craft_colourneg_<name> (colour -4 from the second region on: the enabled picture is the record before's
+    // conquered[7], the selected one enabled[4]; the first region keeps its colour, as -4 there reads before the table);
+    // the maps follow the member as in the texts copy. -1 / -2 read the record's y / x (the image faults); -3 reads the
+    // region's name, camptext.txt's line after initializeCampaignMapTraitsTable, no picture: the image's
+    // "could not find" box, which the stand does not compare. Colours 9 and 10 are left out: a conquered region's picture is then
+    // the next record's dword 1 or 2, not a string, and the image faults in bitmapBorder's GetBitmap816 (ours refuses).
+    constexpr int kPastColours[] = {8, 11, 12, 13, 14, 15};
+    for (const auto& colour : {std::pair<int, std::string>{8, "zz_craft_colour_"}, {-4, "zz_craft_colourneg_"}}) {
+        if (colour.first < 0 && records.size() < 2) continue;
+        std::vector<uint8_t> w = d;
+        for (size_t i = colour.first < 0 ? 1 : 0; i < records.size(); ++i)
+            w[records[i].regionAt - 2] = uint8_t(colour.first < 0 ? colour.first : kPastColours[i % std::size(kPastColours)]);
+        const size_t probe = colour.first < 0 ? 1 : 0;  // a scenario with the crafted colour
+        for (const char* m2 : {"wb6", "wb9", "wb1", "wb5", "wb3", "wb7", "wb2", "wb4", "wb8"}) {
+            std::vector<uint8_t> out = gz(w, m2);
+            const size_t m2Size = out.size();
+            out.insert(out.end(), mapsBytes.begin(), mapsBytes.end());
+            const std::optional<h3::campaign::Campaign> sc = h3::campaign::LoadCampaign(out, ctx);
+            if (!sc || sc->fileError != h3::campaign::kFileOk || sc->scenarios.size() != orig->scenarios.size() ||
+                size_t(sc->scenarios[0].offset) != m2Size || h3::campaign::NumMaps(*sc) != h3::campaign::NumMaps(*orig) ||
+                sc->scenarios[probe].regionColor != int8_t(colour.first))
+                continue;
+            write(colour.second + name, out);
+            break;
+        }
     }
     CraftCampaignMap(maps, name, file, d, records[0].sizeAt, records[0].optionAt, records[0].end, ctx, *orig);
 }
+
+// GF-F01: a file name of exactly 64 characters (onMapFileNameMsg's field with no NUL); the maps folder holds it with
+// one more byte, 0xFF (a valid town type: random, and a file name character in the ANSI code page).
+const std::string kLobbyLongName = std::string(60, 'q') + ".zzz";
+const std::string kLobbyRunOnName = kLobbyLongName + "\xff";
 
 std::string LobbyRoot() {
     // The alias stays outside the lambda: MSVC 14.29 in C++20 loses a block-scope namespace alias declared inside a
@@ -1035,6 +1502,8 @@ std::string LobbyRoot() {
         std::sort(maps.begin(), maps.end());
         if (maps.empty()) return std::string();
         for (const fs::path& m : maps) fs::copy_file(m, dir / "maps" / m.filename(), fs::copy_options::overwrite_existing, ec);
+        // GF-F01: a map under a 65-character name the list does not show (not .h3m).
+        fs::copy_file(maps[0], dir / "maps" / kLobbyRunOnName, fs::copy_options::overwrite_existing, ec);
         // Crafted copies: the first seat a human may take made human-only (setHumanSlot's single-player arm: the seats
         // after it closed to humans, the local player put there).
         for (size_t k = 0; k < maps.size(); k += 2) {
@@ -1268,7 +1737,7 @@ std::string LobbyRoot() {
                 auto plainOf = [](const SaveGameState& c) {
                     savetest::Recording r;
                     savetest::OurFile f(r);
-                    return SaveGame(c, f) == 0 ? r.data : std::vector<uint8_t>();
+                    return SaveGameData(c, f) == 0 ? r.data : std::vector<uint8_t>();
                 };
                 // The legacy record (version 27) is left out: over a previous campaign the row the network host
                 // sends carries bytes ours does not reproduce yet (cov13 notes, "Left").
@@ -1381,6 +1850,8 @@ std::string LobbyRoot() {
 // the original writes the assigned seat through the player found in pos, NULL when none is there (GOG 0x577b48 faults;
 // the port refuses). The stand's jump over 0x577b3e..0x577b4c records the fault instead and goes on as after the write.
 bool g_imageSetNextPlayerNull = false;
+// Where the two stand-ins below go on, in the loaded build's addresses (PatchLobby).
+uint32_t g_nextPlayerAssigned = 0, g_nextPlayerSame = 0, g_widgetCommand = 0, g_hoverCleared = 0, g_hoverSeatGone = 0;
 __declspec(naked) void SetNextPlayerAssigned() {
     __asm {
         mov edx, dword ptr [ecx + 0x7cc]
@@ -1393,10 +1864,10 @@ __declspec(naked) void SetNextPlayerAssigned() {
     null_player:
         mov byte ptr [g_imageSetNextPlayerNull], 1
     back:
-        push 0x577b59
+        push dword ptr [g_nextPlayerAssigned]
         ret
     skip:
-        push 0x577b5f
+        push dword ptr [g_nextPlayerSame]
         ret
     }
 }
@@ -1411,40 +1882,44 @@ __declspec(naked) void HoverClearFlag() {
         push 0x10
         push 6
         mov ecx, eax
-        mov eax, 0x5fe7c0
-        call eax
-        push 0x58827d
+        call dword ptr [g_widgetCommand]
+        push dword ptr [g_hoverCleared]
         ret
     none:
         mov byte ptr [g_imageHoverNull], 1
-        push 0x588295  // past drawHeroAdvancedOption of the gone flag's seat (it faults too): the hover cleared
+        push dword ptr [g_hoverSeatGone]  // past drawHeroAdvancedOption of the gone flag's seat (it faults too): the hover cleared
         ret
     }
 }
 
 // The patches of a lobby test (undone when the session disarms).
 void PatchLobby(scrstand::Screens& s) {
-    s.st.Patch(0x588272, uistand::Jump(0x588272, reinterpret_cast<const void*>(&HoverClearFlag)));
-    s.st.Patch(0x577b3e, uistand::Jump(0x577b3e, reinterpret_cast<const void*>(&SetNextPlayerAssigned)));
+    g_nextPlayerAssigned = uistand::GogAddr(0x577b59), g_nextPlayerSame = uistand::GogAddr(0x577b5f);
+    g_widgetCommand = uistand::GogAddr(0x5fe7c0), g_hoverCleared = uistand::GogAddr(0x58827d);
+    g_hoverSeatGone = uistand::GogAddr(0x588295);
+    s.st.Patch(uistand::GogAddr(0x588272), uistand::Jump(uistand::GogAddr(0x588272), reinterpret_cast<const void*>(&HoverClearFlag)));
+    s.st.Patch(uistand::GogAddr(0x577b3e), uistand::Jump(uistand::GogAddr(0x577b3e), reinterpret_cast<const void*>(&SetNextPlayerAssigned)));
     s.st.Patch(kShowProgress, uistand::Jump(kShowProgress, reinterpret_cast<const void*>(&RecShowProgress)));
     s.st.Patch(kIncProgress, uistand::Jump(kIncProgress, reinterpret_cast<const void*>(&RecIncProgress)));
-    s.st.Patch(0x4ed450, uistand::Jump(0x4ed450, reinterpret_cast<const void*>(&RecUnloadProgress)));  // unloadProgressBar
+    s.st.Patch(uistand::GogAddr(0x4ed450), uistand::Jump(uistand::GogAddr(0x4ed450), reinterpret_cast<const void*>(&RecUnloadProgress)));  // unloadProgressBar
+    // On the HD stand not run either: newMap is recorded, not run, so there is no map to write (HD+'s image faulted at 0x4feb21).
+    if (lobbysetup::active || uistand::g_surface.picture) s.st.Patch(kSaveGameGog, uistand::Jump(kSaveGameGog, reinterpret_cast<const void*>(&RecSaveGame)));
     s.st.Patch(kNewMapByName, uistand::Jump(kNewMapByName, reinterpret_cast<const void*>(&RecNewMap)));
     s.st.Patch(kRmgGenerate, uistand::Jump(kRmgGenerate, reinterpret_cast<const void*>(&RecGenerate)));
     s.st.Patch(kWritePrefsGog, uistand::Jump(kWritePrefsGog, reinterpret_cast<const void*>(&RecWritePrefs)));
-    s.st.Patch(0x5544b0, uistand::Jump(0x5544b0, reinterpret_cast<const void*>(&RecRemoteCleanup)));
-    s.st.SetGlobal(0x69d804, uistand::At<uint32_t>(0x69d804));  // g_gameMode (its byte) restored afterwards
+    s.st.Patch(uistand::GogAddr(0x5544b0), uistand::Jump(uistand::GogAddr(0x5544b0), reinterpret_cast<const void*>(&RecRemoteCleanup)));
+    s.st.SetGlobal(uistand::GogAddr(0x69d804), uistand::At<uint32_t>(uistand::GogAddr(0x69d804)));  // g_gameMode (its byte) restored afterwards
     s.st.Patch(kLoadGame, uistand::Jump(kLoadGame, reinterpret_cast<const void*>(&RecLoadGame)));
     static bool deleteHooked = ref::HookImport("KERNEL32.dll", "DeleteFileA", reinterpret_cast<const void*>(&LobbyDeleteFile));
     (void)deleteHooked;
     static bool hooked = ref::HookImport("KERNEL32.dll", "CreateEventA", reinterpret_cast<const void*>(&LobbyCreateEvent));
     (void)hooked;
-    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(0x699240 + 4 * k, k == 0 ? 1u : k == 1 ? 3u : k == 2 ? 5u : 15u);
+    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(uistand::GogAddr(0x699240) + 4 * k, k == 0 ? 1u : k == 1 ? 3u : k == 2 ? 5u : 15u);
     static std::vector<uint8_t> advManager(0x1000, 0), searchArray(0x100, 0);
     s.st.SetGlobal(uistand::g::kAdvManager, uint32_t(uintptr_t(advManager.data())));
-    s.st.SetGlobal(0x699284, uint32_t(uintptr_t(searchArray.data())));
+    s.st.SetGlobal(uistand::GogAddr(0x699284), uint32_t(uintptr_t(searchArray.data())));
     const char* fonts[4] = {"tiny.fnt", "smalfont.fnt", "medfont.fnt", "bigfont.fnt"};
-    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(0x698a04 + 4 * k, uint32_t(uintptr_t(uistand::Stand::RefGetFont(fonts[k]))));
+    for (uint32_t k = 0; k < 4; ++k) s.st.SetGlobal(uistand::GogAddr(0x698a04) + 4 * k, uint32_t(uintptr_t(uistand::Stand::RefGetFont(fonts[k]))));
     // What the window writes, kept to be put back.
     auto keep = [&](uint32_t at, size_t n) {
         s.st.Patch(at, std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(uintptr_t(at)), reinterpret_cast<const uint8_t*>(uintptr_t(at)) + n));
@@ -1453,7 +1928,7 @@ void PatchLobby(scrstand::Screens& s) {
     keep(kNewGameFileName, 260);
     keep(kSaveGameSuffix, 8);
     keep(kSaveGameName, 351);
-    keep(0x6783c8, 8);
+    keep(uistand::GogAddr(0x6783c8), 8);
     for (uint32_t a : {kLastDiff, kNumHumans, kVisibleRows, kOtherHover, kLobbyHover, kLobbyWindow}) keep(a, 4);
     keep(kSelectionCampaign, 1);
     keep(kNotifyNoSaved, 1);
@@ -1467,6 +1942,32 @@ void PatchLobby(scrstand::Screens& s) {
     keep(kMapVisibilityBit, 1);
     keep(kCompleteDraw, 4);
     keep(kPlayerTurn, 4);
+}
+
+constexpr uint32_t kGameTimedEvents = 0x1fbf4;  // the vector's begin, end and capacity in the image's game
+// After a draw that differs: how many draws one side is ahead of the other (the image has just drawn once more than
+// `mine`), found by its next three numbers.
+std::string RngDistance(h3::Random mine) {
+    int theirs[3];
+    for (int& x : theirs) x = ref::CallCdecl<int>(kRandEng);
+    const uint32_t state = mine.State();
+    constexpr int kFar = 200000;
+    int next[3] = {mine.Next(), mine.Next(), mine.Next()};
+    for (int i = 0; i < kFar; ++i) {
+        if (std::equal(next, next + 3, theirs)) return ": the image drew " + std::to_string(i - 1) + " more";
+        next[0] = next[1], next[1] = next[2], next[2] = mine.Next();
+    }
+    // Backwards: the inverse of the generator's step.
+    constexpr uint32_t kInverse = 3115528533u;  // of 214013 modulo 2^32
+    uint32_t back = state;
+    for (int i = 1; i < kFar; ++i) {
+        back = (back - 2531011u) * kInverse;
+        h3::Random at;
+        at.Seed(back);
+        int n[3] = {at.Next(), at.Next(), at.Next()};
+        if (std::equal(n, n + 3, theirs)) return ": ours drew " + std::to_string(i + 1) + " more";
+    }
+    return ": far apart";
 }
 
 // loadMode: the saves' headers are read into getHeaders' stack row (GameSelectionHeadersStruct temp), whose map
@@ -1554,6 +2055,9 @@ static int32_t HostClickId(std::mt19937& r, bool loadMode) {
 
 // One lobby test: `count` cases (a quarter in the sample) of random starting state and input, the image's window
 // and ours compared.
+// MC-Q8-4: the saved turn-duration indices Diff_LobbyLoadTurnDuration made (zz_q2td_<index>.gm1).
+static std::vector<int> g_turnDurationValues;
+
 // UI round 9 (Diff_Uitest9_Lobby*): the focus bits steer a case towards the network lobby's rarer arms. With focus 0 the
 // cases draw exactly what they drew before (every focused draw is behind its bit).
 enum : int {
@@ -1591,7 +2095,61 @@ enum : int {
     // UI round 21 (U21Kind): with kFocusU15 the network host's face collisions over zz_u21_faces.h3m; with kFocusU20
     // the client's kind 0 without the second transfer, the host's CClickMsg on Begin instead.
     kFocusU21 = 1048576,
+    // q2-gameflow (GF-MENU-01): the load window's game one of TurnDurationSavesInLobby's (zz_q2td_<k>.gm1, the setup's
+    // turn duration k = c % 11), both turn timers left at 10 minutes by an earlier game, then Load.
+    kFocusTurnDurations = 2097152,
+    // GF-MENU-04 (q5-fixes): the load window over an empty games folder (EmptySavesInLobby) with the game's setup
+    // handicaps from kHandicapValues (seat i: k + 3 i, k = c % the count); a size filter (setFilter's setCurrentMap(-1)
+    // keeps g_game's setup), then the advanced options. A save never carries handicaps: game::saveGame / loadGame
+    // (decomp game.cpp:3016, :3046) write and read m_color into both 8-byte slots, so a header's handicaps are the
+    // reader's zeros and only an empty list leaves the in-memory setup to setCurrentMap's load block.
+    kFocusHandicaps = 4194304,
+    // GF-MENU-10 (q7-gameflow-tests): the load / save window's file over FileNamesInLobby's folder - the case's
+    // g_newGameFileName one of g_fileNames (the highlighted row: highlightFile's name compare).
+    kFocusFileNames = 8388608,
+    // OORU3-T1: a client's only late message is the host's CClickMsg with the case's widget id from 0..400 (279, the
+    // random map's Generate, which no host broadcasts, included): onClickMsg replays any id through onWidgetDeselect
+    // unfiltered (g_clickSweepId).
+    kFocusClickSweep = 16777216,
+    // GF-MENU-05 (StartOption): one crafted map per case (zz_gf05.h3m: seat 0's slot swept) and a fixed script of the
+    // seat's town, hero, bonus and handicap arrows, the difficulty, then Begin (no random script).
+    kFocusStartOptions = 33554432,
+    // GF-MENU-09: the edition matrix of a network host's new game (EditionMatrixCase): the host's edition, the map's
+    // edition and the editions of the players that join, then Begin (onBeginGame's version classes, setNewPlayerSlot's
+    // common edition and Conflux reset). With kFocusHostJoins.
+    kFocusEditionMatrix = 67108864,
 };
+// kFocusEditionMatrix's case c: the host's edition (g_videoGameState) c % 3, the map's edition (RoE, AB, SoD) c / 3 % 3
+// and one of 15 lists of joined players' editions c / 9 % 15 (nobody, one of each, two in either order, three, twins).
+struct EditionMatrixCase {
+    int host, map;
+    std::vector<int32_t> joins;
+};
+static EditionMatrixCase EditionMatrix(int c) {
+    static const std::vector<int32_t> kJoins[15] = {{},     {0},    {1},    {2},       {0, 1},    {1, 0}, {0, 2}, {2, 0},
+                                                    {1, 2}, {2, 1}, {0, 1, 2}, {2, 1, 0}, {0, 0}, {1, 1}, {2, 2}};
+    return {c % 3, c / 3 % 3, kJoins[c / 9 % 15]};
+}
+inline std::vector<std::string> g_fileNames;  // FileNamesInLobby's names (kFocusFileNames)
+// kFocusClickSweep: the case's widget id (-1 outside the sweep, -2 once sent or left out); the load window's ids
+// left out (g_clickSweepSkipped, see ClickSweepSeatId).
+static int32_t g_clickSweepId = -1;
+static int g_clickSweepSkipped = 0;
+// The ids whose arm draws the seats' advanced options (setupAdvancedOptions 129; the handicaps, towns, heroes, bonuses
+// and flags 207..270 redraw a seat with drawHeroAdvancedOption, some from onWidgetDeselect itself): in a client's load
+// window the save's seat state indexes the portraits past their table there (CSpriteFrame::Draw GOG 0x47c574 faults;
+// ours refuses at the same read), so the sweep leaves them out of the load window (HostClickId's load-mode limit, for
+// the same reason). (A run without the towns' and heroes' arrows still faulted, from 0x586a47.)
+static bool ClickSweepSeatId(int32_t id) { return id == 129 || (id >= 207 && id <= 270); }
+// The sweep's id for case c of n: every id in a full run, every fourth (shifted by the case) and 279 otherwise.
+static int32_t ClickSweepId(int c, int n) {
+    if (test::Full()) return c % 401;
+    if (c == n - 1) return 279;
+    return (c * 4 + c % 4) % 401;
+}
+// GF-MENU-04: the saved handicaps setCurrentMap reads g_handiText with: g_difficulty's -5..-1, the table's 0..2,
+// g_buildingInfoSpecial's 3..112, g_monthNames' 113..122 (HandicapText); -6 and 123 are refused.
+constexpr int8_t kHandicapValues[] = {-5, -1, 0, 1, 2, 3, 4, 5, 50, 112, 113, 122, -6, 123};
 // UI round 14 (kFocusU14): the case's scenario. As a client (netMode 2): 0 the host's transfer of no rows (both lists'
 // init messages with a count of 0), the scenarios' button clicked by the host, and in the load window the host's role
 // passed to this lobby; 1 this lobby's own player dropped before the host's seats come (another player in its
@@ -1707,8 +2265,149 @@ short __stdcall LobbyGetKeyState(int vk) {
     const bool down = (vk == 0x10 && (q & 1)) || (vk == 0x11 && (q & 4)) || (vk == 0x12 && (q & 0x20));
     return short(down ? 0x8000 : 0);
 }
+// GF-MENU-05: a case of the starting-option generator (kFocusStartOptions). Seat 0 of a map of each format is the
+// contested slot: a human may take it, its legal towns one of kStartOptionMasks, the random town flag, the hero mode
+// (none, fixed hero 0 / 60 / 155, the random hero, the hero generated at the main town), then a click script (0: the
+// next arrows, 1: the previous arrows, 2: the bonus before the town and the hero), the running edition (RoE / AB /
+// SoD as the window has it), the difficulty clicked and the turn duration. All 14 x 2 x 6 x 3 x 3 configurations run
+// with H3_FULL; the sample takes every sixteenth (a stride prime to the grid: every factor's values met).
+constexpr uint16_t kStartOptionMasks[14] = {0x000, 0x001, 0x002, 0x004, 0x008, 0x010, 0x020,
+                                            0x040, 0x080, 0x100, 0x0ff, 0x1ff, 0x101, 0x003};
+constexpr int kStartOptionConfigs = 14 * 2 * 6 * 3 * 3;
+struct StartOption {
+    int script = 0, version = 0, heroMode = 0, randomTown = 0, edition = -1, difficulty = 0, duration = 0;
+    uint16_t mask = 0;
+};
+inline StartOption StartOptionOf(int cfg) {
+    StartOption o;
+    int rest = cfg;
+    o.script = rest % 3;
+    rest /= 3;
+    o.version = rest % 3;  // 0 RoE (14), 1 AB (21), 2 SoD (28)
+    rest /= 3;
+    o.heroMode = rest % 6;
+    rest /= 6;
+    o.randomTown = rest % 2;
+    o.mask = kStartOptionMasks[(rest / 2) % 14];
+    static const int kEditions[3] = {-1, 0, 1};  // (g_videoGameState: kept - SoD -, RoE, AB)
+    o.edition = kEditions[(cfg / 7) % 3];
+    o.difficulty = cfg % 5;
+    o.duration = cfg % 11;
+    return o;
+}
+// The source maps (decompressed): the first of Maps (SoD) and of Maps\RUS (RoE, AB) of each format.
+inline const std::vector<uint8_t>* StartOptionSource(int version) {
+    // (the alias outside the lambda: MSVC 14.29 loses it inside a static initializer's lambda, see LobbyRoot)
+    namespace fs = std::filesystem;
+    static std::array<std::vector<uint8_t>, 3> maps;
+    static const bool loaded = [] {
+        std::error_code ec;
+        for (const char* sub : {"Maps", "Maps/RUS"}) {
+            std::vector<fs::path> all;
+            for (const auto& e : fs::directory_iterator(fs::path(test::OriginalDir()) / sub, ec))
+                if (e.is_regular_file() && _stricmp(e.path().extension().string().c_str(), ".h3m") == 0) all.push_back(e.path());
+            std::sort(all.begin(), all.end());
+            for (const fs::path& p : all) {
+                h3::map::GzMapFile in;
+                if (!in.Open(p.string())) continue;
+                std::vector<uint8_t> v;
+                uint8_t buf[4096];
+                for (int n; (n = in.Read(buf, int(sizeof buf))) > 0;) v.insert(v.end(), buf, buf + n);
+                if (v.size() < 64) continue;
+                uint32_t version;
+                std::memcpy(&version, v.data(), 4);
+                const int k = version == 0x0e ? 0 : version == 0x15 ? 1 : version == 0x1c ? 2 : -1;
+                if (k < 0 || !maps[size_t(k)].empty()) continue;
+                h3::map::MapHeader h;
+                h3::map::HeaderReadContext ctx;
+                h3::map::GzMapFile f;
+                f.OpenMemory(v.data(), v.size());
+                if (h3::map::ReadMapHeader(f, h, ctx) != 0) continue;
+                maps[size_t(k)] = std::move(v);
+            }
+        }
+        return true;
+    }();
+    (void)loaded;
+    return maps[size_t(version)].empty() ? nullptr : &maps[size_t(version)];
+}
+// Writes maps\zz_gf05.h3m: the source map of the case's format with seat 0's slot rebuilt (readMapPlayerSlot's
+// layout, GOG 0x4c3bb0) - the rest as the map has it.
+inline bool CraftStartOptionMap(const std::string& root, const StartOption& o) {
+    const std::vector<uint8_t>* src = StartOptionSource(o.version);
+    if (!src) return false;
+    const std::vector<uint8_t>& v = *src;
+    const bool roe = o.version == 0, ab = !roe, sod = o.version == 2;
+    auto need = [&](size_t at, size_t n) { return at + n <= v.size(); };
+    size_t at = 10;
+    uint32_t len = 0;
+    if (!need(at, 4)) return false;
+    std::memcpy(&len, &v[at], 4);
+    at += 4 + len;
+    if (!need(at, 4)) return false;
+    std::memcpy(&len, &v[at], 4);
+    at += 4 + len + 1 + (ab ? 1 : 0);
+    const size_t start = at;
+    if (!need(at, 8)) return false;
+    std::vector<uint8_t> slot = {1, v[at + 1], v[at + 2]};  // a human may take it; the computer's flag and type kept
+    at += 3;
+    if (sod) slot.push_back(v[at++]);
+    slot.push_back(uint8_t(o.mask));
+    if (ab) slot.push_back(uint8_t(o.mask >> 8));
+    at += ab ? 2 : 1;
+    slot.push_back(uint8_t(o.randomTown));
+    ++at;
+    const uint8_t mainTown = v[at++];
+    std::vector<uint8_t> mainBlock;
+    const size_t mainSize = (ab ? 2 : 0) + 3;
+    if (mainTown) {
+        if (!need(at, mainSize)) return false;
+        mainBlock.assign(v.begin() + std::ptrdiff_t(at), v.begin() + std::ptrdiff_t(at + mainSize));
+        at += mainSize;
+    }
+    if (o.heroMode == 5) {  // the hero generated at the main town (one at 0,0,0 when the map's seat has none)
+        if (!mainTown) mainBlock.assign(mainSize, 0);
+        if (ab) mainBlock[0] = 1, mainBlock[1] = mainTown ? mainBlock[1] : 0xff;
+    } else if (mainTown && ab) {
+        mainBlock[0] = 0;
+    }
+    slot.push_back(uint8_t(mainTown || o.heroMode == 5));
+    slot.insert(slot.end(), mainBlock.begin(), mainBlock.end());
+    if (!need(at, 2)) return false;
+    ++at;  // the random hero
+    const uint8_t heroType = v[at++];
+    if (heroType != 0xff) {
+        if (!need(at, 5)) return false;
+        std::memcpy(&len, &v[at + 1], 4);
+        at += 5 + len;
+    }
+    slot.push_back(uint8_t(o.heroMode == 4));
+    static const uint8_t kFixed[3] = {0, 60, 155};
+    if (o.heroMode >= 1 && o.heroMode <= 3) {
+        slot.push_back(kFixed[o.heroMode - 1]);
+        slot.push_back(0xff);  // the portrait: the hero's own
+        slot.insert(slot.end(), 4, 0);  // no name
+    } else {
+        slot.push_back(0xff);
+    }
+    if (at > v.size()) return false;
+    std::vector<uint8_t> out(v.begin(), v.begin() + std::ptrdiff_t(start));
+    out.insert(out.end(), slot.begin(), slot.end());
+    out.insert(out.end(), v.begin() + std::ptrdiff_t(at), v.end());
+    const std::string to = (std::filesystem::path(root) / "maps" / "zz_gf05.h3m").string();
+    h3::res::GzWriter w;
+    if (!w.Open(to, "wb6")) return false;
+    w.Write(out.data(), unsigned(out.size()));
+    w.Close();
+    return true;
+}
+inline int g_startOptionsMade = 0, g_startOptionsMissing = 0;
+
+std::string LobbyTestRoot() { return LobbyRoot(); }
+
 void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomMap, bool loadMode = false,
                 bool hotSeat = false, int netMode = 0, bool saveMode = false, int focus = 0) {
+    if (const int cap = test::CasesCap(); cap > 0 && count > cap) count = cap;  // H3_CASES_MAX
     g_screens = &s;
     g_recordDeletes = true;
     PatchMenus(s);
@@ -1717,10 +2416,13 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
     if (std::getenv("H3_TRACE")) AddVectoredExceptionHandler(1, &ProbeVeh);
     TestMenuHost menuHost;
     TestLobbyHost lobbyHost;
-    lobbyHost.game = LobbyRoot();
+    lobbyfolders::Run* const folders = (focus & kLobbyFocusFolders) ? lobbyfolders::active : nullptr;
+    lobbysetup::Run* const setup = lobbysetup::active;
+    lobbyHost.game = folders ? folders->root : setup ? setup->root : LobbyRoot();
+    if (folders) folders->begin();
     if (lobbyHost.game.empty()) return;
     std::vector<std::string> maps = lobbyHost.FindFiles("maps", "*.h3m");
-    if (maps.empty()) return;
+    if (maps.empty() && !folders) return;
     char cwd[MAX_PATH];
     GetCurrentDirectoryA(MAX_PATH, cwd);
     std::mt19937 r(seedBase);
@@ -1734,6 +2436,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
     int hotSeatPlayers = 0;
     int peerMessages = 0, lobbyMessages = 0, rowsAsked = 0, rowsDropped = 0;  // (the generated maps' rows: image side)
     int hostLeaves = 0;  // the client's host left after CSetAsHostMsg (the session migrated to the lobby)
+    int wonCampaignSaves = 0;  // GF-MENU-13: save windows over a won campaign scenario (no Back)
     if (netMode) lnetstand::ArmImage(s.st);
     if (focus & kFocusSaveKeys) ref::HookImport("USER32.dll", "GetKeyState", reinterpret_cast<const void*>(&LobbyGetKeyState));
     // UI round 8: the image's thread primitives faked for the cases that script the mouse thread (pass-through
@@ -1749,11 +2452,11 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         static const bool timeHook = ref::HookImport("KERNEL32.dll", "FileTimeToLocalFileTime",
                                                      reinterpret_cast<const void*>(&LobbyFileTimeToLocal));
         (void)timeHook;
-        constexpr uint32_t kServiceSounds = 0x59a7d0;
+        constexpr uistand::GogAddr kServiceSounds = 0x59a7d0;
         s.st.Patch(kServiceSounds, uistand::Jump(kServiceSounds, reinterpret_cast<const void*>(&MtServiceSounds)));
     }
-    int threadCases = 0, expiredCases = 0, pingLines = 0;
-    const int n = test::Cases(count);
+    int threadCases = 0, expiredCases = 0, pingLines = 0, editionCases = 0;
+    const int n = folders || setup ? count : test::Cases(count);
     for (int c = 0; c < n && bad < 4; ++c) {
         s.Reset(uint32_t(r()));
         h3::map::NewMapGame& g = s.game;
@@ -1762,6 +2465,16 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         // heroes alike - before, the image kept its game's never-initialized heroes (hero 0's id -1) there.
         if (loadMode)
             for (size_t i = 0; i < g.heroes.size(); ++i) herotest::WriteHero(s.RefHero(int(i)), g.heroes[i]);
+        // FULL-LOAD-14: the map header too (its bytes and strings, ours written into the image) - a refused case leaves
+        // the image's header as its load window read it (ours stopped at the refusal), and a later list that reads no
+        // header (an emptied folder) compared that leftover (the name of the image's autosave row).
+        if (loadMode) {
+            uint8_t* hdr = s.refGame + h3mtest::a::kMapInfo;
+            for (size_t off = 0; off < h3::map::kHeaderSize; ++off)
+                if (!h3mtest::HeaderPointerByte(off)) hdr[off] = g.map.header.raw[off];
+            herotest::PutVcStr(hdr + 0x2D0, g.map.header.name);
+            herotest::PutVcStr(hdr + 0x2E0, g.map.header.description);
+        }
         // The map header's bytes no header read writes (the conditions' fields of other types, the slots' padding)
         // cleared on both sides: the image's game keeps what an earlier case's begun game left there.
         for (size_t off = 0; off < 0x2d0; ++off)
@@ -1769,7 +2482,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         // The free disk space (saveValid's check): enough, one case in four not (the case number: the draws stay).
         g_diskSpace = c % 4 == 3 ? uint32_t(c) * 0x1000u : 0x40000000u;
         LobbyGame l;
-        l.mapFileName = r() % 4 ? maps[r() % maps.size()] : std::string("Arrogance.h3m");
+        l.mapFileName = !maps.empty() && r() % 4 ? maps[r() % maps.size()] : std::string("Arrogance.h3m");
         if ((focus & kFocusCraftedMaps) && r() % 4) {
             std::vector<std::string> crafted;
             for (const std::string& m : maps)
@@ -1779,7 +2492,8 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         if ((focus & kFocusOldMaps) && r() % 4) {
             std::vector<std::string> old;
             for (const std::string& m : maps)
-                if (m.rfind("zz_roe_", 0) == 0 || m.rfind("zz_ab_", 0) == 0) old.push_back(m);
+                if (m.rfind("zz_roe_", 0) == 0 || m.rfind("zz_ab_", 0) == 0 || m.rfind("zz_oldver_", 0) == 0)
+                    old.push_back(m);
             if (!old.empty()) l.mapFileName = old[r() % old.size()];
         }
         // UI round 9: the running game's edition (g_videoGameState: the window's own edition - the common one at the
@@ -1789,8 +2503,26 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             videoState = int(r() % 3);
             l.videoGameState = videoState;
         }
+        const bool editionMatrix = (focus & kFocusEditionMatrix) != 0;
+        const EditionMatrixCase em = EditionMatrix(c);
+        if (editionMatrix) {
+            videoState = em.host;
+            l.videoGameState = videoState;
+            std::vector<std::string> pick;
+            for (const std::string& m : maps) {
+                const bool roe = m.rfind("zz_roe_", 0) == 0, ab = m.rfind("zz_ab_", 0) == 0;
+                if (em.map == 0 ? roe : em.map == 1 ? ab : m.rfind("zz_", 0) != 0) pick.push_back(m);
+            }
+            if (!pick.empty()) l.mapFileName = pick[size_t(c / 135) % pick.size()];
+            ++editionCases;
+        }
         // UI round 14: the case's scenario (U14Kind); the host's even kinds run as AB over an AB map.
         const int u14 = U14Kind(focus, c);
+        g_clickSweepId = (focus & kFocusClickSweep) && netMode == 2 ? ClickSweepId(c, n) : -1;
+        if (loadMode && g_clickSweepId >= 0 && ClickSweepSeatId(g_clickSweepId)) {
+            g_clickSweepId = -2;
+            ++g_clickSweepSkipped;
+        }
         const bool u14HostAb = netMode == 1 && u14 >= 0 && u14 % 2 == 0;
         const int u15 = (netMode == 2 && !loadMode) || netMode == 1 ? U15Kind(focus, c) : -1;
         const bool u20Single = netMode == 0 && !loadMode && !randomMap && !saveMode && !hotSeat;
@@ -1911,14 +2643,41 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         l.lastDiff = int(r() % 5);
         l.networkDefaultName = "Player";
         l.setup[setup::kTurnDuration] = uint8_t(r() % 11);
+        // GF-MENU-05: the case's configuration (the draws above kept).
+        const bool startOptions = (focus & kFocusStartOptions) != 0 && !loadMode && !saveMode && !randomMap && !netMode;
+        StartOption opt;
+        if (startOptions) {
+            const int cfg = GoldenCell(c, kStartOptionConfigs);
+            opt = StartOptionOf(cfg);
+            if (CraftStartOptionMap(lobbyHost.game, opt)) {
+                l.mapFileName = "zz_gf05.h3m";
+                ++g_startOptionsMade;
+            } else {
+                ++g_startOptionsMissing;
+            }
+            l.lastDiff = opt.difficulty;
+            l.setup[setup::kTurnDuration] = uint8_t(opt.duration);
+            if (opt.edition >= 0) {
+                videoState = opt.edition;
+                l.videoGameState = videoState;
+            }
+        }
+        if (focus & kFocusHandicaps) {
+            const size_t n = std::size(kHandicapValues);
+            for (size_t i = 0; i < 8; ++i) {
+                int8_t v = kHandicapValues[(size_t(c) + 3 * i) % n];
+                if ((v == -6 || v == 123) && i != 0) v = -1;  // the refused values on the first seat of their own case
+                l.setup[setup::kHandicap + i] = uint8_t(v);
+            }
+        }
         std::memcpy(s.refGame + kGameSetup, l.setup.data(), kSetupSize);
         std::vector<uint8_t> name(260, 0);
         std::memcpy(name.data(), l.mapFileName.c_str(), l.mapFileName.size());
         std::memcpy(reinterpret_cast<void*>(uintptr_t(kMapFileName)), name.data(), 260);
         uistand::At<int>(kLastDiff) = l.lastDiff;
         uistand::At<int>(kNumHumans) = 1;
-        std::memset(reinterpret_cast<void*>(uintptr_t(kNetworkName)), 0, 21);
-        std::memcpy(reinterpret_cast<void*>(uintptr_t(kNetworkName)), "Player", 6);
+        std::memset(reinterpret_cast<void*>(uintptr_t(uint32_t(kNetworkName))), 0, 21);
+        std::memcpy(reinterpret_cast<void*>(uintptr_t(uint32_t(kNetworkName))), "Player", 6);
         uistand::At<int>(kLobbyHover) = -1;
         for (int i = 0; i < 8; ++i) {
             uistand::At<int32_t>(kStartingBonus + 4 * uint32_t(i)) = 3;
@@ -1975,7 +2734,8 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             std::memcpy(reinterpret_cast<void*>(uintptr_t(kSaveGameSuffix)), suffix, 8);
         }
         if (loadMode || saveMode) {
-            static const std::vector<std::string> saves = lobbyHost.FindFiles("games", "*.gm?");
+            static const std::vector<std::string> lobbySaves = lobbyHost.FindFiles("games", "*.gm?");
+            const std::vector<std::string> saves = folders ? lobbyHost.FindFiles("games", "*.gm?") : lobbySaves;
             l.newGameFileName = !saves.empty() && r() % 4 ? saves[r() % saves.size()] : std::string("NEWGAME.gm1");
             if ((focus & kFocusCraftedSaves) && r() % 4) {
                 const std::vector<std::string> all = lobbyHost.FindFiles("games", "zz_u11_*.gm1");
@@ -1985,6 +2745,14 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 const std::vector<std::string> all = lobbyHost.FindFiles("games", "zz_u13_*.gm1");
                 if (!all.empty()) l.newGameFileName = all[r() % all.size()];
             }
+            if (focus & kFocusTurnDurations) {
+                // MC-Q8-4: the saved indices of g_turnDurationValues (0..10 and outside), every other case 10.
+                const std::vector<int>& vs = g_turnDurationValues;
+                const int v = c % 2 || vs.empty() ? 10 : vs[size_t(c / 2) % vs.size()];
+                l.newGameFileName = "zz_q2td_" + std::to_string(v) + ".gm1";
+            }
+            if ((focus & kFocusFileNames) && !g_fileNames.empty() && r() % 4)
+                l.newGameFileName = g_fileNames[size_t(c) % g_fileNames.size()];
             std::vector<uint8_t> file(260, 0);
             std::memcpy(file.data(), l.newGameFileName.c_str(), std::min<size_t>(l.newGameFileName.size(), 259));
             std::memcpy(reinterpret_cast<void*>(uintptr_t(kNewGameFileName)), file.data(), 260);
@@ -1993,6 +2761,10 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         }
         std::memset(reinterpret_cast<void*>(uintptr_t(kMapName)), 0, 256);
         std::memset(reinterpret_cast<void*>(uintptr_t(kTurnDurationObj)), 0, 0x18);
+        if (focus & kFocusTurnDurations) {  // a stale 10-minute timer from an earlier game in the process
+            uistand::At<uint32_t>(kTurnDurationObj + 8) = 600000;
+            l.turnDurationMs = 600000;
+        }
         uistand::At<uint8_t>(kMapVisibilityBit) = 0;
         uistand::At<int>(kLocalGamePos) = uistand::At<int>(kNetLocalGamePos) = uistand::At<int>(kWatchPlayer) = 0;
         uistand::At<uint8_t>(kCurPlayerBit) = 0;
@@ -2012,7 +2784,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             s.st.wm->dialogReturn = atStart;
         }
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(kSrandEng), seed);
+        ref::CallCdecl<void>(ref::Addr{kSrandEng, 0}, seed);
         g.rng.Seed(seed);
 
         // The script.
@@ -2040,7 +2812,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             if (k < 0 || size_t(k) >= timed.size()) return;
             if (image && hookImagePeer && hookImageDPlay) {
                 size_t rows = 0;
-                if (const uint8_t* w = reinterpret_cast<const uint8_t*>(uintptr_t(uistand::At<uint32_t>(0x69fbe8)))) {
+                if (const uint8_t* w = reinterpret_cast<const uint8_t*>(uintptr_t(uistand::At<uint32_t>(uistand::GogAddr(0x69fbe8))))) {
                     uint32_t first = 0, last = 0;
                     std::memcpy(&first, w + 0x1044, 4);
                     std::memcpy(&last, w + 0x1048, 4);
@@ -2050,7 +2822,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                                     static_cast<const void*>(w), first, last, rows, uistand::At<uint32_t>(uint32_t(uintptr_t(w)) + 0x1034));
                     if (std::getenv("H3_TRACE")) {  // the humans (dpid, position, face) and this machine's dpid
                         std::printf("    adv %d scen %d common %d local %08x humans:", w[0x37c], w[0x37d],
-                                    uistand::At<int32_t>(uint32_t(uintptr_t(w)) + 0x1898), uistand::At<uint32_t>(0x69d608));
+                                    uistand::At<int32_t>(uint32_t(uintptr_t(w)) + 0x1898), uistand::At<uint32_t>(uistand::GogAddr(0x69d608)));
                         for (int i = 0; i < 8; ++i) {
                             int32_t d, pos, face;
                             std::memcpy(&d, w + 0x1064 + 0x7c * i, 4);
@@ -2234,6 +3006,21 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             if (u14 == 2 || u14HostAb || u15 >= 0 || u20 >= 0) return;
             std::vector<std::vector<uint8_t>> batch, lateBatch, requestBatch;
             bool later = false;
+            if (netMode == 2 && g_clickSweepId != -1) {
+                if (g_clickSweepId == -2) return;  // (the case's click went out: no other late message)
+                LobbyMsg m(h3::ui::menu::kRsClick, 0x18);
+                m.Put32(0x14, g_clickSweepId);
+                batch.push_back(m.bytes);
+                timed.push_back(batch);
+                s.PostHook(int32_t(timed.size() - 1));
+                Message idle;
+                idle.id = kMsgMouseMove;
+                idle.codeX = idle.mouseX = 30;
+                idle.codeY = idle.mouseY = 590;
+                for (int k = 4; k > 0; --k) s.Post(idle);
+                g_clickSweepId = -2;
+                return;
+            }
             if (transferIdle) {
                 // The peer confirms the headers it got at its join (its CNewPlayerUpdateProc ends and goes at the next
                 // tick: the session's requests go to the first job of its dpid), then, a few ticks later, asks for the
@@ -2361,6 +3148,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 for (int k = Between(r, 1, 4); k > 0; --k) s.Post(idle);
             }
         };
+        if (g_clickSweepId >= 0) netLate();  // (kFocusClickSweep: the case's click right after the window's start)
         // UI round 9: the host opens the advanced options first and steps some seats' towns (the left arrow from a
         // random town gives the last one: Conflux on a seat with a random town), then players of lower editions join
         // while the options are shown (setNewPlayerSlot: the common edition lowered - the options turned off for a map
@@ -2423,12 +3211,13 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                     if (r() % 2) click(r() % 2 ? 240 : 301, 133 + row * 50, 11, 24);
                     for (int t = r() % 2 ? Between(r, 1, 3) : 0; t > 0; --t) click(r() % 2 ? 316 : 377, 133 + row * 50, 11, 24);
                 }
-            for (int j = Between(r, 1, 3); j > 0; --j) {
+            const int joins = editionMatrix ? int(em.joins.size()) : Between(r, 1, 3);
+            for (int j = joins; j > 0; --j) {
                 std::vector<std::vector<uint8_t>> batch;
                 LobbyMsg m(h3::ui::menu::kRsNewPlayer, 0x48);
                 m.Put32(0x14, int32_t(0x1a40 + j + int(r() % 2) * 8));
                 m.PutStr(0x18, r() % 2 ? "Low" : "Old", 24);
-                m.Put32(0x30, int32_t(r() % 3));
+                m.Put32(0x30, editionMatrix ? em.joins[size_t(joins - j)] : int32_t(r() % 3));
                 m.PutStr(0x34, r() % 3 ? "4.0" : "", 20);
                 batch.push_back(m.bytes);
                 if (r() % 3 == 0) batch.push_back(LobbyMsg(h3::ui::menu::kRsHeadersRequest, 0x14).bytes);
@@ -2527,11 +3316,12 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         // mode's list *.cgm - none in the folder: the never-allocated list's arms), the tutorial (g_game->m_isTutorial:
         // getHeaders' *.tgm, none either) or a map of each size (the save window's setCurrentMap(-1) over the game's
         // map size, GOG 0x5855e2 / 0x5855f0). The image's game is put back at the end of the case (the guard).
-        constexpr uint32_t kInCampaign = 0x69774c, kGameCampaign = 0x1f458, kGameTutorial = 0x1f69d;
+        static constexpr uistand::GogAddr kInCampaign = 0x69774c;
+        constexpr uint32_t kGameCampaign = 0x1f458, kGameTutorial = 0x1f69d;
         // The campaign's and the tutorial's lists are empty here: the list keys then move m_currentMap onto a row the
         // list does not have, and the original faults reading it (drawBasicMapInfo's file time, GOG 0x5841df): they
         // become a letter.
-        bool emptyList = false;
+        bool emptyList = loadMode && (focus & kFocusHandicaps);  // EmptySavesInLobby
         static uint8_t campaignScenarios[0x14 * 8];
         struct GameStateGuard {
             uint8_t* game = nullptr;
@@ -2548,7 +3338,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 ours->tutorial = false;
                 ours->campaign = ourCampaign;
                 ours->campaignMapIndex = ourMapIndex;
-                uistand::At<uint8_t>(0x69779c) = campaignFlag;
+                uistand::At<uint8_t>(uistand::GogAddr(0x69779c)) = campaignFlag;
                 ours->map.header.SetI32(0x18, ourSize);
                 std::memcpy(game + kGameCampaign, saved, sizeof saved);
                 game[kGameTutorial] = tutorial;
@@ -2565,7 +3355,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             gameStateGuard.ourSize = g.map.header.I32(0x18);
             gameStateGuard.ourCampaign = g.campaign;
             gameStateGuard.ourMapIndex = g.campaignMapIndex;
-            gameStateGuard.campaignFlag = uistand::At<uint8_t>(0x69779c);
+            gameStateGuard.campaignFlag = uistand::At<uint8_t>(uistand::GogAddr(0x69779c));
             uistand::At<uint8_t>(kInCampaign) = 0;
             const int stateKind = int(r() % 4);
             if (std::getenv("H3_TRACE")) std::printf("  game state %d\n", stateKind);
@@ -2586,9 +3376,12 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 l.inCampaign = true;
                 l.campaignScenarioCompleted = won;
                 // (a campaign's game: g_campaign 0x69779c and the scenario's index on both sides)
-                uistand::At<uint8_t>(0x69779c) = 1;
+                uistand::At<uint8_t>(uistand::GogAddr(0x69779c)) = 1;
                 g.campaign = true;
                 g.campaignMapIndex = int8_t(index);
+                // (GF-MENU-13: a won scenario's window ends only on a save - see the script's end below - which the
+                // low disk space would refuse each time)
+                if (won) g_diskSpace = 0x40000000u;
                 break;
             }
             case 1:
@@ -2603,7 +3396,65 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             }
             }
         }
-        if (saveMode) {
+        if (folders) {
+            // HD's folders: rows clicked slowly (a folder opens; a file's row is selected), Enter, the list keys, sorts,
+            // size filters, the right button on a row (its whole name), a name typed in the save window, Begin or Back.
+            l.folders = folders->ours;
+            if (!loadMode && !saveMode) click(414, 81, 200, 20);  // the scenarios' list
+            const auto key = [&](int code) {
+                Message m;
+                m.id = kMsgKeyDown;
+                m.codeX = code;
+                s.Post(m);
+                m.id = kMsgKeyUp;
+                s.Post(m);
+            };
+            const auto pause = [&] {  // no double click with the click before
+                Message m;
+                m.id = kMsgMouseMove;
+                m.codeX = m.mouseX = 30;
+                m.codeY = m.mouseY = 590;
+                for (int k = 0; k < 40; ++k) s.Post(m);
+            };
+            for (int i = Between(r, 2, 9); i > 0; --i) {
+                const int k = int(r() % 14);
+                const int row = int(r() % (r() % 3 ? 5 : 18));
+                if (k < 6) {
+                    if (r() % 6) pause();
+                    click(57, 122 + 25 * row, 314, 25);
+                    ++rowsClicked;
+                } else if (k < 7) {
+                    key(kKeyEnter);
+                } else if (k < 9) {
+                    // (up over an empty or filtered list faults the original: the row before the first)
+                    key(kKeyKp2);
+                } else if (k < 10) {
+                    sortClick();
+                } else if (k < 11 && !saveMode) {
+                    click(161 + 47 * int(r() % 5), 52, 44, 33);
+                } else if (k < 12 && saveMode) {
+                    for (int t = Between(r, 1, 5); t > 0; --t) key(0x10 + int(r() % 9));
+                } else {
+                    Message m;
+                    m.codeX = m.mouseX = 57 + int(r() % 314);
+                    m.codeY = m.mouseY = 122 + 25 * row + 5;
+                    m.id = kMsgMouseMove;
+                    s.Post(m);
+                    m.id = kMsgRightDown;
+                    s.Post(m);
+                    m.id = kMsgMouseMove;
+                    s.Post(m);
+                    m.id = kMsgRightUp;
+                    s.Post(m);
+                    ++rightClicks;
+                }
+            }
+            s.Answer(r() % 2 ? kReturnAccept : kReturnCancel);
+            s.Answer(kReturnAccept);
+            if (r() % 2) click(414, 535, 166, 40);  // begin, load, save: nothing on a folder's row
+            s.escapeWhenDone = true;
+        }
+        if (saveMode && !folders) {
             // The save window (from the game): the saves' rows (a row's name into the edit), sorts, the list keys,
             // the name typed (letters, backspace, the keys the edit ignores), Enter or Save with the overwrite
             // question answered, or Back.
@@ -2662,11 +3513,40 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             } else if (r() % 2) {
                 click(414, 535, 166, 40);  // save
             }
+            // GF-MENU-13: a campaign's scenario won (kFocusGameState) - the save window has no Back (GOG 0x57c30b: the
+            // button is made only while getCurrentScenario()->m_completed is 0), so Escape cannot end it; only a save
+            // that saveValid accepts does. The stand's Escapes then ran forever (H3_FULL, Diff_LobbyFileNames' case
+            // 21): a name the script left that saveValid refuses (empty before its dot, ...) or the low disk space.
+            // As a player has to, the case then clears the name, types a fresh one and presses Enter (both sides: if
+            // the window already ended, the rest of the script is dropped with it).
+            if (l.inCampaign && l.campaignScenarioCompleted) {
+                Message m;
+                for (int k = 0; k < 161; ++k) {  // (the edit holds 160 characters)
+                    m.id = kMsgKeyDown;
+                    m.codeX = 0x0e;  // backspace
+                    s.Post(m);
+                    m.id = kMsgKeyUp;
+                    s.Post(m);
+                }
+                static const int kFreshName[6] = {0x2c, 0x2c, 0x11, 0x18, 0x31, int(kKeyEnter)};  // "zzwon" (no such save), Enter
+                for (int key : kFreshName) {
+                    m.id = kMsgKeyDown;
+                    m.codeX = key;
+                    s.Post(m);
+                    m.id = kMsgKeyUp;
+                    s.Post(m);
+                }
+                ++wonCampaignSaves;
+            }
             s.escapeWhenDone = true;
         }
-        if (loadMode) {
+        if (loadMode && !folders) {
             // The saves' list: rows (apart or double-clicked: begin), sorts, size filters, the list keys, the Delete key
             // with its question, begin (also Enter).
+            if (focus & kFocusHandicaps) {  // GF-MENU-04: setFilter's setCurrentMap(-1, 0) with the widgets made
+                click(161 + 47 * int(r() % 5), 52, 44, 33);
+                filtered = true;
+            }
             for (int i = u15 >= 0 ? 0 : Between(r, 0, 10); i > 0; --i) {
                 const int k = emptyList ? 9 : int(r() % 10);  // (an empty list: see the save window's)
                 if (k < 3) {
@@ -2719,7 +3599,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             // The saved game's advanced options and the right clicks on its seats' hero, town and bonus (the load
             // mode's popups: the saved setup's starting hero and town).
             // (UI round 14: not over the empty transfer - the window has no current row then)
-            if (u15 < 0 && r() % 2 && u14 != 0) {
+            if (u15 < 0 && (r() % 2 || (focus & kFocusHandicaps)) && u14 != 0) {
                 click(414, 509, 200, 20);
                 for (int k = Between(r, 1, 4); k > 0; --k) {
                     static const int xs[3] = {252, 176, 328};
@@ -2743,7 +3623,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 }
             }
             if (r() % 3 == 0) click(414, 535, 166, 40);  // load
-            else if (focus & kFocusTransmitFail) click(414, 535, 166, 40);  // (UI round 11: the transfer's failure)
+            else if (focus & (kFocusTransmitFail | kFocusTurnDurations)) click(414, 535, 166, 40);  // (UI round 11: the transfer's failure)
             s.escapeWhenDone = true;
         }
         if (randomMap) {
@@ -2761,6 +3641,59 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 click(70 + 32 * 7, 285, 30, 32);
                 click(70 + 32 * 6, 351, 30, 32);
                 click(414, 535, 166, 40);
+            }
+            // HD's page: the template's name (its list opens: a row, the slider, the wheel's keys, outside), the teams'
+            // button and window, the ticks of the roads; then the advanced options with their pictures (a town, a hero,
+            // outside; the right button on them).
+            if (setup) l.hdSetup = setup->ours, l.hdSeats = lobbysetup::seats;
+            if (focus & kLobbyFocusSetup) {
+                const auto move = [&](int x, int y) {
+                    Message m;
+                    m.id = kMsgMouseMove;
+                    m.codeX = m.mouseX = x;
+                    m.codeY = m.mouseY = y;
+                    s.Post(m);
+                };
+                for (int i = Between(r, 1, 6); i > 0; --i) {
+                    const int k = int(r() % 10);
+                    if (k < 4) {
+                        click(0xa1, 0x38, 0xe8, 0x14);
+                        for (int j = Between(r, 0, 3); j > 0; --j) move(0xa1 + int(r() % 240), 0x38 + int(r() % 460));
+                        if (r() % 2) click(0xa1 + 0xd6, 0x38 + 2, 16, 0x1c0);
+                        if (r() % 6 == 0) click(500, 300, 100, 100);
+                        else click(0xa1 + 6, 0x38 + 25 * int(r() % 18), 200, 25);
+                    } else if (k < 6) {
+                        click(75, 291, 60, 18);
+                        for (int j = Between(r, 1, 6); j > 0; --j) click(300, 230, 200, 200);
+                        for (int j = 0; j < 8; ++j) click(330, 330 + 25 * j, 140, 25);
+                        Message m;
+                        m.codeX = r() % 3 ? 0x1c : 1;  // Enter, Escape
+                        m.id = kMsgKeyDown;
+                        s.Post(m);
+                        m.id = kMsgKeyUp;
+                        s.Post(m);
+                    } else {
+                        click(72 + 103 * int(r() % 3), 351, 70, 30);
+                    }
+                }
+                if (r() % 3 == 0) {
+                    click(414, 509, 200, 20);
+                    for (int i = Between(r, 1, 6); i > 0; --i) {
+                        const int x = r() % 2 ? 176 : 252, y = 130 + 50 * int(r() % 3 ? r() % 2 : r() % 8);
+                        if (r() % 4) {
+                            click(x, y, 48, 32);
+                            for (int j = Between(r, 1, 3); j > 0; --j) click(60 + int(r() % 300), 60 + int(r() % 380), 60, 60);
+                        } else {
+                            Message m;
+                            m.codeX = m.mouseX = x + 10;
+                            m.codeY = m.mouseY = y + 10;
+                            for (int id : {kMsgMouseMove, kMsgRightDown, kMsgMouseMove, kMsgRightUp}) m.id = id, s.Post(m);
+                            ++rightClicks;
+                        }
+                    }
+                    click(414, 509, 200, 20);
+                }
+                s.Answer(kReturnAccept);
             }
             for (int i = (focus & kFocusU15) || u20 >= 0 ? 0 : Between(r, 0, 12); i > 0; --i) {
                 const int k = int(r() % 12);
@@ -2790,7 +3723,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         }
         const bool advanced = r() % 2 == 0;
         // (UI round 15 / 20: the scenario's input only)
-        const bool newGame = !randomMap && !loadMode && !saveMode && u15 < 0 && u20 < 0;
+        const bool newGame = !randomMap && !loadMode && !saveMode && u15 < 0 && u20 < 0 && !startOptions && !folders;
         const bool listShown = newGame && r() % 4;
         if (listShown) click(414, 81, 200, 20);  // show the scenarios
         // UI round 6: every fourth case with the list just shown, a run of downs (the selection to the bottom row, then
@@ -3042,7 +3975,62 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 }
             }
         }
-        if (newGame && r() % 3 == 0) click(414, 535, 166, 40);  // begin
+        // GF-MENU-05: the difficulty, the advanced options, seat 0's arrows by the script, the handicap four times,
+        // Begin (Enter for an edition refusal's message).
+        if (startOptions) {
+            auto at = [&](int x, int y) {
+                Message m;
+                m.codeX = m.mouseX = x;
+                m.codeY = m.mouseY = y;
+                m.id = kMsgMouseMove;
+                s.Post(m);
+                m.id = kMsgLeftDown;
+                s.Post(m);
+                m.id = kMsgLeftUp;
+                s.Post(m);
+            };
+            const int y = 133 + 12;  // seat 0's row (the first seat in play)
+            at(506 + 32 * opt.difficulty + 15, 456 + 23);
+            at(414 + 100, 509 + 10);
+            auto times = [&](int x, int k) {
+                for (; k > 0; --k) at(x + 5, y);
+            };
+            switch (opt.script) {
+            case 0:  // the next arrows: town past the last and the random one, the bonus round, the hero list
+                times(225, 11);
+                times(377, 5);
+                times(301, 20);
+                break;
+            case 1:  // the previous arrows
+                times(164, 11);
+                times(316, 5);
+                times(240, 20);
+                break;
+            default:  // the bonus before a town and a hero are chosen, then a few of each
+                times(377, 5);
+                times(316, 5);
+                times(301, 3);
+                times(225, 3);
+                times(377, 5);
+                times(240, 3);
+                break;
+            }
+            for (int k = 0; k < 4; ++k) at(135, y + 18);  // the handicap
+            at(414 + 83, 535 + 20);  // begin
+            Message idle;
+            idle.id = kMsgMouseMove;
+            idle.codeX = idle.mouseX = 30;
+            idle.codeY = idle.mouseY = 590;
+            for (int k = 0; k < 40; ++k) s.Post(idle);
+            Message e;
+            e.id = kMsgKeyDown;
+            e.codeX = kKeyEnter;
+            s.Post(e);
+            e.id = kMsgKeyUp;
+            s.Post(e);
+            for (int k = 0; k < 40; ++k) s.Post(idle);
+        }
+        if (newGame && (editionMatrix || r() % 3 == 0)) click(414, 535, 166, 40);  // begin
         else if (newGame && (focus & kFocusTransmitFail)) click(414, 535, 166, 40);  // (UI round 11: the transfer's failure)
         // A network lobby's Escape goes to the chat line: Back ends the window.
         // A wait for the host with nothing queued behind it (a client's new game): the host's message comes with a
@@ -3490,6 +4478,19 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             s.PostHook(waitHook);
         }
         if (netMode) click(584, 535, 166, 40);
+        if (setup)  // HD's grids of towns and heroes close by a choice or a click outside them; Escape does nothing there (twice: a grid
+                    // that is still opening takes the first)
+            for (int k = 0; k < 7; ++k) {
+                Message m;
+                m.id = k == 0 ? kMsgKeyDown : k % 3 == 1 ? kMsgMouseMove : k % 3 == 2 ? kMsgLeftDown : kMsgLeftUp;
+                if (k == 0) {
+                    if (r() % 4) continue;
+                    m.codeX = kKeyEscape;
+                } else {
+                    m.codeX = m.mouseX = 400, m.codeY = m.mouseY = 2;
+                }
+                s.Post(m);
+            }
         s.escapeWhenDone = true;
 
         // The network (netMode 1: the lobby hosts the session and a peer joins): the peer's messages, queued before
@@ -3668,6 +4669,20 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 if (std::find(headed.begin(), headed.end(), i) != headed.end() && r() % 2 && u14 != 3) t ^= 0x10000;
                 std::memcpy(m.bytes.data() + 0x7c, &t, 8);
                 for (int k = 0; k < 8; ++k) m.bytes[0x5c + 4 * size_t(k)] = uint8_t(r() % 3 ? 0xff : r() % 9);
+                // GF-F01: row 0's name now and then 64 bytes with no NUL, the first town type 0xFF and the second 0:
+                // the original's access() and getHeader read the name on into the town types, find the 65-character
+                // file the maps folder holds (its time sent) and take the row; a name cut at 64 bytes would miss it and
+                // ask for a header that never comes. (A counter of its own, not r(): the cases' random stream stays
+                // as before.)
+                if (i == 0 && std::string(rowDir) == "maps" && g_lobbyNameRows++ % 4 == 3) {
+                    std::memcpy(m.bytes.data() + 0x1c, kLobbyLongName.data(), 0x40);
+                    m.bytes[0x5c] = 0xff;
+                    m.bytes[0x5d] = 0;
+                    uint64_t longTime = 0;
+                    lobbyHost.FileTime(rowDir, kLobbyRunOnName, longTime);
+                    std::memcpy(m.bytes.data() + 0x7c, &longTime, 8);
+                    ++g_lobbyLongNames;
+                }
                 peerScript.push_back(m.bytes);
             }
             const size_t namesEnd = peerScript.size();  // (UI round 14: the first transfer's init and names)
@@ -4166,6 +5181,8 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             std::memcpy(records[i].data(), s.refGame + scrstand::g::kGamePlayers + scrstand::g::kPlayerSize * i, 0x168);
             wo.playerRecords[i] = &records[i];
         }
+        uint32_t eventsBefore[3];
+        std::memcpy(eventsBefore, s.refGame + kGameTimedEvents, sizeof eventsBefore);
         const wholecmp::Flat imageBefore = wholecmp::FlattenImage(s.refGame, wo);
         const wholecmp::Flat oursBefore = wholecmp::FlattenOurs(g, s.refGame, 0, 0, wo);
         SetCurrentDirectoryA(lobbyHost.game.c_str());
@@ -4214,14 +5231,16 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             uistand::At<uint32_t>(kCurrentPlayer) = 0;
             s.ExpireTurn(true);
         }
-        const uint32_t videoStateAt = uistand::At<uint32_t>(0x69923c);  // g_videoGameState's int
+        const uint32_t videoStateAt = uistand::At<uint32_t>(uistand::GogAddr(0x69923c));  // g_videoGameState's int
         const uint32_t savedVideoState = videoStateAt ? uistand::At<uint32_t>(videoStateAt) : 0;
         if (videoState >= 0 && videoStateAt) uistand::At<uint32_t>(videoStateAt) = uint32_t(videoState);
+        std::string imageVersion;  // OOR-12: the image's m_gameVersion as its constructor left it
         const bool ok = Guarded([&] {
             void* w = window.data();
             const bool trace = std::getenv("H3_TRACE") != nullptr;
             if (trace) std::printf("  ref ctor\n"), std::fflush(stdout);
             ref::CallThis<void*>(kLobbyCtor, w, saveMode ? 2 : loadMode ? 1 : 0);
+            imageVersion.assign(static_cast<const char*>(w) + 0x1874, strnlen(static_cast<const char*>(w) + 0x1874, 20));
             // m_gameVersion (+0x1874): getGameVersion found none in the constructor; the case's version.
             if (netMode) std::strncpy(static_cast<char*>(w) + 0x1874, lobbyVersion.c_str(), 19);
             if (trace) std::printf("  ref modal\n"), std::fflush(stdout);
@@ -4238,6 +5257,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             ref::CallThis<void>(kLobbyDtor, w);
             if (trace) std::printf("  ref done\n"), std::fflush(stdout);
         });
+        if (setup) setup->EndSide();
         g_mt.active = false;
         if (turnExpired) uistand::At<uint32_t>(kCurrentPlayer) = savedCurrent;
         if (videoStateAt) uistand::At<uint32_t>(videoStateAt) = savedVideoState;
@@ -4320,9 +5340,18 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         }
         {
             const bool trace = std::getenv("H3_TRACE") != nullptr;
-            if (trace) std::printf("  my ctor\n"), std::fflush(stdout);
+            if (trace)
+                std::printf("  my ctor (the map's version: %d after the image's window, ours %d before)\n",
+                            uistand::At<int32_t>(uint32_t(uintptr_t(s.refGame)) + h3mtest::a::kMapInfo), s.game.map.header.Version()),
+                    std::fflush(stdout);
             s.host.turnExpired = turnExpired;
+            lobbyHost.world = &lw;
             LobbyWindow w(lw, saveMode ? LobbyWindow::kSaveGame : loadMode ? LobbyWindow::kLoadGame : LobbyWindow::kNewGame);
+            // OOR-12: getGameVersion runs in every mode (the single-player window too): the constructor's text.
+            if (!netMode && imageVersion != w.gameVersion) {
+                test::Fail(__FILE__, __LINE__, "m_gameVersion after the constructor: image '" + imageVersion +
+                                                   "', ours '" + std::string(w.gameVersion) + "'");
+            }
             // The version as the image's window gets it: after the constructor.
             if (netMode) std::strncpy(w.gameVersion, lobbyVersion.c_str(), sizeof w.gameVersion - 1);
             if (trace) std::printf("  my modal\n"), std::fflush(stdout);
@@ -4337,6 +5366,7 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             }
             if (trace) std::printf("  my dtor\n"), std::fflush(stdout);
         }
+        if (setup) setup->EndSide();
         if (turnExpired) {
             s.host.turnExpired = false;
             std::memset(reinterpret_cast<void*>(uintptr_t(kTurnDurationObj)), 0, 0x14);
@@ -4432,7 +5462,19 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
             d += " vs";
             for (const std::string& t : lobbyHost.threads.trace) d += " [" + t + "]";
         }
+        // HD writes its folders' row with game::save, and SoD_SP's hook on it leaves its own event as the last of the
+        // live game's timed events (the next save replaces it). Ours writes no file: the event is taken away.
+        if (folders && h3::mod::SodSpLoaded() && eventsBefore[0] == eventsBefore[1])
+            std::memcpy(s.refGame + kGameTimedEvents, eventsBefore, sizeof eventsBefore);
         if (d.empty()) d = CompareLobby(s, l, g, loadMode || saveMode);
+        if (folders) {
+            if (d.empty()) d = folders->compare(l.folders);
+            folders->ours = l.folders;
+        }
+        if (setup) {
+            if (d.empty()) d = setup->compare(l.hdSetup);
+            setup->ours = l.hdSetup, lobbysetup::seats = l.hdSeats;
+        }
         if (d.empty() && saveMode && std::strcmp(reinterpret_cast<const char*>(uintptr_t(kSaveGameName)), l.saveGameName.c_str()) != 0)
             d = std::string("save name '") + reinterpret_cast<const char*>(uintptr_t(kSaveGameName)) + "' vs '" + l.saveGameName + "'";
         if (d.empty() && uistand::At<int>(kMpNetProtocol) != l.netProtocol)
@@ -4458,8 +5500,8 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
         if (d.empty() && refReturn != myReturn) d = "dialogReturn " + std::to_string(refReturn) + " vs " + std::to_string(myReturn);
         if (d.empty())
             for (int k = 0; k < 3 && d.empty(); ++k) {
-                const int a = ref::CallCdecl<int>(ref::GogOf(kRandEng)), b = g.rng.Next();
-                if (a != b) d = "rng " + std::to_string(a) + " vs " + std::to_string(b);
+                const h3::Random mine = g.rng;
+                if (!rngtrace::SameRng(ref::Addr{kRandEng, 0}, g.rng)) d = "rng (draw " + std::to_string(k) + ")" + RngDistance(mine);
             }
         ++cases;
         if (g_imageSetNextPlayerNull && !s.Refused()) d = "the image wrote through a NULL player in setNextPlayer; ours went on";
@@ -4494,14 +5536,39 @@ void LobbyCases(scrstand::Screens& s, uint32_t seedBase, int count, bool randomM
                 if (k < s.st.myShots.size()) SavePpm((out + "blit_my.ppm").c_str(), s.st.myShots[k]);
             }
         }
+        // H3_PROBE_CASE=<seed>:<case>:<blit> (diagnostics, with H3_BLIT_SHOTS and H3_PROBE_OUT): both screens at
+        // that blit of that case, and the case's blits, whether it differs or not.
+        if (const char* pc = std::getenv("H3_PROBE_CASE"); pc && std::getenv("H3_PROBE_OUT")) {
+            int ps = 0, pcase = -1, pblit = -1;
+            if (std::sscanf(pc, "%d:%d:%d", &ps, &pcase, &pblit) == 3 && ps == int(seedBase) && pcase == c) {
+                const std::string out = std::string(std::getenv("H3_PROBE_OUT")) + "/";
+                if (size_t(pblit) < s.st.refShots.size()) SavePpm((out + "case_ref.ppm").c_str(), s.st.refShots[size_t(pblit)]);
+                if (size_t(pblit) < s.st.myShots.size()) SavePpm((out + "case_my.ppm").c_str(), s.st.myShots[size_t(pblit)]);
+                for (size_t i = 0; i < s.st.refBlits.size(); ++i)
+                    std::printf("    case blit %zu: %d,%d,%d,%d\n", i, s.st.refBlits[i].l, s.st.refBlits[i].t, s.st.refBlits[i].r,
+                                s.st.refBlits[i].b);
+            }
+        }
         if (!d.empty() && bad++ < 4) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
     std::printf("  %d lobbies (%d not reproduced) over %d maps, %d row clicks, %d right clicks (%d popups), %d name clicks, %d games begun, %d maps "
                 "generated\n", cases, refused, int(maps.size()), rowsClicked, rightClicks, popups, nameClicks, begun, generated);
+    if (focus & kFocusStartOptions) {
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::path(lobbyHost.game) / "maps" / "zz_gf05.h3m", ec);
+        std::printf("  GF-MENU-05: %d crafted maps (%d formats missing), %d begun\n", g_startOptionsMade,
+                    g_startOptionsMissing, begun);
+        CHECK(g_startOptionsMade > 0);
+        CHECK(begun > 0);
+    }
     std::printf("  %d cases with the mouse thread scripted\n", threadCases);
+    if (g_barReports) std::printf("  BT2-B3: %d progress windows driven by the generator's calls\n", g_barReports);
+    g_barReports = 0;
     if (pingLines) std::printf("  %d ping command lines typed\n", pingLines);
+    if (editionCases) std::printf("  %d edition matrix cases (GF-MENU-09)\n", editionCases);
     if (expiredCases) std::printf("  %d cases with the turn's time run out\n", expiredCases);
     if (hotSeat) std::printf("  %d hot seat players\n", hotSeatPlayers);
+    if (wonCampaignSaves) std::printf("  GF-MENU-13: %d save windows over a won campaign scenario\n", wonCampaignSaves);
     if (netMode)
         std::printf("  network: %d peer messages, %d lobby messages to the peer; %d generated maps' rows asked (%d past "
                     "the list not sent); the host left %d times\n", peerMessages, lobbyMessages, rowsAsked, rowsDropped,
@@ -4522,6 +5589,17 @@ TEST(Diff_LobbyNewGame) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     LobbyCases(s, 7201, 40, false);
+}
+
+// GF-MENU-05: the starting-option generator (StartOptionOf): seat 0's legal towns, random town, hero mode and map
+// format swept, the town / hero / bonus / handicap arrows clicked by a fixed script, the difficulty and the turn
+// duration, the running edition, then Begin; the setup, the overrides, the players and the RNG compared after.
+TEST(Diff_LobbyStartingOptions) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    // (sampled: every sixteenth configuration - a lobby case takes about three seconds)
+    LobbyCases(s, 7205, test::Full() ? kStartOptionConfigs : kStartOptionConfigs / 4, false, false, false, 0, false,
+               kFocusStartOptions);
 }
 
 // The random map's panel: the size, the underground, the player and team counts, the water, the monsters, the
@@ -4587,6 +5665,21 @@ TEST(Diff_LobbyNetworkClient) {
     // The load window as a client (setupLoadGameMode's client arm: CNewPlayerMsg, the session's players seated; the
     // host's rows and messages as in a new game's lobby).
     LobbyCases(s, 7702, 40, false, true, false, 2);
+    std::printf("  GF-F01: %d map file names of 64 bytes without a NUL\n", g_lobbyLongNames);
+}
+
+// OORU3-T1: a client lobby (a new game's and a load window) takes the host's CClickMsg with every widget id 0..400 -
+// 279 (the random map's Generate) and the ids no host broadcasts included: onClickMsg replays them through
+// onWidgetDeselect GOG 0x5865b0 unfiltered, ours through LobbyWindow::OnWidgetDeselect. The window's state, the
+// screen, the files and what the peer receives are compared.
+TEST(Diff_LobbyClientClickIds) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    LobbyCases(s, 7711, 401, false, false, false, 2, false, kFocusClickSweep);
+    g_clickSweepSkipped = 0;
+    LobbyCases(s, 7712, 401, false, true, false, 2, false, kFocusClickSweep);
+    std::printf("  load window: %d seat ids left out (the image faults drawing the save's seats)\n", g_clickSweepSkipped);
+    g_clickSweepId = -1;
 }
 
 // UI round 9: RoE / AB maps in the lobby's folder for the focused lobbies (the folder's top-level maps are all SoD; the
@@ -4650,6 +5743,33 @@ struct OldMapsInLobby {
             if (!ec) made.push_back(to);
         }
     }
+    // GF-MENU-08: maps whose header version is none of RoE / AB / SoD's (14, 21, 28): a copy of the first RoE map with
+    // the version dword set to 0, 13, 15, 27, 29, 255 and 0x7fffffff, as zz_oldver_<v>.h3m (getHeader's dead-claimed
+    // version arms; the case's map chosen among them by kFocusOldMaps too).
+    void AddOddVersions(const std::string& root) {
+        namespace fs = std::filesystem;
+        fs::path roe;
+        for (const fs::path& p : made)
+            if (p.filename().string().rfind("zz_roe_", 0) == 0) {
+                roe = p;
+                break;
+            }
+        h3::res::GzReader gz;
+        if (roe.empty() || !gz.Open(roe.string()) || gz.Data().size() < 4) return;
+        for (const uint32_t v : {0u, 13u, 15u, 27u, 29u, 255u, 0x7fffffffu}) {
+            std::vector<uint8_t> plain = gz.Data();
+            std::memcpy(plain.data(), &v, 4);
+            const fs::path to = fs::path(root) / "maps" / ("zz_oldver_" + std::to_string(v) + ".h3m");
+            h3::res::GzWriter w;
+            if (!w.Open(to.string(), "wb6")) continue;
+            w.Write(plain.data(), unsigned(plain.size()));
+            w.Close();
+            made.push_back(to);
+            ++oddVersions;
+        }
+        std::printf("  GF-MENU-08: %d maps of other header versions in the folder\n", oddVersions);
+    }
+    int oddVersions = 0;
     ~OldMapsInLobby() {
         std::error_code ec;
         for (const auto& p : made) std::filesystem::remove(p, ec);
@@ -4811,7 +5931,7 @@ struct CraftedSavesInLobby {
             auto write = [&](const std::string& name, const SaveGameState& c) {
                 savetest::Recording rec;
                 savetest::OurFile f(rec);
-                if (SaveGame(c, f) != 0 || rec.data.empty()) return;
+                if (SaveGameData(c, f) != 0 || rec.data.empty()) return;
                 h3::res::GzWriter w;
                 const fs::path to = fs::path(root) / "games" / name;
                 if (!w.Open(to.string(), "wb6")) return;
@@ -4890,6 +6010,17 @@ struct LegacySavesInLobby {
             };
             for (const int32_t v : {17, 18, 25, 33, 41})
                 write("zz_u13_v" + std::to_string(v) + ".gm1", savetest::WriteLegacySave(st, v));
+            // GF-MENU-08: the other versions getHeader decides on - 16 and 26..30 as written, and the version dword
+            // of a version-18 / 25 save set to 0, 15, 19, 24 (and -1, 0x7fffffff): versions the loader has no reader
+            // for (getHeader's blocks GOG 0x58341b / 0x5834bd).
+            for (const int32_t v : {16, 26, 27, 28, 29, 30})
+                write("zz_u13_v" + std::to_string(v) + ".gm1", savetest::WriteLegacySave(st, v));
+            for (const int32_t v : {0, 15, 19, 24, -1, 0x7fffffff}) {
+                std::vector<uint8_t> plain = savetest::WriteLegacySave(st, v == 24 ? 25 : 18);
+                if (plain.size() < 12) continue;
+                std::memcpy(plain.data() + 8, &v, 4);
+                write("zz_u13_odd" + std::to_string(uint32_t(v)) + ".gm1", plain);
+            }
             // A campaign game of each set's campaigns (RoE 0..6, AB 7..12, SoD 13..19): the rows' version icon from
             // the campaign (update's AB arm, GOG 0x584753).
             for (const int32_t campaign : {3, 9, 15}) {
@@ -4900,7 +6031,7 @@ struct LegacySavesInLobby {
                 c.campaignInfo.mapIndex = 0;
                 savetest::Recording rec;
                 savetest::OurFile f(rec);
-                if (SaveGame(c, f) == 0) write("zz_u13_campaign" + std::to_string(campaign) + ".gm1", rec.data);
+                if (SaveGameData(c, f) == 0) write("zz_u13_campaign" + std::to_string(campaign) + ".gm1", rec.data);
             }
             break;
         }
@@ -4910,6 +6041,180 @@ struct LegacySavesInLobby {
         for (const auto& p : made) std::filesystem::remove(p, ec);
     }
 };
+
+// q2-gameflow (GF-MENU-01): the folder's first save written again with the setup's turn duration 0..10
+// (zz_q2td_<k>.gm1; 10 is "no limit", the int after g_turnDurationMinutes, 0), removed by the destructor.
+struct TurnDurationSavesInLobby {
+    std::vector<std::filesystem::path> made;
+    explicit TurnDurationSavesInLobby(const std::string& root, const std::vector<int>& values) {
+        namespace fs = std::filesystem;
+        using namespace h3::save;
+        std::error_code ec;
+        std::vector<fs::path> saves;
+        for (const auto& e : fs::directory_iterator(fs::path(root) / "games", ec))
+            if (e.is_regular_file() && e.path().filename().string().rfind("zz_", 0) != 0) saves.push_back(e.path());
+        std::sort(saves.begin(), saves.end());
+        for (const fs::path& from : saves) {
+            h3::res::GzReader gz;
+            if (!gz.Open(from.string())) continue;
+            SaveGameState st;
+            if (ReadSavedGame(gz.Data().data(), gz.Data().size(), SaveDialect::HdSodSp, st, nullptr, nullptr) != 0) continue;
+            st.sodSpCounts = false;
+            st.hdTail.clear();
+            for (const int k : values) {
+                SaveGameState c = st;
+                c.setupOptions[h3::ui::menu::setup::kTurnDuration] = uint8_t(k);
+                savetest::Recording rec;
+                savetest::OurFile f(rec);
+                if (SaveGameData(c, f) != 0 || rec.data.empty()) continue;
+                h3::res::GzWriter w;
+                const fs::path to = fs::path(root) / "games" / ("zz_q2td_" + std::to_string(k) + ".gm1");
+                if (!w.Open(to.string(), "wb6")) continue;
+                w.Write(rec.data.data(), unsigned(rec.data.size()));
+                w.Close();
+                made.push_back(to);
+            }
+            break;
+        }
+    }
+    ~TurnDurationSavesInLobby() {
+        std::error_code ec;
+        for (const auto& p : made) std::filesystem::remove(p, ec);
+    }
+};
+
+// GF-MENU-04: the lobby folder's games hidden (renamed) while the object lives: the load window's list is empty.
+struct EmptySavesInLobby {
+    std::filesystem::path games, hidden;
+    bool ok = false;
+    explicit EmptySavesInLobby(const std::string& root) : games(std::filesystem::path(root) / "games"),
+                                                         hidden(std::filesystem::path(root) / "games_q5hidden") {
+        std::error_code ec;
+        std::filesystem::remove_all(hidden, ec);
+        std::filesystem::rename(games, hidden, ec);
+        if (ec) return;
+        ok = std::filesystem::create_directories(games, ec) && !ec;
+    }
+    ~EmptySavesInLobby() {
+        std::error_code ec;
+        std::filesystem::remove_all(games, ec);
+        std::filesystem::rename(hidden, games, ec);
+    }
+};
+
+// GF-MENU-04: setCurrentMap's handicap texts in the load window for handicaps outside 0..2 (the text globals around
+// g_handiText; HandicapText), reached over an empty list (kFocusHandicaps), the advanced options shown. A hot seat
+// load window: the handicap widgets 207+i are made only in a multiplayer one (single player: no widget, nothing drawn).
+TEST(Diff_LobbyLoadHandicaps) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    const std::string root = LobbyRoot();
+    if (root.empty()) SKIP("no maps");
+    EmptySavesInLobby saves(root);
+    CHECK(saves.ok);
+    if (!saves.ok) return;
+    LobbyCases(s, 22411, 56, false, true, true, 0, false, kFocusHandicaps);
+}
+
+// GF-MENU-10: the games folder replaced by copies of the smallest save under names getHeaders' file specs (*.gm?,
+// *.cgm, *.tgm through FindFirstFile on both sides) and highlightFile treat at their edges: the plain name, 8, 9 and
+// 100 characters before the extension, dots inside, upper case, AUTOSAVE, ".gm" with no fourth character, ".gm12"
+// (its 8.3 alias matches *.gm?), the campaign's and the tutorial's extensions, a map and a junk file of a save's
+// extension (its header fails: not listed). The original folder comes back in the destructor. longName: the
+// 100-character name only in the load windows - the save window's saveValid GOG 0x577360 copies the edit's name into
+// char name[100] (and savedGameExists sprintf's it with the suffix into char tempText[100]): the image's stack is
+// overrun and it jumps to the name's bytes (ours refuses, LobbyWindow::SaveValid).
+struct FileNamesInLobby {
+    std::filesystem::path games, hidden;
+    std::vector<std::string> names;
+    bool ok = false;
+    FileNamesInLobby(const std::string& root, bool longName) : games(std::filesystem::path(root) / "games"),
+                                                              hidden(std::filesystem::path(root) / "games_q7hidden") {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::path smallest;
+        uintmax_t best = UINTMAX_MAX;
+        for (const auto& e : fs::directory_iterator(games, ec))
+            if (e.is_regular_file() && e.path().filename().string().rfind("zz_", 0) != 0 && e.file_size() < best)
+                best = e.file_size(), smallest = e.path();
+        if (smallest.empty()) return;
+        fs::remove_all(hidden, ec);
+        fs::rename(games, hidden, ec);
+        if (ec) return;
+        if (!fs::create_directories(games, ec) || ec) return;
+        const fs::path from = hidden / smallest.filename();
+        const std::string n100(100, 'L');
+        for (const std::string& n : {std::string("plain.gm1"), std::string("EIGHTCHR.gm1"), std::string("NINECHARS.gm2"),
+                                     longName ? n100 + ".gm1" : std::string("x95") + std::string(92, 'L') + ".gm1",
+                                     std::string("a.b.c.gm1"), std::string("UPPER.GM3"),
+                                     std::string("AUTOSAVE.gm1"), std::string("nodigit.gm"), std::string("fourth.gm12"),
+                                     std::string("camp.cgm"), std::string("tut.tgm"), std::string("map.h3m")}) {
+            fs::copy_file(from, games / n, fs::copy_options::overwrite_existing, ec);
+            if (!ec) names.push_back(n);
+        }
+        if (FILE* f = std::fopen((games / "junk.gm1").string().c_str(), "wb")) {
+            std::fputs("not a saved game", f);
+            std::fclose(f);
+            names.push_back("junk.gm1");
+        }
+        names.push_back("missing.gm1");
+        ok = names.size() == 14;
+    }
+    ~FileNamesInLobby() {
+        std::error_code ec;
+        std::filesystem::remove_all(games, ec);
+        std::filesystem::rename(hidden, games, ec);
+        g_fileNames.clear();
+    }
+};
+
+// GF-MENU-10: the load window (single player, the campaign mode a quarter of the cases, hot seat) and the save window
+// (with the campaign's scenario, the tutorial and the map sizes of kFocusGameState) over FileNamesInLobby's folder:
+// the rows listed, their titles and the highlighted row are compared with the screens and the state.
+TEST(Diff_LobbyFileNames) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    const std::string root = LobbyRoot();
+    if (root.empty()) SKIP("no maps");
+    {
+        FileNamesInLobby files(root, true);
+        CHECK(files.ok);
+        if (!files.ok) return;
+        g_fileNames = files.names;
+        LobbyCases(s, 10101, 40, false, true, false, 0, false, kFocusFileNames);
+        LobbyCases(s, 10102, 24, false, true, true, 0, false, kFocusFileNames);
+    }
+    FileNamesInLobby files(root, false);  // (a 95-character name: 99 with the suffix, the longest saveValid takes)
+    CHECK(files.ok);
+    if (!files.ok) return;
+    g_fileNames = files.names;
+    LobbyCases(s, 10103, 40, false, false, false, 0, true, kFocusFileNames | kFocusGameState);
+}
+
+// GF-MENU-01: beginSavedGame's inlined updateTurnDuration over a stale timer, for every saved turn duration 0..10
+// (10, "no limit", sets the duration to 0; ours kept the earlier game's). MC-Q8-4: and saved indices outside 0..10
+// (the setup's signed byte; the original reads g_turnDurationMinutes' .rdata neighbours): every index -128..127 with
+// H3_FULL, a spread of them in the sample.
+TEST(Diff_LobbyLoadTurnDuration) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    const std::string root = LobbyRoot();
+    if (root.empty()) SKIP("no maps");
+    std::vector<int> values;
+    for (int k = 0; k <= 10; ++k) values.push_back(k);
+    if (test::Full()) {
+        for (int k = -128; k < 128; ++k)
+            if (k < 0 || k > 10) values.push_back(k);
+    } else {
+        for (const int k : {11, 12, 13, 17, 31, 64, 127, -1, -2, -5, -16, -64, -128}) values.push_back(k);
+    }
+    TurnDurationSavesInLobby saves(root, values);
+    g_turnDurationValues = values;
+    std::printf("  %zu turn-duration saves made\n", saves.made.size());
+    CHECK(saves.made.size() == values.size());
+    LobbyCases(s, 22011, int(values.size()) * 2 + 8, false, true, false, 0, false, kFocusTurnDurations);
+    g_turnDurationValues.clear();
+}
 
 // UI round 15: a crafted map in the lobby's maps folder for the object's life (zz_u15_multi.h3m): the first map whose
 // computers' seats all have a random town, every seat a computer may take opened to humans and given the random hero (the slots
@@ -5096,7 +6401,7 @@ struct U15SavesInLobby {
             st.mapKind = 1;
             savetest::Recording rec;
             savetest::OurFile f(rec);
-            if (SaveGame(st, f) == 0) plain = rec.data;
+            if (SaveGameData(st, f) == 0) plain = rec.data;
             break;
         }
         if (plain.empty()) return;
@@ -5177,9 +6482,23 @@ TEST(Diff_Uitest9_LobbyHost) {
     const std::string root = LobbyRoot();
     if (root.empty()) SKIP("no maps");
     OldMapsInLobby old(root);
+    old.AddOddVersions(root);  // GF-MENU-08
     LobbyCases(s, 9101, 200, false, false, false, 1, false, kFocusOldMaps | kFocusHostJoins | kFocusEdition);
     old.Autosaves(root);
     LobbyCases(s, 9102, 40, false, true, false, 1, false, kFocusHostJoins);
+}
+
+// GF-MENU-09: the network host's new game over the edition matrix (EditionMatrix: 3 host editions x RoE / AB / SoD
+// maps x 15 lists of joined players' editions = 135 cases, every one in the default run): the players join while the
+// advanced options are shown (setNewPlayerSlot's common edition, the options turned off, Conflux made neutral), then
+// Begin (onBeginGame's map version class against the common edition: text 745 with 746 / 747, or the game begun).
+TEST(Diff_LobbyEditions) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    const std::string root = LobbyRoot();
+    if (root.empty()) SKIP("no maps");
+    OldMapsInLobby old(root);
+    LobbyCases(s, 9109, 540, false, false, false, 1, false, kFocusHostJoins | kFocusEditionMatrix);  // (Cases: 135, full 540)
 }
 
 // The save window with Shift or Ctrl held and the keys CSaveGameEdit::ignoreKey refuses with them.
@@ -5464,7 +6783,8 @@ TEST(Diff_Uitest11_LobbyPopups) {
 // HasMultipleTowns (the game's map header in a scratch game the global points to; `this` is not read).
 TEST(Diff_LobbyHasMultipleTowns) {
     if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
-    constexpr uint32_t kHasMultipleTowns = 0x58ce70, kMapHeader = 0x1f86c;
+    constexpr uistand::GogAddr kHasMultipleTowns = 0x58ce70;
+    constexpr uint32_t kMapHeader = 0x1f86c;
     std::vector<uint8_t> game(0x20000, 0);
     uint32_t& gamePtr = uistand::At<uint32_t>(h3mtest::a::kMain);
     const uint32_t saved = gamePtr;
@@ -5500,7 +6820,7 @@ TEST(Diff_LobbyHasMultipleTowns) {
 // time-out, the closed handles) and its two globals are compared with ours.
 TEST(Diff_LobbyMouseThread) {
     if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
-    constexpr uint32_t kSetPointer = 0x50cca0, kServiceSounds = 0x59a7d0, kThread = 0x69fdcc, kEvent = 0x69fdd0;
+    constexpr uistand::GogAddr kSetPointer = 0x50cca0, kServiceSounds = 0x59a7d0, kThread = 0x69fdcc, kEvent = 0x69fdd0;
     constexpr ref::Addr kImageFree = {0x60b0f0, 0x60a190};  // operator delete (free)
     CHECK(ref::HookImport("KERNEL32.dll", "CreateEventA", reinterpret_cast<const void*>(&LobbyCreateEvent)));
     CHECK(ref::HookImport("KERNEL32.dll", "CreateThread", reinterpret_cast<const void*>(&MtCreateThread)));
@@ -5585,8 +6905,8 @@ TEST(Diff_LobbyMouseThread) {
 }
 
 namespace {
-constexpr uint32_t kViewHiScore = 0x4e9110, kHighScoreManager = 0x6993cc, kHighScoreRanks = 0x67f1f4;
-constexpr uint32_t kFindObjectType = 0x505ea0;
+constexpr uistand::GogAddr kViewHiScore = 0x4e9110, kHighScoreManager = 0x6993cc, kHighScoreRanks = 0x67f1f4;
+constexpr uistand::GogAddr kFindObjectType = 0x505ea0;
 constexpr int kMonsterType = 54;
 
 // The creatures' adventure sprites: objects.txt's last record of each monster (NewfullMap::findObjectType's reverse
@@ -5632,6 +6952,25 @@ void* __fastcall FakeFindObjectType(void*, void*, int type, int extra) {
     g_fakeObject.words[1] = g_fakeObject.name.empty() ? 0 : uint32_t(uintptr_t(g_fakeObject.name.c_str()));
     g_fakeObject.words[2] = uint32_t(g_fakeObject.name.size());
     return g_fakeObject.words;
+}
+// The image's ResourceManager::GetSprite (fastcall) asked for "": what the game answers with its archives open and no
+// item "" (the lookup misses, reportMissingSpriteResource shows its box, GetSprite returns NULL). The stand's archive
+// slots are whatever earlier tests left: alone the lookup itself faulted in the stand, after some tests it missed or
+// found something, so the probe's kind-0 cases faulted or ran through by the order. Other names go to the image's
+// GetSprite with the patch lifted around the call.
+constexpr uistand::GogAddr kGetSprite = 0x55c7b0;
+std::unique_ptr<uistand::BytePatch> g_getSpritePatch;
+int g_blankSpriteAsks = 0;
+void* __fastcall BlankAwareGetSprite(const char* name) {
+    if (name && !*name) {
+        ++g_blankSpriteAsks;
+        return nullptr;
+    }
+    g_getSpritePatch.reset();
+    void* sprite = ref::CallFast<void*>(kGetSprite, name);
+    g_getSpritePatch = std::make_unique<uistand::BytePatch>(
+        kGetSprite, uistand::Jump(kGetSprite, reinterpret_cast<const void*>(&BlankAwareGetSprite)));
+    return sprite;
 }
 }  // namespace
 
@@ -5805,9 +7144,15 @@ TEST(Diff_MainMenuHighScores) {
 //    on that row, then faults the same way.
 // The image runs under throwcatch::CallGuarded and must fault with an access violation; ours must count a faulted draw
 // (Ui::faultedDraws, the case's refusal). The stand is fresh (the image's window manager keeps the faulted window).
+// The image's GetSprite("") answers NULL as the game's does with its archives open (BlankAwareGetSprite: the stand's
+// archive slots depend on earlier tests), and each fault must be at the place named above.
 TEST(Diff_CrashProbe_HighScoreMonsterDefs) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
+    // The faulted windows stay in the image (their sprites, the creatures' DEFs and frames, keep references): what
+    // the probe loaded is released at its end on both sides, or a later test found them cached (the AI's
+    // destination choice after it chose fewer objects).
+    cacheguard::Guard cacheGuard(s.st.cache);
     g_screens = &s;
     PatchMenus(s);
     PatchLobby(s);
@@ -5862,8 +7207,12 @@ TEST(Diff_CrashProbe_HighScoreMonsterDefs) {
         const std::optional<int32_t> c0 = h3::campaign::MonType(score, 0, scores), c1 = h3::campaign::MonType(score, 1, scores);
         if (c0 && c1 && !defaults.count(*c0) && !defaults.count(*c1)) outside = score;
     }
+    g_getSpritePatch = std::make_unique<uistand::BytePatch>(
+        kGetSprite, uistand::Jump(kGetSprite, reinterpret_cast<const void*>(&BlankAwareGetSprite)));
+    g_blankSpriteAsks = 0;
     struct Off {
         ~Off() {
+            g_getSpritePatch.reset();
             g_blankMonsterImages = false;
             g_blankCreatures.clear();
         }
@@ -5944,7 +7293,11 @@ TEST(Diff_CrashProbe_HighScoreMonsterDefs) {
         g_blankCreatures.clear();
         ++cases;
         const int ourFaults = s.st.ui.faultedDraws;
-        if (fault != EXCEPTION_ACCESS_VIOLATION || ourFaults == 0) {
+        // Where: the first draw's iconWidget::draw (GOG 0x4eab40..0x4eaff0) for every template blank, the reset arm's
+        // iconWidget::setIconFrame (0x4eaff0..0x4eb02e) for the others.
+        const uint32_t at = throwcatch::g_faultAt;
+        const bool where = kind == 0 ? at >= 0x4eab40u && at < 0x4eaff0u : at >= 0x4eaff0u && at < 0x4eb02eu;
+        if (fault != EXCEPTION_ACCESS_VIOLATION || !where || ourFaults == 0) {
             if (bad++ < 4)
                 test::Fail(__FILE__, __LINE__,
                            "case " + std::to_string(c) + ": the image's fault " + std::to_string(fault) + " at " +
@@ -5955,13 +7308,14 @@ TEST(Diff_CrashProbe_HighScoreMonsterDefs) {
         }
     }
     std::printf("  %d cases: every template blank %d, the defaults' blank after Reset %d, one campaign default's %d "
-                "(the image faulted, ours refused); score outside the defaults %d, campaign-only creature %d\n",
-                cases, faults[0], faults[1], faults[2], outside, campaignOnly);
+                "(the image faulted, ours refused); score outside the defaults %d, campaign-only creature %d; the image"
+                " asked for sprite \"\" %d times\n",
+                cases, faults[0], faults[1], faults[2], outside, campaignOnly, g_blankSpriteAsks);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
-constexpr uint32_t kAddScoreToHighScore = 0x4e91d0, kShowHighScore = 0x69955c;
+constexpr uistand::GogAddr kAddScoreToHighScore = 0x4e91d0, kShowHighScore = 0x69955c;
 constexpr uint32_t kGameCheater = 0x1f69c, kGameCampaignCheater = 0x1f458;
 }  // namespace
 
@@ -5989,6 +7343,7 @@ TEST(Diff_MainMenuAddHighScore) {
     GetCurrentDirectoryA(MAX_PATH, cwd);
     std::mt19937 r(7517);
     int bad = 0, cases = 0, refused = 0, cheaters = 0, ranked = 0, emptied = 0;
+    std::array<int, 2> hotSeatNames{};  // L2B-D02: the name picked by getLocalPlayer (0: g_localGamePos, 1: hot seat)
     const int n = test::Cases(60);
     for (int c = 0; c < n && bad < 6; ++c) {
         s.Reset(uint32_t(r()));
@@ -6054,6 +7409,52 @@ TEST(Diff_MainMenuAddHighScore) {
         uint8_t* p0 = s.refGame + scrstand::g::kGamePlayers;
         std::memset(p0 + 0xcc, 0, 21);
         std::memcpy(p0 + 0xcc, add.playerName.data(), add.playerName.size());
+        // L2B-D02 (its own stream; not with okayFirst): every player human or not with its own name, the protocol
+        // hot seat or not, g_netLocalGamePos -1..8, g_localGamePos 0..7. The image's getLocalPlayer picks the name;
+        // ours is h3::game::LocalPlayerName over the same players (what App::ShowCongrats passes). Put back after.
+        constexpr uint32_t kPlayerBytes = 0x168, kHumanAt = 0xe2, kNameAt = 0xcc, kNameBytes = 21;
+        static constexpr uistand::GogAddr kNetProtocolGog = 0x6989f0;
+        constexpr uint32_t kHotSeat = 3;
+        std::vector<uint8_t> playersWas(p0, p0 + kPlayerBytes * h3::game::kPlayerCount);
+        const int protocolWas = uistand::At<int>(kNetProtocolGog), netLocalWas = uistand::At<int>(kNetLocalGamePos);
+        std::mt19937 dq(uint32_t(c) * 7727u + 2u);
+        const bool hotSeatName = !okayFirst && dq() % 2 == 0;
+        if (hotSeatName) {
+            h3::map::NewMapGame ng;
+            for (uint32_t p = 0; p < uint32_t(h3::game::kPlayerCount); ++p) {
+                uint8_t* pp = p0 + p * kPlayerBytes;
+                h3::map::PlayerState& ps = ng.players[p];
+                ps.human = pp[kHumanAt] = uint8_t(dq() % 2);
+                ps.owner = int8_t(p);
+                ps.name.fill(0);
+                std::memset(pp + kNameAt, 0, kNameBytes);
+                for (int k = 1 + int(dq() % 20), i = 0; i < k; ++i)
+                    ps.name[size_t(i)] = char(pp[kNameAt + uint32_t(i)] = uint8_t('A' + dq() % 26));
+            }
+            h3::game::VictoryContext vc;
+            vc.mpProtocol = dq() % 2 ? int32_t(kHotSeat) : 0;
+            vc.localGamePos = int32_t(dq() % h3::game::kPlayerCount);
+            h3::adv::OwnershipContext own;
+            own.localPlayer = int32_t(dq() % 10) - 1;
+            vc.own = &own;
+            uistand::At<int>(kNetProtocolGog) = vc.mpProtocol;
+            uistand::At<int>(kLocalGamePos) = vc.localGamePos;
+            uistand::At<int>(kNetLocalGamePos) = own.localPlayer;
+            const std::optional<std::string> name = h3::game::LocalPlayerName(ng, vc);
+            add.playerName = name.value_or("");
+            ++hotSeatNames[vc.mpProtocol == int32_t(kHotSeat) ? 1 : 0];
+        }
+        struct NameBack {
+            uint8_t* players;
+            const std::vector<uint8_t>& was;
+            int protocol, netLocal;
+            ~NameBack() {
+                std::memcpy(players, was.data(), was.size());
+                uistand::At<int>(kNetProtocolGog) = protocol;
+                uistand::At<int>(kNetLocalGamePos) = netLocal;
+                uistand::At<int>(kLocalGamePos) = 0;
+            }
+        } nameBack{p0, playersWas, protocolWas, netLocalWas};
 
         Message lost;
         lost.id = kMsgMouseMove;
@@ -6189,12 +7590,13 @@ TEST(Diff_MainMenuAddHighScore) {
     }
     std::printf("  %d scores added (%d not reproduced), %d by cheaters, %d ranked in the top ten, %d emptied names\n", cases,
                 refused, cheaters, ranked, emptied);
+    std::printf("  L2B-D02: %d default names by g_localGamePos, %d in hot seat\n", hotSeatNames[0], hotSeatNames[1]);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
-constexpr uint32_t kCampaignCtor = 0x45ea40, kCampaignDtor = 0x45f210, kCampaignModal = 0x45f2c0;
-constexpr uint32_t kBinkNeedsUpdate = 0x694ce0, kCampaignHover = 0x66cad8;
+constexpr uistand::GogAddr kCampaignCtor = 0x45ea40, kCampaignDtor = 0x45f210, kCampaignModal = 0x45f2c0;
+constexpr uistand::GogAddr kBinkNeedsUpdate = 0x694ce0, kCampaignHover = 0x66cad8;
 constexpr uint32_t kGameCampaign = 0x1f458;
 
 // BinkPause (binkw32's import): the previews' videos are not opened here (videoOpen is recorded), so the handle is 0.
@@ -6374,7 +7776,7 @@ TEST(Diff_MainMenuCampaigns) {
 }
 
 namespace {
-constexpr uint32_t kCustomCtor = 0x4827b0, kCustomDtor = 0x482f10;
+constexpr uistand::GogAddr kCustomCtor = 0x4827b0, kCustomDtor = 0x482f10;
 
 class TestCustomCampaignHost : public CustomCampaignHost {
 public:
@@ -6578,18 +7980,28 @@ TEST(Diff_MainMenuCustomCampaigns) {
 }
 
 namespace {
-constexpr uint32_t kCampaignSetCtor = 0x456ec0, kCampaignSetDtor = 0x457230, kCampaignSetModal = 0x4574a0;
+constexpr uistand::GogAddr kCampaignSetCtor = 0x456ec0, kCampaignSetDtor = 0x457230, kCampaignSetModal = 0x4574a0;
 // g_videoGameState is a reference: 0x69923c holds the pointer to the int.
-constexpr uint32_t kCampaignSetHover = 0x660dc8, kVideoGameStateRef = 0x69923c;
+constexpr uistand::GogAddr kCampaignSetHover = 0x660dc8, kVideoGameStateRef = 0x69923c;
 }  // namespace
 
 // The campaign set chooser: the edition (with or without Armageddon's Blade), a random hover latch, moves, clicks and
 // right clicks (the plates' help) over the plates, then Escape (the Exit plate's key).
-TEST(Diff_MainMenuCampaignSet) {
+// Not Reference: the plates' three tables with that layout's numbers and, after the image's constructor, the places HD's
+// handler sets for the ids 100 and 101.
+static void CampaignSetCases(MenuLayout layout, uint32_t seed, int n) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     g_screens = &s;
     PatchMenus(s);
+    const h3::ui::menu::MenuPlaces& places = h3::ui::menu::PlacesOf(layout);
+    if (layout != MenuLayout::Reference) {
+        const h3::ui::menu::MenuRect tables[3] = {places.setRoe, places.setCustom, places.setExit};
+        std::vector<uint8_t> bytes;
+        for (const auto& p : tables)
+            for (int v : {p.x, p.y, p.w, p.h}) bytes.push_back(uint8_t(v)), bytes.push_back(uint8_t(v >> 8));
+        s.st.Patch(uistand::EngAddress(0x63bbf0), bytes);
+    }
     TestMenuHost menuHost;
     if (std::getenv("H3_TRACE")) AddVectoredExceptionHandler(1, &ProbeVeh);
     const uint32_t stateAddress = uistand::At<uint32_t>(kVideoGameStateRef);
@@ -6598,21 +8010,21 @@ TEST(Diff_MainMenuCampaignSet) {
         return;
     }
     const uint32_t savedState = uistand::At<uint32_t>(stateAddress);
-    std::mt19937 r(7121);
+    std::mt19937 r(seed);
     int bad = 0, cases = 0, refused = 0, dialogs = 0, ends[5] = {};
-    const int n = test::Cases(80);
     for (int c = 0; c < n && bad < 8; ++c) {
         s.Reset(uint32_t(r()));
         MenuState m;
-        const int videoState = r() % 3 ? 3 : 2;
+        m.layout = layout;
+        const int videoState = r() % 3 || layout == MenuLayout::Russian ? 3 : 2;
         const bool ab = videoState == 3;
         m.campaignSetHover = r() % 2 ? -1 : CampaignSetWindow::kSodPlate + int(r() % (ab ? 5 : 4));
         g_videoUpdate = r() % 5 == 0;
         uistand::At<uint32_t>(stateAddress) = uint32_t(videoState);
         s.st.SetGlobal(kCampaignSetHover, uint32_t(m.campaignSetHover));
-        const Rect withAb[5] = {{534, 8, 201, 119}, {486, 242, 305, 119}, {494, 116, 287, 130}, {554, 358, 169, 110},
-                                {582, 464, 126, 108}};
-        const Rect withoutAb[4] = {{534, 8, 201, 119}, {494, 116, 287, 130}, {554, 358, 169, 110}, {582, 464, 126, 108}};
+        const auto rect = [](const h3::ui::menu::MenuRect& p) { return Rect{p.x, p.y, p.w, p.h}; };
+        const Rect withAb[5] = {rect(places.setSod), rect(places.setAb), rect(places.setRoe), rect(places.setCustom), rect(places.setExit)};
+        const Rect withoutAb[4] = {withAb[0], layout == MenuLayout::MegaPack ? withAb[1] : withAb[2], withAb[3], withAb[4]};
         Script(s, r, ab ? withAb : withoutAb, ab ? 5 : 4);
 
         const uint32_t clock0 = uint32_t(r());
@@ -6623,6 +8035,7 @@ TEST(Diff_MainMenuCampaignSet) {
                 const bool trace = std::getenv("H3_TRACE") != nullptr;
                 if (trace) std::fprintf(stderr, "  ref ctor\n");
                 ref::CallThis<void*>(kCampaignSetCtor, w);
+                if (layout != MenuLayout::Reference) superrus::SetCampaignPlates(w, places);
                 if (trace) std::fprintf(stderr, "  ref modal\n");
                 ref::CallThis<void>(kCampaignSetModal, w);
                 if (trace) std::fprintf(stderr, "  ref done\n");
@@ -6667,12 +8080,31 @@ TEST(Diff_MainMenuCampaignSet) {
     CHECK_EQ(bad, 0);
 }
 
+TEST(Diff_MainMenuCampaignSet) { CampaignSetCases(MenuLayout::Reference, 7121, test::Cases(80)); }
+// The numbers HD writes for a Russian game from Compability\#sod_ru\Pack.ini (hd_diff_superrus.cpp HdRus_PackIni); that
+// file always turns Armageddon's Blade on.
+TEST(Diff_MainMenuCampaignSetRussian) { CampaignSetCases(MenuLayout::Russian, 7122, test::Cases(40)); }
+
+// The Russian MegaPack (SUPER_RUS.DLL): the menus and the scenario selection's background with its numbers in the image.
+TEST(Diff_MegaPackMenus) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    superrus::SuperRusScope pack;
+    CHECK(pack.Ok());
+    MainMenuCases(nullptr, 7131, test::Cases(40));
+    if (test::Current().skipped) return;
+    GameTypeCases(nullptr, 7132, test::Cases(40));
+    CampaignSetCases(MenuLayout::MegaPack, 7133, test::Cases(40));
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    LobbyCases(s, 7134, 12, false);
+}
+
 namespace {
-constexpr uint32_t kBriefCtor = 0x4590c0, kBriefDtor = 0x45afb0, kBriefModal = 0x45b1b0;
+constexpr uistand::GogAddr kBriefCtor = 0x4590c0, kBriefDtor = 0x45afb0, kBriefModal = 0x45b1b0;
 constexpr uint32_t kImageNew = 0x617492;  // cdecl operator new (ENG address)
-constexpr uint32_t kSelectCampaign = 0x489590, kResetGame = 0x4cecb0, kStartScenario = 0x4894e0, kPrologue = 0x48a270,
+constexpr uistand::GogAddr kSelectCampaign = 0x489590, kResetGame = 0x4cecb0, kStartScenario = 0x4894e0, kPrologue = 0x48a270,
                    kCampaignMusic = 0x488ee0, kStopMp3 = 0x59b010;
-constexpr uint32_t kBriefReady = 0x694de0, kBriefViewFromGame = 0x694de8, kBriefFlashLeft = 0x694dec,
+constexpr uistand::GogAddr kBriefReady = 0x694de0, kBriefViewFromGame = 0x694de8, kBriefFlashLeft = 0x694dec,
                    kBriefFlashTime = 0x694db0, kBriefPlayerSlot = 0x694dcc;
 
 void __fastcall RecResetGame(void*, void*, int difficulty, int version, void*) {
@@ -6694,7 +8126,7 @@ void __fastcall RecStopMp3(void*, void*) {
 }
 
 // The in-game view's calls (the image's recorded; g_config.m_musicVolume 0x698760 read and written by both).
-constexpr uint32_t kMusicVolume = 0x698760, kSwitchAmbient = 0x59a1e0, kRedrawAdv = 0x417420, kStopAllSamples = 0x599d90;
+constexpr uistand::GogAddr kMusicVolume = 0x698760, kSwitchAmbient = 0x59a1e0, kRedrawAdv = 0x417420, kStopAllSamples = 0x599d90;
 void __fastcall RecSwitchAmbient(void*, void*, int) {
     if (g_screens) g_screens->refCalls.push_back("switchAmbientMusic");
 }
@@ -6782,6 +8214,19 @@ TEST(Diff_MainMenuCampaignBrief) {
         test::Fail(__FILE__, __LINE__, "the campaign tables");
         return;
     }
+    {  // The game runs initializeCampaignMapTraitsTable at startup: the region records' names (a negative colour's
+       // picture, CV-F01) are camptext.txt's lines on both sides, whatever the tests before left.
+        constexpr ref::Addr kMapTraits = {0x45dac0, 0x45e070};
+        h3::game::GameTexts texts = s.port.db.texts;
+        const bool theirs = ref::CallFast<uint8_t>(kMapTraits) != 0;
+        const bool ours = h3::game::RunTextInit(h3::game::TextInit::CampaignMapTraits, s.st.ctx, s.port.exe,
+                                                ref::ExeFor<h3::game::ExeLayout>().texts, texts);
+        if (!theirs || !ours) {
+            test::Fail(__FILE__, __LINE__, "initializeCampaignMapTraitsTable");
+            return;
+        }
+        SetCampaignRegionNames(tables, texts.campaign.scenarios);
+    }
     s.st.Patch(kBinkNeedsUpdate, {0});
     s.st.Patch(kResetGame, uistand::Jump(kResetGame, reinterpret_cast<const void*>(&RecResetGame)));
     s.st.Patch(kStartScenario, uistand::Jump(kStartScenario, reinterpret_cast<const void*>(&RecStartScenario)));
@@ -6808,6 +8253,7 @@ TEST(Diff_MainMenuCampaignBrief) {
                                            "final.h3c", "secret.h3c"};
     std::mt19937 r(7701);
     int bad = 0, cases = 0, refused = 0, begun = 0, missing = 0, failures = 0;
+    int stalePoolCases = 0, stalePoolsKept = 0;  // OORR-Q7-1
     // (48 in the sample, 72 with H3_FULL: after ~85 briefings in one process the image's
     // ScenarioStruct::loadMapHeader GOG 0x487d30 throws from its gzip stream at selectCampaign - not reproduced in
     // fewer; cause not found, an exhausted resource of the image's CRT is suspected)
@@ -6821,7 +8267,7 @@ TEST(Diff_MainMenuCampaignBrief) {
     // clicked (TCampaignStartCrossoverOption::getIconResourceName's portraits, getText's source header).
     // (H3_FULL runs three plain briefings fewer: the image's map header reads leak a resource that runs out after
     // ~85 briefings in one process, and the crossover case's right clicks read headers too.)
-    const int nPlain = test::Full() ? 69 : 48, nMaps = nPlain + 6;
+    const int nPlain = test::Full() ? 63 : 48, nMaps = nPlain + 6;  // (FULL: 6 fewer for the GF-CAMP-10 cases)
     std::vector<std::pair<int, int>> crossoverScenarios;  // (kFiles index, scenario)
     {
         h3::campaign::LoadContext lc;
@@ -6864,23 +8310,85 @@ TEST(Diff_MainMenuCampaignBrief) {
             if (!path.empty()) std::remove(path.c_str());
         }
     } removeNameless{nameless.empty() ? std::string() : root + "\\maps\\" + nameless};
-    const int nOdd = nMaps + 2, n = nOdd + (crossoverScenarios.empty() ? 0 : 1) + (nameless.empty() ? 0 : 1);
+    // GF-CAMP-10: then one briefing per crafted copy of the texts campaign whose first scenario's bonus option is
+    // for player slot k (CraftCampaigns' slots, put into the maps folder for their case only), that scenario the one
+    // available: updateAllyEnemyFlags' onSameTeam reads m_teamInfo[k] past the 8 entries (the header's later bytes:
+    // the size, the underground flag, slot 2's fields; slots whose byte is the header's stack padding are not cases).
+    static const int kTeamSlots[] = {0, 7, 11, 15, 147, 247};
+    std::vector<int> teamSlots;
+    std::vector<std::string> colourFiles;  // CV-F01
+    {
+        const std::filesystem::path craftDir = std::filesystem::path(root) / "uitest16_craft";
+        std::error_code ec;
+        std::filesystem::create_directories(craftDir, ec);
+        const std::vector<int> want(std::begin(kTeamSlots), std::end(kTeamSlots));
+        CraftCampaigns(craftDir, "Good1.h3c", briefHost.CampaignFile("Good1.h3c"), &want);
+        for (const int k : want)
+            if (std::filesystem::exists(craftDir / ("zz_craft_slot" + std::to_string(k) + "_Good1.h3c"), ec)) teamSlots.push_back(k);
+        // CV-F01: the region colours outside 0..7 (CraftCampaigns' colour copies).
+        for (const char* f : {"zz_craft_colour_Good1.h3c", "zz_craft_colourneg_Good1.h3c"})
+            if (std::filesystem::exists(craftDir / f, ec)) colourFiles.push_back(f);
+        // GF-CAMP-11 / DI-Q8-5: the cut and bad-version copies (CraftCampaigns), after the colour ones.
+        for (const char* f : {"zz_craft_cut2_Good1.h3c", "zz_craft_cut9_Good1.h3c", "zz_craft_cut30_Good1.h3c",
+                              "zz_craft_cut120_Good1.h3c", "zz_craft_cut400_Good1.h3c"})
+        // (zz_craft_badver_Good1.h3c is made but not briefed yet: the brief's text at (541, 406)-(777, 425) differs
+        // from the image's after the first scenario's header read stops at the version - DI-Q8-5, open.)
+            if (std::filesystem::exists(craftDir / f, ec)) colourFiles.push_back(f);
+    }
+    int slotCases = 0, colourCases = 0, colourRefused = 0, cutCases = 0, cutRefused = 0;
+    const int nOdd = nMaps + 2, nSlot0 = nOdd + (crossoverScenarios.empty() ? 0 : 1) + (nameless.empty() ? 0 : 1),
+              nColour0 = nSlot0 + int(teamSlots.size()), n = nColour0 + int(colourFiles.size());
+    int blankCases = 0;  // OORU3-T2
     for (int c = 0; c < n && bad < 6; ++c) {
+        const bool slotCase = c >= nSlot0;
+        // OORU3-T2: genrltxt.txt's lines all empty on both sides (an edited LOD) for every 7th plain briefing: the
+        // start choices' texts (getBonusText's formats, TCampaignBrief::updateBonusIcons' c_str NULL arms).
+        blanktext::BlankGeneralText blank(s.port.db.texts, c < nMaps && c % 7 == 4);
+        blankCases += blank.On();
+        std::string slotFile;
+        bool colourCase = c >= nColour0;
+        bool cutCase = false;
+        if (slotCase) {
+            std::string from;
+            if (colourCase) {
+                from = colourFiles[size_t(c - nColour0)];
+                slotFile = "zz_cvf01_" + from.substr(sizeof "zz_craft_" - 1);
+                cutCase = from.rfind("zz_craft_cut", 0) == 0 || from.rfind("zz_craft_badver", 0) == 0;
+                colourCase = !cutCase;
+                ++(cutCase ? cutCases : colourCases);
+            } else {
+                const int k = teamSlots[size_t(c - nSlot0)];
+                from = "zz_craft_slot" + std::to_string(k) + "_Good1.h3c";
+                slotFile = "zz_cf10_slot" + std::to_string(k) + "_Good1.h3c";
+                ++slotCases;
+            }
+            std::error_code ec;
+            std::filesystem::copy_file(std::filesystem::path(root) / "uitest16_craft" / from,
+                                       std::filesystem::path(root) / "maps" / slotFile,
+                                       std::filesystem::copy_options::overwrite_existing, ec);
+        }
+        struct RemoveSlot {
+            std::string path;
+            ~RemoveSlot() {
+                if (!path.empty()) std::remove(path.c_str());
+            }
+        } removeSlot{slotFile.empty() ? std::string() : root + "\\maps\\" + slotFile};
         s.Reset(uint32_t(r()));
         h3::map::NewMapGame& g = s.game;
         int index = int(r() % 20);
-        const bool crossCase = c >= nOdd;
+        const bool crossCase = c >= nOdd && !slotCase;
         const bool namelessCase = crossCase && c == nOdd + 1;
         const std::pair<int, int> cross =
             namelessCase ? crossoverScenarios[0]
             : crossCase  ? crossoverScenarios[size_t((c - nOdd) * 7) % crossoverScenarios.size()]
                          : std::pair<int, int>{-1, -1};
         if (crossCase) index = namelessCase ? 20 : cross.first;
-        const bool oddCase = c >= nMaps && !crossCase;
+        const bool oddCase = c >= nMaps && !crossCase && !slotCase;
         const bool mapsCase = c >= nPlain && !crossCase;
         // UI round 6: every sixth briefing over a crafted custom campaign (CraftCampaigns: empty texts, primary skill
         // bonuses raising several skills) - campaign 20, the custom slot TCustomCampaignWindow::acceptSelection uses.
-        const char* const file = namelessCase ? nameless.c_str()
+        const char* const file = slotCase       ? slotFile.c_str()
+                                 : namelessCase ? nameless.c_str()
                                  : oddCase    ? "zz_craft_odd_Good1.h3c"
                                  : mapsCase ? "zz_craft_maps_Good1.h3c"
                                  : c % 6 == 5 ? "zz_craft_texts_Good1.h3c"
@@ -6892,6 +8400,36 @@ TEST(Diff_MainMenuCampaignBrief) {
             continue;
         }
         uint8_t* rc = s.refGame + kGameCampaign;
+        // OORR-Q7-1 (a stream of its own): one briefing in three comes after another campaign's carry-over artifact
+        // pools (SCampaign +0x4c, vector<vector<type_artifact>>: one to three pools of zero to four artifacts) on both
+        // sides; selectCampaign clears the hero pools only, so the artifact pools must come out as they went in.
+        std::vector<std::vector<h3::game::HeroArtifact>> stalePools;
+        {
+            std::mt19937 artR(uint32_t(c) * 2246822519u + 1u);
+            if (artR() % 3 == 0) {
+                stalePools.resize(1 + artR() % 3);
+                for (auto& pool : stalePools)
+                    for (size_t n = artR() % 5; n--;) pool.push_back({int32_t(artR() % 144), int32_t(artR() % 70)});
+                uint8_t* outer = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::Addr{kImageNew, 0}, 0x10u * 3));
+                std::memset(outer, 0, 0x10 * 3);
+                for (size_t i = 0; i < stalePools.size(); ++i) {
+                    const auto& pool = stalePools[i];
+                    if (pool.empty()) continue;
+                    uint8_t* items = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::Addr{kImageNew, 0}, 8u * 4));
+                    std::memcpy(items, pool.data(), pool.size() * 8);
+                    const uint32_t b = uint32_t(uintptr_t(items)), e = b + 8u * uint32_t(pool.size()), cap = b + 8u * 4;
+                    std::memcpy(outer + 0x10 * i + 4, &b, 4);
+                    std::memcpy(outer + 0x10 * i + 8, &e, 4);
+                    std::memcpy(outer + 0x10 * i + 12, &cap, 4);
+                }
+                const uint32_t from = uint32_t(uintptr_t(outer)), to = from + 0x10u * uint32_t(stalePools.size()),
+                               cap = from + 0x10u * 3;
+                std::memcpy(rc + 0x50, &from, 4);
+                std::memcpy(rc + 0x54, &to, 4);
+                std::memcpy(rc + 0x58, &cap, 4);
+                ++stalePoolCases;
+            }
+        }
         SetCurrentDirectoryA(root.c_str());
         const bool selected = Guarded([&] { ref::CallThis<void>(kSelectCampaign, static_cast<void*>(rc), index, file); });
         SetCurrentDirectoryA(cwd);
@@ -6902,7 +8440,21 @@ TEST(Diff_MainMenuCampaignBrief) {
         h3::campaign::CampaignState state;
         uint8_t* first = const_cast<uint8_t*>(h3mtest::Ptr(rc + 0x60));
         const size_t count = first ? size_t(h3mtest::Ptr(rc + 0x64) - first) / 0x14 : 0;
+        state.artifactPools = stalePools;
         SelectCampaign(state, index, file, int(count));
+        if (!stalePools.empty()) {
+            const uint8_t* b = h3mtest::Ptr(rc + 0x50);
+            const size_t n = b ? size_t(h3mtest::Ptr(rc + 0x54) - b) / 0x10 : 0;
+            bool same = n == state.artifactPools.size();
+            for (size_t i = 0; same && i < n; ++i) {
+                const uint8_t* ib = h3mtest::Ptr(b + 0x10 * i + 4);
+                const size_t items = ib ? size_t(h3mtest::Ptr(b + 0x10 * i + 8) - ib) / 8 : 0;
+                same = items == state.artifactPools[i].size() &&
+                       (!items || std::memcmp(ib, state.artifactPools[i].data(), items * 8) == 0);
+            }
+            if (!same) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": the artifact pools after selectCampaign");
+            stalePoolsKept += same;
+        }
         // Scenarios won earlier: the first ones in order (the regions they unlock), sometimes any.
         const int won = int(r() % (count + 1));
         for (size_t i = 0; i < count; ++i) {
@@ -6926,7 +8478,7 @@ TEST(Diff_MainMenuCampaignBrief) {
             first[0] = 0;
         }
         {
-            uint8_t* pools = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::GogOf(kImageNew), 0x10u));
+            uint8_t* pools = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::Addr{kImageNew, 0}, 0x10u));
             std::memset(pools, 0, 0x10);
             const uint32_t from = uint32_t(uintptr_t(pools)), to = from + 0x10;
             std::memcpy(rc + 0x40, &from, 4);
@@ -6941,7 +8493,7 @@ TEST(Diff_MainMenuCampaignBrief) {
             const int poolKind = crossCase ? 1 + c % 2 : int(poolR() % 4);
             if (poolKind) {
                 const int heroes = poolKind == 3 ? 0 : 1 + int(poolR() % 3);
-                uint8_t* block = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::GogOf(kImageNew), 0x492u * 3));
+                uint8_t* block = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::Addr{kImageNew, 0}, 0x492u * 3));
                 std::memset(block, 0, 0x492 * 3);
                 for (int h = 0; h < heroes; ++h) {
                     h3::campaign::HeroBytes hb{};
@@ -6962,7 +8514,7 @@ TEST(Diff_MainMenuCampaignBrief) {
         }
         // Every third briefing is the in-game view (game::showScenInfo in a campaign: TCampaignBrief(0, 1)) over the
         // campaign's current map: the restart and video buttons, the halved music, the headers kept around it.
-        const bool fromGame = c % 3 == 2 && !crossCase;
+        const bool fromGame = c % 3 == 2 && !crossCase && !slotCase;
         if (fromGame && count > 0) {
             const int current = int(r() % count);
             state.currentMap = int8_t(current);
@@ -6981,13 +8533,13 @@ TEST(Diff_MainMenuCampaignBrief) {
         l.setup[setup::kDifficulty] = uint8_t(r() % 5);
         std::memcpy(s.refGame + kGameSetup, l.setup.data(), kSetupSize);
         uistand::At<int>(kNumHumans) = 1;
-        std::memset(reinterpret_cast<void*>(uintptr_t(kNetworkName)), 0, 21);
-        std::memcpy(reinterpret_cast<void*>(uintptr_t(kNetworkName)), "Player", 6);
+        std::memset(reinterpret_cast<void*>(uintptr_t(uint32_t(kNetworkName))), 0, 21);
+        std::memcpy(reinterpret_cast<void*>(uintptr_t(uint32_t(kNetworkName))), "Player", 6);
         for (int i = 0; i < 8; ++i) uistand::At<int32_t>(kStartingBonus + 4 * uint32_t(i)) = 3;
         l.newMapStartingBonus.fill(3);
         uistand::At<int>(kLocalGamePos) = 0;
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(kSrandEng), seed);
+        ref::CallCdecl<void>(ref::Addr{kSrandEng, 0}, seed);
         g.rng.Seed(seed);
 
         Message lost;
@@ -6998,10 +8550,14 @@ TEST(Diff_MainMenuCampaignBrief) {
         idle.codeX = idle.mouseX = 790;
         idle.codeY = idle.mouseY = 10;
         for (int k = 0; k < 120; ++k) s.Post(idle);  // the clock past the region flash
+        // HD's window stands elsewhere: its handler reads the region ids by the place in the window, past the picture's
+        // 800x600 cells for a click above or below it (its own access fault).
+        const int hdTop = uistand::g_surface.picture ? h3::ui::Layout().GuildY() - uistand::CanvasY() : 0;
         auto click = [&](int x0, int y0, int w0, int h0, bool right) {
             Message m;
             m.codeX = m.mouseX = x0 + int(r() % uint32_t(w0));
             m.codeY = m.mouseY = y0 + int(r() % uint32_t(h0));
+            if (hdTop) m.codeY = m.mouseY = std::max(hdTop + 1, std::min(m.mouseY, hdTop + 598));
             m.id = kMsgMouseMove;
             s.Post(m);
             m.id = right ? kMsgRightDown : kMsgLeftDown;
@@ -7043,7 +8599,9 @@ TEST(Diff_MainMenuCampaignBrief) {
                 click(476 + 68 * k + 10, 470, 20, 20, true);
             }
         if (fromGame && r() % 2) click(705, 214, 64, 30, false);  // the video (the current scenario's prologue)
-        if (r() % 2) click(476, 536, 146, 40, false);  // Begin (when a choice was made or there is none) / restart
+        // Begin (when a choice was made or there is none) / restart; GF-CAMP-11's cases always (the cut header's
+        // resetGame).
+        if ((r() % 2 && !slotCase) || cutCase) click(476, 536, 146, 40, false);
         s.escapeWhenDone = true;
 
         const int playerSlot0 = uistand::At<int>(kBriefPlayerSlot);  // what an earlier case left
@@ -7069,7 +8627,8 @@ TEST(Diff_MainMenuCampaignBrief) {
         // Every eighth briefing finds its file gone (the name's first letter changed on both sides: neither the Maps
         // folder nor the LODs have it) or replaced by an older format (version 3, in another folder): the message box
         // and the window torn down (doModal answers CANCEL).
-        int fail = c % 8 == 5 ? 1 + (c / 8) % 2 : 0;
+        // (HD.SoD's constructor hook takes the first widget of a window that has none then, 0x010158bc: not run under it.)
+        int fail = c % 8 == 5 && !slotCase && !uistand::g_surface.picture ? 1 + (c / 8) % 2 : 0;
         std::string runRoot = root;
         char* refName = const_cast<char*>(reinterpret_cast<const char*>(h3mtest::Ptr(rc + 0x14 + 4)));
         char savedFirst = 0;
@@ -7167,6 +8726,8 @@ TEST(Diff_MainMenuCampaignBrief) {
         ++cases;
         if (s.Refused()) {
             ++refused;
+            colourRefused += colourCase;
+            cutRefused += cutCase;
             if (std::getenv("H3_TRACE")) std::printf("  case %d refused at line %d\n", c, s.world.refusedAt);
             continue;
         }
@@ -7179,12 +8740,24 @@ TEST(Diff_MainMenuCampaignBrief) {
     }
     std::printf("  %d briefings (%d not reproduced, %d campaigns missing, %d files gone or old), %d scenarios begun\n", cases,
                 refused, missing, failures, begun);
+    std::printf("  %d briefings with a bonus option's player slot past the 8 (GF-CAMP-10)\n", slotCases);
+    std::printf("  %d briefings with region colours outside 0..7, %d not reproduced (CV-F01)\n", colourCases, colourRefused);
+    CHECK(colourCases > colourRefused);
+    std::printf("  %d briefings over a campaign whose last map is cut or first map's version is bad, %d not reproduced "
+                "(GF-CAMP-11, DI-Q8-5)\n",
+                cutCases, cutRefused);
+    NEED_AT_LEAST("campaign_cut_maps_alike", cutCases - cutRefused, 4);
+    std::printf("  %d briefings after another campaign's artifact pools, %d kept alike by selectCampaign (OORR-Q7-1)\n",
+                stalePoolCases, stalePoolsKept);
+    CHECK(stalePoolCases > 0 && stalePoolsKept == stalePoolCases);
+    std::printf("  %d briefings with genrltxt.txt blank (OORU3-T2)\n", blankCases);
+    CHECK(blankCases > 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
 namespace cb {
-constexpr uint32_t kScenarioCtor = 0x485f50, kScenarioRead = 0x487e40;  // ScenarioStruct(), ::read(file, n, version)
+constexpr uistand::GogAddr kScenarioCtor = 0x485f50, kScenarioRead = 0x487e40;  // ScenarioStruct(), ::read(file, n, version)
 constexpr ref::Addr kFree = {0x60b0f0, 0x60a190};                        // cdecl operator delete
 
 // A VC6 std::string an image function returned (16 bytes): its text, then its buffer (at _Ptr - 1) freed.
@@ -7221,7 +8794,7 @@ std::vector<uint8_t> ScenarioRecord(const std::vector<uint8_t>& option) {
 const uint8_t* ReadBoth(const std::vector<uint8_t>& bytes, h3::campaign::Scenario& ours) {
     h3::map::MemoryMapFile mine(bytes);
     if (!h3::campaign::ReadScenario(mine, 1, 6, ours)) return nullptr;
-    uint8_t* s = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::GogOf(kImageNew), 0x100u));
+    uint8_t* s = static_cast<uint8_t*>(ref::CallCdecl<void*>(ref::Addr{kImageNew, 0}, 0x100u));
     std::memset(s, 0, 0x100);
     ref::CallThis<void>(kScenarioCtor, s);
     h3::map::MemoryMapFile theirs(bytes);
@@ -7270,7 +8843,10 @@ TEST(Diff_CampaignBonusTexts) {
         for (int type : order) {
             w.U8(type);
             switch (type) {
-            case 0: case 4: w.U16(int(r() % 200) - 3); w.U8(cb::Pick(r, 0, 69, {0, 69, 70, 80})); break;
+            case 0: case 4:  // spells past the 81 rows too (QR1-T2: zero names, static strings, faults)
+                w.U16(int(r() % 200) - 3);
+                w.U8(cb::Pick(r, 0, 69, {0, 69, 70, 80, 81, 88, 92, 110, 115, 148, 150, 155, 179, 192, 216, 248, 255}));
+                break;
             case 1:
                 w.U16(int(r() % 200) - 3);
                 w.U16(cb::Pick(r, 0, 149, {-1, 0, 150, 151, 160, -5}));
@@ -7282,7 +8858,11 @@ TEST(Diff_CampaignBonusTexts) {
                 w.U16(int(r() % 200) - 3);
                 for (int k = 0; k < 4; ++k) w.U8(cb::Pick(r, -5, 10, {0, -1, 1, 127, -128}));
                 break;
-            case 6: w.U16(int(r() % 200) - 3); w.U8(cb::Pick(r, 0, 27, {0, 27, 28})); w.U8(int(r() % 5)); break;
+            case 6:  // skills and levels past their tables too (QR1-T2: the neighbouring .bss texts)
+                w.U16(int(r() % 200) - 3);
+                w.U8(cb::Pick(r, 0, 27, {0, 27, 28, 29, 47, 66, 67, 100, 255}));
+                w.U8(cb::Pick(r, 1, 4, {0, 4, 5, 6, 51, 100, 101, 102, 103, 255}));
+                break;
             case 7: w.U8(cb::Pick(r, -5, 8, {-3, -2, -1, 6, 7})); w.U32(r()); break;
             }
         }
@@ -7412,7 +8992,7 @@ TEST(Diff_CampaignBonusTexts) {
 }
 
 namespace {
-constexpr uint32_t kCreditsWait = 0x4edda0, kVideoPlaying = 0x597990, kCreditsTexts = 0x6a7700, kSmallFontGlobal = 0x698a08;
+constexpr uistand::GogAddr kCreditsWait = 0x4edda0, kVideoPlaying = 0x597990, kCreditsTexts = 0x6a7700, kSmallFontGlobal = 0x698a08;
 int FakeVideoPlaying() { return 1; }
 }  // namespace
 
@@ -7505,7 +9085,7 @@ TEST(Diff_MainMenuCredits) {
 }
 
 namespace {
-constexpr uint32_t kCongratsWait = 0x4f3ab0, kGeneralText = 0x6a5d5c, kDifficultyNames = 0x6a77ec;
+constexpr uistand::GogAddr kCongratsWait = 0x4f3ab0, kGeneralText = 0x6a5d5c, kDifficultyNames = 0x6a77ec;
 constexpr uint32_t kGameDifficulty = 0x1f6d8;  // g_game->m_setup.m_difficulty
 // The video's frames: both sides ask videoNeedsUpdate in the same order, so one pattern per case serves them.
 uint32_t g_updatePattern = 0;
@@ -7598,7 +9178,9 @@ TEST(Diff_MainMenuCongratsWait) {
             test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": videoNeedsUpdate asked " +
                                                std::to_string(g_refUpdateAsks) + " vs " + std::to_string(g_myUpdateAsks));
         for (int k = 0; k < g_refUpdateAsks; ++k) redraws += UpdateAt(k);
-        const std::string d = s.Compare();
+        std::string d = s.Compare();
+        // The columns drawn again over each new frame of the video: on the surface, not on the screen until the next one.
+        if (d.empty() && uistand::DifferentPixels(s.st.refScreen, s.st.myScreen).count) d = "the surfaces";
         ++cases;
         if (s.Refused()) {
             ++refused;
@@ -7611,8 +9193,8 @@ TEST(Diff_MainMenuCongratsWait) {
 }
 
 namespace {
-constexpr uint32_t kLostGame = 0x4ee2b0, kFirstTimeThrough = 0x699524, kMp3Stream = 0x69fe78;
-constexpr uint32_t kVideoOpen = 0x597570, kVideoClose = 0x5975f0, kServiceSounds = 0x59a7d0;
+constexpr uistand::GogAddr kLostGame = 0x4ee2b0, kFirstTimeThrough = 0x699524, kMp3Stream = 0x69fe78;
+constexpr uistand::GogAddr kVideoOpen = 0x597570, kVideoClose = 0x5975f0, kServiceSounds = 0x59a7d0;
 int g_playLimit = 0, g_refPlays = 0, g_myPlays = 0, g_refSleeps = 0;
 int FakeLimitedVideoPlaying() { return g_refPlays++ < g_playLimit ? 1 : 0; }
 void __stdcall FakeSleep(uint32_t) { ++g_refSleeps; }
@@ -7697,7 +9279,8 @@ TEST(Diff_MainMenuLostGame) {
         uistand::g_clock = clock0;
         MenuState ms;
         MenuWorld mw{&s.world, &host, &ms};
-        s.host.StartMusic("UltimateLose");  // (App::LostGame's part before the wait)
+        s.st.wm->HdFrame(true);             // (App::LostGame's part before the wait)
+        s.host.StartMusic("UltimateLose");
         ended += LostGameWait(mw, first);
         const size_t myScriptAtClose = s.myScript.size();
         const int myEscapesAtClose = s.myEscapes;
@@ -7727,7 +9310,7 @@ TEST(Diff_MainMenuLostGame) {
 }
 
 namespace {
-constexpr uint32_t kPlayFramedVideo = 0x4ee1b0, kVideoNextFrame = 0x5976e0;
+constexpr uistand::GogAddr kPlayFramedVideo = 0x4ee1b0, kVideoNextFrame = 0x5976e0;
 void RecVideoNextFrame() { g_screens->refCalls.push_back("videoNextFrame"); }
 class FramedVideoHost : public MenuHost {
 public:
@@ -7843,7 +9426,7 @@ TEST(Diff_MainMenuCampaignName) {
         test::Fail(__FILE__, __LINE__, "the campaign tables");
         return;
     }
-    constexpr uint32_t kGetCampaignName = 0x45bc10;
+    constexpr uistand::GogAddr kGetCampaignName = 0x45bc10;
     TestBriefHost briefHost;
     char cwd[MAX_PATH];
     GetCurrentDirectoryA(MAX_PATH, cwd);
@@ -7940,6 +9523,8 @@ TEST(Diff_LobbyPlayerHandler) {
 
     std::mt19937 r(8181);
     int bad = 0, nexts = 0, adds = 0, faces = 0, taken = 0, skipped = 0;
+    int longNames = 0;                    // GF-F02: 24..27-character names added
+    std::array<int, 28> nameLengths{};    // GF-F02: names added, by length
     std::vector<uint8_t> h(0x7d0, 0);
     auto put = [&](size_t off, int32_t v) { std::memcpy(&h[off], &v, 4); };
     auto get = [&](size_t off) { int32_t v; std::memcpy(&v, &h[off], 4); return v; };
@@ -7982,7 +9567,7 @@ TEST(Diff_LobbyPlayerHandler) {
             const size_t o = 0x7c * size_t(i);
             if (get(o) != int32_t(p.dpid) || get(o + 0x20) != p.heroIndex || get(o + 0x24) != p.townIndex ||
                 get(o + 0x70) != p.playerPos || get(o + 0x1c) != p.version ||
-                std::strncmp(reinterpret_cast<const char*>(&h[o + 4]), p.name, 21) != 0)
+                std::strncmp(reinterpret_cast<const char*>(&h[o + 4]), p.name, 24) != 0)
                 return "player " + std::to_string(i);
         }
         if (get(0x7c0) != w.playersPlayerPos || get(0x7c8) != w.playersUnused || get(0x7cc) != w.playersAssignedPos)
@@ -8002,7 +9587,7 @@ TEST(Diff_LobbyPlayerHandler) {
                 ++skipped;
                 continue;
             }
-            ref::CallThis<uint8_t>(0x577ae0, static_cast<void*>(h.data()), pos);
+            ref::CallThis<uint8_t>(uistand::GogAddr(0x577ae0), static_cast<void*>(h.data()), pos);
             ++nexts;
         } else if (op == 1) {
             uint8_t info[0x20] = {};
@@ -8014,17 +9599,45 @@ TEST(Diff_LobbyPlayerHandler) {
                         w.humanPlayers[size_t(i)].dpid = 300u + uint32_t(i);
                         put(0x7c * size_t(i), int32_t(300 + i));
                     }
+            // GF-F02: names of 1..27 characters. Up to 23 the strcpy keeps them whole in the 24-byte field (the image's
+            // record bytes after the NUL are its old ones, compared up to the NUL). From 24 the copy runs over the
+            // version (the message's own version dword holds the name's tail too), heroIndex, townIndex and on: both
+            // run from the same handler bytes and the whole run (16 records and the counters) is compared.
+            const int len = r() % 3 ? int(r() % 5) + 1 : int(r() % 27) + 1;
+            std::string name(size_t(len), 'a');
+            for (char& ch : name) ch = char('A' + r() % 26);
             std::memcpy(info, &dpid, 4);
-            std::memcpy(info + 4, "Guest", 5);
             std::memcpy(info + 0x1c, &version, 4);
-            const bool mine = w.AddNewPlayer("Guest", dpid, version);
-            const uint8_t theirs = ref::CallThis<uint8_t>(0x577be0, static_cast<void*>(h.data()), static_cast<void*>(info));
+            std::memcpy(info + 4, name.c_str(), name.size() + 1);
+            int32_t sent = version;
+            std::memcpy(&sent, info + 0x1c, 4);
+            if (len >= 24) {
+                const auto run = w.HandlerBytes();
+                std::memcpy(h.data(), run.data(), run.size());
+            }
+            s.world.refused = false;
+            const bool mine = w.AddNewPlayer(name.c_str(), dpid, sent);
+            if (s.Refused()) {
+                ++skipped;
+                continue;
+            }
+            const uint8_t theirs = ref::CallThis<uint8_t>(uistand::GogAddr(0x577be0), static_cast<void*>(h.data()), static_cast<void*>(info));
+            if (len >= 24) {
+                const auto run = w.HandlerBytes();
+                if (std::memcmp(run.data(), h.data(), run.size()) != 0) {
+                    size_t at = 0;
+                    while (run[at] == h[at]) ++at;
+                    d = "a " + std::to_string(len) + "-character name: the run differs at " + std::to_string(at);
+                }
+                longNames += mine;
+            }
             if ((theirs != 0) != mine) d = "addNewPlayer's result";
+            nameLengths[size_t(len)] += mine;
             ++adds;
         } else {
             const int face = int(r() % 10), exclude = int(r() % 9) - 1;
             const bool mine = w.IsFaceTaken(face, exclude);
-            const uint8_t theirs = ref::CallThis<uint8_t>(0x577d10, static_cast<void*>(h.data()), face, exclude);
+            const uint8_t theirs = ref::CallThis<uint8_t>(uistand::GogAddr(0x577d10), static_cast<void*>(h.data()), face, exclude);
             if ((theirs != 0) != mine) d = "isFaceTaken";
             taken += mine;
             ++faces;
@@ -8037,8 +9650,145 @@ TEST(Diff_LobbyPlayerHandler) {
     }
     std::printf("  setNextPlayer %d (%d refused), addNewPlayer %d, isFaceTaken %d (%d taken)\n", nexts, skipped, adds,
                 faces, taken);
+    std::printf("  GF-F02: names of 21..23 characters added %d, 24..27 added %d\n",
+                nameLengths[21] + nameLengths[22] + nameLengths[23], longNames);
+    CHECK(nameLengths[21] + nameLengths[22] + nameLengths[23] > 0);
+    CHECK(longNames > 0);
     CHECK(taken > 0);
     CHECK_EQ(bad, 0);
+}
+
+// Block C3 (HD.UI.HiRezCore): the scenario selection moved by HD's x draws every panel as at x 0 (whose pictures the
+// tests above hold equal to the image's), only moved: the map's information, its flags and texts, the lists, the advanced
+// and the random map options. Ours against ours: HD's own numbers and handlers are compared by HdMenu_Scenario
+// (hd_diff_menus.cpp). Also SoD_SP's row after the generated maps' button (HdMenu_SodSpRow) and the files past 5000.
+TEST(Diff_LobbyHdPlace) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    g_screens = &s;
+    TestMenuHost menuHost;
+    TestLobbyHost lobbyHost;
+    lobbyHost.game = LobbyRoot();
+    if (lobbyHost.game.empty()) SKIP("no game folder");
+    const std::vector<std::string> maps = lobbyHost.FindFiles("maps", "*.h3m");
+    if (maps.empty()) SKIP("no maps");
+    constexpr int kShift = 15, kW = 800, kH = 600;
+    struct Shot {
+        std::string name;
+        std::vector<uint16_t> pixels;
+    };
+    auto run = [&](int x, int mode) {
+        std::vector<Shot> shots;
+        s.Reset(77);
+        s.game.rng.Seed(77);  // (the background is one of two)
+        std::fill(s.st.myScreen.begin(), s.st.myScreen.end(), uint16_t(0));
+        uistand::g_clock = 1000;
+        LobbyGame l;
+        l.mapFileName = maps[0];
+        l.networkDefaultName = "Player";
+        l.newMapStartingBonus.fill(3);
+        l.startingHeroOverrides.fill(-1);
+        std::array<std::array<uint8_t, 0x168>, 8> records{};
+        MenuState ms;
+        MenuWorld mw{&s.world, &menuHost, &ms};
+        LobbyWorld lw;
+        lw.menu = &mw;
+        lw.exe = &s.port.exe;
+        lw.host = &lobbyHost;
+        lw.lobby = &l;
+        lw.heroTables = &s.port.heroTables;
+        for (size_t i = 0; i < 8; ++i) lw.playerRecords[i] = &records[i];
+        LobbyWindow::Place place;
+        place.x = x;
+        LobbyWindow w(lw, mode, place);
+        auto shot = [&](const char* name) { shots.push_back({name, s.st.myScreen}); };
+        auto click = [&](int id) {
+            h3::ui::Message msg;
+            msg.codeY = id;
+            bool exit = false;
+            w.OnWidgetDeselect(msg, exit, false);
+        };
+        w.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+        w.Update();
+        shot("opened");
+        w.SetCurrentMap(int(w.selectionHeaders.size()) / 2, true);
+        shot("another map");
+        click(kLobbyScenarioOptions);
+        shot("the list off / on");
+        click(kLobbyScenarioOptions);
+        shot("the list on / off");
+        if (mode == LobbyWindow::kNewGame) {
+            click(kLobbyAdvancedOptions);
+            shot("the advanced options");
+            click(kLobbyBonusNextFirst);
+            shot("a bonus");
+            click(kLobbyAdvancedOptions);
+            click(kLobbyRandomMapOptions);
+            shot("the random map's options");
+            click(kLobbyScenarioOptions);
+            shot("the list again");
+        }
+        return shots;
+    };
+    int bad = 0, compared = 0, drawn = 0;
+    for (int mode : {int(LobbyWindow::kNewGame), int(LobbyWindow::kLoadGame)}) {
+        const std::vector<Shot> at0 = run(0, mode), moved = run(kShift, mode);
+        CHECK_EQ(at0.size(), moved.size());
+        for (size_t i = 0; i < at0.size() && i < moved.size(); ++i) {
+            int differ = 0, fx = 0, fy = 0;
+            for (int y = 0; y < kH; ++y)
+                for (int x = 0; x + kShift < kW; ++x) {
+                    const uint16_t a = at0[i].pixels[size_t(y * kW + x)], b = moved[i].pixels[size_t(y * kW + x + kShift)];
+                    drawn += a != 0;
+                    if (a != b && !differ++) fx = x, fy = y;
+                }
+            ++compared;
+            if (differ) {
+                ++bad;
+                test::Fail(__FILE__, __LINE__, "mode " + std::to_string(mode) + ", " + at0[i].name + ": " + std::to_string(differ) +
+                                                   " pixels, first at " + std::to_string(fx) + ", " + std::to_string(fy));
+            }
+        }
+    }
+    std::printf("  %d pictures compared\n", compared);
+    CHECK(drawn > kW * kH);
+    CHECK_EQ(bad, 0);
+
+    // SoD_SP's hook 0x587272, as HdMenu_SodSpRow runs it: from the random map's options the row is selected in the new
+    // list; without SoD_SP or from another panel nothing is selected.
+    bool& loaded = h3::mod::Current().sodsp.loaded;
+    const bool savedLoaded = loaded;
+    for (int c = 0; c < 4; ++c) {
+        s.Reset(78);
+        LobbyGame l;
+        l.mapFileName = maps[0];
+        l.networkDefaultName = "Player";
+        l.newMapStartingBonus.fill(3);
+        l.startingHeroOverrides.fill(-1);
+        std::array<std::array<uint8_t, 0x168>, 8> records{};
+        MenuState ms;
+        MenuWorld mw{&s.world, &menuHost, &ms};
+        LobbyWorld lw;
+        lw.menu = &mw;
+        lw.exe = &s.port.exe;
+        lw.host = &lobbyHost;
+        lw.lobby = &l;
+        lw.heroTables = &s.port.heroTables;
+        for (size_t i = 0; i < 8; ++i) lw.playerRecords[i] = &records[i];
+        LobbyWindow w(lw, LobbyWindow::kNewGame);
+        const bool fromOptions = c & 1;
+        loaded = c & 2;
+        if (fromOptions) w.ToggleRandomMapOptions();
+        w.transferHeaders = {w.selectionHeaders.begin(), w.selectionHeaders.end()};
+        w.inScenarioOptions = false;
+        w.currentMap = 1;
+        w.mapChanged = false;
+        w.ToggleGeneratedMapList();
+        const bool selected = w.mapChanged;  // setCurrentMap from -1
+        loaded = savedLoaded;
+        CHECK_EQ(selected, fromOptions && (c & 2));
+        CHECK_EQ(w.currentMap, 0);  // (the new list is sorted: its first row)
+    }
 }
 
 // UI round 8: game::initNewGame GOG 0x513320 directly, as the lobby calls it (difficulty 1, version 0, no header: the
@@ -8047,10 +9797,15 @@ TEST(Diff_LobbyPlayerHandler) {
 // arm). Between the two calls a seat's legal towns are now and then changed in both headers (a hex-edited map: none of
 // the nine towns - pickAlignment's search finds no bit and gives town 0 -, only the bits past them, all of them). The
 // image's against InitNewGame: the setup, the header, the heroes' owners, the RNG and the game's changes (wholecmp).
+// GF-MENU-11, a stream of its own (one case in two): before the second call a custom hero's key (the header map's
+// last node, both sides) is set to 156..255, or the victory condition to an artifact (type 0 / 10) with an id past
+// 0..143: applyMapHeaderAvailability's unchecked writes (GOG 0x4c4ec4, 0x4c4ef4) land on the game's fields after or
+// before the arrays, compared byte by byte over game+0x4df18..+0x4e37b. The keys and ids that reach the heroes or the
+// vectors' heap pointers are run on our side only: ours must refuse them.
 TEST(Diff_Uitest8_InitNewGame) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
-    constexpr uint32_t kInitNewGame = 0x513320;
+    constexpr uistand::GogAddr kInitNewGame = 0x513320;
     g_screens = &s;
     PatchMenus(s);
     PatchLobby(s);  // (the edition features, the search array setMapSize resizes, the globals kept)
@@ -8065,10 +9820,38 @@ TEST(Diff_Uitest8_InitNewGame) {
     std::mt19937 r(7801);
     const int numHumans0 = uistand::At<int>(kNumHumans);
     int bad = 0, cases = 0, refused = 0, oddSeats = 0;
+    int keyProbes = 0, artifactProbes = 0, unsafeProbes = 0, unsafeRefused = 0;
+    constexpr size_t kTailFirst = 0x4df18, kTailEnd = 0x4e37c, kSignAllocator = 0x4e378;
+    constexpr size_t kHeroMapHead = h3mtest::a::kMapInfo + 0x2c4;  // the custom heroes' std::map _Head
+    static const int32_t kKeys[] = {156, 170, 191, 192, 227, 228, 235, 236, 237, 238, 239, 240, 241};
+    static const int32_t kUnsafeKeys[] = {242, 255};
+    static const int32_t kArtifacts[] = {-924, -769, -768, -145, -144, -1, 0, 143, 144, 170, 175, 176, 195, 196, 197, 199};
+    static const int32_t kUnsafeArtifacts[] = {-925, 200, 212, 0x7fff, int32_t(0x80000000u)};
+    std::mt19937 probeStream(0x4c4e30);
     const int n = test::Cases(48);
     for (int c = 0; c < n && bad < 4; ++c) {
         s.Reset(uint32_t(r()));
         h3::map::NewMapGame& g = s.game;
+        // The probe: 0 none, 1 a key, 2 an artifact; unsafe: ours only.
+        // The values in turn (a run covers the lists from the full set of cases on).
+        const int probe = probeStream() % 4 == 0 ? 0 : int(1 + probeStream() % 2);
+        const bool unsafe = probe != 0 && probeStream() % 5 == 0;
+        static size_t keyTurn = 0, artifactTurn = 0, unsafeTurn = 0;
+        const int32_t probeKey = probe != 1 ? 0
+                                 : unsafe   ? kUnsafeKeys[unsafeTurn++ % std::size(kUnsafeKeys)]
+                                            : kKeys[keyTurn++ % std::size(kKeys)];
+        const int32_t probeArtifact = probe != 2 ? 0
+                                      : unsafe   ? kUnsafeArtifacts[unsafeTurn++ % std::size(kUnsafeArtifacts)]
+                                                 : kArtifacts[artifactTurn++ % std::size(kArtifacts)];
+        const uint8_t probePlayers = uint8_t(probeStream() % 255);
+        const uint8_t probeVictory = probeStream() % 2 ? 0 : 10;
+        const h3::map::ScenarioTail tail{&g.randomArtifacts, &g.visits};
+        // Both sides' fields as they were, restored after a probe (the stray writes stay out of the next cases).
+        const std::vector<uint8_t> imageTail0(s.refGame + kTailFirst, s.refGame + kTailEnd);
+        const h3::map::ScenarioState scenario0 = g.map.scenario;
+        const auto randomArtifacts0 = g.randomArtifacts;
+        const auto visits0 = g.visits;
+        bool keyApplied = false;
         for (size_t off = 0; off < 0x2d0; ++off)
             if (e2etest::UndefinedHeaderByte(off)) s.refGame[h3mtest::a::kMapInfo + off] = g.map.header.raw[off] = 0;
         LobbyGame l;
@@ -8084,7 +9867,7 @@ TEST(Diff_Uitest8_InitNewGame) {
         static const uint16_t kMasks[4] = {0, 0xfe00, 0x8000, 0xffff};
         const uint16_t mask = kMasks[r() % 4];
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(kSrandEng), seed);
+        ref::CallCdecl<void>(ref::Addr{kSrandEng, 0}, seed);
         g.rng.Seed(seed);
 
         wholecmp::Options wo;
@@ -8101,6 +9884,22 @@ TEST(Diff_Uitest8_InitNewGame) {
             ref::CallThis<void>(kInitNewGame, static_cast<void*>(s.refGame), 1, 0, static_cast<void*>(nullptr),
                                 static_cast<void*>(nullptr));
             if (odd >= 0) setMask(s.refGame + h3mtest::a::kMapInfo);
+            if (probe == 1 && !unsafe) {
+                // The map's last node (_Head->_Right: its largest key, as ours' last; a key past the legal ones keeps
+                // the tree in order): key +0xc, players' dword +0x24.
+                const uint32_t head = h3mtest::U32At(s.refGame + kHeroMapHead);
+                const uint32_t last = *reinterpret_cast<const uint32_t*>(uintptr_t(head + 8));
+                if (last != head) {
+                    std::memcpy(reinterpret_cast<void*>(uintptr_t(last + 0xc)), &probeKey, 4);
+                    const uint32_t players = probePlayers;
+                    std::memcpy(reinterpret_cast<void*>(uintptr_t(last + 0x24)), &players, 4);
+                    keyApplied = true;
+                }
+            }
+            if (probe == 2 && !unsafe) {
+                s.refGame[h3mtest::a::kMapInfo + 0x30] = probeVictory;
+                std::memcpy(s.refGame + h3mtest::a::kMapInfo + 0x34, &probeArtifact, 4);
+            }
             ref::CallThis<void>(kInitNewGame, static_cast<void*>(s.refGame), difficulty, version,
                                 static_cast<void*>(s.refGame + h3mtest::a::kMapInfo), static_cast<void*>(nullptr));
         });
@@ -8118,16 +9917,50 @@ TEST(Diff_Uitest8_InitNewGame) {
         lw.lobby = &l;
         lw.heroTables = &s.port.heroTables;
         bool mine = InitNewGame(lw, 1, 0);
+        bool probed = false;
         if (mine) {
             if (odd >= 0) setMask(g.map.header.raw.data());
+            auto& heroes = g.map.header.customHeroes;
+            if (probe == 1 && (unsafe || keyApplied) && !heroes.empty()) {
+                h3::map::CustomHero hero = std::prev(heroes.end())->second;
+                hero.players = probePlayers;
+                heroes.erase(std::prev(heroes.end()));
+                heroes[probeKey] = hero;
+                probed = true;
+            }
+            if (probe == 2) {
+                g.map.header.SetU8(0x30, probeVictory);
+                g.map.header.SetI32(0x34, probeArtifact);
+                probed = true;
+            }
             mine = InitNewGame(lw, difficulty, version, &g.map.header);
         }
         ++cases;
         oddSeats += odd >= 0;
-        if (!mine || s.Refused()) {
+        auto restore = [&] {
+            std::memcpy(s.refGame + kTailFirst, imageTail0.data(), imageTail0.size());
+            g.map.scenario = scenario0;
+            g.randomArtifacts = randomArtifacts0;
+            g.visits = visits0;
+        };
+        if (probed && unsafe) {
+            ++unsafeProbes;
+            unsafeRefused += !mine;
+            if (mine && bad++ < 4)
+                test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": key " + std::to_string(probeKey) +
+                                                   " / artifact " + std::to_string(probeArtifact) + " not refused");
+            s.world.refused = false;
+            restore();
             ++refused;
             continue;
         }
+        if (!mine || s.Refused()) {
+            if (probed) restore();
+            ++refused;
+            continue;
+        }
+        keyProbes += probed && probe == 1;
+        artifactProbes += probed && probe == 2;
         std::string d;
         for (size_t k = 0; k < kSetupSize && d.empty(); ++k)
             if (s.refGame[kGameSetup + k] != l.setup[k])
@@ -8139,18 +9972,112 @@ TEST(Diff_Uitest8_InitNewGame) {
         }
         for (size_t k = 0; k < 156 && d.empty(); ++k)
             if (s.refGame[kGameHeroOwner + k] != g.map.scenario.heroOwner[k]) d = "hero owner " + std::to_string(k);
+        for (size_t off = kTailFirst; off < kTailEnd && d.empty(); ++off) {
+            if (off == kSignAllocator) continue;
+            const uint8_t* mineByte = h3::map::GameTailByte(g.map.scenario, tail, int64_t(off));
+            if (mineByte && *mineByte != s.refGame[off]) {
+                char at[16];
+                std::snprintf(at, sizeof at, "%#zx", off);
+                d = std::string("game+") + at + ": " + std::to_string(s.refGame[off]) + " vs " + std::to_string(*mineByte);
+            }
+        }
         if (d.empty())
             d = wholecmp::CompareChanges(imageBefore, wholecmp::FlattenImage(s.refGame, wo), oursBefore,
                                          wholecmp::FlattenOurs(g, s.refGame, 0, 0, wo), wo);
         for (int k = 0; k < 3 && d.empty(); ++k) {
-            const int a = ref::CallCdecl<int>(ref::GogOf(kRandEng)), b = g.rng.Next();
-            if (a != b) d = "rng " + std::to_string(a) + " vs " + std::to_string(b);
+            if (!rngtrace::SameRng(ref::Addr{kRandEng, 0}, g.rng)) d = "rng (draw " + std::to_string(k) + ")";
         }
-        if (!d.empty() && bad++ < 4) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " (" + name + "): " + d);
+        if (!d.empty() && bad++ < 4)
+            test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " (" + name + ")" +
+                                               (probed ? " key " + std::to_string(probeKey) + " artifact " +
+                                                             std::to_string(probeArtifact) + " probe " +
+                                                             std::to_string(probe)
+                                                       : std::string()) +
+                                               ": " + d);
+        if (probed) restore();
     }
     uistand::At<int>(kNumHumans) = numHumans0;
     std::printf("  %d initNewGame pairs (%d not reproduced), %d with a seat's towns changed\n", cases, refused, oddSeats);
+    std::printf("  GF-MENU-11: %d key probes, %d artifact probes, %d unsafe (%d refused)\n", keyProbes, artifactProbes,
+                unsafeProbes, unsafeRefused);
     CHECK(cases > refused);
+    CHECK(keyProbes + artifactProbes > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// GF-MENU-12: TSingleSelectionWindow::getHeroName GOG 0x58d1f0, its load arm (m_loadMode, this+0x64) with seat 0's
+// non-random hero cleared and the saved starting hero (game+0x1f844) set to ids past the heroes array: the image
+// returns m_heroes[id].m_name unchecked. game+0x4df18..+0x4e37b (m_heroAvailability .. the sign vector's padding) is
+// filled with random bytes (zeros now and then) on both sides first; hero 156's name lies there. Ours (HeroRecordName)
+// gives the same string, or refuses where the name starts or runs on bytes the port does not hold - the image is not
+// read there.
+TEST(Diff_GfMenu12_HeroNamePastArray) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    constexpr uistand::GogAddr kGetHeroName = 0x58d1f0, kGamePtr = 0x6994e8;
+    constexpr size_t kTailFirst = 0x4df18, kTailEnd = 0x4e37c, kSignAllocator = 0x4e378;
+    constexpr size_t kSlot0NonRandom = h3mtest::a::kMapInfo + 0xa0 + 0x1c, kStartingHero0 = 0x1f844;
+    static const int32_t kIds[] = {156, 156, 156, 157, 158, 200, 255, -2, -3, 1000, 0, 155};
+    std::mt19937 r(0x58d1f0);
+    int bad = 0, compared = 0, refused = 0, named156 = 0;
+    const int n = test::Cases(96);
+    for (int c = 0; c < n && bad < 4; ++c) {
+        s.Reset(uint32_t(r()));
+        h3::map::NewMapGame& g = s.game;
+        const h3::map::ScenarioTail tail{&g.randomArtifacts, &g.visits};
+        const std::vector<uint8_t> imageTail0(s.refGame + kTailFirst, s.refGame + kTailEnd);
+        const h3::map::ScenarioState scenario0 = g.map.scenario;
+        const auto randomArtifacts0 = g.randomArtifacts;
+        const auto visits0 = g.visits;
+        const uint32_t zeroOdds = 1 + r() % 64;  // from mostly zeros to rare ones
+        for (size_t off = kTailFirst; off < kTailEnd; ++off) {
+            if (off == kSignAllocator) continue;
+            uint8_t* mine = h3::map::GameTailByte(g.map.scenario, tail, int64_t(off));
+            if (!mine) continue;
+            const uint8_t v = r() % zeroOdds == 0 ? 0 : uint8_t(1 + r() % 255);
+            *mine = v;
+            s.refGame[off] = v;
+        }
+        const int32_t id = kIds[size_t(c) % std::size(kIds)];
+        const std::optional<std::string> mine = h3::ui::menu::HeroRecordName(g, id);
+        if (!mine) {
+            ++refused;
+            // Only the names that do not start (or run) on the held bytes: ids 157.., -2.. and a 156 without a NUL.
+            if (id >= 0 && id <= 155 && bad++ < 4)
+                test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": hero " + std::to_string(id) + " refused");
+        } else {
+            const int32_t nonRandom0 = int32_t(h3mtest::U32At(s.refGame + kSlot0NonRandom));
+            const int32_t starting0 = int32_t(h3mtest::U32At(s.refGame + kStartingHero0));
+            const int32_t none = -1;
+            std::memcpy(s.refGame + kSlot0NonRandom, &none, 4);
+            std::memcpy(s.refGame + kStartingHero0, &id, 4);
+            uint8_t* const game0 = uistand::At<uint8_t*>(kGamePtr);
+            uistand::At<uint8_t*>(kGamePtr) = s.refGame;
+            std::vector<uint8_t> window(0x100, 0);
+            window[0x64] = 1;  // m_loadMode
+            const char* theirs = nullptr;
+            const bool ok = Guarded([&] {
+                theirs = ref::CallThis<const char*>(kGetHeroName, static_cast<void*>(window.data()), 0);
+            });
+            uistand::At<uint8_t*>(kGamePtr) = game0;
+            std::memcpy(s.refGame + kSlot0NonRandom, &nonRandom0, 4);
+            std::memcpy(s.refGame + kStartingHero0, &starting0, 4);
+            ++compared;
+            named156 += id == 156;
+            if (!ok || !theirs || *mine != theirs) {
+                if (bad++ < 4)
+                    test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": hero " + std::to_string(id) + ": '" +
+                                                       (ok && theirs ? std::string(theirs) : std::string("(fault)")) +
+                                                       "' vs '" + *mine + "'");
+            }
+        }
+        std::memcpy(s.refGame + kTailFirst, imageTail0.data(), imageTail0.size());
+        g.map.scenario = scenario0;
+        g.randomArtifacts = randomArtifacts0;
+        g.visits = visits0;
+    }
+    std::printf("  %d names compared (%d of hero 156), %d refused\n", compared, named156, refused);
+    CHECK(named156 > 0);
     CHECK_EQ(bad, 0);
 }
 

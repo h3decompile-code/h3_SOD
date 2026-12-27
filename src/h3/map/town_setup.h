@@ -112,6 +112,30 @@ struct PlayRecord {
     EraseRecord erase;    // kErase: the record (player above)
 };
 
+// The records added during play: the tail of game+0x4e7ac (m_eventRecords, after newMap's shroud and show-hero records
+// that the other lists hold). GF-IO-26: the game object's block of that vector may be poisoned (save::RecordStorage: an
+// earlier load's negative record count left its capacity past the block); each push_back (vector::insert GOG 0x54d120)
+// at index >= the block's room then writes past it: the original's heap is corrupt from that push on (it faults at
+// some later heap call). `overrun` notes the first such push; nextPlayer refuses the game at the turn's change.
+struct PlayRecordList : std::vector<PlayRecord> {
+    int32_t poisonRoom = -1;  // the poisoned block's room, or -1 (a sound block: pushes grow it)
+    size_t before = 0;        // the vector's records ahead of these (newMap's shroud and show-hero records)
+    bool overrun = false;
+    void push_back(const PlayRecord& r) {
+        Note();
+        std::vector<PlayRecord>::push_back(r);
+    }
+    void push_back(PlayRecord&& r) {
+        Note();
+        std::vector<PlayRecord>::push_back(std::move(r));
+    }
+
+private:
+    void Note() {
+        if (poisonRoom >= 0 && before + size() >= size_t(poisonRoom)) overrun = true;
+    }
+};
+
 // The game state town::initialize and game::claimTown read and write.
 struct TownWorld {
     const game::TownConstants* constants = nullptr;
@@ -133,7 +157,7 @@ struct TownWorld {
     std::vector<game::HeroState>* heroes = nullptr;    // game+0x21620: the armies of garrison heroes (156)
     std::vector<game::TownState>* towns = nullptr;     // game+0x21610
     // During play (ClaimTownInPlay): the records go here in order (setVisibility's too, instead of `records`).
-    std::vector<PlayRecord>* playRecords = nullptr;
+    PlayRecordList* playRecords = nullptr;
 };
 
 // The generator bonus loops of claimTown: every dwelling owned by oldOwner or owner (0..7; its first creature, by the
@@ -187,7 +211,8 @@ struct OnMapTowns {
     std::array<game::NameIndex, game::kTownTypeCount>* names = nullptr;  // 0x6971f0 (0x696210)
     const std::vector<const char*>* townNames = nullptr;  // 0x6a60b0 (0x6a50c8): townname.txt, 16 per town type
     Random* rng = nullptr;
-    // H3Main::RefreshMapItemAppearrance 0x4c9650 (0x4c9750)(cell): not ported here; called with the cell's index.
+    // game::convertObject GOG 0x4c9990 (H3Main::RefreshMapItemAppearance, h3/map/h3m_random.h) of the cell with this
+    // index; the caller sets it (newMap: map::RefreshMapItemAppearance).
     std::function<void(size_t cell)> refresh;
     // The memory under the town prototype (a stack local of processOnMapTowns): the fields town::town does not set
     // come from it into the towns the vector gains.

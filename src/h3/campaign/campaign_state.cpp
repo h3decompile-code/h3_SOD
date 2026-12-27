@@ -177,6 +177,12 @@ bool CampaignComplete(const CampaignState& s) {
     return true;
 }
 
+std::optional<bool> CurrentScenarioCompleted(const CampaignState& s) {
+    const int32_t index = s.currentMap;  // movsx: -128..127
+    if (index < 0 || size_t(index) >= s.results.size()) return std::nullopt;  // past the vector's elements
+    return s.results[size_t(index)].completed;
+}
+
 std::optional<bool> UsesCrossoverPool(const Scenario& sc, int32_t pool, const CampaignState& s) {
     if (!sc.HasMap()) return false;
     const StartOption& o = sc.options;
@@ -246,9 +252,13 @@ std::optional<std::vector<uint8_t>> AvailableScenarios(const Campaign& c, Campai
 }
 
 // TCampaignBrief::ScenarioStruct::markCrossoverHeroes GOG 0x487e10: wanted[placeholder] = true for each of the
-// scenario's hero placeholders. false: a placeholder outside the 156 entries (written past the array).
+// scenario's hero placeholders. pruneCrossoverHeroes GOG 0x489e20 holds wanted[156] at [ebp-0xe4]: ids 156..171 land
+// on [ebp-0x48..-0x39], the vector-insert temporaries the function writes before every read (no effect, DI-Q8-5);
+// 172..175 on the saved `this` [ebp-0x38] and past it the rest of the frame. false: such an id, or a negative one.
 bool MarkCrossoverHeroes(const Scenario& sc, std::array<bool, game::kHeroCount>& wanted) {
+    constexpr int32_t kLastHarmless = game::kHeroCount + 15;  // 171: the temporaries' 16 bytes
     for (int32_t id : sc.placeholders) {
+        if (id >= game::kHeroCount && id <= kLastHarmless) continue;
         if (id < 0 || id >= game::kHeroCount) return false;
         wanted[size_t(id)] = true;
     }
@@ -351,6 +361,7 @@ bool CompleteCurrentMap(CampaignState& s, const Campaign& c, const CampaignGame&
                                             : nullptr;
     int32_t pos = 0;
     while (pos < game::kPlayerCount && !g.score.human[size_t(pos)]) ++pos;
+    // Inlined here: playerData::isHuman GOG 0x4bada0 (the player's +0xe2 byte: score.human)
     if (pos == game::kPlayerCount) return false;  // players[8] read past the array
     const CampaignGame::Player& p = g.players[size_t(pos)];
     auto hero = [&](int32_t id) -> const HeroBytes* {

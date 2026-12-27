@@ -5,6 +5,7 @@
 //  - heroes: InitializeHeroTraitsTable 0x4e6850 (0x4e6530), hotraits.txt, table 0x679dd0 (0x678df0), 156 x 0x5c;
 //  - classes: InitializeHeroClassTraitsTable 0x4e69d0 (0x4e66b0), hctraits.txt, table 0x67d868 (0x67c888), 18 x 0x40.
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,23 @@ struct HeroPortrait {
 };
 bool LoadHeroPortraits(const res::ExeImage& exe, uint32_t tableVa, std::vector<HeroPortrait>& out);
 
+// Portraits past akHeroTraits' 163 rows: a picture byte 163..255 of a hacked map or save. The original reads the name
+// pointers (+0x30 small, +0x34 large) of row `picture` without a check (TCombatResultsWindow, the combat hero panel):
+// rows 163..175 lie over akHeroClassTraits (18 x 0x40) as hctraits.txt fills it at the start (a class's name is a
+// heap pointer to its text), then come the portrait name strings and the rest of herodefs' .data.
+//  - Null: the dword is 0 (no name: the window draws no portrait);
+//  - Name: a pointer into the image or to a class name; `name` is the text there (GetBitmap816 then looks it up);
+//  - Fault: any other value - the original faults reading the name.
+enum class PortraitKind : uint8_t { Name, Null, Fault };
+struct PortraitRef {
+    PortraitKind kind = PortraitKind::Fault;
+    std::string name;
+};
+struct HeroPortraitPast {
+    PortraitRef small, large;
+};
+constexpr int kHeroPortraitRowsWithPast = 256;
+
 // Hero class (0x40, absent from H3API).
 struct HeroClassInfo {
     int32_t town = 0;                // +0x00, from the exe
@@ -74,9 +92,25 @@ struct HeroClassInfo {
     uint8_t tavernChance[kTownTypeCount] = {};      // +0x34 per town <- cells 42..50
 };
 
+// The byte at `offset` from g_heroClassTraits' start (GOG 0x67d868, 18 rows of 0x40) as the running image holds it
+// (QR-F-8: akHeroClassTraits[class].m_gainSecondarySkillChance[skill] read unchecked, flat): a row's fields from the
+// loaded table, its padding (+0x3d..+0x3f: 0), and past the 18 rows the exe's static data (HeroClassTailByte).
+// nullopt: before the table, a byte of a row's m_name (a heap pointer), or memory not modelled.
+std::optional<uint8_t> HeroClassTableByte(const std::vector<HeroClassInfo>& classes, int64_t offset);
+
 // hctraits.txt: rows 2..19 -> classes 0..17. false: fewer than 20 rows, a row with fewer than 51 cells or no exe data.
 bool LoadHeroClassTable(const res::ExeImage& exe, uint32_t tableVa, const res::TextTable& hctraits,
                         std::vector<HeroClassInfo>& out);
+
+// A name pointer the original reads from the exe's static data at `va` (a row past a table's end; PortraitKind):
+// Null for a 0 dword, Name for a pointer to read-only data or into the file's initialized data (the text there),
+// Fault for .bss or memory outside the file (run-time bytes not modelled) and any other value.
+PortraitRef StaticNameAt(const res::ExeImage& exe, uint32_t va);
+
+// The portrait rows 163..255 (index picture - 163; see PortraitKind) from the exe file and the loaded class table.
+// false: no class table.
+bool ExtendPortraitsPastTable(const res::ExeImage& exe, uint32_t heroVa, uint32_t classVa,
+                              const std::vector<HeroClassInfo>& classes, std::vector<HeroPortraitPast>& out);
 
 // H3HeroSpecialty (0x28): initializeHeroSpecificAbilitiesTable 0x4d7410 (0x4d7120), HeroSpec.txt, table 0x678420
 // (0x677440). Everything up to +0x1c comes from the exe; in the original the three texts are pointers straight into
@@ -89,11 +123,13 @@ struct HeroSpecialty {
     int32_t attackBonus = 0, defenseBonus = 0, damageBonus = 0;  // +0x08..+0x10
     int32_t upgrade2 = 0, upgradeTo = 0;                         // +0x14, +0x18
     std::string shortName, fullName, description;               // +0x1c..+0x24 <- cells 0, 1, 2
-    // Rows past the table (ExtendSpecialtiesPastTable): the texts are the raw dwords there, not strings (refused by
-    // the screens), and the dwords of +0x00..+0x18 the exe holds as a heap pointer are unknown (bit k: the int32 at
-    // +4k; the value is then kUnknownSpecialtyDword).
+    // Rows past the table (ExtendSpecialtiesPastTable): the dwords of +0x00..+0x18 the exe holds as a heap pointer
+    // are unknown (bit k: the int32 at +4k; the value is then kUnknownSpecialtyDword); the short text (+0x1c) and the
+    // description (+0x24) are what the original's char* there points to (QR1-T8, PortraitKind: a static PCX / DEF
+    // name, a hero's name from HOTRAITS.TXT, or a fault); shortName / description stay empty.
     bool pastTable = false;
     uint8_t unknown = 0;
+    PortraitRef shortPast, descriptionPast;
 };
 
 // Hero ids past the table (oor-recheck hero-ui, 2026-11-27). hero::load reads a hero's id as an unsigned byte, so a

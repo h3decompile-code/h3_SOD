@@ -17,7 +17,14 @@ public:
     enum { kStatusBarId = 2, kStatusTextId = 3, kExitId = 0x7800 };
     explicit MageGuildWindow(ScreenWorld& world);
     int WindowHandler(Message& msg) override;
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
     void SetRolloverText(int codeY);
+
+private:
+    void HdLayout();
+    static constexpr int kExitX = 744, kExitY = 540;
+    int hdShift = 0;  // how much lower the scrolls stand
 };
 
 // townManager::setupMage: the player colours, then each of the 5 x 6 slots: a frame (TPMageS.def, ids 10 + level * 6 +

@@ -3,12 +3,14 @@
 // missiles, the fizzles of Teleport and Remove Obstacle. Ported from homm3-decomp, then the asm and
 // Diff_CombatSequence_Spell.
 #include <algorithm>
+#include "h3/core/refusal.h"
 #include <cstring>
 
 #include "h3/combat/battle.h"
 #include "h3/combat/battle_view.h"
 #include "h3/combat/siege.h"
 #include "h3/ui/combat/combat_screen.h"
+#include "h3/mod/options.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui {
@@ -33,7 +35,8 @@ const char* const kDisruptingRaySprites[1] = {"c07spA0.def"};
 const float kDisruptingRayAngles[1] = {0.0f};
 
 void RefuseAt(CombatScreen& s, int line) {
-    if (!s.refused++) s.refusedAt = line;
+    ::h3::refusal::Note("ui/combat/combat_spells.cpp", line);
+    if (!s.refused++) s.refusedAt = line, s.refusedFile = "combat_spells.cpp";
 }
 #define Refuse(s) RefuseAt(s, __LINE__)
 
@@ -73,15 +76,14 @@ void Sample(CombatScreen& s, int side, int slot, int32_t id) {
 }
 
 // g_combatHeroSprites[akHeroClassTraits[class].m_townType][akHeroTraits[id].m_sex] of the side's hero.
-const CombatScreenTables::HeroCast* HeroCastOf(CombatScreen& s, const Battle& b, int32_t side) {
+std::optional<CombatScreenTables::HeroCast> HeroCastOf(CombatScreen& s, const Battle& b, int32_t side) {
     const game::HeroState* h = b.field.heroes[size_t(side)];
-    const std::optional<int32_t> town = h ? CombatHeroTown(s, *h) : std::nullopt;
-    if (!town) {
+    const std::optional<CombatHeroSprite> picture = h ? CombatHeroSpriteOf(s, *h) : std::nullopt;
+    if (!picture || !picture->cast) {  // (a record past the 9 x 2 whose cast words are run-time memory)
         Refuse(s);
-        return nullptr;
+        return std::nullopt;
     }
-    const int32_t sex = s.data.db->heroes[size_t(h->id)].female;
-    return &s.data.tables->heroCast[size_t(*town)][size_t(sex)];
+    return picture->cast;
 }
 
 }  // namespace
@@ -90,7 +92,7 @@ const CombatScreenTables::HeroCast* HeroCastOf(CombatScreen& s, const Battle& b,
 // table's x less 43 on the left, mirrored over the right hero's picture plus 693; y less 19), then the hero's cast
 // sequence (4) up to the table's cast frame, each a frame of 100 ms.
 bool HeroCastStart(CombatScreen& s, Battle& b, int32_t side, int32_t& castX, int32_t& castY) {
-    const CombatScreenTables::HeroCast* cast = HeroCastOf(s, b, side);
+    const std::optional<CombatScreenTables::HeroCast> cast = HeroCastOf(s, b, side);
     if (!cast) return false;
     if (side == 0) {
         castX = cast->x - 43;
@@ -115,7 +117,7 @@ bool HeroCastStart(CombatScreen& s, Battle& b, int32_t side, int32_t& castX, int
 // its first frame.
 bool HeroCastEnd(CombatScreen& s, Battle& b, int32_t side) {
     const res::Def* hero = s.heroSprites[size_t(side)];
-    const CombatScreenTables::HeroCast* cast = HeroCastOf(s, b, side);
+    const std::optional<CombatScreenTables::HeroCast> cast = HeroCastOf(s, b, side);
     if (!hero || !cast) {
         if (!hero) Refuse(s);
         return false;
@@ -275,17 +277,7 @@ bool ArmageddonFrames(CombatScreen& s, Battle& b, int32_t effect) {
                 for (int32_t tx = 0; tx < xtiles; ++tx) {
                     const int32_t dx = tx * tw;
                     const int32_t sw = tw > 800 - dx ? 800 - dx : tw;
-                    res::DefBlit bl;
-                    bl.sx = 0;
-                    bl.sy = 0;
-                    bl.sw = sw;
-                    bl.sh = sh;
-                    bl.dst = reinterpret_cast<uint8_t*>(screen.Map(0, 0));
-                    bl.dx = dx;
-                    bl.dy = dy;
-                    bl.dW = screen.Width();
-                    bl.dH = screen.Height();
-                    bl.pitch = screen.Pitch();
+                    const res::DefBlit bl = BlitTo(screen, 0, 0, sw, sh, dx, dy);
                     res::DefDrawTransparent(*f, bl, pow->pal16, s.ui->blend, false, false);
                 }
             }
@@ -329,14 +321,14 @@ void VanishEnd(CombatScreen& s, Battle& b) {
     const CombatLimits& a = s.vanishArea;
     s.ui->wm->SaveFizzleSourceX(a.minX, a.minY, a.maxX, a.maxY);
     DrawFrame(s, b, false, false, true, 0, true, false);
-    const int32_t speed = s.prefs.speed;
-    const float mod = speed >= 0 && speed < 3 ? s.data.tables->speedMod[size_t(speed)] : 1.0f;
+    const float mod = CombatSpeedFactor(s).value_or(1.0f);
     s.ui->wm->FizzleForwardX(a.minX, a.minY, a.maxX, a.maxY, combat::Ftol(double(mod) * 150.0));
 }
 
 bool FizzleIn(CombatScreen& s, Battle& b, StackRef r) {
     // The rest of addArmy is the logic's (h3/combat/cast_spell AddArmy: army::init 0x43d8b0, army::loadResources
-    // 0x43d9f0 through the view before this); isQuickCombat 0x46a4a0 is the hidden field.
+    // 0x43d9f0 through the view before this).
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden, set from its inputs at the start)
     if (b.field.hidden) return true;
     ResetLimitCreature(s, b);
     MarkEffect(b, r.side, r.index);
@@ -344,7 +336,8 @@ bool FizzleIn(CombatScreen& s, Battle& b, StackRef r) {
     const CombatLimits e = s.extent;
     s.ui->wm->SaveFizzleSourceX(e.minX, e.minY, e.Width(), e.Height());
     DrawFrame(s, b, false, false, false, 0, true, false);
-    s.ui->wm->FizzleForwardX(e.minX, e.minY, e.Width(), e.Height(), 75);
+    s.ui->wm->FizzleForwardX(e.minX, e.minY, e.Width(), e.Height(),
+                           mod::TurboDelay(75, ShownCombatSpeed(s)));  // SoD_SP's hook on the call 0x479bed
     return true;
 }
 
@@ -381,8 +374,7 @@ constexpr int32_t kShakeOffsets[15][2] = {{2, 2},   {4, 1},   {3, -2},  {0, -6},
 constexpr int32_t kImpactFrame = 5;
 
 int32_t SpeedTimes(const CombatScreen& s, double factor) {
-    const int32_t speed = s.prefs.speed;
-    const float mod = speed >= 0 && speed < 3 ? s.data.tables->speedMod[size_t(speed)] : 1.0f;
+    const float mod = CombatSpeedFactor(s).value_or(1.0f);
     return combat::Ftol(double(mod) * factor);
 }
 }  // namespace
@@ -441,8 +433,10 @@ bool EarthquakeBlast(CombatScreen& s, Battle& b, const std::array<int32_t, comba
             s.extent = CombatLimits{x - w / 2, y - h / 2, x - w / 2 + w - 1, y - h / 2 + h - 1};
             s.extent.Clip(kCombatAreaLimits);
             if (frame == kImpactFrame) damage(i);
-            SpriteDraw(*blast, ui.blend, 0, frame, 0, 0, s.extent.Width(), s.extent.Height(), ui.Screen(), x - w / 2,
-                       y - h / 2, false, true);
+            int toX = x - w / 2, toY = y - h / 2;
+            Bitmap16& surface = ui.wm->Surface(toX, toY);
+            SpriteDraw(*blast, ui.blend, 0, frame, 0, 0, s.extent.Width(), s.extent.Height(), surface, toX, toY, false,
+                       true);
             UpdateCombatArea(s, b, s.extent);
         }
         ui.DelayTil(until);

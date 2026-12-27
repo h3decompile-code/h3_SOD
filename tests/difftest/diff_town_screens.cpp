@@ -2,6 +2,8 @@
 // ours over the same game state (screen_stand.h), drawn into the stand's memory screens and compared pixel for pixel;
 // then the same synthetic mouse and key events run both windows modally and the screens, the update rectangles, the
 // message boxes and the results are compared again.
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,11 +12,18 @@
 #include <string>
 #include <vector>
 
+#include <windows.h>
+
 #include "difftest/h3m_stand.h"
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 #include "h3/game/town_data.h"
+#include "h3/content/text.h"
+#include "h3/map/game_memory.h"
+#include "h3/map/player_record.h"
+#include "h3/mod/hd_invite.h"
 #include "h3/ui/screens/castle_window.h"
 #include "h3/ui/screens/hall.h"
 #include "h3/ui/screens/mage_guild.h"
@@ -37,13 +46,36 @@ struct RefObject {
 };
 
 namespace mg {
-constexpr uint32_t kCtor = 0x5cc980, kDtor = 0x5ce150, kSetupMage = 0x5d6ef0;
-constexpr uint32_t kResCtor = 0x558ba0, kResDtor = 0x558e80, kResUpdate = 0x558f20;
-constexpr uint32_t kDrawWindow = 0x5ff020, kUpdateScreen = 0x602bd0;
+constexpr uistand::GogAddr kCtor = 0x5cc980, kDtor = 0x5ce150, kSetupMage = 0x5d6ef0;
+constexpr uistand::GogAddr kResCtor = 0x558ba0, kResDtor = 0x558e80, kResUpdate = 0x558f20;
+constexpr uistand::GogAddr kDrawWindow = 0x5ff020, kUpdateScreen = 0x602bd0;
 }  // namespace mg
 
+// The image's small resource bar of the hall and the fort. HD's hook (HD_SOD 0x0103ac30) makes its town bar by the
+// address the constructor returns to, so in the whole-picture tests it is entered as from the game's own call.
+void MakeTownBar(void* bar, void* window) {
+    if (!uistand::g_surface.picture) {
+        ref::CallThis<void*>(mg::kResCtor, bar, window, 1);
+        return;
+    }
+    const uint32_t after = 0x5d2c5b + 5;  // ENG: the hall's `call 0x558df0` (the fort's, 0x5d3a01, is treated alike)
+    static uint8_t* code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    uint8_t* p = code;
+    const auto put = [&](uint8_t op, uint32_t v) { *p++ = op, std::memcpy(p, &v, 4), p += 4; };
+    put(0x68, 1);                                    // push small
+    put(0x68, uint32_t(uintptr_t(window)));          // push window
+    put(0x68, after);                                // push the return address
+    put(0xb9, uint32_t(uintptr_t(bar)));             // mov ecx, bar
+    put(0xb8, uint32_t(ref::Addr(mg::kResCtor)));    // mov eax, the constructor
+    *p++ = 0xff, *p++ = 0xe0;                        // jmp eax
+    uint8_t* const back = p;
+    *p++ = 0xc3;                                     // ret
+    const uistand::BytePatch patch(after, uistand::Jump(after, back));
+    reinterpret_cast<void(__cdecl*)()>(code)();
+}
+
 namespace hl {
-constexpr uint32_t kCtor = 0x5c9be0, kDtor = 0x5cc910, kSetupCastle = 0x461190;
+constexpr uistand::GogAddr kCtor = 0x5c9be0, kDtor = 0x5cc910, kSetupCastle = 0x461190;
 }  // namespace hl
 
 h3::game::TownState RandomTown(std::mt19937& r, const h3::game::TownConstants& tc) {
@@ -76,8 +108,7 @@ void HeroArmy(std::mt19937& r, h3::game::HeroState& h, const scrstand::PortData&
 
 // The image's CRT rand state equals ours: one rand() on both sides.
 bool SameRng(h3::Random& rng) {
-    const int theirs = ref::CallCdecl<int>(ref::GogOf(0x61842c));
-    return theirs == rng.Next();
+    return rngtrace::SameRng(ref::Addr{0x61842c, 0}, rng);
 }
 
 void RandomGame(std::mt19937& r, scrstand::Screens& s) {
@@ -160,11 +191,20 @@ TEST(Diff_TownMageGuild) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     std::mt19937 r(5150);
-    int bad = 0, cases = 0, dialogs = 0, refused = 0;
+    int bad = 0, cases = 0, dialogs = 0, refused = 0, signedCases = 0, signedCompared = 0;
     const int n = test::Cases(400);
     for (int c = 0; c < n && bad < 8; ++c) {
         s.game.towns.assign(1, RandomTown(r, s.port.townConstants));
         RandomGame(r, s);
+        // TH-F14, a stream of its own: a hacked guild level's spell count 0x80..0xff, read with MOVSX (negative): no
+        // spell drawn on that level, and a click on its slots shows nothing.
+        static std::mt19937 signedCount(0x5ce4d6);
+        bool signedCase = false;
+        if (signedCount() % 4 == 0) {
+            s.game.towns[0].guildSpells[signedCount() % 5] = uint8_t(0x80 + signedCount() % 0x80);
+            signedCase = true;
+            ++signedCases;
+        }
         s.SyncGame();
         s.ViewTown(0);
         s.Reset(uint32_t(r()));
@@ -208,14 +248,17 @@ TEST(Diff_TownMageGuild) {
             ++refused;
             continue;
         }
+        signedCompared += signedCase;
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
     std::printf("  %d windows (%d not reproduced), %d message boxes\n", cases, refused, dialogs);
+    std::printf("  TH-F14: %d guild levels with a count 0x80..0xff (%d compared)\n", signedCases, signedCompared);
+    CHECK(signedCompared > 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
-constexpr uint32_t kDoTavern = 0x5d7ec0, kMapTavern = 0x6aaa48, kTavernHero = 0x6aa628;
+constexpr uistand::GogAddr kDoTavern = 0x5d7ec0, kMapTavern = 0x6aaa48, kTavernHero = 0x6aa628;
 
 // A tavern hero: a name (the default or random), level, class, portrait, a few artifacts on the body and in the
 // backpack (war machines are not counted).
@@ -241,6 +284,43 @@ h3::game::HeroState TavernHero(std::mt19937& r, int id, const scrstand::PortData
 }
 }  // namespace
 
+namespace {
+// HD's globals of the invitation (HD_SOD.dll: the list, its length, the one shown) against ours.
+std::string InvitationDifference() {
+    constexpr uint32_t kList = 0x119cd0, kCount = 0x119da8, kIndex = 0x114930;
+    const uint8_t* dll = reinterpret_cast<const uint8_t*>(GetModuleHandleA("HD_SOD.dll"));
+    if (!dll || !h3::mod::HdInviteOn()) return "";
+    const auto at = [dll](uint32_t rva) { return *reinterpret_cast<const int32_t*>(dll + rva); };
+    const h3::mod::HdInviteState& mine = h3::mod::HdInvite();
+    if (at(kIndex) != mine.index) return "the invited one " + std::to_string(at(kIndex)) + " vs " + std::to_string(mine.index);
+    if (at(kCount) != int32_t(mine.heroes.size())) return "heroes to invite " + std::to_string(at(kCount)) + " vs " + std::to_string(mine.heroes.size());
+    const int32_t* list = reinterpret_cast<const int32_t*>(uintptr_t(uint32_t(at(kList))));
+    return std::equal(mine.heroes.begin(), mine.heroes.end(), list) ? "" : "the list of heroes to invite";
+}
+}  // namespace
+
+namespace {
+// Our text of the invitation in the stand's language: HD's files there are the Russian ones.
+struct InvitationText {
+    explicit InvitationText(bool on) {
+        if (!on) return;
+        h3::content::TextStore& texts = h3::content::Texts();
+        texts.LoadFolder(h3::content::kCoreOwner, std::string(H3_REPO_DIR) + "/lang");
+        texts.SetLanguage("ru"), texts.SetGameLanguage("ru");
+    }
+    ~InvitationText() { h3::content::Texts() = saved; }
+    InvitationText(const InvitationText&) = delete;
+    InvitationText& operator=(const InvitationText&) = delete;
+    h3::content::TextStore saved = h3::content::Texts();
+};
+// SoD_SP's switch 3 of the map maker (0x100666d8 + 3: no invitation, the gates run the original window), on both sides.
+void SetNoInvitation(bool on) {
+    constexpr uint32_t kSwitch = 0x666d8 + uint32_t(h3::mod::kFeatureNoInvitation);
+    if (uint8_t* dll = reinterpret_cast<uint8_t*>(GetModuleHandleA("SoD_SP.dll"))) dll[kSwitch] = on;
+    h3::mod::SodSpSessionState().features[h3::mod::kFeatureNoInvitation] = on;
+}
+}  // namespace
+
 // The tavern (doTavern): the two offered heroes (or none), the rumour, the price, the hire button's state (gold, eight
 // heroes, a visitor in the town, the map's tavern, a current player other than the local human), then hovers (the
 // rollover line), the portraits (the hero's summary; a right click opens the hero's view), the thieves' guild, hiring
@@ -253,6 +333,18 @@ TEST(Diff_TownTavern) {
     st.SetGlobal(kTavernHero, 0);
     s.FillNewFrom(kDoTavern, kDoTavern + 0x3ea);  // the window's last hover and qualifier
     std::mt19937 r(2626);
+    std::mt19937 ri(0x5d74b0);
+    const InvitationText text(h3::mod::Current().hd.inviteHero);
+    // With an empty slot the invitation takes a class out of a player's record ("hero -1"): any one here.
+    int32_t noHeroClass = 0;
+    const h3::map::ScopedPlayerRecordSource records([&noHeroClass](int player, h3::map::PlayerRecordBytes& record) {
+        constexpr int64_t kHeroClass = 0x30;
+        const int64_t at = h3::map::GameMemory::HeroOffset(-1) + kHeroClass - h3::map::GameMemory::PlayerOffset(player);
+        record = {};
+        if (at >= 0 && at + 4 <= int64_t(record.size())) std::memcpy(record.data() + at, &noHeroClass, 4);
+        return true;
+    });
+    int views = 0, chosen = 0, withoutInvitation = 0, hotSeats = 0;
     int bad = 0, cases = 0, hires = 0, dialogs = 0, refused = 0;
     const int n = test::Cases(400);
     for (int c = 0; c < n && bad < 8; ++c) {
@@ -281,6 +373,29 @@ TEST(Diff_TownTavern) {
         const bool localHumanCurrent = current == local || (g.players[size_t(current)].human && s.world.playerIsLocal[size_t(current)]);
         if (!localHumanCurrent && lp.tavernHeroes[0] == -1) lp.tavernHeroes[1] = -1;
         g.rumour.text = r() % 2 ? "" : herotest::RandomText(r, 120);
+        // HD's invitation (the HD stand's runs with the option; random numbers of its own): who is free and may be hired.
+        const bool invites = h3::mod::Current().hd.inviteHero;
+        const bool switchedOff = invites && h3::mod::SodSpLoaded() && ri() % 6 == 0;
+        withoutInvitation += switchedOff;
+        const bool hotSeat = invites && ri() % 8 == 0;
+        hotSeats += hotSeat;
+        if (invites) {
+            SetNoInvitation(switchedOff);
+            noHeroClass = int32_t(ri() % 20);
+            const int free = Between(ri, 1, 40);
+            for (int id = 0; id < h3::game::kHeroCount; ++id) {
+                g.map.scenario.heroOwner[size_t(id)] = int(ri() % 40) < free ? 0xff : uint8_t(ri() % 8);
+                g.map.scenario.heroMayBeHiredBy[size_t(id)] = ri() % 4 ? 0xff : ri() % 256;
+                h3::game::HeroState& h = g.heroes[size_t(id)];
+                if (id != lp.tavernHeroes[0] && id != lp.tavernHeroes[1]) h = TavernHero(ri, id, s.port);
+                h.picture = uint8_t(id);
+                for (int k = 0; k < h3::game::kArmySlotCount; ++k) {
+                    const bool there = ri() % 2;
+                    h.armyTypes[k] = there ? int32_t(ri() % 118) : -1;
+                    h.armyCounts[k] = there ? Between(ri, 1, 60) : 0;
+                }
+            }
+        }
         g.towns.assign(1, h3::game::TownState{});
         g.towns[0].visitingHero = r() % 3 == 0 ? int32_t(r() % 156) : -1;
         const bool mapTavern = r() % 4 == 0;
@@ -316,9 +431,37 @@ TEST(Diff_TownTavern) {
                 s.Post(m);
             }
         }
+        for (int i = invites ? Between(ri, 5, 30) : 0; i > 0; --i) {
+            static const Rect kInvite[] = {{214, 427, 48, 32}, {201, 431, 11, 24}, {264, 431, 11, 24}, {121, 427, 74, 32},
+                                           {72, 299, 58, 64},  {162, 299, 58, 64}};
+            const int at = int(ri() % 10);
+            const Rect& t = kInvite[at < 6 ? at : 1 + at % 2];
+            Message m;
+            m.codeX = m.mouseX = ox + t.x + Between(ri, 0, t.w - 1);
+            m.codeY = m.mouseY = oy + t.y + Between(ri, 0, t.h - 1);
+            const int kind = int(ri() % 8);
+            if (kind == 0) {
+                m.codeX = ri() % 2 ? 1 : -1;
+                m.codeY = 0;
+                m.id = kMsgHdWheel;
+                s.Post(m);
+                continue;
+            }
+            m.id = kMsgMouseMove;
+            s.Post(m);
+            if (kind == 1) continue;
+            const bool right = t.x == 214 || kind == 2;
+            m.id = right ? kMsgRightDown : kMsgLeftDown;
+            s.Post(m);
+            m.id = right ? kMsgRightUp : kMsgLeftUp;
+            s.Post(m);
+        }
         s.escapeWhenDone = true;
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
+        uint32_t& protocol = uistand::At<uint32_t>(ref::Addr{0x698a40, 0});  // 3: the hot seat (mod::MultiplayerProbe)
+        const uint32_t protocolBefore = protocol;
+        if (hotSeat) protocol = 3;
         const bool theirs = ref::CallFast<uint8_t>(kDoTavern) != 0;
         uistand::g_clock = clock0;
         int tavernHero = -1;
@@ -327,6 +470,13 @@ TEST(Diff_TownTavern) {
         hires += theirs;
         std::string d = s.Compare();
         if (d.empty() && theirs != ours) d = "hire " + std::to_string(theirs) + " vs " + std::to_string(ours);
+        if (invites) {
+            for (const std::string& call : s.refCalls) views += call.find("heroView") == 0;
+            chosen += h3::mod::HdInviteOn() && h3::mod::HdInvite().Chosen() >= 0;
+            if (d.empty()) d = InvitationDifference();
+            SetNoInvitation(false);
+            protocol = protocolBefore;
+        }
         const uint32_t refHero = uistand::At<uint32_t>(kTavernHero);
         if (d.empty() && refHero != (tavernHero < 0 ? 0u : uint32_t(uintptr_t(s.RefHero(tavernHero)))))
             d = "the tavern hero";
@@ -339,6 +489,11 @@ TEST(Diff_TownTavern) {
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
     std::printf("  %d taverns (%d not reproduced), %d hires, %d message boxes\n", cases, refused, hires, dialogs);
+    if (h3::mod::Current().hd.inviteHero) {
+        std::printf("  the invitation: %d heroes chosen, %d hero screens; %d taverns with the map maker's switch, %d in the "
+                    "hot seat\n", chosen, views, withoutInvitation, hotSeats);
+        if (h3::mod::HdInviteOn()) CHECK(chosen > 0 && views > 0);
+    }
     CHECK_EQ(bad, 0);
 }
 
@@ -406,14 +561,14 @@ TEST(Diff_TownHall) {
         ref::CallThis<void*>(hl::kCtor, rw.p(), int(g.towns[0].type));
         scrstand::Put32(s.refTownManager.data() + 0x1bc, uint32_t(uintptr_t(rw.p())));
         ref::CallThis<void>(hl::kSetupCastle, static_cast<void*>(s.refTownManager.data()), rw.p(), 0);
-        ref::CallThis<void*>(mg::kResCtor, rres.p(), rw.p(), 1);
+        MakeTownBar(rres.p(), rw.p());
         ref::CallThis<void>(mg::kResUpdate, rres.p(), 1, 0);
         ref::CallThis<void>(mg::kDrawWindow, rw.p(), 1, kAllWidgetsLow, kAllWidgetsHigh);
         ref::CallThis<void>(mg::kUpdateScreen, static_cast<void*>(s.st.refWm), 0, 0, 800, 600);
 
         auto mine = std::make_unique<HallWindow>(s.world, state, g.towns[0].type);
         SetupCastle(s.world, state, *mine);
-        auto bank = std::make_unique<ResourceDisplay>(s.world, mine.get(), true);
+        auto bank = std::make_unique<ResourceDisplay>(s.world, mine.get(), true, ResourceDisplay::HdBar::kTown);
         bank->Update(true, false);
         mine->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
         s.st.wm->UpdateScreen();
@@ -472,8 +627,34 @@ TEST(Diff_TownHall) {
 
 namespace {
 namespace rc {  // GOG addresses
-constexpr uint32_t kTownCtor = 0x551560, kDoDialog = 0x4b0a10;
+constexpr uistand::GogAddr kTownCtor = 0x551560, kDoDialog = 0x4b0a10;
+constexpr uistand::GogAddr kRemoteOn = 0x69954c, kDPlayPtr = 0x69d808;  // g_remoteOn, g_dPlay (getNetMsgHandler: +0xf0)
 }  // namespace rc
+
+// TH-F11 / TH-F12: a network session's message handler on both sides. Each side counts its checkHandleNet calls; from
+// call `abortAt` on a message is received and getAbortPopupMsg() is set (a peer's popup-abort message waits).
+struct FakeNetQueue {
+    int calls = 0;
+    int abortAt = 0x7fffffff;
+};
+FakeNetQueue g_refNet, g_myNet;
+void __fastcall RefCheckHandleNet(void*, void*, uint32_t, uint8_t* received) {
+    if (++g_refNet.calls >= g_refNet.abortAt && received) *received = 1;
+}
+void* __fastcall RefAbortPopupMsg(void*, void*) { return g_refNet.calls >= g_refNet.abortAt ? &g_refNet : nullptr; }
+// CNetMsgHandler's vtable as recruitUnit::main calls it (GOG 0x550999 [edx+4] checkHandleNet, 0x5509a7 [edx+8]
+// getAbortPopupMsg).
+void* g_refNetVtable[4] = {nullptr, reinterpret_cast<void*>(&RefCheckHandleNet),
+                           reinterpret_cast<void*>(&RefAbortPopupMsg), nullptr};
+class FakeNetPump : public NetPopupPump {
+public:
+    uint8_t inPopup = 0;
+    uint8_t& InPopup() override { return inPopup; }
+    void CheckHandleNet(uint8_t, uint8_t* received) override {
+        if (++g_myNet.calls >= g_myNet.abortAt && received) *received = 1;
+    }
+    bool AbortPopupMsg() override { return g_myNet.calls >= g_myNet.abortAt; }
+};
 }  // namespace
 
 // The dwelling's right-click window (quickViewRecruit(creature, &count) 0x551780 with TRecruitQuickWindow and
@@ -518,7 +699,7 @@ TEST(Diff_TownQuickRecruit) {
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
         int16_t refCount = count;
-        ref::CallFast<void>(0x551780, creature, static_cast<void*>(&refCount));
+        ref::CallFast<void>(uistand::ImageAddress(0x551780), creature, static_cast<void*>(&refCount));
         uistand::g_clock = clock0;
         QuickViewRecruit(s.world, creature, count);
         s.escapeAlsoRightUp = false;
@@ -548,7 +729,7 @@ TEST(Diff_TownQuickRecruit) {
         s.escapeAlsoRightUp = true;
         int16_t refCount = int16_t(5 + k), count = refCount;
         const uint32_t fault = throwcatch::CallGuarded(
-            [&] { ref::CallFast<void>(0x551780, -2, static_cast<void*>(&refCount)); });
+            [&] { ref::CallFast<void>(uistand::ImageAddress(0x551780), -2, static_cast<void*>(&refCount)); });
         s.world.refused = false;
         QuickViewRecruit(s.world, -2, count);
         s.escapeAlsoRightUp = false;
@@ -570,16 +751,33 @@ TEST(Diff_TownQuickRecruit) {
 // player: view only), the current player's resources; then hovers, the slider, the quantity line (typed digits read
 // back by a click), the maximum button, accepting (joining, a full garrison) and cancelling, with the creatures'
 // animation on the game's rand. The creature window (clicking the selected creature) is not opened.
+namespace {
+// TH-T6: the image's kbChangeMenu (fastcall menu) recorded with the blits so far, as UiStandHost records ours.
+std::vector<std::string> g_refMenus, g_myMenus;
+void __fastcall RefKbChangeMenu(uint32_t) {
+    if (uistand::Stand* st = uistand::Current()) g_refMenus.push_back("menu " + std::to_string(st->refBlits.size()));
+}
+}  // namespace
+
 TEST(Diff_TownRecruitWindow) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
+    s.st.Patch(uistand::ImageAddress(0x4f8180), uistand::Jump(uistand::ImageAddress(0x4f8180), reinterpret_cast<const void*>(&RefKbChangeMenu)));
+    s.st.host.effects = &g_myMenus;
+    struct MenusOff {
+        scrstand::Screens& s;
+        ~MenusOff() { s.st.host.effects = nullptr; }
+    } menusOff{s};
+    int menuChanges = 0;
     std::mt19937 r(5757);
     h3::Random rng;
     s.st.ui.rng = &rng;
     std::vector<uint8_t> exec(0x100, 0);
     int bad = 0, cases = 0, dialogs = 0, bought = 0, refused = 0, negatives = 0;
+    std::array<int, 3> netKinds{}, netCompared{};
     const int n = test::Cases(400);
     for (int c = 0; c < n && bad < 8; ++c) {
+        std::string netDiff;
         h3::map::NewMapGame& g = s.game;
         g.players = {};
         g.playerTowns = {};
@@ -603,13 +801,27 @@ TEST(Diff_TownRecruitWindow) {
         s.world.playerIsLocal = {};
         s.world.playerIsLocal[size_t(local)] = 1;
         g.players[size_t(local)].human = 1;
-        s.SetPlayers(local, local, local);
+        // TH-F11 / TH-F12 (a stream of its own): one window in four in a network game. Kind 1: another machine's human
+        // is the current player (update() disables accept, maximum and the slider; no message arrives). Kind 2: the
+        // local player's turn, and a peer's popup-abort message arrives on the 1st..3rd checkHandleNet (main() ends
+        // the dialog as on the timeout, before a purchase).
+        static std::mt19937 netStream(0x5509ce);
+        const int netKind = netStream() % 4 == 0 ? int(1 + netStream() % 2) : 0;
+        int current = local;
+        if (netKind == 1) {
+            current = int((local + 1 + netStream() % 7) % 8);
+            g.players[size_t(current)].human = 1;
+        }
+        g_refNet = g_myNet = FakeNetQueue{};
+        if (netKind == 2) g_refNet.abortAt = g_myNet.abortAt = Between(netStream, 1, 3);
+        ++netKinds[netKind];
+        s.SetPlayers(local, local, current);
         s.SyncGame();
         s.ViewTown(0);
         s.Reset(uint32_t(r()));
         const int dwelling = int(r() % 14);
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(0x61841f), seed);
+        ref::CallCdecl<void>(ref::Addr{0x61841f, 0}, seed);
         rng.Seed(seed);
 
         h3::map::OwnedArtifactContext art;
@@ -626,7 +838,8 @@ TEST(Diff_TownRecruitWindow) {
         rw.creatures = &s.port.db.creatures;
         rw.tables = &s.port.heroTables;
         rw.localPlayer = local;
-        rw.currentPlayer = local;
+        rw.currentPlayer = current;
+        rw.watchPlayer = s.world.watchPlayer;
         rw.artifacts = &art;
         rw.rng = &rng;
 
@@ -734,14 +947,44 @@ TEST(Diff_TownRecruitWindow) {
         s.escapeWhenDone = true;
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
+        g_refMenus.clear();
+        g_myMenus.clear();
         std::vector<uint8_t> unit(0x200, 0);
+        alignas(4) static uint8_t refHandler[0x10], refDPlay[0x100];
+        std::memset(refHandler, 0, sizeof refHandler);
+        std::memset(refDPlay, 0, sizeof refDPlay);
+        scrstand::Put32(refHandler, uint32_t(uintptr_t(g_refNetVtable)));
+        scrstand::Put32(refDPlay + 0xf0, uint32_t(uintptr_t(refHandler)));
+        const uint32_t savedDPlay = uistand::At<uint32_t>(rc::kDPlayPtr);
+        if (netKind) {
+            uistand::At<uint32_t>(rc::kRemoteOn) = 1;
+            uistand::At<uint32_t>(rc::kDPlayPtr) = uint32_t(uintptr_t(refDPlay));
+        }
         ref::CallThis<void*>(rc::kTownCtor, static_cast<void*>(unit.data()), static_cast<void*>(s.RefTown(0)), dwelling, 1);
         std::memset(exec.data(), 0, exec.size());
         ref::CallThis<int>(rc::kDoDialog, static_cast<void*>(exec.data()), static_cast<void*>(unit.data()));
+        uistand::At<uint32_t>(rc::kRemoteOn) = 0;
+        uistand::At<uint32_t>(rc::kDPlayPtr) = savedDPlay;
         uistand::g_clock = clock0;
+        FakeNetPump myPump;
+        s.world.remoteOn = netKind != 0;
+        s.world.netPump = netKind ? &myPump : nullptr;
         RunTownRecruit(s.world, rw, 0, dwelling, 1);
+        s.world.remoteOn = false;
+        s.world.netPump = nullptr;
+        if (netKind && g_refNet.calls != g_myNet.calls)
+            netDiff = "checkHandleNet calls " + std::to_string(g_refNet.calls) + "/" + std::to_string(g_myNet.calls);
         dialogs += int(s.refDialogs.size());
-        std::string d = s.Compare();
+        std::string d = netDiff + s.Compare();
+        // (UiStandHost records its pollSound calls into the same list: only the menu changes are compared here.)
+        g_myMenus.erase(std::remove_if(g_myMenus.begin(), g_myMenus.end(),
+                                       [](const std::string& e) { return e.rfind("menu", 0) != 0; }),
+                        g_myMenus.end());
+        if (d.empty() && (scrstand::Screens::pictures ? g_refMenus.size() != g_myMenus.size()  // (HD blits otherwise)
+                                                      : g_refMenus != g_myMenus))
+            d = "kbChangeMenu " + (g_refMenus.empty() ? std::string("-") : g_refMenus[0]) + " / " +
+                (g_myMenus.empty() ? std::string("-") : g_myMenus[0]);
+        menuChanges += int(g_myMenus.size());
         if (d.empty()) d = s.CompareHeroes();
         if (d.empty()) {
             h3::game::TownState back;
@@ -764,17 +1007,23 @@ TEST(Diff_TownRecruitWindow) {
             ++refused;
             continue;
         }
+        ++netCompared[size_t(netKind)];
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
     s.st.ui.rng = nullptr;
+    std::printf("  TH-F11/F12: %d / %d network windows (another machine's turn / an abort message), %d / %d compared\n",
+                netKinds[1], netKinds[2], netCompared[1], netCompared[2]);
+    CHECK(netCompared[1] > 0 && netCompared[2] > 0);
     std::printf("  %d dialogs (%d not reproduced), %d message boxes, %d with creatures bought\n", cases, refused, dialogs, bought);
     std::printf("  %d negative quantities typed (uitest14)\n", negatives);
+    std::printf("  TH-T6: %d menu changes compared with their place among the blits\n", menuChanges);
+    CHECK(menuChanges > 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
 namespace ct {  // GOG addresses
-constexpr uint32_t kCtor = 0x5d86f0, kDtor = 0x5dcb80, kSetupWell = 0x5dd390, kExecutive = 0x699500;
+constexpr uistand::GogAddr kCtor = 0x5d86f0, kDtor = 0x5dcb80, kSetupWell = 0x5dd390, kExecutive = 0x699500;
 }  // namespace ct
 }  // namespace
 
@@ -881,7 +1130,7 @@ TEST(Diff_TownCastle) {
         scrstand::Put32(s.refTownManager.data() + 0x198, uint32_t(-1));
         std::memset(s.refTownManager.data() + 0x1cc, 0, 7);
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(0x61841f), seed);
+        ref::CallCdecl<void>(ref::Addr{0x61841f, 0}, seed);
         rng.Seed(seed);
         if (town.portalCreature != -1) ++portals;
 
@@ -900,6 +1149,7 @@ TEST(Diff_TownCastle) {
         rw.tables = &s.port.heroTables;
         rw.localPlayer = local;
         rw.currentPlayer = local;
+        rw.watchPlayer = s.world.watchPlayer;
         rw.artifacts = &art;
         rw.rng = &rng;
 
@@ -977,7 +1227,7 @@ TEST(Diff_TownCastle) {
             const uint32_t fault = throwcatch::CallGuarded([&] {
                 ref::CallThis<void*>(ct::kCtor, rwin.p());
                 ref::CallThis<void>(ct::kSetupWell, static_cast<void*>(s.refTownManager.data()), rwin.p());
-                ref::CallThis<void*>(mg::kResCtor, rres.p(), rwin.p(), 1);
+                MakeTownBar(rres.p(), rwin.p());
                 scrstand::Put32(static_cast<uint8_t*>(rwin.p()) + 0x64, uint32_t(uintptr_t(rres.p())));
                 ref::CallThis<void>(mg::kResUpdate, rres.p(), 1, 0);
                 ref::CallThis<void>(mg::kDrawWindow, rwin.p(), 1, kAllWidgetsLow, kAllWidgetsHigh);
@@ -999,7 +1249,7 @@ TEST(Diff_TownCastle) {
         RefObject rwin(0x100), rres(0x100);
         ref::CallThis<void*>(ct::kCtor, rwin.p());
         ref::CallThis<void>(ct::kSetupWell, static_cast<void*>(s.refTownManager.data()), rwin.p());
-        ref::CallThis<void*>(mg::kResCtor, rres.p(), rwin.p(), 1);
+        MakeTownBar(rres.p(), rwin.p());
         scrstand::Put32(static_cast<uint8_t*>(rwin.p()) + 0x64, uint32_t(uintptr_t(rres.p())));
         ref::CallThis<void>(mg::kResUpdate, rres.p(), 1, 0);
         ref::CallThis<void>(mg::kDrawWindow, rwin.p(), 1, kAllWidgetsLow, kAllWidgetsHigh);
@@ -1013,7 +1263,7 @@ TEST(Diff_TownCastle) {
         {
             CastleWindow mine(s.world, state, rw);
             SetupWell(s.world, state, mine);
-            ResourceDisplay bank(s.world, &mine, true);
+            ResourceDisplay bank(s.world, &mine, true, ResourceDisplay::HdBar::kTown);
             mine.bank = &bank;
             bank.Update(true, false);
             mine.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
@@ -1110,10 +1360,10 @@ TEST(Diff_Uitest21_PortalTypes) {
         int16_t refCount = int16_t(3 + k), count = refCount;
         std::vector<uint8_t> unit(0x200, 0);
         const uint32_t fault = throwcatch::CallGuarded([&] {
-            ref::CallThis<void*>(0x551350, static_cast<void*>(unit.data()), static_cast<void*>(army), 1, 555,
+            ref::CallThis<void*>(uistand::ImageAddress(0x551350), static_cast<void*>(unit.data()), static_cast<void*>(army), 1, 555,
                                  static_cast<void*>(&refCount), -1, static_cast<void*>(nullptr), -1,
                                  static_cast<void*>(nullptr), -1, static_cast<void*>(nullptr));
-            ref::CallThis<int>(0x54fea0, static_cast<void*>(unit.data()), 0);
+            ref::CallThis<int>(uistand::ImageAddress(0x54fea0), static_cast<void*>(unit.data()), 0);
         });
         ++probes;
         faults += fault != 0;
@@ -1125,6 +1375,7 @@ TEST(Diff_Uitest21_PortalTypes) {
         rw.tables = &s.port.heroTables;
         rw.localPlayer = local;
         rw.currentPlayer = local;
+        rw.watchPlayer = s.world.watchPlayer;
         int32_t mine[14];
         for (int i = 0; i < 7; ++i) mine[i] = -1, mine[7 + i] = 0;
         s.world.refused = false;
@@ -1149,29 +1400,30 @@ TEST(Diff_Uitest21_PortalTypes) {
         std::vector<uint8_t> unit(0x200, 0);
         int stage = 0;
         const uint32_t fault = throwcatch::CallGuarded([&] {
-            ref::CallThis<void*>(0x551350, static_cast<void*>(unit.data()), static_cast<void*>(army), 0, type,
+            ref::CallThis<void*>(uistand::ImageAddress(0x551350), static_cast<void*>(unit.data()), static_cast<void*>(army), 0, type,
                                  static_cast<void*>(&refCount), -1, static_cast<void*>(nullptr), -1,
                                  static_cast<void*>(nullptr), -1, static_cast<void*>(nullptr));
             stage = 1;
-            ref::CallThis<int>(0x54fea0, static_cast<void*>(unit.data()), 0);
+            ref::CallThis<int>(uistand::ImageAddress(0x54fea0), static_cast<void*>(unit.data()), 0);
             stage = 2;
-            ref::CallThis<void>(0x5502d0, static_cast<void*>(unit.data()));  // recruitUnit::close
+            ref::CallThis<void>(uistand::ImageAddress(0x5502d0), static_cast<void*>(unit.data()));  // recruitUnit::close
             stage = 3;
         });
         std::printf("  uitest21 pcx row %d: stage %d, image fault %08x at %08x\n", type, stage, fault,
-                    throwcatch::g_faultAt);
+                    throwcatch::g_faultAt);
+
         // With a hero (an adventure dwelling's recruitUnit(hero, ...) GOG 0x551460): the war-machine rows read its
         // artifacts instead of NULL's. A blank record (every slot -1).
         std::vector<uint8_t> heroRec(0x500, 0xff);
         int heroStage = 0;
         const uint32_t heroFault = throwcatch::CallGuarded([&] {
-            ref::CallThis<void*>(0x551460, static_cast<void*>(unit.data()), static_cast<void*>(heroRec.data()), type,
+            ref::CallThis<void*>(uistand::ImageAddress(0x551460), static_cast<void*>(unit.data()), static_cast<void*>(heroRec.data()), type,
                                  static_cast<void*>(&refCount), -1, static_cast<void*>(nullptr), -1,
                                  static_cast<void*>(nullptr), -1, static_cast<void*>(nullptr));
             heroStage = 1;
-            ref::CallThis<int>(0x54fea0, static_cast<void*>(unit.data()), 0);
+            ref::CallThis<int>(uistand::ImageAddress(0x54fea0), static_cast<void*>(unit.data()), 0);
             heroStage = 2;
-            ref::CallThis<void>(0x5502d0, static_cast<void*>(unit.data()));
+            ref::CallThis<void>(uistand::ImageAddress(0x5502d0), static_cast<void*>(unit.data()));
             heroStage = 3;
         });
         std::printf("    with a hero: stage %d, image fault %08x at %08x\n", heroStage, heroFault, throwcatch::g_faultAt);

@@ -44,6 +44,10 @@ struct ArtifactEffect {
 };
 using ArtifactEffects = std::array<std::vector<ArtifactEffect>, game::kArtifactCount>;
 
+// The refusal note (h3::refusal::NoteWhat) of a dwelling creature past the creature table: a hacked town type's row
+// names it and the original reads the heap past its traits array (AI-22: a policy refusal when the image returns).
+inline constexpr char kAiCreaturePastTable[] = "adv/ai_artifact: a dwelling creature past the creature table (heap)";
+
 constexpr uint32_t kArtifactEffectDefinitionsEng = 0x63ac7c, kArtifactEffectDefinitionsRus = 0x639c5c;
 constexpr size_t kArtifactEffectDefinitionCount = 637;
 // initializeArtifactEffects: while the stream's word is not negative it is an artifact whose vector is cleared, then
@@ -85,13 +89,21 @@ struct AiArtifactWorld {
     // The magic ground under a hero (hero::getSpecialTerrain, read by type_spellvalue). Empty: -1 for a hero at
     // (-1, -1, -1), not reproduced for any other position.
     std::function<std::optional<int32_t>(const game::HeroState&)> magicTerrain;
+    // The whole dword aiGetValueOfArtifact got as `equipped` (EDX: DL the flag, the upper bytes the caller's stale
+    // register), which the Cloak of the Undead King takes as its creature for a Necromancy byte past 0..3 (0x433455).
+    // Known only for aiGetEquipValue's first call after a slot loop that left EDX small (AiEquipValue sets it for that
+    // call); nullopt: unknown (refused there). BT-Q8-6, QR-Q8-2.
+    mutable std::optional<int32_t> equippedDword;
+    // OORR-Q7-10: a byte of playerData p for a player outside 0..7 (an ownerless hero of a hacked save: m_players[owner]
+    // unchecked), as map::OverlaidPlayer reads it over the game object. Unset or nullopt: refused.
+    std::function<std::optional<uint8_t>(int32_t player, uint32_t off)> overlaidPlayerByte;
 };
 
 // armyGroup::getAIValue of a hero's army: the sum of AI value * count of the slots with a creature (wrapping).
 // nullopt: a type past the creatures.
 std::optional<int32_t> HeroArmyAiValue(const game::HeroState& h, const combat::CombatContext& c);
 
-// aiGetSpellValue(hero, spell): 0 without power to cast; the raw spell value, and for a damage spell (flags 0x38000)
+// aiGetSpellValue GOG 0x527640 (hero, spell): 0 without power to cast; the raw spell value, and for a damage spell (flags 0x38000)
 // what it adds over the best damage spell of those classes (1 when that is at least as good). nullopt: not
 // reproduced.
 std::optional<int32_t> AiSpellValue(const game::HeroState& h, int32_t spell, const AiArtifactWorld& w);

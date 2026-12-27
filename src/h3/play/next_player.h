@@ -22,6 +22,7 @@
 // A local human's windows are recorded: normalDialog in AiTurnHooks::dialogs (the formatted text and its arguments),
 // extendedDialog through TurnHooks::extended (the text and the rewards).
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <optional>
 #include <string>
@@ -74,12 +75,26 @@ struct RewardDialog {
 };
 
 struct TurnHooks {
-    std::function<void(const RewardDialog&)> extended;  // extendedDialog of a local human (recorded)
+    std::function<void(const RewardDialog&)> extended;  // extendedDialog GOG 0x4f7690 of a local human (recorded)
     // giveTimeEventReward's m_advWindow->updateResourceDisplay(1, 1) before a local human's extendedDialog.
     std::function<void()> resourceDisplay;
+    // mouseManager::setPointer GOG 0x50cca0 (frame, DEFAULT_SET): nextPlayer's computer arm (2) and doNewTurn's new
+    // week message (0) (ADV-F44). Unset: nothing.
+    std::function<void(int32_t frame)> defaultPointer;
+    // doNewTurn's new week message: g_advManager->m_advWindow->setBackgroundAnimation(1) before the normalDialog and
+    // (0) after it (inlined: the window's m_animateInBackground +0x6c, 0x4ccdab / 0x4ccdbc; the window is not checked),
+    // so normalDialogHandler's animateBottomView(1) runs the bottom view's animation while the box waits. Unset: nothing.
+    std::function<void(uint8_t on)> backgroundAnimation;
     // doNewTurn's screen part for a local human after the events (h3_game): updateResourceDisplay, setInitialMapOrigin,
     // redrawAdvScreen(0, 0), overrideBottomView(BOTTOM_VIEW_1, -1), updBottomView(1, 1, 0), the screen's update.
-    std::function<void()> newTurnScreen;
+    // context: the turn's hero context, for setInitialMapOrigin's mobilizeCurrHero(0, 0, 0).
+    std::function<void(adv::HeroContextWorld& context)> newTurnScreen;
+    // doNewTurn's re-test of isLocalHuman after its checks, set before newTurnScreen: false when checkEndGame banished
+    // this machine's human in a network game and g_currentPlayer moved to a remote seat (m_playSounds stays as it was).
+    bool newTurnLocalHuman = true;
+    // nextPlayer's end for a local human: advManager::forceNewHover GOG 0x419570 (the pointer and the rollover line of
+    // the cell under the pointer). Unset: nothing.
+    std::function<void()> forceNewHover;
     std::function<void(int32_t player)> autosave;      // game::saveGame(autosave name) at a local human's turn end
     // g_turnDuration.clear (GOG 0x557d60) at a local human's turn end and .start (GOG 0x557d90) before a local
     // human's doNewTurn (h3/adv/turn_duration.h; the real-time timer lives with the screen). Unset: not modelled.
@@ -114,6 +129,15 @@ struct TurnHooks {
     // box (the text and the next player; called only when the blackout applies). Unset: no screen, the message box
     // recorded (AiTurnHooks::dialogs).
     std::function<void()> showComputerScreen, cancelComputerScreen;
+    // nextPlayer's menus and input (L2B-B03): setNoDialogMenus GOG 0x4f81e0 (0 in the computer's arm after the AI
+    // music, 1 first in a local human's arm) and inputManager::flush GOG 0x4ec570 right after the 1 (the keys and
+    // clicks queued during the computers' turns or the previous human's are dropped). Unset: nothing.
+    std::function<void(int32_t on)> noDialogMenus;
+    // doNewTurn's advManager::checkDimNextHeroBut GOG 0x419450 after the new context (every player; the button is
+    // enabled only for the local human with a mobile hero: playerData::hasMobileHero over `hc`). Unset: nothing
+    // (L2B-B02).
+    std::function<void(adv::HeroContextWorld& hc)> nextHeroButton;
+    std::function<void()> flushInput;
     std::function<void(const std::string& text, int32_t player)> waitForPlayer;
     const char* failed = nullptr;                      // the step not reproduced
     int timeEvents = 0, townEvents = 0, messages = 0;  // counted: the events given, the new turn's messages
@@ -135,6 +159,21 @@ int32_t FirstHuman(const model::Game& g);
 // records (their +0x04 byte is the player).
 void ClearEventRecords(map::NewMapGame& g, int32_t player);
 
+// formatString GOG 0x50c600: vsprintf into its function-static char[512] at 0x6996cc. A text of 512 characters or more
+// writes its tail and terminator past the buffer, over the bss after it (from 0x6998e0 the monsters' animation frame
+// table): memory the port does not model - nullopt (refused, L2B-B04). A town event's reward text can get there with a
+// hacked map's long town name, or many long building names.
+constexpr int kFormatStringBuffer = 512;
+template <class... A>
+std::optional<std::string> FormatString(const std::string& format, A... args) {
+    const int n = std::snprintf(nullptr, 0, format.c_str(), args...);
+    if (n < 0 || n >= kFormatStringBuffer) return std::nullopt;
+    std::string s(size_t(n) + 1, char(0));
+    std::snprintf(s.data(), s.size(), format.c_str(), args...);
+    s.resize(size_t(n));
+    return s;
+}
+
 // game::setupFirstPlayer: the first human player (0..7) becomes the current one and the map is seen as the local
 // player's (getLocalPlayerGamePos); false when there is no human (the original then points at playerData[8]).
 // playerTurn: g_playerTurn GOG 0x69d810 (the session's; null: not kept), set to that player.
@@ -152,6 +191,9 @@ std::optional<std::string> RecordTurnText(GameState& st, const TurnData& data, A
 // advManager::open GOG 0x406fd0's computer arm: game::turnOnAIMusic GOG 0x4c6f80 (startAITheme's random(1, 3), the
 // sound manager's m_playSounds 0) when the game opens on a player not a local human.
 void TurnOnAiMusicAtOpen(map::NewMapGame& g);
+// advManager::startLocalPlayerTurn GOG 0x419e00's network arm (0x419fa8): startAITheme GOG 0x4c6f40 alone (random(1, 3)
+// on the game's generator and the theme; the caller sets m_playSounds around it).
+void StartLocalTurnAiTheme(map::NewMapGame& g);
 
 // oldmain's start of a game (GOG 0x4ee3e0, its runGame arm for NEW_GAME and RESTART or g_runStartEventsOnEntry):
 // game::checkForTimeEvent 0x4cd910 and checkForTownEvent 0x4cda10 for st.currentPlayer - the first turn of a new game

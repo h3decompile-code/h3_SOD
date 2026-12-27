@@ -6,8 +6,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <array>
+#include <memory>
 
 #include "difftest/ai_move_stand.h"
+#include "difftest/ui_stand.h"
+#include "h3/map/overlaid_player.h"
+#include "h3/mod/options.h"
 #include "h3/ui/screens/screen.h"
 
 namespace e2ehuman {
@@ -26,6 +30,28 @@ constexpr ref::Addr kComputerScreen = {0x4ca270, 0};   // thiscall game::showCom
 constexpr ref::Addr kFlush = {0x4ec640, 0};            // thiscall inputManager::flush()
 constexpr ref::Addr kInitialOrigin = {0x4198f0, 0};    // thiscall advManager::setInitialMapOrigin()
 constexpr ref::Addr kDimNextHero = {0x4193b0, 0};      // thiscall advManager::checkDimNextHeroBut()
+constexpr ref::Addr kProcessSearch = {0x40ebf0, 0};     // thiscall advManager::processSearch(x, y, z)
+constexpr ref::Addr kWidgetSetStatus = {0x5ff490, 0}, kWidgetClearStatus = {0x5ff520, 0};  // thiscall heroWindow::
+constexpr uint32_t kDigDimClear = 0x578, kDigDimSet = 0x589;  // processSearch's inline checkDimNextHeroBut
+constexpr int32_t kNextHeroButton = 11;
+constexpr ref::Addr kIsLocalHuman = {0x4baa40, 0};   // thiscall playerData::isLocalHuman()
+constexpr ref::Addr kHasMobileHero = {0x4ba850, 0};  // thiscall playerData::hasMobileHero()
+// checkDimNextHeroBut's test on g_currentPlayer, logged as 1 (the button enabled) or 0 (dimmed).
+void __fastcall ImgDimNextHero(void*) {
+    void* player = aiturn::ImageCurrentPlayer();
+    const bool enabled = ref::CallThis<uint8_t>(kIsLocalHuman, player) != 0 &&
+                         ref::CallThis<uint8_t>(kHasMobileHero, player) != 0;
+    aiturn::g_imageSide.log.push_back({aiturn::kLogDimNextHero, enabled ? 1 : 0, 0, 0, 0, 0});
+}
+// processSearch's inline copy: widgetClearStatus enables the button, widgetSetStatus dims it.
+int32_t __fastcall ImgDigDim(void*, void*, int32_t id, int32_t) {
+    if (id == kNextHeroButton) aiturn::g_imageSide.log.push_back({aiturn::kLogDimNextHero, 0, 0, 0, 0, 0});
+    return 0;
+}
+int32_t __fastcall ImgDigUndim(void*, void*, int32_t id, int32_t) {
+    if (id == kNextHeroButton) aiturn::g_imageSide.log.push_back({aiturn::kLogDimNextHero, 1, 0, 0, 0, 0});
+    return 0;
+}
 constexpr ref::Addr kGetWidget = {0x5ff5b0, 0};        // thiscall heroWindow::getWidget(id)
 constexpr ref::Addr kSoundManager = {0x699414, 0};     // soundManager*
 constexpr ref::Addr kAutosave = {0x6987c0, 0};         // g_config.m_autosave
@@ -53,11 +79,35 @@ constexpr ref::Addr kShowRoute = {0x418d30, 0};        // thiscall advManager::s
 constexpr ref::Addr kShowRouteOption = {0x6987c4, 0};  // g_config.m_showRoute
 constexpr ref::Addr kMoveReminder = {0x6987c8, 0};     // g_config.m_moveReminder
 
+constexpr ref::Addr kDemobilizeHero = {0x4175e0, 0};   // thiscall advManager::demobilizeCurrHero(waiting, draw)
+constexpr uint32_t kGameHeroes = 0x21620, kHeroSize = 0x492, kHeroCount = 156;  // game::m_heroes
+
 int g_autosaves = 0;
+std::vector<std::array<int8_t, 8>> g_autosaveCountdowns;  // GF-VIC-02: the players' death countdowns at each autosave
+std::vector<AutosaveHero> g_autosaveHeroes;               // L1-04: the hero context at each autosave
 std::vector<uint8_t> g_widget(0x100, 0);
 
-int __fastcall ImgSaveGame(void*, void*, const char*, int, int, int, int) {
+// game::saveGame(name, determineSuffix, campaignWinMode, compressIt, xferFile): its first step run, the file not written.
+int __fastcall ImgSaveGame(void* game, void*, const char*, int, int campaignWinMode, int, int) {
+    // saveGame GOG 0x4beea0: `if (!campaignWinMode) g_advManager->demobilizeCurrHero(0, 1)` before the file.
+    if (!(campaignWinMode & 0xff)) ref::CallThis<void>(kDemobilizeHero, static_cast<void*>(aiturn::ImageAdv()), 0, 1);
+    {
+        AutosaveHero a;
+        a.mobile = aiturn::ImageAdv()[0x20c];
+        a.id = h3mtest::I32At(aiturn::ImageCurrentPlayer() + h3::map::player_field::kCurrentHero);
+        if (a.id >= 0 && uint32_t(a.id) < kHeroCount) {
+            const uint8_t* h = static_cast<const uint8_t*>(game) + kGameHeroes + kHeroSize * uint32_t(a.id);
+            a.visible = h[0x06];
+            a.position = h3mtest::I32At(h + 0x07);
+            a.under = h3mtest::I32At(h + 0x0c);
+            a.facing = h[0x47];
+        }
+        g_autosaveHeroes.push_back(a);
+    }
     ++g_autosaves;
+    std::array<int8_t, 8> cd{};
+    for (int p = 0; p < 8; ++p) cd[size_t(p)] = int8_t(nmtest::PlayerAt(static_cast<uint8_t*>(game), p)[0x3d]);
+    g_autosaveCountdowns.push_back(cd);
     return 1;
 }
 // The widgets cancelComputerScreen enables: a stand-in whose virtual enable(flag) (any slot) does nothing.
@@ -112,7 +162,6 @@ constexpr ref::Addr kGateAddTown = {0x5c2800, 0};         // thiscall TTownGateW
 constexpr ref::Addr kGateModal = {0x5c2b70, 0};           // thiscall TTownGateWindow::doModal()
 constexpr ref::Addr kGateDtor = {0x5c2770, 0};
 constexpr ref::Addr kViewWorld = {0x5fc340, 0};           // thiscall advManager::viewWorld(what, level)
-constexpr ref::Addr kDemobilizeHero = {0x4175e0, 0};      // thiscall advManager::demobilizeCurrHero(waiting, draw)
 h3::play::HumanTurn::SpellWindows g_spellWindows;
 int32_t g_doorReturn = 0;
 std::vector<int32_t> g_gateTowns;
@@ -132,6 +181,7 @@ constexpr ref::Addr kGiveSpells = {0x5be430, 0};          // thiscall town::give
 constexpr ref::Addr kDoBlacksmith = {0x5d2130, 0};        // fastcall doBlacksmith(heroId, townType)
 constexpr ref::Addr kBlacksmithCtor = {0x5d1760, 0};      // thiscall TBlacksmithWindow::TBlacksmithWindow(hero, type)
 constexpr ref::Addr kTownCommand = {0x6a5dec, 0};         // const char* g_townCommand[]
+constexpr ref::Addr kTownView = {0x5be610, 0};         // thiscall town::view(int)
 constexpr ref::Addr kCurWatchPlayer = {0x6977dc, 0};      // int g_curWatchPlayer
 std::vector<TownStep> g_townQueue;
 
@@ -216,6 +266,13 @@ std::vector<HeroStep> g_heroQueue;
 int32_t g_heroMapKind = 2;
 const void* g_heroScreenVtable[48] = {};
 void __fastcall HeroScreenNop1(void*, void*, int) {}
+// ADV-F35: heroView's fizzleCenter(0) (the dismissal's kill fade): advManager::fizzleCenter GOG 0x4acbb0's sound
+// arm - with g_completeDrawEnabled set, launchSample("killfade.82M", -1, 3) - recorded as the image's sample; the
+// fizzle itself (the pointer, completeDraw, fizzleForwardX) is the screen's. heroView pushes the constant 0.
+void __fastcall HeroScreenFizzle(void*, void*, int whichSound) {
+    if (*At<int32_t>(aiturn::kCompleteDrawOn) == 0 || whichSound != 0) return;
+    aiturn::ImageLaunchSample("killfade.82M", -1, 3);
+}
 void __fastcall HeroScreenModal(void*, void*, int);
 void* __fastcall FakeHeroScreen(void* self, void*) {
     for (const void*& slot : g_heroScreenVtable) slot = reinterpret_cast<const void*>(&HeroScreenNop1);
@@ -443,7 +500,11 @@ void* __fastcall FakeMarketWindow(void* self, void*, int, int) {
     return self;
 }
 
-void* __fastcall ImgSpellbookCtor(void* self, void*, void*, void*, int, int) { return self; }
+int32_t g_bookTerrain = -2;  // SP-21: the image's TSpellbookWindow magicTerrain argument (-2: no book built)
+void* __fastcall ImgSpellbookCtor(void* self, void*, void*, void*, int, int terrain) {
+    g_bookTerrain = terrain;
+    return self;
+}
 void* __fastcall ImgWindowCtor0(void* self, void*) { return self; }
 void* __fastcall ImgWindowCtor1(void* self, void*, int) { return self; }
 void __fastcall ImgWindowDtor(void*, void*) {}
@@ -502,7 +563,12 @@ void AddPatches(aiturn::Patches& p) {
     p.Entry(kComputerScreen, reinterpret_cast<const void*>(&aiturn::Nop0));
     p.Entry(kFlush, reinterpret_cast<const void*>(&aiturn::Nop0));
     p.Entry(kInitialOrigin, reinterpret_cast<const void*>(&aiturn::Nop0));
-    p.Entry(kDimNextHero, reinterpret_cast<const void*>(&aiturn::Nop0));
+    // L2B-B02: checkDimNextHeroBut's calls (doAdvCommand's checkDimHero after a walk, doNewTurn's end) and its inline
+    // copy in processSearch's checkDimHero (a human's dig: widgetClearStatus / widgetSetStatus(11, 0x4008) at
+    // +0x578 / +0x589) logged with the host calls (ours: HumanTurn::heroDimmed, TurnHooks::nextHeroButton).
+    p.Entry(kDimNextHero, reinterpret_cast<const void*>(&ImgDimNextHero));
+    p.Add(kProcessSearch, kWidgetClearStatus, kDigDimClear, kDigDimClear + 5, reinterpret_cast<const void*>(&ImgDigUndim));
+    p.Add(kProcessSearch, kWidgetSetStatus, kDigDimSet, kDigDimSet + 5, reinterpret_cast<const void*>(&ImgDigDim));
     // cancelComputerScreen (inlined at the end of nextPlayer) takes four of the adventure window's widgets.
     // doAdvCommand's walk and doEvent: the input, the sounds, the quest log button, the hover.
     p.Entry(kProcessMessage, reinterpret_cast<const void*>(&ImgProcessMessage));
@@ -570,12 +636,12 @@ void AddPatches(aiturn::Patches& p) {
     p.Add(kDoTownGate, kSetupTown, 0, 0x261, reinterpret_cast<const void*>(&ImgSetupTown));
     p.Add(kDoTownGate, kSetCommandAndText, 0, 0x261, reinterpret_cast<const void*>(&ServiceNop1));
     p.Add(kDoTownGate, kRedrawTownScreen, 0, 0x261, reinterpret_cast<const void*>(&aiturn::Nop0));
-    // heroView's window: a stand-in whose doModal replays the clicks; setWinText, setupHeroView, the fizzle, the
-    // looping sounds.
+    // heroView's window: a stand-in whose doModal replays the clicks; setWinText, setupHeroView, the fizzle (its sound
+    // recorded), the looping sounds.
     p.Add(kHeroView, kHeroScreenCtor, 0, 0x24f, reinterpret_cast<const void*>(&FakeHeroScreen));
     p.Add(kHeroView, kSetWinText, 0, 0x24f, reinterpret_cast<const void*>(&NoSetWinText));
     p.Add(kHeroView, kSetupHeroView, 0, 0x24f, reinterpret_cast<const void*>(&NoSetupHeroView));
-    p.Add(kHeroView, kFizzleCenter, 0, 0x24f, reinterpret_cast<const void*>(&HeroScreenNop1));
+    p.Add(kHeroView, kFizzleCenter, 0, 0x24f, reinterpret_cast<const void*>(&HeroScreenFizzle));
     p.Add(kHeroView, kTrimSounds, 0, 0x24f, reinterpret_cast<const void*>(&HeroScreenNop1));
 }
 
@@ -684,6 +750,28 @@ void ImageViewHero() {
     ref::CallThis<void*>(kDoAdvCommand, static_cast<void*>(adv), &trigger);
 }
 int32_t ImageWatchPlayer() { return *At<int32_t>(kCurWatchPlayer); }
+
+// Enters town::view(int) GOG 0x5be210 at `at`, right after its callManager (the town screen's loop): the stack as its
+// first instructions leave it (the argument, the return address, the caller's ESI) and ESI = 1. It ends with RET 4.
+constexpr uint32_t kTownViewAfterScreen = 0x50;
+__declspec(naked) void __cdecl TownViewTail(uint32_t /*at*/) {
+    __asm {
+        push ebx
+        push esi
+        push edi
+        mov eax, [esp + 16]
+        push 0
+        push offset ended
+        push esi
+        mov esi, 1
+        jmp eax
+    ended:
+        pop edi
+        pop esi
+        pop ebx
+        ret
+    }
+}
 
 void ImageTownScreen(uint8_t* g, int32_t town, std::vector<h3::game::EndGameDialog>& dialogs, std::mt19937* script) {
     uint8_t* t = aiturn::ImageTown(g, size_t(town));
@@ -844,9 +932,9 @@ void ImageTownScreen(uint8_t* g, int32_t town, std::vector<h3::game::EndGameDial
             }
             break;
         case TownStep::Close: {
-            const int32_t id = visitor();
-            if (id != -1 && int8_t(nmtest::HeroAt(g, id)[0x22]) == *At<int32_t>(kCurWatchPlayer))
-                ref::CallThis<void>(kSetHeroContext, static_cast<void*>(aiturn::ImageAdv()), id, 0, 0, 1);
+            // town::view's own end (the visitor of the watched player becomes the context): run in the image, since
+            // SoD_SP's LoHook 0x5be69a stands in it.
+            TownViewTail(uint32_t(kTownView) + kTownViewAfterScreen);
             break;
         }
         }
@@ -903,6 +991,8 @@ Globals::Globals() {
     *At<int32_t>(kAutosave) = 0;
     *At<int32_t>(kBlackoutPlayer) = 0;
     g_autosaves = 0;
+    g_autosaveCountdowns.clear();
+    g_autosaveHeroes.clear();
 }
 
 Globals::~Globals() {
@@ -952,7 +1042,7 @@ void FillTurnData(h3::play::TurnData& d) {
     d.dwellingTypeRows.resize(h3::play::kDwellingTypeRows);
     std::memcpy(d.dwellingTypeRows.data(), reinterpret_cast<const void*>(uintptr_t(h3::play::kDwellingTypeRowsAddress)),
                 h3::play::kDwellingTypeRows * 4);
-    d.autosave = false;
+    d.autosave = *At<int32_t>(kAutosave) != 0;
     d.blackoutPlayer = *At<int32_t>(kBlackoutPlayer) != 0;
     d.numHumanPlayers = *At<int32_t>(kNumHumans);
 }
@@ -968,6 +1058,60 @@ void ImageSetupFirstPlayer(uint8_t* g) { ref::CallThis<void>(kSetupFirst, static
 void ImageDoNewTurn(uint8_t* g) { ref::CallThis<void>(kDoNewTurn, static_cast<void*>(g)); }
 void ImageNextPlayer(uint8_t* g) { ref::CallThis<void>(kNextPlayer, static_cast<void*>(g)); }
 int Autosaves() { return g_autosaves; }
+void SetAutosave(bool on) { *At<int32_t>(kAutosave) = on ? 1 : 0; }
+std::vector<std::array<int8_t, 8>> TakeAutosaveCountdowns() {
+    std::vector<std::array<int8_t, 8>> v;
+    v.swap(g_autosaveCountdowns);
+    g_autosaves = 0;
+    return v;
+}
+std::vector<AutosaveHero> TakeAutosaveHeroes() {
+    std::vector<AutosaveHero> v;
+    v.swap(g_autosaveHeroes);
+    return v;
+}
+AutosaveHero OurAutosaveHero(h3::play::GameState& st, uint8_t curHeroMobile) {
+    AutosaveHero a;
+    a.mobile = curHeroMobile;
+    const int32_t p = st.currentPlayer;
+    if (h3::map::IsOverlaid(p)) {
+        const std::optional<int32_t> id =
+            h3::map::OverlaidPlayer(st.game, p).I32(h3::map::player_field::kCurrentHero);
+        a.id = id ? *id : kUnknownHero;
+    } else {
+        a.id = st.game.players[size_t(p)].currentHero;
+    }
+    if (a.id >= 0 && size_t(a.id) < st.game.heroes.size()) {
+        const h3::game::HeroState& h = st.game.heroes[size_t(a.id)];
+        a.visible = h.isVisible;
+        a.position = int32_t(h.mixedPosition);
+        a.under = h.objectTypeUnder;
+        a.facing = h.unk47;
+    }
+    return a;
+}
+std::string CompareAutosaveHeroes(const std::vector<AutosaveHero>& image, const std::vector<AutosaveHero>& ours) {
+    if (image.size() != ours.size())
+        return "the autosaves' heroes (" + std::to_string(image.size()) + " vs " + std::to_string(ours.size()) + ")";
+    for (size_t k = 0; k < image.size(); ++k) {
+        const AutosaveHero& i = image[k];
+        const AutosaveHero& o = ours[k];
+        const std::string at = "autosave " + std::to_string(k) + ": ";
+        if (i.mobile != o.mobile)
+            return at + "advManager::m_curHeroMobile " + std::to_string(i.mobile) + " vs " + std::to_string(o.mobile);
+        if (o.id == kUnknownHero) continue;
+        if (i.id != o.id) return at + "the current hero " + std::to_string(i.id) + " vs " + std::to_string(o.id);
+        // mixedPosition: x (bits 0..9), y (16..25), z (26..29); the other bits are the stack's (e2etest::AdoptHeroBits).
+        constexpr uint32_t kPointBits = 0x3fff03ff;
+        const bool samePosition = (uint32_t(i.position) & kPointBits) == (uint32_t(o.position) & kPointBits);
+        if (i.visible != o.visible || !samePosition || i.under != o.under || i.facing != o.facing)
+            return at + "hero " + std::to_string(i.id) + " (isVisible, mixedPosition, objectTypeUnder, facing) " +
+                   std::to_string(i.visible) + "," + std::to_string(i.position) + "," + std::to_string(i.under) + "," +
+                   std::to_string(i.facing) + " vs " + std::to_string(o.visible) + "," + std::to_string(o.position) +
+                   "," + std::to_string(o.under) + "," + std::to_string(o.facing);
+    }
+    return {};
+}
 std::vector<std::string> g_townCommandLines;
 void SetTexts(const h3::game::GameTexts* t) {
     g_texts = t;
@@ -1066,12 +1210,160 @@ void ImageKingdomOverview(int32_t town) {
     g_overviewTown = town;
     DeSelect(3);  // KINGDOM_OVERVIEW_ID
 }
+namespace {
+// townGate's movementCost read: mov eax, [ebp + eax*4 - 0x40]; cmp edx, eax (6 bytes at +0x75), replaced by a jump to
+// a stub that substitutes the armed word (once), counts the read and keeps the word.
+constexpr uint32_t kGateRead = 0x75;
+const uint8_t kGateReadBytes[6] = {0x8b, 0x44, 0x85, 0xc0, 0x3b, 0xd0};
+uint32_t g_gateInject = 0, g_gateValue = 0, g_gateWord = 0, g_gateReads = 0;
+uint8_t* GateStub() {
+    static uint8_t* stub = nullptr;
+    if (stub) return stub;
+    stub = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x100, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    std::vector<uint8_t> b;
+    auto u32 = [&b](uint32_t v) {
+        for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i)));
+    };
+    b.insert(b.end(), {0x83, 0x3d});  // cmp dword ptr [g_gateInject], 0
+    u32(uint32_t(uintptr_t(&g_gateInject)));
+    b.push_back(0x00);
+    b.insert(b.end(), {0x74, 0x11});  // je normal
+    b.push_back(0xa1);                // mov eax, [g_gateValue]
+    u32(uint32_t(uintptr_t(&g_gateValue)));
+    b.insert(b.end(), {0xc7, 0x05});  // mov dword ptr [g_gateInject], 0
+    u32(uint32_t(uintptr_t(&g_gateInject)));
+    u32(0);
+    b.insert(b.end(), {0xeb, 0x04});                // jmp tail
+    b.insert(b.end(), {0x8b, 0x44, 0x85, 0xc0});    // normal: mov eax, [ebp + eax*4 - 0x40]
+    b.push_back(0xa3);                              // tail: mov [g_gateWord], eax
+    u32(uint32_t(uintptr_t(&g_gateWord)));
+    b.insert(b.end(), {0xff, 0x05});                // inc dword ptr [g_gateReads]
+    u32(uint32_t(uintptr_t(&g_gateReads)));
+    b.insert(b.end(), {0x3b, 0xd0});                // cmp edx, eax
+    b.push_back(0xe9);                              // jmp back
+    const uint32_t back = uint32_t(kTownGate) + kGateRead + 6;
+    u32(back - uint32_t(uintptr_t(stub + b.size() + 4)));
+    std::memcpy(stub, b.data(), b.size());
+    return stub;
+}
+}  // namespace
+
+void GateWordArm(uint32_t value) {
+    g_gateInject = 1;
+    g_gateValue = value;
+}
+GateRead ImageGateRead() { return {int(g_gateReads), g_gateWord}; }
+std::optional<uint32_t> ImageSpellText(int32_t spell, int text) {
+    // townGate + 0x1e: mov eax, [akSpellTraits] (the pointer's address in the instruction).
+    const uint32_t traitsPointer = h3mtest::U32At(reinterpret_cast<const uint8_t*>(uintptr_t(uint32_t(kTownGate) + 0x1f)));
+    const uint8_t* table = reinterpret_cast<const uint8_t*>(uintptr_t(h3mtest::U32At(reinterpret_cast<const uint8_t*>(uintptr_t(traitsPointer)))));
+    static const uint32_t kText[h3::game::kSpellTextCount] = {0x10, 0x14, 0x78, 0x7c, 0x80, 0x84};
+    if (!table || spell < 0 || spell >= h3::game::kSpellCount || text < 0 || text >= h3::game::kSpellTextCount)
+        return std::nullopt;
+    const uint32_t va = h3mtest::U32At(table + uint32_t(spell) * 0x88 + kText[text]);
+    if (va == 0) return std::nullopt;  // the image's texts not loaded yet
+    return va;
+}
+void GateFrameOf(h3::play::HumanTurn::SpellWindows& c, uint8_t* g) {
+    c.gate.advManager = uint32_t(uintptr_t(aiturn::ImageAdv()));
+    c.gate.game = uint32_t(uintptr_t(g));
+    // townGate + 0x1e: mov eax, [akSpellTraits] (the pointer's address in the instruction).
+    const uint32_t traitsPointer = h3mtest::U32At(reinterpret_cast<const uint8_t*>(uintptr_t(uint32_t(kTownGate) + 0x1f)));
+    c.gate.spellTraits = h3mtest::U32At(reinterpret_cast<const uint8_t*>(uintptr_t(traitsPointer)));
+}
+
+std::vector<std::string> g_portalQuestions;
+// normalDialog(text, type, 10 more) as HD.SoD's townGate handler calls it: the question recorded and answered
+// (the window manager's m_dialogReturn [0x6992d0]+0x38: 0x7805 OK, 0x7806 not).
+void __fastcall HdPortalDialog(const char* text, int, int, int, int, int, int, int, int, int, int, int) {
+    g_portalQuestions.push_back(text ? text : "");
+    SetDialogReturn(g_spellWindows.portalAnswer ? 0x7805 : 0x7806);
+}
+// A dword of HD_SOD.dll's code replaced while alive (the module's pages made writable for the store).
+struct ModuleDword {
+    uint32_t* at;
+    uint32_t saved;
+    static void Write(uint32_t* p, uint32_t v) {
+        DWORD old = 0;
+        VirtualProtect(p, 4, PAGE_EXECUTE_READWRITE, &old);
+        *p = v;
+        VirtualProtect(p, 4, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), p, 4);
+    }
+    ModuleDword(uint32_t* p, uint32_t v) : at(p), saved(*p) { Write(at, v); }
+    ~ModuleDword() { Write(at, saved); }
+    ModuleDword(const ModuleDword&) = delete;
+    ModuleDword& operator=(const ModuleDword&) = delete;
+};
+// HD_SOD.dll's townGate handler (RVA 0x37b20) calls normalDialog as `mov eax, 0x4f6c00; ...; call eax`: the
+// immediate pointed at HdPortalDialog while ImageCastSpell runs.
+std::vector<std::unique_ptr<ModuleDword>> HdPortalTraps() {
+    std::vector<std::unique_ptr<ModuleDword>> traps;
+#ifdef H3_HD_STAND
+    if (!h3::mod::Current().hd.sodTownPortalConfirm) return traps;
+    HMODULE m = GetModuleHandleA("HD_SOD.dll");
+    if (!m) return traps;
+    constexpr uint32_t kHandler = 0x37b20, kScan = 0x140, kNormalDialog = 0x4f6c00;
+    const uint32_t start = uint32_t(reinterpret_cast<uintptr_t>(m)) + kHandler;
+    for (uint32_t at = start; at < start + kScan; ++at) {
+        const uint8_t* c = reinterpret_cast<const uint8_t*>(uintptr_t(at));
+        uint32_t imm = 0;
+        std::memcpy(&imm, c + 1, 4);
+        if (c[0] != 0xb8 || imm != kNormalDialog) continue;
+        traps.push_back(std::make_unique<ModuleDword>(reinterpret_cast<uint32_t*>(uintptr_t(at + 1)),
+                                                      uint32_t(reinterpret_cast<uintptr_t>(&HdPortalDialog))));
+    }
+    if (traps.empty()) {
+        std::printf("  HD.SoD's townGate question: no normalDialog call found in its handler%c", 10);
+        std::abort();
+    }
+#endif
+    return traps;
+}
+std::vector<std::shared_ptr<void>> RedirectHdCalls(uint32_t rva, uint32_t scan, uint32_t callee, const void* to) {
+    std::vector<std::shared_ptr<void>> traps;
+    HMODULE m = GetModuleHandleA("HD_SOD.dll");
+    if (!m) return traps;
+    const uint32_t start = uint32_t(reinterpret_cast<uintptr_t>(m)) + rva;
+    for (uint32_t at = start; at < start + scan; ++at) {
+        const uint8_t* c = reinterpret_cast<const uint8_t*>(uintptr_t(at));
+        uint32_t imm = 0;
+        std::memcpy(&imm, c + 1, 4);
+        if (c[0] < 0xb8 || c[0] > 0xbf || imm != callee) continue;  // mov r32, callee
+        traps.push_back(std::make_shared<ModuleDword>(reinterpret_cast<uint32_t*>(uintptr_t(at + 1)),
+                                                      uint32_t(reinterpret_cast<uintptr_t>(to))));
+    }
+    return traps;
+}
+std::vector<std::string> ImagePortalQuestions() {
+    std::vector<std::string> q;
+    q.swap(g_portalQuestions);
+    return q;
+}
+
 void ImageCastSpell(const h3::play::HumanTurn::SpellWindows& c, int32_t doorReturn) {
     g_spellWindows = c;
+    g_gateReads = 0;
+    g_gateWord = 0;
+    std::unique_ptr<uistand::BytePatch> gate;
+    {
+        const uint8_t* site = reinterpret_cast<const uint8_t*>(uintptr_t(uint32_t(kTownGate) + kGateRead));
+        if (std::memcmp(site, kGateReadBytes, sizeof kGateReadBytes) != 0) {
+            std::printf("  townGate's movementCost read not found%c", 10);
+            std::abort();
+        }
+        std::vector<uint8_t> jump = uistand::Jump(uint32_t(uintptr_t(site)), GateStub());
+        jump.push_back(0x90);
+        gate = std::make_unique<uistand::BytePatch>(uint32_t(uintptr_t(site)), jump);
+    }
     g_doorReturn = doorReturn;
     g_gateTowns.clear();
+    g_bookTerrain = -2;
+    const auto portalTraps = HdPortalTraps();
     ref::CallThis<void>(kCheckCastSpell, static_cast<void*>(aiturn::ImageAdv()));
+    g_gateInject = 0;
 }
+int32_t ImageBookTerrain() { return g_bookTerrain; }
 void ImageDig() { ref::CallThis<int>(ref::Addr{0x40ebf0, 0}, static_cast<void*>(aiturn::ImageAdv()), -1, -1, -1); }       // SLEEP_ID
 void ImageDigAt(int32_t x, int32_t y, int32_t z) {
     ref::CallThis<int>(ref::Addr{0x40ebf0, 0}, static_cast<void*>(aiturn::ImageAdv()), x, y, z);

@@ -40,6 +40,7 @@ public:
     ~MapPickWindow() override;
     int WindowHandler(Message& msg) override;
     int ExitDialog(Message& msg) override;
+    void PlaceFrom(const ScreenLayout& was, int& x, int& y) const override;  // the map's cells
 
     const MapPickWorld& pick;
     Kind kind;

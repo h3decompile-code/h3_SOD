@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "h3/map/map_ids.h"
+#include "h3/map/overlaid_player.h"  // player_field
 #include "h3/map/player_record.h"
 
 namespace h3::map {
@@ -38,12 +39,18 @@ struct ArmyRef {
     int32_t* counts;
 };
 std::optional<ArmyRef> ArmyOf(TownState& t, TownWorld& w) {
+    // Inlined here: game::getHero GOG 0x4317d0 (town::getArmy's garrison hero)
     if (t.garrisonHero < 0) return ArmyRef{t.garrisonTypes, t.garrisonCounts};
     if (!w.heroes || size_t(t.garrisonHero) >= w.heroes->size()) return std::nullopt;
     game::HeroState& h = (*w.heroes)[size_t(t.garrisonHero)];
     return ArmyRef{h.armyTypes, h.armyCounts};
 }
 
+// A town type past the nine (a hacked map's template subtype) indexes every per-type table past its rows: 9..20 and
+// the negative rows read run-time globals the model does not hold (g_townEligibleBuildMask's run-time neighbours,
+// g_randomTownNames[-1]); 21..127 read g_hierarchyMask there, but g_dwellingType, g_eventBuildingIds,
+// s_includedBuildings, the DEF names and g_randomTownNames past their rows make the original fault in newMap on
+// every one of them (FULL-GAPS-15, Diff_NewMapTownSubtypePastTables): the refusal stands for that crash.
 bool ValidTownType(int32_t type) { return type >= 0 && type < kTownTypeCount; }
 
 // checkShipyardSquare: 1, 0 or kNotReproduced (a cell outside the array).
@@ -68,6 +75,7 @@ int OwnerDwellingBonus(int32_t oldOwner, int32_t owner, int32_t delta, TownWorld
         if ((o != oldOwner && o != owner) || o < 0) continue;
         const int32_t creature = d.creatures[0];
         if (w.mapKind == 0 && creature >= kFirstElemental && creature <= kLastElemental) continue;  // getAlignment: -1
+        // Inlined here: game::getAlignment GOG 0x4c6690 (RoE elementals -1, else the creature's town).
         if (creature < 0 || size_t(creature) >= w.creatures->size()) return kNotReproduced;
         const int32_t town = (*w.creatures)[size_t(creature)].town;
         if (town == -1) continue;
@@ -119,6 +127,7 @@ bool SetVisibility(int32_t x, int32_t y, int32_t z, int32_t player, int32_t radi
             const int32_t d2 = int32_t(uint32_t(dx) * uint32_t(dx) + uint32_t(dy) * uint32_t(dy));
             if (!(std::sqrt(double(d2)) <= limit)) continue;
             // H3TileVision::GetTile: the globals, not the map size.
+            // Inlined here: getMapExtraPtr GOG 0x4f79e0
             const int64_t index = (int64_t(w.mapHeight) * z + yy) * w.mapWidth + xx;
             if (index < 0 || uint64_t(index) * 2 + 2 > vision.size()) return false;
             uint8_t* tile = &vision[size_t(index) * 2];
@@ -163,16 +172,22 @@ int ClaimTown(int32_t number, int32_t owner, TownWorld& w) {
     if (oldOwner != -1) return kNotReproduced;  // town::deallocate and the team checks are not modelled
     if (!w.newMap) return kNotReproduced;       // game::recordClaimTown
     if (owner < 0 || owner > game::kPlayerCount - 1) return kNotReproduced;  // the town list is outside playersInfo
+    // ADV-F10a: a 49th town of one colour (no hack needed) appends past the 48 slots, over the record's next bytes
+    // (map::RecordAppend through the registered record sink): checked here, before the first change.
+    const int8_t count = (*w.players)[size_t(owner)].count;
+    const bool pastList = count < 0 || count >= kPlayerTownCapacity;
+    if (pastList && !RecordAppendWritable(owner, kRecordTownList, 1, count)) return kNotReproduced;
     t.unk32 = 0;
     if (OwnerDwellingBonus(oldOwner, owner, -1, w) == kNotReproduced) return kNotReproduced;
     t.owner = int8_t(owner);
     if (!ClearTownArmy(t, w)) return kNotReproduced;
     PlayerTowns& p = (*w.players)[size_t(owner)];
-    // the original writes the record's next fields (townIds[count] past the 48 slots or before the list for a hacked
-    // count): not reproduced
-    if (p.count < 0 || p.count >= kPlayerTownCapacity) return kNotReproduced;
-    p.towns[size_t(p.count)] = int8_t(uint8_t(number));
-    ++p.count;
+    if (pastList) {  // m_townIds[m_numTowns] = town; m_numTowns++ over the record
+        if (!RecordAppend(owner, kRecordTownList, 1, p.count, player_field::kTownCount, number)) return kNotReproduced;
+    } else {
+        p.towns[size_t(p.count)] = int8_t(uint8_t(number));
+        ++p.count;
+    }
     if (!SetVisibility(t.x, t.y, t.z, owner, 5, false, w)) return kNotReproduced;
     if (t.type == kTower) {
         if ((t.built & BuildingBit(kLookoutTower)) && !SetVisibility(t.x, t.y, t.z, owner, 20, false, w))
@@ -200,6 +215,7 @@ int InitializeBuildings(TownState& t, const TownSetup& s, TownWorld& w, Random& 
     t.boatX = t.boatY = 0xff;
     bool shipyard = false;
     if (c.allowed[type] & BuildingBit(kShipyard)) {
+        // Inlined here: checkShipyardSquare GOG 0x5c0c90 (ShipyardSquare: CheckShipyardSquare's body with the refusal)
         int r = ShipyardSquare(t, int32_t(t.x) - 1, int32_t(t.y) + 2, w);
         if (r == 0) r = ShipyardSquare(t, int32_t(t.x) + 1, int32_t(t.y) + 2, w);
         if (r == kNotReproduced) return kNotReproduced;
@@ -251,6 +267,7 @@ int InitializeTown(size_t index, const TownSetup& s, TownWorld& w, Random& rng) 
     t.owner = -1;
     std::memset(t.dwellingBonus, 0, sizeof t.dwellingBonus);
     if (ClaimTown(int8_t(t.number), int8_t(s.owner), w) == kNotReproduced) return kNotReproduced;
+    // Inlined here: town::getArmy GOG 0x5c1460 (ArmyOf: the town's army, or its garrison hero's)
     const std::optional<ArmyRef> army = ArmyOf(t, w);
     if (!army) return kNotReproduced;
     if (!s.customGarrison) {
@@ -301,6 +318,7 @@ int ProcessOnMapTowns(OnMapTowns& c) {
         v.available = int32_t(v.unused.size());
     }
     const std::vector<TownSetup>& setups = *c.setups;
+    // Inlined here: town::town GOG 0x5bde80 (m_towns.resize's new records: game::ConstructTown's prototype)
     std::vector<TownState>& towns = *w.towns;
     if (towns.size() < setups.size()) towns.resize(setups.size(), game::ConstructTown(c.prototypeMemory));
     else if (setups.size() < towns.size()) towns.resize(setups.size());
@@ -322,6 +340,7 @@ int ProcessOnMapTowns(OnMapTowns& c) {
                 t.y = uint8_t(y);
                 t.z = uint8_t(z);
                 t.number = uint8_t(index);
+                // host: refresh — game::convertObject GOG 0x4c9990 (after the random town's type, and after initialize).
                 if (cell.objectType == kRandomTownObject) {
                     cell.objectType = kTownObject;
                     cell.objectSubtype = int16_t(s.type);

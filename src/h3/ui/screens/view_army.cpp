@@ -1,4 +1,5 @@
 #include "h3/ui/screens/view_army.h"
+#include "h3/map/overlaid_player.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include "h3/combat/damage.h"
 #include "h3/combat/turn.h"
 #include "h3/game/database.h"
+#include "h3/mod/options.h"
 #include "h3/town/upgrade.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/screens/morale_texts.h"
@@ -23,6 +25,7 @@ constexpr int kTextDismissPrompt = 13, kTextSpeed = 194, kTextShots = 199, kText
               kTextUpgradePrompt = 208, kTextHealth = 389, kTextSpellRounds = 611, kTextSpellForever = 680,
               kTextSpellBind = 681, kTextSpellBerserk = 682, kTextSpellDisruptingRay = 683;
 constexpr int kHelpBlockViewArmy = 9;  // Help.txt's "View Army" (g_viewArmyHelp 0x6a7458, 15 rows)
+constexpr int kHelpBlockCombatWindow = 7, kCombatSpellHelp = 6;  // Help.txt's "Combat Window", the spell book button
 constexpr int kMoraleHelpId = 9, kLuckHelpId = 10;
 constexpr int kBallista = Raw(Cr::Ballista), kFaerieDragon = Raw(Cr::FaerieDragon), kCatapult = Raw(Cr::Catapult), kAmmoCart = Raw(Cr::AmmoCart);
 constexpr int kAngelicAlliance = Raw(content::ArtifactId::AngelicAlliance), kGems = Raw(Res::Gems), kGold = Raw(Res::Gold);
@@ -80,6 +83,8 @@ combat::LuckMoraleWorld TownsOf(const ScreenWorld& w) {
     }
     lw.masks = w.buildingMasks;
     lw.mapKind = w.game->mapKind;
+    map::NewMapGame* game = w.game;  // QR1-T12a: an owner 8..127's record over the hero records
+    lw.overlaidByte = [game](int32_t player, uint32_t off) { return map::OverlaidPlayer(*game, player).I8(off); };
     return lw;
 }
 
@@ -96,6 +101,18 @@ struct ScreenContext {
         c.mapKind = w.game->mapKind;
     }
 };
+
+// SoD_SP's numbers in the window (its LoHooks 0x5f3c43, 0x5f439b, 0x5f6be2; single player only): the morale and the
+// luck on their icons, the rounds left under each spell's icon.
+bool SodSpNumbers() { return mod::SodSpLoaded() && !mod::Multiplayer(); }
+constexpr int kSodSpSpell0 = 3000, kSodSpMorale = 0xbbe, kSodSpLuck = 0xbbf;  // the added texts' ids
+constexpr int kSodSpSpells = 3, kSodSpNumberSize = 20, kSodSpNumberY = 209, kSodSpMoraleX = 48, kSodSpLuckX = 101;
+constexpr int kSodSpRoundsY = 202, kSodSpRoundsW = 46;
+constexpr int kSodSpColor = 4, kSodSpBottomRight = 10, kSodSpTextStyle = 8;
+constexpr int kSodSpCastX = 21, kSodSpCastY = 235;
+constexpr int kSodSpAbilityX = 72, kSodSpAbilityY = 232, kSodSpAbilityW = 140, kSodSpAbilityH = 41;
+constexpr int kSpellRoundsHelpId = 11, kCastHelpId = 15;
+std::string Signed(int value) { return Printf(value > 0 ? "+%d" : "%d", value); }
 
 // hero::getPrimarySkill(0): the attack clamped to 0..99.
 int HeroAttack(const game::HeroState& h) { return std::clamp(int(h.primarySkill[0]), 0, 99); }
@@ -117,13 +134,14 @@ int CastSpellHandler(Message& m) {
 
 // createBackgroundWidget (inlined): the plate in the hero owner's colours, else the local player's.
 void ViewArmyWindow::CreateBackground(const game::HeroState* hero) {
-    BitmapBorder* plate = Own(std::make_unique<BitmapBorder>(ui, 0, 0, 298, 311, kBackground, "CrStkPU.pcx", 0x800));
+    BitmapBorder* plate = Own(std::make_unique<BitmapBorder>(ui, 0, 0, 298, 311, kBackground, "CrStkPU.pcx", kPictureBorder));
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
     plate->SetPlayerColors(hero && hero->owner >= 0 ? hero->owner : world.localPlayer);
 }
 
 // createNameWidget (inlined).
 void ViewArmyWindow::CreateName(const char* name) {
-    Own(std::make_unique<TextWidget>(ui, 20, 21, 258, 19, name, "smalfont.fnt", 7, kName, 5, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 20, 21, 258, 19, name, "smalfont.fnt", 7, kName, 5, 0, kTextKind));
 }
 
 // createPortraitWidget GOG 0x5f5060: the town's backdrop, the creature's sprite, the count (Verd10B) when above 0.
@@ -133,13 +151,13 @@ void ViewArmyWindow::CreatePortrait(const char* sprite, int townType, int count)
         townType = -1;
     }
     Own(std::make_unique<BitmapBorder>(ui, 21, 48, 100, 130, kSpriteBackground, kCreatureBackgrounds[townType + 1],
-                                       0x800));
+                                       kPictureBorder));
     spriteWidget = Own(std::make_unique<IconWidget>(ui, 21, 48, 100, 130, kSprite, sprite, 0, 2, false, 0,
                                                     IconWidget::kCreature));
     if (count > 0) {
         world.G(Printf("%d", count));
         Own(std::make_unique<TextWidget>(ui, 21, 160, 100, 20, world.gText.c_str(), "Verd10B.fnt", 4, kNumber, 10, 0,
-                                         8));
+                                         kTextKind));
     }
 }
 
@@ -147,67 +165,67 @@ void ViewArmyWindow::CreatePortrait(const char* sprite, int townType, int count)
 void ViewArmyWindow::CreateAttack(int normal, int current) {
     Own(std::make_unique<TextWidget>(ui, 154, 48, 122, 17,
                                      TextLine(world.db->texts, game::TextFileId::PrimaryStatNames, 0), "smalfont.fnt", 1,
-                                     kAttackLabel, 4, 0, 8));
+                                     kAttackLabel, 4, 0, kTextKind));
     world.G(normal == current ? Printf("%d", normal) : Printf("%d(%d)", normal, current));
-    Own(std::make_unique<TextWidget>(ui, 154, 48, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kAttack, 6, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 154, 48, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kAttack, 6, 0, kTextKind));
 }
 
 // createDefenseWidget GOG 0x5f55d0.
 void ViewArmyWindow::CreateDefense(int normal, int current) {
     Own(std::make_unique<TextWidget>(ui, 154, 66, 122, 17,
                                      TextLine(world.db->texts, game::TextFileId::PrimaryStatNames, 1), "smalfont.fnt", 1,
-                                     kDefenseLabel, 4, 0, 8));
+                                     kDefenseLabel, 4, 0, kTextKind));
     world.G(normal == current ? Printf("%d", normal) : Printf("%d(%d)", normal, current));
-    Own(std::make_unique<TextWidget>(ui, 154, 66, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kDefense, 6, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 154, 66, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kDefense, 6, 0, kTextKind));
 }
 
 // createDamageWidget GOG 0x5f5860 (traits, hero): the ballista's bounds times the hero's attack + 1; one number when
 // the bounds agree, else "%d - %d".
 void ViewArmyWindow::CreateDamage(int low, int high, const game::HeroState* hero) {
     Own(std::make_unique<TextWidget>(ui, 154, 104, 122, 17, world.General(kTextDamage), "smalfont.fnt", 1, kDamageLabel,
-                                     4, 0, 8));
+                                     4, 0, kTextKind));
     if (hero && armyType == kBallista) {
         low *= HeroAttack(*hero) + 1;
         high *= HeroAttack(*hero) + 1;
     }
     world.G(low == high ? Printf("%d", low) : Printf("%d - %d", low, high));
-    Own(std::make_unique<TextWidget>(ui, 154, 103, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kDamage, 6, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 154, 103, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kDamage, 6, 0, kTextKind));
 }
 
 // createShotsWidget GOG 0x5f5b30: only for a shooter.
 void ViewArmyWindow::CreateShots(uint32_t flags, int normal, int current) {
     if (!(flags & kShooter)) return;
     Own(std::make_unique<TextWidget>(ui, 154, 85, 122, 17, world.General(kTextShots), "smalfont.fnt", 1, kShotsLabel, 4,
-                                     0, 8));
+                                     0, kTextKind));
     world.G(normal == current ? Printf("%d", normal) : Printf("%d(%d)", normal, current));
-    Own(std::make_unique<TextWidget>(ui, 154, 85, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kShots, 6, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 154, 85, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kShots, 6, 0, kTextKind));
 }
 
 // createHitpointsWidget GOG 0x5f5dd0.
 void ViewArmyWindow::CreateHitpoints(int normal, int current) {
     Own(std::make_unique<TextWidget>(ui, 154, 123, 122, 17, world.General(kTextHealth), "smalfont.fnt", 1, kHealthLabel,
-                                     4, 0, 8));
+                                     4, 0, kTextKind));
     world.G(normal == current ? Printf("%d", normal) : Printf("%d(%d)", normal, current));
-    Own(std::make_unique<TextWidget>(ui, 154, 123, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kHealth, 6, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 154, 123, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kHealth, 6, 0, kTextKind));
 }
 
 // createHitpointsLeftWidget GOG 0x5f6070.
 void ViewArmyWindow::CreateHitpointsLeft(int left) {
     Own(std::make_unique<TextWidget>(ui, 154, 142, 122, 17, world.General(kTextHealthLeft), "smalfont.fnt", 1,
-                                     kHealthLeftLabel, 4, 0, 8));
+                                     kHealthLeftLabel, 4, 0, kTextKind));
     world.G(Printf("%d", left));
     Own(std::make_unique<TextWidget>(ui, 154, 142, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kHealthLeft, 6, 0,
-                                     8));
+                                     kTextKind));
 }
 
 // createSpeedWidget GOG 0x5f62f0: both values at least 0.
 void ViewArmyWindow::CreateSpeed(int normal, int current) {
     Own(std::make_unique<TextWidget>(ui, 154, 161, 122, 17, world.General(kTextSpeed), "smalfont.fnt", 1, kSpeedLabel,
-                                     4, 0, 8));
+                                     4, 0, kTextKind));
     normal = std::max(0, normal);
     current = std::max(0, current);
     world.G(normal == current ? Printf("%d", normal) : Printf("%d(%d)", normal, current));
-    Own(std::make_unique<TextWidget>(ui, 154, 161, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kSpeed, 6, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 154, 161, 122, 17, world.gText.c_str(), "smalfont.fnt", 1, kSpeed, 6, 0, kTextKind));
 }
 
 // createMoraleWidget / createLuckWidget (inlined): the value kept, the icon's frame limit(-3, v, 3) + 3 (tLimit GOG
@@ -221,6 +239,13 @@ void ViewArmyWindow::CreateLuck(int value) {
     luck = value;
     Own(std::make_unique<IconWidget>(ui, 77, 189, 42, 38, kLuck, "ilck42.def", std::clamp(luck, -3, 3) + 3, 0, false, 0,
                                      IconWidget::kPlain));
+    if (!SodSpNumbers()) return;
+    Own(std::make_unique<TextWidget>(ui, kSodSpMoraleX, kSodSpNumberY, kSodSpNumberSize, kSodSpNumberSize,
+                                     Signed(morale).c_str(), "tiny.fnt", kSodSpColor, kSodSpMorale, kSodSpBottomRight, 0,
+                                     kSodSpTextStyle));
+    Own(std::make_unique<TextWidget>(ui, kSodSpLuckX, kSodSpNumberY, kSodSpNumberSize, kSodSpNumberSize, Signed(luck).c_str(),
+                                     "tiny.fnt", kSodSpColor, kSodSpLuck, kSodSpBottomRight, 0, kSodSpTextStyle));
+    mod::NoteChange("SoD_SP: the creature window's morale and luck numbers");
 }
 
 // createSpellInfluenceWidgets GOG 0x5f65b0: the last three spells of the stack's queue (front first), each with its
@@ -244,6 +269,12 @@ void ViewArmyWindow::CreateSpellInfluence(const combat::BattleStack& s) {
         } else {
             influence[size_t(xp)] = -1;
         }
+        if (SodSpNumbers() && influence[size_t(xp)] >= 0 && influence[size_t(xp)] != kSpellDisruptingRay) {
+            Own(std::make_unique<TextWidget>(ui, x, kSodSpRoundsY, kSodSpRoundsW, kSodSpNumberSize,
+                                             Printf("x%d", duration[size_t(xp)]).c_str(), "tiny.fnt", kSodSpColor,
+                                             kSodSpSpell0 + xp, kSodSpBottomRight, 0, kSodSpTextStyle));
+            mod::NoteChange("SoD_SP: the creature window's spell rounds");
+        }
         ++id;
         ++spell;
         x += 52;
@@ -252,30 +283,34 @@ void ViewArmyWindow::CreateSpellInfluence(const combat::BattleStack& s) {
 
 // createOkWidget GOG 0x5f6870: the border and iOKAY (hotkeys Escape and Enter).
 void ViewArmyWindow::CreateOk() {
-    Own(std::make_unique<BitmapBorder>(ui, 215, 237, 66, 32, kOkBorder, "Box64x30.pcx", 0x800));
-    Button* accept = Own(std::make_unique<Button>(ui, 216, 238, 64, 30, kAccept, "iOKAY.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<BitmapBorder>(ui, 215, 237, 66, 32, kOkBorder, "Box64x30.pcx", kPictureBorder));
+    Button* accept = Own(std::make_unique<Button>(ui, 216, 238, 64, 30, kAccept, "iOKAY.def", 0, 1, false, 0, kButtonStyle));
     accept->SetHotkey(1);
     accept->SetHotkey(28);
 }
 
 // createUpgradeWidget GOG 0x5f6ae0 (hotkey U).
 void ViewArmyWindow::CreateUpgrade() {
-    Own(std::make_unique<BitmapBorder>(ui, 74, 236, 48, 34, -1, "Box46x32.pcx", 0x800));
-    Button* b = Own(std::make_unique<Button>(ui, 75, 237, 46, 32, kUpgrade, "iViewCr.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<BitmapBorder>(ui, 74, 236, 48, 34, -1, "Box46x32.pcx", kPictureBorder));
+    Button* b = Own(std::make_unique<Button>(ui, 75, 237, 46, 32, kUpgrade, "iViewCr.def", 0, 1, false, 0, kButtonStyle));
     b->SetHotkey(22);
 }
 
 // createDismissWidget GOG 0x5f6d50 (hotkey D).
 void ViewArmyWindow::CreateDismiss() {
-    Own(std::make_unique<BitmapBorder>(ui, 19, 236, 48, 34, -1, "Box46x32.pcx", 0x800));
-    Button* b = Own(std::make_unique<Button>(ui, 20, 237, 46, 32, kDismiss, "iViewCr2.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<BitmapBorder>(ui, 19, 236, 48, 34, -1, "Box46x32.pcx", kPictureBorder));
+    Button* b = Own(std::make_unique<Button>(ui, 20, 237, 46, 32, kDismiss, "iViewCr2.def", 0, 1, false, 0, kButtonStyle));
     b->SetHotkey(32);
 }
 
 // The special-ability blurb (the constructors' textWidget at 20, 232). The constructors test the traits' pointer
 // (special_ability), which every loaded row sets (an empty text too): the widget is always there.
-void ViewArmyWindow::CreateAbility(const char* text) {
-    Own(std::make_unique<TextWidget>(ui, 20, 232, 192, 41, text, "smalfont.fnt", 4, -1, 0, 0, 8));
+// The Russian exe has more room for it in the battle stack's window only (RUS 0x5f4264).
+void ViewArmyWindow::CreateAbility(const char* text, bool rus) {
+    constexpr int kAbilityY = 232, kAbilityW = 192, kAbilityH = 41;
+    constexpr int kRusAbilityY = 229, kRusAbilityW = 196, kRusAbilityH = 50;
+    Own(std::make_unique<TextWidget>(ui, 20, rus ? kRusAbilityY : kAbilityY, rus ? kRusAbilityW : kAbilityW,
+                                     rus ? kRusAbilityH : kAbilityH, text, "smalfont.fnt", 4, -1, 0, 0, kTextKind));
 }
 
 // createRolloverWidget (inlined): the VARBack strip.
@@ -439,7 +474,8 @@ ViewArmyWindow::ViewArmyWindow(ScreenWorld& w, const combat::Battle& b, combat::
     if (!shooting) w.Refuse(__LINE__);
     std::optional<int32_t> attack = combat::AdjustedAttack(s, nullptr, shooting.value_or(false), c);
     const int32_t defense = combat::AdjustedDefense(s, nullptr, true, c);
-    if (attack && shooting.value_or(false)) {
+    // HD+ (NOPs at 0x5f37ea, 0x5f37f8, 0x5f3800): the shooting attack alone, not the higher of the two.
+    if (attack && shooting.value_or(false) && !mod::Current().hd.plus) {
         const std::optional<int32_t> melee = combat::AdjustedAttack(s, nullptr, false, c);
         attack = melee ? std::optional<int32_t>(std::max(*attack, *melee)) : std::nullopt;
     }
@@ -490,12 +526,25 @@ ViewArmyWindow::ViewArmyWindow(ScreenWorld& w, const combat::Battle& b, combat::
     CreateSpellInfluence(s);
     if (showOk) CreateOk();
     CreateRollover();
+    // SoD_SP's Development (LoHook 0x5f3d60): the cast button only for the stack whose turn it is, not for every
+    // Faerie Dragon of its side.
+    const bool othersTurn = mod::SodSp(&mod::Options::SodSp::development) &&
+                            (b.activeStack.side != ref.side || b.activeStack.index != ref.index);
     if (showOk && combat::ControllingSide(s) == b.currentActiveSide && s.type == kFaerieDragon &&
-        stack.spellCharges > 0 && !b.tacticsPhase) {
-        Own(std::make_unique<BitmapBorder>(ui, 74, 236, 48, 34, -1, "Box46x32.pcx", 0x800));
-        Own(std::make_unique<FuncButton>(ui, 75, 237, 48, 36, kOk, "icm005.def", &CastSpellHandler, 0, 1));
+        stack.spellCharges > 0 && !b.tacticsPhase && !othersTurn) {
+        // SoD_SP moves both to the left (its writes 0x5f3d9f, 0x5f3da4, 0x5f3df5, 0x5f3dfa).
+        const bool moved = mod::SodSpLoaded();
+        Own(std::make_unique<BitmapBorder>(ui, moved ? kSodSpCastX : 74, moved ? kSodSpCastY : 236, 48, 34, -1,
+                                           "Box46x32.pcx", kPictureBorder));
+        if (mod::SodSpLoaded()) {  // SoD_SP (LoHook 0x5f3dd2): the ability's text beside the button
+            Own(std::make_unique<TextWidget>(ui, kSodSpAbilityX, kSodSpAbilityY, kSodSpAbilityW, kSodSpAbilityH,
+                                             info->description.c_str(), "smalfont.fnt", kSodSpColor, -1, 0, 0,
+                                             kSodSpTextStyle));
+            mod::NoteChange("SoD_SP: the Faerie Dragon's ability text beside its cast button");
+        }
+        Own(std::make_unique<FuncButton>(ui, moved ? kSodSpCastX : 75, moved ? kSodSpCastY : 237, 48, 36, kOk, "icm005.def", &CastSpellHandler, 0, 1));
     } else {
-        CreateAbility(info->description.c_str());
+        CreateAbility(info->description.c_str(), mod::Current().russianPlaces);
     }
     AddAll();
 }
@@ -523,11 +572,19 @@ int ViewArmyWindow::HelpId(int id) {
     case kUpgrade: return 13;
     case kAccept: return 14;
     case kOk: return 15;
-    default: return -1;
+    default: break;
     }
+    if (!SodSpNumbers()) return -1;  // SoD_SP's LoHook 0x5f4b05: its numbers have their icons' help
+    if (id == kSodSpMorale) return kMoraleHelpId;
+    if (id == kSodSpLuck) return kLuckHelpId;
+    return id >= kSodSpSpell0 && id < kSodSpSpell0 + kSodSpSpells ? kSpellRoundsHelpId : -1;
 }
 
 const char* ViewArmyWindow::Help(int helpId, bool rclick) const {
+    if (helpId == kCastHelpId && mod::SodSpLoaded()) {  // SoD_SP (LoHooks 0x5f4c99, 0x5f5320): the combat bar's spell button's
+        mod::NoteChange("SoD_SP: the cast button's help");
+        return HelpText(world.db->texts, kHelpBlockCombatWindow, kCombatSpellHelp, false);  // the short text both times
+    }
     if (helpId == 15)  // g_viewArmyHelp[15] is g_mineDescriptions[0], [1]
         return TextLine(world.db->texts, game::TextFileId::MineNames, rclick ? 1 : 0);
     return HelpText(world.db->texts, kHelpBlockViewArmy, helpId, rclick);
@@ -535,12 +592,36 @@ const char* ViewArmyWindow::Help(int helpId, bool rclick) const {
 
 // doModal GOG 0x5f47f0.
 void ViewArmyWindow::RunModal() {
+    // Inlined here: GameTime::get GOG 0x4f82e0 (Ui::Time).
     ui.timers[0] = ui.Time() + kDelay;
     if (!world.LocalHuman(world.currentPlayer)) {
         if (Widget* action = GetWidget(kUpgrade)) action->Enable(false);
         if (Widget* action = GetWidget(kDismiss)) action->Enable(false);
     }
     DoModal(false);
+}
+
+// SoD_SP's LoHook 0x5f50f8: a left click on the morale or the luck (the icon or the number) opens its description, with
+// the value's picture. A value of 0 shows the luck's "no modifiers" line for the morale too, as SoD_SP does.
+void ViewArmyWindow::SodSpExplain(int id) {
+    const bool isMorale = id == kMorale || id == kSodSpMorale;
+    if (!isMorale && id != kLuck && id != kSodSpLuck) return;
+    constexpr int kMoraleTexts = 7, kLuckTexts = 6, kHeading = 3, kNoLuckModifiers = 18, kGood = 0, kNeutral = 1, kBad = 2;
+    constexpr int kGoodMorale = 14, kBadMorale = 15, kGoodLuck = 11, kBadLuck = 12;  // normalDialog's pictures
+    const game::GameTexts& tx = world.db->texts;
+    const int value = isMorale ? morale : luck, block = isMorale ? kMoraleTexts : kLuckTexts;
+    constexpr size_t kHeadingSize = 4096;
+    char heading[kHeadingSize];
+    std::snprintf(heading, sizeof heading, ArrayText(tx, block, kHeading),
+                  ArrayText(tx, block, value > 0 ? kGood : value == 0 ? kNeutral : kBad));
+    NormalDialogArgs a;
+    a.text = heading;
+    a.text += value == 0 ? std::string(ArrayText(tx, kLuckTexts, kNoLuckModifiers)) : isMorale ? moraleHelp : luckHelp;
+    a.type = 1;
+    a.res1 = isMorale ? (value > 0 ? kGoodMorale : kBadMorale) : (value > 0 ? kGoodLuck : kBadLuck);
+    a.extra1 = value < 0 ? -value : value;
+    world.host->NormalDialog(a);
+    mod::NoteChange("SoD_SP: a left click explains the creature's morale or luck");
 }
 
 // windowHandler GOG 0x5f4850: the right-click help (the morale and luck boxes built here), the upgrade and dismiss
@@ -556,6 +637,7 @@ int ViewArmyWindow::WindowHandler(Message& msg) {
             int resType = -1;
             std::string text;
             const game::GameTexts& tx = world.db->texts;
+            // Inlined here: formatString GOG 0x50c600 (head's snprintf of the morale and luck headings)
             auto head = [](const char* format, const char* arg) {
                 char buffer[4096];
                 std::snprintf(buffer, sizeof buffer, format, arg);
@@ -584,6 +666,7 @@ int ViewArmyWindow::WindowHandler(Message& msg) {
         }
     } else if (msg.id == kMsgWidget) {
         if (msg.codeX == kEvDeselect) {
+            if (mod::SodSpLoaded()) SodSpExplain(msg.codeY);
             switch (msg.codeY) {
             case kUpgrade: {
                 const std::optional<std::array<int32_t, 7>> cost =
@@ -622,12 +705,18 @@ int ViewArmyWindow::WindowHandler(Message& msg) {
             }
         }
     } else if (msg.id == kMsgMouseMove) {
-        const int hoverId = FindWidget(msg.mouseX, msg.mouseY);
+        int hoverId = FindWidget(msg.mouseX, msg.mouseY);
         if (hoverId != world.viewArmyHover) {
             const char* rollover = "";
             world.viewArmyHover = hoverId;
             if (hoverId != -1) {
                 world.host->SetPointer(1, 0);
+                // SoD_SP (LoHook 0x5f522a): over its numbers the icon's own line; the latch keeps the number's id.
+                if (SodSpNumbers()) {
+                    if (hoverId >= kSodSpSpell0 && hoverId < kSodSpSpell0 + kSodSpSpells) hoverId = kSpell0 + hoverId - kSodSpSpell0;
+                    if (hoverId == kSodSpMorale) hoverId = kMorale;
+                    if (hoverId == kSodSpLuck) hoverId = kLuck;
+                }
                 const int helpId = HelpId(hoverId);
                 if (helpId >= 0) {
                     const int k = hoverId - kSpell0;
@@ -684,6 +773,17 @@ int ViewArmyWindow::WindowHandler(Message& msg) {
 
 // ---- the callers ----
 
+void HdViewArmyArguments(const std::vector<game::HeroState>& heroes, const town::ArmyRef& group, const game::TownState* town,
+                         int localPlayer, const game::HeroState*& hero, bool& showDismiss) {
+    if (!hero && town)
+        for (const int32_t id : {town->visitingHero, town->garrisonHero})
+            if (id >= 0 && size_t(id) < heroes.size() && group.types == heroes[size_t(id)].armyTypes) hero = &heroes[size_t(id)];
+    if (!hero) return;
+    int armies = 0;
+    for (int slot = 0; slot < game::kArmySlotCount; ++slot) armies += group.types[slot] != -1 ? 1 : 0;
+    showDismiss = hero->owner == localPlayer && armies > 1;
+}
+
 // game::viewArmy GOG 0x4c6c50.
 void ViewArmy(ScreenWorld& w, const town::ArmyRef& group, int slot, const game::HeroState* hero,
               const game::TownState* town, int x, int y, bool showDismiss, bool quickView) {
@@ -736,16 +836,29 @@ void ViewCreature(ScreenWorld& w, int creature, int x, int y, bool showOk, bool 
         window.RunModal();
 }
 
+std::pair<int, int> BattleArmyPlace(int refX, int refY) {
+    // The window's middle over the stack, and the last place where it is still whole on 800x600.
+    constexpr int kMiddleX = 149, kMiddleY = 140, kLastX = 502, kLastY = 275;
+    const ScreenLayout& l = Layout();
+    return {std::clamp(refX - kMiddleX, -l.centerX, l.centerX + kLastX),
+            std::clamp(refY - kMiddleY, -l.centerY, l.centerY + kLastY)};
+}
+
 // combatManager::viewArmy GOG 0x468860.
 bool ViewBattleArmy(ScreenWorld& w, const combat::Battle& b, combat::StackRef stack, int refX, int refY,
                     bool quickView, const combat::CombatContext& c, const combat::LuckMoraleWorld& towns) {
-    const int x = std::clamp(refX - 149, 0, 502), y = std::clamp(refY - 140, 0, 275);
+    const ScreenLayout& screen = Layout();
+    const auto [x, y] = BattleArmyPlace(refX, refY);
+    // From the centred 800x600's corner, not the combat's.
+    if (!screen.Original()) w.ui->wm->placeNext = std::make_pair(x + screen.centerX, y + screen.centerY);
     ViewArmyWindow window(w, b, stack, x, y, !quickView, c, towns);
     if (quickView) {
         w.ui->wm->DoQuickView(&window);
         return false;
     }
     window.RunModal();
+    // not called here: combatManager::initiateSpell GOG 0x59ec50 - by design: true on the cast button; the caller
+    // (app/combat.cpp's viewArmy) calls CombatManager::InitiateSpell(faerieDragonSpell, 1), then order 1 -> 10.
     return w.ui->wm->dialogReturn == ViewArmyWindow::kOk;
 }
 

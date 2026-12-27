@@ -14,6 +14,8 @@
 //     corrupt spot is zlib's (its window runs ahead of the output).
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -47,7 +49,13 @@ private:
     uint32_t GetLong();       // getLong
     void Drain() const;
 
-    std::vector<uint8_t> file_;  // the file's bytes
+    struct CloseFile {
+        void operator()(std::FILE* f) const { std::fclose(f); }
+    };
+    std::unique_ptr<std::FILE, CloseFile> disk_;  // Open: fread in pieces as gzread goes on (the lists of saves and
+                                                  // maps read the beginning of each file only)
+    std::string path_;                            // Open's, for Data()
+    std::vector<uint8_t> file_;                   // OpenMemory: the file's bytes
     size_t filePos_ = 0;
     std::vector<uint8_t> inbuf_;
     zlib::InflateStream stream_;

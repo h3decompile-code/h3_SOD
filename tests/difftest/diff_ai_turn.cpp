@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "difftest/ai_artifact_stand.h"
+#include "difftest/hd_army_bias.h"
 #include "difftest/newmap_stand.h"
+#include "difftest/rng_trace.h"
 #include "h3/adv/ai_turn.h"
 #include "h3/adv/hero_magic.h"
 #include "h3/res/gzip.h"
@@ -59,6 +61,7 @@ void RandomCaster(HeroState& h, const std::vector<h3::combat::CreatureStats>& st
         h.armyTypes[k] = r() % 3 == 0 ? -1 : FastCreature(stats, r);
         h.armyCounts[k] = h.armyTypes[k] == -1 ? 0 : int32_t(1 + r() % (r() % 4 == 0 ? 500 : 40));
     }
+    hdbias::BiasArmy(h.armyTypes, h.armyCounts, 7, r, false);  // the HD stand's H3_HD_ARMY_BIAS (QCoverflow)
     for (int k = 0; k < 4; ++k) h.primarySkill[k] = int8_t(r() % 25);
     h.level = int16_t(1 + r() % 30);
     for (const int skill : {14, 15, 16, 17, 24, 25, 7})  // the schools, Intelligence, Sorcery, Wisdom
@@ -202,7 +205,7 @@ TEST(Diff_AiTurnVars) {
                               *At<float>(kHumanBonus) != tw.attackHumanBonus))
                 d = "attack bonuses";
             if (d.empty()) d = nmtest::CompareHeroes(g, game.heroes);
-            if (d.empty() && ref::CallCdecl<int>(h3mtest::o::kRand) != game.rng.Next()) d = "RNG";
+            if (d.empty() && !rngtrace::SameRng(h3mtest::o::kRand, game.rng)) d = "RNG";
             if (!d.empty())
                 where = name + ": round " + std::to_string(round) + " player " + std::to_string(player) + "/" +
                         std::to_string(cp) + ": " + d;
@@ -361,7 +364,7 @@ TEST(Diff_OorPlayerLists_AiTurnVars) {
                                       *At<float>(kHumanBonus) != tw.attackHumanBonus))
                         d = "attack bonuses";
                     if (d.empty()) d = nmtest::CompareHeroes(g, game.heroes);
-                    if (d.empty() && ref::CallCdecl<int>(h3mtest::o::kRand) != game.rng.Next()) d = "RNG";
+                    if (d.empty() && !rngtrace::SameRng(h3mtest::o::kRand, game.rng)) d = "RNG";
                 }
             }
             std::memcpy(e, saved.data(), saved.size());

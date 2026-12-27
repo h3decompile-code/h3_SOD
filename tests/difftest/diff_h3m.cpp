@@ -1,6 +1,7 @@
 // Diff tests of .h3m map reading (h3/map/*, spec re/notes/h3m.md). The original reads through TAbstractFile; our
 // MapFile has the same vtable shape (slot 1 = read), so each side gets its own MemoryMapFile with the same bytes.
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -19,6 +20,7 @@
 #include "h3/map/h3m_map.h"
 #include "h3/map/h3m_scenario.h"
 #include "h3/map/h3m_io.h"
+#include "h3/mod/options.h"
 #include "h3/res/gzip.h"
 #include "h3/res/loader.h"
 #include "test.h"
@@ -81,11 +83,14 @@ TEST(Diff_H3m_Strings) {
         // readString
         {
             MemoryMapFile theirsFile(c.data, c.failAt), oursFile(c.data, c.failAt);
-            VcString vs;
-            const int theirs = ref::CallFast<int>(a::kReadString, static_cast<MapFile*>(&theirsFile), static_cast<void*>(&vs));
             std::string s;
             bool undefined = false;
             const int ours = ReadString(oursFile, s, &undefined);
+            // Ours first: a length the image cannot allocate with SoD_SP's direct write (malloc fails, memset faults)
+            // is undefined and not given to the image.
+            if (undefined && h3::mod::SodSpLoaded()) continue;
+            VcString vs;
+            const int theirs = ref::CallFast<int>(a::kReadString, static_cast<MapFile*>(&theirsFile), static_cast<void*>(&vs));
             ++n;
             if (!undefined && (theirs != ours || vs.Get() != s || theirsFile.Position() != oursFile.Position()) && bad++ < 5)
                 test::Fail(__FILE__, __LINE__, "readString, " + c.what + ": " + std::to_string(theirs) + " vs " + std::to_string(ours));
@@ -169,6 +174,96 @@ TEST(Diff_H3m_Header) {
 }
 
 
+// GF-IO-15: readVictoryCondition ends with g_game->validateVictoryLossConditions(0) (GOG 0x4c354d), which rewrites
+// the GAME's header (its own victory type, campaign and dead players), not the header being read. Every map's header
+// is read into a local header (as the campaign brief and the campaign file's scenarios do) while the game's header
+// holds a seeded victory type and flag; the read header and the game's type/flag bytes are compared.
+TEST(Diff_GfIo15_VictoryValidationTarget) {
+    const std::string game = test::OriginalDir();
+    const std::vector<std::filesystem::path> maps = MapFiles(game);
+    if (maps.empty()) SKIP("no maps");
+    MapStand st(game);
+    CHECK(st.Ready());
+    constexpr ref::Addr kHeaderDtor = {0x45a9e0, 0};
+    constexpr size_t kIsDead = 0x1f636, kBigCampaign = 0x1f45c, kCampaignMap = 0x1f45a;
+    uint8_t* gameHdr = st.gameObj.data() + a::kMapInfo;
+    std::vector<uint8_t> localBuf(kHeaderSize + 16, 0);
+    uint8_t* local = localBuf.data();
+    const uint8_t kTypes[] = {0, 4, 10, 5, 2, 3, 0xFF};      // artifact, grail, transport, defeat hero, others
+    const uint8_t kFlags[] = {0, 1, 0x55};
+    struct Campaign { bool on; int32_t big; int8_t map; };
+    const Campaign kCampaigns[] = {{false, 0, 0}, {true, 3, 0}, {true, 7, 3}, {true, 7, 2}, {true, 18, 9}, {true, 1, 0}};
+    std::mt19937 rng(1515);
+    int bad = 0, read = 0, gameChanged = 0, readKept = 0;
+    // Every map, 8 game states each (every map with all 7 types x 3 flags under H3_FULL).
+    const size_t reps = test::Full() ? 21 : 8;
+    for (size_t step = 0; step < maps.size() * reps; ++step) {
+        const size_t m = step / reps;
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[m].string())) continue;
+        const std::vector<uint8_t> bytes = gz.Data();
+        // The game's state: a victory type, a flag, the campaign, one or several living players.
+        const uint8_t type = kTypes[rng() % std::size(kTypes)];
+        const uint8_t flag = kFlags[rng() % std::size(kFlags)];
+        const Campaign camp = kCampaigns[rng() % std::size(kCampaigns)];
+        std::array<uint8_t, 8> dead{};
+        const int alive = int(rng() % 3);  // 0: all alive, 1: one alive, 2: three alive
+        for (int i = 0; i < 8; ++i) dead[size_t(i)] = alive == 0 ? 0 : alive == 1 ? uint8_t(i != 5) : uint8_t(i > 2);
+        gameHdr[0x30] = type;
+        gameHdr[0x31] = flag;
+        std::memcpy(st.gameObj.data() + kIsDead, dead.data(), 8);
+        std::memcpy(st.gameObj.data() + kBigCampaign, &camp.big, 4);
+        st.gameObj[kCampaignMap] = uint8_t(camp.map);
+        *At<uint8_t>(a::kCampaignFlag) = camp.on ? 1 : 0;
+
+        std::memset(local, 0, kHeaderSize);
+        ref::CallThis<void>(a::kHeaderCtor, static_cast<void*>(local));
+        MemoryMapFile theirsFile(bytes), oursFile(bytes);
+        const int theirs = ref::CallThis<int>(a::kHeaderRead, static_cast<void*>(local), static_cast<MapFile*>(&theirsFile), 0);
+
+        MapHeader gameOurs;
+        gameOurs.raw[0x30] = type;
+        gameOurs.raw[0x31] = flag;
+        MapHeader h;
+        HeaderReadContext c = st.ctx;
+        c.filePointer = uint32_t(uintptr_t(&theirsFile));
+        c.campaign = camp.on;
+        c.bigCampaignIndex = camp.big;
+        c.campaignMapIndex = camp.map;
+        c.isDead = dead;
+        c.readsGameHeader = false;
+        c.gameHeader = &gameOurs;
+        const int ours = ReadMapHeader(oursFile, h, c);
+        ++read;
+        std::string diff;
+        if (theirs != ours) diff = "result " + std::to_string(theirs) + " vs " + std::to_string(ours);
+        else if (theirs == 0) diff = CompareHeader(h, local);
+        if (diff.empty() && (gameHdr[0x30] != gameOurs.raw[0x30] || gameHdr[0x31] != gameOurs.raw[0x31]))
+            diff = "the game's header: type " + std::to_string(gameHdr[0x30]) + " flag " + std::to_string(gameHdr[0x31]) +
+                   " vs " + std::to_string(gameOurs.raw[0x30]) + " " + std::to_string(gameOurs.raw[0x31]);
+        if (!diff.empty() && bad++ < 6) test::Fail(__FILE__, __LINE__, maps[m].filename().string() + ": " + diff);
+        if (theirs == 0 && gameHdr[0x31] != flag) ++gameChanged;
+        // The read header kept a file byte the validation would have changed (the case the fix is about).
+        if (theirs == 0) {
+            MapHeader v = h;
+            HeaderReadContext vc = c;
+            ValidateVictoryOnRead(v, vc);
+            if (v.raw[0x31] != h.raw[0x31]) ++readKept;
+        }
+        throwcatch::CallGuarded([&] { ref::CallThis<void>(kHeaderDtor, static_cast<void*>(local)); });
+    }
+    *At<uint8_t>(a::kCampaignFlag) = 0;
+    std::memset(gameHdr, 0, kHeaderSize);
+    std::memset(st.gameObj.data() + kIsDead, 0, 8);
+    std::memset(st.gameObj.data() + kBigCampaign, 0, 4);
+    st.gameObj[kCampaignMap] = 0;
+    std::printf("  %d headers read into a local: the game's flag changed %d times, the read header kept its file byte "
+                "against the validation %d times\n", read, gameChanged, readKept);
+    CHECK(gameChanged > 0);
+    CHECK(readKept > 0);
+    CHECK_EQ(bad, 0);
+}
+
 namespace {
 // MemoryMapFile that logs every read (position before it, bytes asked).
 class LoggingMapFile : public MemoryMapFile {
@@ -210,6 +305,8 @@ TEST(Diff_H3m_HeaderHacked) {
     int bad = 0, cases = 0, faults = 0, refused = 0, failed = 0, read = 0, unsafe = 0;
     std::map<std::string, int> outcomes;
     int notRunHuge = 0;
+    std::array<int, 3> slotNames{};  // GF-IO-04a
+    std::array<int, 2> slotCounts{};  // GF-IO-04b: compared, refused
     // skipRefused: a case ours refuses (a huge count: the image grows a vector by hundreds of MB before it faults, and
     // the block is not always the one this test gives back) is not run in the image.
     auto runOne = [&](const std::vector<uint8_t>& bytes, const std::string& what, bool skipRefused = false) {
@@ -387,7 +484,86 @@ TEST(Diff_H3m_HeaderHacked) {
                 runOne(b, name + " placeholder count " + std::to_string(n));
             }
         }
+        // GF-IO-04a: a slot's main hero name (readMapPlayerSlot's strcpy into +0x24) of 19, 20 and 21 characters in
+        // the fresh header: 19 runs over the placeholders, 20 writes only the terminator over the NULL begin pointer
+        // of the slot's hero vector (both compared); 21 puts a name byte into it (refused, the image not run). The
+        // name's length dword is found by probing: the 4-byte reads whose change to a 3-character name shows in a
+        // slot's +0x24.
+        bool slotNamed = false;
+        for (size_t k = 0; k < logged.log.size() && !slotNamed; ++k) {
+            const auto [pos, n] = logged.log[k];
+            if (n != 4 || pos + 4 > bytes.size()) continue;
+            const uint32_t len = U32At(bytes.data() + pos);
+            if (len > 64 || pos + 4 + len > bytes.size()) continue;
+            auto withName = [&](uint32_t chars) {
+                std::vector<uint8_t> b(bytes.begin(), bytes.begin() + ptrdiff_t(pos));
+                for (int q = 0; q < 4; ++q) b.push_back(uint8_t(chars >> (8 * q)));
+                for (uint32_t q = 0; q < chars; ++q) b.push_back(uint8_t('a' + q % 26));
+                b.insert(b.end(), bytes.begin() + ptrdiff_t(pos + 4 + len), bytes.end());
+                return b;
+            };
+            const std::vector<uint8_t> probe = withName(3);
+            MemoryMapFile pf(probe);
+            MapHeader ph;
+            if (ReadMapHeader(pf, ph, st.ctx) != 0) continue;
+            for (size_t i = 0; i < 8 && !slotNamed; ++i) {
+                const size_t s = h3::map::kSlotOffset + h3::map::kSlotSize * i;
+                if (std::memcmp(&ph.raw[s + 0x24], "abc", 4) != 0 || std::memcmp(&base.raw[s + 0x24], "abc", 4) == 0)
+                    continue;
+                slotNamed = true;
+                for (const uint32_t chars : {19u, 20u, 21u}) {
+                    runOne(withName(chars), name + " slot " + std::to_string(i) + " hero name of " +
+                                                std::to_string(chars), chars > 20);
+                    ++slotNames[chars - 19];
+                }
+            }
+        }
     }
+    // GF-IO-04b: a slot's hero count (m_heroes.resize, 0x14-byte elements) in the file cut right after it: every read
+    // after it fails quietly, so the image loops the count through and goes on (the header compared); counts past the
+    // 64 MB block and the sizes that wrap are refused (not run). The count is found by probing as the names above, on
+    // the first map with a slot hero list (not RoE).
+    for (size_t m = 0; m < maps.size() && slotCounts[0] == 0; m += 3) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[m].string())) continue;
+        const std::vector<uint8_t> bytes = gz.Data();
+        LoggingMapFile logged(bytes);
+        MapHeader base;
+        if (ReadMapHeader(logged, base, st.ctx) != 0 || base.Version() == h3::map::kVersionRoE) continue;
+        for (size_t k = 0; k < logged.log.size() && slotCounts[0] == 0; ++k) {
+            const auto [pos, n] = logged.log[k];
+            if (n != 4 || pos + 4 > bytes.size() || U32At(bytes.data() + pos) != 0) continue;
+            auto cutWith = [&](uint32_t count) {
+                std::vector<uint8_t> b(bytes.begin(), bytes.begin() + ptrdiff_t(pos));
+                for (int q = 0; q < 4; ++q) b.push_back(uint8_t(count >> (8 * q)));
+                return b;
+            };
+            const std::vector<uint8_t> probe = cutWith(5);
+            MemoryMapFile pf(probe);
+            MapHeader ph;
+            ReadMapHeader(pf, ph, st.ctx);  // fails at a later checked read; the slot's vector is resized before that
+            for (size_t i = 0; i < 8; ++i) {
+                if (ph.slotHeroes[i].size() != 5 || !base.slotHeroes[i].empty()) continue;
+                const std::string name = maps[m].filename().string();
+                for (const uint32_t count : {0xFFFFu, 0x10000u, 0x10001u, 0x100000u, 0x100001u, 0x333333u, 0x333334u,
+                                             0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFFu}) {
+                    const int before = unsafe;
+                    runOne(cutWith(count), name + " slot " + std::to_string(i) + " hero count " + std::to_string(count) +
+                                               " in a short file");
+                    const bool refusedHere = unsafe != before;
+                    ++slotCounts[refusedHere ? 1 : 0];
+                    if (refusedHere != (count > 0x333333u) && bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, name + ": slot hero count " + std::to_string(count) +
+                                                           (refusedHere ? " refused" : " not refused"));
+                }
+                break;
+            }
+        }
+    }
+    std::printf("  GF-IO-04b: slot hero counts in a short file: %d compared, %d refused\n", slotCounts[0],
+                slotCounts[1]);
+    std::printf("  GF-IO-04a: slot hero names of 19 / 20 / 21 characters: %d / %d / %d\n", slotNames[0], slotNames[1],
+                slotNames[2]);
     std::printf("  %d cases: %d read, %d failed, %d image faults, %d refused by ours (the image faults), %d refused as "
                 "undefined (the image not run)\n", cases, read, failed, faults, refused, unsafe);
     destroy();
@@ -420,16 +596,18 @@ TEST(Diff_H3m_ArtifactSpells) {
 }
 
 namespace {
-// MemoryMapFile that counts reads returning fewer bytes than asked.
+// MemoryMapFile that counts reads returning fewer bytes than asked, and logs where each 4-byte read started.
 class ShortReadFile : public MemoryMapFile {
 public:
     explicit ShortReadFile(std::vector<uint8_t> data) : MemoryMapFile(std::move(data)) {}
     int Read(void* buf, int n) override {
+        if (n == 4) dwordReads.push_back(Position());
         const int r = MemoryMapFile::Read(buf, n);
         if (r < n) ++shortReads;
         return r;
     }
     int shortReads = 0;
+    std::vector<size_t> dwordReads;
 };
 
 }  // namespace
@@ -545,6 +723,122 @@ TEST(Diff_H3m_Scenario) {
         }
     }
 
+    // GF-IO-16: a map without rumours given 0x100001 empty ones (past the old 0x100000 limit; 8 MB of data), whole and
+    // cut in the middle of the rumours, each from a zeroed game object: the image resizes m_rumours and reads them
+    // (loads), or fails at the string read. The count's place: the last 4-byte read of ours at which inserting the
+    // rumours makes ours read them all.
+    int rumourCases = 0;
+    std::array<int, 2> rumourCounts{};  // GF-IO-04b: compared, refused
+    for (size_t m = 0; m < maps.size() && rumourCases < 2; ++m) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[m].string())) continue;
+        const std::vector<uint8_t> bytes = gz.Data();
+        ShortReadFile probe(bytes);
+        MapHeader ph;
+        ScenarioReadContext pc;
+        pc.header = st.ctx;
+        pc.mapKind = 2;
+        pc.artifacts = &t.arts;
+        pc.spells = &t.spells;
+        ScenarioState ps = zeroed();
+        if (ReadScenario(probe, ph, ps, pc) != ScenarioResult::Ok || probe.shortReads || !ps.rumors.empty()) continue;
+        constexpr uint32_t kRumours = 0x100001;
+        for (auto at = probe.dwordReads.rbegin(); at != probe.dwordReads.rend() && rumourCases < 2; ++at) {
+            if (*at + 4 > bytes.size() || U32At(bytes.data() + *at) != 0) continue;
+            std::vector<uint8_t> b(bytes.begin(), bytes.begin() + ptrdiff_t(*at));
+            const uint32_t n = kRumours;
+            b.insert(b.end(), reinterpret_cast<const uint8_t*>(&n), reinterpret_cast<const uint8_t*>(&n) + 4);
+            b.insert(b.end(), size_t(kRumours) * 8, uint8_t(0));
+            b.insert(b.end(), bytes.begin() + ptrdiff_t(*at + 4), bytes.end());
+            MemoryMapFile check(b);
+            MapHeader ch;
+            ScenarioState cs = zeroed();
+            if (ReadScenario(check, ch, cs, pc) != ScenarioResult::Ok || cs.rumors.size() != kRumours) continue;
+            const std::string name = maps[m].filename().string();
+            std::fill(scratch.begin(), scratch.end(), uint8_t(0));
+            ScenarioState whole = zeroed();
+            const int r1 = runOne(b, name + " with 0x100001 rumours", 2, scratch.data(), whole, true, nullptr);
+            std::fill(scratch.begin(), scratch.end(), uint8_t(0));
+            ScenarioState cut = zeroed();
+            const std::vector<uint8_t> half(b.begin(), b.begin() + ptrdiff_t(*at + 4 + size_t(kRumours) * 4));
+            const int r2 = runOne(half, name + " with 0x100001 rumours, cut", 2, scratch.data(), cut, true, nullptr);
+            std::printf("  GF-IO-16: %s: 0x100001 rumours %s, cut %s\n", name.c_str(), r1 == 1 ? "loaded" : "not loaded",
+                        r2 == 0 ? "failed" : "not failed");
+            if ((r1 != 1 || r2 != 0) && bad++ < 6)
+                test::Fail(__FILE__, __LINE__, name + ": 0x100001 rumours " + std::to_string(r1) + ", cut " + std::to_string(r2));
+            ++rumourCases;
+            // GF-IO-04b: rumour counts up to the 64 MB block in the file cut right after the count (the image resizes
+            // m_rumours and fails at the first string read: compared); above it, and the sizes that wrap, refused.
+            if (rumourCases == 1)
+                for (const uint32_t count : {0xFFFFu, 0x10000u, 0x10001u, 0x100000u, 0x100001u, 0x333333u, 0x333334u,
+                                             0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFFu}) {
+                    std::vector<uint8_t> c(bytes.begin(), bytes.begin() + ptrdiff_t(*at));
+                    c.insert(c.end(), reinterpret_cast<const uint8_t*>(&count), reinterpret_cast<const uint8_t*>(&count) + 4);
+                    std::fill(scratch.begin(), scratch.end(), uint8_t(0));
+                    ScenarioState shortState = zeroed();
+                    const int r = runOne(c, name + " rumour count " + std::to_string(count) + " in a short file", 2,
+                                         scratch.data(), shortState, false, nullptr);
+                    const int want = count <= 0x333333u ? 0 : -1;
+                    ++rumourCounts[r == -1 ? 1 : 0];
+                    if (r == -1 && want == -1) --unsupported;  // runOne counts the expected refusal as unsupported
+                    if (r != want && bad++ < 6)
+                        test::Fail(__FILE__, __LINE__, name + ": rumour count " + std::to_string(count) + " gave " +
+                                                           std::to_string(r) + ", want " + std::to_string(want));
+                }
+            break;
+        }
+    }
+    CHECK(rumourCases > 0);
+    std::printf("  GF-IO-04b: rumour counts in a short file: %d compared, %d refused\n", rumourCounts[0],
+                rumourCounts[1]);
+
+    // DI-Q8-1: custom-hero keys past the 156 setups in an SoD header (the count byte 32 bytes before the header's end,
+    // 0 in the chosen map): an entry with no portrait (0xFF), no name and no players (0xFF) writes nothing in the image's
+    // loadMap and loads like it (state compared); one with a portrait or a name writes past the setups over the game's
+    // fields (not modelled): ours refuses (the image is not run).
+    int customLoaded = 0, customRefused = 0;
+    for (size_t m = 0; m < maps.size() && customLoaded + customRefused == 0; ++m) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[m].string())) continue;
+        const std::vector<uint8_t> bytes = gz.Data();
+        MemoryMapFile hf(bytes);
+        MapHeader mh;
+        HeaderReadContext hc = st.ctx;
+        if (ReadMapHeader(hf, mh, hc) != 0 || mh.Version() == 0x0e || mh.Version() == 0x15 || !mh.customHeroes.empty())
+            continue;
+        const size_t end = hf.Position();
+        if (end < 32 || bytes[end - 32] != 0) continue;
+        const std::string name = maps[m].filename().string();
+        for (const int key : {156, 157, 158, 200, 255})
+            for (int kind = 0; kind < 3; ++kind) {  // 0 neither, 1 a portrait, 2 a name
+                std::vector<uint8_t> entry = {uint8_t(key), uint8_t(kind == 1 ? 7 : 0xFF)};
+                const std::string heroName = kind == 2 ? "Zed" : "";
+                const uint32_t len = uint32_t(heroName.size());
+                entry.insert(entry.end(), reinterpret_cast<const uint8_t*>(&len), reinterpret_cast<const uint8_t*>(&len) + 4);
+                entry.insert(entry.end(), heroName.begin(), heroName.end());
+                entry.push_back(0xFF);  // players: applyMapHeaderAvailability writes nothing either
+                std::vector<uint8_t> c = bytes;
+                c[end - 32] = 1;
+                c.insert(c.begin() + ptrdiff_t(end - 31), entry.begin(), entry.end());
+                std::fill(scratch.begin(), scratch.end(), uint8_t(0));
+                ScenarioState fresh = zeroed();
+                const std::string what = name + " custom hero key " + std::to_string(key) + " kind " + std::to_string(kind);
+                const int r = runOne(c, what, 2, scratch.data(), fresh, true, nullptr);
+                const int want = kind == 0 ? 1 : -1;
+                if (r == -1) {
+                    --unsupported;  // the expected refusal
+                    ++customRefused;
+                } else if (r == 1) {
+                    ++customLoaded;
+                }
+                if (r != want && bad++ < 6)
+                    test::Fail(__FILE__, __LINE__, what + ": gave " + std::to_string(r) + ", want " + std::to_string(want));
+            }
+    }
+    std::printf("  DI-Q8-1: custom-hero keys past 155: %d loaded alike (no portrait, no name), %d refused (writes)\n",
+                customLoaded, customRefused);
+    NEED_AT_LEAST("custom_hero_keys_loaded", customLoaded, 5);
+
     // Random trait tables and mapKind on every 4th map, each from a zeroed game object.
     std::mt19937 rng(23);
     for (size_t m = 1; m < maps.size(); m += 4) {
@@ -656,12 +950,55 @@ TEST(Diff_H3m_MapLayers) {
             }
         }
     }
-    // Sizes the header can carry but no map uses: zero and negative (the original allocates sizeВІ cells and reads none).
+    // GF-IO-16: sizes past 1024. The image allocates levels * size * size cells of 0x26 bytes unchecked; ours runs
+    // them while that block stays within 64 MB (the block the image's heap always gave, kHostBlockLimit) and refuses
+    // past it (the image is then not run: its allocation is the host's). A short stream ends the layer with -1, a
+    // full one-level layer of 1025 is read whole; the image's heap is probed for the block first (no block: counted).
     const std::vector<uint8_t> some(64, 0x21);
+    int bigRun = 0, bigRefused = 0, bigNoMemory = 0;
+    {
+        constexpr ref::Addr kNew = {0x617492, 0x616532}, kDelete = {0x60b0f0, 0x60a190};  // cdecl operator new / delete
+        struct Big { int32_t size; uint8_t under; bool full; };
+        const std::vector<Big> bigs = {{1024, 1, false}, {1025, 0, false}, {1025, 0, true}, {1025, 1, false},
+                                       {939, 1, false}, {940, 1, false}, {1328, 0, false}, {1329, 0, false},
+                                       {2048, 0, false}, {-1025, 0, false}, {-1329, 0, false}, {46341, 0, false}};
+        for (const Big& b : bigs) {
+            const uint64_t block = uint64_t(b.under ? 2 : 1) * uint64_t(int64_t(b.size) * b.size) * 0x26;
+            const std::string what = "size " + std::to_string(b.size) + (b.under ? " two levels" : "") +
+                                      (b.full ? " full layer" : "");
+            MapBody probe;
+            const bool ours = InitMapBody(probe, b.size, b.under);
+            const bool expect = (b.size >= -1024 && b.size <= 1024) || block <= 0x4000000;
+            if (ours != expect && bad++ < 6) test::Fail(__FILE__, __LINE__, what + ": ours " + (ours ? "runs" : "refuses"));
+            if (!ours) {
+                ++bigRefused;
+                continue;
+            }
+            MapBody().cells.swap(probe.cells);
+            if (void* p = ref::CallCdecl<void*>(kNew, unsigned(block + 4)))
+                ref::CallCdecl<void>(kDelete, p);
+            else {
+                ++bigNoMemory;
+                continue;
+            }
+            std::vector<uint8_t> data = some;
+            if (b.full) {  // grass, the sprite, no river or road, flags 0 for every cell; then 8 bytes past the layer
+                data.assign(size_t(7) * size_t(b.size) * size_t(b.size) + 8, 0);
+                for (size_t i = 0; i < data.size(); i += 7) data[i] = 2, data[i + 1] = uint8_t(i / 7 % 20);
+            }
+            runOne(data, SIZE_MAX, b.size, b.under, what);
+            ++bigRun;
+        }
+    }
+    // Sizes the header can carry but no map uses: zero and negative (the original allocates size^2 cells and reads none).
+
     for (int32_t size : {0, -1, -3, 1, 2})
         for (uint8_t under : {uint8_t(0), uint8_t(1), uint8_t(7)}) runOne(some, SIZE_MAX, size, under, "size " + std::to_string(size));
     std::printf("  %d maps, %zu cells (coast %zu, rock %zu, animated %zu), %d cuts, %d stream errors\n", read, cells, coast,
                 rock, animated, cuts, errors);
+    std::printf("  GF-IO-16: %d sizes past 1024 run on both sides, %d refused (past 64 MB), %d without the image's block\n",
+                bigRun, bigRefused, bigNoMemory);
+    NEED_AT_LEAST("big_sizes_run", bigRun, 4);
     CHECK_EQ(bad, 0);
 }
 

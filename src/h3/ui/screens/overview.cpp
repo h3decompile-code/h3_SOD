@@ -11,11 +11,14 @@
 #include "h3/adv/new_week.h"
 #include "h3/game/hero_skills.h"
 #include "h3/game/town_data.h"
+#include "h3/game/town_past.h"
 #include "h3/game/adventure_data.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/screens/recruit_window.h"
 #include "h3/ui/screens/spellbook.h"
 #include "h3/ui/sprite.h"
+#include "h3/mod/options.h"
+#include "h3/ui/hd_spell_scroll.h"
 
 namespace h3::ui::screens {
 
@@ -93,12 +96,18 @@ int Limit(int lo, int v, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 // A drawn icon whose frame the DEF does not have: the original's CSpriteFrame::Draw reads past the frame table (a
 // crash or garbage); refused.
 void CheckFrame(const ScreenWorld& w, const IconWidget& icon) {
-    if (icon.frame != -1 && (!icon.sprite || !SpriteFrame(*icon.sprite, icon.seqId, icon.frame))) w.Refuse(__LINE__);
+    if (icon.frame != -1 && (!icon.Shown() || !SpriteFrame(*icon.Shown(), icon.seqId, icon.frame))) w.Refuse(__LINE__);
 }
 
-// hero::getClassName (HeroClassName) with the class checked: the original indexes the class table unchecked.
+// hero::getClassName (HeroClassName): the campaign override first, then akHeroClassTraits[class].m_name (+4) read
+// unchecked. Class 18's +4 is the akHeroClassTraits reference cell (static .data): it points at class 0's m_townType,
+// 0 (Castle), so the name is "" (QR-F-7). Classes 19..99 read ".PCX" of the portrait-name literals (0x5843502e, outside
+// the image: unknown memory); the rows before the table are akHeroTraits records the HOTRAITS parser fills: refused.
 std::string ClassName(const ScreenWorld& w, const HeroState& h) {
-    if (h.heroClass < 0 || size_t(h.heroClass) >= w.heroTables->classes->size()) {
+    constexpr int32_t kReferenceRow = 18;
+    const bool overridden = h.id == 27 && w.game->campaign && w.game->bigCampaignIndex == 15;
+    if (!overridden && h.heroClass == kReferenceRow) return "";
+    if (!overridden && (h.heroClass < 0 || size_t(h.heroClass) >= w.heroTables->classes->size())) {
         w.Refuse(__LINE__);
         return "";
     }
@@ -116,14 +125,16 @@ void SliderCallback(int state, Window*) {
     g_overview->SetupDynamicStuff(true, false);
 }
 
-// The secondary skill's level text of g_secondarySkillLevels (levels 1..3; the original indexes the pointers
-// unchecked: other levels are refused).
-const char* SkillLevelText(const ScreenWorld& w, int level) {
-    if (level < 1 || level > 3) {
+// The secondary skill's level text: g_secondarySkillLevels[level - 1] (0x6a7570) read unchecked at 0x5210fd (the signed
+// save byte, movsx at 0x5210ee): the texts the image holds around the table (SkillLevelNameCell, QR-F-6); a zero cell
+// prints "(null)"; the rest (heap objects, unmapped) refused.
+std::string SkillLevelText(const ScreenWorld& w, int level) {
+    const std::optional<const char*> cell = SkillLevelNameCell(w.db->texts, level);
+    if (!cell) {
         w.Refuse(__LINE__);
         return "";
     }
-    return TextLine(w.db->texts, game::TextFileId::SkillLevelNames, level - 1);
+    return *cell ? *cell : "(null)";
 }
 }  // namespace
 
@@ -137,19 +148,22 @@ OverviewWindow::OverviewWindow(Overview& o) : AdvPopup(o.world, 0, 0, 800, 600, 
     // in the retail build; memError 0x4f42c0 (an allocation failure) cannot happen here. addFlaggableItem (inlined)
     // is AddFlaggableItem; game::getLocalPlayerGamePos 0x4cea20 the world's localPlayer.
     Ui& u = ui;
+    hdLook = kHdOverview;  // HD_SOD 0x01012dd0
+    mouseOutside = true;   // HD_SOD 0x01012f40 (WindowHandler)
+    const bool hd = u.HdScreens();
     widgets.reserve(100);
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "OvCast.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 22, 4, 702, 20, kTitleBar, "OvTitle.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, u.HdPicture("OvCast.pcx", "hd_ovcas.pcx"), kPictureBorder));
+    Own(std::make_unique<BitmapBorder>(u, 22, 4, 702, 20, kTitleBar, "OvTitle.pcx", kPictureBorder));
     Own(std::make_unique<IconWidget>(u, 23, 25, 701, 113, 201, "OVSlot.def", 0, 0, false, 0, IconWidget::kPlain));
     Own(std::make_unique<IconWidget>(u, 23, 141, 701, 113, 401, "OVSlot.def", 1, 0, false, 0, IconWidget::kPlain));
     Own(std::make_unique<IconWidget>(u, 23, 257, 701, 113, 601, "OVSlot.def", 2, 0, false, 0, IconWidget::kPlain));
     Own(std::make_unique<IconWidget>(u, 23, 373, 701, 113, 801, "OVSlot.def", 3, 0, false, 0, IconWidget::kPlain));
-    Own(std::make_unique<BitmapBorder>(u, 731, 45, 66, 398, kFlagBack, "FlagBack.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 731, 45, 66, 398, kFlagBack, "FlagBack.pcx", kPictureBorder));
     for (int i = 0; i < 7; ++i) {
         Own(std::make_unique<IconWidget>(u, 739, i * 57 + 47, 50, 50, kFlaggable0 + i, "FlagPort.def", 0, 0, false, 0,
                                          IconWidget::kPlain));
         TextWidget* count = Own(std::make_unique<TextWidget>(u, 739, i * 57 + 81, 50, 16, "", "smalfont.fnt",
-                                                             kColorPrimary, -1, kJustifyRight, 0, 8));
+                                                             kColorPrimary, -1, kJustifyRight, 0, kTextKind));
         countWidgets.push_back(count);
     }
     for (int i = 0; i < 7; ++i)
@@ -157,21 +171,26 @@ OverviewWindow::OverviewWindow(Overview& o) : AdvPopup(o.world, 0, 0, 800, 600, 
                                          IconWidget::kPlain));
     for (int i = 0; i < 7; ++i)
         Own(std::make_unique<TextWidget>(u, 20 + 80 * i, 539, 68, 20, nullptr, "smalfont.fnt", kColorPrimary,
-                                         kMineCount0 + i, kJustifyCenter, 0, 8));
+                                         kMineCount0 + i, kJustifyCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 590, 539, 126, 20, nullptr, "smalfont.fnt", kColorPrimary, kDailyIncome,
-                                     kJustifyCenter, 0, 8));
+                                     kJustifyCenter, 0, kTextKind));
     Own(std::make_unique<Border>(u, 590, 505, 126, 57, kResourceTotal, 1));
-    Own(std::make_unique<BitmapBorder>(u, 9, 555, 730, 19, kStatusBar, "TStatBar.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 9, 556, 730, 18, nullptr, "smalfont.fnt", kColorPrimary, kStatusText,
-                                     kJustifyCenter, 0, 8));
-    Own(std::make_unique<Button>(u, 733, 4, 61, 18, kHome, "OvButn4.def", 0, 1, false, 0, 2));
-    Own(std::make_unique<Button>(u, 733, 466, 61, 18, kEnd, "OvButn4.def", 2, 3, false, 0, 2));
-    Own(std::make_unique<Button>(u, 733, 24, 61, 18, kPrevious, "OvButn4.def", 4, 5, false, 0, 2));
-    Own(std::make_unique<Button>(u, 733, 446, 61, 18, kNext, "OvButn4.def", 6, 7, false, 0, 2));
+    const int statusX = hd ? HdStatusLine::kX : 9, statusW = hd ? HdStatusLine::kOverviewW : 730;
+    Own(std::make_unique<BitmapBorder>(u, statusX, hd ? HdStatusLine::kY : 555, statusW, 19, kStatusBar,
+                                       u.HdPicture("TStatBar.pcx", "hd_tstat.pcx"), kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, statusX, hd ? HdStatusLine::kY : 556, statusW, hd ? HdStatusLine::kOverviewH : 18, nullptr, "smalfont.fnt", kColorPrimary, kStatusText,
+                                     kJustifyCenter, 0, kTextKind));
+    Own(std::make_unique<Button>(u, 733, 4, 61, 18, kHome, "OvButn4.def", 0, 1, false, 0, kButtonStyle));
+    Own(std::make_unique<Button>(u, 733, 466, 61, 18, kEnd, "OvButn4.def", 2, 3, false, 0, kButtonStyle));
+    Own(std::make_unique<Button>(u, 733, 24, 61, 18, kPrevious, "OvButn4.def", 4, 5, false, 0, kButtonStyle));
+    Own(std::make_unique<Button>(u, 733, 446, 61, 18, kNext, "OvButn4.def", 6, 7, false, 0, kButtonStyle));
     slider = Own(std::make_unique<Slider>(u, 4, 4, 16, 482, kSlider, 2, &SliderCallback, Slider::kBrown, 4, false));
-    Own(std::make_unique<Button>(u, 748, 493, 48, 32, kSelectHeroes, "OvButn1.def", 0, 1, false, 35, 2));
-    Own(std::make_unique<Button>(u, 748, 528, 48, 32, kSelectTowns, "OvButn6.def", 0, 1, false, 20, 2));
-    Own(std::make_unique<Button>(u, 748, 563, 48, 32, kExit, "OvButn1.def", 3, 4, true, 28, 2));
+    Own(std::make_unique<Button>(u, 748, 493, 48, 32, kSelectHeroes, "OvButn1.def", 0, 1, false, 35, kButtonStyle));
+    Own(std::make_unique<Button>(u, 748, 528, 48, 32, kSelectTowns, "OvButn6.def", 0, 1, false, 20, kButtonStyle));
+    Button* exit = Own(std::make_unique<Button>(u, 748, 563, 48, 32, kExit, "OvButn1.def", 3, 4, true, 28, kButtonStyle));
+    // wzx_HW's HiHook on this constructor (0x51ff00, handler 0x10004d20): Esc closes the window too.
+    constexpr int kEscape = 1;
+    if (mod::Current().hd.plus) exit->SetHotkey(kEscape);
     for (Widget* wd : widgets)
         if (wd) AddWidget(wd, -1);
 
@@ -189,8 +208,8 @@ OverviewWindow::OverviewWindow(Overview& o) : AdvPopup(o.world, 0, 0, 800, 600, 
         // The original assigns the class here instead of comparing it (`m_genClass = CREATURE_GENERATOR_1`): every
         // owned dwelling becomes an object 17 and adds its subtype; the elemental conflux and golem factory arms
         // ('P', 'Q') are dead.
-        d.type = kGenerator1;
-        AddFlaggableItem(d.subtype);
+        if (!mod::Current().hd.kingdomDwellings) d.type = kGenerator1;  // HD (0x520da0, 0x520dc6): the class stays, 'P' / 'Q' live
+        AddFlaggableItem(d.type == kGenerator4 ? d.subtype + 'P' : d.subtype);
     }
     const map::MapBody& body = g.map.map.body;
     for (const map::Garrison& gar : g.map.map.objects.garrisons) {
@@ -249,6 +268,7 @@ void OverviewWindow::UpdateFlaggableIcon(int i) {
         if (const auto* icon = dynamic_cast<const IconWidget*>(GetWidget(msg.codeY))) CheckFrame(world, *icon);
         char buf[16];
         std::snprintf(buf, sizeof buf, "%i", items[size_t(s.flaggableTop + i)].count);
+        // Inlined here: formatString GOG 0x50c600 ("%i": snprintf)
         countWidgets[size_t(i)]->SetText(buf);
         countWidgets[size_t(i)]->SendMessage(kCmdSetStatus, kStActive | kStDrawn);
     }
@@ -281,7 +301,7 @@ void OverviewWindow::DoFlaggableButtons(int which) {
 
 // TOverviewWindow::doRollover GOG 0x520e30 (updateRollover expanded): the status line's text for the widget id.
 void OverviewWindow::DoRollover(int codeY) {
-    // type_artifact::getRolloverText 0x4db350 is ArtifactRollover, hero::getClassName HeroClassName, getArmyName
+    // type_artifact::getRolloverText GOG 0x4db350 is ArtifactRollover, hero::getClassName HeroClassName, getArmyName
     // 0x44a990 ArmyName (hero_screen.h); game::getHero / getTown and getLastBackpackIndex 0x5225d0 inlined.
     OverviewState& s = overview.s;
     std::string text;
@@ -333,7 +353,7 @@ void OverviewWindow::DoRollover(int codeY) {
                         if (skill < 0 || size_t(skill) >= world.db->secondarySkills.size()) {
                             world.Refuse(__LINE__);
                         } else {
-                            text = Sprintf(HeroScreenText(world, 21), SkillLevelText(world, h->secSkill[skill]),
+                            text = Sprintf(HeroScreenText(world, 21), SkillLevelText(world, h->secSkill[skill]).c_str(),
                                            world.db->secondarySkills[size_t(skill)].name.c_str());
                         }
                     } else if (world.gTextKnown) {
@@ -386,13 +406,22 @@ void OverviewWindow::DoRollover(int codeY) {
                             text = Format1(HeroScreenText(world, 1),
                                            ArmyName(world, h->armyTypes[(codeY - kTownVisitingArmy0) % game::kArmySlotCount], 2));
             } else if (codeY >= kTownRecruit0 && codeY < kTownRecruit0 + 2 * game::kTownCreatureCount) {
-                if (TownState* t = town())
-                    text = Format1(HeroScreenText(world, 1),
-                                   ArmyName(world, game::kTownCreatures[t->type][(codeY - kTownRecruit0) % game::kTownCreatureCount], 1));
+                if (TownState* t = town()) {
+                    const std::optional<int32_t> c =
+                        game::TownCreatureAt(int8_t(t->type), (codeY - kTownRecruit0) % game::kTownCreatureCount);
+                    if (c)
+                        text = Format1(HeroScreenText(world, 1), ArmyName(world, *c, 1));
+                    else
+                        world.Refuse(__LINE__);  // g_dwellingType before the table (a negative type)
+                }
             } else if (codeY >= kTownGrowthIcon0 && codeY < kTownGrowthIcon0 + 28) {
-                if (TownState* t = town())
-                    text = Format1(world.General(kTextGrowthPerWeek),
-                                   ArmyName(world, game::kTownCreatures[t->type][(codeY - kTownGrowthIcon0) % 14], 1));
+                if (TownState* t = town()) {
+                    const std::optional<int32_t> c = game::TownCreatureAt(int8_t(t->type), (codeY - kTownGrowthIcon0) % 14);
+                    if (c)
+                        text = Format1(world.General(kTextGrowthPerWeek), ArmyName(world, *c, 1));
+                    else
+                        world.Refuse(__LINE__);  // g_dwellingType before the table (a negative type)
+                }
             } else if (codeY == kTownSummoningGrowthIcon || codeY == kTownSummoningGrowthText) {
                 if (TownState* t = town())
                     text = Format1(world.General(kTextGrowthPerWeek), ArmyName(world, t->portalCreature, 1));
@@ -453,10 +482,14 @@ void OverviewWindow::DoRollover(int codeY) {
 // TOverviewWindow::windowHandler GOG 0x521960.
 int OverviewWindow::WindowHandler(Message& msg) {
     // CAdvPopup::windowHandler 0x41b1c0 is AdvPopup's; setHeroArtifactPage, clearButtons, incrementBackpackStart and
-    // decrementBackpackStart are expanded (here: the arms and the Overview methods, with game::getHero 0x4317d0 and
-    // getLastBackpackIndex inlined); windowManager::convertToHover is ours.
+    // decrementBackpackStart are expanded (here: the arms and the Overview methods); getLastBackpackIndex inlined;
+    // Inlined here: game::getHero 0x4317d0. windowManager::convertToHover is ours.
     const int result = AdvPopup::WindowHandler(msg);
     if (result) return result;
+    // Beside the window on a larger screen (HD_SOD 0x01012f40): the popup's part only, the status line keeps its text.
+    if (msg.id == kMsgMouseMove &&
+        (msg.mouseX < x || msg.mouseY < y || msg.mouseX >= x + width || msg.mouseY >= y + height))
+        return result;
     OverviewState& s = overview.s;
     int res = 0;
     bool rightMouse = false;
@@ -504,6 +537,8 @@ int OverviewWindow::WindowHandler(Message& msg) {
                     if (s.type == 0) overview.DecrementBackpackStart(row);
                 }
             } else if (id == kHome) {
+                // covers: TOverviewWindow::updateFlaggableIcons GOG 0x51e7c0 via DoFlaggableButtons -> UpdateFlaggableIcons (retail
+                // inlines doFlaggableButtons at one of these arms)
                 DoFlaggableButtons(kFlaggableHome);
             } else if (id == kPrevious) {
                 DoFlaggableButtons(kFlaggablePrevious);
@@ -566,6 +601,7 @@ Overview::Overview(const OverviewWorld& ow)
     : w(ow), world(*ow.screens), s(*ow.state), texts_(40 * kRowSlots), icons_(40 * kRowSlots),
       bitmaps_(40 * kRowSlots), buttons_(40 * 2), textButtons_(40 * 3) {
     // game::overview's arrays (the window, TOverviewWindow::TOverviewWindow 0x51fa40, is made by Run).
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied; the rows' reads).
 }
 
 Overview::~Overview() {
@@ -652,6 +688,13 @@ void Overview::UpdateBackpack(int slot) {
         msg.codeY = i + slotOff + kHeroBackpack0;
         const HeroArtifact a = h->backpack[(s.backpackStart[size_t(heroNumber)] + i) % last];
         msg.extra = a.id;
+        // HD.UI.Ext.SpellScroll's LoHook 0x5229ff (HD_SOD 0x0103a9a0): a scroll's icon shows its spell, any other
+        // artifact.def; the frame goes by the same message.
+        if (mod::Current().hd.spellScroll)
+            if (auto* icon = dynamic_cast<IconWidget*>(window->GetWidget(msg.codeY))) {
+                HdHideSpellScroll(icon);
+                if (a.id == kHdSpellScroll) HdShowSpellScroll(icon, a.extra), msg.extra = a.extra;
+            }
         window->BroadcastMessage(msg);
         if (a.id == kNone)
             window->WidgetClearStatus(i + slotOff + kHeroBackpack0, kStDrawn);
@@ -717,6 +760,7 @@ void Overview::SetupDynamicStuff(bool update, bool forceUpdate) {
 
 // A town's row of setupDynamicStuff. false: not reproduced (refused).
 bool Overview::TownRow(int row, int rowId) {
+    const ScreenWorld::OwnRefusals own(world);
     // town::getPortraitFrame 0x5bd700, town::isCapitol, town::hasBuilding, town::getGoldIncome 0x5bfa00
     // (adv::GoldIncome), town::getArmy 0x5c1460 (town::TownArmy), town::getGrowthRate 0x5bfb60 (adv::GrowthRate),
     // town::setSummoningGenerator 0x5c0e60 (adv::SetSummoningGenerator) and game::getHero / getTown (inlined) are the
@@ -725,10 +769,10 @@ bool Overview::TownRow(int row, int rowId) {
     TownState* tp = RowTown(s.top[size_t(s.type)] + row);
     if (!tp) return false;
     TownState& t = *tp;
-    if (t.type >= game::kTownTypeCount) {
-        world.Refuse(__LINE__);  // g_dwellingType[type] past the table
-        return false;
-    }
+    // QR-F-5: the type is the signed byte. 9..127 read the type tables' .data past their rows (game::TownCreatureAt,
+    // adv::GrowthRate, adv::GoldIncome); the portrait's frame (type * 2, + 18 without a fort) exists for 9..17 with a
+    // fort and for -9..-1 without one (CheckFrame refuses the others); a negative type's dwelling or silo reads the
+    // run-time globals before the tables (refused there).
     const int y = row * 116;
     const size_t base = size_t(row * kRowSlots);
     size_t curBitmap = 0, curText = 0;
@@ -740,7 +784,7 @@ bool Overview::TownRow(int row, int rowId) {
     auto text = [&](int x, int ty, int tw, int th, const std::string& str, const char* font, int color, int id,
                     int justify) {
         Store(texts_, base + curText, std::make_unique<TextWidget>(u, x, ty, tw, th, str.c_str(), font, color,
-                                                                    id, uint32_t(justify), 0, 8));
+                                                                    id, uint32_t(justify), 0, kTextKind));
     };
     icon(22, y + 24, 701, 113, rowId + kRowSlot, "OVSlot.def", 6);
     ++curBitmap;
@@ -772,7 +816,13 @@ bool Overview::TownRow(int row, int rowId) {
         lookup = 3;
     icon(133, y + 55, 38, 38, rowId + kTownCastle, "itmcl.def", lookup);
     ++curBitmap;
-    text(180, y + 77, 62, 20, std::to_string(adv::GoldIncome(t, true)), "smalfont.fnt", kColorPrimary,
+    const std::optional<int32_t> income = adv::GoldIncome(t, true);
+    if (!income) {
+        world.Refuse(__LINE__);  // g_siloIncome before the table
+        return false;
+    }
+    // sprintf("%d", the short getGoldIncome returns)
+    text(180, y + 77, 62, 20, std::to_string(int(int16_t(*income))), "smalfont.fnt", kColorPrimary,
          rowId + kTownGoldIncome, kJustifyCenter);
     ++curText;
     auto heroAt = [&](int32_t id) -> HeroState* {
@@ -786,7 +836,7 @@ bool Overview::TownRow(int row, int rowId) {
     auto portrait = [&](size_t slot, int x, int id, const HeroState& h) {
         Store(bitmaps_, base + slot,
               std::make_unique<BitmapBorder>(u, x, y + 30, 58, 64, id,
-                                             world.Portrait(h.picture, true), 0x800));
+                                             world.Portrait(h.picture, true), kPictureBorder));
     };
     if (HeroState* g = heroAt(t.garrisonHero)) portrait(0, 265, rowId + kTownGarrisonHero, *g);
     if (world.refused) return false;
@@ -834,7 +884,12 @@ bool Overview::TownRow(int row, int rowId) {
         if (!Built(t, kDwelling0Id + item, true)) continue;
         lookup = item;
         if (Built(t, kDwelling0UpgId + item, true)) lookup = item + kDwellingUpgradeStep;
-        const int creature = game::kTownCreatures[t.type][lookup];
+        const std::optional<int32_t> creatureWord = game::TownCreatureAt(int8_t(t.type), lookup);
+        if (!creatureWord) {
+            world.Refuse(__LINE__);  // g_dwellingType before the table (a negative type)
+            return false;
+        }
+        const int creature = *creatureWord;
         icon(offsetToMon * 37 + 78, y + 102, 32, 32, rowId + lookup + kTownGrowthIcon0, "cprsmall.def", creature + kCreatureIconFrame0);
         ++curBitmap;
         const std::optional<int16_t> growth = adv::GrowthRate(t, lookup, gw);
@@ -898,7 +953,7 @@ bool Overview::HeroRow(int row, int rowId) {
     };
     auto text = [&](int x, int ty, int tw, int th, const std::string& str, const char* font, int id, int justify) {
         Store(texts_, base + curText, std::make_unique<TextWidget>(u, x, ty, tw, th, str.c_str(), font,
-                                                                    kColorPrimary, id, uint32_t(justify), 0, 8));
+                                                                    kColorPrimary, id, uint32_t(justify), 0, kTextKind));
         ++curText;
     };
     const int page = s.artifactPage[size_t(heroNumber)];
@@ -906,7 +961,7 @@ bool Overview::HeroRow(int row, int rowId) {
     text(97, y + 31, 185, 20, Name(h), "smalfont.fnt", rowId + kHeroName, kJustifyLeft);
     Store(bitmaps_, base + curBitmap,
           std::make_unique<BitmapBorder>(u, 27, y + 30, 58, 64, rowId + kHeroPortrait,
-                                         world.Portrait(h.picture, true), 0x800));
+                                         world.Portrait(h.picture, true), kPictureBorder));
     ++curBitmap;
     for (int item = 0; item < 4; ++item) {
         text(item * 36 + 102, y + 82, 30, 20, std::to_string(PrimarySkill(h, item)), "smalfont.fnt",
@@ -942,28 +997,35 @@ bool Overview::HeroRow(int row, int rowId) {
         if (skill == -1) continue;
         icon(item * 36 + 433, y + 29, 32, 32, rowId + item + kHeroSkill0, "secsk32.def", skill * 3 + h.secSkill[skill] + 2);
     }
+    // An artifact's icon. HD.UI.Ext.SpellScroll's LoHooks 0x51e21a / 0x51e241 (the backpack) and 0x51e452 / 0x51e476
+    // (the worn ones), HD_SOD 0x0103a9a0: a scroll's icon is made with def.SpScrArt and the spell's frame.
+    auto artifactIcon = [&](int ax, int id, const HeroArtifact& a) {
+        const bool scroll = a.id == kHdSpellScroll && mod::Current().hd.spellScroll;
+        if (scroll) mod::NoteChange("spellScroll");
+        icon(ax, y + 90, 44, 44, id, scroll ? kHdSpellScrollArt : "artifact.def", scroll ? a.extra : a.id);
+    };
     text(294, y + 71, 93, 20, world.General(kTextArtifacts), "smalfont.fnt", rowId + kHeroArtifactsLabel, kJustifyCenter);
     if (page == kPageBackpack) {
         const int last = game::LastBackpackIndex(h) + 1;
         int x = 316;
         for (int item = 0; item < 8 && item < last; ++item) {
             const HeroArtifact a = h.backpack[(s.backpackStart[size_t(heroNumber)] + item) % last];
-            icon(x, y + 90, 44, 44, rowId + item + kHeroBackpack0, "artifact.def", a.id);
+            artifactIcon(x, rowId + item + kHeroBackpack0, a);
             if (a.id == kNone) window->WidgetClearStatus(rowId + item + kHeroBackpack0, kStDrawn);
             x += 48;
         }
         // Stored at [row * 3] and [row * 3 + 1]; the clearing loops walk [row * 2 + i] (the original's). The left
         // arrow is hsbtns3.def, the right one hsbtns5.def (homm3-decomp has them the other way round).
         Store(buttons_, size_t(row * 3),
-              std::make_unique<Button>(u, 291, y + 90, 22, 46, rowId + kHeroBackpackLeft, "hsbtns3.def", 0, 1, false, 0, 2));
+              std::make_unique<Button>(u, 291, y + 90, 22, 46, rowId + kHeroBackpackLeft, "hsbtns3.def", 0, 1, false, 0, kButtonStyle));
         Store(buttons_, size_t(row * 3 + 1),
               std::make_unique<Button>(u, 697, y + 90, 22, 46, rowId + kHeroBackpackRight, "hsbtns5.def", 0, 1, false, 0,
-                                       2));
+                                       kButtonStyle));
     } else {
         int x = 292;
         for (int item = 0; item < 9; ++item) {
             const HeroArtifact a = h.bodyArtifacts[(item + 9 * page) % 18];
-            icon(x, y + 90, 44, 44, rowId + item + kHeroArtifact0, "artifact.def", a.id);
+            artifactIcon(x, rowId + item + kHeroArtifact0, a);
             if (a.id == kNone) window->BroadcastMessage(kMsgWidget, kCmdClearStatus, rowId + item + kHeroArtifact0, kStDrawn);
             x += 48;
         }
@@ -1015,7 +1077,7 @@ void Overview::SetupNewOverviewType(int type, bool update) {
         world.G(OverviewText(world, title + first));
         titles_[size_t(title)] = std::make_unique<TextWidget>(u, kTitleX[s.type][title], 3, kTitleW[s.type][title], 20,
                                                               world.gText.c_str(), "medfont.fnt", kColorPrimary,
-                                                              title + 110, kJustifyCenter, 0, 8);
+                                                              title + 110, kJustifyCenter, 0, kTextKind);
         window->AddWidget(titles_[size_t(title)].get(), -1);
     }
     SetupDynamicStuff(false, false);
@@ -1034,7 +1096,7 @@ void Overview::ShowArtifact(HeroState& h, const HeroArtifact& a, bool rightMouse
         NormalDialogArgs d;
         d.text = ArtifactDescription(world, a);
         d.type = rightMouse ? kQuickDialog : kDialog;
-        d.y = 28;
+        d.y = world.InfoBoxY();
         world.host->NormalDialog(d);
     }
 }
@@ -1047,6 +1109,9 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
     // 0x4b0a10 RunTownRecruit / RunRecruit (recruit_window.h); normalDialog 0x4f6570 the host's; hero::getExperience
     // 0x4da690 (game::ExperienceForLevel), hero::getMaxMana, hero::getNthSS, armyGroup::getNumArmies 0x44acc0
     // (town::NumArmies), TResourceDisplay::update 0x558f20 and game::getHero / getTown (inlined) are the ported ones.
+    // host: QuickViewRecruit — quickViewRecruit GOG 0x551750 (its right click on a dwelling)
+    // host: RunTownRecruit — executive::doDialog GOG 0x4b0a10 (a dwelling's recruitUnit loop: RunTownRecruit's
+    // ExecutiveDialog)
     const int type = s.type;
     auto dialog = [&](const std::string& text, int dtype) {
         NormalDialogArgs d;
@@ -1194,8 +1259,9 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                     HeroState* garrison = t->garrisonHero == -1 ? nullptr : heroAt(t->garrisonHero);
                     // town::getArmy: the garrison hero's army, else the town's.
                     const std::optional<town::ArmyRef> army = town::TownArmy(*world.game, *t);
-                    if (!army) world.Refuse(__LINE__);
-                    if (!world.refused) {
+                    if (!army) {
+                        world.Refuse(__LINE__);
+                    } else {
                         world.host->ViewArmyOf(*army, armySlot, -1, int(t - world.game->towns.data()), 119, 20,
                                                !garrison || town::NumArmies({garrison->armyTypes, garrison->armyCounts}) > 1,
                                                rightMouse);
@@ -1220,9 +1286,21 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                 if (TownState* t = town()) {
                     const int dwelling = (codeY - kTownRecruit0) % 14;
                     if (rightMouse) {
-                        world.host->QuickViewRecruit(game::kTownCreatures[t->type % game::kTownTypeCount][dwelling],
-                                                     t->recruits[dwelling]);
-                        if (t->type >= game::kTownTypeCount) world.Refuse(__LINE__);
+                        // quickViewRecruit(g_dwellingType[type][dwelling]) with the type a signed byte (MC-Q8-6): types
+                        // 9..127 read the .data after the 9 rows (dwellingTypeRows); a negative type the run-time
+                        // globals before the table (refused).
+                        const int townType = int8_t(t->type);
+                        const size_t row = size_t(townType) * game::kTownCreatureCount + size_t(dwelling);
+                        int32_t creature;
+                        if (townType >= 0 && townType < game::kTownTypeCount)
+                            creature = game::kTownCreatures[size_t(townType)][size_t(dwelling)];
+                        else if (townType >= 0 && w.dwellingTypeRows && row < w.dwellingTypeRows->size())
+                            creature = (*w.dwellingTypeRows)[row];
+                        else {
+                            world.Refuse(__LINE__);
+                            return 0;
+                        }
+                        world.host->QuickViewRecruit(creature, t->recruits[dwelling]);
                         world.Unknown();
                     } else {
                         if (!w.recruit || RunTownRecruit(world, *w.recruit, TownId(selectedIndex), dwelling, 0) < 0)
@@ -1240,6 +1318,7 @@ int Overview::ProcessIconSelect(int codeY, bool rightMouse) {
                     } else {
                         bool none = false;
                         std::optional<town::RecruitUnit> unit;
+                        // Inlined here: recruitUnit::recruitUnit GOG 0x551350 (the portal's unit: PortalRecruit's fields, g_timers[0] below)
                         if (w.recruit && t->portalCreature != -1) unit = town::PortalRecruit(*w.recruit, TownId(selectedIndex), none);
                         if (!unit) {
                             world.Refuse(__LINE__);
@@ -1305,7 +1384,7 @@ void Overview::Run() {
     window->BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, local);
     window->BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, OverviewWindow::kTitleBar, local);
     SetWinText(world, *window, 9);
-    bank = std::make_unique<ResourceDisplay>(world, window.get(), true);
+    bank = std::make_unique<ResourceDisplay>(world, window.get(), true, ResourceDisplay::HdBar::kOverview);
     bank->Update(true, false);
     int8_t res[game::kResourceCount] = {};
     for (const map::Mine& m : g.map.map.objects.mines)
@@ -1357,5 +1436,10 @@ void RunOverview(const OverviewWorld& w) {
     Overview o(w);
     o.Run();
 }
+
+Window::Whose OverviewWindow::OriginalPlace(int& px, int& py) const {
+    return ResourceDisplay::PlacesOf(ui, true, ResourceDisplay::HdBar::kOverview).ToOriginal(px, py);
+}
+void OverviewWindow::PlaceHere(int& px, int& py) const { ResourceDisplay::PlacesOf(ui, true, ResourceDisplay::HdBar::kOverview).ToHere(px, py); }
 
 }  // namespace h3::ui::screens

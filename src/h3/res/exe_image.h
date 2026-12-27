@@ -1,5 +1,6 @@
 #pragma once
-// Reading static data from the installed game exe (file reading only, no execution). Tables that the game keeps in the
+// Reading static data from the installed game exe (file reading only, no execution). Section bytes past a section's
+// virtual size read as zero, as the loader leaves them. Tables that the game keeps in the
 // exe's data sections (e.g. creature town/level/flags) are taken by the engine from here, not from its own sources:
 // there is no game data in the repository. Reference: ENG SoD 3.2 HD (_HD3_Data\Heroes3.exe), ImageBase 0x400000.
 #include <cstddef>
@@ -28,6 +29,8 @@ public:
     // the read-only sections.
     bool ReadOnlyString(uint32_t va, std::string& out) const;
     uint32_t U32(uint32_t va) const;  // 0 if the address is outside the data
+    // The n bytes at va overlap the import address table (the loader's DLL function addresses: never below 0x10000).
+    bool InImportTable(uint32_t va, size_t n) const;
     // Null-terminated string at the address; empty if the address is 0 or outside the data.
     std::string CString(uint32_t va) const;
 
@@ -38,7 +41,6 @@ private:
     std::vector<uint8_t> file_;
     std::vector<Section> sections_;
     uint32_t iat_ = 0, iatSize_ = 0;  // the import address table (va, bytes)
-    bool InImportTable(uint32_t va, size_t n) const;
 };
 
 }  // namespace h3::res

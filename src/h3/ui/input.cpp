@@ -1,6 +1,33 @@
 #include "h3/ui/input.h"
 
+#include "h3/mod/options.h"
+
 namespace h3::ui {
+
+namespace {
+bool IsFunctionKey(int scanCode) {
+    return (scanCode >= kKeyF1 && scanCode <= kKeyF10) || scanCode == kKeyF11 || scanCode == kKeyF12;
+}
+// The virtual key of a character of the scan code table (HD_SOD 0x01038e20's switch): a digit or letter is its own
+// code, the punctuation keys the US layout's VK_OEM codes; 0 for the rest.
+int VirtualKeyOf(int character) {
+    if ((character >= '0' && character <= '9') || (character >= 'A' && character <= 'Z')) return character;
+    switch (character) {
+    case '`': return 0xc0;   // VK_OEM_3
+    case '-': return 0xbd;   // VK_OEM_MINUS
+    case '=': return 0xbb;   // VK_OEM_PLUS
+    case '[': return 0xdb;   // VK_OEM_4
+    case ']': return 0xdd;   // VK_OEM_6
+    case ';': return 0xba;   // VK_OEM_1
+    case '\'': return 0xde;  // VK_OEM_7
+    case ',': return 0xbc;   // VK_OEM_COMMA
+    case '.': return 0xbe;   // VK_OEM_PERIOD
+    case '/': return 0xbf;   // VK_OEM_2
+    case '\\': return 0xdc;  // VK_OEM_5
+    default: return 0;
+    }
+}
+}  // namespace
 
 int InputManager::Open(int filter) {
     for (Message& m : buffer) m = Message{};
@@ -60,10 +87,25 @@ Message InputManager::PeekEvent() {
     return msg;
 }
 
+// HD.UI.Ext.TextEditBox bit 1 (HiHook 0x4ec7c0, HD_SOD 0x01038e20), in place of the original: the table's character
+// becomes the one its key gives in the current keyboard layout; a key without one keeps the table's (a letter stays a
+// capital there, whatever Shift).
+void InputManager::AsciiConvertHd(Message& msg) const {
+    if (msg.codeX == kKeyGrave)
+        msg.codeX = '`';  // the original's table gives this key nothing
+    else if (IsFunctionKey(msg.codeX))
+        msg.codeX = uint16_t(scanCodeTable[msg.codeX]);
+    else
+        msg.codeX = scanCodeTable[msg.codeX] & 0xff;
+    if (const int key = VirtualKeyOf(msg.codeX))
+        if (const int character = host_.LayoutCharacter(key, (msg.qualifier & kModShiftKeys) != 0)) msg.codeX = character;
+}
+
 void InputManager::AsciiConvert(Message& msg) const {
+    if (mod::Current().hd.textEditBox) return AsciiConvertHd(msg);
     // The table index is the raw code (the original reads past the 128 entries for larger codes; callers pass scan
     // codes below 0x80).
-    if ((msg.codeX >= kKeyF1 && msg.codeX <= kKeyF10) || msg.codeX == kKeyF11 || msg.codeX == kKeyF12)
+    if (IsFunctionKey(msg.codeX))
         msg.codeX = scanCodeTable[msg.codeX];
     else
         msg.codeX = scanCodeTable[msg.codeX] & 0xff;

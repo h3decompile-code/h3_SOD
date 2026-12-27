@@ -153,4 +153,17 @@ CsLock::CsLock(RTL_CRITICAL_SECTION* section) : section_(section) { EnterCritica
 // TCSLock::~TCSLock GOG 0x50cd80.
 CsLock::~CsLock() { LeaveCriticalSection(section_); }
 
+// --- getAvailableDiskSpace (misc.cpp) ---
+
+// getAvailableDiskSpace GOG 0x50c7a0: the four outputs start at 0; the product is unsigned 32-bit (imul, no check).
+uint32_t GetAvailableDiskSpace(GetDiskFreeSpaceFn getDiskFreeSpace) {
+    unsigned long sectorsPerCluster = 0;
+    unsigned long bytesPerSector = 0;
+    unsigned long numberOfFreeClusters = 0;
+    unsigned long totalNumberOfClusters = 0;
+    const GetDiskFreeSpaceFn fn = getDiskFreeSpace ? getDiskFreeSpace : &GetDiskFreeSpaceA;
+    if (!fn(nullptr, &sectorsPerCluster, &bytesPerSector, &numberOfFreeClusters, &totalNumberOfClusters)) return 0;
+    return uint32_t(numberOfFreeClusters) * uint32_t(bytesPerSector) * uint32_t(sectorsPerCluster);
+}
+
 }  // namespace app

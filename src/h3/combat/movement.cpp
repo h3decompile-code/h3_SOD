@@ -1,4 +1,5 @@
 #include "h3/combat/movement.h"
+#include "h3/core/refusal.h"
 
 #include <cstring>
 
@@ -6,6 +7,7 @@
 #include "h3/combat/damage.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
+#include "h3/mod/hdplus.h"
 
 namespace h3::combat {
 
@@ -39,6 +41,7 @@ bool GateFree(const Battle& b, int32_t hex) {
 
 // Erases the last entry naming r (the original searches from the end).
 void EraseLast(std::vector<StackRef>& v, StackRef r) {
+    // Inlined here: eraseItem GOG 0x43ea00 (removeAura's, inlined in walkTo).
     for (size_t k = v.size(); k-- > 0;)
         if (v[k] == r) {
             v.erase(v.begin() + std::ptrdiff_t(k));
@@ -72,6 +75,9 @@ bool ShouldLowerDoor(const Battle& b, const BattleStack& s, int32_t hex) {
 }
 
 bool LowerDoor(Battle& b) {
+    // The drawbridge's sample with its frames (the view's DoorFrames, a virtual of BattleView):
+    // covers: loadPlaySample GOG 0x59a470 via DoorFrames -> playSound
+    // covers: waitEndSample GOG 0x59a4c0 via DoorFrames -> waitSound
     if (Shown(b)) {  // the drawbridge's frames, then the pathfinder's gate is no longer moat
         b.view->DoorFrames(true, &b.field.siegeKind);
         if (CombatSearch* s = b.view->SearchArray()) SearchLowerDoor(*s);
@@ -83,6 +89,8 @@ bool LowerDoor(Battle& b) {
 }
 
 bool TestRaiseDoor(Battle& b) {
+    // covers: loadPlaySample GOG 0x59a470 via DoorFrames -> playSound
+    // covers: waitEndSample GOG 0x59a4c0 via DoorFrames -> waitSound
     if (!b.field.hidden && !Shown(b)) return false;
     if (!b.field.hasTown || b.field.siegeKind != kDrawbridgeDown) return true;
     if (!GateFree(b, kGateOuter) || !GateFree(b, kGateInner)) return true;
@@ -131,6 +139,7 @@ bool EndWalk(Battle& b, StackRef self) {
 }
 
 bool Walk(Battle& b, StackRef self, int32_t dir, bool last, bool initial) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown(b))
     const bool shown = Shown(b);
     if ((!b.field.hidden && !shown) || !ValidRef(self)) return false;
     if (shown && initial && !b.view->SetupAnimation(self)) return false;
@@ -215,7 +224,10 @@ bool RemoveCorpse(Battle& b, int32_t hex, int32_t side, int32_t index) {
     return true;
 }
 
+// drawing only: ResourceManager::GetSprite GOG 0x55c7b0 - the resurrection's effect DEF (BattleView::ResurrectFrames)
 bool ResurrectTarget(Battle& b, StackRef self, int32_t hitPoints, bool temporary) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown(b))
+    // host: BattleView::ResurrectFrames — playImmEffect GOG 0x4b69f0 (the combat screen's immersion callback)
     const bool shown = Shown(b);
     if ((!b.field.hidden && !shown) || !ValidRef(self)) return false;
     BattleStack& t = b.At(self);
@@ -290,20 +302,23 @@ bool RemoveObstacle(Battle& b, int32_t index) {
     b.obstacleIndex[size_t(anchor)] = -1;
     b.field.obstacleBits[size_t(anchor)] &= uint8_t(~kCellObstacleOrigin);
     o.present = false;
+    if (mod::HdPlus()) {  // HD+'s HiHook 0x466710 (HD_SOD 0x010985c0): a removed obstacle's rounds do not run out again
+        mod::NoteChange("HD+: a removed obstacle's rounds");
+        o.duration = -1;
+    }
     return true;
 }
 
 namespace {
 
 // The common tail: the damage (and a land mine's removal), powEffect, checkRebirth.
-// The hit of a fire wall, land mine (removeIndex: the mine) or moat: a walking stack's walk sample stops, the damage
-// with its message (attacker: the spell or the moat's text), the mine's explosion (sound, the effect over the stack),
-// powEffect, the walk sample again for the survivors, checkRebirth.
+// The hit of a fire wall, land mine (removeIndex: the mine) or moat (the callers stopped a walking stack's walk sample
+// first): the damage with its message (attacker: the spell or the moat's text), the mine's explosion (sound, the
+// effect over the stack), powEffect, the walk sample again for the survivors, checkRebirth.
 enum class Trap { FireWall, LandMine, Moat };
 bool Hurt(Battle& b, StackRef self, int32_t damage, const CombatContext& c, Random& rng, Trap trap, bool walking,
           int32_t removeIndex = -1) {
     const bool shown = Shown(b);
-    if (shown && walking && trap != Trap::Moat) b.view->StopSample(self, kSampleWalk);  // the moat's stops earlier
     const std::optional<int32_t> killed = ApplyPhysicalDamage(b.At(self), damage);
     if (!killed) return false;
     if (shown) {
@@ -333,33 +348,38 @@ std::optional<bool> ObstacleSpell(Battle& b, int32_t hex, StackRef self, bool mi
     if (b.At(self).count == 0) return false;
     if (!(b.field.obstacleBits[size_t(hex)] & (mine ? kCellLandMine : kCellFireWall))) return false;
     const int32_t idx = b.obstacleIndex[size_t(hex)];
-    if (idx < 0 || size_t(idx) >= b.obstacles.size()) return std::nullopt;
+    if (idx < 0 || size_t(idx) >= b.obstacles.size()) return H3_REFUSED;
     const Battle::Obstacle& ob = b.obstacles[size_t(idx)];
     if (mine && (b.At(self).side == ob.ownerSide || ob.triggered)) return false;
-    if (ob.ownerSide < 0 || ob.ownerSide > 1) return std::nullopt;  // the hero array read outside its entries
+    if (ob.ownerSide < 0 || ob.ownerSide > 1) return H3_REFUSED;  // the hero array read outside its entries
     const int32_t spell = mine ? kSpellLandMine : kSpellFireWall;
+    // army::getController GOG 0x442690 not called: modifySpellDamage's affectedHero argument, which it never reads
     const std::optional<double> chance = CastWorkChance(b, spell, ob.ownerSide, self, false, true, c);
-    if (!chance) return std::nullopt;
+    if (!chance) return H3_REFUSED;
     if (mine ? !(*chance > 0.0) : *chance <= 0.0) return false;
+    // army::stopSample(walk) before modifySpellDamage's message (GOG 0x59fb40 / 0x59fcd0; parity P4: ours stopped it
+    // after the message).
+    if (walking && Shown(b)) b.view->StopSample(self, kSampleWalk);
     const std::optional<int32_t> d =
         SpellDamageOnTarget(ob.damage, spell, b.field.heroes[size_t(ob.ownerSide)], &b.At(self), c);
     if (d && Shown(b)) b.view->SpellDamageMessage(self, ob.damage, *d);  // printResult
     if (!d || !Hurt(b, self, *d, c, rng, mine ? Trap::LandMine : Trap::FireWall, walking, mine ? idx : -1))
-        return std::nullopt;
+        return H3_REFUSED;
     return true;
 }
 
 // applyMoatDamage: SoD maps, a moat hex, the town's damage (the 0x63bd18 table).
 std::optional<bool> MoatDamage(Battle& b, int32_t hex, StackRef self, bool walking, const CombatContext& c,
                                const PathConstants& k, Random& rng) {
+    // Inlined here: combatManager::applyMoatDamage GOG 0x469e50 (this helper is its body).
     if (c.mapKind <= 1 || b.At(self).count == 0) return false;
     // A moat without a town: isInMoat (past the first row) or the damage reads the town's type through NULL.
-    if (b.field.hasMoat && !b.field.hasTown) return std::nullopt;
+    if (b.field.hasMoat && !b.field.hasTown) return H3_REFUSED;
     if (!InMoat(hex, b.field, *c.constants)) return false;
     if (walking && Shown(b)) b.view->StopSample(self, kSampleWalk);  // before the town's damage is read
     const int32_t amount = k.siegeHitPoints[size_t(int32_t(int8_t(b.field.townType)) + 128)];
     if (amount == 0) return false;
-    if (!Hurt(b, self, amount, c, rng, Trap::Moat, walking)) return std::nullopt;
+    if (!Hurt(b, self, amount, c, rng, Trap::Moat, walking)) return H3_REFUSED;
     return true;
 }
 
@@ -373,34 +393,35 @@ std::optional<bool> ArmyCheckObstacleAttacks(Battle& b, StackRef self, const Com
 
 std::optional<bool> CheckObstacleAttacks(Battle& b, StackRef self, const CombatContext& c, const PathConstants& k,
                                          Random& rng, bool walking) {
-    if ((!b.field.hidden && !Shown(b)) || !ValidRef(self)) return std::nullopt;
+    // Inlined here: combatManager::checkLandmine GOG 0x59fb40 (ObstacleSpell with mine = true).
+    if ((!b.field.hidden && !Shown(b)) || !ValidRef(self)) return H3_REFUSED;
     bool hit = false, moat = false;
     const int32_t pos = b.At(self).position;
-    if (!OnField(pos)) return std::nullopt;
+    if (!OnField(pos)) return H3_REFUSED;
     if (!b.traversed[size_t(pos)]) {
         b.traversed[size_t(pos)] = 1;
         for (bool mine : {false, true}) {
             const std::optional<bool> r = ObstacleSpell(b, pos, self, mine, walking, c, rng);
-            if (!r) return std::nullopt;
+            if (!r) return H3_REFUSED;
             if (*r) hit = true;
         }
         const std::optional<bool> m = MoatDamage(b, pos, self, walking, c, k, rng);
-        if (!m) return std::nullopt;
+        if (!m) return H3_REFUSED;
         if (*m) hit = moat = true;
     }
     if (b.At(self).info.flags & kDoubleWide) {
         const int32_t second = SecondHex(b.At(self));
-        if (!OnField(second)) return std::nullopt;
+        if (!OnField(second)) return H3_REFUSED;
         if (!b.traversed[size_t(second)]) {
             b.traversed[size_t(second)] = 1;
             for (bool mine : {false, true}) {
                 const std::optional<bool> r = ObstacleSpell(b, second, self, mine, walking, c, rng);
-                if (!r) return std::nullopt;
+                if (!r) return H3_REFUSED;
                 if (*r) hit = true;
             }
             if (!moat) {
                 const std::optional<bool> m = MoatDamage(b, second, self, walking, c, k, rng);
-                if (!m) return std::nullopt;
+                if (!m) return H3_REFUSED;
                 if (*m) return true;
             }
         }
@@ -410,18 +431,20 @@ std::optional<bool> CheckObstacleAttacks(Battle& b, StackRef self, const CombatC
 
 std::optional<bool> WalkTo(Battle& b, CombatSearch& s, StackRef self, int32_t dest, bool turnBack,
                            const CombatContext& c, const PathConstants& k, Random& rng) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown(b); endWalk's test is EndWalk's)
     const bool shown = Shown(b);
-    if ((!b.field.hidden && !shown) || !ValidRef(self)) return std::nullopt;
+    if ((!b.field.hidden && !shown) || !ValidRef(self)) return H3_REFUSED;
     {
         BattleStack& a = b.At(self);
         a.targetIndex = -1;
         a.targetSide = -1;
     }
     const std::optional<bool> found = FindPath(b, s, self, dest, false, k);
-    if (!found) return std::nullopt;
+    if (!found) return H3_REFUSED;
     if (!*found) return false;
     const int32_t orientation = b.At(self).orientation;
-    if (!RemoveAura(b, self) || !RemoveBinding(b, self)) return std::nullopt;
+    // Inlined here: eraseItem GOG 0x43ea00 (GOG inlines removeAura here; ours: RemoveAura -> EraseLast).
+    if (!RemoveAura(b, self) || !RemoveBinding(b, self)) return H3_REFUSED;
     bool ok = true;
     const int32_t length = int32_t(s.path.size());
     int32_t last = 0;
@@ -435,11 +458,11 @@ std::optional<bool> WalkTo(Battle& b, CombatSearch& s, StackRef self, int32_t de
     b.At(self).hexesTraveled = i - last + 1;
     // A step's hex (and a double-wide stack's tail there) stops the walk on a moat or quicksand/landmine cell.
     auto stops = [&](int32_t hex) -> std::optional<bool> {
-        if (!OnField(hex)) return std::nullopt;
+        if (!OnField(hex)) return H3_REFUSED;
         if (s.moat[size_t(hex)]) return true;
         if (b.field.obstacleBits[size_t(hex)] & kCellQuicksand) {
             const int32_t o = b.obstacleIndex[size_t(hex)];
-            if (o < 0 || size_t(o) >= b.obstacles.size()) return std::nullopt;
+            if (o < 0 || size_t(o) >= b.obstacles.size()) return H3_REFUSED;
             b.obstacles[size_t(o)].triggered = 1;
             return true;
         }
@@ -447,14 +470,14 @@ std::optional<bool> WalkTo(Battle& b, CombatSearch& s, StackRef self, int32_t de
     };
     for (; i >= last; --i) {
         const int32_t pathHex = s.path[size_t(i)];
-        if (!OnField(pathHex)) return std::nullopt;
+        if (!OnField(pathHex)) return H3_REFUSED;
         const int32_t dir = int32_t((s.cells[size_t(pathHex)].flags >> kCombatCellDirShift) & kCombatCellDirMask);
         BattleStack& a = b.At(self);
         const std::optional<int32_t> next = RelativeHex(a, b, a.position, dir);
-        if (!next) return std::nullopt;
+        if (!next) return H3_REFUSED;
         if (ShouldLowerDoor(b, a, *next)) {
             if (!first) {
-                if (!EndWalk(b, self)) return std::nullopt;
+                if (!EndWalk(b, self)) return H3_REFUSED;
                 b.At(self).animation = kSeqWait;
                 b.At(self).animationFrame = 0;
                 if (shown) b.view->DrawFrame(true, false, false, 0, true, false);
@@ -464,32 +487,32 @@ std::optional<bool> WalkTo(Battle& b, CombatSearch& s, StackRef self, int32_t de
             first = true;
         }
         std::optional<bool> stop = stops(*next);
-        if (!stop) return std::nullopt;
+        if (!stop) return H3_REFUSED;
         if (*stop) {
             last = i;
             ok = false;
         }
         if (a.info.flags & kDoubleWide) {
             const std::optional<int32_t> head = RelativeHex(a, b, a.position, dir);
-            if (!head) return std::nullopt;
+            if (!head) return H3_REFUSED;
             stop = stops(*head + TailOffset(a));
-            if (!stop) return std::nullopt;
+            if (!stop) return H3_REFUSED;
             if (*stop) {
                 last = i;
                 ok = false;
             }
         }
-        if (!Walk(b, self, dir, i == last, first)) return std::nullopt;
+        if (!Walk(b, self, dir, i == last, first)) return H3_REFUSED;
         first = false;
-        if (!ArmyCheckObstacleAttacks(b, self, c, k, rng, i != last)) return std::nullopt;
+        if (!ArmyCheckObstacleAttacks(b, self, c, k, rng, i != last)) return H3_REFUSED;
         if (b.At(self).count <= 0) {
             ok = false;
             break;
         }
     }
     if (b.At(self).count > 0) {
-        if (b.At(self).orientation != orientation && turnBack && !TurnShown(b, self, true)) return std::nullopt;
-        if (!AddAura(b, self)) return std::nullopt;
+        if (b.At(self).orientation != orientation && turnBack && !TurnShown(b, self, true)) return H3_REFUSED;
+        if (!AddAura(b, self)) return H3_REFUSED;
         b.At(self).animation = kSeqWait;
         b.At(self).animationFrame = 0;
     }
@@ -529,6 +552,12 @@ bool Land(Battle& b, StackRef self, int32_t hex, bool leave, bool fly) {
             if (!RemoveFromGrid(b, self) || !v.FlyFrames(self, hex)) return false;
         }
     }
+    // HD+'s HiHook 0x4b4b84 on the flight's placeArmyInGrid (HD_SOD 0x01097ae0): in a hidden battle the stack leaves its
+    // cells here too, so a flyer is no longer found where it came from.
+    if (fly && !shown && mod::HdPlus()) {
+        mod::NoteChange("HD+: a hidden flight leaves its cells");
+        leave = true;
+    }
     if (leave && !RemoveFromGrid(b, self)) return false;
     if (!PlaceInGrid(b, self, hex)) return false;
     b.At(self).position = hex;
@@ -547,6 +576,8 @@ bool Land(Battle& b, StackRef self, int32_t hex, bool leave, bool fly) {
 
 }  // namespace
 
+// ui only: army::drawToBuffer GOG 0x43e140, heroWindowManager::updateScreen GOG 0x602bd0 (the flight's frames)
+// ui only: GameTime::get GOG 0x4f82e0 (the flight's frame pacing): the view's FlyFrames (Land).
 bool Fly(Battle& b, StackRef self, int32_t hex) {
     const bool shown = Shown(b);
     if ((!b.field.hidden && !shown) || !ValidRef(self)) return false;
@@ -568,15 +599,15 @@ bool Teleport(Battle& b, StackRef self, int32_t hex) {
 std::optional<bool> FlyTo(Battle& b, StackRef self, int32_t hex, bool turnBack, bool teleport, const CombatContext& c,
                           const PathConstants& k, Random& rng) {
     const bool shown = Shown(b);
-    if ((!b.field.hidden && !shown) || !ValidRef(self)) return std::nullopt;
+    if ((!b.field.hidden && !shown) || !ValidRef(self)) return H3_REFUSED;
     if (!OnField(hex)) return true;
     const int32_t orientation = b.At(self).orientation;
-    if (!RemoveAura(b, self) || !RemoveBinding(b, self)) return std::nullopt;
-    if (!(teleport ? Teleport(b, self, hex) : Fly(b, self, hex))) return std::nullopt;
-    if (!AddAura(b, self)) return std::nullopt;
-    if (b.At(self).orientation != orientation && turnBack && !TurnShown(b, self, true)) return std::nullopt;
-    if (shown && !b.view->PlayAnimation(self, kSeqWait, 1, 0)) return std::nullopt;
-    if (!ArmyCheckObstacleAttacks(b, self, c, k, rng)) return std::nullopt;
+    if (!RemoveAura(b, self) || !RemoveBinding(b, self)) return H3_REFUSED;
+    if (!(teleport ? Teleport(b, self, hex) : Fly(b, self, hex))) return H3_REFUSED;
+    if (!AddAura(b, self)) return H3_REFUSED;
+    if (b.At(self).orientation != orientation && turnBack && !TurnShown(b, self, true)) return H3_REFUSED;
+    if (shown && !b.view->PlayAnimation(self, kSeqWait, 1, 0)) return H3_REFUSED;
+    if (!ArmyCheckObstacleAttacks(b, self, c, k, rng)) return H3_REFUSED;
     TestRaiseDoor(b);
     return true;
 }
@@ -591,13 +622,13 @@ std::optional<bool> ValidFlight(const Battle& b, StackRef self, int32_t hex, boo
     // findFlyerAttackCell(start, target): a neighbour of the target cell within the speed of start whose hex (shifted
     // by start's offset from the stack's head) the stack fits on.
     auto attackCell = [&](int32_t start, int32_t target) -> std::optional<bool> {
-        if (!OnField(target)) return std::nullopt;  // the adjacency row outside the table
+        if (!OnField(target)) return H3_REFUSED;  // the adjacency row outside the table
         for (int32_t dir = 0; dir < kHexDirections; ++dir) {
             const int32_t adjacent = b.adjacency[size_t(target) * kHexDirections + size_t(dir)];
             const int32_t h = adjacent - start + a.position;
             if (adjacent < 0 || !OnField(h) || HexDistance(start, adjacent) > StackSpeed(a)) continue;
             const std::optional<bool> fits = CanFit(b, self, h);
-            if (!fits) return std::nullopt;
+            if (!fits) return H3_REFUSED;
             if (*fits) return true;
         }
         return false;
@@ -609,7 +640,7 @@ std::optional<bool> ValidFlight(const Battle& b, StackRef self, int32_t hex, boo
     };
     // The target (+0x10 / +0x14) is the stack attacked: its head, then a double-wide target's other cell.
     if (a.targetSide < 0 || a.targetSide > 1 || a.targetIndex < 0 || a.targetIndex >= kStacksPerSide)
-        return std::nullopt;  // armies[side][slot] outside the array
+        return H3_REFUSED;  // armies[side][slot] outside the array
     const BattleStack& enemy = b.stacks[size_t(a.targetSide)][size_t(a.targetIndex)];
     const std::optional<bool> head = fromStack(enemy.position);
     if (!head || *head || !(enemy.info.flags & kDoubleWide)) return head;
@@ -618,7 +649,7 @@ std::optional<bool> ValidFlight(const Battle& b, StackRef self, int32_t hex, boo
 
 std::optional<bool> SimpleMove(Battle& b, CombatSearch& s, StackRef self, int32_t hex, bool turnBack,
                                const CombatContext& c, const PathConstants& k, Random& rng) {
-    if ((!b.field.hidden && !Shown(b)) || !ValidRef(self)) return std::nullopt;
+    if ((!b.field.hidden && !Shown(b)) || !ValidRef(self)) return H3_REFUSED;
     {
         BattleStack& a = b.At(self);
         a.targetSide = -1;
@@ -626,10 +657,10 @@ std::optional<bool> SimpleMove(Battle& b, CombatSearch& s, StackRef self, int32_
     }
     if (!OnField(hex)) return false;
     const std::optional<bool> fits = CanFit(b, self, hex);
-    if (!fits) return std::nullopt;
+    if (!fits) return H3_REFUSED;
     if (!*fits) return false;
     b.activeStack = StackRef{};
-    if (!TurnOffHighlighter(b) || !BeginObstacleTraversal(b, self)) return std::nullopt;
+    if (!TurnOffHighlighter(b) || !BeginObstacleTraversal(b, self)) return H3_REFUSED;
     std::optional<bool> r = false;
     const BattleStack& a = b.At(self);
     constexpr uint32_t kFlyer = 1u << 1;
@@ -638,15 +669,15 @@ std::optional<bool> SimpleMove(Battle& b, CombatSearch& s, StackRef self, int32_
     } else {
         b.At(self).destination = hex;
         const std::optional<bool> valid = ValidFlight(b, self, hex, false);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (*valid) {
             const bool teleport = !(a.info.flags & kFlyer);
             const std::optional<bool> moved = FlyTo(b, self, hex, turnBack, teleport, c, k, rng);
-            if (!moved) return std::nullopt;
+            if (!moved) return H3_REFUSED;
             r = true;
         }
     }
-    if (!r) return std::nullopt;
+    if (!r) return H3_REFUSED;
     b.activeStack = self;
     return r;
 }

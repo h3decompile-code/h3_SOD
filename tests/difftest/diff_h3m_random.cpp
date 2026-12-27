@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -16,9 +18,14 @@
 #include "difftest/h3m_load_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/rng_trace.h"
+#include "difftest/throw_catch.h"
+#include "h3/game/hero_level.h"
 #include "h3/map/h3m_random.h"
 #include "h3/map/h3m_randomize.h"
+#include "h3/map/map_ids.h"
 #include "h3/res/def.h"
+#include "h3/res/exe_image.h"
 #include "h3/res/gzip.h"
 #include "test.h"
 
@@ -394,6 +401,27 @@ TEST(Diff_H3m_NewMapRandom) {
     int bad = 0, compared = 0, skipped = 0;
     size_t notReproduced[4] = {}, randomCells = 0, refreshed = 0, townCells = 0, templatesAdded = 0;
     size_t records = 0, shroud = 0, objectsSet = 0, bankCount = 0, markets = 0, universities = 0, owned = 0;
+    size_t oldGenerators = 0, allShrinesTaken = 0, wogMonoliths = 0;
+    // DI-Q8-2: a count-0 monster with a subtype past the creature table (or below it): the image reads the exe's
+    // bytes there (advMapLow / advMapHigh); ours through game::CreatureRowAt. Compared / refused by ours.
+    std::map<int32_t, int> hackedCompared, hackedRefused;
+    // GF-GAME-09: artifact cells whose subtype lies outside 0..143 (MOVSX, game+0x4e224 + subtype unchecked).
+    std::map<int32_t, int> oorArtCompared, oorArtRefused;
+    h3::res::ExeImage exe;
+    h3::game::HeroTables exeTables;
+    std::vector<uint8_t> creatureWindow, creatureWindowBelow;
+    if (exe.Open(ref::ExePath())) {
+        using h3::game::CreatureWindowExeData;
+        const CreatureWindowExeData cw = ref::ExeFor<CreatureWindowExeData>();
+        exeTables.creatures = &creatures;
+        if (h3::game::LoadCreatureWindow(exe, cw, creatureWindow)) exeTables.creatureWindow = &creatureWindow;
+        if (h3::game::LoadCreatureWindowBelow(exe, cw, creatureWindowBelow))
+            exeTables.creatureWindowBelow = &creatureWindowBelow;
+        exeTables.exe = &exe;
+        exeTables.creatureTraits = cw.traits;
+        exeTables.creatureStatic = cw.pointerSprites;
+        exeTables.creatureAdvNames = cw.advNameTables;
+    }
     std::vector<std::string> nrNames;
     for (size_t mi = 0; mi < maps.size(); ++mi) {
         h3::res::GzReader gz;
@@ -520,6 +548,64 @@ TEST(Diff_H3m_NewMapRandom) {
             for (uint8_t& b : used) b = uint8_t(rng() % 3);
             std::memcpy(g + r::kRandomArtifacts, used.data(), used.size());
         }
+        // GF-GAME-09: the same with subtypes outside 0..143 on artifact entrance cells. The game's bytes m_heroAvailability
+        // .. the sign vector (GameTailByte) are taken from the image, compared after the call, then put back on both
+        // sides.
+        {
+            static const int16_t kSubtypes[] = {-1, -2, -100, -144, -145, -400, -780, -781, -2000, 144, 145, 200, 255,
+                                                287, 288, 300, 343, 344, 345, 400, 0x7fff, -0x8000};
+            constexpr int64_t kTailFrom = 0x4df18, kTailEnd = 0x4e37c;
+            ScenarioState& sc = ls.ours.scenario;
+            const ScenarioState savedScenario = sc;
+            const std::vector<uint8_t> imageTail(g + kTailFrom, g + kTailEnd);
+            h3::adv::VisitState visits;
+            RandomObjectsContext hc = ctx;
+            hc.scenario = &sc;
+            hc.tail = ScenarioTail{&used, &visits};
+            for (int64_t off = kTailFrom; off < kTailEnd; ++off)
+                if (uint8_t* q = GameTailByte(sc, hc.tail, off)) *q = g[off];
+            uint8_t* cells = const_cast<uint8_t*>(Ptr(ls.fm + 0xD0));
+            std::vector<MapCell>& ourCells = ls.ours.map.body.cells;
+            std::vector<std::pair<size_t, MapCell>> saved;
+            std::vector<std::vector<uint8_t>> savedImage;
+            std::vector<int16_t> put;
+            for (int k = 0; k < 3 && !ourCells.empty(); ++k) {
+                const size_t i = rng() % ourCells.size();
+                saved.push_back({i, ourCells[i]});
+                savedImage.emplace_back(cells + i * kCellSize, cells + (i + 1) * kCellSize);
+                MapCell& c = ourCells[i];
+                c.objectType = 5;
+                c.flags = uint16_t(c.flags | 0x1000);
+                c.objectSubtype = kSubtypes[rng() % (sizeof kSubtypes / sizeof kSubtypes[0])];
+                put.push_back(c.objectSubtype);
+                uint8_t* e = cells + i * kCellSize;
+                std::memcpy(e + 0x0C, &c.flags, 2);
+                std::memcpy(e + 0x1E, &c.objectType, 4);
+                std::memcpy(e + 0x22, &c.objectSubtype, 2);
+            }
+            const bool same = InitRandomArtifacts(hc);
+            std::string diff;
+            if (same) {
+                ref::CallThis<void>(r::kInitRandomArts, static_cast<void*>(g));
+                for (int64_t off = kTailFrom; off < kTailEnd && diff.empty(); ++off)
+                    if (const uint8_t* q = GameTailByte(sc, hc.tail, off); q && *q != g[off])
+                        diff = "game byte +" + std::to_string(off) + ": image " + std::to_string(g[off]) + " ours " +
+                               std::to_string(*q);
+            }
+            for (const int16_t v : put) (same ? oorArtCompared : oorArtRefused)[v] += v < 0 || v >= 144;
+            for (size_t k = saved.size(); k-- > 0;) {
+                ourCells[saved[k].first] = saved[k].second;
+                std::memcpy(cells + saved[k].first * kCellSize, savedImage[k].data(), kCellSize);
+            }
+            std::memcpy(g + kTailFrom, imageTail.data(), imageTail.size());
+            sc = savedScenario;
+            for (uint8_t& b : used) b = uint8_t(rng() % 3);
+            std::memcpy(g + r::kRandomArtifacts, used.data(), used.size());
+            if (!diff.empty()) {
+                fail("initRandomArtifacts, subtypes outside 0..143: " + diff);
+                continue;
+            }
+        }
         if (!InitRandomArtifacts(ctx)) {
             ++notReproduced[0];
             nrNames.push_back(name + " (initRandomArtifacts)");
@@ -549,7 +635,7 @@ TEST(Diff_H3m_NewMapRandom) {
             diff = CompareMapState(ls);
             if (diff.empty() && std::memcmp(g + r::kRandomArtifacts, used.data(), used.size()) != 0) diff = "random artifacts";
             if (diff.empty()) diff = missing.Compare();
-            if (diff.empty() && ref::CallCdecl<int>(o::kRand) != ls.rng.Next()) diff = "RNG state";
+            if (diff.empty() && !rngtrace::SameRng(o::kRand, ls.rng)) diff = "RNG state";
         }
         if (!diff.empty()) {
             fail("processRandomObjects: " + diff);
@@ -565,9 +651,17 @@ TEST(Diff_H3m_NewMapRandom) {
                 p.shipyards.clear();
             }
             ObjectLists lists;
+            int16_t hackedSubtype = 0;
+            int64_t hackedCell = -1;
             lists.obeliskCount = int8_t(rng() % 4 == 0 ? 40 + int(rng() % 12) : rng() % 8 == 0 ? -1 - int(rng() % 3) : 0);
             ScenarioState& sc = ls.ours.scenario;
             for (uint8_t& b : sc.disabledShrines) b = uint8_t(rng() % 4 == 0);
+            // GF-GAME-04: now and then every spell taken (the shrines' getRandomSpell over an empty choice: its
+            // second pass clears the level's flags and draws again).
+            if (rng() % 8 == 0) {
+                for (uint8_t& b : sc.disabledShrines) b = 1;
+                ++allShrinesTaken;
+            }
             std::vector<ShroudRecord> recs;
             std::vector<std::string> messages;
             RandomizeContext rc;
@@ -582,6 +676,7 @@ TEST(Diff_H3m_NewMapRandom) {
             rc.replaying = rng() % 16 == 0;
             rc.tutorial = rng() % 8 == 0;
             rc.messages = &messages;
+            rc.heroTables = exeTables.exe ? &exeTables : nullptr;
             RandomizeState rs;
             rs.lists = &lists;
             rs.players = &players;
@@ -593,6 +688,21 @@ TEST(Diff_H3m_NewMapRandom) {
             {
                 uint8_t* cells = const_cast<uint8_t*>(Ptr(ls.fm + 0xD0));
                 std::vector<MapCell>& ourCells = ls.ours.map.body.cells;
+                // GF-GAME-04: in a third of the maps one or two entrance cells become CREATURE_GENERATOR_2 / _3 (types
+                // 18, 19: a map of an old editor) on both sides - randomizeEvents' "Please replace it" box (the
+                // messages compared) and the loop going on.
+                if (rng() % 3 == 0) {
+                    std::vector<size_t> entrances;
+                    for (size_t i = 0; i < ourCells.size(); ++i)
+                        if (ourCells[i].flags & 0x1000) entrances.push_back(i);
+                    for (int k = 0; k < 2 && !entrances.empty(); ++k) {
+                        const size_t i = entrances[rng() % entrances.size()];
+                        const int32_t type = 18 + int32_t(rng() % 2);
+                        ourCells[i].objectType = type;
+                        std::memcpy(cells + i * kCellSize + 0x1e, &type, 4);
+                        ++oldGenerators;
+                    }
+                }
                 for (size_t i = 0; i < ourCells.size(); ++i) {
                     MapCell& c = ourCells[i];
                     if (!(c.flags & 0x1000) || rng() % 2) continue;
@@ -611,11 +721,45 @@ TEST(Diff_H3m_NewMapRandom) {
                         break;
                     }
                 }
+                // In half of the maps (a stream of its own) two entrance cells become a one-way exit and a two-way
+                // monolith of a WoG subtype (8..10): the original pushes them into the next pools, SoD_SP's LoHooks
+                // 0x4c1313 / 0x4c140c leave them out in single player.
+                std::mt19937 wog(uint32_t(mi) * 2246822519u + 0x4c1313u);
+                if (wog() % 2 == 0) {
+                    std::vector<size_t> entrances;
+                    for (size_t i = 0; i < ourCells.size(); ++i)
+                        if (ourCells[i].flags & 0x1000) entrances.push_back(i);
+                    for (const int32_t type : {int32_t(h3::content::ObjectType::MonolithOneWayExit), int32_t(h3::content::ObjectType::MonolithTwoWay)}) {
+                        if (entrances.empty()) break;
+                        const size_t i = entrances[wog() % entrances.size()];
+                        ourCells[i].objectType = type;
+                        ourCells[i].objectSubtype = int16_t(8 + wog() % 3);
+                        std::memcpy(cells + i * kCellSize + 0x1e, &type, 4);
+                        std::memcpy(cells + i * kCellSize + 0x22, &ourCells[i].objectSubtype, 2);
+                        ++wogMonoliths;
+                    }
+                }
+                // DI-Q8-2: in half of the maps one monster (type 54) gets a subtype outside the table and count 0.
+                std::vector<size_t> monsters;
+                for (size_t i = 0; i < ourCells.size(); ++i)
+                    if ((ourCells[i].flags & 0x1000) && ourCells[i].objectType == 54) monsters.push_back(i);
+                if (!monsters.empty() && rng() % 2 == 0) {
+                    static const int16_t kSubtypes[] = {150, 151, 160, 200, 255, -1, -2};
+                    const size_t i = monsters[rng() % monsters.size()];
+                    MapCell& c = ourCells[i];
+                    hackedSubtype = kSubtypes[rng() % std::size(kSubtypes)];
+                    hackedCell = int64_t(i);
+                    c.objectSubtype = hackedSubtype;
+                    c.setup &= ~0xFFFu;
+                    std::memcpy(cells + i * kCellSize, &c.setup, 4);
+                    std::memcpy(cells + i * kCellSize + 0x22, &c.objectSubtype, 2);
+                }
             }
             g_messages.clear();
             int64_t stoppedAt = -1;
             rs.stoppedAt = &stoppedAt;
             if (RandomizeEvents(s, rs, rc) != 0) {
+                if (hackedCell >= 0 && stoppedAt == hackedCell) ++hackedRefused[hackedSubtype];
                 ++notReproduced[3];
                 const MapCell* c = stoppedAt >= 0 ? &ls.ours.map.body.cells[size_t(stoppedAt)] : nullptr;
                 nrNames.push_back(name + " (randomizeEvents, cell " + std::to_string(stoppedAt) + ": type " +
@@ -630,11 +774,12 @@ TEST(Diff_H3m_NewMapRandom) {
             if (diff.empty()) diff = CompareRandomize(g, rs);
             if (diff.empty() && std::memcmp(g + r::kRandomArtifacts, used.data(), used.size()) != 0) diff = "random artifacts";
             if (diff.empty() && messages != g_messages) diff = "messages";
-            if (diff.empty() && ref::CallCdecl<int>(o::kRand) != ls.rng.Next()) diff = "RNG state";
+            if (diff.empty() && !rngtrace::SameRng(o::kRand, ls.rng)) diff = "RNG state";
             if (!diff.empty()) {
                 fail("randomizeEvents: " + diff);
                 continue;
             }
+            if (hackedCell >= 0) ++hackedCompared[hackedSubtype];
             records += recs.size();
             for (const ShroudRecord& e : recs) shroud += e.entries.size();
             bankCount += lists.creatureBanks.size();
@@ -693,7 +838,7 @@ TEST(Diff_H3m_NewMapRandom) {
         }
         std::memcpy(g + r::kTowns, savedTowns, 16);
         if (diff == "-") continue;
-        if (diff.empty() && ref::CallCdecl<int>(o::kRand) != ls.rng.Next()) diff = "RNG state";
+        if (diff.empty() && !rngtrace::SameRng(o::kRand, ls.rng)) diff = "RNG state";
         if (!diff.empty()) {
             fail("RefreshMapItemAppearance: " + diff);
             continue;
@@ -708,6 +853,32 @@ TEST(Diff_H3m_NewMapRandom) {
                 compared, skipped, notReproduced[0], notReproduced[1], notReproduced[3], notReproduced[2], randomCells,
                 templatesAdded, refreshed, townCells, objectsSet, markets, bankCount, universities, owned, records,
                 shroud);
+    std::printf("  GF-GAME-04: %zu cells made CREATURE_GENERATOR_2 / _3, %zu maps with every shrine spell taken\n",
+                oldGenerators, allShrinesTaken);
+    std::printf("  %zu monoliths of WoG subtypes\n", wogMonoliths);
+    CHECK(wogMonoliths > 0);
+    {
+        std::string line = "  DI-Q8-2: count-0 monsters with a subtype outside the table, compared:";
+        for (const auto& e : hackedCompared) line += " " + std::to_string(e.first) + ":" + std::to_string(e.second);
+        line += "; refused by ours:";
+        for (const auto& e : hackedRefused) line += " " + std::to_string(e.first) + ":" + std::to_string(e.second);
+        std::printf("%s\n", line.c_str());
+        int n = 0;
+        for (const auto& e : hackedCompared) n += e.second;
+        NEED_AT_LEAST("monster_subtypes_past_table", n, 3);
+    }
+    {
+        std::string line = "  GF-GAME-09: artifact cells with a subtype outside 0..143, compared:";
+        int n = 0;
+        for (const auto& e : oorArtCompared) {
+            line += " " + std::to_string(e.first) + ":" + std::to_string(e.second);
+            n += e.second;
+        }
+        line += "; refused by ours:";
+        for (const auto& e : oorArtRefused) line += " " + std::to_string(e.first) + ":" + std::to_string(e.second);
+        std::printf("%s\n", line.c_str());
+        NEED_AT_LEAST("artifact_subtypes_outside_table", n, 4);
+    }
     ref::CallThis<void>(r::kClearRecords, static_cast<void*>(g));
     PurgeRefCache("crbanks.txt");
     for (const std::string& n : nrNames) std::printf("  not reproduced: %s\n", n.c_str());
@@ -815,7 +986,7 @@ TEST(Diff_H3m_RandomPicks) {
                 fail("monster round " + std::to_string(round) + " levels " + std::to_string(lo) + ".." + std::to_string(hi) +
                      ": " + std::to_string(theirs) + " vs " + std::to_string(*ours));
         }
-        if (ref::CallCdecl<int>(o::kRand) != ls.rng.Next()) fail("RNG state, round " + std::to_string(round));
+        if (!rngtrace::SameRng(o::kRand, ls.rng)) fail("RNG state, round " + std::to_string(round));
     }
     std::memcpy(artTable, artSaved.data(), artSaved.size());
     std::memcpy(crTable, crSaved.data(), crSaved.size());
@@ -861,6 +1032,7 @@ TEST(Diff_H3m_RandomizeParts) {
     std::mt19937 rng(424242);
     int bad = 0, mapsUsed = 0;
     size_t runs[7] = {}, skipped[7] = {};
+    std::map<std::string, int> refusalOutcomes;  // GF-GAME-05: how the image ends the arms ours refuses
     static const char* const kNames[7] = {"getRandomSpell", "randomizeUniversity", "initializeCreatureBank",
                                           "setVisibility", "claimShipyard", "claimMine", "claimGenerator"};
     for (size_t mi = 0; mi < maps.size() && mapsUsed < 24 && bad == 0; ++mi) {
@@ -964,7 +1136,9 @@ TEST(Diff_H3m_RandomizeParts) {
             if (kind == 0) {  // getRandomSpell
                 for (int i = 0; i < 70; ++i) {
                     h3::game::SpellInfo& sp = spells[size_t(i)];
-                    sp.level = round % 8 == 0 && rng() % 40 == 0 ? int32_t(rng() % 2) * 6 : 1 + int32_t(rng() % 5);
+                    // GF-GAME-05: a hacked spell table's levels 0, 6, 255 and -1 now and then.
+                    static const int32_t kOddLevels[] = {0, 6, 255, -1};
+                    sp.level = round % 8 == 0 && rng() % 40 == 0 ? kOddLevels[rng() % 4] : 1 + int32_t(rng() % 5);
                     sp.school = rng() % 5 == 0 ? 0 : 1u << (rng() % 4);
                     std::memcpy(spellTable + 0x88 * i + 0x18, &sp.level, 4);
                     std::memcpy(spellTable + 0x88 * i + 0x1c, &sp.school, 4);
@@ -973,6 +1147,12 @@ TEST(Diff_H3m_RandomizeParts) {
                 const std::optional<int32_t> ours = RandomSpell(levelSet, sc, rc);
                 if (!ours) {
                     ++skipped[kind];
+                    // GF-GAME-05: the image on the refused arm must end the game (bitset<5>::test throws).
+                    const throwcatch::Outcome o = throwcatch::Classify(
+                        [&] { ref::CallThis<int32_t>(r::kRandomSpell, static_cast<void*>(g), levelSet); });
+                    ++refusalOutcomes[std::string("getRandomSpell ") + throwcatch::OutcomeName(o)];
+                    if (o == throwcatch::Outcome::Returned && bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, "getRandomSpell: ours refuses, the image returns");
                     continue;
                 }
                 const int32_t theirs = ref::CallThis<int32_t>(r::kRandomSpell, static_cast<void*>(g), levelSet);
@@ -983,8 +1163,14 @@ TEST(Diff_H3m_RandomizeParts) {
                 MapCell& c = body.cells[i];
                 if (RandomizeUniversity(c, rs, rc) != 0) {
                     ++skipped[kind];
+                    // GF-GAME-05: the image on the refused arm (fewer than four skills: bitset<28>::test throws).
+                    const throwcatch::Outcome o = throwcatch::Classify([&] {
+                        ref::CallThis<void>(r::kUniversity, static_cast<void*>(g), static_cast<void*>(cells + i * kCellSize));
+                    });
+                    ++refusalOutcomes[std::string("randomizeUniversity ") + throwcatch::OutcomeName(o)];
+                    if (o == throwcatch::Outcome::Returned && bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, "randomizeUniversity: ours refuses, the image returns");
                     continue;  // nothing changed but the RNG (reseeded next round)
-                    continue;
                 }
                 ref::CallThis<void>(r::kUniversity, static_cast<void*>(g), static_cast<void*>(cells + i * kCellSize));
                 if (U32At(cells + i * kCellSize) != c.setup) d = "cell data";
@@ -1132,7 +1318,7 @@ TEST(Diff_H3m_RandomizeParts) {
             }
             if (d.empty() && std::memcmp(vision, body.tileVision.data(), body.tileVision.size()) != 0) d = "visibility";
             if (d.empty()) d = CompareRecords(g, recs);
-            if (d.empty() && ref::CallCdecl<int>(o::kRand) != ls.rng.Next()) d = "RNG state";
+            if (d.empty() && !rngtrace::SameRng(o::kRand, ls.rng)) d = "RNG state";
             if (!d.empty()) fail(std::string(kNames[kind]) + ": " + d);
         }
     }
@@ -1144,5 +1330,226 @@ TEST(Diff_H3m_RandomizeParts) {
     PurgeRefCache("crbanks.txt");
     std::printf("  %d maps:", mapsUsed);
     for (int k = 0; k < 7; ++k) std::printf(" %s %zu (%zu not reproduced)%s", kNames[k], runs[k], skipped[k], k < 6 ? "," : "\n");
+    for (const auto& [what, n] : refusalOutcomes) std::printf("  refused, the image %s: %d\n", what.c_str(), n);
+    CHECK_EQ(bad, 0);
+}
+
+// RNG-G4 (re/tasks/rng.md), the random objects of loadMap's maps: on the sampled user maps x 5 seeds, entrance cells
+// of plain objects are made random ones on both sides before initRandomArtifacts: artifacts (type 5) by turns any but
+// relic / treasure / minor / major / relic (65..69), monsters (54) by turns any (71) and levels 1..7 (72..75,
+// 162..164), with and without a count (setup 0: randomizeEvents' Range(advMapLow, advMapHigh)), resources (79) random
+// (76) with and without an amount (setup 0: randomizeEvents draws it). Then initRandomArtifacts, processRandomObjects
+// and randomizeEvents on both sides; after each the map state, the lists, the random artifacts' flags and the RNG
+// (state and the trace of draws, rngtrace::SameRng) are compared. The random towns and dwellings and the starting
+// bonuses run in newMap's tail (Diff_NewMap_UserMaps with the trace on every user map).
+TEST(Diff_RngRandomObjects) {
+    const std::string game = test::OriginalDir();
+    const std::vector<std::filesystem::path> maps = MapFiles(game);
+    if (maps.empty()) SKIP("no maps");
+    MapStand st(game);
+    LoadMapStand ls(st);
+    CHECK(ls.Ready());
+    if (!ls.Ready()) return;
+    const std::vector<h3::game::ArtifactInfo> arts = ImageArtifacts();
+    const std::vector<h3::game::CreatureInfo> creatures = ImageCreatureTable();
+    std::vector<h3::game::CreatureBankSetup> banks;
+    CHECK(ImageBanks(banks));
+    h3::game::TownConstants townConstants;
+    std::memcpy(&townConstants.visionMargin, At<const void>(r::kVisionMargin), 8);
+    uint8_t* g = ls.g;
+    ImageGlobals globals;
+    static const int32_t kArtKinds[] = {65, 66, 67, 68, 69};
+    static const int32_t kMonsterKinds[] = {71, 72, 73, 74, 75, 162, 163, 164};
+    int bad = 0, runs = 0, notLoaded = 0;
+    std::map<int32_t, int> kinds;
+    int noCount = 0, crashAlike = 0, hangAlike = 0;
+    int pastGame = 0;  // monoliths whose list lies past the game object (heap memory: the image not run)
+    for (size_t mi = 0; mi < maps.size() && bad < 8; ++mi) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[mi].string())) continue;
+        const std::string name = maps[mi].filename().string();
+        if (const char* only = std::getenv("H3_NEWMAP_ONLY"); only && name.find(only) == std::string::npos) continue;
+        for (int seedIndex = 0; seedIndex < 5 && bad < 8; ++seedIndex) {
+            std::string diff;
+            if (ls.Load(gz.Data(), mi, uint32_t(mi * 7717 + 11 + 104729 * seedIndex), &diff) !=
+                LoadMapStand::Result::Same) {
+                ++notLoaded;
+                break;
+            }
+            const std::string at = name + " seed " + std::to_string(seedIndex) + ": ";
+            auto fail = [&](const std::string& what) {
+                if (bad++ < 8) test::Fail(__FILE__, __LINE__, at + what);
+            };
+            // The crafted cells.
+            uint8_t* cells = const_cast<uint8_t*>(Ptr(ls.fm + 0xD0));
+            std::vector<MapCell>& ourCells = ls.ours.map.body.cells;
+            int na = seedIndex, nm = seedIndex * 3, nr = seedIndex;
+            for (size_t i = 0; i < ourCells.size(); ++i) {
+                MapCell& c = ourCells[i];
+                if (!(c.flags & 0x1000)) continue;
+                int32_t type = -1;
+                if (c.objectType == 5) type = kArtKinds[na++ % 5];
+                else if (c.objectType == 54) {
+                    type = kMonsterKinds[nm % 8];
+                    if (nm++ % 2) c.setup &= ~0xfffu, ++noCount;  // no count: the low 12 bits
+                } else if (c.objectType == 79) {
+                    type = 76;
+                    if (nr++ % 2) c.setup = 0, ++noCount;
+                }
+                if (type < 0) continue;
+                c.objectType = type;
+                ++kinds[type];
+                uint8_t* e = cells + i * kCellSize;
+                std::memcpy(e, &c.setup, 4);
+                std::memcpy(e + 0x1E, &c.objectType, 4);
+            }
+            ArtifactFlags used{};
+            std::memcpy(g + r::kRandomArtifacts, used.data(), used.size());
+            RandomObjectsContext ctx;
+            ctx.body = &ls.ours.map.body;
+            ctx.mapWidth = ctx.mapHeight = ls.ours.header.Size();
+            ctx.artifacts = &arts;
+            ctx.creatures = &creatures;
+            ctx.artifactBanned = &ls.ours.scenario.artifactBanned;
+            ctx.randomArtifacts = &used;
+            ctx.mapKind = ls.mapKind;
+            ctx.campaign = *At<uint8_t>(r::kCampaign) != 0;
+            ctx.bigCampaignIndex = I32At(g + r::kBigCampaignIndex);
+            ctx.rng = &ls.rng;
+            ctx.library = &ls.library;
+            ctx.resources = &st.rc;
+            if (!InitRandomArtifacts(ctx)) {
+                fail("initRandomArtifacts not reproduced");
+                continue;
+            }
+            ref::CallThis<void>(r::kInitRandomArts, static_cast<void*>(g));
+            if (std::memcmp(g + r::kRandomArtifacts, used.data(), used.size()) != 0) {
+                fail("initRandomArtifacts");
+                continue;
+            }
+            MapObjects& s = ls.ours.map.objects;
+            {
+                Missing missing(ls);
+                if (ProcessRandomObjects(s, ctx) != 0) {
+                    // The first random entrance cell left in scan order is where ours stopped.
+                    std::string where = "?";
+                    for (size_t i = 0; i < ourCells.size(); ++i) {
+                        const MapCell& c = ourCells[i];
+                        if ((c.flags & 0x1000) && ((c.objectType >= 65 && c.objectType <= 76 && c.objectType != 70) ||
+                                                   (c.objectType >= 162 && c.objectType <= 164))) {
+                            where = "cell " + std::to_string(i) + " type " + std::to_string(c.objectType) +
+                                    " subtype " + std::to_string(c.objectSubtype);
+                            break;
+                        }
+                    }
+                    // A random artifact when every artifact of its class and of all classes is used or banned: the
+                    // original's getRandomArtifactOfLevel loops forever (see RandomArtifactOfLevel). Not run.
+                    bool anyFree = false;
+                    for (size_t i = 0; i < size_t(h3::game::kArtifactCount) && i < arts.size(); ++i)
+                        anyFree = anyFree || (arts[i].disabled == 0 && (arts[i].artClass & h3::map::kArtClassAll) != 0 &&
+                                              !ls.ours.scenario.artifactBanned[i]);
+                    if (!anyFree && where.find(" type 6") != std::string::npos) {
+                        ++hangAlike;
+                        std::printf("  %sprocessRandomObjects refused at %s: every artifact banned, the original loops "
+                                    "forever\n",
+                                    at.c_str(), where.c_str());
+                        break;
+                    }
+                    const uint32_t fault = throwcatch::CallGuarded(
+                        [&] { ref::CallThis<void>(r::kProcessRandom, static_cast<void*>(g)); });
+                    if (fault != 0) {
+                        ++crashAlike;
+                        std::printf("  %sprocessRandomObjects refused at %s, the image faulted (%08x)\n", at.c_str(),
+                                    where.c_str(), fault);
+                        break;
+                    }
+                    fail("processRandomObjects not reproduced at " + where + " (mapKind " + std::to_string(ls.mapKind) +
+                         ")");
+                    continue;
+                }
+                ref::CallThis<void>(r::kProcessRandom, static_cast<void*>(g));
+                diff = CompareMapState(ls);
+                if (diff.empty() && std::memcmp(g + r::kRandomArtifacts, used.data(), used.size()) != 0)
+                    diff = "random artifacts";
+                if (diff.empty()) diff = missing.Compare();
+                if (diff.empty() && !rngtrace::SameRng(o::kRand, ls.rng)) diff = "RNG (" + rngtrace::LastReport() + ")";
+            }
+            if (!diff.empty()) {
+                fail("processRandomObjects: " + diff);
+                continue;
+            }
+            // randomizeEvents from a plain state (no humans, no records).
+            std::array<PlayerState, kPlayerCount> players{};
+            ResetPlayers(players);
+            ObjectLists lists;
+            std::vector<ShroudRecord> recs;
+            std::vector<std::string> messages;
+            RandomizeContext rc;
+            rc.objects = ctx;
+            rc.spells = &ls.traits->spells;
+            rc.banks = &banks;
+            rc.header = &ls.ours.header;
+            rc.townConstants = &townConstants;
+            rc.currentPlayer = 0;
+            rc.messages = &messages;
+            RandomizeState rs;
+            rs.lists = &lists;
+            rs.players = &players;
+            rs.records = &recs;
+            rs.scenario = &ls.ours.scenario;
+            ref::CallThis<void>(r::kClearRecords, static_cast<void*>(g));
+            PutRandomizeState(g, rs, rc);
+            g_messages.clear();
+            int64_t stoppedAt = -1;
+            rs.stoppedAt = &stoppedAt;
+            if (RandomizeEvents(s, rs, rc) != 0) {
+                const MapCell* c = stoppedAt >= 0 ? &ourCells[size_t(stoppedAt)] : nullptr;
+                const std::string where = "cell " + std::to_string(stoppedAt) + " type " +
+                                          std::to_string(c ? c->objectType : -1) + " subtype " +
+                                          std::to_string(c ? c->objectSubtype : -1) + " data " +
+                                          std::to_string(c ? c->setup : 0);
+                // A monolith whose subtype's list lies past the game object (one-way exits from subtype 13, two-way
+                // from 21: game+0x4e67c + 0x10 * slot): the original pushes into whatever the heap holds after the
+                // game - here the memory after the stand's buffer, other in every test order (in a chain it held a
+                // vector that took the push, alone the image faulted). Not run.
+                if (c && (c->objectType == 44 || c->objectType == 45)) {
+                    const int64_t slot = (c->objectType == 44 ? 8 : 0) + int64_t(c->objectSubtype);
+                    if (0x4e67c + 0x10 * slot + 12 > int64_t(a::kGameSize)) {
+                        ++pastGame;
+                        break;
+                    }
+                }
+                const uint32_t fault = throwcatch::CallGuarded(
+                    [&] { ref::CallThis<void>(r::kRandomizeEvents, static_cast<void*>(g)); });
+                if (fault != 0) {
+                    ++crashAlike;
+                    std::printf("  %srandomizeEvents refused at %s, the image faulted (%08x)\n", at.c_str(),
+                                where.c_str(), fault);
+                    break;
+                }
+                fail("randomizeEvents not reproduced at " + where);
+                continue;
+            }
+            ref::CallThis<void>(r::kRandomizeEvents, static_cast<void*>(g));
+            diff = CompareMapState(ls);
+            if (diff.empty()) diff = CompareLists(s, ls.lists, Vec(ls.fm + 0x10, 12).begin);
+            if (diff.empty()) diff = CompareRandomize(g, rs);
+            if (diff.empty() && messages != g_messages) diff = "messages";
+            if (diff.empty() && !rngtrace::SameRng(o::kRand, ls.rng)) diff = "RNG (" + rngtrace::LastReport() + ")";
+            if (!diff.empty()) {
+                fail("randomizeEvents: " + diff);
+                continue;
+            }
+            ++runs;
+        }
+    }
+    ref::CallThis<void>(r::kClearRecords, static_cast<void*>(g));
+    PurgeRefCache("crbanks.txt");
+    std::printf("  %d map runs (%d maps not loaded alike); crafted cells by type:", runs, notLoaded);
+    for (const auto& e : kinds) std::printf(" %d:%d", e.first, e.second);
+    std::printf("; %d without a count or amount\n", noCount);
+    std::printf("  %d map runs stopped at a monolith whose list lies past the game object (the image not run)\n",
+                pastGame);
+    CHECK(runs > 0);
     CHECK_EQ(bad, 0);
 }

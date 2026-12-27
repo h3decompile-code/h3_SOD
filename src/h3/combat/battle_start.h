@@ -20,6 +20,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "h3/combat/battle.h"
@@ -118,6 +119,16 @@ struct HeroSpriteName {
     uint32_t name = 0;  // the m_defName pointer (Runs)
 };
 HeroSpriteName HeroSpriteRead(const StartConstants& k, int32_t heroClass, int32_t sex);
+// The record a Runs read lands on (QR1-T11a): its m_defName string and the cast point / frame after it (+4, +8, +0xc),
+// where the running image holds them as the file has them. known: the name's bytes are fixed (a string of the exe's
+// read-only or static data); castKnown: the three words are too.
+struct HeroSpriteRecord {
+    bool known = false;
+    std::string name;
+    bool castKnown = false;
+    int32_t castX = 0, castY = 0, castFrame = 0;
+};
+HeroSpriteRecord HeroSpriteRecordRead(const StartConstants& k, int32_t heroClass, int32_t sex);
 
 // What the battle's start reads of the adventure map at the combat point.
 struct MineInfo {

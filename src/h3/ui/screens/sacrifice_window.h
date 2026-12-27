@@ -2,12 +2,12 @@
 // The Altar of Sacrifice's window (homm3-decomp sacrifice_window.cpp; GOG addresses): type_artifact_offering::set
 // 0x55fc30, the slot widgets' handleClick 0x55fce0 (doll), 0x55fd10 (backpack), 0x55fd40 (offering), 0x55fda0
 // (army), the constructor 0x55fdd0 with createArtifactWidgets 0x560380, createCreatureWidgets 0x5610f0 and
-// createCreatureIcons 0x561f70, the destructor 0x5623a0, updateExperience 0x562500 (convertWithCommas 0x562660),
+// createCreatureIcons 0x561f70, the destructor (implicit.csv), updateExperience 0x562500 (convertWithCommas 0x562660),
 // updateSlot 0x562840, updateAllSlots 0x5629e0, setArtifactMode 0x562a20 (updateBackpack expanded), updateOffering
 // 0x562c70, updateCreatureOffering 0x562da0 (sacrificeValue expanded), setCreatureMode 0x563150, artifactClick
 // 0x5632a0 and backpackClick 0x5636c0 (pickUpArtifact, putDownArtifact expanded), updateArtifactWidget 0x5639e0,
 // updateArtifactOffering 0x563a40, offeringClick 0x563a80, scrollBackpackLeft 0x563da0 / Right 0x563f00,
-// emptyBackpack 0x564060, allArtifacts 0x564340 (addArtifact expanded), sacrifice 0x5646a0, sacrificeCreatures
+// emptyBackpack (EmptyBackpackClick), allArtifacts 0x564340 (addArtifact expanded), sacrifice (SacrificeClick), sacrificeCreatures
 // 0x564910 (clear and returnArtifact expanded), exitClick 0x564a80, setCreatureSacrifice 0x564c00, allCreatures
 // 0x564cf0 (getMaxAmount expanded), maxCreatures 0x564de0, sacrificeArtifacts 0x564e70, creatureClick 0x564fe0,
 // creatureSliderChange 0x565380, doModal 0x5653b0, handleWidgetHover 0x5653f0, exitDialog 0x565430, windowHandler
@@ -79,7 +79,8 @@ public:
     void UpdateExperience();
     void UpdateSlot(int slot);
     void UpdateAllSlots();
-    void UpdateBackpack();
+    // hdKnown: HD's setIconFrame hook knows this copy of the loop (all but the empty backpack button's, GOG 0x564060).
+    void UpdateBackpack(bool hdKnown = true);
     void UpdateArtifactOffering(int slot);
     void UpdateCreatureOffering(CreatureOffering& c);
     void SetCreatureSacrifice(int slot, int amount);
@@ -87,7 +88,7 @@ public:
     void PickUpArtifact(const game::HeroArtifact& a, int slot, bool newArtifact);
     void PutDownArtifact(bool changeExperience);
     bool AddArtifact(const game::HeroArtifact& a, int source);
-    void EmptyBackpack();
+    void EmptyBackpack(bool hdKnown = true);
     void ReturnArtifact(const ArtifactOffering& a);
     void Clear();
     void Sacrifice();
@@ -97,7 +98,8 @@ public:
     game::HeroState& Hero() const { return world.game->heroes[size_t(hero)]; }
 
     int hero;                                   // +0x60
-    GiveExperience giveExperience;
+    // hero::giveExperience GOG 0x4e33b0 (total, 1, 1): Visit::AltarOfSacrifice's callback.
+    std::function<bool(int hero, int amount)> giveExperience;  // GiveExperience
     ArtifactOffering holding;                   // +0x64
     bool sacrificingArtifacts = false;          // +0x74
     bool canSacrificeArtifacts = false;         // +0x75

@@ -239,7 +239,7 @@ TEST(Diff_PlayerName) {
     static const char* const kColourNames[8] = {"red", "blue", "tan", "green", "orange", "purple", "teal", "pink"};
     std::array<char*, 8> colourText{};
     for (int i = 0; i < 8; ++i) {
-        colourText[size_t(i)] = reinterpret_cast<char*>(New(16));
+        colourText[size_t(i)] = reinterpret_cast<char*>(New(32));
         std::strcpy(colourText[size_t(i)], kColourNames[i]);
         colours[i] = uint32_t(uintptr_t(colourText[size_t(i)]));
     }
@@ -254,14 +254,24 @@ TEST(Diff_PlayerName) {
                                          "Player",   "player",   "PLAYER",   "Player1",  "",          "zed",
                                          "Ann",      "player ",  "Pl@yer",   "Computer"};
     uint8_t* pd = New(a::kPlayerSize);
-    int runs = 0, bad = 0;
+    int runs = 0, bad = 0, oddColours = 0, oddRefused = 0, longCompared = 0, longRefused = 0;
     for (int it = 0; it < test::Cases(4000) && bad < 5; ++it) {
         h3::map::NewMapGame g;
         h3::map::PlayerState& ps = g.players[0];
-        const int8_t colour = int8_t(r() % 8);
+        // GF-GAME-11: every fourth case a colour byte outside 0..7 (-128..-1, 8..127), the rest as before.
+        const int8_t colour = it % 4 == 3 ? int8_t(8 + (it / 4) * 37 % 248) : int8_t(r() % 8);
         const uint8_t human = r() % 2 ? uint8_t(r() % 3) : 0;
         std::string name = kNames[r() % (sizeof kNames / sizeof kNames[0])];
         if (r() % 4 == 0 && !name.empty()) name[0] = char(r() % 2 ? 'a' + r() % 26 : 0xe0 + r() % 16);
+        // OOR-12a: every fifth case colour names of 17..24 characters (a modded text table): up to 20 they fit
+        // m_name[21]; longer ones the original's unbounded strcpy writes past it (refused by ours).
+        const size_t colourLength = it % 5 == 1 ? size_t(17 + r() % 8) : 0;
+        for (int k = 0; k < 8; ++k) {
+            std::string cn = kColourNames[k];
+            if (colourLength) cn.resize(colourLength, 'x');
+            std::strcpy(colourText[size_t(k)], cn.c_str());
+            c.playerColors[size_t(k)] = cn;
+        }
         ps.owner = colour;
         ps.human = human;
         ps.name.fill(0);
@@ -270,9 +280,26 @@ TEST(Diff_PlayerName) {
         pd[0] = uint8_t(colour);
         pd[a::kHuman] = human;
         std::memcpy(pd + a::kName, ps.name.data(), ps.name.size());
+        c.playerNameRefused = false;
         const std::string o = h3::game::PlayerDataName(ps, c);
+        if (colour < 0 || colour > 7) ++oddColours;
+        if (c.playerNameRefused) {
+            // Ours refuses only a default-named player over an odd colour: the original's strcpy from g_colors' run-time
+            // neighbours (not called: a NULL there faults).
+            if (colour >= 0 && colour <= 7 && colourLength > 20) {
+                ++longRefused;
+                continue;
+            }
+            ++oddRefused;
+            if (colour >= 0 && colour <= 7) {
+                ++bad;
+                test::Fail(__FILE__, __LINE__, "getName refused colour " + Str(colour));
+            }
+            continue;
+        }
         const char* i = ref::CallThis<const char*>(a::kGetName, static_cast<void*>(pd));
         ++runs;
+        if (colourLength) ++longCompared;
         if (o != i || std::memcmp(pd + a::kName, ps.name.data(), ps.name.size())) {
             ++bad;
             test::Fail(__FILE__, __LINE__, "getName it " + Str(it) + " '" + name + "' human " + Str(human) + ": '" +
@@ -281,7 +308,11 @@ TEST(Diff_PlayerName) {
     }
     *generalText = savedText;
     std::memcpy(colours, savedColours.data(), 32);
-    std::printf("  getName %d\n", runs);
+    std::printf("  getName %d (GF-GAME-11: %d colours outside 0..7, %d of them renamed: refused)\n", runs, oddColours,
+                oddRefused);
+    std::printf("  long colour names: %d compared, %d renamed past m_name[21]: refused\n", longCompared, longRefused);
+    NEED_AT_LEAST("odd_colour_names_compared", oddColours - oddRefused, 20);
+    NEED_AT_LEAST("long_colour_names_refused", longRefused, 5);
 }
 
 namespace {

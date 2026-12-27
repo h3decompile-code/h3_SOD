@@ -1,8 +1,10 @@
 #include "h3/ui/combat/combat_view.h"
+#include "h3/core/refusal.h"
 
 #include <cstdarg>
 #include <cstdio>
 
+#include "h3/combat/hd_quick_finish.h"
 #include "h3/combat/human.h"
 #include "h3/ui/screens/screen.h"
 #include "h3/ui/sprite.h"
@@ -36,6 +38,8 @@ constexpr size_t kMoatNames = kCombatTowns;  // the last block of ARRAYTXT.TXT: 
 }  // namespace
 
 std::string FormatText(const char* format, ...) {
+    // Inlined here: formatString GOG 0x50c600 (vsprintf into a buffer, returned as a string; the original's buffer is a
+    // static char[512] written without a bound - this one is 1024 and bounded)
     char buffer[1024];
     va_list args;
     va_start(args, format);
@@ -45,17 +49,20 @@ std::string FormatText(const char* format, ...) {
 }
 
 CombatView::CombatView(CombatScreen& s, combat::Battle& b, const game::GameDatabase& db)
-    : screen_(s), prevPlaySample_(s.playSample), prevPlaySound_(s.playSound), prevWaitSound_(s.waitSound), battle_(b),
+    : screen_(s), prevPlaySample_(s.playSample), prevPlaySound_(s.playSound), prevWaitSound_(s.waitSound),
+      prevLaunchSound_(s.launchSound), battle_(b),
       db_(db) {
     s.playSample = [this](StackRef r, int32_t id) { PlaySample(r, id); };
     s.playSound = [this](const char* name) { return PlaySound(name); };
     s.waitSound = [this](int32_t sound) { WaitSound(sound); };
+    s.launchSound = [this](const char* name) { LaunchSound(name); };
 }
 
 CombatView::~CombatView() {
     screen_.playSample = std::move(prevPlaySample_);
     screen_.playSound = std::move(prevPlaySound_);
     screen_.waitSound = std::move(prevWaitSound_);
+    screen_.launchSound = std::move(prevLaunchSound_);
 }
 
 std::string CombatView::General(int32_t line) const {
@@ -63,7 +70,16 @@ std::string CombatView::General(int32_t line) const {
 }
 
 std::string CombatView::CreatureName(int32_t type, int32_t count) const {
-    if (type < 0 || size_t(type) >= db_.creatures.size()) return "";
+    // Inlined here: getArmyName GOG 0x440100 (the singular name for a count of 1, else the plural; "" outside 0..150)
+    // Type 150 (g_creatureTypeLast) passes the guard: the original reads the name pointer of the row past the 150-row
+    // table (ADV-F10: not a string; the image faults formatting it), so the battle is refused here (L2A-G4-1).
+    constexpr int32_t kCreatureTypeLast = 150;  // g_creatureTypeLast
+    if (type < 0 || type > kCreatureTypeLast) return "";
+    if (size_t(type) >= db_.creatures.size()) {
+        ::h3::refusal::Note("ui/combat/combat_view.cpp: getArmyName past the traits table", __LINE__);
+        if (!screen_.refused++) screen_.refusedAt = __LINE__, screen_.refusedFile = "combat_view.cpp";
+        return "";
+    }
     const game::CreatureInfo& c = db_.creatures[size_t(type)];
     return count == 1 ? c.nameSingular : c.namePlural;
 }
@@ -100,9 +116,11 @@ void CombatView::PlaySample(StackRef r, int32_t sample) {
     if (sounds) sounds->PlaySample(r, sample);
 }
 void CombatView::StopSample(StackRef r, int32_t sample) {
+    // host: StopSample - soundManager::stopSample GOG 0x599e80 (the battle's sound host)
     if (sounds) sounds->StopSample(r, sample);
 }
 void CombatView::WaitSample(StackRef r, int32_t sample) {
+    // host: WaitSample - soundManager::waitSample GOG 0x599ec0 (the battle's sound host)
     if (sounds) sounds->WaitSample(r, sample);
 }
 bool CombatView::HasSample(StackRef r, int32_t sample) { return !sounds || sounds->HasSample(r, sample); }
@@ -113,8 +131,7 @@ void CombatView::Delay(int32_t ms) {
 }
 
 float CombatView::SpeedMod() {
-    const int32_t speed = screen_.prefs.speed;
-    return speed >= 0 && speed < 3 ? screen_.data.tables->speedMod[size_t(speed)] : 1.0f;
+    return CombatSpeedFactor(screen_).value_or(1.0f);
 }
 
 void CombatView::DoorFrames(bool lower, int32_t* siegeKind) { ui::DoorFrames(screen_, battle_, lower, siegeKind); }
@@ -138,7 +155,7 @@ void CombatView::DamageMessage(const std::string& attacker, int32_t attackerQty,
         std::string deathText, name;
         bool wipedOut = false;
         if (!defender.Null()) {
-            name = StackName(defender, deaths);  // army::getName: getArmyName GOG 0x440100
+            name = StackName(defender, deaths);  // army::getName (getArmyName: CreatureName)
             if (battle_.At(defender).info.flags & kSiegeWeapon) {
                 deathText = FormatText(General(kTextWipedOut).c_str(), name.c_str());
                 wipedOut = true;
@@ -183,8 +200,21 @@ int32_t CombatView::PlaySound(const std::string& name) { return sounds ? sounds-
 void CombatView::WaitSound(int32_t sound) {
     if (sounds) sounds->WaitSound(sound);
 }
+void CombatView::OpenSoundResource(const std::string& name) {
+    if (sounds) sounds->OpenSoundResource(name);
+}
+int32_t CombatView::PlayResourceSound(const std::string& name) { return sounds ? sounds->PlayResourceSound(name) : -1; }
+void CombatView::WaitResourceSound(int32_t sound) {
+    if (sounds) sounds->WaitResourceSound(sound);
+}
+void CombatView::CloseSoundResource(const std::string& name) {
+    if (sounds) sounds->CloseSoundResource(name);
+}
 void CombatView::LaunchSound(const std::string& name) {
     if (sounds) sounds->LaunchSound(name);
+}
+void CombatView::StopAllSamples() {
+    if (sounds) sounds->StopAllSamples();
 }
 std::string CombatView::SpellSound(int32_t spell) {
     return spell >= 0 && size_t(spell) < db_.spells.size() ? db_.spells[size_t(spell)].soundName : "";
@@ -250,6 +280,15 @@ bool CombatView::ActionStart(bool hasAction) {
     if (actionStart) actionStart(hasAction);
     UpdateMouseGrid(screen_, battle_, -1, true);
     battle_.gridShade.fill(0);  // memset(m_curDrawGridShade)
+    // Not HD's: the reach of another stack (HdDrawReach) lies on the saved battlefield, and the grid's update below puts
+    // back the acting stack's cells only, so HD leaves pieces of it on the screen while the action runs. The whole
+    // battlefield anew without it (the action's guard keeps it undrawn); the pointer's next move brings it back.
+    combat::StackRef& reach = combat::HdCombatHoverState().reach;
+    const bool leftover = combat::HdQuickFinishOn() && !battle_.field.hidden && !reach.Null();
+    if (leftover) {
+        reach = combat::StackRef{};
+        screen_.backgroundDrawn = 0;
+    }
     if (!search || !path || !context) return false;
     const std::optional<bool> computer = combat::IsComputerAction(battle_);
     if (!computer) return false;
@@ -257,12 +296,12 @@ bool CombatView::ActionStart(bool hasAction) {
     const std::optional<int32_t> changed =
         ui::UpdateGrid(screen_, battle_, false, false, *computer, *search, *path, *context);
     if (!changed) return false;
-    if (*changed) DrawFrame(true, false, false, 0, true, false);
+    if (*changed || leftover) DrawFrame(true, false, false, 0, true, false);
     return Refused(before);
 }
 
 bool CombatView::UpdateGrid(bool postGridIsClean, bool setupGrid) {
-    if (!search || !path || !context) return false;
+    if (!search || !path || !context) return h3::refusal::Note("ui/combat/combat_view.cpp: no search", __LINE__), false;
     const std::optional<bool> computer = combat::IsComputerAction(battle_);
     if (!computer) return false;
     const int before = screen_.refused;

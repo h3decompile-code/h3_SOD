@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <climits>
 #include <cstring>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +55,11 @@ static_assert(sizeof(NetPlayerInfo) == 0x20, "CNetPlayerInfo");
 // The game and the globals these functions read and write.
 struct NetGameState {
     std::array<std::array<uint8_t, kPlayerRecordSize>, kNumPlayers> players{};  // game +0x20ad0
+    // game +0x1f634 m_numPlayers, +0x1f635 m_numDeadPlayers: the bytes a disabled-flag index of -2 / -1 writes.
+    uint8_t numPlayers = 0, numDeadPlayers = 0;
+    // Set when a dead player's position outside 0..7 wrote m_numPlayers / m_numDeadPlayers or the date (the host hands
+    // those back to the game and clears it).
+    bool disabledNeighbourWritten = false;
     std::array<int8_t, kNumPlayers> playerDisabled{};                           // game +0x1f636
     uint8_t isCheater = 0;                // game +0x1f69c (m_isCheater)
     uint16_t day = 1, week = 1, month = 1;  // game +0x1f63e m_day / m_week / m_month
@@ -113,6 +120,23 @@ struct NetGameState {
     uint8_t combatSurrendered = 0;        // g_combatSurrendered
     std::array<int32_t, 2> combatControlNetPos{};  // g_combatControlNetPos: the seats controlling the two sides
 
+    // A peer's player position outside 0..7 (GF-NET-OOR-1): the record the original lays over the game object at
+    // game +0x20ad0 + p * 0x168 with no check. The host gives its bytes (map::OverlaidPlayer: the hero records for
+    // p >= 8); nullopt (or no function) where they are unknown, and the step is refused.
+    std::function<std::optional<uint8_t>(int32_t player, uint32_t off)> overlaidRecordByte;
+    // Set by a handler that refuses a step (unknown memory, the out-of-range rule) before any of its effects; the host
+    // reports it and clears it.
+    std::string refused;
+
+    // m_playerDisabled[i] as the original indexes it (game +0x1f636 + i, no check): the flags for 0..7 and the
+    // neighbouring fields the session holds (-2 m_numPlayers, -1 m_numDeadPlayers, 8..13 m_day / m_week / m_month,
+    // little-endian bytes); nullptr outside -2..13 (fields this state does not hold).
+    uint8_t* DisabledByte(int32_t i);
+    const uint8_t* DisabledByte(int32_t i) const { return const_cast<NetGameState*>(this)->DisabledByte(i); }
+    // isHuman / the name (to its NUL, unbounded) of the record p, overlaid ones included; nullopt: an unknown byte.
+    std::optional<bool> HumanAnyRecord(int32_t p) const;
+    std::optional<std::string> NameAnyRecord(int32_t p) const;
+
     // playerData accessors.
     uint8_t* Player(int i) { return players[size_t(i)].data(); }
     const uint8_t* Player(int i) const { return players[size_t(i)].data(); }
@@ -151,6 +175,9 @@ public:
     // count cleared) and g_dPlay's destroyPlayer / closeSession / scalar deleting destructor (null after it).
     virtual void ClearChat() = 0;
     virtual bool HasDPlay() = 0;
+    // &g_dPlay->m_netMsgHandler (+0xf0): the session's current handler, for SetSessionNetMsgHandler; null: no g_dPlay
+    // (or a host without a session object).
+    virtual void** SessionHandlerSlot() { return nullptr; }
     virtual void DestroyPlayer(uint32_t dpid) = 0;
     virtual void CloseSession() = 0;
     virtual void DeleteDPlay() = 0;
@@ -177,6 +204,14 @@ public:
     virtual bool LoadGame(const char* file, int32_t isOrigData, int32_t isQuickLoad) = 0;  // not ported (the host's): game::loadGame GOG 0x4bf330
     virtual void SaveGame(const char* file) = 0;                       // not ported (the host's): game::saveGame(file, 0, 0, 0, 1) GOG 0x4beea0
     virtual void NextPlayer() = 0;                                     // not ported (the host's): game::nextPlayer GOG 0x4c6fe0
+    // onPlayerDropUpdateMsg's loadGame where the host reloads later (its screen closes first: the game it shows is the
+    // one replaced): true - the handler stops after the load and the host calls OnPlayerDropUpdateResume(dpid) on the
+    // reloaded game. The default reloads in place (false).
+    virtual bool DeferDropReload(uint32_t dpid) {
+        (void)dpid;
+        return false;
+    }
+    virtual void SaveTurnBegin() {}  // HD+ (0x0109a5c0): saveGame("TURN_BEGIN", 1, 1, 1, 0), its save of every turn
     virtual void StartLocalPlayerTurnHook() {}                         // (ours: advManager::startLocalPlayerTurn)
     // startLocalPlayerTurn's adventure calls.
     virtual void ComputeAdvNetControl() = 0;   // not ported (the host's): computeAdvNetControl GOG 0x41a660
@@ -246,6 +281,15 @@ public:
     // record carried in a message into game.m_heroes[hero].
     virtual void CopyHero(int32_t hero, const uint8_t* record) = 0;
     virtual uint8_t* TownRecord(int32_t town) = 0;   // not ported (the host's): game.m_towns (game::getTown GOG 0x42ba30)
+    // handleRemoteDeadPlayerExit's writes on game.m_heroes[hero]: m_maxMovePoints = m_movePoints = getMobility() (GOG
+    // 0x4e4d90), then m_isSleeping = 0 with wake (a town's garrison hero). The default goes through HeroRecord /
+    // HeroMobility; a host whose heroes are not records writes its own.
+    virtual void ResetHeroMobility(int32_t hero, bool wake);
+    // onRecruitHero's writes on game.m_heroes[hero]: m_x / m_y / m_z, m_flags 0, m_facing kFacingE (2), m_owner, then
+    // obscureCell. The default writes HeroRecord and calls HeroObscureCell.
+    virtual void PlaceRemoteRecruit(int32_t hero, int16_t x, int16_t y, int16_t z, int8_t owner);
+    // game::getTown(town)->m_garrisonHeroId (GOG 0x42ba30). The default reads TownRecord.
+    virtual int32_t TownGarrisonHero(int32_t town);
     // The session (g_dPlay, a CDPlayHeroes) and the lobby.
     // not ported (the host's): new CDPlayHeroes: CDPlayLobby::CDPlayLobby GOG 0x498870 and the inlined constructor
     virtual void NewDPlay() = 0;
@@ -347,6 +391,10 @@ void HandleNewHost(NetGameState& s, NetGameHost& h);
 // onPlayerDropUpdateMsg GOG 0x5565e0: the last save reloaded (sc, else rc file), the dropped seat cleared, the turn
 // back to this machine.
 void OnPlayerDropUpdateMsg(NetGameState& s, NetGameHost& h, uint32_t dpid);
+// The rest of onPlayerDropUpdateMsg after its loadGame (a host that deferred the reload calls it on the reloaded game):
+// the current players, the dropped seat cleared, the positions, then nextPlayer (g_weMoved: g_playerDrop set) or
+// startLocalPlayerTurn.
+void OnPlayerDropUpdateResume(NetGameState& s, NetGameHost& h, uint32_t dpid);
 // handlePlayerDead GOG 0x556780 (getNextHumanPlayer inlined).
 void HandlePlayerDead(NetGameState& s, NetGameHost& h, int32_t deadGuy, uint8_t showMsg);
 // handlePlayerWon GOG 0x556940 / handlePlayerLost GOG 0x5569a0 / handleNormalWinMsg GOG 0x5569f0.
@@ -386,6 +434,40 @@ public:
     NetMsg* CheckHandleNet(NetGameState& s, NetGameHost& h, uint8_t inPopup, uint8_t* msgReceived) override;
     // CNetMsgHandlerPause::handleNetMsg GOG 0x555180: nothing (the message is not destroyed).
     NetMsg* HandleNetMsg(NetGameState& s, NetGameHost& h, NetMsg* msg) override;
+
+    NetMsgHandlerBase* save = nullptr;  // +0xc m_netMsgHandlerSave (set only with g_dPlay)
+};
+
+// The session's handler: g_dPlay's m_netMsgHandler (+0xf0, DPlayHeroes::netMsgHandler_); `slot` is its address, or
+// nullptr when g_dPlay is null. The handler objects stay in their storage after the destructors below (a pause
+// restores a saved handler that may have been destroyed: the original then reads the stale object, as ours does).
+// CDPlayHeroes::setNetMsgHandler GOG 0x553770: the new handler takes the old one's state (CNetMsgHandler::copy GOG
+// 0x555150) when both are set.
+void SetSessionNetMsgHandler(void** slot, NetMsgHandlerBase* h);
+// CNetMsgHandler::~CNetMsgHandler GOG 0x5578d0: the session's handler cleared when it is this one.
+void DestroySessionNetMsgHandler(void** slot, NetMsgHandlerBase& h);
+// CNetMsgHandlerPause::CNetMsgHandlerPause GOG 0x557e30 (the base's constructor inlined): with g_dPlay the session's
+// handler is saved and the pause installed in its place (taking its state).
+void ConstructSessionPause(void** slot, NetMsgHandlerPause& p);
+// CNetMsgHandlerPause::~CNetMsgHandlerPause GOG 0x557ee0 (the base's destructor inlined after it): with g_dPlay the
+// saved handler is installed again (taking the pause's state), then the base detaches the pause if still installed.
+void DestroySessionPause(void** slot, NetMsgHandlerPause& p);
+// advManager::doAdvCommand's ADV_COMMAND_VIEW_HERO arm after heroView (GOG 0x407b80): with g_remoteOn and g_dPlay the
+// session's handler (CDPlayHeroes::getNetMsgHandler GOG 0x5537a0), when one is set, leaves its popup
+// (CNetMsgHandler::setInPopup(0), inline): the messages it parked are handled again (L2B-B05). No handler: nothing.
+void ViewHeroLeavePopup(int32_t remoteOn, void** slot);
+// A pause for a scope (game::transmitSaveGame / receiveSaveGame's local CNetMsgHandlerPause).
+class ScopedSessionPause {
+public:
+    explicit ScopedSessionPause(void** slot) : slot_(slot) { ConstructSessionPause(slot_, pause_); }
+    ~ScopedSessionPause() { DestroySessionPause(slot_, pause_); }
+    NetMsgHandlerPause& Handler() { return pause_; }
+    ScopedSessionPause(const ScopedSessionPause&) = delete;
+    ScopedSessionPause& operator=(const ScopedSessionPause&) = delete;
+
+private:
+    void** slot_;
+    NetMsgHandlerPause pause_;
 };
 // CAdvMgrNetMsgHandler (vtable 0x63a684).
 class AdvMgrNetMsgHandler : public NetMsgHandlerBase {
@@ -413,6 +495,10 @@ struct WaitForReadyPlayers {
     uint32_t startTime = 0;            // +0x78
     uint32_t lastMsg = 0;              // +0x7c
     std::array<uint8_t, 8> playerReady{};  // +0x90
+    // GF-NET-12: a CReadyToPlayMsg's m_from outside 0..7 writes m_playerReady[from] = 1 unchecked. -0x18..-0x11 land
+    // in m_startTime / m_lastMsg (modelled above); any other value lands in the dialog's CNetMsgHandlerPause (+0x80)
+    // or past the 0x98-byte object in waitForReadyToPlayMsg's stack frame: not modelled, the value kept here.
+    int32_t strayReadyFrom = INT32_MIN;
 };
 // CWaitForReadyPlayersDlg's constructor and allPlayersReady (both inlined into the original's waits; waitForReadyToPlayMsg
 // itself is the dialog's and not ported here).

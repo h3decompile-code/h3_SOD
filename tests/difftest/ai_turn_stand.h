@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -31,6 +32,7 @@
 #include "h3/adv/town_buy.h"
 #include "h3/combat/ai_spell_value.h"
 #include "h3/res/gzip.h"
+#include "difftest/combat_stand.h"
 #include "test.h"
 
 namespace aiturn {
@@ -42,6 +44,8 @@ using h3mtest::At;
 
 
 constexpr ref::Addr kAiPlayers = {0x6929a0, 0};       // g_aiPlayers: type_AI_player[8] (0x98)
+constexpr ref::Addr kCombatRetreated = {0x6985f3, 0};   // u8 g_combatRetreated
+constexpr ref::Addr kCombatSurrendered = {0x697794, 0}; // u8 g_combatSurrendered
 constexpr ref::Addr kReserve = {0x429ad0, 0};         // thiscall type_AI_player::calculateReserve()
 constexpr ref::Addr kDemand = {0x428740, 0};          // thiscall type_AI_player::calculateDemand()
 constexpr ref::Addr kMarkTown = {0x428580, 0};        // thiscall type_garrison_purchaser::markTown(town*)
@@ -67,7 +71,11 @@ constexpr uint32_t kKeymasters = 0x4e364;
 inline int g_imageEnds = 0, g_imageConverts = 0, g_imageDialogs = 0;
 inline void __fastcall ImageEndGame(int) { ++g_imageEnds; }
 inline void __fastcall ImageConvert(void*, void*, void*) { ++g_imageConverts; }
-inline void __fastcall ImageDialog(const char*, int, int, int, int, int, int, int, int, int, int, int) { ++g_imageDialogs; }
+inline std::vector<std::string> g_imageDialogTexts;  // the texts of the dialogs ImageDialog took
+inline void __fastcall ImageDialog(const char* text, int, int, int, int, int, int, int, int, int, int, int) {
+    ++g_imageDialogs;
+    g_imageDialogTexts.push_back(text ? text : "(null)");
+}
 
 // The exception filter of Guarded: the code and address of what faulted, to stderr.
 inline int ReportException(const EXCEPTION_POINTERS* e) {
@@ -90,7 +98,11 @@ inline bool Guarded(F f) {
 // A jump to a thunk over the entry of an image function (its screen work), undone on destruction.
 class EntryPatch {
 public:
-    EntryPatch(ref::Addr func, const void* thunk) : p_(At<uint8_t>(func)) {
+    EntryPatch(ref::Addr func, const void* thunk) : EntryPatch(At<uint8_t>(func), thunk) {}
+    // A function outside the image (an HD module's; block B0 part 2): its page made writable first.
+    EntryPatch(uint8_t* at, const void* thunk) : p_(at) {
+        DWORD old = 0;
+        VirtualProtect(p_, 5, PAGE_EXECUTE_READWRITE, &old);
         std::memcpy(saved_, p_, 5);
         p_[0] = 0xE9;
         const int32_t rel = int32_t(reinterpret_cast<uintptr_t>(thunk) - (reinterpret_cast<uintptr_t>(p_) + 5));
@@ -125,6 +137,7 @@ struct Patches {
         all.push_back(std::make_unique<nmtest::CallPatch>(func, target, from, to, thunk));
     }
     void Entry(ref::Addr func, const void* thunk) { entries.push_back(std::make_unique<EntryPatch>(func, thunk)); }
+    void Entry(uint8_t* at, const void* thunk) { entries.push_back(std::make_unique<EntryPatch>(at, thunk)); }
     bool Ok() const {
         for (size_t i = 0; i < all.size(); ++i)
             if (!all[i]->Ok()) {
@@ -253,6 +266,7 @@ struct Round {
     std::array<std::array<double, 7>, 8> values{};
     h3::adv::AiCreatureWorld cw;
     int tradesAsked = 0;
+    h3::game::HeroLook look{h3::adv::LookInPlay(game, oc, &s.levelConsts)};  // (nothing without HD+.MapRules)
 
     Round(nmtest::Stand& stand, aitest::ArtifactValueStand& valuations, NewMapGame& gm, uint8_t* image)
         : s(stand), av(valuations), game(gm), g(image) {}
@@ -521,15 +535,43 @@ inline size_t& MapSampleOffset() {
     static size_t offset = 0;
     return offset;
 }
+// Another eighth of the maps appended to the sample for the next ForEachMap loops (h3mtest::MapFiles' extra; 0 none).
+inline size_t& MapSampleExtra() {
+    static size_t extra = 0;
+    return extra;
+}
+// Maps held in memory (inflated .h3m streams, e.g. the random map generator's: AI-13, AI-19) for the next ForEachMap
+// loops instead of the test maps; empty: the test maps.
+struct MemoryMap {
+    std::string name;
+    std::vector<uint8_t> bytes;
+    // The lobby's chosen heroes for newMap on both sides (MapRun::SetChosen); unset: the stand's own draw.
+    std::optional<std::array<int32_t, 8>> chosen;
+};
+inline std::vector<MemoryMap>& MapSampleMemory() {
+    static std::vector<MemoryMap> maps;
+    return maps;
+}
+// ForEachMap compares the count of HD+'s random numbers at each map's end: for the whole games (E2eGames), whose maps end
+// at the first step ours refuses. The visits' tests go on after a refused battle and compare after each visit instead.
+inline bool& SecondStreamByMap() {
+    static bool on = false;
+    return on;
+}
 template <class Step>
 inline void ForEachMap(nmtest::Stand& s, nmtest::Session& session, NewMapGame& game, uint32_t seed, int& bad, int& maps0,
                 std::map<std::string, int>& skipped, Step step) {
-    const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(test::OriginalDir(), MapSampleOffset());
+    const std::vector<MemoryMap>& memory = MapSampleMemory();
+    const std::vector<std::filesystem::path> maps = memory.empty()
+                                                        ? h3mtest::MapFiles(test::OriginalDir(), MapSampleOffset(), MapSampleExtra())
+                                                        : std::vector<std::filesystem::path>(memory.size());
     uint8_t* g = s.ls->g;
     for (size_t mi = 0; mi < maps.size(); ++mi) {
+        if (!test::InPart(mi)) continue;  // a split test (test::PartSpec): this part's maps only
         h3::res::GzReader gz;
-        if (!gz.Open(maps[mi].string())) continue;
-        const std::string name = maps[mi].filename().string();
+        if (memory.empty() && !gz.Open(maps[mi].string())) continue;
+        const std::vector<uint8_t>& mapBytes = memory.empty() ? gz.Data() : memory[mi].bytes;
+        const std::string name = memory.empty() ? maps[mi].filename().string() : memory[mi].name;
         if (const char* only = std::getenv("H3_NEWMAP_ONLY"); only && name.find(only) == std::string::npos) continue;
         if (std::getenv("H3_MAP_TRACE")) std::printf("[map %zu] %s\n", mi, name.c_str());
         // Diagnostics: run only maps from..to by index (the seeds stay per index), to bisect state carried between maps.
@@ -547,7 +589,8 @@ inline void ForEachMap(nmtest::Stand& s, nmtest::Session& session, NewMapGame& g
             }
             if (!listed) continue;
         }
-        nmtest::MapRun run(s, session, game, mi, name, gz.Data());
+        nmtest::MapRun run(s, session, game, mi, name, mapBytes);
+        if (!memory.empty() && memory[mi].chosen) run.SetChosen(*memory[mi].chosen);
         if (run.Run() != nmtest::MapRun::kRan) {
             ++skipped["newMap not run"];
             continue;
@@ -563,8 +606,21 @@ inline void ForEachMap(nmtest::Stand& s, nmtest::Session& session, NewMapGame& g
             savedLocal[size_t(p)] = nmtest::PlayerAt(g, p)[0xe1];
             nmtest::PlayerAt(g, p)[0xe1] = 0;
         }
+        // A fresh game's battle results (zero at the exe's start): hero::deallocate after an AI quick combat reads
+        // g_combatRetreated / g_combatSurrendered as the last battle left them, which would be an earlier test's.
+        *At<uint8_t>(kCombatRetreated) = 0;
+        *At<uint8_t>(kCombatSurrendered) = 0;
         std::mt19937 r(uint32_t(mi * 4111 + seed));
-        const std::string where = step(run, r);
+        if (std::getenv("H3_MAP_TRACE")) std::fprintf(stderr, "[map] %s\n", name.c_str());
+        // HD+'s own random numbers (the HD stand): a start of each map's, and as many drawn on both sides at its end
+        // (SecondStreamByMap). A game broken off at a step ours refuses is not compared (a refused battle has seeded
+        // ours, the image not).
+        combat_stand::SecondStream& second = combat_stand::TheSecondStream();
+        if (second.seed) second.seed(uint32_t(mi));
+        std::string where = step(run, r);
+        if (SecondStreamByMap() && where.empty() && second.same && !second.same())
+            where = "HD+'s random numbers: another count drawn";
+        if (!where.empty() && second.seed) second.seed(uint32_t(mi));
         for (int p = 0; p < 8; ++p) nmtest::PlayerAt(g, p)[0xe1] = savedLocal[size_t(p)];
         if (!where.empty() && where[0] == '-') ++skipped[where.substr(1)];
         if (!where.empty() && where[0] != '-' && bad++ < 10) test::Fail(__FILE__, __LINE__, name + ": " + where);
@@ -623,7 +679,12 @@ struct EventStand {
             const uint32_t* quests = reinterpret_cast<const uint32_t*>(uintptr_t(h3mtest::I32At(fm + 0xB4)));
             const size_t count = size_t(h3mtest::I32At(fm + 0xB8) - h3mtest::I32At(fm + 0xB4)) / 4;
             for (size_t i = 0; i < objects.quests.size() && i < count && quests; ++i) {
-                const uint8_t* q = reinterpret_cast<const uint8_t*>(uintptr_t(quests[i]));
+                uint8_t* q = reinterpret_cast<uint8_t*>(uintptr_t(quests[i]));
+                // The three bytes after type_quest's seer-hut byte (+0x05..+0x07: the constructor and type_quest::load
+                // write only the byte) are operator new's heap garbage; SoD_SP's Development progress dialog
+                // (handler 0x100107e0) tests the whole dword +0x04 for the column. Ours takes them as zero: the
+                // image's are zeroed here.
+                if (q) std::memset(q + 5, 0, 3);
                 if (objects.quests[i].type == 3) questStates[i].defeatedBy = h3mtest::U32At(q + 0x48);
                 if (objects.quests[i].type == 4) questStates[i].killer = h3mtest::I32At(q + 0x4c);
             }

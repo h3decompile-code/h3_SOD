@@ -59,8 +59,11 @@ struct LoopNet {
     // combatManager::handleCombatPlayerDrop GOG 0x47a500 (CPlayerDropMsg's id): true - the battle ends.
     std::function<bool(uint32_t dpid)> playerDrop;
     // transmitRemoteData(msg, g_combatControlNetPos[1 - m_currentSide], 0, 1) GOG 0x5545f0; false: the send failed
-    // (shutDown(0) is the host's).
+    // and processNextAction calls shutDown.
     std::function<bool(const std::vector<uint8_t>& msg, int32_t currentSide)> transmit;
+    // shutDown(0) GOG 0x4f3690 after a failed send: the host's (the original closes the sound and exits the process;
+    // the step then returns LoopStep::ShutDown).
+    std::function<void()> shutDown;
     std::function<uint32_t()> time;  // GameTime::get GOG 0x4f82e0 (the action's seed)
     // RS_COMBAT_END_PLACEMENT: finishCreaturePlacement and nextArmy(1) with the window's part (the combat manager's).
     std::function<bool()> endPlacement;
@@ -77,6 +80,9 @@ struct LoopInputs {
     const PathConstants* path = nullptr;
     const std::vector<game::BallisticsLevel>* ballistics = nullptr;
     uint32_t now = 0;                          // GameTime::get (timeGetTime) for resetCycleTimers
+    // A hidden battle's timeGetTime read at the moment resetCycleTimers runs (h3_game's quick combat: the host's
+    // clock, which moves while the step runs); empty: `now`.
+    std::function<uint32_t()> clock;
     int32_t surrenderCost = 0;                 // g_surrenderCost (GOG 0x695030): checkGetAIMove writes it
     // The players' gold (player +0xb4): a surrender (action 5) moves nextActionExtra from the surrendering side's
     // player to the other's (null: not reproduced).
@@ -95,6 +101,8 @@ struct LoopInputs {
     // (processCombatMsg of the message main is processing); it may leave the next action 0 (nothing chosen yet).
     std::function<std::optional<bool>()> human;
     LoopNet* net = nullptr;  // a network game's session (null: g_remoteOn 0)
+    // After processNextAction of a battle that goes on: SoD_SP's HiHook 0x4786b0 (the order of moves drawn again).
+    std::function<void()> afterAction;
 };
 
 // What a loop step went through (for the tests' coverage counters).
@@ -105,8 +113,20 @@ struct LoopTrace {
 };
 
 // Exit: a network battle left without a result (the attacking player dropped: handleCombatPlayerDrop turns main's
-// message into the manager's exit).
-enum class LoopStep { Continue, Over, Exit };
+// message into the manager's exit). ShutDown: processNextAction's send of the action failed and the original called
+// shutDown(0), which exits the process (L2A-G2-1): nothing after it runs (no checkWin, no resetMouse); the host has
+// had LoopNet::shutDown and leaves the battle as it stands.
+enum class LoopStep { Continue, Over, Exit, ShutDown };
+
+// SoD_SP's Ctrl + Z in a battle (main's HiHook 0x473a00 and the LoHook 0x473f5d, handler 0x10006170): until the round
+// ends, each stack of the local human that has its turn and no order defends. Single player only.
+struct SodSpDefend {
+    bool armed = false;  // 0x10067798
+    int32_t round = -1;  // 0x1006779c: the round it was asked for in
+    void Arm(const Battle& b) { armed = true, round = b.turnNumber; }
+    void Apply(Battle& b);  // before main looks at the order given
+};
+SodSpDefend& SodSpDefendAll();  // forgotten when a battle starts (0x1000dde0)
 
 // combatManager::resetCycleTimers: the heroes' fidget times (+0x53fc) become now; each stack (stackCount of each side)
 // whose fidget frequency (+0x154) exceeds 51 gets now + 2 * Range(50, frequency) - frequency at +0xfc.
@@ -138,6 +158,8 @@ std::optional<double> FirstAidFactor(const game::HeroState& h, const CombatConte
 // unless it is gone); the selector back on it; checkRebirth. false: no target there.
 std::optional<bool> AttackHex(Battle& b, StackRef self, int32_t hex, bool restoreFacing, const CombatContext& c,
                               Random& rng);
+// HD+'s distance between two stacks (0x01097fc0): the least over the cells of both.
+int32_t HdPlusStackDistance(const BattleStack& a, const BattleStack& b);
 // army::getBerserkTargets GOG 0x445490: the nearest stacks of both sides (by hex distance for a stack that can shoot,
 // else by the search cost to a valid move) but gone ones, itself and arrow towers.
 std::optional<std::vector<StackRef>> BerserkTargets(Battle& b, CombatSearch& s, StackRef self, const PathConstants& k,
@@ -177,6 +199,10 @@ std::optional<bool> CheckGetAiMove(Battle& b, LoopInputs& in, const CombatContex
 // 2 move, 3 defend, 4 retreat, 5 surrender, 6 move and attack, 7 shoot, 8 wait, 9 attack the wall, 10 the creature's
 // spell, 11 first aid, 12 nothing; then, unless the battle is over, testRaiseDoor, nextArmy until a stack is found
 // (resetRound between), updateArmyLuckAndMorale. Over: the battle ended (not reproduced further).
+// Not the original's: told before and after each action (the replay viewer's list); null: nobody listens.
+using ActionObserver = void (*)(const Battle& b, bool done);
+extern ActionObserver g_actionObserver;
+
 std::optional<LoopStep> ProcessNextAction(Battle& b, bool automaticTurn, LoopInputs& in, const CombatContext& c,
                                           Random& rng, LoopTrace* trace = nullptr);
 // combatManager::main(msg) in a hidden battle: outside tactics with no action chosen, the first aid tent, the arrow

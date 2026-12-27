@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "h3/mod/options.h"
 #include "h3/ui/normal_dialog.h"
 #include "h3/ui/screens/hero_screen.h"
 
@@ -41,7 +42,7 @@ std::string SkillName(const ScreenWorld& w, int choice) {
 // coloredBorderFrame and button are ours; the pointer set to the adventure arrow; g_dialogDeadline is the caller's).
 LevelUpWindow::LevelUpWindow(ScreenWorld& w, const game::HeroState& hero, int gainedSkill, int firstChoice,
                              int secondChoice, uint32_t dl)
-    : AdvPopup(w, 205, 65, 385, 470, 0x12), leftSkill(firstChoice), rightSkill(secondChoice), deadline(dl) {
+    : AdvPopup(w, 205, 65, 385, 470, 0x12), leftSkill(firstChoice), rightSkill(secondChoice), deadline(dl), hd_(mod::Current().hd.levelUpWindow), heroId_(hero.id) {
     // CAdvPopup::CAdvPopup 0x41b040 is AdvPopup's; bitmapBorder 0x4502d0, textWidget 0x5bc280, iconWidget 0x4ea720,
     // coloredBorderFrame 0x450130 and button 0x455ef0 are ours; m_widgets' growth 0x404140, 0x48d940, 0x54d120
     // (std::vector).
@@ -49,13 +50,13 @@ LevelUpWindow::LevelUpWindow(ScreenWorld& w, const game::HeroState& hero, int ga
     widgets.reserve(25);
     w.host->SetPointer(0, 1);  // mouseManager::setPointer(0, ADVENTURE_SET)
     auto text = [&](int x, int y, int wd, int h, const std::string& t, const char* font, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x, y, wd, h, t.c_str(), font, kColorPrimary, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x, y, wd, h, t.c_str(), font, kColorPrimary, id, justify, 0, kTextKind));
     };
-    BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 385, 470, kBackground, "lvlupbkg.pcx", 0x800));
+    BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 385, 470, kBackground, "lvlupbkg.pcx", kPictureBorder));
     background->SetPlayerColors(hero.owner);
     const char* const known = game::HeroPortraitName(*w.db, hero.picture, true);
     const std::string portrait = known ? known : "";
-    Own(std::make_unique<BitmapBorder>(u, 171, 66, 58, 64, kPortrait, portrait.c_str(), 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 171, 66, 58, 64, kPortrait, portrait.c_str(), kPictureBorder));
     const std::string name = game::HeroNameText(hero);
     text(23, 22, 339, 23, Format(w.General(kTextTitle), name.c_str()), "medfont.fnt", kText1, 5);
     text(23, 151, 339, 23, Format(w.General(kTextHero), name.c_str(), int(hero.level), HeroClassName(w, hero).c_str()),
@@ -66,7 +67,9 @@ LevelUpWindow::LevelUpWindow(ScreenWorld& w, const game::HeroState& hero, int ga
     Own(std::make_unique<IconWidget>(u, 174, 190, 42, 42, kPrimarySkill, "pskil42.def", gainedSkill, 0, false, 0, 0x10));
     const int color = (*u.systemPalette)[kBorderColor];
     if (secondChoice != -1) {
-        text(23, 270, 339, 52,
+        const bool rus = mod::Current().russianPlaces;  // RUS 0x4f90a2, 0x4f90a9
+        constexpr int kChoiceY = 270, kChoiceH = 52, kRusChoiceY = 260, kRusChoiceH = 68;
+        text(23, rus ? kRusChoiceY : kChoiceY, 339, rus ? kRusChoiceH : kChoiceH,
              Format(w.General(kTextChoice), LevelName(w, firstChoice).c_str(), SkillName(w, firstChoice).c_str(),
                     LevelName(w, secondChoice).c_str(), SkillName(w, secondChoice).c_str()),
              "medfont.fnt", kText4, 1);
@@ -86,7 +89,7 @@ LevelUpWindow::LevelUpWindow(ScreenWorld& w, const game::HeroState& hero, int ga
         text(149, 375, 87, 40, LevelName(w, firstChoice) + "\n" + SkillName(w, firstChoice), "smalfont.fnt", kText6, 5);
         selected = kSkillIcon1;
     }
-    Button* accept = Own(std::make_unique<Button>(u, 296, 413, 64, 30, kAccept, "iokay.def", 0, 1, false, 0, 2));
+    Button* accept = Own(std::make_unique<Button>(u, 296, 413, 64, 30, kAccept, "iokay.def", 0, 1, false, 0, kButtonStyle));
     accept->SetHotkey(kAcceptHotkey1);
     accept->SetHotkey(kAcceptHotkey2);
     accept->Enable(firstChoice == -1 || secondChoice == -1);
@@ -108,6 +111,11 @@ uint32_t LevelUpDeadline(uint32_t current, const LevelUpTimes& t) {
     return current;
 }
 
+uint32_t CheckLevelDeadline(uint32_t deadline, bool multiplayer, const std::function<bool()>& turnExpired) {
+    if (multiplayer && turnExpired && turnExpired()) return kCheckLevelExpiredDeadline;
+    return deadline;
+}
+
 // The selection tail of the handler: one border shown, the other hidden, the accept button enabled, the window drawn.
 void LevelUpWindow::Select(int border) {
     const bool left = border == kSkillBorder1;
@@ -124,8 +132,33 @@ void LevelUpWindow::Select(int border) {
     DrawWindow(true, -65535, 65535);
 }
 
-// TLevelUpWindow::windowHandler GOG 0x4f9780.
+// HD Mod's 0x010387c0 around it (HD.UI.Ext.LvlUpDlg).
 int LevelUpWindow::WindowHandler(Message& msg) {
+    if (!hd_ || msg.id != kMsgWidget) return WindowHandlerOriginal(msg);
+    if (msg.codeX == kEvRightSelect && msg.codeY == kPortrait) world.host->HeroView(heroId_, 1, 1, true);
+    if (msg.codeX == kEvSelect) {
+        if (msg.codeY == kPortrait) world.host->HeroView(heroId_, 1, 1, false);
+        if (msg.codeY >= kSkillIcon1 && msg.codeY <= kSkillBorder2) {
+            // HD's own statics: the first click of a pair may have been in the window before.
+            static bool first = false;
+            static uint32_t at = 0;
+            const uint32_t now = ui.Time();
+            if (ui.host->DoubleClick(first && now - at < kDoubleClick)) {
+                first = false;
+                msg = Message{};
+                msg.id = kMsgWidget;
+                msg.codeX = kEvDeselect;
+                msg.codeY = kAccept;
+                return WindowHandlerOriginal(msg);
+            }
+            first = true;
+            at = now;
+        }
+    }
+    return WindowHandlerOriginal(msg);
+}
+// TLevelUpWindow::windowHandler GOG 0x4f9780.
+int LevelUpWindow::WindowHandlerOriginal(Message& msg) {
     if (!deadline) {
         const int result = AdvPopup::WindowHandler(msg);  // CAdvPopup::windowHandler 0x41b1c0
         if (result) {

@@ -45,11 +45,14 @@ public:
     void ShutDown() override;
     void RemoteCleanup() override;
     // getGameVersion (inlined into the single-player lobby window's constructor): the ProductVersion of the exe
-    // (app::FileVersionInfo, TFileVersionInfo GOG 0x5eeda0 / 0x5eee00), "" when it has none. The exe whose version
-    // the peers compare is the original's (App::opt.exePath, "4.0" for the GOG exe), not h3_game.exe.
+    // (app::FileVersionInfo, TFileVersionInfo GOG 0x5eeda0 / 0x5eee00, its destructor GOG 0x5eedf0 at the local's
+    // scope end), "" when it has none. The exe whose version the peers compare is the original's (App::opt.exePath,
+    // "4.0" for the GOG exe), not h3_game.exe.
     const char* GameVersion() override;
+    void TakeNetRules(const std::vector<h3::save::SavedRule>& rules) override;
 
     // --- SaveTransferHost ---
+    bool WriteGameBytes(uint32_t offset, const uint8_t* bytes, size_t n) override;
     void PauseBegin() override {}
     void PauseEnd() override {}
     void TrimLoopingSounds(int32_t) override {}
@@ -102,8 +105,6 @@ public:
 
 private:
     NetSession& n_;
-    bool gameVersionRead_ = false;
-    std::string gameVersion_;  // getGameVersion's text
     std::FILE* file_ = nullptr;  // the File object's handle
     std::unique_ptr<h3::res::GzReader> gzIn_;
     std::unique_ptr<h3::res::GzWriter> gzOut_;

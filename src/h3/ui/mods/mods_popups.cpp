@@ -21,9 +21,9 @@ constexpr int kOkW = 64, kOkH = 30;
 constexpr int kButtonGap = 16;
 constexpr int kBottomMargin = 22;
 constexpr int kStatusH = 18;
-constexpr int kTextW = 128, kTextH = 20;   // gspbut2.def
+constexpr int kTextW = 128, kTextH = 24;
 constexpr int kCheckW = 32, kCheckH = 24;  // sysopchk.def
-constexpr int kRowH = 26;
+constexpr int kRowH = 26, kRowGap = 4;  // the gap: from the last box to the buttons under it
 constexpr int kSwatchW = 24, kSwatchH = 16;
 constexpr int kColorRowW = 150, kColorRowH = 22, kColorColumns = 2, kColorGap = 8;
 constexpr int kSliderW = 180, kSliderH = 16, kSliderLabelW = 60, kSliderStates = 256;
@@ -46,16 +46,17 @@ int RoundUp(int v) { return (v + kCell - 1) / kCell * kCell; }
 
 class Popup : public WindowEx {
 public:
-    Popup(Ui& u, int w, int h, const PopupTexts& t, const std::string& title, bool enterIsOk)
+    Popup(Ui& u, int w, int h, const PopupTexts& t, const std::string& title, bool enterIsOk, bool statusLine = true)
         : WindowEx(u, (kScreenWidth - RoundUp(w)) / kHalf, (kScreenHeight - RoundUp(h)) / kHalf, RoundUp(w), RoundUp(h),
-                   kWinSaveBackground),
+                   kWinSaveBackground | kWinShadowed),
           texts(t) {
         AddDialogFrame(*this, kFrameIds);
         Put(std::make_unique<TextWidget>(u, kMargin, kTitleY, width - kMargin - kMargin, kTitleH, title.c_str(),
                                          "medfont.fnt", kHeading, kTitleId, kJustifyCenter, 0, kTextStyle));
         const int by = height - kBottomMargin - kOkH;
-        status_ = Put(std::make_unique<StatusBar>(u, kMargin, by - kStatusH - kButtonGap / kHalf,
-                                                  width - kMargin - kMargin, kStatusH, kStatusId, "smalfont.fnt"));
+        if (statusLine)
+            status_ = Put(std::make_unique<StatusBar>(u, kMargin, by - kStatusH - kButtonGap / kHalf,
+                                                      width - kMargin - kMargin, kStatusH, kStatusId, "smalfont.fnt"));
         const int center = width / kHalf;
         Put(std::make_unique<Button>(u, center - kOkW - kButtonGap / kHalf, by, kOkW, kOkH, kOkId, "iOKAY.def", 0, 1,
                                      false, enterIsOk ? kScanEnter : 0, kButtonStyle));
@@ -72,7 +73,10 @@ public:
         status_->SetText(s.c_str());
         Redraw();
     }
-    void Redraw() { DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh); }
+    // Not before Open: its saved background must be the screen under the window, not the window itself.
+    void Redraw() {
+        if (status & 1) DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+    }
     bool Run() {
         DoModal(false);
         // the closing key's release must not reach the window under the popup (Esc would close it too)
@@ -113,23 +117,23 @@ public:
     SetPopup(Ui& u, const PopupTexts& t, const std::string& title, const std::vector<std::string>& names,
              uint64_t& mask, int minCount, int maxCount, const std::function<std::string(int)>& problem)
         : Popup(u, kSetWidth,
-                kTitleY + kTitleH + kRowH * int(names.size()) + kRowH + kButtonGap + kStatusH + kOkH + kBottomMargin, t,
+                kTitleY + kTitleH + kRowH * int(names.size()) + kRowGap + kRowH + kButtonGap + kStatusH + kOkH + kBottomMargin, t,
                 title, true),
           mask_(mask), value_(mask), min_(minCount), max_(maxCount), problem_(problem) {
         int rowY = kTitleY + kTitleH + kButtonGap / kHalf;
         for (size_t i = 0; i < names.size(); ++i) {
-            checks_.push_back(Put(std::make_unique<IconWidget>(u, kMargin, rowY, kCheckW, kCheckH, kItemIds + int(i),
-                                                               "sysopchk.def", 0, 0, false, 0, IconWidget::kPlain)));
-            Put(std::make_unique<TextWidget>(u, kMargin + kCheckW + kButtonGap / kHalf, rowY,
-                                             width - kMargin - kMargin - kCheckW, kCheckH, names[i].c_str(),
+            checks_.push_back(Put(std::make_unique<CheckBox>(u, kMargin, rowY, kItemIds + int(i), false)));
+            Put(std::make_unique<Label>(u, kMargin + kCheckW + kButtonGap / kHalf, rowY,
+                                             width - kMargin - kMargin - kCheckW - kButtonGap / kHalf, kCheckH, names[i].c_str(),
                                              "medfont.fnt", kColorPrimary, kItemIds + kItemLabels + int(i),
                                              kJustifyLeft, 0, kTextStyle));
             rowY += kRowH;
         }
-        Put(std::make_unique<TextButton>(u, kMargin, rowY, kTextW, kTextH, kAllId, "gspbut2.def", t.all.c_str(),
-                                         "smalfont.fnt", 0, 1, false, 0, kButtonStyle, kColorPrimary));
-        Put(std::make_unique<TextButton>(u, width - kMargin - kTextW, rowY, kTextW, kTextH, kNoneId, "gspbut2.def",
-                                         t.none.c_str(), "smalfont.fnt", 0, 1, false, 0, kButtonStyle, kColorPrimary));
+        rowY += kRowGap;
+        Put(std::make_unique<LeatherButton>(u, kMargin, rowY, kTextW, kTextH, kAllId,
+                t.all.c_str()));
+        Put(std::make_unique<LeatherButton>(u, width - kMargin - kTextW, rowY, kTextW, kTextH, kNoneId,
+                t.none.c_str()));
         Sync();
     }
     static constexpr int kSetWidth = 320;
@@ -169,14 +173,14 @@ private:
     uint64_t value_;
     int min_, max_;
     std::function<std::string(int)> problem_;
-    std::vector<IconWidget*> checks_;
+    std::vector<CheckBox*> checks_;
 };
 
 class ColorPopup : public Popup {
 public:
     ColorPopup(Ui& u, const PopupTexts& t, const std::string& title, const std::vector<std::string>& names,
                std::string& colour)
-        : Popup(u, kColorWidth, kColorHeight, t, title, true), colour_(colour), value_(colour) {
+        : Popup(u, kColorWidth, kColorHeight, t, title, true, false), colour_(colour), value_(colour) {
         const auto& colors = mod::GameTextColors();
         const int rows = (int(colors.size()) + kColorColumns - 1) / kColorColumns;
         const int top = kTitleY + kTitleH + kButtonGap / kHalf;
@@ -188,12 +192,12 @@ public:
             Put(std::make_unique<HotArea>(
                 u, kMargin + col * (kColorRowW + kColorGap), top + row * kColorRowH, kColorRowW, kColorRowH,
                 kItemIds + int(i), [this, rgb, name, id](Bitmap16& s, int sx, int sy, const HotArea& self) {
-                    s.FillRect(sx + kSelectionFrame, sy + (kColorRowH - kSwatchH) / kHalf, kSwatchW, kSwatchH,
+                    s.FillColour(sx + kSelectionFrame, sy + (kColorRowH - kSwatchH) / kHalf, kSwatchW, kSwatchH,
                                Pack(rgb));
                     s.FrameRect(sx + kSelectionFrame, sy + (kColorRowH - kSwatchH) / kHalf, kSwatchW, kSwatchH,
                                 Pack(kDark));
                     res::Font* f = self.ui.GetFont("smalfont.fnt");
-                    res::TextSurface surface{reinterpret_cast<uint8_t*>(s.Map(0, 0)), s.Pitch()};
+                    const res::TextSurface surface = s.Text();
                     f->DrawBoundedString(name.c_str(), surface, sx + kSwatchW + kButtonGap / kHalf, sy,
                                          kColorRowW - kSwatchW, kColorRowH, kColorPrimary,
                                          res::kAlignLeft | res::kAlignVCenter, -1);
@@ -208,7 +212,7 @@ public:
                                       [this](Bitmap16& s, int sx, int sy, const HotArea& self) {
                                           uint32_t rgb = 0;
                                           mod::ColorRgb(value_, rgb);
-                                          s.FillRect(sx, sy, self.width, self.height, Pack(rgb));
+                                          s.FillColour(sx, sy, self.width, self.height, Pack(rgb));
                                           FrameBox(s, sx, sy, self.width, self.height, Pack(kGold), 1);
                                       }));
         rowY += kRowH;
@@ -223,7 +227,7 @@ public:
         }
         SyncSliders();
     }
-    static constexpr int kColorWidth = 384, kColorHeight = 448;
+    static constexpr int kColorWidth = 384, kColorHeight = 384;
 
 private:
     static constexpr int kChannels = 3;
@@ -231,13 +235,18 @@ private:
         uint32_t rgb = 0;
         mod::ColorRgb(value_, rgb);
         const int shifts[kChannels] = {kRedShift, kGreenShift, 0};
-        for (int c = 0; c < kChannels; ++c) sliders_[c]->SetState(int((rgb >> shifts[c]) & kByte));
+        for (int c = 0; c < kChannels; ++c) {
+            placed_[c] = ColourSliderPlace(value_, int((rgb >> shifts[c]) & kByte));
+            sliders_[c]->Place(placed_[c]);
+        }
     }
     void Channel(int c, int state) {
-        uint32_t rgb = 0;
-        mod::ColorRgb(value_, rgb);
         const int shifts[kChannels] = {kRedShift, kGreenShift, 0};
-        rgb = (rgb & ~(kByte << shifts[c])) | (uint32_t(state) << shifts[c]);
+        // a click that leaves the slider where it is keeps the colour's name
+        if (placed_[c] == state) return;
+        placed_[c] = state;
+        uint32_t rgb = 0;  // what the three sliders show, whatever named colour it began from
+        for (int k = 0; k < kChannels; ++k) rgb |= uint32_t(placed_[k]) << shifts[k];
         char buf[sizeof("#rrggbb")] = {};
         std::snprintf(buf, sizeof buf, "#%02x%02x%02x", (rgb >> kRedShift) & kByte, (rgb >> kGreenShift) & kByte,
                       rgb & kByte);
@@ -268,20 +277,21 @@ private:
     std::string value_;
     bool dirty_ = false;
     ReportingSlider* sliders_[kChannels] = {};
+    int placed_[kChannels] = {};  // where each slider stands
 };
 
 class KeyPopup : public Popup {
 public:
     KeyPopup(Ui& u, const PopupTexts& t, const std::string& prompt, std::string& chord,
              const std::function<std::string(const std::string&)>& conflicts)
-        : Popup(u, kKeyWidth, kKeyHeight, t, prompt, false), chord_(chord), value_(chord), conflicts_(conflicts) {
+        : Popup(u, kKeyWidth, kKeyHeight, t, prompt, false, false), chord_(chord), value_(chord), conflicts_(conflicts) {
         const int rowY = kTitleY + kTitleH + kRowH;
         Put(std::make_unique<HotArea>(u, (width - kKeyBoxW) / kHalf, rowY, kKeyBoxW, kKeyBoxH, kKeyBoxId,
                                       [this](Bitmap16& s, int sx, int sy, const HotArea& self) {
-                                          s.FillRect(sx, sy, self.width, self.height, Pack(kDark));
+                                          s.FillColour(sx, sy, self.width, self.height, Pack(kDark));
                                           FrameBox(s, sx, sy, self.width, self.height, Pack(kGold), 1);
                                           res::Font* f = self.ui.GetFont("medfont.fnt");
-                                          res::TextSurface surface{reinterpret_cast<uint8_t*>(s.Map(0, 0)), s.Pitch()};
+                                          const res::TextSurface surface = s.Text();
                                           const std::string text = value_.empty() ? texts.unbound : value_;
                                           f->DrawBoundedString(text.c_str(), surface, sx, sy, self.width, self.height,
                                                                kHeading, res::kAlignCenter | res::kAlignVCenter, -1);
@@ -290,9 +300,8 @@ public:
         conflict_ = Put(std::make_unique<TextWidget>(u, kMargin, rowY + kKeyBoxH + kButtonGap / kHalf,
                                                      width - kMargin - kMargin, kRowH + kRowH, "", "smalfont.fnt",
                                                      kColorPrimary, kConflictId, kJustifyCenter, 0, kTextStyle));
-        Put(std::make_unique<TextButton>(u, (width - kTextW) / kHalf, rowY + kKeyBoxH + kRowH + kRowH + kButtonGap,
-                                         kTextW, kTextH, kAllId, "gspbut2.def", t.clear.c_str(), "smalfont.fnt", 0, 1,
-                                         false, 0, kButtonStyle, kColorPrimary));
+        Put(std::make_unique<LeatherButton>(u, (width - kTextW) / kHalf, rowY + kKeyBoxH + kRowH + kRowH + kButtonGap, kTextW, kTextH, kAllId,
+                t.clear.c_str()));
         Update();
     }
     static constexpr int kKeyWidth = 448, kKeyHeight = 256;
@@ -331,6 +340,14 @@ private:
 
 }  // namespace
 
+int ColourSliderPlace(const std::string& colour, int part) {
+    constexpr int kFiveBitsStep = 8, kSixBitsStep = 4, kFiveBits = 5, kSixBits = 6;
+    if (!colour.empty() && colour[0] == '#') return part;  // the player's own: to the unit
+    if (part % kFiveBitsStep == 0) return part | part >> kFiveBits;
+    if (part % kSixBitsStep == 0) return part | part >> kSixBits;
+    return part;
+}
+
 bool ChooseSet(Ui& ui, const PopupTexts& t, const std::string& title, const std::vector<std::string>& names,
                uint64_t& mask, int minCount, int maxCount, const std::function<std::string(int count)>& countProblem) {
     SetPopup p(ui, t, title, names, mask, minCount, maxCount, countProblem);
@@ -347,6 +364,74 @@ bool CaptureKey(Ui& ui, const PopupTexts& t, const std::string& prompt, std::str
                 const std::function<std::string(const std::string& chord)>& conflicts) {
     KeyPopup p(ui, t, prompt, chord, conflicts);
     return p.Run();
+}
+
+namespace {
+
+constexpr int kAskW = 512, kAskTextW = kAskW - 2 * kMargin, kAskButtonW = 144, kAskButtonH = 28, kAskWideW = 320, kAskRow = kAskButtonH + 6;
+constexpr int kAskButtonPad = 16;  // beside a button's words
+
+// A path has no spaces: it goes on in the next line at one of its own places.
+std::string Broken(const res::Font& f, const std::string& text) {
+    std::string out;
+    int wide = 0;  // of the word so far
+    for (const char c : text) {
+        const char one[] = {c, 0};
+        wide = c == ' ' || c == '\n' ? 0 : wide + f.StringWidth(one);
+        if (wide > kAskTextW - kMargin) out += '\n', wide = f.StringWidth(one);
+        out += c;
+    }
+    return out;
+}
+
+class AskPopup : public WindowEx {
+public:
+    AskPopup(Ui& u, const std::string& title, const std::string& text, int textH, const std::vector<std::string>& buttons, bool column)
+        : WindowEx(u, (kScreenWidth - kAskW) / kHalf, (kScreenHeight - High(textH, Rows(buttons, column))) / kHalf, kAskW, High(textH, Rows(buttons, column)),
+                   kWinSaveBackground | kWinShadowed),
+          pressed(int(buttons.size()) - 1) {
+        AddDialogFrame(*this, kFrameIds);
+        Put(std::make_unique<TextWidget>(u, kMargin, kTitleY, kAskTextW, kTitleH, title.c_str(), "medfont.fnt", kHeading, kTitleId, kJustifyCenter, 0,
+                                         kTextStyle));
+        Put(std::make_unique<TextWidget>(u, kMargin, kTitleY + kTitleH + kButtonGap / kHalf, kAskTextW, textH, text.c_str(), "medfont.fnt", kColorPrimary,
+                                         kPromptId, 0, 0, kTextStyle));
+        const int n = int(buttons.size()), all = n * kAskButtonW + (n - 1) * kButtonGap;
+        for (int i = 0; i < n; ++i)
+            Put(std::make_unique<LeatherButton>(u, column ? (kAskW - kAskWideW) / kHalf : (kAskW - all) / kHalf + i * (kAskButtonW + kButtonGap),
+                                                height - kBottomMargin - kAskButtonH - (column ? (n - 1 - i) * kAskRow : 0), column ? kAskWideW : kAskButtonW, kAskButtonH, kItemIds + i, buttons[size_t(i)].c_str(), i == n - 1 ? kScanEscape : i == 0 ? kScanEnter : 0));
+    }
+    int Run() {
+        DoModal(false);
+        if (ui.input) ui.input->Flush();
+        return pressed;
+    }
+
+private:
+    static int Rows(const std::vector<std::string>& buttons, bool column) { return column ? int(buttons.size()) : 1; }
+    static int High(int textH, int rows) {
+        return RoundUp(kTitleY + kTitleH + kButtonGap / kHalf + textH + kButtonGap / kHalf + kAskButtonH + (rows - 1) * kAskRow + kBottomMargin);
+    }
+    void Put(std::unique_ptr<Widget> w) { AddWidget(Own(std::move(w)), -1); }
+    int OnWidgetDeselect(int id, bool& exitFlag) override {
+        if (id < kItemIds) return 0;
+        pressed = id - kItemIds;
+        exitFlag = true;
+        return 0;
+    }
+    TextWidget* GetRolloverWidget() override { return nullptr; }
+    int pressed;
+};
+
+}  // namespace
+
+int AskWithButtons(Ui& ui, const std::string& title, const std::string& text, const std::vector<std::string>& buttons, int leastLines) {
+    res::Font* f = ui.GetFont("medfont.fnt");
+    const std::string shown = Broken(*f, text);
+    const int high = std::max(leastLines, int(f->FillLines(shown.c_str(), kAskTextW).size())) * f->Height();
+    // Beside each other, or under each other where the words of one are too long for that.
+    const bool column = std::any_of(buttons.begin(), buttons.end(), [&](const std::string& b) { return f->StringWidth(b.c_str()) > kAskButtonW - kAskButtonPad; });
+    ui.Dispose(f);
+    return AskPopup(ui, title, shown, high, buttons, column).Run();
 }
 
 }  // namespace h3::ui::mods

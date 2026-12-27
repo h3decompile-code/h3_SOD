@@ -185,8 +185,10 @@ struct RumourState {
     std::array<uint8_t, kCannedRumours> cannedUsed{};  // game+0x4e546
 };
 // strcpy of a rumour into game+0x4e419: a text longer than the buffer (a map's rumour) runs on over the canned
-// rumours' used flags right after it (they then hold its tail and the NUL; text keeps the buffer's 0x12d chars).
-// false: the NUL would land past the flags (the padding, then the map rumours' vector).
+// rumours' used flags right after it (they then hold its tail and the NUL; text keeps the buffer's 0x12d chars), then
+// over 2 padding bytes and the map rumours vector's allocator word, which nothing reads (not modelled).
+// false: the copy would reach the vector's pointers (a text of 0x233 chars or more).
+constexpr size_t kRumourUnusedAfterFlags = 6;
 bool StoreRumourText(RumourState& s, const std::string& text);
 // The current rumour as the original's C string: the buffer, and without a NUL in it the flags after it up to the
 // first zero. nullopt: no zero in the flags either (the string runs into the padding and the vector).

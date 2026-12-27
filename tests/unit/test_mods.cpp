@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "h3/content/text.h"
+#include "h3/mod/builtin_options.h"
 #include "h3/mod/h3mod/options.h"
 #include "h3/mod/mod_capi.h"
 #include "h3/mod/mod_ini.h"
@@ -407,7 +408,8 @@ TEST(Mods_IniRoundTrip) {
     CHECK(text.find("[Mod.wider_world.Rules]") != std::string::npos);
     CHECK(text.find("Preset=recommended") != std::string::npos);
     CHECK(text.find("creatureStats.13.attack=28") != std::string::npos);
-    CHECK(text.find("showIncome=") == std::string::npos);              // defaults are not written
+    CHECK(text.find("Values=all") != std::string::npos);  // every value is written, the defaults too
+    CHECK(text.find("showIncome=") != std::string::npos);
     CHECK(text.find("[Mod.tidy_panels.Rules]") == std::string::npos);  // no rule options
     // other sections survive byte for byte (a removed mod's settings come back on reinstall)
     CHECK(text.find("; a hand-written comment\r\n[Output]\r\nMode=d3d11\r\n[Mod.removed_mod]\r\nfoo=1\r\n") == 0);
@@ -432,6 +434,154 @@ TEST(Mods_IniRoundTrip) {
     CHECK(h.V(h.tidy, "hintDelay").i == 300);
     CHECK(h.V(h.tidy, "incomeStyle").i == 0);
     CHECK(h.store.Mod(h.tidy).iniProblems.size() == 2);
+}
+
+namespace {
+
+// The packages "after an update": `id` gets one more on / off option, off by default and on in every preset.
+constexpr const char* kNewOption = "addedByUpdate";
+std::vector<ModPackage> Updated(std::vector<ModPackage> pkgs, const std::string& id, Scope scope = Scope::kRule,
+                                int sinceVersion = 1) {
+    for (ModPackage& p : pkgs) {
+        if (p.decl.id != id) continue;
+        OptionDecl o;
+        o.key = kNewOption;
+        o.scope = scope;
+        o.sinceVersion = sinceVersion;
+        p.decl.options.push_back(o);
+        for (Preset& preset : p.decl.presets) preset.values[kNewOption].i = 1;
+    }
+    return pkgs;
+}
+
+// A store over `pkgs` that read the ini text.
+struct Loaded {
+    h3::content::TextStore texts;
+    ModStore store;
+    Loaded(std::vector<ModPackage> pkgs, const std::string& text) {
+        store.SetPackages(std::move(pkgs), &texts);
+        IniFile ini;
+        ini.Parse(text);
+        store.ReadIni(ini);
+    }
+    int V(const char* mod, const char* key) const {
+        const int m = store.Find(mod);
+        return store.Value(m, store.Mod(m).pkg.decl.IndexOf(key)).i;
+    }
+    void Set(const char* mod, const char* key, int value) {
+        const int m = store.Find(mod);
+        CHECK(store.Set(m, store.Mod(m).pkg.decl.IndexOf(key), Fixture::Int(value), ChangeReason::kUser));
+    }
+    std::string Ini() const {
+        IniFile ini;
+        store.WriteIni(ini);
+        return ini.Text();
+    }
+};
+
+}  // namespace
+
+// An option added by an update is not in the player's h3_mod.ini: it takes the selected preset's value.
+TEST(Mods_IniOptionAddedByUpdate) {
+    for (const bool custom : {false, true}) {
+        Loaded before(BuiltinPackages(), "");
+        before.store.SetEnabled(before.store.Find("hd"), true);
+        if (custom) before.Set("hd", "fixTavernRumours", 0);
+        Loaded after(Updated(BuiltinPackages(), "hd"), before.Ini());
+        CHECK(after.V("hd", kNewOption) == 1);
+        CHECK(after.V("hd", "fixTavernRumours") == (custom ? 0 : 1));
+        CHECK(after.store.Mod(after.store.Find("hd")).custom == custom);
+    }
+    // no preset selected: the declared default
+    {
+        Loaded before(BuiltinPackages(), "");
+        before.store.ApplyPreset(before.store.Find("hd"), "");
+        before.store.SetEnabled(before.store.Find("hd"), true);
+        before.store.ApplyPreset(before.store.Find("hd"), "");
+        Loaded after(Updated(BuiltinPackages(), "hd"), before.Ini());
+        CHECK(after.V("hd", kNewOption) == 0);
+    }
+    if (ExamplesDir().empty()) SKIP("no examples folder");
+    // a third-party mod, no settings version raised; also its first option of a scope (no such section in the file)
+    Loaded before(LoadModsFolder(ExamplesDir()), "");
+    const std::string text = before.Ini();
+    CHECK(before.store.Mod(before.store.Find("wider_world")).preset == "recommended");
+    CHECK(Loaded(Updated(LoadModsFolder(ExamplesDir()), "wider_world"), text).V("wider_world", kNewOption) == 1);
+    std::vector<ModPackage> tidy = Updated(LoadModsFolder(ExamplesDir()), "tidy_panels", Scope::kRule);
+    for (ModPackage& p : tidy)
+        if (p.decl.id == "tidy_panels") p.decl.presets = {{"all", {{kNewOption, Fixture::Int(1)}}}};
+    std::string chosen = text;
+    const std::string empty = "[Mod.tidy_panels]\r\nSettingsVersion=1\r\nPreset=";
+    CHECK(chosen.find(empty) != std::string::npos);
+    chosen.insert(chosen.find(empty) + empty.size(), "all");
+    CHECK(Loaded(tidy, chosen).V("tidy_panels", kNewOption) == 1);
+}
+
+// An option the player switched off stays off after a restart, one an update brought included.
+TEST(Mods_IniSwitchedOffStaysOff) {
+    Loaded first(BuiltinPackages(), "");
+    first.store.SetEnabled(first.store.Find("hd"), true);
+    first.Set("hd", "asyncSounds", 0);
+    Loaded updated(Updated(BuiltinPackages(), "hd"), first.Ini());
+    CHECK(updated.V("hd", "asyncSounds") == 0);
+    CHECK(updated.V("hd", kNewOption) == 1);
+    updated.Set("hd", kNewOption, 0);
+    Loaded again(Updated(BuiltinPackages(), "hd"), updated.Ini());
+    CHECK(again.V("hd", kNewOption) == 0);
+    CHECK(again.V("hd", "asyncSounds") == 0);
+    CHECK(again.V("hd", "fixTavernRumours") == 1);
+}
+
+// A file from before "Values=all" wrote only the values that differ from the declared defaults: a missing key of an
+// option that existed then is the default, whatever the preset; an option added since takes the preset's value.
+TEST(Mods_IniOldFileKeepsMeaning) {
+    const std::string old =
+        "[Mod.sodsp]\nSettingsVersion=1\nPreset=sodsp\nCustom=1\nEnabled=1\n"
+        "[Mod.sodsp.Rules]\nSettingsVersion=1\nPreset=sodsp\nCustom=1\nvanish=1\n"
+        "[Mod.hd]\nSettingsVersion=1\nPreset=hd\nCustom=1\nEnabled=1\n"
+        "[Mod.hd.Rules]\nSettingsVersion=1\nPreset=hd\nCustom=1\nfixTavernRumours=1\nmapGrid=1\n";
+    Loaded f(Updated(BuiltinPackages(), "hd"), old);
+    CHECK(f.V("hd", kNewOption) == 1);
+    CHECK(f.V("hd", "fixTavernRumours") == 1);
+    CHECK(f.V("hd", "mapGrid") == 1);
+    CHECK(f.V("sodsp", "vanish") == 1);
+    // every row of the old file's version (master 786fe3c0), listed here on purpose: the list never grows
+    for (const char* key : {"fixRandHeroRandCreatures", "fixRmgStartingHeroInPrison", "fixRmgAnyUnknownErrors",
+                            "fixReplayAi7Days", "sodTownPortalConfirm", "sodReplay", "sodHeroBoatDummy",
+                            "sodNewMapClearRecords", "sodShipyardsOffMap", "sodCellGuards", "asyncSounds",
+                            "skipMapMessages", "extCombatMgr", "askQuickBattle", "cursorShadowAlwaysOn", "spellBook"})
+        CHECK(f.V("hd", key) == 0);
+    for (const char* key :
+         {"disablePlague", "disableDoubleGrowth", "disableWeeklyGrowth", "fixResourcesOverflow", "fixPrimaryOverflow",
+          "fixCreaturesOverflow", "qcOverflow", "movementBugs", "admiralBugFix", "heroFusion", "hireable", "eventBug",
+          "nagaBank", "earthquake", "enchantersFix", "anchorBug", "fixTurretBug", "aiCheats", "aiNecromancy",
+          "fastBattleBugs", "aiMagicMirror", "development"})
+        CHECK(f.V("sodsp", key) == 0);
+    // written back in the new format, the same values
+    Loaded g(Updated(BuiltinPackages(), "hd"), f.Ini());
+    CHECK(g.Ini() == f.Ini());
+    CHECK(g.V("hd", "asyncSounds") == 0 && g.V("hd", kNewOption) == 1 && g.V("sodsp", "vanish") == 1);
+
+    if (ExamplesDir().empty()) SKIP("no examples folder");
+    // a third-party mod's old file: `sinceVersion` above the file's settings version tells a new option; without it
+    // a missing key keeps the old meaning, and a renamed option is not a new one
+    const std::string wider = "[Mod.wider_world.Rules]\nSettingsVersion=2\nPreset=recommended\n";
+    CHECK(Loaded(Updated(LoadModsFolder(ExamplesDir()), "wider_world", Scope::kRule, 3), wider)
+              .V("wider_world", kNewOption) == 1);
+    Loaded unmarked(Updated(LoadModsFolder(ExamplesDir()), "wider_world"), wider);
+    CHECK(unmarked.V("wider_world", kNewOption) == 0);
+    CHECK(unmarked.V("wider_world", "flankingBonus") == 0);
+    std::vector<ModPackage> renamed = LoadModsFolder(ExamplesDir());
+    for (ModPackage& p : renamed)
+        if (p.decl.id == "wider_world") {
+            const int o = p.decl.IndexOf("winterMovementPenalty");  // winterPenalty in version 2
+            p.decl.options[size_t(o)].sinceVersion = 3;
+            p.decl.presets[0].values["winterMovementPenalty"].i = p.decl.options[size_t(o)].def.i + 10;
+            p.decl.presets[0].id = "recommended";
+        }
+    Loaded r(renamed, wider);
+    const int w = r.store.Find("wider_world");
+    CHECK(!r.store.DiffersFromDefault(w, r.store.Mod(w).pkg.decl.IndexOf("winterMovementPenalty")));
 }
 
 TEST(Mods_Migrations) {

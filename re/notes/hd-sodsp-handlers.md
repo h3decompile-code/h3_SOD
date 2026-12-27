@@ -207,3 +207,22 @@ bytes), +0x1a (the cell records). That hook reads DisablePlague and is not a gat
 - A1 / A3 / A4 take their rows from the overrides above; A2 takes the save chunk and the map blob; B1 the battle
   queue and quick-spell hooks; `SoD_SP.Development` and the map maker's features need registry rows in
   `docs/hd-options-plan.md` section 4.
+
+## The options dialog (FUN_10033bc0, its click handler FUN_10034e90)
+
+Opened by F12 (scan code 0x58; Ctrl + F12: the colours) from the main menu, high score, campaign, scenario selection, hero,
+game type and adventure windows and in a battle. Ours: `hd_mod.md` "SoD_SP's own option windows".
+
+- **A click acts at once**: the handler flips the option's byte (0x10066688 + i) as the box is clicked; there is no
+  OK / Cancel. After the dialog closes the map's locks are written over the bytes once more.
+- **Locks**: a click on an option whose lock (0x100666b0 + i) is not 2 only shows a message.
+- **No multiplayer test**, neither in the dialog nor at its callers: a client can change its own bytes in a network
+  game (nothing is sent). Ours keeps the options closed there.
+- **In a battle** (combatManager +0x132fc set) option 31 (AnchorBug) cannot be clicked.
+- **Side effects of a click**: 22 BattleQueuePanel tells its object, 23 BattleQueueText redraws the queue in
+  a battle, 29 AIMinimap reinstalls its patch, 33 NagaBank writes the bank table again (FUN_10016ea0), 37 HeroFusion
+  writes the Border Gate's blocksLanding byte. Every other option is only read where it acts.
+- **The ini** is written by the dialog's own button only (id 30000, after a yes / no question; FUN_10026430: all 40
+  bytes, a locked option's forced value too). Without it a change lasts until the program ends, over the games played
+  meanwhile. Ours does the same in this window (the Mods window writes h3_mod.ini with every change), and never
+  writes a locked value.

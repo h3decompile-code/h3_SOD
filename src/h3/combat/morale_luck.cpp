@@ -1,4 +1,5 @@
 #include "h3/combat/morale_luck.h"
+#include "h3/core/refusal.h"
 
 #include <cstring>
 
@@ -37,7 +38,7 @@ std::optional<int32_t> SkillValue(const game::HeroState& h, const int32_t* table
     const int8_t level = h.secSkill[skill];
     int32_t v = table[level + kSignedByteBias];
     if (level > 0) {
-        if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
+        if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return H3_REFUSED;
         const game::HeroSpecialty& spec = (*c.tables->specialties)[size_t(h.id)];
         if (spec.type == Raw(SpecialtyType::Skill) && spec.bonusId == skill)
             v = Ftol((double(float(h.level)) * double(kLevelStep) + double(kOneF)) * double(float(v)));
@@ -48,14 +49,14 @@ std::optional<int32_t> SkillValue(const game::HeroState& h, const int32_t* table
 // The owner's towns: true (in `found`) when one of the given type has the building's built2 bit.
 std::optional<bool> OwnerHasTown(const game::HeroState& h, uint8_t type, int building, const LuckMoraleWorld& w) {
     if (h.owner < 0) return false;
-    if (h.owner >= 8) return std::nullopt;
-    const LuckMoraleWorld::Player& p = w.players[size_t(h.owner)];
-    for (int i = 0; i < p.townsCount; ++i) {
+    const std::optional<int8_t> count = OwnerTownCount(w, h.owner);
+    if (!count) return H3_REFUSED;
+    for (int i = 0; i < *count; ++i) {
         // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
-        const std::optional<int8_t> slot = map::PlayerTownAt(p.towns, h.owner, i);
-        if (!slot) return std::nullopt;
+        const std::optional<int8_t> slot = OwnerTownAt(w, h.owner, i);
+        if (!slot) return H3_REFUSED;
         const int8_t idx = *slot;
-        if (idx < 0 || size_t(idx) >= w.towns.size()) return std::nullopt;  // -1: a null town is read
+        if (idx < 0 || size_t(idx) >= w.towns.size()) return H3_REFUSED;  // -1: a null town is read
         const TownBuildings& t = w.towns[size_t(idx)];
         if (HasBuilding(t, building, true, *w.masks) && t.type == type) return true;
     }
@@ -72,6 +73,20 @@ bool Contains(const int32_t* types, int32_t a, int32_t b) {
 
 }  // namespace
 
+std::optional<int8_t> OwnerTownCount(const LuckMoraleWorld& w, int32_t owner) {
+    constexpr uint32_t kNumTowns = 0x3e;  // playerData::m_numTowns
+    if (owner >= 0 && size_t(owner) < w.players.size()) return w.players[size_t(owner)].townsCount;
+    if (owner < 0 || !w.overlaidByte) return std::nullopt;
+    return w.overlaidByte(owner, kNumTowns);
+}
+
+std::optional<int8_t> OwnerTownAt(const LuckMoraleWorld& w, int32_t owner, int k) {
+    constexpr uint32_t kTownIds = 0x40;  // playerData::m_townIds
+    if (owner >= 0 && size_t(owner) < w.players.size()) return map::PlayerTownAt(w.players[size_t(owner)].towns, owner, k);
+    if (owner < 0 || k < 0 || !w.overlaidByte) return std::nullopt;
+    return w.overlaidByte(owner, kTownIds + uint32_t(k));
+}
+
 bool TownHasBuilding(const TownBuildings& t, int building, bool second, const BuildingMasks& m) {
     return HasBuilding(t, building, second, m);
 }
@@ -81,7 +96,7 @@ std::optional<bool> HasSomeUndead(const int32_t types[kHeroArmySlots], const Com
         const int32_t t = types[i];
         if (t == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
-        if (!row) return std::nullopt;
+        if (!row) return H3_REFUSED;
         if (row->flags & kCreatureUndead) return true;
     }
     return false;
@@ -103,7 +118,7 @@ std::optional<int32_t> HeroLuckBonus(const game::HeroState& h, const game::HeroS
         if (enemy && Wears(*enemy, ArtifactId::HourglassOfTheEvilHour, c)) return 0;
     }
     const std::optional<int32_t> skill = SkillValue(h, c.attack->luck, Raw(SecondarySkill::Luck), c);
-    if (!skill) return std::nullopt;
+    if (!skill) return H3_REFUSED;
     int32_t v = *skill;
     if (Wears(h, ArtifactId::PendantOfCourage, c)) v += 3;
     if (Wears(h, ArtifactId::StillEyeOfTheDragon, c)) ++v;
@@ -111,10 +126,11 @@ std::optional<int32_t> HeroLuckBonus(const game::HeroState& h, const game::HeroS
     if (Wears(h, ArtifactId::CardsOfProphecy, c)) ++v;
     if (Wears(h, ArtifactId::LadybirdOfLuck, c)) ++v;
     const std::optional<bool> town = OwnerHasTown(h, uint8_t(Raw(TownType::Rampart)), Raw(BuildingId::Grail), w);
-    if (!town) return std::nullopt;
+    if (!town) return H3_REFUSED;
     if (*town) v += 2;
     v += h.luckBonus;
     if (h.flags & kLuckCheat) v += kCheatBonus;
+    // Inlined here: tLimit GOG 0x4e6750 (Clamp3: limit(-3, v, 3))
     return clamp ? Clamp3(v) : v;
 }
 
@@ -124,7 +140,7 @@ std::optional<int32_t> HeroMoraleBonus(const game::HeroState& h, const game::Her
     (void)enemy;  // not read
     if (cursedGround) return 0;
     const std::optional<int32_t> skill = SkillValue(h, c.attack->morale, Raw(SecondarySkill::Leadership), c);
-    if (!skill) return std::nullopt;
+    if (!skill) return H3_REFUSED;
     int32_t v = *skill;
     if (Wears(h, ArtifactId::PendantOfCourage, c)) v += 3;
     if (Wears(h, ArtifactId::StillEyeOfTheDragon, c)) ++v;
@@ -132,7 +148,7 @@ std::optional<int32_t> HeroMoraleBonus(const game::HeroState& h, const game::Her
     if (Wears(h, ArtifactId::CrestOfValor, c)) ++v;
     if (Wears(h, ArtifactId::GlyphOfGallantry, c)) ++v;
     const std::optional<bool> town = OwnerHasTown(h, uint8_t(Raw(TownType::Castle)), Raw(BuildingId::Grail), w);
-    if (!town) return std::nullopt;
+    if (!town) return H3_REFUSED;
     if (*town) v += 2;
     v += h.moraleBonus;
     if (h.flags & kMoraleCheat) v += kCheatBonus;
@@ -147,13 +163,13 @@ std::optional<int32_t> GroupAlignments(const int32_t types[kHeroArmySlots], int8
         const int32_t t = types[i];
         if (t == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
-        if (!row) return std::nullopt;
+        if (!row) return H3_REFUSED;
         if (row->flags & kSiegeWeapon) continue;
         const int32_t town = (mapKind == 0 && t >= Raw(CreatureId::AirElemental) &&
                               t <= Raw(CreatureId::WaterElemental))
                                  ? -1
                                  : row->town;
-        if (town < Raw(TownType::Neutral) || town > Raw(TownType::Conflux)) return std::nullopt;
+        if (town < Raw(TownType::Neutral) || town > Raw(TownType::Conflux)) return H3_REFUSED;
         ++towns[town + 1];
     }
     int32_t n = 0;
@@ -173,7 +189,7 @@ std::optional<int32_t> GroupLuck(const game::HeroState* hero, const TownBuilding
     int32_t v = 0;
     if (hero) {
         const std::optional<int32_t> b = HeroLuckBonus(*hero, enemy, false, false, c, w);
-        if (!b) return std::nullopt;
+        if (!b) return H3_REFUSED;
         v = *b;
     }
     if (enemyTypes && Contains(enemyTypes, Raw(CreatureId::Devil), Raw(CreatureId::ArchDevil))) --v;
@@ -192,12 +208,12 @@ std::optional<int32_t> GroupMorale(const int32_t types[kHeroArmySlots], const ga
     int32_t v = 0;
     if (hero) {
         const std::optional<int32_t> b = HeroMoraleBonus(*hero, enemy, false, false, c, w);
-        if (!b) return std::nullopt;
+        if (!b) return H3_REFUSED;
         v = *b;
     }
     int8_t towns[kAlignmentTowns];
     std::optional<int32_t> n = GroupAlignments(types, towns, c, w.mapKind);
-    if (!n) return std::nullopt;
+    if (!n) return H3_REFUSED;
     if (mixedAlignments) {
         // A function-local bitset<9> of the towns 0, 1, 2, 6, 7: those present count as one alignment.
         constexpr uint32_t kOneAlignment = (1u << Raw(TownType::Castle)) | (1u << Raw(TownType::Rampart)) |
@@ -210,7 +226,7 @@ std::optional<int32_t> GroupMorale(const int32_t types[kHeroArmySlots], const ga
     }
     v += 2 - *n;
     const std::optional<bool> undead = HasSomeUndead(types, c);
-    if (!undead) return std::nullopt;
+    if (!undead) return H3_REFUSED;
     if (*undead) --v;
     // Constants, not Raw() calls in the expressions: those calls change MSVC's inlining of this function.
     constexpr int32_t kAngel = Raw(CreatureId::Angel), kArchangel = Raw(CreatureId::Archangel);

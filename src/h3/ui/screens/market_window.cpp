@@ -1,13 +1,17 @@
 #include "h3/ui/screens/market_window.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 
+#include "h3/mod/options.h"
+#include "h3/ui/hd_spell_scroll.h"
 #include "h3/ui/screens/hero_screen.h"
 
 namespace h3::ui::screens {
 
 namespace {
+constexpr int kWorn = 18, kBackpackShown = 5;  // the selling window's slots: the worn ones, then the backpack's cells
 // genrltxt.txt lines.
 constexpr int kTextCannotTrade = 22, kTextOfferFormat = 158, kTextMarketplace = 159, kTextTradingPost = 160,
               kTextUnits = 161, kTextUnit = 162, kTextAccepted = 163, kTextInstructions = 164, kTextNotAvailable = 165,
@@ -130,20 +134,21 @@ void TradeSlider(int state, Window* parent) {
 }
 }  // namespace
 
+// TTradeResourceWindow::TTradeResourceWindow GOG 0x5df5f0
 TradeResourceWindow::TradeResourceWindow(ScreenWorld& w, town::Market& market, const town::MarketWorld& world2)
     : MarketWindow(w, market, world2) {
     Ui& u = *w.ui;
     auto text = [&](int x0, int y0, int wd, int h, const char* font, int color, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, kTextKind));
     };
     auto icon = [&](int x0, int y0, int wd, int h, int id, const char* def, int frame) {
         Own(std::make_unique<IconWidget>(u, x0, y0, wd, h, id, def, frame, 0, false, 0, 0x10));
     };
     auto button = [&](int x0, int y0, int id, const char* def) {
-        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, kButtonStyle));
     };
     auto border = [&](int x0, int y0, int wd, int h, int id, const char* pcx) {
-        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, 0x800));
+        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, kPictureBorder));
     };
     border(0, 0, width, height, 0, "TPMrkReS.pcx");
     text(0, 15, width, 30, "bigfont.fnt", 7, kTitle, 1);
@@ -169,11 +174,12 @@ TradeResourceWindow::TradeResourceWindow(ScreenWorld& w, town::Market& market, c
     slider = Own(std::make_unique<Slider>(u, 231, 490, 137, 16, kSlider, 11, &TradeSlider, Slider::kBrown, 0, false));
     border(8, 568, 585, 18, kStatusBorder, "StatBar.pcx");
     text(8, 568, 585, 18, "smalfont.fnt", 1, kStatusText, 1);
-    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, 2));
+    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, kButtonStyle));
     ok->SetHotkey(1);
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
 
+// TTradeResourceWindow::update GOG 0x5ea6e0
 void TradeResourceWindow::Update(bool update) {
     const bool trade = m.selected != -1 && m.left != -1 && m.selected != m.left;
     std::string text;
@@ -265,6 +271,7 @@ void TradeResourceWindow::Update(bool update) {
     if (update) DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
 }
 
+// TTradeResourceWindow::windowHandler GOG 0x5ecfe0
 int TradeResourceWindow::WindowHandler(Message& msg) {
     const int r = AdvPopup::WindowHandler(msg);
     if (r) return r;
@@ -352,20 +359,21 @@ void GiveSlider(int state, Window* parent) {
 }
 }  // namespace
 
+// TGiveResourceWindow::TGiveResourceWindow GOG 0x5e16c0
 GiveResourceWindow::GiveResourceWindow(ScreenWorld& w, town::Market& market, const town::MarketWorld& world2)
     : MarketWindow(w, market, world2) {
     Ui& u = *w.ui;
     auto text = [&](int x0, int y0, int wd, int h, const char* font, int color, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, kTextKind));
     };
     auto icon = [&](int x0, int y0, int wd, int h, int id, const char* def, int frame) {
         Own(std::make_unique<IconWidget>(u, x0, y0, wd, h, id, def, frame, 0, false, 0, 0x10));
     };
     auto button = [&](int x0, int y0, int id, const char* def) {
-        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, kButtonStyle));
     };
     auto border = [&](int x0, int y0, int wd, int h, int id, const char* pcx) {
-        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, 0x800));
+        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, kPictureBorder));
     };
     border(0, 0, width, height, 0, "TPMrkPtS.pcx");
     text(0, 15, width, 30, "bigfont.fnt", 7, kTitle, 1);
@@ -392,11 +400,12 @@ GiveResourceWindow::GiveResourceWindow(ScreenWorld& w, town::Market& market, con
     slider = Own(std::make_unique<Slider>(u, 231, 490, 137, 16, kSlider, 11, &GiveSlider, Slider::kBrown, 0, false));
     border(8, 568, 585, 18, kStatusBorder, "StatBar.pcx");
     text(8, 568, 585, 18, "smalfont.fnt", 1, kStatusText, 1);
-    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, 2));
+    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, kButtonStyle));
     ok->SetHotkey(1);
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
 
+// TGiveResourceWindow::update GOG 0x5eaf50
 void GiveResourceWindow::Update(bool update) {
     const bool both = m.selected != -1 && m.left != -1;
     const game::GameTexts& tx = world.db->texts;
@@ -474,6 +483,7 @@ void GiveResourceWindow::Update(bool update) {
     if (update) DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
 }
 
+// TGiveResourceWindow::windowHandler GOG 0x5ed550
 int GiveResourceWindow::WindowHandler(Message& msg) {
     const int r = AdvPopup::WindowHandler(msg);
     if (r) return r;
@@ -553,20 +563,21 @@ std::string GiveResourceWindow::Rollover(int codeY) {
 
 // ---- TBuyArtifactWindow ----
 
+// TBuyArtifactWindow::TBuyArtifactWindow GOG 0x5e3730
 BuyArtifactWindow::BuyArtifactWindow(ScreenWorld& w, town::Market& market, const town::MarketWorld& world2)
     : MarketWindow(w, market, world2) {
     Ui& u = *w.ui;
     auto text = [&](int x0, int y0, int wd, int h, const char* font, int color, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, kTextKind));
     };
     auto icon = [&](int x0, int y0, int wd, int h, int id, const char* def, int frame) {
         Own(std::make_unique<IconWidget>(u, x0, y0, wd, h, id, def, frame, 0, false, 0, 0x10));
     };
     auto button = [&](int x0, int y0, int id, const char* def) {
-        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, kButtonStyle));
     };
     auto border = [&](int x0, int y0, int wd, int h, int id, const char* pcx) {
-        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, 0x800));
+        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, kPictureBorder));
     };
     border(0, 0, width, height, 0, "TPMrkAbS.pcx");
     text(0, 15, width, 30, "bigfont.fnt", 7, kTitle, 1);
@@ -593,12 +604,19 @@ BuyArtifactWindow::BuyArtifactWindow(ScreenWorld& w, town::Market& market, const
     for (int i = 0; i < 7; ++i) border(kCellX[i], kColY[i] - 10, 74, 70, kBuy0 + i, "TPMrkSe1.pcx");
     border(8, 568, 585, 18, kStatusBorder, "StatBar.pcx");
     text(8, 568, 585, 18, "smalfont.fnt", 1, kStatusText, 1);
-    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, 2));
+    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, kButtonStyle));
     ok->SetHotkey(1);
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
 
+// TBuyArtifactWindow::update GOG 0x5eb6a0
 void BuyArtifactWindow::Update(bool update) {
+    HdPlusBefore();
+    UpdateOriginal(update);
+    HdPlusAfter();
+}
+
+void BuyArtifactWindow::UpdateOriginal(bool update) {
     const bool both = m.selected != -1 && m.left != -1;
     bool bad = false;
     std::string text;
@@ -691,6 +709,7 @@ void BuyArtifactWindow::Update(bool update) {
     if (update) DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
 }
 
+// TBuyArtifactWindow::windowHandler GOG 0x5ed9e0
 int BuyArtifactWindow::WindowHandler(Message& msg) {
     const int r = AdvPopup::WindowHandler(msg);
     if (r) return r;
@@ -774,20 +793,21 @@ std::string BuyArtifactWindow::Rollover(int codeY) {
 
 // ---- TSellArtifactWindow ----
 
+// TSellArtifactWindow::TSellArtifactWindow GOG 0x5e5730
 SellArtifactWindow::SellArtifactWindow(ScreenWorld& w, town::Market& market, const town::MarketWorld& world2)
     : MarketWindow(w, market, world2) {
     Ui& u = *w.ui;
     auto text = [&](int x0, int y0, int wd, int h, const char* font, int color, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, kTextKind));
     };
     auto icon = [&](int x0, int y0, int wd, int h, int id, const char* def, int frame) {
         Own(std::make_unique<IconWidget>(u, x0, y0, wd, h, id, def, frame, 0, false, 0, 0x10));
     };
     auto button = [&](int x0, int y0, int id, const char* def) {
-        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, kButtonStyle));
     };
     auto border = [&](int x0, int y0, int wd, int h, int id, const char* pcx) {
-        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, 0x800));
+        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, kPictureBorder));
     };
     border(0, 0, width, height, 0, "TPMrkAsS.pcx");
     text(0, 15, width, 30, "bigfont.fnt", 7, kTitle, 1);
@@ -812,25 +832,74 @@ SellArtifactWindow::SellArtifactWindow(ScreenWorld& w, town::Market& market, con
     static const int kSlotY[23] = {76,  288, 126, 115, 230, 177, 115, 230, 341, 189, 239, 290,
                                    341, 76,  76,  122, 168, 357, 411, 411, 411, 411, 411};
     for (int i = 0; i < 23; ++i) icon(kSlotX[i], kSlotY[i], 44, 44, kHeroArtifacts + i, "artifact.def", 0);
-    Own(std::make_unique<Button>(u, 18, 410, 22, 46, kLeftArrow, "hsbtns3.def", 0, 1, false, 75, 2));
-    Own(std::make_unique<Button>(u, 271, 410, 22, 46, kRightArrow, "hsbtns5.def", 0, 1, false, 77, 2));
+    Own(std::make_unique<Button>(u, 18, 410, 22, 46, kLeftArrow, "hsbtns3.def", 0, 1, false, 75, kButtonStyle));
+    Own(std::make_unique<Button>(u, 271, 410, 22, 46, kRightArrow, "hsbtns5.def", 0, 1, false, 77, kButtonStyle));
     for (int i = 0; i < 23; ++i) border(kSlotX[i] - 2, kSlotY[i] - 2, 48, 48, kArtifactSlots + i, "TPMrkSe3.pcx");
     border(8, 568, 585, 18, kStatusBorder, "StatBar.pcx");
     text(8, 568, 585, 18, "smalfont.fnt", 1, kStatusText, 1);
-    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, 2));
+    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, kButtonStyle));
     ok->SetHotkey(1);
-    for (Widget* wd : widgets) AddWidget(wd, -1);
+    for (Widget* wd : widgets) AddWidget(wd, -1); HdMakeWidgets();
 }
 
 game::HeroArtifact SellArtifactWindow::SlotArtifact(int slot) const {
     const game::HeroState& h = *Hero();
     if (slot < 18) return h.bodyArtifacts[slot];
-    const int n = int8_t(h.backpackCount);
+    const int n = int8_t(h.backpackCount);  // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0
     if (n < 6) return h.backpack[slot - 18];
     return h.backpack[(m.backpackStart + slot - 18) % n];
 }
 
+// HD_SOD 0x0103a410 (HiHook 0x5ff3a0, for the four calls 0x5eaaa0, 0x5ec6b1, 0x5ee5e6, 0x5ee723 of this window): the
+// frame of a scroll for a backpack icon or the icon of the chosen artifact shows the spell instead, and the message is
+// not sent; any other artifact gives the icon artifact.def back first. HD counts at least the five shown cells where
+// the original takes the backpack's count.
+void SellArtifactWindow::SetArtifactFrame(Message& msg) {
+    const int id = msg.codeY;
+    const bool cell = id >= kBackpackIcons && id < kBackpackIcons + kBackpackShown;
+    if (!mod::Current().hd.spellScroll || msg.codeX != kCmdSetIconFrame || (!cell && id != kSellArtifactIcon)) {
+        BroadcastMessage(msg);
+        return;
+    }
+    auto* icon = static_cast<IconWidget*>(GetWidget(id));
+    if (msg.extra != kHdSpellScroll) {
+        HdHideSpellScroll(icon);
+        BroadcastMessage(msg);
+        return;
+    }
+    const game::HeroState& h = *Hero();
+    const auto shown = [&](int at) {
+        at = (m.backpackStart + at) % std::max(kBackpackShown, int(uint8_t(h.backpackCount)));
+        if (at < game::kBackpackSize) return h.backpack[at].extra;
+        world.Refuse(__LINE__);  // a hacked count: HD reads past the backpack
+        return 0;
+    };
+    HdShowSpellScroll(icon, cell                   ? shown(id - kBackpackIcons)
+                            : m.selected >= kWorn ? shown(m.selected - kWorn)
+                                                   : h.bodyArtifacts[m.selected].extra);
+}
+
+void SellArtifactWindow::SetArtifactFrame(int id, int artifact) {
+    Message msg;
+    msg.id = kMsgWidget;
+    msg.codeX = kCmdSetIconFrame;
+    msg.codeY = id;
+    msg.extra = artifact;
+    SetArtifactFrame(msg);
+}
+
 void SellArtifactWindow::UpdateSlotWidget(Message& msg, int slot) {
+    if (!mod::Current().hd.spellScroll) return UpdateSlotWidgetOriginal(msg, slot);
+    // HD_SOD 0x0103a370 (HiHook 0x5ea9d0): artifact.def back, the original, then a worn scroll's spell.
+    auto* icon = static_cast<IconWidget*>(GetWidget(slot + kHeroArtifacts));
+    HdHideSpellScroll(icon);
+    UpdateSlotWidgetOriginal(msg, slot);
+    if (slot < kWorn && Hero()->bodyArtifacts[slot].id == kHdSpellScroll)
+        HdShowSpellScroll(icon, Hero()->bodyArtifacts[slot].extra);
+}
+
+// TSellArtifactWindow::updateSellArtifactWidget GOG 0x5ea5d0
+void SellArtifactWindow::UpdateSlotWidgetOriginal(Message& msg, int slot) {
     const game::HeroArtifact art = SlotArtifact(slot);
     if (art.id == kArtifactNone) {
         msg.codeY = slot + kHeroArtifacts;
@@ -845,7 +914,7 @@ void SellArtifactWindow::UpdateSlotWidget(Message& msg, int slot) {
         msg.codeX = kCmdSetIconFrame;
         msg.extra = art.id;
     }
-    BroadcastMessage(msg);
+    SetArtifactFrame(msg);
     msg.codeX = m.selected == slot ? kCmdSetStatus : kCmdClearStatus;
     msg.extra = kStDrawn;
     msg.codeY = slot + kArtifactSlots;
@@ -855,10 +924,11 @@ void SellArtifactWindow::UpdateMarketBackpack() {
     const game::HeroState& h = *Hero();
     const int n = int8_t(h.backpackCount);
     for (int k = 0; k < 5 && k < n; ++k)
-        BroadcastMessage(kMsgWidget, kCmdSetIconFrame, kBackpackIcons + k, h.backpack[(m.backpackStart + k) % n].id);
+        SetArtifactFrame(kBackpackIcons + k, h.backpack[(m.backpackStart + k) % n].id);
 }
 
-void SellArtifactWindow::Update(bool update) {
+// TSellArtifactWindow::update GOG 0x5ebe80
+void SellArtifactWindow::UpdateOriginal(bool update) {
     const game::HeroState* h = Hero();
     if (!h) {
         world.Refuse(__LINE__);
@@ -900,6 +970,7 @@ void SellArtifactWindow::Update(bool update) {
         Off(kRightAmount);
         Off(kSellArtifactIcon);
     }
+    // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (with 1: the signed count byte, int8_t(backpackCount)).
     if (int8_t(h->backpackCount) < 6) {
         Disabled(kLeftArrow);
         Disabled(kRightArrow);
@@ -907,7 +978,7 @@ void SellArtifactWindow::Update(bool update) {
     for (int side = 0; side < 2; ++side) {
         if (both) {
             if (side == 0) {
-                BroadcastMessage(kMsgWidget, kCmdSetIconFrame, kSellArtifactIcon, selectedArtifact());
+                SetArtifactFrame(kSellArtifactIcon, selectedArtifact());
                 SetText(kLeftAmount, Num(m.ratioInverted ? m.rightAmount : m.rightAmount * m.giveQuantity));
             } else {
                 BroadcastMessage(kMsgWidget, kCmdSetIconFrame, kRightIcon, m.left);
@@ -950,7 +1021,9 @@ void SellArtifactWindow::Update(bool update) {
     if (update) DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
 }
 
-int SellArtifactWindow::WindowHandler(Message& msg) {
+// TSellArtifactWindow::windowHandler GOG 0x5edf60
+int SellArtifactWindow::WindowHandlerOriginal(Message& msg) {
+    // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (with 1: m_backpackCount, int8_t(h->backpackCount) below).
     const int r = AdvPopup::WindowHandler(msg);
     if (r) return r;
     game::HeroState* h = Hero();
@@ -1018,6 +1091,7 @@ int SellArtifactWindow::WindowHandler(Message& msg) {
                     return 1;
                 }
                 const int n = int8_t(h->backpackCount);
+                const auto before = m.backpackStart;
                 if (n > 5) {
                     m.backpackStart = uint8_t(msg.codeY == kRightArrow ? (m.backpackStart + 1) % n
                                                                        : (m.backpackStart + n - 1) % n);
@@ -1028,14 +1102,14 @@ int SellArtifactWindow::WindowHandler(Message& msg) {
                 // the slot -1 (the hero's bytes before the worn artifacts) or divides by the zero market value of
                 // "no resource"; what it writes is rewritten by the next selection before anything reads it.
                 if (m.selected != -1 && m.left != -1) {
+                    // SellArtifactArrow makes the move (done above) itself, before the rates (HD+'s are of the moved cell).
+                    if (n > 5) m.backpackStart = before;
                     if (town::SellArtifactArrow(m, mw, msg.codeY == kRightArrow) != 0) {
                         world.Refuse(__LINE__);
                         return 1;
                     }
-                    // SellArtifactArrow moved the start again: undo its move (it was made above).
-                    if (n > 5)
-                        m.backpackStart = uint8_t(msg.codeY == kRightArrow ? (m.backpackStart + n - 1) % n
-                                                                           : (m.backpackStart + 1) % n);
+                } else if (m.selected == -1 && mod::SodSpLoaded()) {
+                    town::SellArtifactNoSlot(m);
                 }
                 m.rightAmount = 1;
                 break;
@@ -1079,6 +1153,7 @@ std::string SellArtifactWindow::Rollover(int codeY) {
             if (slot < 18) {
                 id = h->bodyArtifacts[slot].id;
             } else {
+                // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (with 1: the signed count byte, int8_t(backpackCount)).
                 const int n = int8_t(h->backpackCount);
                 if (n <= 0)
                     bad = true;
@@ -1103,20 +1178,21 @@ void SellCreatureSlider(int state, Window* parent) {
 }
 }  // namespace
 
+// TSellCreatureWindow::TSellCreatureWindow GOG 0x5e7c80
 SellCreatureWindow::SellCreatureWindow(ScreenWorld& w, town::Market& market, const town::MarketWorld& world2)
     : MarketWindow(w, market, world2) {
     Ui& u = *w.ui;
     auto text = [&](int x0, int y0, int wd, int h, const char* font, int color, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x0, y0, wd, h, nullptr, font, color, id, justify, 0, kTextKind));
     };
     auto icon = [&](int x0, int y0, int wd, int h, int id, const char* def, int frame) {
         Own(std::make_unique<IconWidget>(u, x0, y0, wd, h, id, def, frame, 0, false, 0, 0x10));
     };
     auto button = [&](int x0, int y0, int id, const char* def) {
-        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, x0, y0, 64, 32, id, def, 0, 1, false, 0, kButtonStyle));
     };
     auto border = [&](int x0, int y0, int wd, int h, int id, const char* pcx) {
-        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, 0x800));
+        Own(std::make_unique<BitmapBorder>(u, x0, y0, wd, h, id, pcx, kPictureBorder));
     };
     border(0, 0, width, height, 0, "TPMrkCrS.pcx");
     text(0, 15, width, 30, "bigfont.fnt", 7, kTitle, 1);
@@ -1144,12 +1220,19 @@ SellCreatureWindow::SellCreatureWindow(ScreenWorld& w, town::Market& market, con
                                           false));
     border(8, 568, 585, 18, kStatusBorder, "StatBar.pcx");
     text(8, 568, 585, 18, "smalfont.fnt", 1, kStatusText, 1);
-    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, 2));
+    Button* ok = Own(std::make_unique<Button>(u, 515, 520, 64, 32, kCommand, "iOk6432.def", 0, 1, true, 28, kButtonStyle));
     ok->SetHotkey(1);
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
 
+// TSellCreatureWindow::update GOG 0x5ec550
 void SellCreatureWindow::Update(bool update) {
+    HdPlusBefore();
+    UpdateOriginal(update);
+    HdPlusAfter();
+}
+
+void SellCreatureWindow::UpdateOriginal(bool update) {
     const game::HeroState* h = Hero();
     if (!h) {
         world.Refuse(__LINE__);
@@ -1225,6 +1308,7 @@ void SellCreatureWindow::Update(bool update) {
                 if (m.selected != -1) {
                     town::Market rate = m;
                     rate.left = -1;
+                    // covers: TSellCreatureWindow::computeTradeRatios GOG 0x5ece80 via SellCreatureSelectResource -> SellCreatureRates
                     if (const int rc = town::SellCreatureSelectResource(rate, mw, i); rc != 0) {
                         // The original divides the stack by a rate of 0 (computeTradeRatios GOG 0x5ecf33): it faults there.
                         if (rc == town::kOriginalFaults) world.Crash(__LINE__);
@@ -1244,6 +1328,7 @@ void SellCreatureWindow::Update(bool update) {
     if (update) DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
 }
 
+// TSellCreatureWindow::windowHandler GOG 0x5ee890
 int SellCreatureWindow::WindowHandler(Message& msg) {
     const int r = AdvPopup::WindowHandler(msg);
     if (r) return r;
@@ -1284,6 +1369,7 @@ int SellCreatureWindow::WindowHandler(Message& msg) {
         if (msg.codeY >= kBuy0 && msg.codeY < kBuy0 + game::kResourceCount) {
             const int r2 = msg.codeY - kBuy0;
             if (r2 == m.left) return 1;
+            // covers: TSellCreatureWindow::computeTradeRatios GOG 0x5ece80 via SellCreatureSelectResource -> SellCreatureRates
             if (const int rc = town::SellCreatureSelectResource(m, mw, r2); rc != 0) {
                 // The original divides the stack by a rate of 0 (computeTradeRatios GOG 0x5ecf33): it faults there.
                 if (rc == town::kOriginalFaults) world.Crash(__LINE__);
@@ -1339,6 +1425,8 @@ std::string SellCreatureWindow::Rollover(int codeY) {
 // ---- doMarket ----
 
 void RunMarket(ScreenWorld& world, town::Market& m, const town::MarketWorld& mw) {
+    // not reproduced: memError GOG 0x4f42c0 (only when operator new returns NULL; an allocation failure throws here)
+    const ScreenWorld::OwnRefusals own(world);
     world.host->SetPointer(0, 1);
     world.ui->host->ShowPointer(true);
     while (m.window != MarketWindow::kCommand) {
@@ -1347,10 +1435,11 @@ void RunMarket(ScreenWorld& world, town::Market& m, const town::MarketWorld& mw)
         case town::kTradeWindow: w = std::make_unique<TradeResourceWindow>(world, m, mw); break;
         case town::kGiveWindow: w = std::make_unique<GiveResourceWindow>(world, m, mw); break;
         case town::kBuyWindow: w = std::make_unique<BuyArtifactWindow>(world, m, mw); break;
-        case town::kSellArtifactWindow: w = std::make_unique<SellArtifactWindow>(world, m, mw); break;
+        case town::kSellArtifactWindow: SellArtifactWindow::HdCompact(m, world); w = std::make_unique<SellArtifactWindow>(world, m, mw); break;
         case town::kSellCreatureWindow: w = std::make_unique<SellCreatureWindow>(world, m, mw); break;
         default: m.window = MarketWindow::kCommand; continue;
         }
+        // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
         w->BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, world.localPlayer);
         town::OpenWindow(m, mw);
         w->Update(false);
@@ -1360,6 +1449,33 @@ void RunMarket(ScreenWorld& world, town::Market& m, const town::MarketWorld& mw)
         if (world.refused) return;
         m.window = world.ui->wm->dialogReturn;
     }
+}
+
+// TSellArtifactWindow::update GOG 0x5ebe80: the original's (UpdateOriginal) with HD's own around it.
+void SellArtifactWindow::Update(bool update) {
+    HdPlusBefore();
+    HdUpdate(update);
+    HdPlusAfter();
+}
+
+// The town the town manager shows (or showed last: g_townManager outlives the screen) against the market's hero.
+std::optional<bool> MarketWindow::HdOwnersHero() const {
+    if (!mod::Current().hd.plus || world.townToView < 0 || size_t(world.townToView) >= world.game->towns.size()) return std::nullopt;
+    const game::HeroState* h = Hero();
+    if (!h) return std::nullopt;
+    return int8_t(h->owner) == int8_t(world.game->towns[size_t(world.townToView)].owner);
+}
+
+void MarketWindow::HdPlusBefore() {
+    if (HdOwnersHero() != true) return;
+    for (int id : {int(kTabTrade), int(kTabGive)}) HdMoveWidget(GetWidget(id), false);
+}
+
+void MarketWindow::HdPlusAfter() {
+    if (HdOwnersHero() != false) return;
+    constexpr int kHidden = 0x1000 | kStActive | kStDrawn;
+    for (int id : {int(kTabTrade), int(kTabGive)}) HdMoveWidget(GetWidget(id), true);
+    for (int id : {int(kTabTrade), int(kTabGive)}) BroadcastMessage(kMsgWidget, kCmdClearStatus, id, kHidden);
 }
 
 }  // namespace h3::ui::screens

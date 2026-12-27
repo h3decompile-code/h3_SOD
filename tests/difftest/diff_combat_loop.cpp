@@ -2,8 +2,11 @@
 #include "difftest/ai_artifact_stand.h"
 #include "difftest/combat_stand.h"
 #include "difftest/human_stand.h"
+#include "difftest/pointer_view.h"
+#include "difftest/throw_catch.h"
 #include "h3/combat/battle_end.h"
 #include "h3/combat/battle_loop.h"
+#include "h3/core/refusal.h"
 
 using namespace combat_stand;
 
@@ -18,6 +21,10 @@ int32_t Fidget(const BattleStack& st) {
     std::memcpy(&f, st.creatureAnimation + 0x44, 4);
     return f;
 }
+
+// The image's combatManager::computeMaxExtent over the fidgeting stacks (their sprites are not in this stand).
+int g_extents = 0;
+void __fastcall ImageExtent(void*, void*) { ++g_extents; }
 
 }  // namespace
 
@@ -58,6 +65,10 @@ TEST(Diff_CombatLoop) {
     uint32_t* mouseSlot = At<uint32_t>(ref::Addr{0x6992b0, 0x6982d8});
     uint32_t* seedG = At<uint32_t>(ref::Addr{0x67fbe4, 0x67ebec});
     const uint32_t savedEnd[5] = {*goSoloG, *soundSlot, *mouseSlot, *seedG, U32At(At<uint8_t>(ref::Addr{0x6977d4, 0x6967f4}))};
+    // g_config's combat options (+0x3c..+0x4f): the commanded battles write them (WriteOptions); put back at the end, a
+    // later test's g_goSolo battle would read them (HD-T1: Diff_CombatStart's AI spell choice for a human side).
+    uint8_t* combatOptions = At<uint8_t>(human_stand::hc::kConfig) + 0x3c;
+    const std::vector<uint8_t> savedOptions(combatOptions, combatOptions + 0x14);
     *goSoloG = 1;
     *soundSlot = uint32_t(uintptr_t(ImageNew(0x200)));
     uint8_t* mouse = ImageNew(0x100);
@@ -100,11 +111,17 @@ TEST(Diff_CombatLoop) {
     std::mt19937 rh(5150);  // the human sides (their own stream: the other cases stay as they were)
     std::mt19937 ro(1919);  // resetRound's spell obstacles and expiring clones (cov19; their own stream too)
     std::mt19937 rx(0x4797c6);  // cov23: wait / defend of a stack of a type past the table (its own stream)
+    std::mt19937 rc(0x473c00);  // OU-3: the catapult's turn against walls all above 100 hit points (its own stream)
+    int strongWallTurns = 0;
+    std::mt19937 r150(0x479831);  // BT-Q8-2: wait / defend of a type-150 stack (its own stream)
     std::mt19937 rm(0x479142);  // cov25: a late action's move (its own stream)
     std::mt19937 rwin(0x4743c1);  // uitest19: main's own checkWin ends the battle (its own stream)
+    std::mt19937 roff(0x44596f);  // OORR3-1: a peer's move order to a hex outside 0..186 (its own stream)
+    int offWalks = 0, offWalkAttacks = 0;
     int mainEnds = 0, lateBerserks = 0, berserkSteps = 0, berserkEnds = 0, berserkRefused = 0;
     int lateMoves = 0;
     int pastTable = 0, shackled = 0;
+    int row150Cases = 0, row150Faults = 0, row150Strikes = 0, row150StandEnds = 0;
     std::vector<FakeObstacleDef> obstacleDefs(4);
     int obstacleRounds = 0, obstaclesRemoved = 0, clonesExpiring = 0, lateActions = 0;
     int tacticsRuns = 0, tacticsSteps = 0, surrenders = 0;
@@ -117,6 +134,12 @@ TEST(Diff_CombatLoop) {
     int actions[13] = {}, roundsReset = 0, placementEnded = 0, timers = 0, berserk = 0, automated = 0;
     int retreatChecks = 0, resets = 0, fidgeting = 0, refusedBy[4] = {}, refusedFirst = 0;
     int ended = 0, endRefused = 0, withGroups = 0, towerTurns = 0, demonsRaised = 0;
+    // A battle hidden while its stacks fidget (HD Mod's quick finish, Q): the game's view is there, nothing is drawn.
+    PointerView fidgetView;
+    fidgetView.time = kNowSentinel;
+    const human_stand::EntryPatch extentPatch(ref::Addr{0x495770, 0}, reinterpret_cast<const void*>(&ImageExtent));
+    int fidgetBattles = 0, fidgetRefused = 0;
+    g_extents = 0;
     for (int it = 0; it < test::Cases(1600); ++it) {
         World w;
         RandomWorld(r, s, w);
@@ -271,6 +294,20 @@ TEST(Diff_CombatLoop) {
                 towerTurn = true;
             }
         }
+        // OU-3 (its own stream): a main step of side 0's catapult in a siege whose walls all have more than 100 hit
+        // points (an edited WALLS.TXT): automateCatapult's weakest stays 100, sRandom(1, 0) is drawn and the loop ends
+        // at 4; walls[4] is the .rdata word after the table (GOG 0x63d55c: 0), the target issued.
+        if (op == 1 && cur.side == 0 && !towerTurn && w.hasHero[0] && rc() % 6 == 0) {
+            BattleStack& cat = b.At(cur);
+            const uint32_t wide = cat.info.flags & kDoubleWide;
+            cat.type = 0x91;
+            cat.info = s.stats[0x91];
+            cat.info.flags = (cat.info.flags & ~kDoubleWide) | wide;
+            if (!f.siege) f.siege = int32_t(1 + rc() % 3);
+            f.hasTown = true;
+            for (int32_t& wl : b.wallLevel) wl = int32_t(101 + rc() % 100);
+            ++strongWallTurns;
+        }
         b.currentMonSide = cur.side;
         b.currentMonIndex = cur.index;
         if (lateBerserk && b.At(cur).type != 0x95) {
@@ -278,6 +315,7 @@ TEST(Diff_CombatLoop) {
             ++lateBerserks;
         }
         b.nextAction = 0;
+        bool row150 = false;
         if (op == 2) {  // a given action
             BattleStack& st = b.At(cur);
             static const int32_t kActions[] = {3, 8, 12, 11, 10, 7, 7, 9, 1, 1};
@@ -336,6 +374,40 @@ TEST(Diff_CombatLoop) {
                 st.type = int32_t(151 + rx() % 31);
                 if (rx() % 2) st.count = 1;
                 ++pastTable;
+            }
+            // BT-Q8-2 (its own stream): a wait or a defend of a type-150 stack. getName's guard takes 150 (cmp eax,96h;
+            // jg), so the name pointers come from the row past the table (8 / 0x0a): formatString faults in a hidden
+            // battle too, where the line is formatted before combatMessage's quick-combat test. Ours refuses there.
+            if ((b.nextAction == 3 || b.nextAction == 8) && r150() % 6 == 0) {
+                st.type = 150;
+                if (r150() % 2) st.count = 1;
+                row150 = true;
+            }
+            // BT-Q8-2: a melee strike of a Vampire Lord (life drain) or a Mighty Gorgon (death stare) at a type-150
+            // stack: army::doPostAttack formats the target's name before the quick-combat test (GOG 0x440d38 / 0x440d9c,
+            // 0x440feb / 0x44109c).
+            if (b.nextAction == 7 && r150() % 4 == 0) {
+                BringEnemy(r150, w, cur);
+                // At least two live stacks on the target's side: a strike that ends the battle runs doVictory, which
+                // ours refuses in this stand (no army groups) whatever the target's type.
+                int live = 0;
+                for (int32_t k = 0; k < b.stackCount[size_t(1 - cur.side)] && k < kStacksPerSide; ++k) {
+                    const BattleStack& o = b.stacks[size_t(1 - cur.side)][size_t(k)];
+                    live += o.count > 0 && !(o.info.flags & kStackGone);
+                }
+                for (int d = 0; d < 6 && live >= 2; ++d) {
+                    const std::optional<int32_t> h = AdjacentHex(st, b, st.position, d);
+                    if (!h || !OnGrid(*h) || f.cellSide[size_t(*h)] != 1 - cur.side) continue;
+                    BattleStack& t = b.stacks[size_t(1 - cur.side)][size_t(f.cellIndex[size_t(*h)])];
+                    if (t.info.flags & kStackGone) continue;
+                    st.type = r150() % 2 ? 63 : 103;  // the Vampire Lord / the Mighty Gorgon
+                    st.startCount = st.count + int32_t(1 + r150() % 5);  // lost vampires: the drain has life to give
+                    t.type = 150;
+                    b.nextActionGridIndex = *h;
+                    row150 = true;
+                    ++row150Strikes;
+                    break;
+                }
             }
             if (b.nextAction == 9) {  // the catapult (its hero's Ballistics) at a wall target
                 st.type = 0x91;
@@ -466,6 +538,24 @@ TEST(Diff_CombatLoop) {
                 ++lateMoves;
             }
         }
+        // OORR3-1 (its own stream): a peer's CCombatMainMsg is copied into m_nextAction* unchecked, so a non-original
+        // client can order a move to a hex outside 0..186 (army::simpleMove GOG 0x445950: the targets cleared, then
+        // `jl` / `cmp edi,0BBh` -> block 0x44596f returns 0): a Walk to 187, -1 or 500, or a move-then-attack whose
+        // move hex (+0x40) is 187 or 500 and whose attack hex is a random one.
+        if (op == 2 && !row150 && roff() % 10 == 0) {
+            static const int32_t kOffHexes[] = {187, -1, 500, -2, 0x7fffffff};
+            if (roff() % 2) {
+                b.nextAction = 2;
+                b.nextActionExtra = -1;
+                b.nextActionGridIndex = kOffHexes[roff() % 5];
+                ++offWalks;
+            } else {
+                b.nextAction = 6;
+                b.nextActionExtra = roff() % 2 ? 187 : 500;
+                b.nextActionGridIndex = int32_t(roff() % kHexCount);
+                ++offWalkAttacks;
+            }
+        }
         // cov23: a late action's battle has the army groups (doVictory's updateArmyGroup reads them without a null
         // test, so ours refuses the end without them): its end runs on both sides (processNextAction 0x478fbb /
         // 0x478fc8). The draws stay as they were.
@@ -576,6 +666,14 @@ TEST(Diff_CombatLoop) {
                     gone.count = 0;
                     gone.info.flags |= kStackGone;
                 }
+        std::mt19937 rf(uint32_t(it) * 7841u + 0x79deu);
+        const bool fidgets = rf() % 4 == 0;
+        if (fidgets) {
+            ++fidgetBattles;
+            for (auto& side : b.stacks)
+                for (BattleStack& st : side)
+                    if (rf() % 3 == 0) st.animation = h3::combat::kSeqFidget;
+        }
         WriteWorld(s, w);
         TownBuildings defendingTown;
         if (f.hasTown) {
@@ -639,6 +737,7 @@ TEST(Diff_CombatLoop) {
         for (int k = 0; k < kHexCount * 0x1e; ++k) cells[k] = uint8_t(r());
         for (int k = 0; k < 256; ++k) moat[k] = uint8_t(r() % 2);
         World ours = w;
+        if (fidgets) ours.b.view = &fidgetView;
         ours.b.autoCombat = autoCombat;
         ours.b.options = options;
         CombatContext c = s.Context(ours.b.field, mapKind);
@@ -711,15 +810,52 @@ TEST(Diff_CombatLoop) {
             } else {
                 o = CombatMain(ours.b, in, c, rng, &tr);
             }
+            int32_t imageResult = 1;
+            bool imageDone = false;
+            std::optional<BattleResult> finished;
+            bool finishedRan = false;
+            if (row150 && op == 2) {  // BT-Q8-2: the image under the fault guard; ours refuses where it faults
+                ref::CallCdecl<void>(ca::kSrand, state);
+                uint8_t m[0x20] = {};
+                const uint32_t fault = throwcatch::CallGuarded(
+                    [&] { imageResult = ref::CallThis<int32_t>(kNextAction, Vp(s.cm), Vp(m), int32_t(0)); });
+                ++row150Cases;
+                row150Faults += fault != 0;
+                // A retreat or a surrender (the action changed after the type was set) ends the battle inside
+                // processNextAction: checkWin's doVictory names the casualties. Ours does that in FinishBattle (run
+                // here only when the image faulted: otherwise its refusals, the stand's missing army groups among
+                // them, count as the end refusals below).
+                const std::string where = h3::refusal::FirstText();
+                bool oursRefused = !o;
+                if (fault && o && *o == LoopStep::Over) {
+                    ++over;
+                    finished = FinishBattle(ours.b, end, c);
+                    finishedRan = true;
+                    oursRefused = !finished;
+                }
+                // Where the image faults ours refuses. Where it ran on and ours refused, ours' processNextAction ran on
+                // into the next stack's AI turn and the auto-resolve, whose refusals in this stand (slots, army
+                // groups) have nothing to do with the type: counted as refused, not compared.
+                row150StandEnds += !fault && oursRefused;
+                if (fault)
+                    result.Check(oursRefused, "it " + Str(it) + " type 150 action " + Str(action) + ": image fault " +
+                                 Str(int(fault != 0)) + ", ours refused " + Str(int(oursRefused)) + " (" +
+                                 where + ")");
+                if (fault || oursRefused) {
+                    ++refused;
+                    break;  // the image's state after its fault is not compared
+                }
+                imageDone = true;
+            }
             if (!o) {
                 berserkRefused += lateBerserk && step == 0;
                 ++refused;
                 ++refusedBy[op];
                 refusedFirst += step == 0;
+                fidgetRefused += fidgets && step == 0;
                 break;
             }
-            std::optional<BattleResult> finished;
-            if (*o == LoopStep::Over) {
+            if (*o == LoopStep::Over && !finishedRan) {
                 ++over;
                 finished = FinishBattle(ours.b, end, c);
                 if (!finished) {
@@ -727,7 +863,7 @@ TEST(Diff_CombatLoop) {
                     break;
                 }
             }
-            ref::CallCdecl<void>(ca::kSrand, state);
+            if (!imageDone) ref::CallCdecl<void>(ca::kSrand, state);
             if (!turn.inputs.empty()) {
                 *goSoloG = 0;
                 human_stand::ReplayHumanTurn(s, turn);
@@ -736,7 +872,7 @@ TEST(Diff_CombatLoop) {
             uint8_t msg[0x20] = {};
             int32_t i = 1;
             if (op == 0) ref::CallThis<void>(kResetRound, Vp(s.cm));
-            else if (op == 2) i = ref::CallThis<int32_t>(kNextAction, Vp(s.cm), Vp(msg), int32_t(0));
+            else if (op == 2) i = imageDone ? imageResult : ref::CallThis<int32_t>(kNextAction, Vp(s.cm), Vp(msg), int32_t(0));
             else if (!turn.endPlacement) i = ref::CallThis<int32_t>(kMain, Vp(s.cm), Vp(msg));
             if (lateBerserk && step == 0) {
                 ++berserkSteps;
@@ -754,7 +890,7 @@ TEST(Diff_CombatLoop) {
             }
             // The times the image read: resetCycleTimers (ours ran with now 0) and the stacks it created.
             const uint32_t imageNow = U32At(s.cm + 0x53fc);
-            if (tr.cycleTimers) ours.b.heroFidgetTime = {imageNow, U32At(s.cm + 0x5400)};
+            if (tr.cycleTimers || ours.b.heroFidgetTime[0] == kNowSentinel) ours.b.heroFidgetTime = {imageNow, U32At(s.cm + 0x5400)};
             for (int sd = 0; sd < 2; ++sd)
                 for (int k = 0; k < kStacksPerSide; ++k) {
                     BattleStack& st = ours.b.stacks[size_t(sd)][size_t(k)];
@@ -848,16 +984,29 @@ TEST(Diff_CombatLoop) {
     *mouseSlot = savedEnd[2];
     *seedG = savedEnd[3];
     Put32(At<uint8_t>(ref::Addr{0x6977d4, 0x6967f4}), savedEnd[4]);
+    std::memcpy(combatOptions, savedOptions.data(), savedOptions.size());
     s.Game()[kGameDifficulty] = savedDifficulty;
     std::memcpy(s.Game() + kVictory, savedGame.data(), savedGame.size());
     Put32(s.Game() + kTowns, savedTowns);
     std::printf("  resetRound with spell obstacles %d (removed %d), expiring clones %d, actions after round 30 %d\n",
                 obstacleRounds, obstaclesRemoved, clonesExpiring, lateActions);
+    std::printf("  battles hidden with fidgeting stacks %d (stopped by a reset in the image %d, refused at the first step "
+                "%d)\n", fidgetBattles, g_extents, fidgetRefused);
+    // The stand refuses a part of the first steps (slots, army groups): not more of these than of the others.
+    CHECK(g_extents > 20 && fidgetRefused * test::Cases(1600) * 2 < refusedFirst * fidgetBattles * 3);
     std::printf("  cov25: late moves %d\n", lateMoves);
+    std::printf("  OORR3-1: given moves to a hex outside 0..186 %d, move-then-attacks with such a move hex %d\n", offWalks,
+                offWalkAttacks);
+    CHECK(offWalks > 0 && offWalkAttacks > 0);
     std::printf("  uitest19: main steps with the other side gone %d, berserked stacks after round 30 %d (first steps "
                 "%d, ended after goBerserk %d, refused %d)\n", mainEnds, lateBerserks, berserkSteps, berserkEnds, berserkRefused);
     std::printf("  waits / defends / catapult shots of a type past the table (cov23) %d, retreats or surrenders under the "
                 "Shackles of War %d\n", pastTable, shackled);
+    std::printf("  catapult turns against walls above 100 hit points (OU-3) %d\n", strongWallTurns);
+    CHECK(strongWallTurns > 0);
+    std::printf("  waits / defends / strikes (%d) with a type-150 stack (BT-Q8-2) %d, the image faulted %d (ours refused "
+                "alike), ours refused later (not compared) %d\n", row150Strikes, row150Cases, row150Faults, row150StandEnds);
+    CHECK(row150Faults > 0);
     std::printf("  steps %d (resetRound %d, given actions %d, battles %d, longest %d), over %d, refused %d\n", steps,
                 resets, explicitActions, battles, longest, over, refused);
     std::printf("  with army groups %d; battles ended %d (refused at the end %d); arrow tower turns %d; demons raised "

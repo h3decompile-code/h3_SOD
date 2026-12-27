@@ -5,17 +5,18 @@
 // playerData of 0x168 bytes laid over the game object at game +0x20ad0 + p * 0x168 with no check. Its fields are then
 // the bytes of whatever lies there.
 //
-// The model: the record's bytes are read and written through the fields of our state that own those bytes in the
-// exe's layout. Covered are the 156 hero records (game +0x21620 + i * 0x492, game::HeroToBytes / HeroFromBytes): players
-// 9..514 lie entirely over them, player 8 from its +0x10 on (its first 16 bytes are the m_towns vector at +0x21610).
-// Every other byte - the m_towns vector's allocator and heap pointers, a hero's biography (a VC6 std::string with a heap
-// pointer), the world map and the fields before the players (players -1 and below) - is unknown here: a read or write
-// of it is refused (nullopt / false) and the caller refuses the step. The players 0..7 are not overlaid (their records
+// The model: the record's bytes are the game object's bytes at game +0x20ad0 + p * 0x168 as map::GameMemory holds them
+// (game_memory.h): players 9..514 lie entirely over the 156 hero records, player 8 from its +0x10 on (its first 16
+// bytes are the m_towns vector at +0x21610); players -1..-10 lie over the world map's vectors (heap pointers); players
+// -11 and below over mapInfo, the setup, the game's calendar and flags and the hero setups. A byte GameMemory does not
+// hold is refused (nullopt / false) and the caller refuses the step. The players 0..7 are not overlaid (their records
 // are the model's PlayerState and play::GameState::rest).
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
+#include "h3/game/hero_artifacts.h"
 #include "h3/map/newmap.h"
 #include "h3/map/player_record.h"  // kPlayerRecordSize (playerData)
 
@@ -38,6 +39,7 @@ constexpr uint32_t kResources = kShipyards + 0x10;  // m_resources[7] (int) at +
 constexpr uint32_t kName = 0xcc;            // m_name[21]: read to its NUL with no bound
 constexpr uint32_t kLocal = 0xe1;           // m_isLocal
 constexpr uint32_t kHuman = 0xe2;           // m_isHuman
+constexpr uint32_t kCombinations = 0xe8;    // m_assembledCombinations (std::bitset<12>, one dword)
 }  // namespace player_field
 
 inline bool IsOverlaid(int32_t p) { return p < 0 || p >= kPlayerCount; }
@@ -66,12 +68,19 @@ public:
     std::optional<bool> LocalHuman() const;
 
 private:
-    // The hero record and its offset holding the game object's byte at the record's offset off; false when no
-    // modelled field holds it.
-    bool Locate(uint32_t off, size_t& hero, uint32_t& at) const;
     NewMapGame& g_;
     int32_t player_;
     int64_t base_;  // the record's offset in the game object
 };
+
+// hero::offerCombinationArtifactAssembly (GOG 0x4dc100) with the owner's bits taken as the original takes them:
+// `&g_game->m_players[m_owner]` with m_owner sign-extended (movsx) and no check, the bitset at +0xe8. Owners 0..7 use
+// the model's PlayerState; any other owner the overlaid record's dword (OverlaidPlayer), read before anything changes
+// and written back where the original writes it: before the assembly prompt (so an assembly that rewrites the same
+// bytes - an owner whose record lies over the hero's own - comes after it), or at the end when no prompt was shown and
+// the value changed (the comboType arm stores an unchanged dword: nothing to write). A dword not held (the world map's
+// heap vectors of owners -1..-10, the m_towns words of owner 8) refuses before any change (game::kOfferNotReproduced).
+int OfferOwnerCombinationAssembly(NewMapGame& g, game::HeroState& h, int slot, const std::function<bool(int32_t)>& ask,
+                                  const game::HeroTables& t, const game::HeroWorld& hw);
 
 }  // namespace h3::map

@@ -5,7 +5,10 @@
 #include "h3/adv/adv_ids.h"
 #include "h3/map/newmap_tail.h"
 #include "h3/res/gzip.h"
+#include "h3/mod/hd_sod.h"
+#include "h3/mod/options.h"
 #include "h3/save/save_read.h"
+#include "h3/save/sodsp_save.h"
 
 namespace h3::save {
 
@@ -56,6 +59,11 @@ public:
     Shipyards(SaveGameState& s, LoadContext& c) : s_(s), c_(c), m_(s.map.body) {}
 
     int Run() {
+        // The loop counters are type_point's signed 10-bit x and y (GOG 0x4bcbc2..0x4bcbfb: shl 6 / movsx / sar 6):
+        // at a map size of 512 or more 511 + 1 wraps to -512, the loop never ends and reads cells before the array
+        // (getCell(-512, 0, 0) first; a garbage HERO/BOAT cell then writes through restoreCell). GF-IO-22.
+        constexpr int32_t kPointCoordWrap = 512;  // type_point's 10-bit signed coordinate: 511 + 1 wraps
+        if (c_.mapWidth >= kPointCoordWrap || c_.mapHeight >= kPointCoordWrap) return kNotReproduced;
         for (auto& v : c_.shipyards) v.clear();
         for (int32_t z = 0; z < m_.underground + 1; ++z)
             for (int32_t y = 0; y < c_.mapWidth; ++y)
@@ -71,7 +79,9 @@ public:
                         heroId = h.id;
                         hero = Obscuring{h.x, h.y, h.z, &h.isVisible, &h.mixedPosition, nullptr, &h.objectTypeUnder,
                                          &h.objectBelowFlag, &h.objectBelowSetup};
-                        if (Restore(*hero) != 0) return kNotReproduced;
+                        const int offMap = RestoreHeroOffMap(*hero, *cell);
+                        if (offMap == kNotReproduced) return kNotReproduced;
+                        if (offMap != 0 && Restore(*hero) != 0) return kNotReproduced;
                     }
                     if (cell->objectType == kBoatCell) {
                         if (cell->setup >= s_.map.objects.boats.size()) return kNotReproduced;
@@ -80,8 +90,12 @@ public:
                                          &b.cellObjectType, &b.cellEntrance, &b.cellSetup};
                         if (Restore(*boat) != 0) return kNotReproduced;
                     }
-                    if (cell->objectType == kShipyardCell && (cell->flags & adv::cell_flag::kTrigger) && int8_t(cell->setup) >= 0)
+                    if (cell->objectType == kShipyardCell && (cell->flags & adv::cell_flag::kTrigger) && int8_t(cell->setup) >= 0) {
+                        // m_players[owner].m_shipyards.push_back unchecked (GOG 0x4bcb30): an owner byte 8..127 (a
+                        // hacked save) pushes into the game object past the eight players (GF-GAME-12).
+                        if (size_t(int8_t(cell->setup)) >= c_.shipyards.size()) return kNotReproduced;
                         c_.shipyards[size_t(int8_t(cell->setup))].push_back(MakePoint(x, y, z));
+                    }
                     // Put back in this order, by the objects taken off (the hero's id, the boat's index).
                     if (hero && Obscure(*hero, kHeroCell, heroId) != 0) return kNotReproduced;
                     if (boat && Obscure(*boat, kBoatCell, boat->boat->index) != 0) return kNotReproduced;
@@ -103,9 +117,33 @@ private:
         s_.towns[*o.setup].visitingHero = hero;
         return 0;
     }
+    // HD.SoD's LoHook 0x4bc92b on the hero's restoreCell call (handler 0x01048370, sodShipyardsOffMap): a hero whose
+    // saved location is outside the map is taken off without touching that location - m_valid = 0 (whatever it was)
+    // and this loop's cell gets the saved object, entrance bit and data; a town (98) under it with data != -1 loses
+    // its visitor whatever the entrance bit. 1: not in force or inside the map (the call runs), 0: done instead.
+    int RestoreHeroOffMap(Obscuring& o, map::MapCell& cell) {
+        if (!mod::Current().hd.sodShipyardsOffMap) return 1;
+        const uint32_t p = o.Position();
+        const int32_t x = PointX(p), y = PointY(p), z = PointZ(p);
+        if (x >= 0 && x < m_.size && y >= 0 && y < m_.size && z >= 0 && z <= int8_t(m_.underground)) return 1;
+        mod::NoteChange("HD.SoD: setupShipyards' hero outside the map");
+        *o.active = 0;
+        cell.objectType = *o.type;
+        cell.flags = uint16_t((cell.flags & ~adv::cell_flag::kTrigger) | (*o.entrance & 1) << adv::cell_flag::kTriggerShift);
+        cell.setup = *o.setup;
+        if (*o.type == kTownCell && int32_t(*o.setup) != -1) {
+            // towns[data].visitingHero = -1 unchecked: an index past the towns writes the heap.
+            if (*o.setup >= s_.towns.size()) return kNotReproduced;
+            s_.towns[*o.setup].visitingHero = -1;
+        }
+        return 0;
+    }
     // type_obscuring_object::restoreCell: the cell at the packed position gets back what the object saved.
     int Restore(Obscuring& o) {
+        // Inlined here: type_obscuring_object::restoreCell GOG 0x4d76e0.
         if (!*o.active) return 0;
+        // HD.SoD's guard 0x4d7950: nothing at a location outside the map.
+        if (mod::HdCellOutside(PointX(o.Position()), PointY(o.Position()), PointZ(o.Position()), m_)) return 0;
         *o.active = 0;
         map::MapCell* c = Cell(o.Position());
         if (!c) return kNotReproduced;
@@ -116,7 +154,9 @@ private:
     }
     // type_obscuring_object::obscureCell(type, id): the object covers the cell at (x, y, z) again.
     int Obscure(Obscuring& o, int32_t type, int32_t id) {
+        // Inlined here: type_obscuring_object::obscureCell GOG 0x4d75d0.
         if (*o.active) return 0;
+        if (mod::HdCellOutside(o.x, o.y, o.z, m_)) return 0;  // HD.SoD's guard 0x4d7840
         o.SetPosition(MakePoint(o.x, o.y, o.z));
         *o.active = 1;
         map::MapCell* c = Cell(o.Position());
@@ -147,27 +187,41 @@ int LoadGame(const uint8_t* data, size_t size, SaveGameState& s, LoadContext& ct
     ctx.read.questTexts = ctx.questTexts;
     ctx.read.forcedBinkLow = ctx.forcedBinkLow;
     ctx.read.legacyCampaignHero = ctx.legacyCampaignHero;
+    ctx.read.legacyScenarioWords = ctx.legacyScenarioWords;
     ctx.read.tables = ctx.tables;
     ctx.read.rus = ctx.rus;
     ctx.read.streamErrorAt = ctx.streamErrorAt;
+    // Inlined here: SGameSetupOptions::SGameSetupOptions GOG 0x45ac20 (m_handicap zeroed: ReadSetupOptions).
+    // Inlined here: generator::generator GOG 0x4b8550 (loadObjectVector's resize): defaults that
+    // generator::load overwrites field by field; a short read fails the whole load.
+    // Inlined here: town::town GOG 0x5bde80 (the towns' resize: defaults ReadTown overwrites)
+    // Inlined here: SCampaign::SCampaign GOG 0x489500 (the stack header's campaign: CampaignInfo{} in the header read)
     const int rr = LoadSavedGameData(data, size, s, ctx.read, &ctx.error);
     ctx.version = ctx.read.version;
-    if (rr != 0) return rr;
-    // The header's human flags go to [0x69fe00]; playersInfo +0xE2 keeps its value.
+    ctx.headerApplied = rr != kNotReproduced && !ctx.read.headerFailed;
+    // SoD_SP's hooks inside game::load (the header's 0x1f, its event): in force once their reads ran.
+    if (mod::SodSpLoaded() && ctx.headerApplied) SodSpAfterLoad(s);
+    // The loaded events are the live game's list now: the events SoD_SP's save hook changed in the earlier game are
+    // gone with it (mod::SodSpSession::liveEvents models them for the state ours saves from).
+    if (mod::SodSpLoaded()) mod::SodSpNewLiveGame(mod::SodSpSessionState());
+    // The header's human flags go to [0x69fe00] (applySavedGameHeader: also before a later read fails, GF-IO-27);
+    // playersInfo +0xE2 keeps its value (the header's read put them there, loadPlayerData does not write it).
     for (size_t p = 0; p < game::kPlayerCount; ++p) {
-        ctx.humanFlags[p] = ctx.read.humanFlags[p];
+        if (ctx.headerApplied) ctx.humanFlags[p] = ctx.read.humanFlags[p];
         s.players[p].raw[0xe2] = ctx.previousHuman[p];
     }
+    if (rr != 0) return rr;
     ctx.mapWidth = ctx.mapHeight = s.mapInfo.Size();
 
     // After the records: the player globals, setupShipyards, isLocalHuman, setupAdjacentMons, aiExamineMap.
-    // (game::clearEventRecords GOG 0x49d630: LoadSavedGameData replaces the records; game::setupShipyards GOG 0x4bcb30:
-    // the Shipyards pass below.)
+    // game::clearEventRecords GOG 0x49d630 runs in LoadSavedGameData right after the header (GF-IO-27).
+    // Inlined here: game::setupShipyards GOG 0x4bcb30 (the Shipyards pass below).
     const int32_t cur = s.currentPlayer;
     ctx.currentPlayerMask = uint8_t(1u << (cur & 0x1f));
     if (ctx.g69959c == 0) ctx.viewPlayer = cur;
     if (Shipyards(s, ctx).Run() != 0) return Stop(ctx, "setupShipyards");
     ctx.viewPlayerMask = uint8_t(1u << (ctx.viewPlayer & 0x1f));
+    // Inlined here: game::isLocalHuman GOG 0x4ce970 (the bounds test, then playerData::isLocalHuman's two flags)
     ctx.localHuman = cur >= 0 && cur < game::kPlayerCount && s.players[size_t(cur)].raw[0xe2] != 0 && s.players[size_t(cur)].raw[0xe1] != 0;
 
     map::AdjacentMonsterContext ac;

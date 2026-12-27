@@ -73,11 +73,31 @@ const std::vector<MethodInfo> kMethods = {
      "waits for input, the open windows (class, position, size) and the input steps still queued.",
      kNoParams},
     {"ui.screenshot", MethodKind::kQuery,
-     "The presented frame (800x600) written to a file as PNG or BMP (by the extension, or 'format').",
+     "The presented frame (the screen's size, 800x600 by default) written to a file as PNG or BMP (by the extension, or 'format').",
      R"J({"type":"object","properties":{
  "path":{"type":"string","description":"the output file (absolute path, .png or .bmp)"},
- "format":{"type":"string","enum":["png","bmp"],"description":"overrides the extension"}},
+ "format":{"type":"string","enum":["png","bmp"],"description":"overrides the extension"},
+ "output":{"type":"boolean","description":"the picture as the graphics card gives it to the window (enlarged and smoothed; Direct3D 11 output only)"}},
  "required":["path"],"additionalProperties":false})J"},
+    {"ui.record", MethodKind::kQuery,
+     "Writes every frame the game shows from now on that differs from the one before into a folder that exists, as "
+     "f00000.bmp, f00001.bmp, ... (what flashes between two screenshots); an empty folder name stops and says how many "
+     "were written.",
+     R"J({"type":"object","properties":{
+ "folder":{"type":"string","description":"the folder (absolute path); empty: stop"}},
+ "required":["folder"],"additionalProperties":false})J"},
+    {"replay.branches", MethodKind::kQuery,
+     "The recording of the running game: the ends of its tree of saves (an attempt that was loaded over is such an end), each with the "
+     "save's id, name, day, date (seconds since 1970), the actions from the start, the bytes only it takes, and whether the game goes on from it.",
+     kNoParams},
+    {"replay.clean", MethodKind::kCommand,
+     "Takes attempts out of the running game's recording: 'remove' names ends of the tree by their ids (replay.branches), or 'keep' the "
+     "saves whose ways are all that stays; what is being played now always stays. Without dryRun false it only says what would go. Saved "
+     "games (.GM1) are never touched. An end another save depends on is refused.",
+     R"J({"type":"object","properties":{
+ "remove":{"type":"array","items":{"type":"integer"},"maxItems":1000},
+ "keep":{"type":"array","items":{"type":"integer"},"maxItems":1000},
+ "dryRun":{"type":"boolean","description":"default true"}},"additionalProperties":false})J"},
     {"events.poll", MethodKind::kQuery,
      "The game events after sequence number 'since' (turn started, day started, battle started / ended, dialog "
      "opened, window opened / closed, phase changed, game started / ended). The answer's 'next' is the 'since' of "
@@ -87,21 +107,27 @@ const std::vector<MethodInfo> kMethods = {
  "max":{"type":"integer","minimum":1,"maximum":1000,"description":"at most this many events (default 100)"}},
  "additionalProperties":false})J"},
     {"input.click", MethodKind::kCommand,
-     "A mouse click at a screen point (800x600 coordinates), as a player's click: queued and given to the game when "
+     "A mouse click at a screen point (coordinates of the presented frame), as a player's click: queued and given to the game when "
      "it has taken the earlier input.",
      R"J({"type":"object","properties":{
- "x":{"type":"integer","minimum":0,"maximum":799},"y":{"type":"integer","minimum":0,"maximum":599},
- "button":{"type":"string","enum":["left","right"],"description":"default left"}},
+ "x":{"type":"integer","minimum":0,"maximum":3999},"y":{"type":"integer","minimum":0,"maximum":3999},
+ "button":{"type":"string","enum":["left","right"],"description":"default left"},
+ "press":{"type":"string","enum":["click","double","down","up"],"description":"double: the left button twice, as a double click of the mouse; right button only: down keeps it held (a quick view stays up) until up; default click"}},
  "required":["x","y"],"additionalProperties":false})J"},
     {"input.move", MethodKind::kCommand, "The mouse moved to a screen point (queued like a click).",
      R"J({"type":"object","properties":{
- "x":{"type":"integer","minimum":0,"maximum":799},"y":{"type":"integer","minimum":0,"maximum":599}},
+ "x":{"type":"integer","minimum":0,"maximum":3999},"y":{"type":"integer","minimum":0,"maximum":3999}},
  "required":["x","y"],"additionalProperties":false})J"},
     {"input.key", MethodKind::kCommand,
      "A key pressed and released, as a player's key: a scan code (e.g. 0x1c Enter, 0x01 Esc, 0x12 E) or a name "
-     "(a letter, a digit, enter, esc, space, tab, backspace, up, down, left, right, f1..f10).",
+     "(a letter, a digit, enter, esc, space, tab, backspace, up, down, left, right, f1..f12).",
      R"J({"type":"object","properties":{
  "key":{"description":"scan code (integer) or key name (string)"}},"required":["key"],"additionalProperties":false})J"},
+    {"input.hold", MethodKind::kCommand,
+     "Keys held down from now on, until the next input.hold (queued like a click): shift, ctrl, alt and at most one "
+     "letter; an empty list lets them go. The clicks and keys after it come with them held.",
+     R"J({"type":"object","properties":{"keys":{"type":"array","items":{"type":"string"},"maxItems":4}},
+ "required":["keys"],"additionalProperties":false})J"},
     {"input.wait", MethodKind::kCommand,
      "A pause in the queued input (milliseconds): the next queued step waits this long.",
      R"J({"type":"object","properties":{"ms":{"type":"integer","minimum":0,"maximum":60000}},
@@ -115,6 +141,88 @@ const std::vector<MethodInfo> kMethods = {
      "may ask to confirm (heroes can still move): answer with input.key enter. Only on the adventure screen while it "
      "waits for input.",
      kNoParams},
+    // --- the AI player's methods (play_control.h): "look" reads, "play" gives orders through the input ---
+    {"look.state", MethodKind::kQuery,
+     "The game in short: what it waits for ('ready': map, battle, battle_target, window, busy), the day, the local "
+     "player's resources, heroes and towns.", kNoParams},
+    {"look.window", MethodKind::kQuery,
+     "The front window's widgets: id (for play.click), kind, text, help, rectangle, disabled, on (a check box). The plain "
+     "pictures only with 'all'.",
+     R"J({"type":"object","properties":{"all":{"type":"boolean"}},"additionalProperties":false})J"},
+    {"look.battle", MethodKind::kQuery,
+     "The battle on the screen: both sides' stacks (id a letter, A.. the attacker's, a.. the defender's), the field's "
+     "17 x 11 hexes as text (hex = row * 17 + column), the order of the coming moves ('|' a new round), the acting "
+     "hero's combat spells.", kNoParams},
+    {"look.battle_orders", MethodKind::kQuery,
+     "What a stack can do: the hexes it can move to, its targets with the damage and the kills the hint shows, the "
+     "answer's damage, the hexes an attack can come from. The acting stack, or 'stack' (any letter of look.battle, "
+     "the enemy's too: as if it were its turn now).",
+     R"J({"type":"object","properties":{"stack":{"type":"string"}},"additionalProperties":false})J"},
+    {"look.battle_search", MethodKind::kQuery,
+     "Thinks 'ms' about the acting stack's order: copies of the battle played on by the rules, the enemy by the "
+     "original's computer, the dice from 'seed' and not the game's. 'spells': what the hero may cast, down to "
+     "'manaFloor' points; 'casts', 'moves': the only hexes to aim and move at; 'loss': how bad losses are; 'weights' and 'start': per stack of ours "
+     "a unit's worth and the count at the start; 'computer': how often the computer plays for us in the rest. 'place': per stack of ours the cell it starts at in the copies (-1: its own); 'hold': the rest is played standing still (1) or waiting first and striking out from there (2). 'plan': the burning tactic (battle_lab.h) judged by 'plays' plays; 'then': 1: past the plan the computer plays for us; 'own': 1: the computer's choice is not offered as an order. 'next': 'states' counts the stacks at the plays' end, which is our next turn (1) or after 'rounds' (2). "
+     "plays.",
+     R"J({"type":"object","properties":{"ms":{"type":"integer"},"seed":{"type":"integer"},"spells":{"type":"array","items":{"type":"integer"}},"manaFloor":{"type":"integer"},"casts":{"type":"array","items":{"type":"integer"}},"moves":{"type":"array","items":{"type":"integer"}},"plan":{"type":"array","items":{"type":"integer"}},"plays":{"type":"integer"},"loss":{"type":"number"},"weights":{"type":"array","items":{"type":"number"}},"start":{"type":"array","items":{"type":"integer"}},"computer":{"type":"number"},"rounds":{"type":"integer"},"explore":{"type":"number"},"place":{"type":"array","items":{"type":"integer"}},"hold":{"type":"integer"},"next":{"type":"integer"},"own":{"type":"integer"},"then":{"type":"integer"}},"additionalProperties":false})J"},
+    {"look.objects", MethodKind::kQuery,
+     "The map's objects at their entrances in a rectangle, with what the map's data say of them (guards, contents, "
+     "texts, quests). With 'maxCost' only those the selected hero reaches for that many movement points, with their "
+     "cost.",
+     R"J({"type":"object","properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},
+ "z":{"type":"integer","minimum":0,"maximum":1},"w":{"type":"integer","minimum":1},"h":{"type":"integer","minimum":1},
+ "type":{"type":"integer"},"maxCost":{"type":"integer","minimum":0},"max":{"type":"integer","minimum":1}},
+ "additionalProperties":false})J"},
+    {"look.path", MethodKind::kQuery,
+     "The selected hero's way to a cell: its cost, the days (0: today) and the cells.",
+     R"J({"type":"object","properties":{"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},
+ "z":{"type":"integer","minimum":0,"maximum":1}},"required":["x","y","z"],"additionalProperties":false})J"},
+    {"look.texts", MethodKind::kQuery, "The map's description, its timed events and its rumours.", kNoParams},
+    {"play.result", MethodKind::kQuery,
+     "How an action went: 'running', or 'done', 'no_effect' (nothing the player sees changed), 'failed' with the "
+     "reason, 'timeout'; with what changed and what the game said meanwhile.",
+     R"J({"type":"object","properties":{"action":{"type":"integer"}},"required":["action"],
+ "additionalProperties":false})J"},
+    {"play.select", MethodKind::kCommand, "Selects one of the player's heroes in the list. Answers {action}.",
+     R"J({"type":"object","properties":{"why":{"type":"string"},"hero":{"type":"integer","minimum":0}},"required":["hero"],
+ "additionalProperties":false})J"},
+    {"play.go", MethodKind::kCommand,
+     "Sends a hero (the selected one, or 'hero') to a cell with the mouse. It stops where the way ends today, at an "
+     "event or before a fight; the result says where it stands. Answers {action}.",
+     R"J({"type":"object","properties":{"why":{"type":"string"},"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},
+ "z":{"type":"integer","minimum":0,"maximum":1},"hero":{"type":"integer","minimum":0}},"required":["x","y","z"],
+ "additionalProperties":false})J"},
+    {"play.click", MethodKind::kCommand,
+     "A click on a widget of the front window by its id (look.window), or at a point of its canvas. Answers {action}.",
+     R"J({"type":"object","properties":{"why":{"type":"string"},"widget":{"type":"integer"},"x":{"type":"integer"},"y":{"type":"integer"},
+ "right":{"type":"boolean"}},"additionalProperties":false})J"},
+    {"play.answer", MethodKind::kCommand,
+     "A dialog's button: yes (or OK), or no (or cancel). Answers {action}.",
+     R"J({"type":"object","properties":{"why":{"type":"string"},"yes":{"type":"boolean"}},"required":["yes"],"additionalProperties":false})J"},
+    {"play.key", MethodKind::kCommand, "A key (as input.key), with its effect reported. Answers {action}.",
+     R"J({"type":"object","properties":{
+ "why":{"type":"string"},"key":{"description":"scan code (integer) or key name (string)"}},"required":["key"],"additionalProperties":false})J"},
+    {"play.exchange", MethodKind::kCommand,
+     "In a town with a hero in the garrison and another at the gates: opens the window of their meeting (the key E, our mod's "
+     "\"Heroes' exchange in towns\"), where they exchange troops, artifacts and war machines by play.click. Escape closes it. "
+     "Refused with the reason when it cannot be. Answers {action}.",
+     R"J({"type":"object","properties":{"why":{"type":"string"}},"additionalProperties":false})J"},
+    {"play.end_turn", MethodKind::kCommand,
+     "Ends the turn (the End Turn key) and waits until the player is asked something again: a question, a battle, the "
+     "next turn. Answers {action}.", R"J({"type":"object","properties":{"why":{"type":"string"}},"additionalProperties":false})J"},
+    {"play.battle", MethodKind::kCommand,
+     "An order in the battle: move {hex}; attack {hex, from}; shoot, heal, bombard, creature_spell {hex}; cast {spell, "
+     "hex, hex2 for the second target}; wait; defend; auto {rounds, or to the end}; end_tactics; retreat; surrender. "
+     "Refused when a click there would do something else. Answers {action}.",
+     R"J({"type":"object","properties":{"why":{"type":"string"},"order":{"type":"string","enum":["move","attack","shoot","heal","bombard",
+ "creature_spell","cast","wait","defend","auto","end_tactics","retreat","surrender"]},
+ "hex":{"type":"integer","minimum":0,"maximum":186},"from":{"type":"integer","minimum":0,"maximum":186},
+ "hex2":{"type":"integer","minimum":0,"maximum":186},"spell":{"type":"integer","minimum":0},
+ "rounds":{"type":"integer","minimum":1}},"required":["order"],"additionalProperties":false})J"},
+    {"play.note", MethodKind::kCommand,
+     "A thought about the whole turn or battle, written into the game's recording (--record). Every other play.* order "
+     "takes 'why', the player's reason, which is written beside the order.",
+     R"J({"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false})J"},
     {"app.quit", MethodKind::kCommand, "Closes h3_game at once (no save, no question), as the script's quit.",
      kNoParams},
 };

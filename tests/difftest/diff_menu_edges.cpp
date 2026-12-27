@@ -19,6 +19,7 @@
 #include "difftest/app_dialog_probe.h"
 #include "difftest/ref_image.h"
 #include "difftest/ui_stand.h"
+#include "difftest/rng_trace.h"
 #include "h3/ui/input.h"
 #include "h3/ui/normal_dialog.h"
 #include "h3/ui/widgets.h"
@@ -38,6 +39,7 @@ constexpr uint32_t kDialogDeadline = 0x697784, kRemoteOn = 0x69954c, kDPlay = 0x
 constexpr uint32_t kSelection = 0x6993d4, kNormalDialogStart = 0x699588, kAdvManager = 0x699268, kDialogReturn = 0x38;  // +g_windowManager
 }  // namespace g
 constexpr ref::Addr kSrand = {0x61841f, 0x6174af};  // cdecl srand(seed)
+constexpr ref::Addr kRand = {0x61842c, 0x6174bc};    // cdecl rand()
 
 int Between(std::mt19937& rng, int lo, int hi) { return lo + int(rng() % uint32_t(hi - lo + 1)); }
 
@@ -414,7 +416,7 @@ TEST(Diff_MenuEdges_NormalDialogHandler) {
                                           static_cast<void*>(&r));
         app::NormalDialogHandlerProbe::Set(a, type, deadline, start, selection);
         a.wm->dialogReturn = sentinel;
-        std::srand(seed);
+        a.state.game.rng.Seed(seed);  // exitNormalDialog's choice draws the game's generator (RNG-F2)
         const int mr = viaEvent ? app::NormalDialogHandlerProbe::EventHandler(m) : app::NormalDialogHandlerProbe::Handler(m);
         df.Eq(rr, mr, "result");
         df.Eq(r.id, m.id, "msg id");
@@ -426,6 +428,8 @@ TEST(Diff_MenuEdges_NormalDialogHandler) {
         df.Eq(uistand::At<uint32_t>(g::kDialogDeadline), app::NormalDialogHandlerProbe::Deadline(a), "deadline");
         df.Eq(g_refChecks, g_ourChecks, "checkHandleNet calls");
         if (g_refChecks) df.Eq(g_refPopupArg, 1, "checkHandleNet's popup argument");
+        // The generator after the step (the choice's draw or none): the next draw on both sides.
+        df.Eq(int(rngtrace::SameRng(kRand, a.state.game.rng)), 1, "rand state after");
         netAborts += g_refChecks && g_netReceived && g_netAbort;
         ++cases;
         exits += refReturn != sentinel && m.codeX == 10 && m.codeY == 10;

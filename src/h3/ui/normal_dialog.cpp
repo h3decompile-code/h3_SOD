@@ -4,6 +4,13 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "h3/game/artifacts.h"
+#include "h3/game/heroes.h"
+#include "h3/game/spells.h"
+#include "h3/mod/number_text.h"
+#include "h3/mod/options.h"
+#include "h3/ui/hd_spell_scroll.h"
+
 namespace h3::ui {
 
 namespace {
@@ -30,6 +37,15 @@ std::string CountText(int qualifier, DialogTextSource* texts) {
     return Format(texts->PerDayFormat().c_str(), -qualifier);
 }
 
+// The name tables type_dialog_icon::set reads without a check (GOG): akArtifactTraits [[0x660b68] + (ushort)q * 0x20]
+// (144 rows in .bss, filled from artraits.txt), akSpellTraits [[0x687f58] + q * 0x88 + 0x10] (81 rows), g_colors
+// 0x6a7df8[q] (8 pointers in .bss), g_secondarySkillLevels 0x6a7570[q % 3] (q % 3 < 0 for a negative q not a multiple
+// of 3: the .bss globals before it) and akSSkillTraits [[0x67dcf0] + (q / 3 - 1) * 0x10] (28 rows in .bss). Past them
+// the image holds other runtime globals: refused. getArmyName checks 0 <= type <= 150 (g_creatureTypeLast) and gives ""
+// outside; type 150 itself reads row 150 of the 150-row traits (name pointers 8 / 10 at 0x6747c4 / 0x6747c8): refused.
+constexpr int kColorNames = 8;
+constexpr int kCreatureTypeLast = 150;
+
 // g_townBuildingSpriteNames 0x67f578.
 const char* const kBuildingSprites[9] = {"HALLCSTL.def", "HALLRAMP.def", "HALLtowr.def", "HALLINFR.def", "HALLNECR.def",
                                          "HALLDUNG.def", "HALLSTRN.def", "HALLFORT.def", "HALLelem.def"};
@@ -41,7 +57,13 @@ void DialogIcon::Set(Ui& ui, int res, int q, const res::Font& smallFont, DialogT
     qualifier = q;
     textWidth = textHeight = spriteWidth = spriteHeight = 0;
     frame = 0;
+    captionUndefined = false;
     if (resource == kResNone) return;
+    // The name reads past their tables (see kColorNames): refused before anything is measured.
+    const auto undefined = [&] {
+        captionUndefined = true;
+        text.clear();
+    };
     switch (resource) {
     case kResBuilding0: case kResBuilding0 + 1: case kResBuilding0 + 2: case kResBuilding0 + 3:
     case kResBuilding0 + 4: case kResBuilding0 + 5: case kResBuilding0 + 6: case kResBuilding0 + 7:
@@ -53,6 +75,11 @@ void DialogIcon::Set(Ui& ui, int res, int q, const res::Font& smallFont, DialogT
     case kResWood: case kResWood + 1: case kResWood + 2: case kResWood + 3: case kResWood + 4: case kResWood + 5:
     case kResGold:
         text = CountText(qualifier, texts);
+        // SoD_SP's ResourcesFormat (LoHook 0x4f55f8, handler 0x1000a7d0): commas. Not on the small gold icon.
+        if (qualifier > mod::kSodSpPlainNumber && mod::SodSpNumbers()) {
+            text = mod::SodSpCommas(qualifier);
+            mod::NoteChange("resourcesFormat");
+        }
         spriteName = "resour82.def";
         frame = resource;
         break;
@@ -62,16 +89,19 @@ void DialogIcon::Set(Ui& ui, int res, int q, const res::Font& smallFont, DialogT
         frame = kResGold;
         break;
     case kResArtifact:
+        if (static_cast<uint16_t>(qualifier) >= game::kArtifactCount) return undefined();
         text = texts->ArtifactName(static_cast<uint16_t>(qualifier));
         spriteName = "artifact.def";
         frame = static_cast<uint16_t>(qualifier);
         break;
     case kResSpell:
+        if (qualifier < 0 || qualifier >= game::kSpellCount) return undefined();
         text = texts->SpellName(qualifier);
         spriteName = "spellScr.def";
         frame = qualifier;
         break;
     case kResColor:
+        if (qualifier < 0 || qualifier >= kColorNames) return undefined();
         text = texts->ColorName(qualifier);
         spriteName = "crest58.def";
         frame = qualifier;
@@ -89,6 +119,7 @@ void DialogIcon::Set(Ui& ui, int res, int q, const res::Font& smallFont, DialogT
     case kResMonster: {
         const uint32_t count = static_cast<uint32_t>(qualifier) >> 16;
         const int creature = static_cast<uint16_t>(qualifier);
+        if (creature == kCreatureTypeLast) return undefined();  // past it getArmyName gives ""
         frame = creature + 2;
         if (count != 0)
             text = Format("%d %s", count, texts->ArmyName(creature, int(count)).c_str());
@@ -97,13 +128,18 @@ void DialogIcon::Set(Ui& ui, int res, int q, const res::Font& smallFont, DialogT
         spriteName = "twcrport.def";
         break;
     }
-    case kResSecondarySkill:
-        text = texts->SkillLevel(qualifier % 3);
+    case kResSecondarySkill: {
+        // The qualifier is (skill + 1) * 3 + level: three levels (basic, advanced, expert) per skill.
+        constexpr int kSkillLevels = 3;
+        const int level = qualifier % kSkillLevels, skill = qualifier / kSkillLevels - 1;
+        if (level < 0 || skill < 0 || skill >= game::kSecondarySkillCount) return undefined();
+        text = texts->SkillLevel(level);
         text += " ";
-        text += texts->SkillName(qualifier / 3 - 1);
+        text += texts->SkillName(skill);
         spriteName = "secsk82.def";
         frame = qualifier;
         break;
+    }
     case kResExperience:
         spriteName = "pskill.def";
         frame = 4;
@@ -134,6 +170,13 @@ void DialogIcon::Set(Ui& ui, int res, int q, const res::Font& smallFont, DialogT
     spriteWidth = static_cast<int>(image->width) + 2;
     spriteHeight = static_cast<int>(image->height) + 2;
     ui.Dispose(image);
+    // HD.UI.Ext.SpellScroll's HiHook 0x4f5540 (HD_SOD 0x0103ab80): a scroll with a spell in the high word shows it (the
+    // measures stay artifact.def's: HD writes the name after the original).
+    if (mod::Current().hd.spellScroll && resource == kResArtifact && static_cast<uint16_t>(qualifier) == kHdSpellScroll) {
+        spriteName = kHdSpellScrollArt;
+        frame = int(static_cast<uint32_t>(qualifier) >> 16);
+        mod::NoteChange("spellScroll");
+    }
     if (text.empty()) return;
 
     textWidth = std::max(spriteWidth, 50);
@@ -159,6 +202,14 @@ void DialogIcon::Set(Ui& ui, int res, int q, const res::Font& smallFont, DialogT
     }
 }
 
+namespace {
+// The tallest text of a box before it gets a scroll bar: the original's.
+constexpr int kTextLimit = 200, kHdTextLimitNoRewards = 0x1c8;
+// HD's own (HD_SOD 0x011145d0): extendedDialog's hook 0x0103bd90 sets it by whether that box has rewards, and it stays for
+// every message box after it.
+int g_hdTextLimit = kTextLimit;
+}  // namespace
+
 NormalDialogInfo MakeNormalDialogInfo(Ui& ui, const char* text, int type, int x, int y, int res1, int extra1, int res2,
                                       int extra2, int special, int timeout, int res3, int extra3,
                                       const res::Font& smallFont, DialogTextSource* texts) {
@@ -183,6 +234,7 @@ NormalDialogInfo MakeNormalDialogInfo(Ui& ui, const char* text, int type, int x,
 NormalDialogInfo ExtendedDialogPage(Ui& ui, const std::string& text, const std::vector<std::pair<int32_t, int32_t>>& rewards,
                                     size_t& i, int x, int y, int timeout, const res::Font& smallFont,
                                     const res::Font& mediumFont, DialogTextSource* texts) {
+    g_hdTextLimit = rewards.empty() ? kHdTextLimitNoRewards : kTextLimit;
     const size_t count = std::min<size_t>(rewards.size() - i, 8);
     NormalDialogInfo info;
     info.text = text;
@@ -203,6 +255,15 @@ NormalDialogInfo ExtendedDialogPage(Ui& ui, const std::string& text, const std::
 }
 
 void CalculateNormalDialogSize(NormalDialogInfo& info, const res::Font& font) {
+    if (&RulesLayout() != &Layout()) {
+        const auto there = std::make_shared<NormalDialogInfo>(info);
+        CalculateNormalDialogSize(*there, font, RulesLayout());
+        info.played = there;
+    }
+    CalculateNormalDialogSize(info, font, Layout());
+}
+
+void CalculateNormalDialogSize(NormalDialogInfo& info, const res::Font& font, const ScreenLayout& screen) {
     // The icon walk indexes the two-row height arrays with i / iconsPerLine, which passes row 1 when the icons do not
     // start in slot 0 (one icon in slot 2: row 2). The original's frame is modelled to keep what such writes hit:
     // f[k] is the dword at ebp-0x2c+4k - iconHeight[0..1], labelHeight[0..1], two scratch slots around iconsPerLine
@@ -290,8 +351,10 @@ void CalculateNormalDialogSize(NormalDialogInfo& info, const res::Font& font) {
             info.textWidth = font.LongestWrappedLineWidth(info.text.c_str(), info.textWidth);
         }
     } while (widthChanged);
-    if (info.textHeight > 200) {
-        info.textHeight = 200;
+    // HD's tallest text before a scroll bar (HD_SOD 0x0103bd90, 0x0103bdf0): its variable and half of the screen's growth.
+    const int textLimit = screen.Plain() ? kTextLimit : g_hdTextLimit + screen.dy / 2;
+    if (info.textHeight > textLimit) {
+        info.textHeight = textLimit;
         info.textExpansion = true;
     }
     info.width = std::max(info.width, info.textWidth + 50);
@@ -301,6 +364,7 @@ void CalculateNormalDialogSize(NormalDialogInfo& info, const res::Font& font) {
     else if (info.type != kMbPopup && info.width < 256)
         info.width = 256;
     info.textWidth = info.width - 50;
+    if (mod::SodSpLoaded()) info.textX = (info.width - info.textWidth) >> 1;  // SoD_SP's HiHook 0x4f6410: in the middle
 
     int boxHeight = 60 + info.textHeight;
     if (numIcons > 0) {
@@ -312,8 +376,16 @@ void CalculateNormalDialogSize(NormalDialogInfo& info, const res::Font& font) {
     info.height = (boxHeight + 63) & ~63;
     info.height = std::max(info.height, 128);
     info.textY += (info.height - boxHeight) / 2;
-    if (info.x == -1 || info.x + info.width >= 799) info.x = (kScreenWidth - info.width) / 2;
-    if (info.y == -1 || info.y + info.height >= 599) info.y = (kScreenHeight - info.height) / 2;
+    // The caller's place is one on the whole surface: HD writes its screen's size over the 800 and 600 of these tests
+    // (ENG 0x4f6713, 0x4f671d, 0x4f6736, 0x4f673d) and moves no caller's place by the window's corner.
+    const bool centredX = info.x == -1 || info.x + info.width >= screen.w - 1;
+    const bool centredY = info.y == -1 || info.y + info.height >= screen.h - 1;
+    if (centredX) info.x = (screen.w - info.width) / 2;
+    if (centredY) info.y = (screen.h - info.height) / 2;
+    if (!screen.Original()) {
+        info.wholeScreen = !centredX || !centredY || info.height > kScreenHeight || info.width > kScreenWidth;
+        if (!info.wholeScreen) info.x -= screen.centerX, info.y -= screen.centerY;
+    }
     if (numIcons == 0) return;
 
     int iconY = info.height - labelHeight[0] - 30;
@@ -498,6 +570,9 @@ bool NormalDialogFrame::HandleClick(bool down, bool right) {
 std::unique_ptr<DialogBox> BuildNormalDialog(Ui& ui, const NormalDialogInfo& info,
                                              const std::vector<DialogWidgetSpec>& specs, int localPlayer) {
     auto box = std::make_unique<DialogBox>(ui, info.x, info.y, info.width, info.height, 0x12);
+    box->fullScreen = info.wholeScreen;
+    if (const NormalDialogInfo* p = info.played.get())
+        box->played = {p->x, p->y, p->height, p->textY + p->textHeight};
     // The original always has a game, so its local player (a pointer into the player array) is never null.
     for (int id = box->beginId; id <= box->endId; ++id)
         box->BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, id, localPlayer);

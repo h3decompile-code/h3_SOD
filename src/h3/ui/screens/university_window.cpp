@@ -1,7 +1,12 @@
 #include "h3/ui/screens/university_window.h"
 
 #include <cstdio>
+#include <optional>
 #include <string>
+
+#include "h3/game/hero_state.h"
+#include "h3/game/player_did.h"
+#include "h3/mod/options.h"
 
 namespace h3::ui::screens {
 
@@ -25,14 +30,39 @@ std::string Format(const char* f, const char* a, const char* b = nullptr, int n 
 
 const char* Level0(const ScreenWorld& w) { return TextLine(w.db->texts, game::TextFileId::SkillLevelNames, 0); }
 
-const char* SkillName(const ScreenWorld& w, int skill) {
-    const auto& s = w.db->secondarySkills;
-    if (skill < 0 || size_t(skill) >= s.size()) {
-        w.Refuse(__LINE__);  // akSSkillTraits[skill] outside the table
+// akSSkillTraits[skill]'s dword `field` read unchecked (QR-F-8, SkillTraitsCell: -1 and 28..71 read the strings around
+// the table). A zero dword prints "(null)" under formatString / sprintf; refused where the memory is not modelled.
+const char* SkillField(const ScreenWorld& w, int skill, int field) {
+    const std::optional<const char*> cell = SkillTraitsCell(*w.db, skill, field);
+    if (!cell) {
+        w.Refuse(__LINE__);  // akSSkillTraits[skill] outside what is modelled
         return "";
     }
-    return s[size_t(skill)].name.c_str();
+    return *cell ? *cell : "(null)";
 }
+
+const char* SkillName(const ScreenWorld& w, int skill) { return SkillField(w, skill, 0); }
+
+// hero::getSecondarySkill(skill): the signed byte m_secondarySkills[skill] (+0xc9 + skill) of the hero's record, read
+// unchecked (GOG 0x5f07d0: skill -1 is +0xc8, 28..71 the order bytes and the count after it). nullopt: outside the
+// records.
+std::optional<int8_t> SkillLevelByte(const ScreenWorld& w, const game::HeroState& h, int skill) {
+    constexpr int64_t kSkillLevels = 0xc9;
+    const std::optional<uint8_t> b = game::HeroRecordByte(w.game->heroes, h, kSkillLevels + skill);
+    if (!b) return std::nullopt;
+    return int8_t(*b);
+}
+
+// akHeroClassTraits[class].m_gainSecondarySkillChance[skill] (GOG 0x5f084a: [class * 0x40 + skill + 0x18] over the
+// table pointer) for any class and skill: game::HeroClassTableByte. nullopt: not modelled (a name pointer's byte).
+std::optional<uint8_t> ClassChanceByte(const ScreenWorld& w, const game::HeroState& h, int skill) {
+    constexpr int64_t kRow = 0x40, kChances = 0x18;
+    return game::HeroClassTableByte(w.db->heroClasses, int64_t(h.heroClass) * kRow + kChances + skill);
+}
+
+// The skills the window can run with: (skill + 1) * 3 is the button's frame, so -1 and above; past 71 the name reads
+// memory after heroClassStrings (not modelled). Below -1 the negative frame draws before the DEF's frames.
+bool SkillInRange(int skill) { return skill >= -1 && skill < 72; }
 
 void Hide(Widget* w) { w->SendMessage(kCmdClearStatus, kStActive | kStDrawn); }
 void Show(Widget* w) { w->SendMessage(kCmdSetStatus, kStActive | kStDrawn); }
@@ -90,12 +120,19 @@ int PurchaseClick(Message& msg) {
     }
     if (msg.codeX == kEvDeselect && !(msg.qualifier & kModRight)) {
         game::HeroState& h = w.game->heroes[size_t(win.hero)];
-        if (h.owner < 0 || h.owner >= game::kPlayerCount || skill < 0 || skill >= game::kSecondarySkillCount) {
-            w.Refuse(__LINE__);  // getPlayer() of no owner, giveSS past the skills
+        // Inlined here: hero::getPlayer GOG 0x4e56b0 (players[owner]).
+        if (h.owner < 0 || h.owner >= game::kPlayerCount) {
+            w.Refuse(__LINE__);  // getPlayer() of no owner
             return 1;
         }
+        const game::Doing doing(game::Did::kLearnSkill, win.hero);
         w.game->players[size_t(h.owner)].resources[kGold] -= UniversityWindow::kTuition;
-        game::LearnSecondarySkill(h, skill, 1);
+        if (skill >= 0 && skill < game::kSecondarySkillCount) {
+            game::LearnSecondarySkill(h, skill, 1);
+        } else if (!game::GiveSecondarySkillRaw(w.game->heroes, h, skill, 1)) {
+            w.Refuse(__LINE__);  // giveSS past the skills: a byte outside the records
+            return 1;
+        }
         win.SetSelectionMode();
         win.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
         return 1;
@@ -112,11 +149,7 @@ bool UniversitySkillButton::HandleClick(bool down, bool right) {
     if (!down) return false;
     if (right) {
         NormalDialogArgs a;
-        const auto& s = world.db->secondarySkills;
-        if (skill < 0 || size_t(skill) >= s.size())
-            world.Refuse(__LINE__);
-        else
-            a.text = s[size_t(skill)].description[0];
+        a.text = SkillField(world, skill, 1);  // akSSkillTraits[skill].m_levelNames[0]
         a.type = 4;
         world.host->NormalDialog(a);
         return true;
@@ -138,15 +171,15 @@ UniversityWindow::UniversityWindow(ScreenWorld& w, int heroId, const std::array<
     type = 18;
     const auto sel = [&](Widget* wd) { selectionWidgets.push_back(wd); };
     const auto pur = [&](Widget* wd) { purchaseWidgets.push_back(wd); };
-    BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 465, 388, id++, "univers1.pcx", 0x800));
+    BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 465, 388, id++, "univers1.pcx", kPictureBorder));
     background->SetPlayerColors(w.localPlayer);
     sel(background);
-    sel(Own(std::make_unique<TextWidget>(u, 21, 16, 422, 20, w.General(kTextUniversity), "medfont.fnt", 7, id++, 1, 0, 8)));
+    sel(Own(std::make_unique<TextWidget>(u, 21, 16, 422, 20, w.General(kTextUniversity), "medfont.fnt", 7, id++, 1, 0, kTextKind)));
     if (townUniversity)
         sel(Own(std::make_unique<IconWidget>(u, 157, 41, 150, 70, id++, "hallelem.def", 21, 0, false, 0, IconWidget::kPlain)));
     else
-        sel(Own(std::make_unique<BitmapBorder>(u, 175, 36, 114, 80, id++, "univbldg.pcx", 0x800)));
-    sel(Own(std::make_unique<TextWidget>(u, 27, 129, 410, 70, w.General(kTextIntroduction), "smalfont.fnt", 1, id++, 1, 0, 8)));
+        sel(Own(std::make_unique<BitmapBorder>(u, 175, 36, 114, 80, id++, "univbldg.pcx", kPictureBorder)));
+    sel(Own(std::make_unique<TextWidget>(u, 27, 129, 410, 70, w.General(kTextIntroduction), "smalfont.fnt", 1, id++, 1, 0, kTextKind)));
     for (int i = 0; i < 4; ++i) {
         Skill& s = skills[size_t(i)];
         s.skill = offered[size_t(i)];
@@ -159,24 +192,24 @@ UniversityWindow::UniversityWindow(ScreenWorld& w, int heroId, const std::array<
                                                        0, 0, false, 0, IconWidget::kPlain));
         sel(s.bottomBar);
         s.text = Own(std::make_unique<TextWidget>(u, s.topBar->x, s.topBar->y, s.topBar->width, s.topBar->height,
-                                                  SkillName(w, s.skill), "smalfont.fnt", 1, -1, 1, 0, 8));
+                                                  SkillName(w, s.skill), "smalfont.fnt", 1, -1, 1, 0, kTextKind));
         sel(s.text);
         sel(Own(std::make_unique<TextWidget>(u, s.bottomBar->x, s.bottomBar->y, s.bottomBar->width, s.bottomBar->height,
-                                             Level0(w), "smalfont.fnt", 1, -1, 1, 0, 8)));
+                                             Level0(w), "smalfont.fnt", 1, -1, 1, 0, kTextKind)));
     }
-    sel(Own(std::make_unique<BitmapBorder>(u, 199, 312, 66, 32, -1, "box64x30.pcx", 0x800)));
+    sel(Own(std::make_unique<BitmapBorder>(u, 199, 312, 66, 32, -1, "box64x30.pcx", kPictureBorder)));
     FuncButton* exit = Own(std::make_unique<FuncButton>(u, 200, 313, 64, 30, id++, "iOkay.def", &ExitClick, 0, 1));
     exit->SetHotkey(1);
     exit->SetHotkey(28);
     exit->SetHelpText(HelpText(tx, kHelpUniversity, 1, false), nullptr, true);
     sel(exit);
-    pur(Own(std::make_unique<BitmapBorder>(u, 0, 0, 465, 388, id++, "univers2.pcx", 0x800)));
-    selected.text = Own(std::make_unique<TextWidget>(u, 179, 27, 100, 16, "", "smalfont.fnt", 1, id++, 1, 0, 8));
+    pur(Own(std::make_unique<BitmapBorder>(u, 0, 0, 465, 388, id++, "univers2.pcx", kPictureBorder)));
+    selected.text = Own(std::make_unique<TextWidget>(u, 179, 27, 100, 16, "", "smalfont.fnt", 1, id++, 1, 0, kTextKind));
     pur(selected.text);
     selected.button = Own(std::make_unique<UniversitySkillButton>(u, 210, 50, 44, 44, id++, kNoSkill, w));
     pur(selected.button);
-    pur(Own(std::make_unique<TextWidget>(u, 179, 97, 100, 16, Level0(w), "smalfont.fnt", 1, id++, 1, 0, 8)));
-    purchaseText = Own(std::make_unique<TextWidget>(u, 28, 133, 409, 67, "", "smalfont.fnt", 1, id++, 1, 0, 8));
+    pur(Own(std::make_unique<TextWidget>(u, 179, 97, 100, 16, Level0(w), "smalfont.fnt", 1, id++, 1, 0, kTextKind)));
+    purchaseText = Own(std::make_unique<TextWidget>(u, 28, 133, 409, 67, "", "smalfont.fnt", 1, id++, 1, 0, kTextKind));
     pur(purchaseText);
     IconWidget* gold = Own(std::make_unique<IconWidget>(u, 216, 208, 32, 32, id++, "resource.def", 0, 0, false, 0,
                                                         IconWidget::kPlain));
@@ -184,17 +217,31 @@ UniversityWindow::UniversityWindow(ScreenWorld& w, int heroId, const std::array<
     gold->SetHelpText(w.General(kTextGold), w.General(kTextResourcesHelp), true);
     pur(gold);
     w.G(std::to_string(kTuition));
-    pur(Own(std::make_unique<TextWidget>(u, 196, 259, 69, 17, w.gText.c_str(), "smalfont.fnt", 1, id++, 1, 0, 8)));
-    pur(Own(std::make_unique<BitmapBorder>(u, 147, 299, 66, 34, -1, "box64x32.pcx", 0x800)));
+    pur(Own(std::make_unique<TextWidget>(u, 196, 259, 69, 17, w.gText.c_str(), "smalfont.fnt", 1, id++, 1, 0, kTextKind)));
+    pur(Own(std::make_unique<BitmapBorder>(u, 147, 299, 66, 34, -1, "box64x32.pcx", kPictureBorder)));
     purchaseButton = Own(std::make_unique<FuncButton>(u, 148, 300, 64, 32, id++, "iBuy30.def", &PurchaseClick, 0, 1));
     pur(purchaseButton);
-    pur(Own(std::make_unique<BitmapBorder>(u, 251, 299, 66, 34, -1, "box64x32.pcx", 0x800)));
+    pur(Own(std::make_unique<BitmapBorder>(u, 251, 299, 66, 34, -1, "box64x32.pcx", kPictureBorder)));
     FuncButton* cancel = Own(std::make_unique<FuncButton>(u, 252, 300, 64, 32, id++, "iCancel.def", &CancelClick, 0, 1));
     cancel->SetHelpText(HelpText(tx, kHelpUniversity, 0, false), nullptr, true);
     cancel->SetHotkey(1);
     pur(cancel);
-    rollover = Own(std::make_unique<TextWidget>(u, 8, 362, 448, 18, "", "smalfont.fnt", 1, id, 1, 0, 8));
+    rollover = Own(std::make_unique<TextWidget>(u, 8, 362, 448, 18, "", "smalfont.fnt", 1, id, 1, 0, kTextKind));
     for (Widget* wd : widgets) AddWidget(wd, -1);
+    if (!mod::Current().hd.cosmetic) return;
+    // HD.Fix.Cosmetic (HD_SOD 0x01037f90): the purchase page in the player's colours, its buttons' boxes of the
+    // buttons' height.
+    for (Widget* wd : widgets) {
+        auto* border = dynamic_cast<BitmapBorder*>(wd);
+        if (!border || !border->image) continue;
+        constexpr int kBoxHeight = 0x20;
+        if (_stricmp(border->image->Name(), "univers2.pcx") == 0) {
+            border->SetPlayerColors(w.localPlayer);
+        } else if (_stricmp(border->image->Name(), "box64x32.pcx") == 0) {
+            border->SetImage("box64x30.pcx");
+            border->height = kBoxHeight;
+        }
+    }
 }
 
 void UniversityWindow::SetSelectionMode() {
@@ -215,15 +262,22 @@ void UniversityWindow::UpdateSkillButton(Skill& s) {
         s.topBar->SetIconFrame(f);
         s.bottomBar->SetIconFrame(f);
     };
-    const auto& classes = world.db->heroClasses;
-    if (s.skill < 0 || s.skill >= game::kSecondarySkillCount || h.heroClass < 0 || size_t(h.heroClass) >= classes.size()) {
-        world.Refuse(__LINE__);  // a skill or class outside the tables
+    if (!SkillInRange(s.skill)) {
+        world.Refuse(__LINE__);  // a skill whose frame or name is not modelled
         return;
     }
-    if (h.secSkill[s.skill] > 0) {
+    // The level byte and the class's chance byte read unchecked (QR-F-8); the chance only for a level of 0 or below.
+    const std::optional<int8_t> level = SkillLevelByte(world, h, s.skill);
+    std::optional<uint8_t> chance;
+    if (level && *level <= 0) chance = ClassChanceByte(world, h, s.skill);
+    if (!level || (*level <= 0 && !chance)) {
+        world.Refuse(__LINE__);  // a byte of the hero's or the class's memory not modelled
+        return;
+    }
+    if (*level > 0) {
         text = world.General(kTextAlreadyKnows);
         frames(0);
-    } else if (classes[size_t(h.heroClass)].secondaryChance[s.skill] == 0) {
+    } else if (*chance == 0) {
         text = world.General(kTextCannotLearn);
         frames(2);
     } else if (h.secSkillCount == 8) {
@@ -245,18 +299,28 @@ void UniversityWindow::DoModal(bool fade) {
 
 void UniversityWindow::SkillClick(int skill) {
     const game::HeroState& h = world.game->heroes[size_t(hero)];
-    const auto& classes = world.db->heroClasses;
-    if (skill < 0 || skill >= game::kSecondarySkillCount || h.heroClass < 0 || size_t(h.heroClass) >= classes.size()) {
+    if (!SkillInRange(skill)) {
+        world.Refuse(__LINE__);
+        return;
+    }
+    // skillClick GOG 0x5f0afa / 0x5f0b62: the same unchecked level and chance bytes as updateSkillButton (QR-F-8).
+    const std::optional<int8_t> level = SkillLevelByte(world, h, skill);
+    if (!level) {
         world.Refuse(__LINE__);
         return;
     }
     NormalDialogArgs a;
-    if (h.secSkill[skill] > 0) {
+    if (*level > 0) {
         a.text = world.General(kTextAlreadyKnows);
         world.host->NormalDialog(a);
         return;
     }
-    if (classes[size_t(h.heroClass)].secondaryChance[skill] == 0) {
+    const std::optional<uint8_t> chance = ClassChanceByte(world, h, skill);
+    if (!chance) {
+        world.Refuse(__LINE__);
+        return;
+    }
+    if (*chance == 0) {
         a.text = world.General(kTextCannotLearn);
         world.host->NormalDialog(a);
         return;
@@ -278,6 +342,7 @@ void UniversityWindow::SkillClick(int skill) {
     text = Format(world.General(kTextPurchase), name);
     purchaseButton->SetHelpText(text.c_str(), nullptr, true);
     UpdateSkillButton(selected);
+    // Inlined here: hero::getPlayer GOG 0x4e56b0 (players[owner]).
     if (h.owner < 0 || h.owner >= game::kPlayerCount) {
         world.Refuse(__LINE__);  // getPlayer() of no owner
         return;
@@ -309,6 +374,18 @@ int UniversityWindow::ExitDialog(Message& msg) {
 void RunUniversity(ScreenWorld& world, int hero, const std::array<int32_t, 4>& skills, bool townUniversity) {
     UniversityWindow window(world, hero, skills, townUniversity);
     window.CenterWindow(-1, -1);
+    window.DoModal(false);
+}
+
+std::array<int32_t, kUniversitySkillCount> TownUniversitySkills() {
+    using content::SecondarySkill;
+    return {int32_t(SecondarySkill::FireMagic), int32_t(SecondarySkill::AirMagic), int32_t(SecondarySkill::WaterMagic),
+            int32_t(SecondarySkill::EarthMagic)};
+}
+
+// doUniversity creates the window on its stack and calls doModal(0) without centring it (the constructor centres).
+void RunTownUniversity(ScreenWorld& world, int hero) {
+    UniversityWindow window(world, hero, TownUniversitySkills(), true);
     window.DoModal(false);
 }
 

@@ -1931,8 +1931,9 @@ Bugs are ported as the original has them — fixes are modifications.
   manifest), `.text` +1,504 bytes, the header timestamp is the ASCII "1911". Code: of 11,304 paired functions 11,295 are
   identical (relocations masked); 9 differ (ENG `0x41e310`, `0x4656b0`, `0x4edce0`, `0x4eea70`, `0x4f0720`, `0x50b970`,
   `0x54cdc0`, `0x60fa3a`, `0x6100c2`). One of them is `combatManager::keepAttack` (`0x4656b0`, GOG `0x465ad0`): the
-  original **multiplies** the arrow tower's damage by `computeDefenderDamageReduction(1)` (a known bug — the reduction
-  is meant to divide; the Mac build divides), the HD exe divides. `TowerShot` now multiplies.
+  original **multiplies** the arrow tower's damage by `computeDefenderDamageReduction(1)` (a factor below 1
+  under Armorer or Air Shield: the damage falls), the HD exe divides (it grows; so does the Mac build). `TowerShot`
+  multiplies, and divides with HD on (`mod::TowerReducedDamage`; SoD_SP's FixTurretBug gives the product back).
 - Fonts: the original's `DrawBoundedString` indexes the width table with `MOVSX` (characters from 0x80 read before the
   font object); RUS and HD's runtime patch (#67, #68) use `MOVZX`. The sign is tested with the unsigned index, only the
   value is read with the signed one: a first character with left < 0 or a wrapped line's last one with right < 0, from
@@ -2298,3 +2299,122 @@ At least one patch touches **801 functions out of 11,489 (7%)**:
 
 Another 267 patches land not in code but in data and tables (the most for the base HD: 85, for SuperRus: 58, for HD.SoD: 69).
 To recompute: `python -I tools\scripts\overview_stats.py re\exports\functions.csv re\patchmap\hd_sodsp_patches.csv`.
+
+## Deliberate deviations found by the game-flow queue (q2-gameflow, 2026-12-01)
+
+- `CDPlayHeroes::getRemoteData` GOG 0x553040 (GF-NET-03): when the queue's first message is compressed, its
+  uncompress fails and it is not taken off the queue, the original destroys it and returns 0 with the freed pointer
+  still at the queue's front; the next call reads the freed block (`isCompressed`) and, its sizes still set, destroys
+  it again (a double free: the image heap's state decides). Ours puts nullptr at the front: every later call returns
+  null and the message stays stuck. A peer has to send a deflated message whose payload does not inflate; the
+  original's behaviour after that is undefined, so ours keeps the deterministic null.
+- `game::initRandomArtifacts` GOG 0x4c0aa0 (GF-GAME-09): `m_artifactUsed[cell.m_objectIndex] = 1` with the cell's
+  signed short index unchecked: 144..287 set `m_artifactDisabled[i - 144]` (read later by the random artifacts and the
+  shops), larger ones the info flags and the fields after them, negative ones the hero pool bitsets before
+  (game+0x4dfb4), and |index| past the game object writes into the heap. Ours refuses the map for any index outside
+  0..143 (not emulated yet; the in-object window would need the game fields as raw bytes).
+
+## Deliberate deviations found by the game-flow queue (q3-gameflow, 2026-12-02)
+
+- `CLevelPickWaitDlg::handleMessage` GOG 0x556c20 (GF-NET-12): a CHeroLevelUpdateMsg's hero id goes through
+  `getHero(id)`, NULL only for -1: any other id outside 0..155 writes the 28 skill levels, the primary skills and the
+  skill count into the game object around the hero array (or past it). Ours copies only into a hero the host gives a
+  record for (h3_game: 0..155); before this change ours wrote through the host's null record (a crash).
+- `CWaitForReadyPlayersDlg::handleMessage` GOG 0x555190 (GF-NET-12): `m_playerReady[m_from] = 1` unchecked. Ours
+  models -0x18..-0x11 (the dialog's m_startTime / m_lastMsg bytes); other values outside 0..7 hit the dialog's
+  CNetMsgHandlerPause (+0x80) or waitForReadyToPlayMsg's stack frame past the object: recorded
+  (WaitForReadyPlayers::strayReadyFrom), not written.
+- `TCampaignBrief::updateAllyEnemyFlags` GOG 0x458010 (GF-CAMP-10): m_teamInfo[p] for a bonus option's player slot
+  8..10, 16..18 or 255 reads header bytes the original leaves as the stack had them; ours reads its own zeros there.
+
+## Remaining refusals of the q7 fix wave (GF-IO-03a/c, AI-F07, DI-Q7-2; 2026-12-06)
+
+- `NewfullMap::readHeroData` GOG 0x5021c0, owner outside -1..7 (GF-IO-03a): the first-hero dword
+  game+0x1f844 + 4*owner is read and, when -1, takes the hero id, in the setup record and in mapInfo (owner 10's dword
+  is mapInfo's version: from the artifacts on the reader tests the live `m_mapHeader.m_version`, so the written id
+  becomes the version). Refused: owners -128..-106 (the game fields before the setup record: the system id, the
+  merchant, the black market vector's heap pointers, the grail, the game version) and mapInfo's containers (heap
+  pointers).
+- The same function, a hero index past the 156 setups (GF-IO-03c): the record game+0xa4 + id*0x334 is unchecked. 157
+  lies on the setup record's tail and mapInfo and is written there (its biography would be a std::string assigned
+  over mapInfo +0x224: refused; mapInfo's containers refused). Refused: 156 (RoE's 0x81, General Kendal: the game
+  fields before the setup record - difficulty, campaign object, save name, player flags, date, black market vector,
+  grail - held by other models, partly heap pointers), 158..166 (the header's tail, NewfullMap, the players' records:
+  heap pointers), 167+ (the hero records that setupOrigData's hero::initialize(i) has just set; ours builds the heroes
+  after the map is read, so the write has no target yet), negative ids. A short read of the SoD spell mask is refused
+  too: the 9-byte buffer is uninitialized stack, its bits would be copied.
+- `town::giveSpells` ENG 0x5be430 (AI-F07's hire path): `getHero(id)` is &m_heroes[id] for any id but -1. Ours
+  follows a hacked garrison / visiting id as the original does: a product that wraps onto a record (INT32_MIN is hero
+  0) is that hero; otherwise the spellbook slot's dword is read, and with a spellbook (artifact 0: zero bytes count) in
+  a town with a mage guild the spells go into the learned / available bytes there (Wisdom read there too), in the hero
+  records or the setups (ids -8..-116). Refused: the players' records (-2 reads them through the record source, but a
+  write is not modelled), NewfullMap (-3..-7) and other memory.
+- `getSkillValue` GOG 0x524690 (DI-Q7-2): the army loop now reads any creature type's row (CreatureInfoAt). Refused:
+  Pathfinding levels outside 0..3 (`g_aiPathfindingMapFactor[movsx level]` reads the doubles' neighbours: runtime AI
+  globals) and Estates with an owner outside 0..7 (`g_aiPlayers[owner]`: runtime AI state).
+
+## An ownerless AI hero's g_aiPlayers record and its deallocation (wave 5, 2026-12-13)
+
+- OORR-Q7-10: `aiResourceCost(hero->m_owner, ...)` (Pandora's box, the banks) and the creature purchaser's cost weights
+  (dwellings) read `g_aiPlayers[owner].m_resourceValue` unchecked: GOG 0x692950 + 0x98 * owner + 0x60. For owners
+  -1..-6 the seven doubles lie on the tail of `g_aiEventVisibilityValues` (GOG 0x6925ac, 232 dwords set once at
+  startup from the pairs at 0x6605d8; the indices reached are constant, mostly 0) and the four never-referenced .bss
+  bytes at 0x69294c before `g_aiPlayers` (0): `adv::AiOverlaidResourceValues` reproduces them. Other owners read other
+  run-time globals (-50: the CRT's country tables, -128: a table at 0x68ddb0) and stay refused, as does the dwelling's
+  `playerData::hasGivenArtifact` over a record whose count bytes are heap pointers (owners -1..-10: the world map's and
+  the object library's vectors).
+- `hero::deallocate` of a loser whose owner is outside 0..7 (aiQuickCombat's adjust step and doCombat's heroLoses; the
+  visit generators draw such owners): findHero on the overlaid record reads the object library's heap pointers and
+  allocator dwords (owner -1: the count byte is byte 1 of class 209's `_End`) or `m_towns`' vector (owner 8). Refused
+  (`ownership.cpp` HeapRecordRefusal, now noted as a refusal site); with a retreat or a surrender the tavern swap would
+  also write the overlaid record's m_recruits (refused).
+
+## The game object around the players and the hero records (players-oor block, 2026-12-11)
+
+One model for the original's unchecked indexes into `gpGame`: `map::GameMemory` (`src/h3/map/game_memory.h`) answers
+"which byte is at game+off" from the NewMapGame field that owns it in the exe's layout (homm3-decomp `include/game.h`)
+and writes it back there. Held: the hero setups (+0xa4, biographies excluded), the calendar and flags (+0x1f634..),
+the merchant, the grail, the game version, the setup record with its live fields, mapInfo outside its containers, the
+eight player records (through the registered record source and the new record sink, shipyards' vectors excluded), the
+156 hero records (biographies excluded) and the tail after them (GameTailByte). Everything else is refused as unknown:
+VC6 containers (allocator byte and heap pointers: the scenario towns, the black markets, the world map's 13 lists and
+232 object-type index vectors, `m_towns`, the sign and object pools), never-written padding and fields the port keeps
+in other forms (the campaign record, the save name, the unique system id, the rumours). `map::OverlaidPlayer` now
+reads through it: players 8..514 as before (8: the `m_towns` vector, then hero 0), players -1..-10 the world map's
+vectors (heap pointers: refused), -11 and below mapInfo, the setup, the calendar and the hero setups.
+
+GF-IO-01c: a random town's sample player byte `a` (signed) reads the slot bytes at game+0x1f90c + 0x44a (the second
+only when the first is 0) and, when the slot is used, the town type dword at game+0x1f6b0 + 4a (also read for an
+owner byte outside 0..7 when the slot is unused). "held": the reader's context holds the bytes (since this block
+also the hero setups through `ObjectReadContext::scenario`); "det": deterministic game data the load-time context does
+not hold (the campaign record, the save name, the calendar, the merchant, the grail, the version; the player and hero
+records as game::game / initNewGame left them); "host": host-dependent (the unique system id is set from the machine
+and time); "heap": VC6 container bytes (allocator byte and heap pointers); "pad": never-written padding. Every class
+but "held" stays refused (`GameSetupOrHeaderByte`), with this table as the reason.
+
+| alignment | slot bytes (game+0x1f90c+0x44a) | class | town type dword (game+0x1f6b0+4a) | class |
+|---|---|---|---|---|
+| -128..-28 | heroSetup[146] +0x2c0 .. heroSetup[155] +0x7c | held | m_campaign (SCampaign) .. day / week / month | det |
+| -27..-20 | heroSetup[155] +0xc0 .. heroSetup[155] +0x29c | held | m_uniqueSystemId .. m_uniqueSystemId | host |
+| -19..-18 | heroSetup[155] +0x2e0 .. heroSetup[155] +0x324 | held | m_marketArtifacts .. m_marketArtifacts | det |
+| -17..-13 | m_campaign (SCampaign) .. m_saveFileName | det | m_marketArtifacts .. m_marketArtifacts | det |
+| -12..-10 | m_saveFileName .. m_marketArtifacts | det | m_blackMarkets (vector) .. m_blackMarkets (vector) | heap |
+| -9..-9 | SGameSetupOptions .. SGameSetupOptions | held | m_blackMarkets (vector) .. m_blackMarkets (vector) | heap |
+| -8..-8 | SGameSetupOptions .. SGameSetupOptions | held | the grail .. the grail | det |
+| -7..-7 | SGameSetupOptions .. SGameSetupOptions | held | the grail..padding .. the grail..padding | det/pad |
+| -6..-6 | SGameSetupOptions .. SGameSetupOptions | held | m_gameVersion .. m_gameVersion | det |
+| -5..-5 | SGameSetupOptions .. SGameSetupOptions | held | isCheater / isTutorial..padding .. isCheater / isTutorial..padding | det/pad |
+| -4..-2 | SGameSetupOptions .. mapInfo +0x18 | held | SGameSetupOptions .. SGameSetupOptions | held |
+| 8..66 | mapInfo +0x2c0 (container) .. world map object-type index vector 228 | heap | SGameSetupOptions .. SGameSetupOptions | held |
+| 67..68 | player 0 +0x8 .. player 0 +0x4c | det | SGameSetupOptions .. SGameSetupOptions | held |
+| 69..69 | player 0 shipyards (vector) .. player 0 shipyards (vector) | heap | SGameSetupOptions .. SGameSetupOptions | held |
+| 70..84 | player 0 +0xd4 .. player 3 +0x54 | det | SGameSetupOptions .. SGameSetupOptions | held |
+| 85..85 | player 3 shipyards (vector) .. player 3 shipyards (vector) | heap | SGameSetupOptions .. SGameSetupOptions | held |
+| 86..105 | player 3 +0xdc .. player 7 +0x48 | det | SGameSetupOptions .. SGameSetupOptions | held |
+| 106..106 | player 7 shipyards (vector) .. player 7 shipyards (vector) | heap | SGameSetupOptions .. SGameSetupOptions | held |
+| 107..118 | player 7 +0xd0 .. hero 0 +0x244 | det | SGameSetupOptions .. mapInfo +0x1c..mapInfo +0x1f | held |
+| 119..122 | hero 0 +0x288 .. hero 0 +0x354 | det | mapInfo +0x20 (container)..mapInfo +0x23 (container) .. mapInfo +0x2c (container)..mapInfo +0x2f (container) | heap |
+| 123..123 | hero 0 +0x398 .. hero 0 +0x398 | det | mapInfo +0x30..mapInfo +0x33 .. mapInfo +0x30..mapInfo +0x33 | held |
+| 124..124 | hero 0 biography .. hero 0 biography | heap | mapInfo +0x34..mapInfo +0x37 .. mapInfo +0x34..mapInfo +0x37 | held |
+| 125..127 | hero 0 +0x420 .. hero 1 +0x16 | det | mapInfo +0x38..mapInfo +0x3b .. mapInfo +0x40..mapInfo +0x43 | held |
+

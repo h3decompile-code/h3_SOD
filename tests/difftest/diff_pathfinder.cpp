@@ -9,6 +9,9 @@
 // positions, parents and guards, flags bits 26..31 of the start record, which every record copies): those bits are
 // compared masked (adv::kPointMask, kFlagsMask). The search reads what newMap's later steps make (towns, monolith and
 // gate lists, players): the test puts the same values on both sides.
+// Case generators that outlive a call (function-level statics in the helpers below) are test::Stream / test::Tick:
+// they restart in every test and every item (map, case) from seed = f(base, test name, item index) (tests/test.h),
+// so a test's cases do not depend on the test order or on the suite runner's split, and a case reruns alone.
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -36,6 +39,7 @@
 #include "h3/game/database.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/town_build.h"
+#include "h3/mod/sodsp_fusion.h"
 #include "h3/res/exe_image.h"
 #include "h3/res/gzip.h"
 #include "test.h"
@@ -328,11 +332,18 @@ struct World {
     h3::game::HeroTables tables;
     adv::SearchWorld sw;
     adv::VisitState visits;  // what a border gate's colour past 7 reads (sw.visits, set one time in three)
+    // DI-Q8-3 (sw.header / sw.scenario set in a hacked world only): mapInfo's bytes after the 8 teams (a garrison
+    // owner of 8..127) and the game's bytes before the keymaster flags (a negative gate colour: artifactBanned, the
+    // info flags).
+    h3::map::MapHeader header;
+    h3::map::ScenarioState scenario;
+    std::array<uint8_t, h3::game::kArtifactCount> randomArtifacts{};
     std::vector<int32_t> danger;
     bool useDanger = false;
     adv::SearchAi ai;                       // types 4 and above (and bought boats of any type)
     std::vector<adv::QuestState> questStates;
     std::array<std::vector<int32_t>, 8> playerHeroes;  // image only: playerData +0x01 count, +0x08 heroes (the valuations)
+    int32_t currentHero = -1;  // HD-A6c: the current player's current hero (sw.currentHero points here when drawn)
 
     void Link(MapBody* b, MapObjects* o) {
         sw.body = b;
@@ -528,6 +539,11 @@ struct ImageWorld {
             *At<uint32_t>(a::kTileVision) = uint32_t(uintptr_t(vision.data()));
         }
         std::memcpy(g + pf::kTeams, sw.teams.data(), 8);
+        if (sw.scenario && sw.visits) {  // DI-Q8-3: artifactBanned and the info flags (gate colours -1..-176)
+            Save(g + 0x4e2b4, 144 + 32);
+            std::memcpy(g + 0x4e2b4, sw.scenario->artifactBanned.data(), 144);
+            std::memcpy(g + 0x4e344, sw.visits->infoFlags.data(), 32);
+        }
         std::memcpy(g + pf::kHeroOwner, sw.heroOwner.data(), kHeroCount);
         adv.assign(pf::kAdvSize, 0);
         Put32(adv.data() + 0x5c, uint32_t(uintptr_t(fm)));
@@ -565,6 +581,11 @@ struct ImageWorld {
         Put32(g + pf::kMapKind, uint32_t(w.heroWorld.mapKind));
         g[pf::kDifficulty] = uint8_t(w.heroWorld.difficulty);
         *At<uint32_t>(pf::kCurrentPlayer) = uint32_t(uintptr_t(g + pf::kPlayers + size_t(sw.currentPlayer) * pf::kPlayerSize));
+        if (synthetic) {  // HD-A6c: playerData +4, the current hero (SoD_SP's HeroFusion skip 0x4b25b2 reads it); -1: none
+            for (size_t p = 0; p < 8; ++p) Put32(g + pf::kPlayers + p * pf::kPlayerSize + 4, 0xffffffffu);
+            if (sw.currentHero)
+                Put32(g + pf::kPlayers + size_t(sw.currentPlayer) * pf::kPlayerSize + 4, uint32_t(*sw.currentHero));
+        }
         *At<uint8_t>(pf::kPlayerBit) = sw.playerBit;
         // What the AI's searches read.
         const adv::SearchAi& ai = w.ai;
@@ -843,6 +864,9 @@ void TeleportsFromCells(World& w, MapBody& m, std::mt19937& r, uint8_t* imageCel
 // ---- Random small worlds.
 
 int g_gatesPastSeven = 0;  // border guards and gates of colours 8..23 drawn (Diff_Pathfinder_Synthetic's printout)
+int g_hackedWorlds = 0, g_gatesNegative = 0;  // DI-Q8-3: hacked worlds, gates of a negative colour in them
+int g_fusionSeeds = 0;  // HD-A6c: worlds whose searching hero flies from a Border Gate's entrance
+int g_fusionCurrent = 0;  // HD-A6c: worlds with a current hero in a boat and heroes out of a boat on water
 int32_t PickType(std::mt19937& r) {
     static const int32_t kTypes[] = {0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 8, 0x21, 0x22, 0x36, 0x36, 0x50, 0x55, 0x62,
                                      0xd4, 9, 0x2b, 0x2c, 0x2d, 0x67, 0x6f, 0xd7, 0x15, 5, 54, 101, 12};
@@ -1251,7 +1275,7 @@ Run RunWorld(uint8_t* g, World& w, ImageWorld& iw, ImageSearch& is, int heroInde
             // Coverage round 21: one first path in four to a destination off the map (the hero's "none", x -1, or
             // one past the edge): buildPath's walk starts on an invalid point and returns an empty path (GOG
             // 0x56a2eb). Counted apart from the random stream (the cases' sequence stays).
-            static uint32_t offMapTick = 0;
+            static test::Tick<uint32_t> offMapTick{"offMapTick"};
             if (k == 0 && ++offMapTick % 4 == 0) {
                 if ((offMapTick / 4) % 2) dx = -1;
                 else dy = int32_t(w.sw.mapHeight);
@@ -1265,8 +1289,10 @@ Run RunWorld(uint8_t* g, World& w, ImageWorld& iw, ImageSearch& is, int heroInde
             const int32_t maxCost = r() % 3 == 0 ? int32_t(r() % 1500) : 59999;
             const int ourLength = adv::BuildPath(s, w.sw, h, maxCost);
             if (ourLength == kNotReproduced) {
+                // The image's buildPath is not called (its walk would not end), so its path keeps the previous
+                // result while ours holds the refused walk's cells: the world's later searches are not compared.
                 ++n.notReproduced;
-                continue;
+                return Run::Dropped;
             }
             const int theirs = ref::CallThis<int>(pf::kBuildPath, static_cast<void*>(is.obj), static_cast<void*>(he), maxCost);
             ++n.paths;
@@ -1306,8 +1332,10 @@ TEST(Diff_Pathfinder_Tables) {
     const std::vector<h3::game::ObjectTypeTraits> types = ImageTypes();
     CHECK_EQ(hs.db.objectTypes.size(), types.size());
     int differ = 0;
+    // The Border Gate's byte as the exe holds it (SoD_SP's HeroFusion writes it: mod::BlocksLanding).
     for (size_t i = 0; i < types.size() && i < hs.db.objectTypes.size(); ++i)
-        differ += types[i].cannotEnter != hs.db.objectTypes[i].cannotEnter || types[i].exitTop != hs.db.objectTypes[i].exitTop;
+        differ += types[i].cannotEnter != h3::mod::BlocksLanding(int32_t(i), hs.db.objectTypes[i].cannotEnter) ||
+                  types[i].exitTop != hs.db.objectTypes[i].exitTop;
     CHECK_EQ(differ, 0);
 }
 
@@ -1602,6 +1630,75 @@ void SyntheticTest(bool ai, uint32_t seed, int rounds) {
                 }
             }
         }
+        // DI-Q8-3 (a stream of its own: the main stream's worlds stay as they were): one world in four is hacked:
+        // garrisons of owner 8, 9, 50 or 127 (the team byte read past mapInfo's 8 teams) and border gates / guards
+        // of colour -1, -16, -100 or -176 (the game's bytes before the keymaster flags: the info flags and
+        // artifactBanned, random on both sides); mapInfo past the teams is the image's, copied to ours.
+        {
+            std::mt19937 rh(seed * 7919u + uint32_t(round) * 2654435761u + 3u);
+            if (rh() % 4 == 0) {
+                static const uint8_t kOwners[] = {8, 9, 50, 127};
+                static const int16_t kColours[] = {-1, -16, -100, -176};
+                for (Garrison& gr : w.objects.garrisons)
+                    if (rh() % 2) gr.owner = kOwners[rh() % 4];
+                for (MapCell& c : w.body.cells)
+                    if ((c.objectType == 0xd4 || c.objectType == 9) && rh() % 2) {
+                        c.objectSubtype = kColours[rh() % 4];
+                        ++g_gatesNegative;
+                    }
+                // mapInfo past the teams as the image's game holds it (its victory and loss fields and so on).
+                std::memcpy(w.header.raw.data() + 0x0d + 8, g + pf::kTeams + 8, 120);
+                for (size_t p = 0; p < 8; ++p) w.header.raw[0x0d + p] = uint8_t(w.sw.teams[p]);
+                for (uint8_t& b : w.scenario.artifactBanned) b = uint8_t(rh() % 2 ? rh() % 2 : rh());
+                for (uint8_t& b : w.visits.infoFlags) b = uint8_t(rh());
+                w.sw.header = &w.header;
+                w.sw.scenario = &w.scenario;
+                w.sw.randomArtifacts = &w.randomArtifacts;
+                w.sw.visits = &w.visits;
+                ++g_hackedWorlds;
+            }
+        }
+        // HD-A6c (a stream of its own): one world in six, the searching hero out of a boat flies (flyPower or the
+        // Angel Wings) from a Border Gate's entrance on land: seedPosition's isFlying(1) reads the gate (SoD_SP's
+        // HiHook 0x56bb5c lets a hero land there with HeroFusion; the gate blocks landing then).
+        {
+            std::mt19937 rf(seed * 40503u + uint32_t(round) * 2246822519u + 5u);
+            HeroState& h = w.heroes[size_t(heroIndex)];
+            if (rf() % 6 == 0 && !(h.flags & 0x40000u)) {
+                MapCell& c = w.body.cells[size_t((z * size + y) * size + x)];
+                if (c.terrain >= 8) c.terrain = uint8_t(rf() % 8);
+                c.objectType = 0xd4;
+                c.objectSubtype = int16_t(rf() % 8);
+                c.flags = uint16_t(c.flags | 0x1000 | 0x40);
+                if (rf() % 2)
+                    h.flyPower = int32_t(rf() % 3);
+                else
+                    h.bodyArtifacts[1] = {72, -1};  // the Angel Wings in the cape slot
+                ++g_fusionSeeds;
+            }
+            // HD-A6c: one world in four, the current player's current hero (another or the searching one) is in a
+            // boat and a few water cells hold a hero out of a boat: testPossibleDirections' HeroFusion skip
+            // (SoD_SP's LoHook 0x4b25b2). In play a hero out of a boat does not stand on water.
+            if (rf() % 4 == 0) {
+                w.currentHero = int32_t(rf() % kHeroCount);
+                w.sw.currentHero = &w.currentHero;
+                w.heroes[size_t(w.currentHero)].flags |= 0x40000u;
+                for (int k = int(2 + rf() % 6); k > 0; --k) {
+                    const int32_t occ = int32_t(rf() % kHeroCount);
+                    if (occ == heroIndex) continue;
+                    w.heroes[size_t(occ)].flags &= ~0x40000u;
+                    const int32_t cx = int32_t(rf() % size), cy = int32_t(rf() % size);
+                    const int32_t cz = int32_t(rf() % (w.body.underground + 1));
+                    MapCell& c = w.body.cells[size_t((cz * size + cy) * size + cx)];
+                    if (cx == x && cy == y && cz == z) continue;
+                    c.terrain = 8;
+                    c.objectType = 0x22;
+                    c.setup = uint32_t(occ);
+                    c.flags = uint16_t(c.flags | 0x1000);
+                }
+                ++g_fusionCurrent;
+            }
+        }
         w.useDanger = r() % 5 == 0;
         if (w.useDanger) {
             w.danger.resize(w.body.cells.size());
@@ -1618,8 +1715,11 @@ void SyntheticTest(bool ai, uint32_t seed, int rounds) {
         Put32(is.obj + 0x6c, 0);
     }
     MapStand::Use(st.gameObj.data());
-    std::printf("  %d worlds (%d gates of colours 8..23): ", worlds, g_gatesPastSeven);
+    std::printf("  %d worlds (%d gates of colours 8..23; DI-Q8-3: %d hacked worlds, %d gates of a negative colour): ",
+                worlds, g_gatesPastSeven, g_hackedWorlds, g_gatesNegative);
     PrintCounts(n);
+    std::printf("  HD-A6c: %d worlds with the hero flying from a Border Gate (seedPosition 0x56bb5c), %d with a current hero "
+                "in a boat and heroes on water (0x4b25b2)%c", g_fusionSeeds, g_fusionCurrent, 10);
     if (g_artifactValues)
         std::printf("  artifact values from our port: %d (above 10: %d)\n", g_artifactsValued, g_artifactsAbove10);
     g_artifactValues = nullptr;
@@ -1763,6 +1863,11 @@ TEST(Diff_Pathfinder_Magic) {
     std::mt19937 r(60606);
     int bad = 0, levels = 0, expertise = 0, costs = 0, terrains = 0, magic = 0, finds = 0, summons = 0, canSummon = 0,
         added = 0, newIds = 0, skipped = 0, objectTypes = 0, noPosition = 0;
+    int flies = 0, flyMinimum = 0, flyHacked = 0, flyOffMap = 0;
+    std::array<int, 6> partials{};
+    constexpr ref::Addr kHeroFly = {0x4e5c10, 0};        // thiscall hero::fly(int level) (GOG 0x4e59a0)
+    constexpr ref::Addr kFlyAdvManager = {0x6992b8, 0};  // advManager* g_advManager
+    std::vector<uint8_t> flyAdv(0x1000, 0);
     auto fail = [&](const std::string& what) {
         if (bad++ < 8) test::Fail(__FILE__, __LINE__, what);
     };
@@ -1792,6 +1897,18 @@ TEST(Diff_Pathfinder_Magic) {
                 h.y = 0x3ff;
                 h.z = 0xf;
             }
+            // ADV-F17 / OORR-Q7-11 (a stream of their own, so the cases above stay as they were): a hacked save's hero
+            // with only part of the no-position triple, or x -1 (0x3ff in the 10-bit field) with a valid y and z:
+            // getSpecialTerrainObjectType's partial arms (GOG 0x4e4f35 / 0x4e4f3f) and hero::fly's getManaCost
+            // (0x4e59eb) read the cell at the wrapped linear index; ours refuses (CellAt) only where that index is
+            // outside the cell array, and the image is then not called.
+            static test::Stream partialStream(0x4e4f35u);
+            const uint32_t partial = partialStream() % 8;
+            if (partial == 1) h.x = 0x3ff;
+            else if (partial == 2) h.x = 0x3ff, h.y = 0x3ff;
+            else if (partial == 3) h.x = -1;
+            else if (partial == 4) h.x = 0x3ff, h.z = 0xf;
+            partials[size_t(std::min<uint32_t>(partial, 5))] += 1;
             h.isVisible = 0;
             uint8_t* he = g + pf::kHeroes + size_t(idx) * kHeroSize;
             WriteHero(he, h);
@@ -1829,6 +1946,33 @@ TEST(Diff_Pathfinder_Magic) {
                 magic += *t != -1;
                 if (*t != ref::CallThis<int32_t>(pf::kSpellTerrain, static_cast<void*>(he)))
                     fail(who + ": GetSpecialSpellTerrain");
+                // OORR-Q7-11 / OORR-Q7-12: hero::fly(level) on both sides (getManaCost(FLY): the special spell
+                // terrain above, then CalculateSpellCost's minimum of 1; useSpell): the hacked Air Magic levels past
+                // Expert drawn above read Fly's record past m_manaCost[3]. g_advManager is a zeroed (inactive) manager
+                // for the call. The hero's mana and flight level compared; ours is put back after.
+                static test::Stream flyStream(0x4e59ebu);
+                if (flyStream() % 3 == 0) {
+                    if (const std::optional<int32_t> fc = adv::SpellCost(h, 6, nullptr, *t, w.tables)) {
+                        const int32_t flyLevel = int32_t(flyStream() % 4);
+                        const int32_t left = std::max<int32_t>(h.spellPoints - *fc, 0);
+                        const uint32_t advWas = *At<uint32_t>(kFlyAdvManager);
+                        *At<uint32_t>(kFlyAdvManager) = uint32_t(uintptr_t(flyAdv.data()));
+                        ref::CallThis<void>(kHeroFly, static_cast<void*>(he), flyLevel);
+                        *At<uint32_t>(kFlyAdvManager) = advWas;
+                        int16_t theirMana;
+                        std::memcpy(&theirMana, he + 0x18, 2);
+                        const int8_t theirLevel = int8_t(he[0x112]);
+                        ++flies;
+                        flyMinimum += *fc == 1;
+                        flyHacked += h.secSkill[15] > 3 || h.secSkill[15] < 0;  // Air Magic
+                        flyOffMap += (h.x & 0x3ff) == 0x3ff;
+                        if (theirMana != int16_t(left) || theirLevel != int8_t(flyLevel))
+                            fail(who + ": hero::fly mana " + std::to_string(theirMana) + "/" + std::to_string(left) +
+                                 " level " + std::to_string(theirLevel) + "/" + std::to_string(flyLevel));
+                        // Back to the hero ours holds.
+                        WriteHero(he, h);
+                    }
+                }
             } else {
                 ++skipped;
             }
@@ -1872,7 +2016,11 @@ TEST(Diff_Pathfinder_Magic) {
                 " findSummonableBoat %d, canSummonBoat %d (%d yes, %d boats added), getNewBoatId %d, %d not reproduced\n",
                 levels, expertise, costs, terrains, magic, finds, summons, canSummon, added, newIds, skipped);
     std::printf("  getSpecialTerrainObjectType %d (%d heroes without a position)\n", objectTypes, noPosition);
+    std::printf("  partial positions (ADV-F17): x 0x3ff %d, x and y %d, x -1 %d, x and z %d; hero::fly %d (%d at the "
+                "minimum cost 1, %d with Air Magic past Expert, %d off the map)\n",
+                partials[1], partials[2], partials[3], partials[4], flies, flyMinimum, flyHacked, flyOffMap);
     CHECK(noPosition > 0);
+    NEED_AT_LEAST("hero::fly cases", flies, 20);
     CHECK_EQ(bad, 0);
 }
 

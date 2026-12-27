@@ -1,4 +1,5 @@
 #include "h3/adv/adv_events.h"
+#include "h3/map/game_memory.h"
 #include "h3/map/player_record.h"
 
 #include "h3/adv/adv_ids.h"
@@ -42,10 +43,10 @@ std::optional<bool> TotalVictory(AiEventVisitWorld& w, int type) {
         for (int i = 0; i < p.heroCount; ++i) {
             const std::optional<int32_t> slot = map::PlayerHeroAt(p.heroes, w.currentPlayer, i);
             if (!slot) return std::nullopt;
-            const int32_t id = *slot;
-            if (id < 0 || size_t(id) >= g.heroes.size()) return std::nullopt;
-            const HeroState& h = g.heroes[size_t(id)];
-            total = int32_t(uint32_t(total) + uint32_t(CreatureTotal(h.armyTypes, h.armyCounts, creature)));
+            // ADV-F11a: an id past the 156 records reads the game's tail (map::HeroRecordArmy); -1 is NULL.
+            int32_t types[game::kArmySlotCount], counts[game::kArmySlotCount];
+            if (!map::HeroRecordArmy(g, *slot, types, counts)) return std::nullopt;
+            total = int32_t(uint32_t(total) + uint32_t(CreatureTotal(types, counts, creature)));
         }
         const map::PlayerTowns& pt = g.playerTowns[size_t(w.currentPlayer)];
         for (int i = 0; i < pt.count; ++i) {
@@ -56,9 +57,9 @@ std::optional<bool> TotalVictory(AiEventVisitWorld& w, int type) {
             const game::TownState& t = g.towns[size_t(ti)];
             int32_t n = 0;  // town::getArmy
             if (t.garrisonHero >= 0) {
-                if (size_t(t.garrisonHero) >= g.heroes.size()) return std::nullopt;
-                const HeroState& gh = g.heroes[size_t(t.garrisonHero)];
-                n = CreatureTotal(gh.armyTypes, gh.armyCounts, creature);
+                int32_t types[game::kArmySlotCount], counts[game::kArmySlotCount];
+                if (!map::HeroRecordArmy(g, t.garrisonHero, types, counts)) return std::nullopt;
+                n = CreatureTotal(types, counts, creature);
             } else {
                 n = CreatureTotal(t.garrisonTypes, t.garrisonCounts, creature);
             }
@@ -67,8 +68,18 @@ std::optional<bool> TotalVictory(AiEventVisitWorld& w, int type) {
         won = total >= hd.I32(0x3c);
     } else {
         const int32_t resource = hd.I32(0x40);
-        if (resource < 0 || resource > kLastResource) return std::nullopt;
-        won = p.resources[size_t(resource)] >= hd.I32(0x44);
+        int32_t have = 0;
+        if (resource >= 0 && resource <= kLastResource) {
+            have = p.resources[size_t(resource)];
+        } else {
+            // QR-Q8-1: m_resources[type] (playerData +0x9c) unchecked (GOG 0x5f1d13), as game::CheckForTotalResources:
+            // the record's other fields, the next players' records; the shipyards' vector and beyond refused.
+            const std::optional<int32_t> v = map::PlayerRecordDword(
+                w.currentPlayer, int64_t(map::kRecordResources) + int64_t(sizeof(int32_t)) * resource);
+            if (!v) return std::nullopt;
+            have = *v;
+        }
+        won = have >= hd.I32(0x44);
     }
     if (!won) return false;
     hd.SetU8(0x79, uint8_t(local));

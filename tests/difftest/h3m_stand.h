@@ -1,6 +1,7 @@
 #pragma once
 // Shared pieces of the .h3m diff tests: image addresses, VC6 container access, the test map list, the image state for
 // reading maps (MapStand) and the trait tables both sides read (TraitTables).
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "difftest/mod_files.h"
 #include "difftest/ref_image.h"
 #include "test.h"
 #include "h3/game/artifacts.h"
@@ -15,6 +17,7 @@
 #include "h3/map/h3m_header.h"
 #include "h3/map/h3m_io.h"
 #include "h3/map/h3m_scenario.h"
+#include "h3/mod/options.h"
 #include "h3/res/loader.h"
 
 namespace h3mtest {
@@ -62,18 +65,20 @@ inline std::string VcStr(const uint8_t* s) {  // VC6 std::string: +4 ptr, +8 len
 }
 
 // offset: the sample's first map (another eighth of the maps; Diff_ObjectVisits_Quests).
-inline std::vector<std::filesystem::path> MapFiles(const std::string& game, size_t offset = 0) {
+// extra (sampled run only, 1..7): another eighth (the maps from that index on, every 8th) appended after the usual
+// ones, so the usual maps keep their indices (and their per-map seeds).
+inline std::vector<std::filesystem::path> MapFiles(const std::string& game, size_t offset = 0, size_t extra = 0) {
     std::vector<std::filesystem::path> maps;
     std::error_code ec;
     for (auto it = std::filesystem::recursive_directory_iterator(game + "/Maps", ec);
          !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
         if (it->is_regular_file() && _stricmp(it->path().extension().string().c_str(), ".h3m") == 0) maps.push_back(it->path());
-    if (offset && !test::Full()) {
-        std::vector<std::filesystem::path> out;
-        for (size_t i = offset; i < maps.size(); i += 8) out.push_back(maps[i]);
-        return out;
-    }
-    return test::Sample(maps);  // every 8th map unless H3_FULL
+    if (test::Full()) return maps;
+    std::vector<std::filesystem::path> out;
+    for (size_t i = offset; i < maps.size(); i += 8) out.push_back(maps[i]);  // every 8th map unless H3_FULL
+    if (extra && extra != offset % 8)
+        for (size_t i = extra; i < maps.size(); i += 8) out.push_back(maps[i]);
+    return out;
 }
 
 template <class T>
@@ -96,6 +101,7 @@ struct MapStand {
         rc.cache = &cache;
         rc.lods = &set;
         rc.mode = 3;
+        modfiles::Use(hdFiles, rc);
         gen = h3::res::LoadTextFileCached(rc, "genrltxt.txt");
         if (gen && gen->text.Count() > 431) ctx.oldFormatText = gen->text.Line(431);
     }
@@ -123,6 +129,7 @@ struct MapStand {
     h3::res::LodSet set;
     h3::res::ResourceCache cache;
     h3::res::ResourceContext rc;
+    h3::res::FileOverlay hdFiles;  // an option run with CommonFiles
     h3::res::TextFileResource* gen = nullptr;
     HeaderReadContext ctx;
 };

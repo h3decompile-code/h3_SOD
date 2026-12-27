@@ -1,0 +1,7 @@
+# case 38 seed 4
+# minimized: state: game+0x2918c heroes[27].isVisible: image 00 ours 01; game+0x29192 heroes[27].objectTypeUnder: image 00 ours 7c; game+0x2919a heroes[27].objectBelowSetup: image 00000000 ours ffffffff; game.full
+kingdom overview (K)|256,2424833,-1,-1,0;257,-1071316991,-1,-1,0
+Enter|256,1835009,-1,-1,0;257,-1071906815,-1,-1,0
+end turn|512,24380103,711,372,0;513,24380103,711,372,0;514,24380103,711,372,0
+Escape|256,65537,-1,-1,0;257,-1073676287,-1,-1,0
+dig (D)|256,2097153,-1,-1,0;257,-1071644671,-1,-1,0

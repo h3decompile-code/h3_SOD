@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/adv/visit_state.h"
 #include "h3/game/artifacts.h"
 #include "h3/game/heroes.h"
 #include "h3/game/spells.h"
@@ -56,8 +57,17 @@ struct ScenarioState {
     const uint8_t* Setup(int hero) const { return &heroSetups[size_t(hero) * kHeroSetupSize]; }
 };
 
+// The game object's fields after m_heroPoolMap that ScenarioState does not hold, for applyMapHeaderAvailability's
+// unchecked writes (a custom hero key 156..241, a victory artifact id past 0..143): m_artifactUsed (game+0x4e224) and
+// the visit flags (game+0x4e344..+0x4e37b). nullptr: such a write is refused.
+struct ScenarioTail {
+    std::array<uint8_t, game::kArtifactCount>* randomArtifacts = nullptr;  // game+0x4e224
+    adv::VisitState* visits = nullptr;                                      // game+0x4e344..+0x4e37b
+};
+
 struct ScenarioReadContext {
     HeaderReadContext header;  // loadMap passes header.campaignMapIndex as the header's map argument
+    ScenarioTail tail;         // the game's fields past the scenario's
     int32_t mapKind = 2;       // game+0x1f698: 0 RoE, 1 AB, 2 SoD (set by game::newMap)
     const std::vector<game::ArtifactInfo>* artifacts = nullptr;  // at least 144 entries
     const std::vector<game::SpellInfo>* spells = nullptr;        // at least 70 entries
@@ -73,9 +83,17 @@ enum class ScenarioResult {
 // the cleared vectors of §3.6 (monoliths, monster identifiers) — they belong to the map body.
 ScenarioResult ReadScenario(MapFile& f, MapHeader& h, ScenarioState& s, const ScenarioReadContext& ctx);
 
-// game::applyMapHeaderAvailability. false: a customized hero number >= 156 or a victory artifact outside 0..143 (the
-// original writes past the arrays).
-bool ApplyMapHeaderAvailability(const MapHeader& h, ScenarioState& s);
+// game::applyMapHeaderAvailability GOG 0x4c4e30. The custom heroes' players (a dword at game+0x4dfb4 + 4*key) and the
+// victory artifact's byte 1 (game+0x4e2b4 + id) are written unchecked: past the arrays they land on the game's next
+// or previous fields (GameTailByte). false (refused): a write that reaches the heroes, the vectors' heap pointers or
+// a field `tail` does not give.
+bool ApplyMapHeaderAvailability(const MapHeader& h, ScenarioState& s, const ScenarioTail& tail = {});
+
+// The byte at game+offset for offsets m_heroAvailability (0x4df18) .. the sign vector's padding (0x4e37b), as the port
+// holds it: heroOwner, heroMayBeHiredBy's dwords, tail.randomArtifacts, artifactBanned, tail.visits (infoFlags, then
+// KeymasterBytePtr's bytes). nullptr outside, for a field tail lacks, and for the sign vector's allocator byte
+// (game+0x4e378, which no code reads: *discard is set there instead).
+uint8_t* GameTailByte(ScenarioState& s, const ScenarioTail& tail, int64_t offset, bool* discard = nullptr);
 
 // game::readMapHeroSetups (no read is checked). filePointer: the initial bytes of the stack slot that receives the
 // "has setup" byte (the file argument). false: a list overflows into a biography string or past the 156 setups.

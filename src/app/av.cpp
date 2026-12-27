@@ -25,9 +25,19 @@ bool Av::Start() {
     if (const char* t = std::getenv("H3_AV_TRACE")) trace = t[0] == '1';
     mainThread_ = std::this_thread::get_id();
     const GameData& d = app_.data;
+    // The disc's video archive (slot 0, loadAnimHeaders' getDriveArchivePath): GOG has no disc; the mod line reads a
+    // stand-in when the install has one (h3/res/vid.h, VideoSet::DiscFallbackPath), for a CD install's campaign videos.
+    if (!d.early.videos.Slot(0).IsOpen()) {
+        const std::string disc = h3::res::VideoSet::DiscFallbackPath(d.gameDir);
+        if (!disc.empty() && app_.data.early.videos.OpenDisc(disc)) report += "disc video archive " + disc + "; ";
+    }
+    if (!d.early.sounds.Slot(0).IsOpen()) {
+        const std::string disc = h3::res::SoundSet::DiscFallbackPath(d.gameDir);
+        if (!disc.empty() && app_.data.early.sounds.OpenDisc(disc)) report += "disc sound archive " + disc + "; ";
+    }
     libs_.Load(d.gameDir, report);
-    mss_ = std::make_unique<MssApi>(libs_, d.gameDir);
-    video_ = std::make_unique<RadVideoApi>(libs_, d.early.videos, d.gameDir, d.rc.mode);
+    mss_ = std::make_unique<AvMiles>(libs_, d.gameDir);
+    video_ = std::make_unique<AvVideo>(libs_, d.early.videos, d.gameDir, d.rc.mode);
     video_->serviceSounds = [this] { ServiceSounds(); };
     sound_ = std::make_unique<h3::av::SoundManager>(soundState_, soundGame_, *mss_, *this);
     player_ = std::make_unique<h3::av::VideoPlayer>(videoState_, videoGame_, *video_, *this);
@@ -40,23 +50,37 @@ bool Av::Start() {
     // open sets the sound volume to 0 without a driver (g_config.m_soundVolume).
     if (!soundState_.noSound && !soundState_.ds) app_.data.early.startup.prefs.config.soundVolume = 0;
     if (const char* m = std::getenv("H3_AV_MUTE")) mute = mute || m[0] == '1';
-    if (mute && soundState_.ds) libs_.AIL_set_digital_master_volume(soundState_.ds, 0);
+    if (mute && soundState_.ds) libs_.SetMasterVolume(soundState_.ds, 0);
+    ScreenRebuilt();
     // The screen is RGB565 (SmackManager::setPixelFormat with the primary surface's masks).
     player_->SetPixelFormat(0xf800, 0x07e0, 0x001f);
     started_ = libs_.HasMiles() || libs_.HasSmacker() || libs_.HasBink();
-    if (started_) h3::av::GameSound() = this;  // the computer's turn music (h3/play)
+    // (The logic's sink is App::gameSound, which records each request and forwards it here.)
     report += std::string("sound driver ") + (soundState_.ds ? "open" : "none") + ", " +
               std::to_string(soundState_.sampleNum) + " sample handles, " + std::to_string(soundState_.sampleRate) +
               " Hz; video " + (libs_.HasSmacker() ? "smacker " : "") + (libs_.HasBink() ? "bink" : "") +
               (mute && soundState_.ds ? "; muted (master volume " +
-                                            std::to_string(libs_.AIL_digital_master_volume(soundState_.ds)) + ")"
+                                            std::to_string(libs_.MasterVolume(soundState_.ds)) + ")"
                                       : "");
     return started_;
 }
 
+// A 32-bit screen: the video api writes 32-bit pixels, whatever SetPixelFormat says (HD.True32 does so too).
+void Av::ScreenRebuilt() {
+    if (!video_) return;
+    video_->deep = app_.platform.Buffer().Deep();
+    videoGame_.pixelBytes = app_.platform.Buffer().PixelBytes();
+    if (app_.wm && app_.wm->screen && player_) {
+        // The old buffer is gone. The place is one of the canvas the video was opened on, not of the one in use at the moment.
+        const h3::ui::WindowManager::CanvasScope canvas(app_.wm.get(), videoCanvas_);
+        SyncIn();
+        player_->RealignBuffers();
+    }
+    SyncIn();
+}
+
 void Av::Stop() {
     if (!sound_) return;
-    if (h3::av::GameSound() == this) h3::av::GameSound() = nullptr;
     if (started_) {
         // shutDown: g_shutDownDone first (the threads leave their fades), then soundManager::close.
         soundGame_.shutDownDone = true;
@@ -74,6 +98,7 @@ void Av::Stop() {
 }
 
 void Av::SyncIn() {
+    soundState_.playSounds = app_.playSounds;  // the App's soundManager::m_playSounds (its writers set that one)
     const h3::game::Config& c = app_.data.early.startup.prefs.config;
     soundGame_.soundVolume = c.soundVolume;
     soundGame_.musicVolume = c.musicVolume;
@@ -85,12 +110,14 @@ void Av::SyncIn() {
     videoGame_.playSounds = &soundState_.playSounds;
     videoGame_.soundVolume = c.soundVolume;
     videoGame_.binkVideo = c.binkVideo;
+    videoGame_.hdScreens = h3::ui::Layout().hd;
     videoGame_.videoGameState = app_.lobby.videoGameState;
     videoGame_.firstTimeThrough = app_.data.early.startup.prefs.firstTimeThrough;
     videoGame_.ddsBack = 0;
-    videoGame_.screenData = uint32_t(uintptr_t(app_.platform.Pixels()));
-    videoGame_.screenPitch = Platform::kWidth * 2;
-    videoGame_.screenHeight = Platform::kHeight;
+    h3::ui::Bitmap16& canvas = app_.wm && app_.wm->screen ? *app_.wm->screen : app_.platform.Buffer();  // in use
+    videoGame_.screenData = reinterpret_cast<h3::av::ScreenAddress>(canvas.Bytes(0, 0));
+    videoGame_.screenPitch = canvas.Pitch();
+    videoGame_.screenHeight = canvas.Height();
 }
 
 // --- the sound manager ---
@@ -122,6 +149,8 @@ std::string Av::Status() {
     return s;
 }
 
+std::string Av::Plays() { return StreamStatus() == h3::av::kStreamPlaying ? LastPlayed() : std::string(); }
+
 void Av::StartMp3(const char* name, int32_t loopCount, bool stopSamples) {
     if (!started_ || !name) return;
     Trace(std::string("startMP3 ") + name + " loop " + std::to_string(loopCount));
@@ -131,6 +160,17 @@ void Av::StartMp3(const char* name, int32_t loopCount, bool stopSamples) {
 void Av::StopMp3() {
     if (!started_) return;
     sound_->StopMp3();
+}
+void Av::ResumeStream() {
+    if (!started_) return;
+    sound_->ResumeStream();
+}
+void Av::SetForeground(bool on) { soundGame_.foregroundApp = on; }
+void Av::PauseSamples() {
+    if (started_) sound_->PauseSamples();
+}
+void Av::ResumeSamples() {
+    if (started_) sound_->ResumeSamples();
 }
 void Av::StopAllSamples(bool stopMusicToo) {
     if (!started_) return;
@@ -144,8 +184,9 @@ void Av::SwitchAmbientMusic(int32_t musicFileId) {
 void Av::AdjustTerrainMusic() {
     if (!started_) return;
     const int32_t t = lastTerrain ? lastTerrain() : 0;
-    if (t < 0 || t >= int32_t(h3::av::kTerrainMusicIds.size())) return;
-    SwitchAmbientMusic(h3::av::kTerrainMusicIds[size_t(t)]);
+    const std::optional<uint8_t> id = h3::av::TerrainMusicAt(t);  // the .data around the table too (ADV-F33)
+    if (!id) return;
+    SwitchAmbientMusic(*id);
 }
 void Av::WaitMusicEnd(bool done) {
     if (!started_) return;
@@ -233,6 +274,29 @@ void Av::PlayAiTheme(int32_t drawn) {
     const std::string name = "AITheme" + std::to_string(drawn - 1);
     StartMp3(name.c_str(), 0, true);
 }
+int32_t Av::LoadPlaySampleHandle(const char* name) {
+    const h3::av::Sample2 s = LoadPlaySample(name);
+    if (!s.resource) return -1;
+    for (size_t i = 0; i < heldSamples_.size(); ++i)
+        if (!heldSamples_[i].resource) {
+            heldSamples_[i] = s;
+            return int32_t(i);
+        }
+    heldSamples_.push_back(s);
+    return int32_t(heldSamples_.size() - 1);
+}
+void Av::WaitEndSampleHandle(int32_t handle, int32_t milliWait) {
+    if (handle < 0 || size_t(handle) >= heldSamples_.size()) return;
+    const h3::av::Sample2 s = heldSamples_[size_t(handle)];
+    heldSamples_[size_t(handle)] = {};
+    WaitEndSample(s, milliWait);
+}
+void Av::ClearSampleHandle(int32_t handle) {
+    if (handle < 0 || size_t(handle) >= heldSamples_.size()) return;
+    const h3::av::Sample2 s = heldSamples_[size_t(handle)];
+    heldSamples_[size_t(handle)] = {};
+    ClearMemSample(s);
+}
 void Av::SetPlaySounds(int32_t on) {
     if (started_) soundState_.playSounds = on;
 }
@@ -248,6 +312,7 @@ void Av::DisposeSample(h3::res::SampleResource* s) {
         disposeQueue_.push_back(s);
         return;
     }
+    if (sound_) sound_->NoteSampleRelease(s->Name());  // HD.Option.AsyncSounds: H3WavFile's vftable +4 as HD hooks it
     s->Release(*app_.data.rc.cache);
 }
 void Av::Service() {
@@ -260,7 +325,10 @@ void Av::Service() {
         std::lock_guard<std::mutex> lock(disposeMutex_);
         q.swap(disposeQueue_);
     }
-    for (h3::res::SampleResource* s : q) s->Release(*app_.data.rc.cache);
+    for (h3::res::SampleResource* s : q) {
+        if (sound_) sound_->NoteSampleRelease(s->Name());
+        s->Release(*app_.data.rc.cache);
+    }
 }
 
 // --- the video player ---
@@ -269,20 +337,60 @@ int32_t Av::VideoPlay(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h) {
     if (!VideoActive()) return 0;
     SyncIn();
     Trace("videoPlay " + std::to_string(id));
+    video_->missingTrack.clear();
     const int32_t r = player_->Play(id, x, y, w, h);
+    LogMissingTrack(id);
     Trace("videoPlay " + std::to_string(id) + " (" + video_->lastTrack + ") -> " + std::to_string(r));
     return r < 0 ? 0 : r;
 }
 void Av::VideoOpen(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t loop, bool autoDraw, bool advance) {
     if (!VideoActive()) return;
     SyncIn();
+    if (app_.wm) videoCanvas_ = app_.wm->CanvasInUse();
+    video_->missingTrack.clear();
     if (!player_->Open(id, x, y, w, h, loop, autoDraw, advance)) app_.Log("videoOpen: id " + std::to_string(id) + " past the table");
+    LogMissingTrack(id);
     Trace("videoOpen " + std::to_string(id) + " (" + video_->lastTrack + ") -> " + Status());
+}
+void Av::PreviewKeep(BinkState& row) {
+    if (!VideoActive()) return;
+    videoState_.bink.paused = 0;
+    video_->BinkPause(videoState_.bink.bink, 0);
+    row = videoState_.bink;
+    videoState_.bink.bink = 0;
+}
+void Av::PreviewPlay(const BinkState& row) {
+    if (!VideoActive()) return;
+    videoState_.bink = row;
+    videoState_.bink.paused = 0;
+    video_->BinkPause(videoState_.bink.bink, 0);
+    player_->RestartBink();
+}
+void Av::PreviewPause() {
+    if (!VideoActive()) return;
+    videoState_.bink.paused = 1;
+    video_->BinkPause(videoState_.bink.bink, 1);
+}
+void Av::PreviewClose(BinkState& row) {
+    if (!VideoActive() || !row.bink) return;
+    videoState_.bink = row;
+    player_->CloseBink();
+    row = videoState_.bink;
+}
+// A video the game's archives do not have plays as nothing (the original's lookup finds no entry). Some installs ship
+// a Video.vid without the campaign videos (a CD install: they were read from the disc's heroes3.vid; h3_game reads it
+// only from a copy in the game folder, Av::Start): the log says so once per track.
+void Av::LogMissingTrack(int32_t id) {
+    const std::string& track = video_->missingTrack;
+    if (track.empty() || !missingLogged_.insert(track).second) return;
+    app_.Log("video " + std::to_string(id) + ": " + track +
+             " is in none of the game's video archives (data\\Video.vid, data\\h3ab_ahd.vid, heroes3.vid in"
+             " _HD3_Data\\CD Data\\heroes3\\data, _HD3_Data\\CD Data\\data or data): it does not play");
 }
 int32_t Av::CampaignVideoY() {
     if (campaignVideoY_ < 0) {
         const uint32_t h = VideoActive() ? video_->SmackerHeight("Credits") : 0;
-        campaignVideoY_ = h && h < uint32_t(Platform::kHeight) ? 370 : 0;
+        campaignVideoY_ = h && h < uint32_t(h3::ui::kScreenHeight) ? 370 : 0;
         Trace("Credits.smk height " + std::to_string(h) + ": the menu video at y " + std::to_string(campaignVideoY_));
     }
     return campaignVideoY_;
@@ -322,7 +430,7 @@ void Av::PollSound() {
     if (OnMainThread()) app_.PollSound();
 }
 int32_t Av::Random(int32_t lo, int32_t hi) {
-    return app_.state.game.rng.Range(lo, hi);  // random GOG 0x50b230: the game's generator
+    return h3::Random::ForShow(app_.state.game.rng).Range(lo, hi);  // setMusicVolume, random GOG 0x50b230: the game's generator
 }
 void Av::VideoShutDown() {
     if (player_) player_->ShutDown();
@@ -355,6 +463,9 @@ void Av::BeginThread(h3::av::SoundThread entry, void* arg) {
 void Av::ServiceSounds() {
     if (sound_) sound_->ServiceSounds();
 }
+void Av::UpdateWholeScreen() {
+    if (app_.wm) app_.wm->UpdateSurface();
+}
 void Av::UpdateScreen(int32_t x, int32_t y, int32_t w, int32_t h) {
     if (app_.wm) app_.wm->UpdateScreen(x, y, w, h);
 }
@@ -378,7 +489,7 @@ h3::av::VideoEvent Av::GetEvent() {
 }
 // videoDrawRects' id 0x1d: the whole back surface to the primary; our back surface is the screen buffer.
 bool Av::BlitBackToPrimary(uint32_t, uint32_t) {
-    app_.platform.Present(0, 0, Platform::kWidth, Platform::kHeight);
+    app_.platform.Present(0, 0, app_.platform.Width(), app_.platform.Height());
     return true;
 }
 void Av::CloseVideoArchives() {

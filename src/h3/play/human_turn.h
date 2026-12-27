@@ -78,6 +78,10 @@ struct HumanConfig {
     bool moveReminder = true;
 };
 
+// townGate GOG 0x41d360's measure of the way to a town: type_point::distanceSquared of the packed points (no z term), with
+// mod::HdMapRules (wzx_HW's LoHooks 0x41d8eb and 0x41d901) 3 more for a town on the other level.
+int32_t TownGateDistance(const game::HeroState& h, const game::TownState& t);
+
 class HumanTurn {
 public:
     // The turn's worlds for st.currentPlayer (a local human). windows: the human's visit windows (null: a visit that
@@ -93,24 +97,81 @@ public:
     std::function<bool()> interrupt;
     // The screen after each step of a walk (moveHero's drawing: h3_game shows the hero step by step). Unset: nothing.
     std::function<void()> stepShown;
+    std::function<void()> keyStepped;  // KeyStep's moveHero is over, its event not begun
     // demobilizeCurrHero's completeDraw(0) and updateScreen(0, 0) (the map redrawn, e.g. before a battle). Unset: nothing.
     std::function<void()> mapDrawn;
     // setHeroContext's screen (adv::HeroContextWorld::heroContextShown) for the logic's own context changes.
     std::function<void(int32_t hero, bool routeShown)> heroContextShown;
+    // Its other screens (adv::HeroContextWorld::contextScreen).
+    std::function<void(int32_t hero, const adv::HeroContextWorld::ContextScreen& s)> contextScreen;
+    // The context's setElevationToggleImage (adv::HeroContextWorld::elevationImage).
+    std::function<void(int32_t level, bool redraw)> elevationImage;
     // doEvent's advManager::eventSound GOG 0x4ab410: launchSample(name, -1, 3) of the visit's sample (adv::EventSoundName)
     // before the visit. Unset: nothing.
     std::function<void(const char* name)> eventSample;
+    // doEvent's `if (!g_soundManager->m_mp3Playing) g_soundManager->resumeStream()` GOG 0x59ac00 after the screen's
+    // updates, before the victory checks (the playback host's). Unset: nothing.
+    std::function<void()> resumeMusic;
     // advManager::setEnvironmentOrigin (adv::HeroContextWorld::environmentOrigin): the environment sounds.
     std::function<void(uint32_t center, int32_t reset)> environmentOrigin;
+    // soundManager::switchAmbientMusic of g_terrainMusicIds[terrain] (adv::HeroContextWorld::terrainMusic).
+    std::function<void(int32_t terrain)> terrainMusic;
+    // inputManager::forceMouseMove (adv::HeroContextWorld::forceMouseMove).
+    std::function<void()> forceMouseMove;
+    // eraseAndFizzle's and fizzleCenter's screens (adv::HeroContextWorld::eraseDraw / fizzleDraw).
+    std::function<void()> eraseDraw, fizzleDraw;
+    // hero::giveResource's resource bar (adv::HeroContextWorld::resourceDisplay).
+    std::function<void()> resourceDisplay;
+    // hero::useSpell's updateHeroLocator(-1, 1, 1) (adv::HeroContextWorld::heroLocatorRedraw).
+    std::function<void()> heroLocatorShown;
+    // advManager::doEvent GOG 0x4aaaa0's screen after the visit (hero: the current hero before it): updateRadar(1, 1,
+    // 0, 0, 0), updateHeroLocators(-1, 1, 0), updateTownLocators(-1, 1, 0), updateQuestLogButton(1), the spell and
+    // sleep buttons, updBottomView(1, 1, 1), updateResourceDisplay(1, 1). Unset: nothing drawn.
+    std::function<void(int32_t hero)> eventShown;
     // The walk's start (doAdvCommand): showRoute(1, 0, 1) or hideRoute(1, 0, 1) - routeDrawn: their completeDraw(0)
     // and updateScreen(0, 0) ran -, then hidePointer and inputManager::flush. Unset: nothing.
     std::function<void(bool routeDrawn)> walkStarting;
+    // HD's save before a battle (h3/adv/battle_saver.h). battleWalk: before hidePointer, the way ([0] the destination) and
+    // whether its end is flown to; battleStep: before moveHero; battleEvent: doEvent's start; battleDoor: Dimension
+    // Door's target before teleportTo. Unset: nothing.
+    std::function<void(const std::vector<uint32_t>& way, bool flying)> battleWalk;
+    std::function<void(int32_t direction)> battleStep;
+    std::function<void()> battleEvent;
+    std::function<void(uint32_t target)> battleDoor;
+    // doAdvCommand's walk sample, before seedTo / buildPath and mobilizeCurrHero (whose setHeroContext moves the
+    // environment's sounds): g_walkSample = memorySample(cursorSamples[the hero's ground], 10 flying), also when the
+    // path then has no step (ADV-F41). Unset: nothing.
+    std::function<void()> walkSample;
+    // doAdvCommand's m_advWindow->setSleepImage(0) after buildPath (the sleep button's icon back to "sleep"), also when
+    // the path then has no step (ADV-F44). Unset: nothing.
+    std::function<void(int image)> sleepImage;
+    // The walk's tail after its event (doAdvCommand, reached only when the path had a step): forceNewHover (inlined:
+    // mouseCoords, processHover), showPointer(1) and switchAmbientMusic, before checkDimHero (ADV-F44). Unset: nothing.
+    std::function<void()> walkEnd;
     // The walk's end before its event: hideRoute(0, 1, 1) or showRoute(0, 1, 1) as decided (the move button). Unset:
     // nothing.
     std::function<void()> routeEnded;
     // advManager::heroLoses' screen after the hero is gone: updateRadar(1, 1, 0, 0, 0) and the adventure window's
     // updateHeroLocators(-1, 1, 1) (adv::OwnershipContext::heroLost). Unset: nothing.
     std::function<void()> heroLostShown;
+    // advManager::heroLoses' screen before the hero is deallocated: completeDraw(0), updateScreen(0, 0)
+    // (adv::OwnershipContext::heroLosing; its fizzle: fizzleDraw). Unset: nothing.
+    std::function<void()> heroLosingShown;
+    // dimensionDoor's advManager::updateRadar(1, 1, 0, 0, 0) GOG 0x413790 (a blocked or a missing target). Unset: none.
+    std::function<void()> radarShown;
+    // town::deallocate's m_advWindow->updateTownLocators(0, 1, 1) (adv::OwnershipContext::townLost). Unset: nothing.
+    std::function<void()> townLostShown;
+    // hero::deallocate's m_advWindow->updateHeroLocators(0, 1, 1) (adv::OwnershipContext::heroDeallocated). Unset:
+    // nothing.
+    std::function<void()> heroDeallocatedShown;
+    // checkDimHero's screen for an immobile current hero after a walk or a dig (L2B-B02): the adventure window's
+    // updateHeroLocators(-1, 1, 1) and advManager::checkDimNextHeroBut GOG 0x419450 (the next-hero button dimmed
+    // unless the local human has a mobile hero: playerData::hasMobileHero over `hc`). Unset: nothing.
+    std::function<void(adv::HeroContextWorld& hc)> heroDimmed;
+    // processSearch's updBottomView(1, 1, 1) after a dig (AiTurn::SearchHooks::bottomView). Unset: nothing.
+    std::function<void()> digBottomView;
+    // processSearch's switchAmbientMusic after the Grail's messages (AiTurn::SearchHooks::ambientMusic). Unset: nothing.
+    std::function<void()> digMusic;
 
     // ADV_COMMAND_SELECT_HERO / SELECT_TOWN (a click on one's own hero or town): the context. 0 or kNotReproduced.
     int SelectHero(int32_t hero);
@@ -124,6 +185,9 @@ public:
     // ADV_COMMAND_MOVE_HERO: the current hero towards the target cell. moved: at least one step was taken. 0, kStop
     // (the game is over) or kNotReproduced (failed()).
     int MoveHero(uint32_t target, bool& moved);
+    // processKeyPress's step by an arrow or a keypad key: one moveHero, no path and none of doAdvCommand's walk (a sleeping
+    // hero sleeps on, the hero keeps the cell it went to as its destination). The caller has set the destination.
+    int KeyStep(int32_t direction);
     // processDeSelect's MOVE_ID: ADV_COMMAND_WALK_ROUTE, the current hero towards its destination.
     int WalkRoute(bool& moved);
     // processMapSelect's click on a reachable cell other than the destination: the destination set, showRoute(1, 1, 1).
@@ -145,12 +209,36 @@ public:
         std::function<void(int32_t spell, int32_t level)> viewWorld;
         std::function<void(int32_t spell, SpellWindows& out)> pickCell;
         std::function<int32_t(const std::vector<int32_t>& towns)> pickTown;
+        // HD.SoD's Town Portal question below expert level (mod::TownPortalConfirm): normalDialog(the text, 2 (a
+        // question), ...) and whether the answer was OK (0x7805). Unset: portalAnswer.
+        std::function<bool(const std::string& text)> confirmTownPortal;
+        bool portalAnswer = true;
+        // advManager::townGate's movement cost at a mastery past 0..3: movementCost[level] (GOG 0x41d3d5,
+        // [ebp + level·4 - 0x40]) is not checked, so the original reads a word of its own frame or of its callers'
+        // (castSpell, checkCastSpell). The words the code fixes are ours (see TownGateFrameWord); the addresses here
+        // are the process's (the defaults stand in for a process we do not run: heap and stack addresses, positive
+        // and far above any movement a hero holds); `word` answers every other one (the frames' uninitialized
+        // locals, saved frame pointers and SEH links, checkCastSpell's caller): unset, TownGateFrameWord's stand-ins.
+        struct GateFrame {
+            static constexpr uint32_t kAdvManagerStandIn = 0x02a10000, kGameStandIn = 0x02b40000,
+                                      kSpellTraitsStandIn = 0x02a80000, kCheckFrameStandIn = 0x0019fd2c;
+            uint32_t advManager = kAdvManagerStandIn;    // castSpell's this (g_advManager)
+            uint32_t game = kGameStandIn;                // g_game (the hero's record: game + 0x21620 + id·0x492)
+            uint32_t spellTraits = kSpellTraitsStandIn;  // akSpellTraits (the pointer at GOG 0x687f58)
+            uint32_t checkFrame = kCheckFrameStandIn;    // checkCastSpell's frame pointer (the stack stand-in)
+            std::function<uint32_t(int32_t level)> word;
+        } gate;
     };
+    // The word townGate takes as the movement cost at `level` (any int; 0..3: the table) for `hero`.
+    static uint32_t TownGateFrameWord(const SpellWindows& c, int32_t level, int32_t hero);
     // advManager::checkCastSpell. 0, kStop or kNotReproduced.
     int CastSpell(const SpellWindows& c);
     // The adventure spells (0..9) the spellbook lets the current hero cast: available and within its mana at its magic
     // ground (the spellbook's own check). nullopt: not reproduced.
     std::optional<std::vector<int32_t>> CastableSpells() const;
+    // hero::getSpecialTerrain of the current hero (checkCastSpell's TSpellbookWindow argument, GOG 0x41c34b): the
+    // magic ground's school terrain, -1 for none or no current hero. nullopt: not reproduced.
+    std::optional<int32_t> SpellbookTerrain() const;
     // TTownGateWindow's list: the towns of the current hero's team without a visitor, in order.
     std::vector<int32_t> GateTowns() const;
     // ADV_COMMAND_VIEW_TOWN: the local player's current town viewed (recorded as the visits record town::view, then
@@ -204,9 +292,12 @@ public:
     // Inferno towns with the gate and no visitor (TownGateTowns), the choice an index (-1 cancel): the visitor
     // teleported, town::giveSpells(0) there, the new town viewed (changeTown: setupExtraStuff, updateShipyard,
     // newStrips) with the visitor's special building effects. Returns the town viewed afterwards (kNotReproduced:
-    // not reproduced). Without a visitor: the message.
+    // not reproduced). Without a visitor: the message. applyEffect false: the special building effects are left to
+    // the caller (the town screen applies them after its changeTown, as doTownGate does: L1-06).
     std::vector<int32_t> TownGateTowns(int32_t town) const;
-    int32_t TownCastleGate(int32_t town, int32_t index);
+    int32_t TownCastleGate(int32_t town, int32_t index, bool applyEffect = true);
+    // The part after the choice, to any town: HD's window (0x01036ce0) offers more than the original's list.
+    int32_t TownCastleGateTo(int32_t town, int32_t to, bool applyEffect = true);
     // The marketplace family (h3/town/market.h) in the town screen: the entry (kTownMarketplace: doMarketplace, the
     // marketplace of a local human owner; kTownMerchants: doArtifactMerchants; kTownFreelancers:
     // doFreelancersGuild(town); the last two need a visitor) with doMarket's first window; a tab (another window,
@@ -258,12 +349,23 @@ public:
     int HeroPutBody(int32_t slot);
     int HeroPutBackpack(int32_t index);
     bool HeroDismissClick();  // the question asked (hooks.answer); true: accepted, the window ends
+    void HeroScreenDismissed() { dismissed_ = true; }  // the window asked itself and ended with the dismissal (h3_game)
     int HeroScreenClose();
+    // heroView's parts for its other callers (ui::screens::HeroViewFramed in h3_game: the town screen, the hero meeting,
+    // the overview, the tavern, the thieves' guild): advManager::reseed(0, 0); a dismissed hero's hero::deallocate(1, 0)
+    // and, unless alreadyFaded, fizzleCenter(0) with updateRadar and the hero list (heroLostShown); the turn's worlds
+    // refreshed after the window changed the game. 0 or kNotReproduced.
+    void HeroViewReseed();
+    int HeroViewDismissed(int32_t hero, bool alreadyFaded);
+    void HeroViewDone();
     const game::HeroArtifact& dragged() const { return dragged_; }
     int heroScreens() const { return heroScreens_; }
     int dismissals() const { return dismissals_; }
     // TDimensionDoorWindow's m_dialogReturn after the last CastSpell (1: a cell chosen).
     int32_t doorReturn() const { return doorReturn_; }
+    // townGate's movement costs read by the CastSpell calls so far and the last one (the frame word past 0..3).
+    int gateReads() const { return gateReads_; }
+    uint32_t gateCost() const { return gateCost_; }
     // The turn's worlds (the hero context's: the diff tests call the context functions with other arguments).
     AiTurn::Worlds& worlds() { return turn_->worlds(); }
     // processKeyPress's KEYCODE_D (the local human with a current hero): processSearch(-1, -1, -1). 0 or
@@ -289,8 +391,14 @@ public:
     // replayDefeat (a player-death record's dialog). walkSpeed: g_config.m_walkSpeed[0] (at most 4 while replaying,
     // then restored). 0 or kNotReproduced.
     std::function<int32_t()> replayInput;
+    // The key code of the last replayInput message (HD.SoD's replay stops on Esc only; unset: 0).
+    std::function<int32_t()> replayKey;
+    bool replayInterrupted = false;  // an input stopped the last replay's drawing
     std::function<void(int32_t player, const std::string& text)> replayDefeat;
-    int ReplayEvents(int32_t& walkSpeed);
+    // ownTurn: HD's replay of what the local player did itself (adv::ReplayWorld::ownTurn).
+    int ReplayEvents(int32_t& walkSpeed, bool ownTurn = false);
+    // HD.Af's repair of the map, before the adventure window is drawn and after the replay (h3/adv/hd_map_repair.h).
+    int HdRepairMap();
     // game::replayAvailable GOG 0x49da70: a recorded event of another player than the local one.
     bool ReplayAvailable() const;
     // processDeSelect's END_TURN_ID: whether the "heroes can still move" question is asked (nullopt: not reproduced).
@@ -347,6 +455,13 @@ public:
     // checkEndGame(forceWin) in the turn's worlds (game::CheckEndGame; the adventure's cheat codes force a victory, 1,
     // or a defeat, 2). 0, kStop when the game ended, or kNotReproduced.
     int CheckEndGame(int32_t forceWin);
+    // checkEndGame(0) GOG 0x4f2ce0 from inside a command (a visit, a battle's end, a town's capture or purchase): in the
+    // turn's worlds as they stand (no refresh: the command's state is the live one), the death countdowns kept. 0 (a
+    // game ended is read after the command as g_gameOver, GameOver) or kNotReproduced.
+    int CommandCheckEndGame();
+    // VictoryConditionStruct::checkForArtifactWin GOG 0x5f1610 in the turn's worlds (game::CheckForArtifactWin): 1 met
+    // (the won flag and the winner set), 0 not, or kNotReproduced.
+    int ArtifactWin();
     // The turn's victory checks ended the game (g_gameOver in the turn's worlds).
     bool GameOver();
 
@@ -392,6 +507,8 @@ private:
     int visits_ = 0, steps_ = 0, interruptions_ = 0, digs_ = 0, casts_ = 0, teleports_ = 0, townScreens_ = 0,
         scuttled_ = 0;
     int32_t doorReturn_ = 0, lastHoverY_ = -1;
+    int gateReads_ = 0;
+    uint32_t gateCost_ = 0;
     int32_t heroScreenHero_ = -1;
     game::HeroArtifact dragged_;
     bool dismissed_ = false;
@@ -403,5 +520,11 @@ private:
 // order. nullopt where the original reads through a hacked list: an id -1 (getTown's NULL) or past the towns, a count
 // past the 48 slots.
 std::optional<std::vector<int32_t>> CastleGateTowns(const map::NewMapGame& g, int32_t localPlayer, int32_t town);
+
+// doAdvCommand's walk sample (GOG 0x407cb7): the index into cursorSamples - the ground set of the hero's cell (getCell
+// of its packed point: cell 0 for a point off the map), 10 when hero::isFlying(0) (not in a boat; the Fly spell's
+// power or the Angel Wings worn). The index is not checked by the original (the caller refuses one past the 11
+// samples). nullopt: a level past the cells (unknown memory).
+std::optional<int32_t> WalkSampleSet(const map::NewMapGame& g, const game::HeroState& h, const game::HeroTables& t);
 
 }  // namespace h3::play

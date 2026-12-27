@@ -22,10 +22,14 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include <map>
+
 #include "h3/game/game_ids.h"
+#include "h3/game/texts.h"
 #include "h3/map/game_setup.h"
 #include "h3/map/h3m_header.h"
 #include "h3/map/h3m_io.h"
@@ -34,6 +38,8 @@
 #include "h3/rmg/generator.h"
 #include "h3/save/save_game.h"
 #include "h3/ui/dialog.h"
+#include "h3/ui/menu/hd_folders.h"
+#include "h3/ui/menu/hd_random_map.h"
 #include "h3/ui/menu/hot_seat.h"
 #include "h3/ui/menu/lobby_net.h"
 #include "h3/ui/menu/main_menu.h"
@@ -124,7 +130,23 @@ struct SelectionHeader {
     bool loadedHeader = false;
 };
 
+// A selection header's title (61 bytes, +0x58c) and description (301 bytes, +0x5c9) are one run of bytes in the
+// original's record (DI-Q8-8). StrcpyHeaderText: strcpy(record + at, text) within that run - a title of 61+
+// characters goes on into the description; false (not reproduced): the text runs past the description into the
+// record's padding and FILETIME. HeaderTitle: the title read as a C string (std::string::assign(m_title) in
+// NewSMapHeader::assignData): a title with no NUL in its field goes on into the description.
+constexpr size_t kHeaderTitleSize = 0x3d, kHeaderTextRunSize = 0x3d + 0x12d;
+bool StrcpyHeaderText(SelectionHeader& h, size_t at, const char* text);
+std::string HeaderTitle(const SelectionHeader& h);
+
 // What the lobby takes from outside the window system.
+// The recording that leads to a saved game: what the window tells of it, or why there is none.
+struct SaveReplay {
+    bool there = false;
+    std::string about;
+    int day = 0;  // of the save; 0: not known
+};
+
 class LobbyHost {
 public:
     virtual ~LobbyHost() = default;
@@ -152,27 +174,55 @@ public:
     // load belongs to h3/map; the lobby's part ends with this call). false: the file did not open.
     virtual bool NewMap(const std::string& path, const std::string& name, const std::array<int32_t, game::kPlayerCount>& heroFaces,
                         int gameVersion) = 0;
+    // HD's 0x010ba4e0 right after newMap in a hot seat or a network game: the game saved as "GAME_BEGIN" in the map's folder.
+    virtual void SaveGameBegin() {}
+    // HD.Misc.TournamentSaver: the folder below games of the running game's days, made if it is not there; empty: the map
+    // has no title.
+    virtual std::string OwnSaveFolder() { return {}; }
     // The decompressed bytes of a saved game (TGzFile over games\name); false when it does not open. *errorAt: where
     // gzread fails (SIZE_MAX: the data simply ends).
-    virtual bool ReadGz(const std::string& dir, const std::string& name, std::vector<uint8_t>& data, size_t* errorAt) = 0;
+    virtual bool ReadGz(const std::string& dir, const std::string& name, std::vector<uint8_t>& data, size_t* errorAt,
+                        size_t most = SIZE_MAX) = 0;
     // DeleteFileA(dir\name) (the load window's Delete key).
     virtual void RemoveFile(const std::string& dir, const std::string& name) = 0;
     // game::loadGame(filename, 0, 0) 0x4bf330: the saved game is loaded (h3/save; the lobby's part ends with the call).
     virtual void LoadGame(const std::string& filename) = 0;
+    // Ours, for HD's folders: the sub-folders of a directory ("maps\\a"), in the order the file system gives them;
+    // whether one is there; loadGame of a file in a sub-folder of games.
+    virtual std::vector<std::string> FindFolders(const std::string&) { return {}; }
+    virtual bool FolderExists(const std::string&) { return false; }
+    virtual void LoadGameFrom(const std::string& dir, const std::string& name) { LoadGame(dir + "\\" + name); }
+    // HD's templates: the folders of _HD3_Data\\Templates with an rmg.txt; one's rmg.txt ("" the game's own).
+    virtual std::vector<std::string> HdTemplates() { return {}; }
+    virtual void ReadRmgTable(const std::string& templateName, res::TextTable& table) { (void)templateName, (void)table; }
+    // HD.UI.Ext.ScenarioMgr.Settings, kept between the runs of the program.
+    virtual std::vector<int32_t> LoadScenarioSettings() { return {}; }
+    virtual void SaveScenarioSettings(const std::vector<int32_t>&) {}
+    virtual std::tm UtcNow() { return {}; }  // GetSystemTime
     // TRandomMapRequest::generate(path, progress) 0x54c090 (h3/rmg GenerateRandomMap): the generator writes the map
-    // file; the progress window advances through `advance`. Returns ERandomMapResult (0 ok, 1 open, 2 write, 3 failed).
-    virtual int GenerateRandomMap(rmg::GeneratorRequest& request, const std::string& path) = 0;
+    // file; the progress window (the lobby's TRandomMapProgress) gets the generator's setTotal / advance calls at its
+    // points (BT2-B3). Returns ERandomMapResult (0 ok, 1 open, 2 write, 3 failed).
+    virtual int GenerateRandomMap(rmg::GeneratorRequest& request, const std::string& path, rmg::ProgressBar* progress) = 0;
     // writePrefs 0x50c1b0 (the preferences into the registry): the player's name changed.
     virtual void WritePrefs() {}
+    // getGameVersion (inlined into TSingleSelectionWindow's constructor GOG 0x579960, in every mode, with or without a
+    // network): the ProductVersion of the exe (TFileVersionInfo), "" when it has none.
+    virtual const char* GameVersion() { return ""; }
     // The window wrote LobbyGame::setup over a game (the save / load window's selected header, its restore at the end):
     // in the original that is game::m_setup itself, so the game's host mirrors it into the game it holds.
     virtual void GameSetupWritten() {}
+    // Ours, for the load window's tab "Replays": the recordings are looked through anew (false: there is no such tab);
+    // the one of a saved game; it is played up to that save, the call comes back when its window closes.
+    virtual bool ReplaysListed() { return false; }
+    virtual SaveReplay ReplayOf(const std::string& dir, const std::string& name) { return (void)dir, (void)name, SaveReplay{}; }
+    enum class Watched { kNot, kClosed, kToLoad };  // kNot: it could not be shown; kToLoad: left to load another game
+    virtual Watched WatchReplay(const std::string& dir, const std::string& name) { return (void)dir, (void)name, Watched::kNot; }
 };
 
 // CNetPlayerHandlerPlayer (0x7c) as far as a single-player lobby uses it.
 struct LobbyPlayer {
     uint32_t dpid = 0;        // +0x00
-    char name[21] = {};       // +0x04
+    char name[24] = {};       // +0x04: CNetPlayerInfo's 24 bytes up to the version (GF-F02)
     int32_t version = 0;      // +0x1c
     int heroIndex = -1;       // +0x20
     int townIndex = -1;       // +0x24
@@ -182,7 +232,24 @@ struct LobbyPlayer {
     int playerPos = -1;       // +0x70
     int color = -1;           // +0x74
     int8_t handicap = 0;      // +0x78
+    static constexpr size_t kTailSize = 3;
+    uint8_t padding[kTailSize] = {};  // +0x79: the record's tail (a name run over it keeps its bytes)
 };
+static_assert(sizeof(LobbyPlayer) == 0x7c, "CNetPlayerHandler's record");
+
+// HD.Fix.RMG.StartingHeroInPrison's lobby record of one seat (LoHook 0x586634 in generateRandomMap's seat loop,
+// HD_SOD 0x01034870): -1 when the seat's heroIndex is negative, else availableHeroes[heroIndex] read unchecked (an
+// index past 15 reads the record's later fields, as the handler does). false: an index past the record (the handler
+// reads the next record or beyond; not reproduced).
+bool LobbyRecordedHero(const LobbyPlayer& p, int32_t& hero);
+
+// TSingleSelectionWindow::getCommonGameVersion GOG 0x58ea00: the highest edition (0..3) every joined human player's
+// features have. *refusedLine (when given) gets the line of the first refusal: a version whose table entry is unknown
+// memory, or no common edition (the original's bitset throws).
+int CommonGameVersion(const LobbyPlayer* players, int count, int* refusedLine);
+
+// TSingleSelectionWindow::drawBasicMapInfo's condition texts with the original's unchecked index (lobby.cpp).
+const char* ConditionText(const game::GameTexts& texts, bool loss, int index);
 
 // The lobby's part of the game and of the session's globals.
 struct LobbyGame {
@@ -232,6 +299,14 @@ struct LobbyGame {
     char thisName[21] = {};
     uint32_t thisDpid = 0;
     int32_t thisVersion = 0;
+    HdFolders folders;  // HD.UI.Ext.ScenarioMgr.Folders
+    HdScenarioSetup hdSetup;  // HD.UI.Ext.ScenarioMgr
+    HdSeatChoices hdSeats;    // HD+'s starting heroes (Options::Hd::computerHeroes)
+    // The hot seat's save window (Options::Hd::hotSeatNames) offers the day as a name until the game was once saved
+    // under a name of the player's: HD+'s flag (HW_SOD 0x100477d7, cleared with every new adventure window) and the day.
+    bool hdHotSeatSaved = false;
+    std::string hdSaveDay;
+    bool replaysTab = false;  // the load window's tab in front, as it was left
 };
 
 struct LobbyWorld {
@@ -261,19 +336,25 @@ int ResourceBonusLine(int townType, bool description);
 // then the seats. false: what the port does not reproduce (the header's refusals).
 // header: the header given (initNewGame's mapHeader argument), else read from the setup's file.
 bool InitNewGame(LobbyWorld& w, int difficulty, int version, const map::MapHeader* header = nullptr);
+// NewSMapHeader::get GOG 0x4c5e00: the header of path\name into h; -1 when it cannot be read.
+int GetMapHeader(LobbyWorld& w, const std::string& path, const std::string& name, int campaignMap, map::MapHeader& h);
+
+// TSingleSelectionWindow::getHeroName's last step (GOG 0x58d1f0): m_heroes[heroId].m_name, unchecked. Past the array
+// the bytes of the game's next fields (map::GameTailByte); nullopt where they are not held (heap pointers, the
+// players and the towns' vector before m_heroAvailability), refused by the caller.
+std::optional<std::string> HeroRecordName(map::NewMapGame& g, int32_t heroId);
 
 // TRandomMapProgress (0x28; constructor 0x576f00, destructor 0x5770c0, updateProgressBar 0x577180, setTotal 0x577300,
 // advance 0x577320): a 320 x 128 dialog with "Creating map" and a two-row bar of loadprog.def frames, shown while the
-// generator runs.
-class RandomMapProgress {
+// generator runs. A type_progress_bar (rmg::ProgressBar: steps +4, done +8): the generator calls SetTotal / Advance.
+class RandomMapProgress : public rmg::ProgressBar {
 public:
     RandomMapProgress(Ui& ui, const char* caption, int totalSteps);
-    ~RandomMapProgress();
-    void SetTotal(int totalSteps);
-    void Advance(int amount);
+    ~RandomMapProgress() override;
+    void SetTotal(int32_t totalSteps) override;
+    void Advance(int32_t amount) override;
     void UpdateProgressBar();
     Ui& ui;
-    int steps = 0, done = 0;
     std::unique_ptr<DialogBox> window;
     std::vector<std::unique_ptr<Widget>> widgets;
     res::Def* barSprite = nullptr;
@@ -301,7 +382,16 @@ struct SaveScreen {
     int x = 0, y = 0;
 };
 
+// sortMaps GOG 0x585050's sort of the source list: how 0 the name, 1 the size, 2 the version, 3 the players, 4 the
+// victory, 5 the loss (SortMaps' `how`); dir the window's m_sortDirection, net its m_saveMode || m_loadMode (the name
+// sort on the file names with the autosaves' prefix). VC6's unstable std::sort: ties end as its algorithm leaves them.
+void SortSelectionHeaders(std::vector<SelectionHeader>& src, int how, bool dir, bool net);
+
 class LobbyWindow;
+
+// setCurrentMap's g_handiText[handicap] GOG 0x6a7800 for a saved handicap byte (unchecked: the text globals around the
+// table, see lobby.cpp); nullptr where it reads no text.
+const char* HandicapText(const game::GameTexts& t, int handicap);
 
 // CEnterNameEdit (onKeyPress 0x57cdc0, onKillFocus 0x57cee0, onEnter inlined): a seat's name edit; Enter or losing the
 // focus hides it and hands the name to onNameChange.
@@ -339,7 +429,24 @@ struct SaveHeaderBackup {
 class LobbyWindow : public screens::AdvPopup {
 public:
     enum : int { kNewGame = 0, kLoadGame = 1, kSaveGame = 2 };
+    // Where the window stands and its two backgrounds: the original's, or HD's (HdPlace).
+    static constexpr int kPanelX = 396, kPanelW = 370, kTeamsX = 456;
+    struct Place {
+        int x = 0, y = 0, w = kScreenWidth, h = kScreenHeight;
+        uint32_t type = 0;
+        int backX = 0, backY = 0, backW = kScreenWidth, backH = kScreenHeight;  // gamselb%d.pcx
+        int panelX = kPanelX, panelW = kPanelW;  // GSelPop1.pcx / hd_gselp.pcx, at y 6
+        int teamsX = kTeamsX;                    // the team alignment's hotspot
+    };
+    static Place HdPlace();
+    // The file's time in drawBasicMapInfo (0x584476..0x584498): the original's rule, or with `fix`
+    // HD.Fix.Crit.ScenarioMgr.MapTime's.
+    static bool FileTimeShown(bool fix, bool load, bool save, bool randomMaps, bool randomMapSelected, bool remote,
+                              bool anyRows) {
+        return fix ? !randomMapSelected && (!remote || anyRows) : load || save || randomMaps;
+    }
     LobbyWindow(LobbyWorld& world, int gameMode);
+    LobbyWindow(LobbyWorld& world, int gameMode, const Place& place);
     ~LobbyWindow() override;
     void DoModal(bool fadeIn) override;
     int WindowHandler(Message& msg) override;
@@ -390,6 +497,18 @@ public:
     LobbyPlayer* GetPlayerInPos(int pos);
     LobbyPlayer* GetThisPlayer();
     bool AddNewPlayer(const char* name, uint32_t dpid, int32_t version);
+    // CNetPlayerHandler's records and counters (+0x1064..+0x1834: 8 human and 8 computer records of 0x7c bytes, then
+    // m_playerPos, m_playersCount, m_unused, m_assignedPos) as the one run of bytes they are in the original: a name
+    // strcpy'd into a record without a limit runs on over the record's fields, the next records and the counters
+    // (GF-F02, QR1-T3); a name is read as a C string through them.
+    static constexpr size_t kHandlerRunSize = 0x7d0;
+    std::array<uint8_t, kHandlerRunSize> HandlerBytes() const;
+    void SetHandlerBytes(const std::array<uint8_t, kHandlerRunSize>& b);
+    size_t HandlerNameAt(const LobbyPlayer& p) const;  // the record's m_name in the run
+    // strcpy(p.m_name, text); false (not reproduced): the text runs past the counters into the window's next fields.
+    bool HandlerStrcpy(LobbyPlayer& p, const char* text);
+    // p.m_name read as a C string (to the first NUL of the run; one past the counters is refused and cut there).
+    std::string HandlerName(const LobbyPlayer& p) const;
     void SetNewPlayerSlot(const char* name, uint32_t dpid, int32_t version);
     void SeatHotSeatPlayers();
     void JoinNetworkLobby();
@@ -456,6 +575,92 @@ public:
     LobbyPlayer& PlayerOrComputer(int pos);
     bool IsMultiPlayer() const { return lobby.remoteOn || lobby.netProtocol == 3; }
     bool IsHost() const;
+    // HD's folders and the names of files (hd_folders.cpp).
+    bool FoldersOn() const;
+    const char* FolderAt(int row) const;  // the folder of a row of the list, null for a file's
+    std::string FolderDir(const char* root) const;
+    std::string OpenFolderDir(const char* root);
+    void AddFolderRows(const std::string& dir, SelectionHeader& temp, std::vector<SelectionHeader>& headers);
+    void MakeFolderSaveRow();
+    std::string FolderKey() const;
+    int FolderRow() const;
+    void KeepFolderRow(int row);
+    bool HighlightFolderRow();
+    void FolderRowSelected();
+    void DrawFolderRows();
+    void OpenFolder(const std::string& name);
+    bool BeginWithoutFile(const Message& msg);
+    bool FolderMessage(const Message& msg);
+    bool FileNameMessage(const Message& msg);
+    void RememberFolder();
+    // The tabs "Saves" and "Replays" of the load window (lobby_replays.cpp).
+    bool HasReplayTabs() const;
+    bool ReplaysShown() const;  // the second one is in front
+    void CreateReplayTabs();
+    void PlaceReplayTabs();
+    Widget* AddOwned(std::unique_ptr<Widget> w);
+    const SaveReplay& ReplayOfRow(int row);
+    std::string CStrOf(int row) const;  // the row's file
+    void DrawReplayRow(int row, int y, int color);  // its name, whole, and the save's day
+    void DrawReplayHeading();
+    void ReplayRowSelected();
+    bool WatchRow();  // true: watched, this window goes too
+    void ReadSavesAgain();
+    int ReplayMessage(Message& msg);  // the handler's answer; 0: not its message
+    std::map<std::string, SaveReplay> replays;  // of the rows seen, by their file
+    // HD's messages of a network game and the players' options (hd_lobby_net.cpp).
+    enum class HdNet { kPass, kTaken, kLeave };  // the original goes on; the message is done with; the window ends
+    HdNet HandleHdNetMsg(const LobbyMsg& msg);
+    HdNet CheckNetTags(const LobbyMsg& msg);
+    void PutNetTags(LobbyMsg& m) const;
+    void SendRefusal(const std::string& text, uint32_t dpid);
+    void LeaveNetGame();
+    void Say(const std::string& text);
+    void TimedDialog(const std::string& text);
+    void SendNetOptions(uint32_t dpid, bool begins);
+    HdNet OnNetOptions(const LobbyMsg& msg);
+    std::string netOptionsTold;  // the differences this guest was told of
+    bool TellsHdSetup() const;
+    void SendHdTemplate();
+    void SendHdTeams();
+    void SendHdRoads();
+    void SendHdNewList();
+    void OnHdSetupMsg(const LobbyMsg& msg);
+    void AfterHdPlayerDropped();
+    void ShowHdHostTemplate(const std::string& line);
+    void ShowHdRoads();
+    // HD's random map page and its other windows (hd_random_map.cpp).
+    bool HdSetupOn() const;
+    // The starting options' page as HD+ draws it (0x57a4fb, 0x584d38, 0x584d72): with `<HD+> = 1` only.
+    static bool HdPlusStartPage();
+    void LoadHdSetup();
+    void MakeHdTemplateLines();
+    void ReadHdTemplateInfo();
+    void TakeHdSettings();
+    void KeepHdSettings();
+    void CreateHdSetupWidgets();
+    void ShowHdSetup(bool on);
+    void HdClick(int id);
+    void FitHdOptions(bool otherTemplate);
+    void RedrawHdSetup();
+    void PutHdTeams();
+    void ShowHdTemplateName();
+    bool RunHdSeatChoice(int seat, int mouseY);
+    bool HdSetupMessage(Message& msg);
+    void ShowHdHeroPopup(int heroId);
+    HdRandomMapNames HdNames();
+    // HD+'s starting heroes of the computers (hd_random_map.cpp).
+    bool HdChoosesSeats();  // the host on the random map of a new game
+    bool HdFaceTaken(int index, const LobbyPlayer& player);
+    void CheckHdFaces();
+    void KeepHdSeats();
+    void RestoreHdSeats();
+    void ShowTownPopup(int townType);  // CTownDlg of processRightSelect
+    int OwnWindowHandler(Message& msg);  // windowHandler itself
+    int32_t hdRoads = rmg::HdMapSetup::kOriginalRoads;  // this Begin's draw
+    std::string hdTitle;                                // the random map's title, empty: the original's
+    void SetCurrentMapRow(int map, bool update);  // setCurrentMap itself, without HD's addition
+    bool BeginGame();                             // onBeginGame itself
 
     LobbyWorld& lw;
     LobbyGame& lobby;
@@ -473,6 +678,10 @@ public:
     std::array<res::Pcx8Resource*, game::kPlayerCount> flags{};   // +0x88
     std::array<res::Pcx8Resource*, game::kPlayerCount> panels{};  // +0xa8
     std::array<res::Pcx8Resource*, 164> heroPix{};  // +0xc8
+    // m_heroPix[face] as the original reads it unchecked (QR1-T6): -16..-9 m_flags, -8..-1 m_panels, 0..163 the
+    // portraits, 165 m_randomTownBmp, 166 m_randomHeroBmp, 168 m_noHeroBmp. nullptr: any other face (164 is padding,
+    // 167 m_noDice is never loaded, past 168 the window's other fields).
+    res::Pcx8Resource* HeroPixAt(int face) const;
     res::Pcx8Resource* randomTownBmp = nullptr;  // +0x35c
     res::Pcx8Resource* randomHeroBmp = nullptr;  // +0x360
     res::Pcx8Resource* noHeroBmp = nullptr;      // +0x368
@@ -572,6 +781,7 @@ public:
     std::vector<HelpText> help;  // g_singleSelectionHelp + 4
     res::Font* smallFont = nullptr;  // g_smallFont, g_bigFont (initMainClasses' fonts)
     res::Font* bigFont = nullptr;
+    res::Font* mediumFont = nullptr;  // HD's headings
     res::Font* tinyFont = nullptr;  // g_tinyFont
 };
 

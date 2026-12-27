@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "difftest/hd_options.h"
 #include "difftest/screen_stand.h"
 #include "h3/res/exe_image.h"
 #include "h3/ui/screens/split_window.h"
@@ -19,7 +20,7 @@ using namespace h3::ui::screens;
 
 namespace {
 int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
-constexpr uint32_t kSplitArmy = 0x449e90;  // thiscall armyGroup::splitArmy(src, armyGroup* dest, dest, bool, bool)
+constexpr uistand::GogAddr kSplitArmy = 0x449e90;  // thiscall armyGroup::splitArmy(src, armyGroup* dest, dest, bool, bool)
 constexpr uint32_t kHeroArmy = 0x91;       // hero +0x91: the armyGroup
 constexpr int kWindowX = 0xb1, kWindowY = 0x14;
 }  // namespace
@@ -38,8 +39,13 @@ TEST(Diff_SplitWindow) {
     std::memcpy(patched, entry, 5);
     std::memcpy(entry, exe.At(kSplitArmy, 5), 5);
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+#ifdef H3_HD_STAND
+    if (h3::mod::HdMapRules()) hdopt::InstallHdPlusSplitLink();  // HD+.MapRules (H3_HD_DROP: without it)
+#endif
+    std::mt19937 lone(0x449b60);  // a stream of its own
+    int loneCases = 0;
     std::mt19937 r(4242);
-    int bad = 0, cases = 0, refused = 0, accepted = 0;
+    int bad = 0, cases = 0, refused = 0, accepted = 0, negativeCases = 0, negativeCompared = 0;
     const int n = test::Cases(200);
     for (int c = 0; c < n && bad < 8; ++c) {
         h3::map::NewMapGame& g = s.game;
@@ -67,6 +73,37 @@ TEST(Diff_SplitWindow) {
             b.armyCounts[dest] = b.armyTypes[dest] == -1 ? 0 : int32_t(1 + r() % 30);
         } else {
             b.armyTypes[dest] = a.armyTypes[src];
+        }
+        // OORU-F-7, a stream of its own: one case in four from a hacked save with a negative source count (and, on
+        // half of them, a negative destination of the same creature): the entries show the negative numbers, and a
+        // click in the source entry or a key in the destination's sends WIDGET_SELECT, whose atoi gives a negative
+        // value that limit takes to 0 (TSplitWindow::windowHandler GOG 0x44a250, 0x44a29f).
+        static std::mt19937 negative(0x44a250);
+        bool negativeCase = false;
+        if (negative() % 4 == 0) {
+            a.armyCounts[src] = -int32_t(1 + negative() % 20);
+            if (negative() % 2) {
+                b.armyTypes[dest] = a.armyTypes[src];
+                b.armyCounts[dest] = -int32_t(1 + negative() % 20);
+            }
+            negativeCase = true;
+            ++negativeCases;
+        }
+        // HD+'s rule (0x0109d780) and its borders: one or two creatures in the whole source army, the destination
+        // empty or in an army of one or two.
+        if (!negativeCase && lone() % 5 == 0) {
+            ++loneCases;
+            for (int k = 0; k < 7; ++k)
+                if (k != src) a.armyTypes[k] = -1, a.armyCounts[k] = 0;
+            a.armyCounts[src] = int32_t(1 + lone() % 4 / 3);
+            if (two) {
+                for (int k = 0; k < 7; ++k) b.armyTypes[k] = -1, b.armyCounts[k] = 0;
+                if (lone() % 2) b.armyTypes[dest] = a.armyTypes[src], b.armyCounts[dest] = int32_t(1 + lone() % 4 / 3);
+                if (lone() % 4 == 0) {
+                    const int other = (dest + 1) % 7;
+                    b.armyTypes[other] = a.armyTypes[src], b.armyCounts[other] = 1;
+                }
+            }
         }
         const bool srcRestricted = r() % 2, destRestricted = r() % 2;
         s.world.playerIsLocal = {};
@@ -140,6 +177,7 @@ TEST(Diff_SplitWindow) {
             continue;
         }
         if (s.world.ui->wm->dialogReturn == SplitWindow::kAccept) ++accepted;
+        negativeCompared += negativeCase;
         std::string d = s.Compare();
         if (d.empty()) d = s.CompareHeroes();
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
@@ -147,6 +185,9 @@ TEST(Diff_SplitWindow) {
     std::memcpy(entry, patched, 5);
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
     std::printf("  %d splits (%d accepted, %d not reproduced)\n", cases, accepted, refused);
+    std::printf("  OORU-F-7: %d with negative counts (%d compared)\n", negativeCases, negativeCompared);
+    std::printf("  %d with one or two creatures in the army\n", loneCases);
+    CHECK(negativeCompared > 0);
     CHECK_EQ(bad, 0);
     CHECK(accepted > 0);
 }

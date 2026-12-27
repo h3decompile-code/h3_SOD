@@ -15,6 +15,7 @@
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_meeting.h"
 #include "h3/game/hero_skills.h"
+#include "h3/mod/options.h"
 #include "test.h"
 
 using namespace h3::game;
@@ -237,7 +238,7 @@ TEST(Diff_HeroSkills) {
             *current = 0;
             ref::CallThis<void>(sk::kGiveResource, static_cast<void*>(e), resource, amount);
             *current = saved;
-            GiveResource(res, resource, amount);
+            GiveResource(res, resource, amount, h3::mod::Multiplayer());
             same = std::memcmp(pr, res, sizeof res) == 0;
             what = "giveResource " + std::to_string(resource) + " " + std::to_string(amount);
             break;

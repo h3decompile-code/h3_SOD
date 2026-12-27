@@ -34,6 +34,7 @@
 #include "h3/map/game_setup.h"
 #include "h3/map/h3m_heroes.h"
 #include "h3/map/h3m_load.h"
+#include "h3/map/h3m_objects.h"
 #include "h3/map/h3m_random.h"
 #include "h3/map/h3m_randomize.h"
 #include "h3/map/newmap_gates_grail.h"
@@ -78,7 +79,7 @@ struct NewMapGame {
     std::array<game::NameIndex, game::kTownTypeCount> townNamePools;  // 0x6971f0 (0x696210)
     std::vector<ShroudRecord> shroudRecords;      // game+0x4e7ac: type_record_shroud
     std::vector<ShowHeroRecord> showHeroRecords;  // game+0x4e7ac: type_record_show_hero (after the shroud records)
-    std::vector<PlayRecord> playRecords;          // game+0x4e7ac: the records added during play (after those)
+    PlayRecordList playRecords;                   // game+0x4e7ac: the records added during play (after those)
     ObjectLists lists;                            // black markets, banks, universities, monoliths, gates, obelisks
     ArtifactFlags randomArtifacts{};              // game+0x4e224
     GrailState grail;                             // game+0x1f690
@@ -91,6 +92,9 @@ struct NewMapGame {
     bool tutorial = false;                        // game+0x1f69d
     std::array<int8_t, kPlayerCount> handicap{};  // game+0x1f6a8
     std::array<uint8_t, kPlayerCount> bonus{};    // game+0x1f864: the starting bonus taken
+    // game+0x1f6a0: the SGameSetupOptions record as the host set it (play::SetSetupOptions); the map's random towns read
+    // its other fields through out-of-range players (ObjectReadContext::setup). Unset: those reads are not reproduced.
+    std::optional<std::array<uint8_t, kSetupRecordSize>> setupRecord;
     std::array<int32_t, kPlayerCount> lobbyBonus{};  // [0x69fc54] (0x69ec70): the bonus chosen in the lobby
     std::array<int32_t, 7> merchant{};            // game+0x1f664: the artifact merchant
     RumourState rumour;                           // game+0x4e419, +0x4e546
@@ -177,6 +181,11 @@ struct NewMapContext {
 // goes on with the partly read map; that is not reproduced).
 int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t mapKindArg, NewMapGame& g,
            NewMapContext& ctx);
+
+// game::clearEventRecords() GOG 0x49d630 once more after newMap(stream) (HD.SoD's LoHook 0x4c02aa on newMap(path, name)
+// +0xca, mod::Options::Hd::sodNewMapClearRecords; the caller tests the option): every record newMap pushed is deleted,
+// so the play records start at the vector's index 0.
+void ClearNewMapRecords(NewMapGame& g);
 
 // game::setMapSize GOG 0x4ccef0 (width, height): g_mapWidth / g_mapHeight. Inlined here: searchArray::close
 // GOG 0x4b1500 frees the pathfinder's buffers (our searches own sized arrays: re/audit/implicit.csv).

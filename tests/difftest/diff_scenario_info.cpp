@@ -26,8 +26,9 @@ using namespace h3::ui::screens;
 namespace {
 
 namespace si {  // GOG addresses
-constexpr uint32_t kCtor = 0x567290, kCtorSize = 0x2109, kDtor = 0x569800;
-constexpr uint32_t kVictoryText = 0x5139e0, kLossText = 0x513800;  // thiscall game::(char* text)
+constexpr uistand::GogAddr kCtor = 0x567290, kDtor = 0x569800;
+constexpr uint32_t kCtorSize = 0x2109;
+constexpr uistand::GogAddr kVictoryText = 0x5139e0, kLossText = 0x513800;  // thiscall game::(char* text)
 constexpr uint32_t kVideoGameState = 0x69928c;  // ENG: int& g_videoGameState (a pointer to the int); ref::GogOf
 constexpr uint32_t kHeader = 0x1f86c, kSetup = 0x1f6a0, kNameString = 0x2d0, kDescriptionString = 0x2e0;
 constexpr uint32_t kPlayerName = 0xcc;
@@ -102,9 +103,9 @@ TEST(Diff_ScenarioInfoWindow) {
     s.st.Patch(si::kVictoryText, uistand::Jump(si::kVictoryText, reinterpret_cast<const void*>(&FakeVictoryText)));
     s.st.Patch(si::kLossText, uistand::Jump(si::kLossText, reinterpret_cast<const void*>(&FakeLossText)));
     // g_smallFont and g_tinyFont (the player rows draw with them; set at the game's start).
-    s.st.SetGlobal(0x698a08, uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));
-    s.st.SetGlobal(0x698a04, uint32_t(uintptr_t(uistand::Stand::RefGetFont("tiny.fnt"))));
-    int32_t* videoState = reinterpret_cast<int32_t*>(uintptr_t(uistand::At<uint32_t>(ref::GogOf(si::kVideoGameState))));
+    s.st.SetGlobal(uistand::GogAddr(0x698a08), uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));
+    s.st.SetGlobal(uistand::GogAddr(0x698a04), uint32_t(uintptr_t(uistand::Stand::RefGetFont("tiny.fnt"))));
+    int32_t* videoState = reinterpret_cast<int32_t*>(uintptr_t(uistand::At<uint32_t>(ref::Addr{si::kVideoGameState, 0})));
     const int32_t savedVideoState = videoState ? *videoState : 0;
     uint8_t* refHeader = s.refGame + si::kHeader;
     uint8_t savedStrings[32];
@@ -112,7 +113,8 @@ TEST(Diff_ScenarioInfoWindow) {
     std::memcpy(savedStrings + 16, refHeader + si::kDescriptionString, 16);
     static char name[128], description[2048];
     std::mt19937 r(0x567290);
-    int bad = 0, cases = 0, refused = 0, dialogs = 0, rows = 0, multi = 0;
+    int bad = 0, cases = 0, refused = 0, dialogs = 0, rows = 0, multi = 0, pastRatingCases = 0, pastRatingCompared = 0;
+    int pastDurationCases = 0;
     std::map<int, int> refusedAt;  // the port's refusals by source line
     const int n = test::Cases(240);
     for (int c = 0; c < n && bad < 8; ++c) {
@@ -160,6 +162,16 @@ TEST(Diff_ScenarioInfoWindow) {
             setup[st::kStartingBonus + size_t(p)] = uint8_t(bonus);
         }
         setup[st::kDifficulty] = uint8_t(r() % 30 == 0 ? 7 : Between(r, 0, 4));
+        // QR-F-10, a stream of its own: on a fifth of the cases a difficulty past the rating's five entries: the
+        // static words (6..10, 13..127, drawn) or run-time ones (5, 11, 12, negative: refused).
+        static std::mt19937 pastRating(0xd1ff10);
+        bool pastRatingCase = false;
+        if (pastRating() % 5 == 0) {
+            static const int8_t kPast[] = {6, 8, 10, 13, 14, 50, 100, 127, 5, 11, 12, -1, -128};
+            setup[st::kDifficulty] = uint8_t(kPast[pastRating() % (sizeof kPast)]);
+            pastRatingCase = true;
+            ++pastRatingCases;
+        }
         setup[st::kTurnDuration] = uint8_t(Between(r, 0, 10));
         std::memcpy(s.refGame + si::kSetup, setup.data(), setup.size());
         for (int p = 0; p < 8; ++p) {
@@ -217,6 +229,7 @@ TEST(Diff_ScenarioInfoWindow) {
         }
         s.escapeWhenDone = true;
         s.escapeAlsoRightUp = true;
+        s.returnIsMouseY = true;
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
         std::vector<uint8_t> window(0x400, 0);
@@ -235,11 +248,31 @@ TEST(Diff_ScenarioInfoWindow) {
         ++cases;
         dialogs += int(s.refDialogs.size()) + int(s.st.refHelp.size());
         const std::string d = s.Compare();
+        // TH-F13, a stream of its own: a save's turn-duration byte outside 0..10 makes the constructor read past
+        // g_turnDurationText's 11 pointers (GOG 0x69fb44: unknown memory); ours must refuse (the image is not run).
+        static std::mt19937 durationPast(0x567290);
+        if (durationPast() % 8 == 0) {
+            const bool wasRefused = s.world.refused;
+            const int wasAt = s.world.refusedAt;
+            static const int8_t kPast[] = {11, 12, 64, 127, -1, -128};
+            const uint8_t saved = setup[st::kTurnDuration];
+            setup[st::kTurnDuration] = uint8_t(kPast[durationPast() % (sizeof kPast)]);
+            s.world.refused = false;
+            { ScenarioInfoDlg hacked(s.world, data); }
+            if (!s.world.refused && bad++ < 8)
+                test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": TH-F13 turn duration " +
+                                                   std::to_string(int8_t(setup[st::kTurnDuration])) + " not refused");
+            ++pastDurationCases;
+            setup[st::kTurnDuration] = saved;
+            s.world.refused = wasRefused;
+            s.world.refusedAt = wasAt;
+        }
         if (s.Refused()) {
             ++refusedAt[s.world.refusedAt];
             ++refused;
             continue;
         }
+        pastRatingCompared += pastRatingCase;
         if (!d.empty()) DumpFirstDifference(s, c);
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
@@ -250,6 +283,11 @@ TEST(Diff_ScenarioInfoWindow) {
     std::printf("  %d windows (%d not reproduced, %d multiplayer), %d player rows, %d message boxes and help popups\n",
                 cases, refused, multi, rows, dialogs);
     for (const auto& e : refusedAt) std::printf("    refused at scenario_info.cpp:%d: %d\n", e.first, e.second);
+    std::printf("  QR-F-10: %d with a difficulty past the rating's entries (%d compared)\n", pastRatingCases,
+                pastRatingCompared);
+    std::printf("  TH-F13: %d turn durations past the 11 texts refused\n", pastDurationCases);
+    CHECK(pastDurationCases > 0);
     CHECK(cases > 0 && refused < cases);
+    CHECK(pastRatingCompared > 0);
     CHECK_EQ(bad, 0);
 }

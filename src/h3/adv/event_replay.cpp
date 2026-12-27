@@ -6,6 +6,7 @@
 #include "h3/adv/pathfinder.h"
 #include "h3/map/h3m_objects.h"
 #include "h3/map/h3m_place.h"
+#include "h3/mod/options.h"
 
 namespace h3::adv {
 
@@ -72,8 +73,8 @@ int SetPlayer(ReplayWorld& w, int32_t player) {
     HeroContextWorld& c = Context(w);
     map::NewMapGame& g = *c.game;
     if (c.localPlayer != player) {
-        // Inlined here: advManager::deactivateCurrTown GOG 0x417570 (0) and advManager::deactivateCurrHero GOG
-        // 0x4175a0 (0).
+        // Inlined here: advManager::deactivateCurrTown GOG 0x417570 (0) and
+        // Inlined here: advManager::deactivateCurrHero GOG 0x4175a0 (0).
         if (c.currentPlayer < 0 || c.currentPlayer >= map::kPlayerCount) return Fail(w, "setPlayer: no current player");
         g.players[size_t(c.currentPlayer)].currentTown = -1;  // deactivateCurrTown(0): 0xff
         if (DemobilizeCurrHero(c, false, false) != 0) return Fail(w, "setPlayer: deactivateCurrHero");
@@ -282,7 +283,7 @@ int ReplayHideBoat(ReplayWorld& w, const map::PlayRecord& r, bool draw) {
     if (!b) return Fail(w, "hide boat: a boat past the boats");
     b->unknown24 = r.boat.occupied;
     b->hero = r.boat.occupyingHero;
-    if (!map::RestoreCell(*b, Game(w).map.map.body)) return Fail(w, "hide boat: restoreCell");
+    if (!map::RestoreCell(*b, Game(w).map.map.body, &Game(w).towns)) return Fail(w, "hide boat: restoreCell");
     if (draw) Screen(w);
     return 0;
 }
@@ -292,7 +293,7 @@ int UndoHideBoat(ReplayWorld& w, const map::PlayRecord& r) {
     if (!b) return Fail(w, "hide boat undo: a boat past the boats");
     b->unknown24 = r.boat.previousOccupied;
     b->hero = r.boat.previousHero;
-    if (!map::ObscureCell(*b, kBoatObject, b->index, Game(w).map.map.body)) return Fail(w, "hide boat undo: obscureCell");
+    if (!map::ObscureCell(*b, kBoatObject, b->index, Game(w).map.map.body, &Game(w).towns)) return Fail(w, "hide boat undo: obscureCell");
     return 0;
 }
 
@@ -306,7 +307,7 @@ int ReplayShowBoat(ReplayWorld& w, const map::PlayRecord& r, bool draw) {
     b->x = uint16_t(x);
     b->y = uint16_t(y);
     b->z = uint16_t(z);
-    if (!map::ObscureCell(*b, kBoatObject, b->index, Game(w).map.map.body)) return Fail(w, "show boat: obscureCell");
+    if (!map::ObscureCell(*b, kBoatObject, b->index, Game(w).map.map.body, &Game(w).towns)) return Fail(w, "show boat: obscureCell");
     if (!DrawIfVisible(w, draw, x, y, z)) return Fail(w, "show boat: a cell past the vision array");
     return 0;
 }
@@ -315,7 +316,7 @@ int UndoShowBoat(ReplayWorld& w, const map::PlayRecord& r) {
     map::Boat* b = BoatAt(w, r.boat.boat);
     if (!b) return Fail(w, "show boat undo: a boat past the boats");
     b->unknown24 = r.boat.previousOccupied;
-    if (!map::RestoreCell(*b, Game(w).map.map.body)) return Fail(w, "show boat undo: restoreCell");
+    if (!map::RestoreCell(*b, Game(w).map.map.body, &Game(w).towns)) return Fail(w, "show boat undo: restoreCell");
     b->x = uint16_t(PointX(r.boat.previousLocation));
     b->y = uint16_t(PointY(r.boat.previousLocation));
     b->z = uint16_t(PointZ(r.boat.previousLocation));
@@ -337,8 +338,12 @@ int ReplayErase(ReplayWorld& w, const map::PlayRecord& r, bool draw) {
     if (!cell) return Fail(w, "erase: a cell past the map");
     if (MobilizeCurrHero(c, 1, false, draw) != 0) return Fail(w, "erase: mobilizeCurrHero");
     const char* why = nullptr;
-    if (visit::EraseObj(*c.game, *cell, r.erase.point, false, w.step->own->localPlayer, w.objectTypes, &why) != 0)
+    if (visit::EraseObj(*c.game, *cell, r.erase.point, false, w.step->own->localPlayer, w.objectTypes, &why,
+                        w.step->own) != 0)
         return Fail(w, why ? why : "eraseObj");
+    // eraseObj's setEnvironmentOrigin(getMapCenter(), 1) GOG 0x4183d0 (the context's host; nothing without
+    // m_playSounds).
+    if (c.environmentOrigin) c.environmentOrigin(MapCenterOf(*c.adv), 1);
     if (!DrawIfVisible(w, draw, PointX(r.erase.point), PointY(r.erase.point), PointZ(r.erase.point)))
         return Fail(w, "erase: a cell past the vision array");
     if (DemobilizeCurrHero(c, false, draw) != 0) return Fail(w, "erase: demobilizeCurrHero");
@@ -365,6 +370,16 @@ int UndoErase(ReplayWorld& w, const map::PlayRecord& r) {
 
 uint8_t PlayRecordPlayer(const map::PlayRecord& p) {
     return p.kind == map::PlayRecord::kShowHero ? p.show.currentPlayer : p.player;
+}
+
+// type_record_move_hero, type_record_hide_hero or type_record_show_hero (the classes whose replay calls setPlayer
+// and HD.Fix.Crit.ReplayTurn.AI7DaysExpireLose guards; teleport is not in HD's list).
+bool IsHeroRecord(const map::NewMapGame& g, size_t i) {
+    if (i < g.shroudRecords.size()) return false;
+    i -= g.shroudRecords.size();
+    if (i < g.showHeroRecords.size()) return true;
+    const map::PlayRecord::Kind k = g.playRecords[i - g.showHeroRecords.size()].kind;
+    return k == map::PlayRecord::kMove || k == map::PlayRecord::kHideHero || k == map::PlayRecord::kShowHero;
 }
 
 }  // namespace
@@ -432,10 +447,15 @@ int UndoRecord(ReplayWorld& w, size_t i) {
 }
 
 void ReplayPlayerDeath(ReplayWorld& w, int32_t player, bool draw) {
-    // formatString GOG 0x50c600 of genrltxt.txt 6 with game::getPlayerName GOG 0x4ceb60 of the dead player (a signed
-    // char; outside 0..7 it names player 0), then normalDialog GOG 0x4f6570 (the text, 1, -1, -1, 10, player, -1, -1,
-    // -1, 5000, -1, 0): the host's dialog. No setPlayer: the record changes nothing.
+    // Inlined here: formatString GOG 0x50c600 (snprintf), of genrltxt.txt 6 with game::getPlayerName GOG 0x4ceb60 of the dead player (a signed
+    // char; outside 0..7 it names player 0). No setPlayer: the record changes nothing.
+    // host: playerDefeated — normalDialog GOG 0x4f6570 (the text, 1, -1, -1, 10, player, -1, -1, -1, 5000, -1, 0)
     if (!draw) return;
+    // HD+ (HiHook 0x49b710, handler 0x01085ab0): nothing for a player outside 0..7.
+    if (mod::HdMapRules() && (player < 0 || player >= game::kPlayerCount)) {
+        mod::NoteChange("HD+: the death record of no player");
+        return;
+    }
     std::string text;
     if (w.victory && w.victory->general && w.victory->general->size() > 6) {
         const std::string name = game::GetPlayerName(Game(w), player, *w.victory);
@@ -459,9 +479,29 @@ int PlayRecordedEvents(ReplayWorld& w) {
     a.messageBypass = 1;                // g_completeDrawMessageBypass: no records while replaying
     own.replaying = true;
     int32_t currTown = int8_t(ps.currentTown) >= 0 ? int8_t(ps.currentTown) : -1;
+    const bool hd = w.ownTurn || mod::SodReplay();
+    auto skips = [&w](uint8_t player, bool heroRecord) {
+        return w.ownTurn ? player >= map::kPlayerCount : mod::ReplaySkips(player, heroRecord);
+    };
+    // The player whose records are not drawn: the original's g_netLocalGamePos at the start; HD.SoD's
+    // game::getLocalPlayerGamePos (GOG 0x4cea20, taken before the undo: the hot seat's local human, else
+    // g_localGamePos).
+    const int32_t ownPlayer = hd && w.victory ? game::LocalPlayerGamePos(g, *w.victory) : savedPlayer;
+    // HD.SoD's replacement (mod::SodReplay): the vision words snapshot before anything, restored after the replay.
+    std::vector<uint8_t> vision;
+    if (hd) {
+        vision = g.map.map.body.tileVision;
+        // A hero id below -1 is no hero for HD (the original takes getCurrHero of it).
+        if (currHero < -1) currHero = -1;
+    }
     if (currHero == -1 && currTown == -1) {
         if (ps.heroCount > 0) {
             currHero = ps.heroes[0];
+            if (hd && currHero < 0) currHero = -1;  // HD: heroes[0] >= 0 ? that hero : none
+        } else if (hd) {
+            // HD: townIds[0] >= 0 ? that town : none.
+            const int32_t first = g.playerTowns[size_t(acting)].towns[0];
+            currTown = first >= 0 ? first : -1;
         } else {
             // game::getTown(townIds[0]) with its -1 arm (GOG 0x49d848..0x49d851): a player without heroes and towns
             // gets no context restored at the end. A hacked slot below -1 makes a town pointer before the vector.
@@ -470,18 +510,32 @@ int PlayRecordedEvents(ReplayWorld& w) {
         }
     }
     const size_t count = RecordCount(g);
-    for (size_t i = count; i-- > 0;)
+    for (size_t i = count; i-- > 0;) {
+        if (hd && skips(RecordPlayer(g, i), false)) continue;
         if (UndoRecord(w, i) != 0) return kNotReproduced;
+    }
     Screen(w);
     bool interrupted = false;
     const int32_t savedWalkSpeed = w.walkSpeed;
-    const int32_t savedSuppress = a.blackoutComputer != 0 ? 1 : 0;
+    // The original keeps the blackout as a bool (restored as 0 or 1); HD.SoD's replay keeps the dword itself.
+    const int32_t savedSuppress = hd ? a.blackoutComputer : (a.blackoutComputer != 0 ? 1 : 0);
     if (w.walkSpeed > 4) w.walkSpeed = 4;
     a.blackoutComputer = 0;
     for (size_t j = 0; j < count; ++j) {
-        const bool draw = !interrupted && int8_t(RecordPlayer(g, j)) != savedPlayer;
-        if (ReplayRecord(w, j, draw) != 0) return kNotReproduced;
+        const uint8_t player = RecordPlayer(g, j);
+        const bool draw = !interrupted && (int8_t(player) == ownPlayer) == w.ownTurn;
+        if (!skips(player, hd || IsHeroRecord(g, j)) && ReplayRecord(w, j, draw) != 0)
+            return kNotReproduced;
+        // host: getEvent — inputManager::getEvent GOG 0x4ec590 (an input interrupts the replay's drawing).
         const int32_t msg = w.getEvent ? w.getEvent() : kMessageNone;
+        if (hd) {
+            // HD: only Esc (KEY_DOWN with the key 1) interrupts; while not interrupted every poll is followed by
+            // process1WindowsMessage.
+            const int32_t key = w.eventKey ? w.eventKey() : 0;
+            if (msg == kMessageKeyDown && key == kKeyEscape) interrupted = true;
+            if (!interrupted && w.processMessage) w.processMessage();
+            continue;
+        }
         if (msg != kMessageNone) {
             if (msg == kMessageKeyDown || msg == kMessageLeftButtonDown || msg == kMessageRightButtonDown ||
                 msg == kMessageWidget)
@@ -490,6 +544,8 @@ int PlayRecordedEvents(ReplayWorld& w) {
                 w.processMessage();
         }
     }
+    w.interrupted = interrupted;
+    if (hd) g.map.map.body.tileVision = vision;
     a.messageBypass = 0;
     own.replaying = false;
     a.completeDrawEnabled = 1;

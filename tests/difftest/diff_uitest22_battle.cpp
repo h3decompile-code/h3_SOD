@@ -70,10 +70,12 @@ TEST(Diff_Uitest22_BattleTypes) {
         std::printf("  %s (%08x, %u bytes): %s\n", k.name, k.va, k.size, same ? "the file's bytes" : "DIFFERS");
         CHECK(same);
     }
-    // The rows ours serves: -596 inside advmgr's tables; -597 starts before them, -595 ends past them (unknown memory).
+    // The rows ours serves: -596 inside advmgr's tables, -595 ending in the 8 unreferenced bytes after them (BT-Q8-1);
+    // -597 starts before them, -594 at g_completeDrawFpsFrame (unknown memory).
     CHECK(h3::game::CreatureRowAt(s.tables, kType) != nullptr);
     CHECK(h3::game::CreatureRowAt(s.tables, kType - 1) == nullptr);
-    CHECK(h3::game::CreatureRowAt(s.tables, kType + 1) == nullptr);
+    CHECK(h3::game::CreatureRowAt(s.tables, kType + 1) != nullptr);
+    CHECK(h3::game::CreatureRowAt(s.tables, kType + 2) == nullptr);
     h3::ui::CombatScreenTables tables;
     CHECK(h3::ui::LoadCombatScreenTables(s.exe, cd, tables));
     CHECK(h3::ui::MonFrameInfoOutside(tables, kType) != nullptr);

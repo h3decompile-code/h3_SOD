@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <vector>
+
+#include "h3/mod/options.h"
 
 namespace h3::map {
 
@@ -30,9 +33,18 @@ int ReadString(MapFile& f, std::string& s, bool* undefinedLen) {
     }
     if (uint32_t(r) < 4) return -1;
     const int32_t n = int32_t(len);
-    if (n <= 0 || n >= 0xFFFF) {
+    // SoD_SP's direct write 0x4c5d0b (the `>= 0xffff` JGE's offset made 0): any positive length is read whole.
+    const bool sodsp = mod::SodSpLoaded();
+    if (n <= 0 || (!sodsp && n >= 0xFFFF)) {
         s.clear();
         return n;
+    }
+    // malloc(n + 1), memset and a read of n: from 1 MiB on (no map writes such a string) the allocation is not
+    // reproduced: where malloc fails the image faults in its memset (the HD stand's image heap fails at ~23 MB).
+    constexpr int32_t kHostStringLimit = 0x100000;
+    if (sodsp && n >= kHostStringLimit) {
+        if (undefinedLen) *undefinedLen = true;
+        return -1;
     }
     std::vector<char> buf(size_t(n) + 1, 0);
     if (f.Read(buf.data(), n) < n) return -1;  // signed: -1 is an error too

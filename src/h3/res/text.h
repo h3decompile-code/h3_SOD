@@ -15,6 +15,7 @@
 // are not compared.
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace h3::res {
@@ -25,6 +26,8 @@ public:
     size_t Count() const { return lines_.size(); }
     const char* Line(size_t i) const { return buffer_.data() + lines_[i]; }
     char* MutableLine(size_t i) { return buffer_.data() + lines_[i]; }  // initializePlayerColors modifies the buffer
+    // HD's text fix: the line becomes a copy of `text` (HD points it into the other file).
+    void SetLine(size_t i, const char* text);
 
 private:
     std::vector<char> buffer_;
@@ -37,6 +40,9 @@ public:
     size_t Rows() const { return rows_.size(); }
     size_t Columns(size_t row) const { return rows_[row].size(); }
     const char* Cell(size_t row, size_t col) const { return buffer_.data() + rows_[row][col]; }
+    char* MutableCell(size_t row, size_t col) { return buffer_.data() + rows_[row][col]; }
+    bool HasCell(size_t row, size_t col) const { return row < rows_.size() && col < rows_[row].size(); }
+    void SwapCells(size_t row, size_t a, size_t b) { std::swap(rows_[row][a], rows_[row][b]); }
 
 private:
     std::vector<char> buffer_;

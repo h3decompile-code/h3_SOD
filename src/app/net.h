@@ -41,12 +41,15 @@ public:
     // The transport: "tcp" (default) or "local" (one process); H3_NET picks it at the first use.
     void UseNetwork(std::shared_ptr<h3::net::transport::Network> n);
     bool RemoteOn() const { return st.remoteOn != 0; }
+    uint32_t lastActiveUpdate = 0;  // g_lastActiveUpdate GOG 0x69d818 (pollRemote's "player active" clock)
     // One pass of a wait without control: the platform pumped as an idle loop, the input dropped.
     // wait: a wait without control (the input dropped, a short sleep with a real window); otherwise a pass inside a
     // transfer's loop (checkDoMain).
     void Idle(bool wait = true);
     // The game file a transfer left (g_config.m_rcFile in the DATA folder, under the per-user folder).
     std::string ReceivedGamePath();
+    // A game file of this machine's DATA folder (game::loadGame's path for the session's sc / rc files).
+    std::string DataGamePath(const char* file);
 
     // --- ComHost ---
     void CoInitialize() override {}
@@ -71,6 +74,7 @@ public:
     int32_t DialogReturn() override;
     void ClearChat() override { chat.clear(); }
     bool HasDPlay() override { return dplay != nullptr; }
+    void** SessionHandlerSlot() override { return dplay ? &dplay->netMsgHandler_ : nullptr; }
     void DestroyPlayer(uint32_t dpid) override;
     void CloseSession() override;
     void DeleteDPlay() override;
@@ -92,6 +96,8 @@ public:
     bool LoadGame(const char* file, int32_t isOrigData, int32_t isQuickLoad) override;
     void SaveGame(const char* file) override;
     void NextPlayer() override;
+    bool DeferDropReload(uint32_t dpid) override;
+    void SaveTurnBegin() override;
     void StartLocalPlayerTurnHook() override;
     void ComputeAdvNetControl() override;
     void CancelComputerScreen() override;
@@ -146,6 +152,9 @@ public:
     uint8_t* HeroRecord(int32_t hero) override;
     void CopyHero(int32_t hero, const uint8_t* record) override;
     uint8_t* TownRecord(int32_t town) override;
+    void ResetHeroMobility(int32_t hero, bool wake) override;
+    int32_t TownGarrisonHero(int32_t town) override;
+    void PlaceRemoteRecruit(int32_t hero, int16_t x, int16_t y, int16_t z, int8_t owner) override;
     void NewDPlay() override;
     bool DPlayInit() override;
     void DPlaySetGuid() override;
@@ -179,10 +188,70 @@ public:
     struct Adventure {
         std::function<bool(const char* file, int32_t isOrigData, int32_t isQuickLoad)> loadGame;
         std::function<void(const char* file)> saveGame;
+        std::function<void()> saveTurnBegin;  // HD+'s save at the start of a turn
+        // The game's current player set for transmitSaveGame's save (the old one returned).
+        std::function<int32_t(int32_t player)> swapCurrentPlayer;
         std::function<void()> nextPlayer, doNewTurn, redraw, computeControl;
+        std::function<void(bool force)> completeDraw;  // advManager::completeDraw(force) (else redraw)
+        std::function<void()> updateScreen;            // advManager::updateScreen(0, 0)
+        std::function<void()> startAiTheme;  // startAITheme GOG 0x4c6f40 on the game (its random draw)
+        // handlePlayerWon's m_mapHeader.m_victoryCondition = the message's (GF-NETSTUB-9), and displayVCWinLoss /
+        // displayLCWinLoss (condition, won, lost, remoteCheck 1) of handlePlayerWon / handlePlayerLost.
+        std::function<void(const uint8_t* condition)> storeVictory;
+        std::function<void(bool victory, const uint8_t* condition, int32_t& won, int32_t& lost)> winLoss;
         std::function<uint8_t*(int32_t hero)> heroRecord;
+        // hero::operator= GOG 0x406480 of a record carried in CTradeRequestMsg into game.m_heroes[hero]
+        // (handleTradeRequestMsg; GF-NETSTUB-10). Unset: the record goes to heroRecord (a recorded stub).
+        std::function<void(int32_t hero, const uint8_t* record)> copyHero;
+        // advManager::heroSwap GOG 0x4aadf0 (left, right) after the two copies: the receiving side's swap window.
+        std::function<void(int32_t left, int32_t right)> heroSwap;
+        // onPlayerDropUpdateMsg's reload (GF-NETSTUB-11): DeferDropReload asks it; true - the screen ends, the file
+        // loadGame named is loaded, and the screen opens again to run OnPlayerDropUpdateResume.
+        std::function<bool(uint32_t dpid)> deferDropReload;
         std::function<uint8_t*(int32_t town)> townRecord;
+        // handleRemoteDeadPlayerExit's writes on the game's heroes (hero::getMobility GOG 0x4e4d90 into the move
+        // points, m_isSleeping 0 with wake) and getTown(town)->m_garrisonHeroId (BT-Q8-10). Unset: a recorded stub.
+        std::function<int32_t(int32_t hero)> heroMobility;
+        std::function<void(int32_t hero, bool wake)> resetHeroMobility;
+        std::function<int32_t(int32_t town)> townGarrisonHero;
         std::function<void(h3::net::NetMsg* msg)> doNetCombat;
+        // The adventure screen's chat (g_chatMan) while the network game's adventure runs (its battles show it too).
+        // Unset: the line is only logged.
+        // CChatManager::systemMsg GOG 0x553aa0 (the formatted line)
+        std::function<void(const std::string& text)> chatSystemMsg;
+        // CChatManager::playerDropMsg GOG 0x553b60 (the formatted line)
+        std::function<void(const std::string& text)> chatPlayerDropMsg;
+        // receiveChat GOG 0x554a20 (text, the sender's game position)
+        std::function<void(const char* text, int32_t from)> receiveChat;
+        // processMapChangeNew GOG 0x482010's game calls on the waiting machine: the remote-turn world of the mover
+        // (Game::RemoteTurn sets them while it runs; GF-NETSTUB-1). The arguments are the ported functions' (h3/play/
+        // remote_turn.h); a refusal is the adventure game's to report.
+        std::function<void(int32_t mine, int32_t owner, int32_t actionType)> claimMine;
+        std::function<void(int32_t town, int32_t owner, bool isRemoteMove, bool checkEndGame)> claimTown;
+        std::function<void(int32_t x, int32_t y, int32_t z, int32_t owner, bool isRemoteMove, int8_t type)> createBoat;
+        std::function<void(uint32_t point)> eraseObject;
+        std::function<void(int32_t dwelling, int32_t owner)> claimGenerator;
+        std::function<void(int32_t garrison, int32_t owner)> claimGarrison;
+        std::function<void(uint32_t point, int32_t owner)> claimShipyard;
+        // onDeadHero's guard and hero::deallocate (GF-NETSTUB-15). Unset heroAt: false (the arm does nothing).
+        std::function<bool(int32_t hero, uint32_t point)> heroAt;
+        std::function<void(int32_t hero, bool gameLoaded, bool remoteMove)> heroDeallocate;
+        // advManager::setHeroContext with its network arm (GF-NETSTUB-16). Unset: nothing.
+        std::function<void(int32_t hero, int32_t inMove, bool waiting, bool draw)> setHeroContext;
+        // advManager::teleportTo for CMCTeleportHero (GF-NETSTUB-18).
+        std::function<void(int32_t hero, uint32_t point, bool isRemoteMove, bool draw, bool replay)> teleportTo;
+        // advManager::moveHero(dir, standEnd, trigger, ..., 1, ..., 1) for CMCMoveHero (GF-NETSTUB-17): the event
+        // cell's type or -1, the trigger point; doAIEvent with the step's event cell (unreachable in network play).
+        std::function<int32_t(int32_t dir, bool standEnd, uint32_t& trigger)> moveHero;
+        std::function<void(int32_t hero, uint32_t trigger)> doAiEvent;
+        // CAdvMgrNetMsgHandler's RS_SET_VISIBILITY / RS_RESET_VISIBILITY: game::setVisibility(x, y, z, player, range, 0)
+        // and updateRadar(1, 1, 0, 0, 0) (GF-NETSTUB-19).
+        std::function<void(int32_t x, int32_t y, int32_t z, int32_t player, int32_t range)> setVisibility;
+        std::function<void()> updateRadar;
+        // onRecruitHero (the hero's place, flags, facing and owner, then obscureCell) and onHideHero's restoreCell on the
+        // remote-turn world (GF-NETSTUB-20).
+        std::function<void(int32_t hero, int16_t x, int16_t y, int16_t z, int8_t owner)> placeRecruit;
+        std::function<void(int32_t hero)> heroRestoreCell;
     } adventure;
 
 private:

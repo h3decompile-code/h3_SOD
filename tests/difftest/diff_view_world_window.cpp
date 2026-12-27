@@ -9,7 +9,9 @@
 // clicks aimed at the widgets ours shows (scrstand::WidgetClicker: the magnifiers, the radar, the level buttons, the
 // puzzle, OK) and the Escape / Enter keys, over random map sizes (36..252 and odd ones), levels, centres and the
 // spells' reveals. Compared: the screens, the update rectangles, the pointers, the recorded calls, the dialog's
-// return and the layout globals.
+// return and the layout globals. HdPicture_ViewWorld_* (hd_picture_windows.cpp) run it with HD Mod on the image's side:
+// the window then fills the surface, the radar at its right edge.
+#include <array>
 #include <windows.h>
 #undef DialogBox
 
@@ -33,15 +35,15 @@ using namespace h3::ui::screens;
 namespace {
 
 namespace vw {  // GOG addresses
-constexpr uint32_t kViewWorld = 0x5fbf90;   // thiscall advManager::viewWorld(whatToDraw, level)
-constexpr uint32_t kCompleteDraw = 0x5fc4c0;  // thiscall advManager::vwCompleteDraw(x, y, z, w, h)
-constexpr uint32_t kRadarAt = 0x412c40;     // thiscall advManager::updateRadar(origin, update, 1, mines, heroes, towns)
-constexpr uint32_t kRadar = 0x413790;       // thiscall advManager::updateRadar(0, update, mines, heroes, towns)
-constexpr uint32_t kRedraw = 0x417420, kViewPuzzle = 0x41a7f0, kDemobilize = 0x417680, kFade = 0x602c50;
-constexpr uint32_t kMusicPlaying = 0x59a3f0;
-constexpr uint32_t kAdvManager = 0x699268, kMapWidth = 0x6783c8, kMapHeight = 0x6783cc, kCombatActive = 0x698a18;
-constexpr uint32_t kScaleFloat = 0x68c6b8, kScale = 0x68c6bc, kHalfHeight = 0x6aab7c, kHalfWidth = 0x6aab80;
-constexpr uint32_t kOffsetW = 0x6aac18, kOffsetH = 0x6aac1c, kInViewWorld = 0x6aac3c;
+constexpr uistand::GogAddr kViewWorld = 0x5fbf90;   // thiscall advManager::viewWorld(whatToDraw, level)
+constexpr uistand::GogAddr kCompleteDraw = 0x5fc4c0;  // thiscall advManager::vwCompleteDraw(x, y, z, w, h)
+constexpr uistand::GogAddr kRadarAt = 0x412c40;     // thiscall advManager::updateRadar(origin, update, 1, mines, heroes, towns)
+constexpr uistand::GogAddr kRadar = 0x413790;       // thiscall advManager::updateRadar(0, update, mines, heroes, towns)
+constexpr uistand::GogAddr kRedraw = 0x417420, kViewPuzzle = 0x41a7f0, kDemobilize = 0x417680, kFade = 0x602c50;
+constexpr uistand::GogAddr kMusicPlaying = 0x59a3f0;
+constexpr uistand::GogAddr kAdvManager = 0x699268, kMapWidth = 0x6783c8, kMapHeight = 0x6783cc, kCombatActive = 0x698a18;
+constexpr uistand::GogAddr kScaleFloat = 0x68c6b8, kScale = 0x68c6bc, kHalfHeight = 0x6aab7c, kHalfWidth = 0x6aab80;
+constexpr uistand::GogAddr kOffsetW = 0x6aac18, kOffsetH = 0x6aac1c, kInViewWorld = 0x6aac3c;
 constexpr uint32_t kUnderground = 0x1fc48;  // game: the map's underground byte (getNumMapLevels - 1)
 constexpr uint32_t kMapOrigin = 0xe4;       // advManager: the view's origin (x, y and z bit fields)
 }  // namespace vw
@@ -69,7 +71,30 @@ std::string Draw(int x, int y, int z, int w, int h) {
 }
 std::string Redraw(int a, int b2) { return "redrawAdvScreen " + std::to_string(a & 0xff) + " " + std::to_string(b2); }
 
-void __fastcall RecDraw(void*, void*, int x, int y, int z, int w, int h) { Rec(Draw(x, y, z, w, h)); }
+// With HD: the recorded map draw fills the view (8, 8 to the frame, on the whole surface) with a colour of its own, so
+// that a smaller update rectangle after it leaves old pixels in the shown picture.
+void PaintView(std::vector<uint16_t>& screen, size_t draw, int x, int y, int z) {
+    const uistand::Surface& s = uistand::g_surface;
+    if (!s.picture) return;
+    const int words = s.deep ? 2 : 1, growX = s.w - 800, growY = s.h - 600;
+    const uint16_t colour = uint16_t(0x1084 + draw * 0x2945 + x * 0x21 + y * 0x43 + z * 0x800);
+    for (int row = 8; row < 552 + growY; ++row)
+        for (int i = 8 * words; i < (600 + growX) * words; ++i)
+            screen[size_t(row) * size_t(s.w * words) + size_t(i)] = words == 2 && (i & 1) ? uint16_t(colour & 0xff) : colour;
+}
+void __fastcall RecDraw(void*, void*, int x, int y, int z, int w, int h) {
+    Rec(Draw(x, y, z, w, h));
+    PaintView(uistand::Current()->refScreen, g_s->refCalls.size(), x, y, z);
+}
+// With HD: every rectangle either side puts on the screen, besides the pictures (updateViewWorld updates the whole
+// window a second time: a wrong rectangle there cannot be seen).
+std::vector<std::array<int, 4>> g_blits[2];
+void (*g_blitBefore)(bool image, int l, int t, int r, int b) = nullptr;
+void RecBlit(bool image, int l, int t, int r, int b) {
+    g_blits[image ? 0 : 1].push_back({l, t, r, b});
+    if (g_blitBefore) g_blitBefore(image, l, t, r, b);
+}
+
 void __fastcall RecRadarAt(void*, void*, uint32_t origin, int update, int one, int mines, int heroes, int towns) {
     Rec(RadarAt(origin, update, mines, heroes, towns) + (one == 1 ? "" : " ?"));
 }
@@ -95,9 +120,10 @@ int ReportFault(const EXCEPTION_POINTERS* e) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 bool ImageViewWorld(void* adv, int what, int level) {
+    const uint32_t at = vw::kViewWorld;  // translated before the pattern: the lookup uses the stack
     __try {
         FillStack(g_pattern);
-        ref::CallThis<void>(vw::kViewWorld, adv, what, level);
+        ref::CallThis<void>(at, adv, what, level);
         return true;
     } __except (ReportFault(GetExceptionInformation())) {
         return false;
@@ -118,7 +144,14 @@ TEST(Diff_MapViewWorldWindow) {
     // The adventure window (advManager +0x44) and its radar widget (+0x4c): TViewWorldWindow::updateRadar reads the
     // widget's rectangle (+0x18 x, +0x1a y, +0x1c w, +0x1e h: 630, 26, 144 x 144 as TAdventureMapWindow lays it out).
     std::vector<uint8_t> advWindow(0x400, 0), radar(0x40, 0);
-    const int16_t radarRect[4] = {630, 26, 144, 144};
+    // On HD's surface; a script's places are the centred 800x600's (uistand::ToRef), the window's the whole surface's.
+    const h3::ui::ScreenLayout screen = uistand::g_surface.picture ? Layout() : h3::ui::ScreenLayout();
+    const auto onSurface = [&screen](Message& m) {
+        if (m.id != kMsgMouseMove && (m.id < kMsgLeftDown || m.id > kMsgRightUp)) return;
+        m.codeX -= screen.centerX, m.mouseX -= screen.centerX;
+        m.codeY -= screen.centerY, m.mouseY -= screen.centerY;
+    };
+    const int16_t radarRect[4] = {int16_t(630 + screen.dx), 26, 144, 144};
     std::memcpy(radar.data() + 0x18, radarRect, sizeof radarRect);
     const uint32_t radarPtr = uint32_t(uintptr_t(radar.data())), windowPtr = uint32_t(uintptr_t(advWindow.data()));
     std::memcpy(advWindow.data() + 0x4c, &radarPtr, 4);
@@ -136,6 +169,7 @@ TEST(Diff_MapViewWorldWindow) {
     entry(vw::kDemobilize, reinterpret_cast<const void*>(&RecDemobilize));
     entry(vw::kFade, reinterpret_cast<const void*>(&RecFade));
     patches.push_back(std::make_unique<BytePatch>(vw::kMusicPlaying, std::vector<uint8_t>{0xB8, 1, 0, 0, 0, 0xC3}));
+    if (uistand::g_surface.picture) g_blitBefore = uistand::g_onBlit, uistand::g_onBlit = &RecBlit;
     std::mt19937 r(5953);
     int bad = 0, cases = 0, refused = 0, clicks = 0, drags = 0, puzzles = 0, magnified = 0, levels2 = 0, shownSurface = 0;
     const int n = test::Cases(240);
@@ -189,25 +223,35 @@ TEST(Diff_MapViewWorldWindow) {
         {
             std::mt19937 rr(uint32_t(c) * 2654435761u + 14u);
             if (rr() % 3 == 0) {
+                const auto post = [&](Message at) {
+                    at.codeX += screen.dx, at.mouseX += screen.dx;
+                    onSurface(at);
+                    s.Post(at);
+                };
                 Message m;
                 m.codeX = m.mouseX = Between(rr, 640, 760);
                 m.codeY = m.mouseY = Between(rr, 36, 160);
                 m.id = kMsgMouseMove;
-                s.Post(m);
+                post(m);
                 m.id = kMsgLeftDown;
-                s.Post(m);
+                post(m);
                 for (int k = Between(rr, 1, 4); k > 0; --k) {
                     m.id = kMsgMouseMove;
                     const int where = int(rr() % 3);
                     m.codeX = m.mouseX = where != 1 ? Between(rr, 774, 799) : Between(rr, 630, 773);
                     m.codeY = m.mouseY = where != 0 ? Between(rr, 0, 25) : Between(rr, 26, 169);
-                    s.Post(m);
+                    if (rr() % 4 == 0) m.codeY = m.mouseY = Between(rr, 170, 599);  // under it (the bottom's clamp)
+                    post(m);
                 }
                 m.id = kMsgLeftUp;
-                s.Post(m);
+                post(m);
             }
         }
-        s.generator = std::ref(clicker);
+        s.generator = [&](Message& m) {
+            if (!clicker(m)) return false;
+            onSurface(m);
+            return true;
+        };
         s.escapeWhenDone = true;
         for (int k = 0; k < 4; ++k) s.Answer(0x7801);
         const uint32_t clock0 = uint32_t(r());
@@ -220,6 +264,7 @@ TEST(Diff_MapViewWorldWindow) {
         h3::ui::advmap::AdvMapWorld aw;
         aw.mapWidth = mapW;
         aw.mapHeight = mapH;
+        aw.layout = screen;
         s.host.calls.push_back("demobilize 0 1");
         ViewWorldHost h;
         h.mapWidth = mapW;
@@ -235,7 +280,10 @@ TEST(Diff_MapViewWorldWindow) {
         h.updateRadar = [&](int x, int y, int z, bool update) {
             s.host.calls.push_back(RadarAt(Pack(x, y, z), update, vs.viewMines, vs.viewHeroes, vs.viewTowns));
         };
-        h.completeDraw = [&](int x, int y, int z, int w, int hh) { s.host.calls.push_back(Draw(x, y, z, w, hh)); };
+        h.completeDraw = [&](int x, int y, int z, int w, int hh) {
+            s.host.calls.push_back(Draw(x, y, z, w, hh));
+            PaintView(uistand::Current()->myScreen, s.host.calls.size(), x, y, z);
+        };
         h.viewPuzzle = [&] { s.host.calls.push_back("viewPuzzle"); };
         h.redrawAdvScreen = [&] { s.host.calls.push_back(Redraw(0, 0)); };
         h.fadeScreen = [&] { s.host.calls.push_back("fadeScreen 1 4 0"); };
@@ -263,6 +311,18 @@ TEST(Diff_MapViewWorldWindow) {
             magnified += call.rfind("radarAt", 0) == 0;
         }
         std::string d = s.Compare();
+        if (d.empty() && g_blits[0] != g_blits[1]) {
+            size_t i = 0;
+            while (i < g_blits[0].size() && i < g_blits[1].size() && g_blits[0][i] == g_blits[1][i]) ++i;
+            const auto at = [i](const auto& list) {
+                if (i >= list.size()) return std::string("none");
+                return std::to_string(list[i][0]) + " " + std::to_string(list[i][1]) + " " + std::to_string(list[i][2]) + " " +
+                       std::to_string(list[i][3]);
+            };
+            d = "update " + std::to_string(i) + " of " + std::to_string(g_blits[0].size()) + " / " + std::to_string(g_blits[1].size()) +
+                ": HD " + at(g_blits[0]) + ", ours " + at(g_blits[1]);
+        }
+        for (auto& list : g_blits) list.clear();
         if (d.empty() && (uistand::At<int32_t>(vw::kScale) != vs.scale || uistand::At<float>(vw::kScaleFloat) != vs.scaleFloat))
             d = "the scale";
         if (d.empty() && (uistand::At<int32_t>(vw::kHalfWidth) != vs.halfWidth || uistand::At<int32_t>(vw::kHalfHeight) != vs.halfHeight))
@@ -278,6 +338,7 @@ TEST(Diff_MapViewWorldWindow) {
                                                std::to_string(mapH) + "x" + std::to_string(levels) + "): " + d);
     }
     patches.clear();
+    if (uistand::g_surface.picture) uistand::g_onBlit = g_blitBefore;
     uistand::At<uint32_t>(vw::kAdvManager) = savedAdv;
     uistand::At<uint32_t>(vw::kMapWidth) = savedW;
     uistand::At<uint32_t>(vw::kMapHeight) = savedH;

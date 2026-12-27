@@ -51,6 +51,9 @@ struct OverviewWorld {
     ScreenWorld* screens = nullptr;
     const town::RecruitWorld* recruit = nullptr;  // the recruit dialogs; its rng: setSummoningGenerator
     OverviewState* state = nullptr;
+    // g_dwellingType's rows 0..127 (play::TurnData::dwellingTypeRows): the dwelling right click's creature for a hacked
+    // town type 9..127 (MC-Q8-6). Null or empty: such a type is refused.
+    const std::vector<int32_t>* dwellingTypeRows = nullptr;
     // g_advManager->trimLoopingSounds(4) 0x41a1e0 and demobilizeCurrHero(0, 1) 0x417680 (the adventure manager's).
     std::function<void(int)> trimLoopingSounds;
     std::function<void()> demobilizeCurrHero;
@@ -75,6 +78,8 @@ public:
     OverviewWindow(Overview& overview);
     ~OverviewWindow() override;
     int WindowHandler(Message& msg) override;
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
     void UpdateFlaggableIcons();
 
     Overview& overview;
@@ -150,6 +155,7 @@ namespace overview_ids {
 using Bld = content::BuildingId;
 constexpr int kTownObject = content::Raw(content::ObjectType::Town);
 constexpr int kGenerator1 = content::Raw(content::ObjectType::CreatureGenerator1);
+constexpr int kGenerator4 = content::Raw(content::ObjectType::CreatureGenerator4);
 constexpr int kGarrisonObject = content::Raw(content::ObjectType::Garrison);  // advobjnames.txt row
 constexpr int kCastleTown = content::Raw(content::TownType::Castle), kDungeon = content::Raw(content::TownType::Dungeon);
 constexpr int kFortId = content::Raw(Bld::Fort), kCitadelId = content::Raw(Bld::Citadel),

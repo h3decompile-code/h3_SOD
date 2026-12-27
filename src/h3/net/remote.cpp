@@ -5,6 +5,7 @@
 #include <cstring>
 #include <new>
 
+#include "h3/core/refusal.h"
 #include "h3/res/deflate.h"
 #include "h3/res/inflate.h"
 #include "h3/res/zinflate.h"
@@ -26,6 +27,13 @@ struct DpidMsg {  // CPlayerDropMsg / CDestroyPlayerMsg (0x18)
 }  // namespace
 
 NetMsg* NewMsg(uint32_t size) { return reinterpret_cast<NetMsg*>(new char[size]); }
+
+std::optional<uint32_t> UncompressBlockSize(uint32_t uncompressedSize) {
+    constexpr uint64_t kNoBlock = 0x80000000u;  // no 32-bit heap gives a block this large
+    const uint64_t size = uint64_t(uncompressedSize) + sizeof(NetMsg);
+    if (size >= kNoBlock) return std::nullopt;
+    return uint32_t(size);
+}
 
 // destroyMsg GOG 0x555910.
 void DestroyMsg(NetMsg* msg) { delete[] reinterpret_cast<char*>(msg); }
@@ -110,6 +118,8 @@ bool DPlayHeroes::PollRemote() {
 // in the chat as the round trip (receiveChat inlined), a destroyed player dropped - or, when it is this player,
 // the game cleaned up, told and shut down. 1: handled.
 uint8_t DPlayHeroes::HandleLowLevelMsg(NetMsg* msg) {
+    // host: ReceiveChat - game::getPlayerName GOG 0x4ceb60 (receiveChat's "%s: %s" line)
+    // host: ShutDown - shutDown GOG 0x4f3690 (this player destroyed)
     switch (msg->subType) {
     case kRsPing: {
         PingMsg reply;
@@ -200,8 +210,15 @@ NetMsg* DPlayHeroes::CompressMsg(NetMsg* msg) {
 
 // CDPlayHeroes::uncompressMsg (inlined into getRemoteData).
 NetMsg* DPlayHeroes::UncompressMsg(NetMsg* msg) {
-    uint32_t destSize = uint32_t(msg->uncompressedSize + sizeof(NetMsg));
-    NetMsg* out = NewMsg(destSize);
+    // A size the original faults or corrupts its heap on (UncompressBlockSize): not reproduced - a refusal is noted
+    // and the message dropped like one that does not inflate.
+    const std::optional<uint32_t> block = UncompressBlockSize(msg->uncompressedSize);
+    NetMsg* out = block ? reinterpret_cast<NetMsg*>(new (std::nothrow) char[*block]) : nullptr;
+    if (!out) {
+        refusal::Note(__FILE__, __LINE__);
+        return nullptr;
+    }
+    uint32_t destSize = *block;
     *out = *msg;
     destSize -= uint32_t(sizeof(NetMsg));
     if (res::zlib::Uncompress(reinterpret_cast<uint8_t*>(out) + sizeof(NetMsg), &destSize,
@@ -234,6 +251,7 @@ bool DPlayHeroes::TransmitRemoteDataDpid(NetMsg* msg, uint32_t dpidTo, bool comp
 // sent (an invalid player destroyed and dropped); after the sixth failure the player is asked (15 s): retry from
 // the start, or the game shuts down.
 bool DPlayHeroes::SendIt(NetMsg* msg, uint32_t dpidTo, bool guaranteed) {
+    // host: ShutDown - shutDown GOG 0x4f3690 (the retry refused)
     uint8_t sent = 0;
     int retries = 0;
     while (!sent && retries <= 5) {

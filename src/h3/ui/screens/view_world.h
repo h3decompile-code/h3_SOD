@@ -21,11 +21,15 @@ struct ViewWorldHost {
     std::function<void(int scale, float scaleFloat)> setScale;  // g_viewWorldScale, g_viewWorldScaleFloat
     // advManager::updateRadar(origin, update, 1, g_viewMines, g_viewHeroes, g_viewTowns).
     std::function<void(int x, int y, int z, bool update)> updateRadar;
-    // advManager::vwCompleteDraw(x, y, z, w, h).
+    // advManager::vwCompleteDraw GOG 0x5fc4c0 (x, y, z, w, h).
     std::function<void(int x, int y, int z, int w, int h)> completeDraw;
     std::function<void()> viewPuzzle;       // advManager::viewPuzzle
     std::function<void()> redrawAdvScreen;  // advManager::redrawAdvScreen(0, 0)
     std::function<void()> fadeScreen;       // heroWindowManager::fadeScreen(1, 4, 0)
+    // soundManager::musicPlaying GOG 0x59a3f0 (null: not playing) and switchAmbientMusic GOG 0x59a1e0 of
+    // g_terrainMusicIds[m_lastTerrain] (null: none): the handler switches the music back while none plays.
+    std::function<bool()> musicPlaying;
+    std::function<void()> ambientMusic;
     int halfWidth = 0, halfHeight = 0;      // g_viewHalfWidth, g_viewHalfHeight (the layout's)
 };
 
@@ -36,6 +40,8 @@ public:
     ViewWorldWindow(ScreenWorld& world, ViewWorldHost& host, int originZ);
     ~ViewWorldWindow() override;
     int WindowHandler(Message& msg) override;
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
     void Init(int x, int y, int z, bool updateFlag);
     void DrawMap();  // drawWindow (inlined): vwCompleteDraw over the view
     void UpdateViewWorld(const Message& msg);
@@ -44,6 +50,8 @@ public:
 
     ViewWorldHost& host;
     int originX = 0, originY = 0, originZ = 0;  // m_origin
+    // HD's growth of the window past 800x600 (HD_SOD 0x01020190, the map's area 0x0103f0a0; 0 without its pictures).
+    int growX = 0, growY = 0;
     int viewableWidth = 0, viewableHeight = 0;   // m_viewableWidth, m_viewableHeight
     FuncButton* undergroundButton = nullptr;
     FuncButton* surfaceButton = nullptr;

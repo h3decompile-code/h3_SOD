@@ -10,6 +10,8 @@
 // The four DirectDraw surfaces (the primary, the 64 x 64 pointer surface with its cyan colour key, the 64 x 64 save
 // surface, the 128 x 128 scratch surface), the window's position on the screen, the system pointer and the thread test
 // are the display's (MouseDisplay). The critical section only orders threads: the port runs on one.
+// not ported: ddBlit's ddsd GOG 0x6006e0 (DirectDraw's error report, only on a DDERR result) and its GameTime::get
+// GOG 0x4f82e0 (the surface-lost retries' clock read; no state) - the display's.
 #include <array>
 #include <cstdint>
 

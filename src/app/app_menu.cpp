@@ -90,11 +90,15 @@ void App::MenuCommand(unsigned wParam) {
     // not ported: mouseManager::showSystemCursor GOG 0x50da20 — the platform's pointer: Windows shows its cursor over
     // the About box by itself.
     h.aboutBox = [this] {
+        if (opt.Unattended()) return Log("about box: not opened in a test run");
         DialogBoxParamA(static_cast<HMODULE>(exeModule), MAKEINTRESOURCEA(0x67), static_cast<HWND>(platform.Hwnd()),
                         &AboutProc, 0);
     };
-    h.foregroundDesktop = [] { SetForegroundWindow(GetDesktopWindow()); };
+    h.foregroundDesktop = [this] {
+        if (!opt.Unattended()) SetForegroundWindow(GetDesktopWindow());
+    };
     h.winHelp = [this](const char* file, uint32_t cmd, uint32_t dataArg) {
+        if (opt.Unattended()) return Log(std::string("WinHelp ") + file + ": not opened in a test run");
         WinHelpA(static_cast<HWND>(platform.Hwnd()), file, cmd, dataArg);
     };
     // setFullScreenStatus GOG 0x6019a0 (g_fullScreenChangesDisabled 0x6989d4 is never set: not modelled) and
@@ -115,6 +119,7 @@ void App::MenuCommand(unsigned wParam) {
         }
         prefs.config.window.fullScreen = status;
         platform.SetFullscreen(status != 0);
+        DisplayToggled();
         h3::game::WritePrefsToRegistry(prefs, startupHost);
         if (HWND w = static_cast<HWND>(platform.Hwnd())) {
             RECT r;

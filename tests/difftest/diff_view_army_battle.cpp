@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <random>
 #include <string>
@@ -20,6 +21,8 @@
 #include "difftest/screen_stand.h"
 #include "difftest/throw_catch.h"
 #include "difftest/ui_stand.h"
+#include "difftest/rng_trace.h"
+#include "h3/mod/options.h"
 #include "h3/ui/screens/view_army.h"
 #include "h3/ui/sprite.h"
 #include "test.h"
@@ -30,13 +33,15 @@ using namespace h3::ui;
 namespace {
 
 namespace vb {  // GOG addresses
-constexpr uint32_t kCtorArmy = 0x5f3360, kDtor = 0x5f45e0, kDoModal = 0x5f47f0, kDoQuickView = 0x602a40;
-constexpr uint32_t kWindowManager = 0x699280, kHoverLatch = 0x68c660, kTimers = 0x698998;
-constexpr uint32_t kCurrentPlayer = 0x69ccb0, kLocalGamePos = 0x699554, kSrand = 0x61841f, kRand = 0x61842c;  // ENG (srand, rand): ref::GogOf
+constexpr uistand::GogAddr kCtorArmy = 0x5f3360, kDtor = 0x5f45e0, kDoModal = 0x5f47f0, kDoQuickView = 0x602a40;
+constexpr uistand::GogAddr kWindowManager = 0x699280, kHoverLatch = 0x68c660, kTimers = 0x698998;
+constexpr uistand::GogAddr kCurrentPlayer = 0x69ccb0, kLocalGamePos = 0x699554;
+constexpr ref::Addr kSrand = {0x61841f, 0}, kRand = {0x61842c, 0};
 constexpr uint32_t kCmArmyGroups = 0x54c4, kCmCurrentSide = 0x132c0, kCmPlacement = 0x13d68;
-constexpr uint32_t kQuickWait = 0x530d30;  // TQuickTownWindow::quickWindowWait (TViewArmyWindow::quickView)
+constexpr uistand::GogAddr kQuickWait = 0x530d30;  // TQuickTownWindow::quickWindowWait: TViewArmyWindow::quickView folded into it
 // combatManager::viewArmy (thiscall army*, isQuickView) and initiateSpell (thiscall spell, creatureSpell; recorded).
-constexpr uint32_t kViewArmy = 0x468860, kInitiateSpell = 0x59ec50, kCmNextAction = 0x3c;
+constexpr uistand::GogAddr kViewArmy = 0x468860, kInitiateSpell = 0x59ec50;
+constexpr uint32_t kCmNextAction = 0x3c;
 }  // namespace vb
 
 // The image's initiateSpell from the creature window's cast button: recorded; the order it would leave (a cast
@@ -89,10 +94,19 @@ const Rect kTargets[] = {{20, 21, 258, 19},  {21, 160, 100, 20}, {21, 48, 100, 1
                          {127, 186, 48, 36}, {179, 186, 48, 36}, {231, 186, 48, 36}, {75, 237, 48, 36},
                          {216, 238, 64, 30}, {7, 285, 284, 19},  {20, 232, 192, 41}, {0, 0, 298, 311}};
 constexpr int kTargetCount = int(sizeof kTargets / sizeof kTargets[0]);
+// SoD_SP's numbers (a left click on them or on the morale and the luck explains the value; the HD stand's cases).
+const Rect kNumbers[] = {{23, 189, 42, 38}, {77, 189, 42, 38}, {48, 209, 17, 18}, {101, 209, 18, 18},
+                         {127, 202, 46, 20}, {179, 202, 46, 20}, {231, 202, 46, 20}, {75, 237, 48, 36}};
+constexpr int kNumberCount = int(sizeof kNumbers / sizeof kNumbers[0]);
 
 }  // namespace
 
-TEST(Diff_ViewArmyBattle) {
+// The cases, called by the test below and by the HD stand's (hd_diff_sodsp_windows.cpp) with SoD_SP's hooks kept:
+// `sodsp` then sets the case's options and the mode on both sides.
+void ViewArmyBattleCases(const std::function<void(uint32_t activeStack)>& sodsp);
+TEST(Diff_ViewArmyBattle) { ViewArmyBattleCases({}); }
+
+void ViewArmyBattleCases(const std::function<void(uint32_t activeStack)>& sodsp) {
     scrstand::Screens sc;  // the image's texts and the screens' comparison
     if (!sc.Ok()) SKIP("GOG with game data only");
     AttackStand s;  // the image's combat manager
@@ -155,6 +169,17 @@ TEST(Diff_ViewArmyBattle) {
             stack.faerieDragonSpell = int32_t(r() % 70);
             ++dragons;
         }
+        if (c % 6 == 5 && stack.type != 134) {
+            // A shooter stronger hand to hand (Bloodlust without Precision): the higher attack of the two is shown, with
+            // HD+ the shooting one (0x5f37ea .. 0x5f3800).
+            constexpr int kArcher = 2;
+            stack.type = kArcher;
+            const uint32_t flags = stack.info.flags;
+            stack.info = s.stats[size_t(kArcher)];
+            stack.info.flags |= flags;
+            stack.spellDuration[h3::combat::kSpellBloodlust] = 3, stack.bloodlust = 6;
+            stack.spellDuration[h3::combat::kSpellPrecision] = stack.spellDuration[h3::combat::kSpellForgetfulness] = 0;
+        }
         if (r() % 3 == 0) stack.morale = Between(r, -8, 8);
         if (r() % 3 == 0) stack.luck = Between(r, -8, 8);
         {
@@ -187,6 +212,12 @@ TEST(Diff_ViewArmyBattle) {
             Put32(s.cm + vb::kCmArmyGroups + 4 * k, uint32_t(uintptr_t(g)));
         }
         Put32(s.cm + vb::kCmCurrentSide, uint32_t(b.currentActiveSide));
+        std::mt19937 rs(uint32_t(c) * 2654435761u + 0x5f3c43u);  // the SoD_SP cases' own stream
+        if (sodsp) {
+            b.activeStack = rs() % 2 ? ref : PickStack(rs, b);
+            sodsp(uint32_t(uintptr_t(s.Stack(b.activeStack.Null() ? ref : b.activeStack))));
+            if (b.activeStack.Null()) b.activeStack = ref;
+        }
         s.cm[vb::kCmPlacement] = b.tacticsPhase;
         const int local = int(r() % 8);
         sc.SetPlayers(local, local, local);
@@ -223,19 +254,31 @@ TEST(Diff_ViewArmyBattle) {
                 Click(sc, px, py, true);
             }
         }
+        for (int i = sodsp ? int(rs() % 6) : 0; i > 0; --i) {
+            const Rect& t = kNumbers[rs() % (kNumberCount - 1)];
+            const int px = wx + t.x + Between(rs, 0, t.w - 1), py = wy + t.y + Between(rs, 0, t.h - 1);
+            const int how = quickView ? 0 : int(rs() % 3);
+            Message m;
+            m.codeX = m.mouseX = px;
+            m.codeY = m.mouseY = py;
+            m.id = kMsgMouseMove;
+            if (how == 0) sc.Post(m);
+            else Click(sc, px, py, how == 1);
+        }
         if (quickView) {
             Message m;
             m.id = kMsgRightUp;
             sc.Post(m);
         } else {
-            if (r() % 2) Click(sc, wx + 75 + 10, wy + 237 + 10, false);  // the cast button (or the blurb)
+            const int castX = h3::mod::SodSpLoaded() ? 21 : 75;  // SoD_SP moves the button
+            if (r() % 2) Click(sc, wx + castX + 10, wy + 237 + 10, false);  // the cast button (or the blurb)
             sc.escapeWhenDone = true;
         }
         const int hover = r() % 2 ? -1 : 200 + int(r() % 26);
         uistand::At<int32_t>(vb::kHoverLatch) = hover;
         world.viewArmyHover = hover;
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(vb::kSrand), seed);
+        ref::CallCdecl<void>(vb::kSrand, seed);
         rng.Seed(seed);
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
@@ -296,7 +339,7 @@ TEST(Diff_ViewArmyBattle) {
                 ", the order " + std::to_string(int32_t(U32At(s.cm + vb::kCmNextAction))) + "/" +
                 std::to_string(b.nextAction);
         if (d.empty() && uistand::At<uint32_t>(vb::kTimers) != sc.st.ui.timers[0]) d = "the animation timer";
-        if (d.empty() && ref::CallCdecl<int>(ref::GogOf(vb::kRand)) != rng.Next()) d = "the rand state";
+        if (d.empty() && !rngtrace::SameRng(vb::kRand, rng)) d = "the rand state";
         if (sc.Refused()) {
             ++refused;
             continue;

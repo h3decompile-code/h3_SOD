@@ -11,7 +11,8 @@ bool TurnDuration::IsOn(const TurnDurationWorld& w) const {
 
 // CTurnDuration::isExpired GOG 0x557aa0.
 bool TurnDuration::IsExpired(const TurnDurationWorld& w) const {
-    // playerData::isLocalHuman 0x4bad80 is the world's flag; GameTime::get 0x4f82e0 its time.
+    // playerData::isLocalHuman 0x4bad80 is the world's flag.
+    // host: time — GameTime::get GOG 0x4f82e0 (w.time(): every call is a call of the original's)
     if ((!w.hasCurrentPlayer || w.currentPlayerLocalHuman) && IsOn(w) && pauseTime == 0) {
         const uint32_t startTime = turnStartTime;
         if (startTime > 0 && w.time() - startTime > currDuration) return true;
@@ -19,8 +20,9 @@ bool TurnDuration::IsExpired(const TurnDurationWorld& w) const {
     return false;
 }
 
-// CTurnDuration::checkForWarning GOG 0x557af0 (g_chatMan.turnDurationMsg 0x553960 is the world's warn; GameTime::get
-// 0x4f82e0 its time, playerData::isLocalHuman 0x4bad80 its flag).
+// CTurnDuration::checkForWarning GOG 0x557af0 (g_chatMan.turnDurationMsg 0x553960 is the world's warn,
+// playerData::isLocalHuman 0x4bad80 its flag).
+// host: time — GameTime::get GOG 0x4f82e0 (w.time(): every call is a call of the original's)
 void TurnDuration::CheckForWarning(const TurnDurationWorld& w) {
     if (!IsOn(w)) return;
     if (nextWarning == 0 || turnStartTime == 0 || lastWarned == 0) return;
@@ -62,7 +64,8 @@ void TurnDuration::CheckForWarning(const TurnDurationWorld& w) {
         nextWarning = 0;
 }
 
-// CTurnDuration::isClose GOG 0x557d00; GameTime::get 0x4f82e0 is the world's time.
+// CTurnDuration::isClose GOG 0x557d00.
+// host: time — GameTime::get GOG 0x4f82e0 (w.time(): every call is a call of the original's)
 bool TurnDuration::IsClose(const TurnDurationWorld& w, uint32_t howClose) const {
     if (!IsOn(w)) return false;
     if (turnStartTime == 0 || pauseTime != 0) return false;
@@ -70,7 +73,8 @@ bool TurnDuration::IsClose(const TurnDurationWorld& w, uint32_t howClose) const 
     return true;
 }
 
-// CTurnDuration::start GOG 0x557d90; GameTime::get 0x4f82e0 is the world's time.
+// CTurnDuration::start GOG 0x557d90.
+// host: time — GameTime::get GOG 0x4f82e0 (w.time(): every call is a call of the original's)
 void TurnDuration::Start(const TurnDurationWorld& w) {
     if (!IsOn(w)) return;
     lastWarned = turnStartTime = w.time();
@@ -78,12 +82,14 @@ void TurnDuration::Start(const TurnDurationWorld& w) {
     nextWarning = currDuration > 60000 ? currDuration / 4 : currDuration / 2;
 }
 
-// CTurnDuration::pause GOG 0x557dd0; GameTime::get 0x4f82e0 is the world's time.
+// CTurnDuration::pause GOG 0x557dd0.
+// host: time — GameTime::get GOG 0x4f82e0 (w.time(): every call is a call of the original's)
 void TurnDuration::Pause(const TurnDurationWorld& w) {
     if (turnStartTime != 0) pauseTime = w.time();
 }
 
-// CTurnDuration::resume GOG 0x557df0 (addTime inlined); GameTime::get 0x4f82e0 is the world's time.
+// CTurnDuration::resume GOG 0x557df0 (addTime inlined).
+// host: time — GameTime::get GOG 0x4f82e0 (w.time(): every call is a call of the original's)
 void TurnDuration::Resume(const TurnDurationWorld& w) {
     const uint32_t pausedAt = pauseTime;
     if (pausedAt != 0 && turnStartTime != 0) {

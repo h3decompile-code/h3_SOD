@@ -7,17 +7,22 @@
 
 #include "h3/adv/object_visit_impl.h"
 #include "h3/core/crt.h"
+#include "h3/game/player_did.h"
 #include "h3/mod/options.h"
+#include "h3/mod/sodsp_state.h"
 
 namespace h3::adv::visit {
 
 namespace {
+// The mana cap of giveBlackBoxReward; g_creatureTypeLast (getArmyName's upper bound, one past the 150 traits rows).
+constexpr int32_t kManaCap = 999, kCreatureTypeLast = 0x96;
 
 constexpr int32_t kResExperience = 0x11, kResSecondary = 0x14, kResMana = 0x23, kResBadMorale = 0x10,
                   kResGoodMorale = 0xe, kResBadLuck = 0xd, kResGoodLuck = 0xb, kResArtifact = 8, kResSpell = 9,
                   kResMonster = 0x15;
 
 std::string FormatC(const char* format, ...) {
+    // Inlined here: formatString GOG 0x50c600 (vsprintf into its 512-byte static buffer; ours a 2048-byte local).
     char buf[2048];
     va_list a;
     va_start(a, format);
@@ -84,12 +89,13 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
     }
     for (const std::pair<int32_t, int32_t>& sk : box.skills) {
         const int32_t skill = sk.first, level = sk.second;
-        if (skill < 0 || skill >= game::kSecondarySkillCount) return Refuse("black box: a skill past the skills");
-        const int8_t current = h.secSkill[skill];
-        if (current == 0 && h.secSkillCount < 8) {
-            game::LearnSecondarySkill(h, skill, level);
-        } else if (current > 0 && current < level) {
-            game::LearnSecondarySkill(h, skill, level - current);
+        // getSecondarySkill / giveSS index the record unchecked (a skill past 0..27: the record's bytes; ADV-G06).
+        const std::optional<int8_t> current = SecondarySkillRaw(g, h, skill);
+        if (!current) return Refuse("black box: a skill past the hero records");
+        if (*current == 0 && h.secSkillCount < 8) {
+            if (!GiveSecondarySkillAny(g, h, skill, level)) return Refuse("black box: giveSS past the hero records");
+        } else if (*current > 0 && *current < level) {
+            if (!GiveSecondarySkillAny(g, h, skill, level - *current)) return Refuse("black box: giveSS past the hero records");
         } else {
             continue;
         }
@@ -99,9 +105,11 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
     int32_t amount = box.mana;
     if (amount != 0) {
         const int32_t mana = h.spellPoints;
-        if (mana + amount > 999) {
-            amount = 999 - mana;
-        } else if (mana + amount < 0) {
+        // The sum wraps in 32 bits as the original's add does (a hacked map's amount near INT_MAX; ADV-G06).
+        const int32_t sum = int32_t(uint32_t(mana) + uint32_t(amount));
+        if (sum > kManaCap) {
+            amount = kManaCap - mana;
+        } else if (sum < 0) {
             amount = -mana;
             r.alternate = FormatC(Event(176).c_str(), game::HeroNameText(h).c_str());
         } else {
@@ -144,6 +152,7 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
     }
     if (r.Flush(1) != 0) return kNotReproduced;
     for (const int32_t art : box.artifacts) {
+        // Inlined here: hero::getNumberInBackpack(1) GOG 0x4d90c0 (the signed count byte +0x3d4).
         if (int8_t(h.backpackCount) >= 64) continue;
         if (human && r.Add(FormatC(Event(183).c_str(), game::HeroNameText(h).c_str()), kResArtifact, art) != 0) return kNotReproduced;
         if (GiveArtifact(art) != 0 || AiEquip() != 0) return kNotReproduced;
@@ -152,13 +161,18 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
     if (r.Flush(1) != 0) return kNotReproduced;
     if (game::WearsArtifact(h, kSpellbook, *w.own->tables)) {
         for (const int32_t spell : box.spells) {
-            if (spell < 0 || spell >= game::kHeroSpellCount) return Refuse("black box: a spell past the spells");
-            if (SpellLevel(spell) > int32_t(h.secSkill[kWisdom]) + 2 || h.learnedSpells[spell]) continue;
+            // akSpellTraits[spell] (81 rows) first, then isInSpellbook unchecked (ADV-G06).
+            if (spell < 0 || size_t(spell) >= w.own->tables->spells->size())
+                return Refuse("black box: a spell level past the spell traits");
+            if (SpellLevel(spell) > int32_t(h.secSkill[kWisdom]) + 2) continue;
+            const std::optional<uint8_t> known = InSpellbookRaw(g, h, spell);
+            if (!known) return Refuse("black box: isInSpellbook past the hero records");
+            if (*known) continue;
             if (human) {
                 if (!r.list.empty()) r.msg = FormatC(Event(188).c_str(), game::HeroNameText(h).c_str());
                 if (r.Add(FormatC(Event(184).c_str(), game::HeroNameText(h).c_str()), kResSpell, spell) != 0) return kNotReproduced;
             }
-            game::AddSpell(h, spell);
+            if (!AddSpellRaw(g, h, spell)) return Refuse("black box: addSpell past the hero records");
             given = true;
         }
     }
@@ -171,7 +185,9 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
         const int32_t count = creatures.counts[p];
         if (type == -1) continue;
         if (human) {
-            // getArmyName(type, n): the singular for one, else the plural ("" past the creatures).
+            // getArmyName(type, n): the singular for one, else the plural ("" past g_creatureTypeLast = 150; type 150
+            // itself reads the traits row past the table: the image's pointer there is not a name; ADV-G06).
+            if (type >= 0 && type <= kCreatureTypeLast && size_t(type) >= cr.size()) return Refuse("black box: getArmyName past the creature traits");
             const std::string name = type >= 0 && size_t(type) < cr.size() && type <= 0x96
                                          ? (count == 1 ? cr[size_t(type)].nameSingular : cr[size_t(type)].namePlural)
                                          : std::string();
@@ -189,7 +205,7 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
             h.armyTypes[slot] = type;
             if (h.armyCounts[slot] < 0) h.armyCounts[slot] = 0;
             h.armyCounts[slot] = int32_t(uint32_t(h.armyCounts[slot]) + uint32_t(count));
-            creatures.types[p] = -1;  // armyGroup::dismiss
+            creatures.types[p] = -1;  // Inlined here: armyGroup::dismiss GOG 0x44ab60
             creatures.counts[p] = 0;
         } else if (human) {
             joinWindow = true;
@@ -205,7 +221,11 @@ int Visit::GiveBlackBoxReward(const std::string& text, const map::BlackBox& box,
         if (w.windows->MonsterJoin(hero, creatures, false) != 0) return Refuse("black box: the join window");
     }
     if (experience > 0 && GiveExperience(experience, true) != 0) return kNotReproduced;
-    return 0;  // the hero locators and the bottom view: the screen
+    // host: screen - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (kHeroLocators, a human's)
+    // host: screen - advManager::updBottomView GOG 0x415de0 (kBottomView, anyone's; ADV-F44)
+    if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);
+    Screen(VisitWorld::ScreenCall::kBottomView);
+    return 0;
 }
 
 // ExtraInfoUnion::getBlackBox GOG 0x405de0 (the cell's wrapper) over advManager::getBlackBox GOG 0x4a0c20 (cell): the record of the cell's data bits 0..9 in the black box list. nullptr
@@ -217,7 +237,7 @@ map::BlackBox* Visit::BlackBoxOf() {
 }
 
 // advManager::doEventBlackBox 0x4a0c50: a human reads the box's message and accepts (else nothing), a computer goes
-// when the box is worth it; guards are fought (not ported); the reward (or a human's "nothing" message); the box is
+// when the box is worth it; guards are fought; the reward (or a human's "nothing" message); the box is
 // erased.
 int Visit::PandorasBox() {
     map::BlackBox* found = BlackBoxOf();
@@ -234,7 +254,7 @@ int Visit::PandorasBox() {
         if (*v <= 0) return 0;
     }
     if (box.treasure.hasGuards) {
-        bool guards = false;
+        bool guards = false;  // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (above 0)
         for (const int32_t t : box.treasure.guards.types) guards |= t != -1;
         if (guards) {
             if (human && Message(Event(16)) != 0) return kNotReproduced;  // "guarded"
@@ -261,6 +281,7 @@ int Visit::MapEvent() {
     if (!found) return Refuse("map event: a record past the list");
     map::BlackBox& box = *found;
     std::string text = box.treasure.message;
+    const game::Doing doing(game::Did::kMapEvent, h.id, -1, -1, text.c_str());
     // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (a guard stack present). The messages: normalDialog GOG
     // 0x4f6570 through Message (the visits' dialogs).
     bool guards = false;
@@ -281,7 +302,14 @@ int Visit::MapEvent() {
         if (CheckLevel() != 0) return kNotReproduced;
     }
     bool given = false;
-    if (GiveBlackBoxReward(text, box, given) != 0) return kNotReproduced;
+    // SoD_SP's HiHook 0x4a0c1a: without EventBug the hero of the open box, for the hero screen opened from it.
+    int32_t& eventHero = mod::SodSpSessionState().eventBugHero;
+    if (mod::SodSpLoaded() && !mod::Current().sodsp.eventBug) eventHero = h.id;
+    const int gave = GiveBlackBoxReward(text, box, given);
+    if (mod::SodSpLoaded()) eventHero = -1;
+    if (gave != 0) return kNotReproduced;
+    // SoD_SP's EventBug (LoHook 0x4a0c22): the hero's record of a one-time event under it is forgotten.
+    mod::EventBugClearUnder(h.isVisible, h.objectTypeUnder, h.objectBelowSetup);
     if (cell->setup & 0x80000) {
         cell->flags = uint16_t(cell->flags & uint16_t(~cell_flag::kTrigger));
         cell->setup = 0;
@@ -306,8 +334,10 @@ int MapEvent(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t point, bo
         w.refused = "a hero past the heroes";
         return map::kNotReproduced;
     }
+    std::optional<game::HeroLook> look;
+    if (w.own && w.level) look.emplace(LookInPlay(g, *w.own, w.level->constants));
     visit::Visit v{w, g, g.heroes[size_t(hero)], hero, cell, point, human};
-    return v.MapEvent();
+    return v.Finish(v.MapEvent());
 }
 
 }  // namespace h3::adv

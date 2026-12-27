@@ -23,8 +23,16 @@ void StrRev(char* s) { std::reverse(s, s + std::strlen(s)); }  // _strrev
 bool InitMapBody(MapBody& m, int32_t size, uint8_t underground) {
     m.size = size;
     m.underground = underground;
-    if (size < -1024 || size > 1024) return false;
-    const size_t n = size_t(underground ? 2 : 1) * size_t(int64_t(size) * size);
+    // NewfullMap::init GOG 0x4fd4f0 allocates (levels * size * size) cells of 38 bytes with no check (operator new's
+    // NULL is then written through). A size of 512 or more never reaches the adventure screen in the original:
+    // newMap's aiExamineMap (GOG 0x52b9c0) and game::load's setupShipyards (GOG 0x4bcb30) loop forever on type_point's
+    // 10-bit counters and read cells before the array (refused there, GF-IO-22). GF-IO-16: past 1024 the body is
+    // allocated as the image's is while its block stays within kHostBlockLimit (map_ids.h, the 64 MB block the
+    // image's heap always gave: a one-level map up to 1328, a two-level one up to 939); past that the allocation is
+    // the host's (refused). Sizes up to 1024 keep allocating whatever the levels (two-level 940..1024 maps).
+    const uint64_t cells = uint64_t(underground ? 2 : 1) * uint64_t(int64_t(size) * size);
+    if ((size < -1024 || size > 1024) && !HostAllocates(cells, kImageCellSize)) return false;
+    const size_t n = size_t(cells);
     m.cells.assign(n, MapCell{});
     m.tileVision.assign(2 * n, 0);
     return true;
@@ -66,6 +74,8 @@ int ReadMapLayer(MapFile& f, MapBody& m, int32_t level) {
     return size * size;
 }
 
+// Inlined here: ResourceManager::PointToSpriteResource GOG 0x55cf50 (ctx.lods->Find) and ReadFromBitmapResource GOG
+// 0x55d0d0 (ReadStream of the mask's 14 bytes)
 int ReadObjectTemplate(MapFile& f, ObjectTemplate& t, const TemplateContext& ctx) {
     // Locals of the original; a read result of -1 passes the checks and leaves them as they were.
     char name[100] = {};  // [EBP-0x7c], zeroed
@@ -97,8 +107,10 @@ int ReadObjectTemplate(MapFile& f, ObjectTemplate& t, const TemplateContext& ctx
         lod = ctx.lods->Find(ctx.mode, res::LodList::Sprites, "default.msk", &entry);
         if (lod < 0) return -1;
     }
+    // ReadFromBitmapResource 1, 1, 6, 6 bytes: a short uncompressed entry runs on into the archive's next bytes
+    // (GF-IO13-B5); a short compressed one or the file's end is refused.
     std::vector<uint8_t> m;
-    if (!ctx.lods->Lod(lod).Read(entry, m) || m.size() < 14) return kNotReproduced;  // read past the entry otherwise
+    if (!ctx.lods->Lod(lod).ReadStream(entry, kMaskBytes, m)) return kNotReproduced;
     t.width = m[0];
     t.height = byte = m[1];
     std::memcpy(six, &m[2], 6);

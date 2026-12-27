@@ -13,6 +13,7 @@ const int32_t kReflected[2][2][kTileNeighbours] = {{{N, NE, E, SE, S, SW, W, NW}
 constexpr int kReflectionCount = 4;  // none, flip y, flip x, both
 const bool kReflections[kReflectionCount][2] = {{false, false}, {false, true}, {true, false}, {true, true}};
 
+// computeLineShape GOG 0x4f9cb0 (selectRmgLinePattern): the pattern of a tile's same-type neighbours and its flips.
 int32_t SelectLinePattern(const bool* nb, const LinePatternTable& table, bool& flipX, bool& flipY) {
     if (nb[N] && nb[E] && nb[S] && nb[W]) {
         flipX = flipY = false;
@@ -64,6 +65,7 @@ TilePoint Step(const TilePoint& p, uint32_t direction) {
 }  // namespace
 
 LinePatternTable::LinePatternTable(std::vector<int32_t> patterns) : framePatterns(std::move(patterns)) {
+    // not ported: TAllocationFailure::TAllocationFailure GOG 0x4d6b80 - thrown only when new of the frame array fails.
     int32_t run = framePatterns[0];
     ++ranges[run].count;
     for (uint32_t i = 1; i < framePatterns.size(); ++i) {
@@ -76,6 +78,7 @@ LinePatternTable::LinePatternTable(std::vector<int32_t> patterns) : framePattern
 }
 
 uint32_t LinePatternTable::SelectFrame(int32_t pattern, Random& rng) const {
+    // rng: GOG 0x4fa00f (recalcLineShape)
     return ranges[pattern].first + uint32_t(rng.Next()) % ranges[pattern].count;
 }
 
@@ -89,6 +92,8 @@ const LinePatternTable& RiverPatterns() {
     return t;
 }
 
+// TRoadPlacementOp::TRoadPlacementOp GOG 0x55f3b0 and TRiverPlacementOp::TRiverPlacementOp GOG 0x55ee50: the
+// line's walker (TRmgLineWalker::TRmgLineWalker GOG 0x4fa280: one class here), the start point painted.
 LinePainter::LinePainter(LineMap* map, const LinePatternTable& patterns, int32_t lineType, TilePoint start,
                          Random& rng)
     : map_(map), patterns_(patterns), size_(map->Size()), lineType_(lineType), position_(start), rng_(rng) {
@@ -102,7 +107,11 @@ bool LinePainter::IsBlocked(const TilePoint& p) {
 
 int32_t LinePainter::NeighbourLineType(const TilePoint& p, uint32_t direction) { return LineType(Step(p, direction)); }
 
+// recalcLineShape GOG 0x4f9f00: the tile's shape from its same-type neighbours; a new frame only when it changes.
 void LinePainter::Refresh(const TilePoint& p) {
+    // Inlined here: TMapLineFilter::getCell GOG 0x4fa050 and TPoint<unsigned_int>::TPoint<unsigned_int> GOG 0x4fa520
+    // (the tile proxy: LineType / GetTile on the map).
+    // Inlined here: TPoint<int>::operator+= GOG 0x4fa540 (the neighbour's point: Step).
     const int32_t oldType = LineType(p);
     uint8_t available[kTileNeighbours];
     BuildTileNeighbourMask(int32_t(size_.x), int32_t(size_.y), int32_t(p.x), int32_t(p.y), available);
@@ -153,6 +162,7 @@ void LinePainter::ClearRectangle(TilePoint origin, TilePoint size) {
 }
 
 void LinePainter::PaintPoint(const TilePoint& p) {
+    // Inlined here: TPoint<int>::operator+= GOG 0x4fa540 (the neighbour's point: Step).
     const int32_t oldType = LineType(p);
     if (oldType == lineType_ || IsBlocked(p)) return;
     if (oldType) ClearRectangle(p, {1, 1});

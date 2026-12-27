@@ -14,6 +14,7 @@
 #include "difftest/call_trap.h"
 #include "difftest/hero_stand.h"
 #include "difftest/net_stub_host.h"
+#include "difftest/ui_stand.h"
 #include "h3/combat/battle.h"
 #include "h3/combat/battle_loop.h"
 #include "h3/core/random.h"
@@ -26,22 +27,19 @@ using calltrap::Conv;
 
 namespace {
 namespace nc {  // GOG addresses
-constexpr uint32_t kCombatInitVtable = 0x63e508, kSend = 0x512d40, kReadMessage = 0x512e00;
-constexpr uint32_t kHeroCtor = 0x4d85f0, kTownCtor = 0x5bde80;
-constexpr uint32_t kSendHeroTown = 0x4aeb50, kReceiveHeroTown = 0x4aeee0, kDoNetCombat = 0x4acd70;
-constexpr uint32_t kHandleCombatDrop = 0x47a500;
-constexpr uint32_t kTransmit = 0x5545f0, kDoCombat = 0x4ad470, kHeroContext = 0x417b20, kTownContext = 0x417830;
-constexpr uint32_t kDialogTimeOut = 0x4f6530, kShutDown = 0x4f3690, kHandlePlayerDrop = 0x556430, kCheckWin = 0x4762f0;
-constexpr uint32_t kRemoteOn = 0x69954c, kAdvControl = 0x697788, kRetreated = 0x6985a3, kSurrendered = 0x697744;
-constexpr uint32_t kControlNetPos = 0x69773c, kLocalGamePos = 0x699554, kNetProtocol = 0x6989f0;
+constexpr uistand::GogAddr kCombatInitVtable = 0x63e508, kSend = 0x512d40, kReadMessage = 0x512e00;
+constexpr uistand::GogAddr kHeroCtor = 0x4d85f0, kTownCtor = 0x5bde80;
+constexpr uistand::GogAddr kSendHeroTown = 0x4aeb50, kReceiveHeroTown = 0x4aeee0, kDoNetCombat = 0x4acd70;
+constexpr uistand::GogAddr kHandleCombatDrop = 0x47a500;
+constexpr uistand::GogAddr kTransmit = 0x5545f0, kDoCombat = 0x4ad470, kHeroContext = 0x417b20, kTownContext = 0x417830;
+constexpr uistand::GogAddr kDialogTimeOut = 0x4f6530, kShutDown = 0x4f3690, kHandlePlayerDrop = 0x556430, kCheckWin = 0x4762f0;
+constexpr uistand::GogAddr kRemoteOn = 0x69954c, kAdvControl = 0x697788, kRetreated = 0x6985a3, kSurrendered = 0x697744;
+constexpr uistand::GogAddr kControlNetPos = 0x69773c, kLocalGamePos = 0x699554, kNetProtocol = 0x6989f0;
 constexpr uint32_t kGamePlayers = 0x20ad0, kPlayerSize = 0x168;
 constexpr uint32_t kMsgSize = 0xb40, kTown = 0xb0, kLeftHero = 0x218, kRightHero = 0x6aa;
 }  // namespace nc
 
-template <class T>
-T& At(uint32_t a) {
-    return *reinterpret_cast<T*>(uintptr_t(a));
-}
+using uistand::At;
 std::string N(int64_t v) { return std::to_string(v); }
 int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
 
@@ -255,7 +253,7 @@ TEST(Diff_NetCombat) {
     for (const auto& l : lines) linePtrs.push_back(l.c_str());
     alignas(4) uint8_t fakeText[0x40] = {};
     herotest::Put32(fakeText + 0x20, uint32_t(uintptr_t(linePtrs.data())));
-    uint32_t& generalText = At<uint32_t>(0x6a5d5c);
+    uint32_t& generalText = At<uint32_t>(uistand::GogAddr(0x6a5d5c));
     const uint32_t savedText = generalText;
     generalText = uint32_t(uintptr_t(fakeText));
     const int32_t savedRemote = At<int32_t>(nc::kRemoteOn), savedControl = At<int32_t>(nc::kAdvControl);
@@ -271,7 +269,7 @@ TEST(Diff_NetCombat) {
         return 1;
     };
     std::mt19937 r(0x4acd70);
-    int bad = 0, cases = 0, refused = 0;
+    int bad = 0, cases = 0, refused = 0, outOfRange = 0, truncated = 0, truncatedRefused = 0;
     int ops[4] = {};
     auto fail = [&](int c, const std::string& what, const std::string& d) {
         if (!d.empty() && (bad++ < 8 || std::getenv("H3_ALL_DIFFS"))) test::Fail(__FILE__, __LINE__, "case " + N(c) + " " + what + ": " + d);
@@ -323,6 +321,29 @@ TEST(Diff_NetCombat) {
                 continue;
             }
             fail(c, "read", DiffInit(refRead.data(), back.data));
+            // GF-NET-07: the message cut short by 1..4 bytes (its size field with it) and cut inside the scalars: the
+            // original's reads past the end come back short and it goes on with what the record held; ours reads
+            // alike or refuses (a record's load past the data end).
+            if (c % 4 == 0)
+                for (const size_t cut : {size_t(1), size_t(2), size_t(3), size_t(4), wire.size() - 0x20}) {
+                    if (cut >= wire.size() - sizeof(NetMsg)) continue;
+                    std::vector<uint8_t> w2(wire.begin(), wire.end() - std::ptrdiff_t(cut));
+                    reinterpret_cast<NetMsg*>(w2.data())->size = uint32_t(w2.size());
+                    std::vector<uint8_t> refCut = NewRefMessage();
+                    PutInit(refCut.data(), back.data);  // what the record held before: the read's last message
+                    CombatInitMessage cutBack;
+                    cutBack.data = back.data;
+                    const uint8_t ri = ref::CallThis<uint8_t>(nc::kReadMessage, static_cast<void*>(refCut.data()),
+                                                              static_cast<void*>(w2.data()));
+                    const uint8_t ro = cutBack.ReadMessage(reinterpret_cast<NetMsg*>(w2.data()));
+                    ++truncated;
+                    if (cutBack.refused) {
+                        ++truncatedRefused;
+                        continue;
+                    }
+                    if (ri != ro) fail(c, "cut read result", N(ri) + "/" + N(ro));
+                    fail(c, "cut read by " + N(int64_t(cut)), DiffInit(refCut.data(), cutBack.data));
+                }
         } else if (op == 1) {
             // receiveHeroTownData over the message (the header's sender random).
             const int32_t from = Between(r, -1, 7);
@@ -370,6 +391,20 @@ TEST(Diff_NetCombat) {
             d.leftHero = 1;
             d.records.leftHero.owner = int8_t(Between(r, 0, 7));
             if (d.rightHero) d.records.rightHero.owner = int8_t(Between(r, 0, 7));
+            // GF-NET-05: half the battles with the records' ids out of range (a hacked peer's message): the heroes'
+            // ids, the town's number (a byte) and the right side's player. doNetCombat indexes nothing with them
+            // (setHeroContext / setTownContext get them: compared through the traps); an owner past 7 makes
+            // receiveHeroTownData write the gold past the game's player table (ours refuses: skipped above).
+            if (r() % 2) {
+                static const int32_t kIds[] = {-1, 0, 155, 156, 200, 255, 0x7fffffff, int32_t(0x80000000)};
+                d.records.leftHero.id = kIds[r() % 8];
+                d.records.rightHero.id = kIds[r() % 8];
+                d.records.town.number = uint8_t(kIds[r() % 6]);
+                d.rightOwner = Between(r, -1, 7);
+                d.rightTown = uint8_t(r() % 2);
+                d.rightHero = uint8_t(r() % 2);
+                ++outOfRange;
+            }
             CombatInitMessage mine;
             mine.data = d;
             mine.netmsg.from = Between(r, 0, 7);
@@ -503,7 +538,10 @@ TEST(Diff_NetCombat) {
     At<int32_t>(nc::kNetProtocol) = savedProtocol;
     generalText = savedText;
     gamePtr = savedGame;
-    std::printf("  %d cases (messages %d, receives %d, doNetCombat %d, drops %d), %d refused\n", cases, ops[0], ops[1],
-                ops[2], ops[3], refused);
+    std::printf("  %d cases (messages %d, receives %d, doNetCombat %d - %d with ids out of range, drops %d), "
+                "%d refused\n", cases, ops[0], ops[1], ops[2], outOfRange, ops[3], refused);
+    std::printf("  GF-NET-07: %d reads of a cut message (%d refused: a record past the data end)\n", truncated,
+                truncatedRefused);
+    NEED_AT_LEAST("cut_messages", truncated, 1);
     CHECK_EQ(bad, 0);
 }

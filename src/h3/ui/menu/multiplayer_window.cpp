@@ -6,6 +6,7 @@
 
 #include "h3/game/prefs.h"
 #include "h3/game/texts.h"
+#include "h3/mod/options.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui::menu {
@@ -48,7 +49,7 @@ void DrawString(Ui& ui, res::Font* f, const char* s, int x, int y, int w, int h,
     if (!f) return;
     f->SetSignedIndex(ui.signedFontIndex);
     Bitmap16& screen = ui.Screen();
-    res::TextSurface surface{reinterpret_cast<uint8_t*>(screen.Map(0, 0)), screen.Pitch()};
+    const res::TextSurface surface = screen.Text();
     bool hung = false, notReproduced = false;
     f->DrawBoundedString(s, surface, x, y, w, h, color, align, -1, &hung, &notReproduced);
     if (hung || notReproduced) ++ui.textNotReproduced;
@@ -97,7 +98,7 @@ int MpEdit::OnKeyPress(Message& msg) {
         OnPrevEdit();
         return 1;
     }
-    if (msg.codeX == kKeyTab || msg.codeX == kKeyEnter || msg.codeX == kKeyKp2) {
+    if (msg.codeX == kKeyTab || (msg.codeX == kKeyEnter && EnterIsNextEdit()) || msg.codeX == kKeyKp2) {
         OnNextEdit();
         return 1;
     }
@@ -127,6 +128,9 @@ void HotSeatEdit::OnKillFocus() {
     TextEntry::OnKillFocus();  // Inlined here: textEntryWidget::onKillFocus GOG 0x5bba60 (setFocus(false))
     static_cast<HotSeatDialog*>(parent)->OnEditKillFocus();
 }
+
+// HD.TE's patch 0x50e1aa: Enter is no longer the next edit here, it goes on to the dialog's okay.
+bool HotSeatEdit::EnterIsNextEdit() const { return !mod::Current().hd.hotSeatNames; }
 
 // CHotSeatEdit::onKeyPress GOG 0x50df60 (CHotSeatDlg::updateOK inlined).
 int HotSeatEdit::OnKeyPress(Message& msg) {
@@ -159,22 +163,23 @@ MpInputDialog::MpInputDialog(MultiPlayerWorld& w, int maxChars1, int maxChars2)
     : WindowEx(w.UI(), 284, 194, 232, 212, 0x12) {
     Ui& u = ui;
     widgets.reserve(6);
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, kBackground, "MuDialog.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, kBackground, "MuDialog.pcx", kPictureBorder));
+    // Inlined here: CMPEdit::CMPEdit GOG 0x510760 (MpInputEdit's inherited constructor: MpEdit's)
     auto f1 = std::make_unique<MpInputEdit>(u, *w.host, 17, 66, 198, 23, maxChars1, "", kField1);
     auto f2 = std::make_unique<MpInputEdit>(u, *w.host, 17, 115, 198, 23, maxChars2, "", kField2);
     f1->nextEdit = f2.get();
     f2->nextEdit = f1.get();
     f1->prevEdit = f2.get();
     f2->prevEdit = f1.get();
-    auto h1 = std::make_unique<TextWidget>(u, 17, 43, 198, 18, "", "smalfont.fnt", kWhite, -1, 1, 0, 8);
-    auto h2 = std::make_unique<TextWidget>(u, 17, 92, 198, 18, "", "smalfont.fnt", kWhite, -1, 1, 0, 8);
+    auto h1 = std::make_unique<TextWidget>(u, 17, 43, 198, 18, "", "smalfont.fnt", kWhite, -1, 1, 0, kTextKind);
+    auto h2 = std::make_unique<TextWidget>(u, 17, 92, 198, 18, "", "smalfont.fnt", kWhite, -1, 1, 0, kTextKind);
     field1 = Own(std::move(f1));
     field2 = Own(std::move(f2));
     header1 = Own(std::move(h1));
     header2 = Own(std::move(h2));
-    Own(std::make_unique<Button>(u, 26, 143, 64, 32, kOkay, "mubchck.def", 0, 1, false, 28, 2));
-    Own(std::make_unique<Button>(u, 142, 143, 64, 32, kBack, "mubcanc.def", 0, 1, false, 1, 2));
-    rollover = Own(std::make_unique<TextWidget>(u, 8, 186, 216, 18, nullptr, "smalfont.fnt", kPrimary, kRollover, 1, 32, 8));
+    Own(std::make_unique<Button>(u, 26, 143, 64, 32, kOkay, "mubchck.def", 0, 1, false, 28, kButtonStyle));
+    Own(std::make_unique<Button>(u, 142, 143, 64, 32, kBack, "mubcanc.def", 0, 1, false, 1, kButtonStyle));
+    rollover = Own(std::make_unique<TextWidget>(u, 8, 186, 216, 18, nullptr, "smalfont.fnt", kPrimary, kRollover, 1, 32, kTextKind));
     AddWidgetsToMessageStream();
     SetFocus(field1->id);
     field1->SetAutoDraw(true);
@@ -222,9 +227,9 @@ HotSeatDialog::HotSeatDialog(MultiPlayerWorld& w, const char* firstName)
     : WindowEx(w.UI(), 218, 96, 363, 407, 0x12), world(w) {
     Ui& u = ui;
     widgets.reserve(19);
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, kBackground, "muhotsea.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, kBackground, "muhotsea.pcx", kPictureBorder));
     Own(std::make_unique<TextWidget>(u, 0, 30, width, 150, General(w, kTextHotSeatPrompt), "bigfont.fnt", kWhite, kHeader,
-                                     1, 0, 8));
+                                     1, 0, kTextKind));
     int sy = 178;
     for (int i = 0; i < 8; ++i) {
         edits[size_t(i)] = Own(std::make_unique<HotSeatEdit>(u, *w.host, 277 - x, sy - y, 281, 18, 21, "", kFirstEdit + i));
@@ -235,10 +240,10 @@ HotSeatDialog::HotSeatDialog(MultiPlayerWorld& w, const char* firstName)
     for (int j = 1; j < 8; ++j) edits[size_t(j)]->prevEdit = edits[size_t(j) - 1];
     edits[0]->prevEdit = edits[7];
     edits[7]->nextEdit = edits[0];
-    Own(std::make_unique<Button>(u, 95, 338, 64, 32, kOkay, "mubchck.def", 0, 1, false, 28, 2));
-    Own(std::make_unique<Button>(u, 205, 338, 64, 32, kBack, "mubcanc.def", 0, 1, false, 1, 2));
+    Own(std::make_unique<Button>(u, 95, 338, 64, 32, kOkay, "mubchck.def", 0, 1, false, 28, kButtonStyle));
+    Own(std::make_unique<Button>(u, 205, 338, 64, 32, kBack, "mubcanc.def", 0, 1, false, 1, kButtonStyle));
     rollover = Own(std::make_unique<TextWidget>(u, 10, 382, width - 20, 18, nullptr, "smalfont.fnt", kPrimary, kRollover,
-                                                1, 32, 8));
+                                                1, 32, kTextKind));
     AddWidgetsToMessageStream();
     edits[0]->SetText(firstName);
     SetFocus(edits[0]->id);
@@ -247,6 +252,11 @@ HotSeatDialog::HotSeatDialog(MultiPlayerWorld& w, const char* firstName)
     okay->SetHelpText(Help(w, kHelpMultiplayer, 2, false), nullptr, false);
     okay->Enable(false);
     GetWidget(kBack)->SetHelpText(Help(w, kHelpMultiplayer, 3, false), nullptr, false);
+    if (mod::Current().hd.hotSeatNames) {  // HD.TE's HiHook 0x512090 (HD_SOD 0x010ba460)
+        edits[1]->SetText("Player2");
+        okay->Enable(true);
+        mod::NoteChange("HD.TE: the hot seat's second name");
+    }
 }
 
 // CHotSeatDlg::~CHotSeatDlg GOG 0x5123d0.
@@ -316,22 +326,22 @@ MultiPlayerWindow::MultiPlayerWindow(MultiPlayerWorld& w) : WindowEx(w.UI(), 0, 
     Ui& u = ui;
     const bool noCd = w.menu->state->noCdRom;
     widgets.reserve(77);
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, 454, 490, 100, "mupopup.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, 454, 490, 100, "mupopup.pcx", kPictureBorder));
     std::unique_ptr<Button> hot, hst;
-    if (!noCd) hot = std::make_unique<Button>(u, 373, 78, 64, 48, kHotSeat, "muBhot.def", 0, 1, false, 0, 2);
-    auto b_ipx = std::make_unique<Button>(u, 373, 135, 64, 48, kIpx, "muBipx.def", 0, 1, false, 0, 2);
-    auto b_tcp = std::make_unique<Button>(u, 373, 192, 64, 48, kTcp, "muBtcp.def", 0, 1, false, 0, 2);
-    auto b_modem = std::make_unique<Button>(u, 373, 249, 64, 48, kModem, "muBmodm.def", 0, 1, false, 0, 2);
-    auto b_direct = std::make_unique<Button>(u, 373, 306, 64, 48, kDirect, "muBdrct.def", 0, 1, false, 0, 2);
-    auto b_online = std::make_unique<Button>(u, 373, 363, 64, 48, kOnline, "mubonl.def", 0, 1, false, 0, 2);
-    if (!noCd) hst = std::make_unique<Button>(u, 373, 78, 64, 48, kHost, "muBhost.def", 0, 1, false, 0, 2);
-    auto b_join = std::make_unique<Button>(u, 373, 135, 64, 48, kJoin, "muBjoin.def", 0, 1, false, 0, 2);
-    auto b_search = std::make_unique<Button>(u, 373, 192, 64, 48, kSearch, "muBsrch.def", 0, 1, false, 0, 2);
-    auto b_cancel = std::make_unique<Button>(u, 373, 424, 64, 48, kCancel, "muBcanc.def", 0, 1, false, 1, 2);
+    if (!noCd) hot = std::make_unique<Button>(u, 373, 78, 64, 48, kHotSeat, "muBhot.def", 0, 1, false, 0, kButtonStyle);
+    auto b_ipx = std::make_unique<Button>(u, 373, 135, 64, 48, kIpx, "muBipx.def", 0, 1, false, 0, kButtonStyle);
+    auto b_tcp = std::make_unique<Button>(u, 373, 192, 64, 48, kTcp, "muBtcp.def", 0, 1, false, 0, kButtonStyle);
+    auto b_modem = std::make_unique<Button>(u, 373, 249, 64, 48, kModem, "muBmodm.def", 0, 1, false, 0, kButtonStyle);
+    auto b_direct = std::make_unique<Button>(u, 373, 306, 64, 48, kDirect, "muBdrct.def", 0, 1, false, 0, kButtonStyle);
+    auto b_online = std::make_unique<Button>(u, 373, 363, 64, 48, kOnline, "mubonl.def", 0, 1, false, 0, kButtonStyle);
+    if (!noCd) hst = std::make_unique<Button>(u, 373, 78, 64, 48, kHost, "muBhost.def", 0, 1, false, 0, kButtonStyle);
+    auto b_join = std::make_unique<Button>(u, 373, 135, 64, 48, kJoin, "muBjoin.def", 0, 1, false, 0, kButtonStyle);
+    auto b_search = std::make_unique<Button>(u, 373, 192, 64, 48, kSearch, "muBsrch.def", 0, 1, false, 0, kButtonStyle);
+    auto b_cancel = std::make_unique<Button>(u, 373, 424, 64, 48, kCancel, "muBcanc.def", 0, 1, false, 1, kButtonStyle);
     auto sessHeader = std::make_unique<TextWidget>(u, 216 - x, 146 - y, 127, 18, General(w, kTextSessionName),
-                                                   "smalfont.fnt", kPrimary, 127, 1, 0, 8);
+                                                   "smalfont.fnt", kPrimary, 127, 1, 0, kTextKind);
     auto userHeader = std::make_unique<TextWidget>(u, 346 - x, 146 - y, 127, 18, General(w, kTextUserName),
-                                                   "smalfont.fnt", kPrimary, 128, 1, 0, 8);
+                                                   "smalfont.fnt", kPrimary, 128, 1, 0, kTextKind);
     auto name = std::make_unique<MultiPlayerWindowEdit>(u, *this, w.state->config->networkDefaultName);
     if (hot) hotSeat = Own(std::move(hot));
     ipx = Own(std::move(b_ipx));
@@ -347,12 +357,12 @@ MultiPlayerWindow::MultiPlayerWindow(MultiPlayerWorld& w) : WindowEx(w.UI(), 0, 
     sessNameHeader = Own(std::move(sessHeader));
     userNameHeader = Own(std::move(userHeader));
     rolloverWidget = Own(std::make_unique<TextWidget>(u, 8, 465, 438, 18, nullptr, "smalfont.fnt", kPrimary, kRollover, 1,
-                                                      32, 8));
+                                                      32, kTextKind));
     gameSlider = Own(std::make_unique<Slider>(u, 337, 81, 16, 330, kGameSlider, 10, SliderGames, Slider::kBlue, 0, false));
     for (int i = 0; i < 12; ++i)
         Own(std::make_unique<TextWidget>(u, 18, 112 + i * 25, 317, 22, nullptr, "smalfont.fnt", kPrimary,
-                                         kFirstSession + i, 1, 0, 8));
-    splash = Own(std::make_unique<BitmapBorder>(u, 16, 77, 338, 335, 129, "mumap.pcx", 0x800));
+                                         kFirstSession + i, 1, 0, kTextKind));
+    splash = Own(std::make_unique<BitmapBorder>(u, 16, 77, 338, 335, 129, "mumap.pcx", kPictureBorder));
     AddWidgetsToMessageStream();
     SetFocus(playerName->id);
     gameSlider->SetResolution(0);
@@ -512,7 +522,7 @@ void MultiPlayerWindow::RefreshSessions() {
 // elapsed time compared unsigned), then CHeroWindowEx's handler.
 int MultiPlayerWindow::WindowHandler(Message& msg) {
     host_().PollSound();
-    // GameTime::get GOG 0x4f82e0 is Ui::Time.
+    // host: Time - GameTime::get GOG 0x4f82e0 (ui.Time: the session timer's elapsed time and restart)
     if (sessTimer && uint32_t(ui.ElapsedSince(sessTimer)) > sessionRefreshTimeout) {
         RefreshSessions();
         sessTimer = ui.Time();
@@ -776,13 +786,14 @@ bool MultiPlayerWindow::OnTcp() {
     }
     if (*got && !GetWidget(kIpAddress)) {
         TextWidget* ip = Own(std::make_unique<TextWidget>(ui, 0, 16, width, 50, nullptr, "bigfont.fnt", kPrimary,
-                                                          kIpAddress, 1, 0, 8));
+                                                          kIpAddress, 1, 0, kTextKind));
         AddWidget(ip, -1);
         char addressText[256];
         std::snprintf(addressText, sizeof addressText, General(world, kTextIpAddressFormat), ipAddress);
         ip->SetText(addressText);
     }
     // Inlined here: TMultiPlayerWindow::refreshSessions (DC 0x100c44).
+    // host: Time - GameTime::get GOG 0x4f82e0 (ui.Time: the session timer)
     sessions->Destroy(1);
     host_().DPlay()->EnumSessions(sessions.get(), sessionRefreshTimeout, 0x52);
     sessTimer = ui.Time();
@@ -795,6 +806,9 @@ bool MultiPlayerWindow::OnTcp() {
 // again to that address, one five-second enumeration and its first session joined; a failure reconnects to the
 // broadcast address. (The password the dialog asks for is never used.)
 bool MultiPlayerWindow::OnSearch() {
+    // Inlined here: heroWindow::deleteWidgets GOG 0x5ff510 (one exit's inlined ~CMPInputDlg, GOG 0x511b1f: MpInputDialog's destructor)
+    // Inlined here: CMPInputEdit::CMPInputEdit GOG 0x511cd0 (the edits: MpInputEdit's inherited MpEdit constructor)
+    // Inlined here: CMPInputDlg::~CMPInputDlg GOG 0x5108a0 (dlg's destructor at the scope's end)
     MpInputDialog dlg(world, 20, 20);
     dlg.header1->SetText(General(world, kTextHostAddressPrompt));
     dlg.header2->SetText(General(world, kTextPasswordOptional));
@@ -879,6 +893,7 @@ int MultiPlayerWindow::OnWidgetDeselect(int id, bool& exitFlag) {
             if (host) Show(host);
             Show(join);
             join->Enable(false);
+            // host: Time - GameTime::get GOG 0x4f82e0 (RefreshSessions' ui.Time: the session timer)
             RefreshSessions();
         } else {
             Dialog(world, General(world, kTextIpxInitError));

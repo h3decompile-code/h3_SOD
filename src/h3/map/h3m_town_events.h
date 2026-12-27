@@ -24,9 +24,10 @@ struct TownTimedEvent {         // TTimedEvent (0x34)
 // TTimedEvent::Read GOG 0x4fc1a0: name (discarded), text (readString results are not checked), 28 bytes of resources,
 // players, for humans (SoD only, not checked), for computers, first day, period, 16 padding bytes; every other read is
 // checked unsigned. 0, or -1 at the first failed check: the fields from there on keep their previous values. complete:
-// every field was written in full (also when only the padding failed). kNotReproduced: a stream error (-1) from any
-// read, or a failed SoD "for humans" read (the flag then comes from the high byte of the file-pointer argument's stack
-// slot).
-int ReadTownTimedEvent(MapFile& f, TownTimedEvent& e, int32_t version, bool* complete = nullptr);
+// every field was written in full (also when only the padding failed). kNotReproduced: a stream error (-1) from a
+// checked read. A failed SoD "for humans" read (not checked) leaves the flag from the high byte of filePointer, the
+// file argument's stack slot.
+int ReadTownTimedEvent(MapFile& f, TownTimedEvent& e, int32_t version, bool* complete = nullptr,
+                       uint32_t filePointer = 0);
 
 }  // namespace h3::map

@@ -5,10 +5,15 @@
 #include <string>
 #include <vector>
 
+#include "h3/ui/bitmap16.h"
+
 namespace app::control {
 
 // The RGB565 pixels (row by row from the top) as 8-bit RGB triplets, each channel scaled as Platform::SaveBmp does.
 std::vector<uint8_t> Rgb565ToRgb(const uint16_t* pixels, int width, int height);
+
+// A frame of either format: the 32-bit pixels' channels as they are.
+std::vector<uint8_t> SurfaceToRgb(const h3::ui::Bitmap16& frame);
 
 // The file images.
 std::vector<uint8_t> EncodePng(const std::vector<uint8_t>& rgb, int width, int height);

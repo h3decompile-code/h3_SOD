@@ -7,8 +7,11 @@
 //                     reaches it through the network's save transfer (CNetMsgHandler's file send / receive: open,
 //                     getLength, read, write, the destructor); seek*, getPosition and isOpen are only in its vtable.
 //   FileVersionInfo   TFileVersionInfo (u2dvers.obj): getGameVersion's ProductVersion of the exe, read by
-//                     TSingleSelectionWindow's constructor GOG 0x579960 (the lobby's version string).
+//                     TSingleSelectionWindow's constructor (the lobby's version string; claimed on LobbyWindow's
+//                     constructor in h3/ui/menu/lobby.cpp, with the rest of that constructor).
 //   CsLock            TCSLock (mousemgr.cpp): the mouse thread's critical-section guard.
+//   GetAvailableDiskSpace  getAvailableDiskSpace GOG 0x50c7a0 (misc.cpp): the free bytes of the current drive, the
+//                     main menu's and the lobby's low-disk-space checks.
 #include <cstdint>
 #include <string>
 
@@ -76,5 +79,14 @@ public:
 private:
     RTL_CRITICAL_SECTION* section_;  // m_section
 };
+
+// GetDiskFreeSpaceA's type: the seam a stand sets (a fixed drive) in place of the system's.
+using GetDiskFreeSpaceFn = int(__stdcall*)(const char* root, unsigned long* sectorsPerCluster,
+                                           unsigned long* bytesPerSector, unsigned long* freeClusters,
+                                           unsigned long* totalClusters);
+// getAvailableDiskSpace GOG 0x50c7a0: GetDiskFreeSpaceA(null) (the current directory's drive); 0 when it fails, else
+// freeClusters * bytesPerSector * sectorsPerCluster in 32 bits (it wraps on a drive with 4 GB or more free, as in the
+// image). `getDiskFreeSpace` null: the system's GetDiskFreeSpaceA.
+uint32_t GetAvailableDiskSpace(GetDiskFreeSpaceFn getDiskFreeSpace = nullptr);
 
 }  // namespace app

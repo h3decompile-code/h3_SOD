@@ -38,9 +38,9 @@ enum : int32_t {
 // -1. nullopt: what SpecialTerrain does not reproduce.
 std::optional<int32_t> MagicTerrainType(const map::MapCell& c, const map::MapObjects& s, const std::vector<HeroUnder>& heroes);
 
-// H3Hero::GetSpecialSpellTerrain: -1 when the hero's position fields are x 0x3ff, y 0x3ff, z 0xf (no position); else
-// the magic terrain of its cell (the 10-bit signed x, y and 4-bit signed z, indexed by the map's size without a check).
-// nullopt: a cell past the map, or MagicTerrainType's cases.
+// hero::getSpecialTerrain GOG 0x4e4fa0 [H3Hero::GetSpecialSpellTerrain]: -1 when the hero's position fields are x
+// 0x3ff, y 0x3ff, z 0xf (no position); else the magic terrain of its cell (the 10-bit signed x, y and 4-bit signed z,
+// indexed by the map's size without a check). nullopt: a cell past the map, or MagicTerrainType's cases.
 std::optional<int32_t> SpecialSpellTerrain(const game::HeroState& h, const map::MapBody& m, const map::MapObjects& s,
                                            const std::vector<HeroUnder>& heroes);
 

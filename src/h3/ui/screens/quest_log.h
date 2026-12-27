@@ -4,6 +4,7 @@
 // windowHandler 0x52e410 (trueFalseDialogHandler: the host's eventWindowHandler), questSliderCallback 0x52e170 over
 // g_questLogWindow 0x69cd20; doQuestLog 0x52e430 (the seer huts' and quest guards' quests the player has met, then
 // the window). The texts are TSeerHut::getSeerLogText / TQuestGuard::getQuestLogText (h3/ui/advmap/adv_hover.h).
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,9 @@ namespace h3::ui::screens {
 struct QuestLogWorld {
     const map::QuestTextContext* quests = nullptr;
     const std::vector<std::string>* seerNames = nullptr;  // TSeerHut::getName's names
+    // HD's log (hd_quest_log.h): the adventure view's origin the player chose (a packed type_point) and the level's
+    // picture on its button; the current hero is put down first.
+    std::function<void(uint32_t origin)> moveView;
 };
 
 class QuestLogWindow : public AdvPopup {

@@ -1,4 +1,5 @@
 #include "h3/ui/combat/spell_hints.h"
+#include "h3/core/refusal.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include "h3/combat/cast_spell.h"
 #include "h3/combat/human.h"
 #include "h3/combat/spell_effects.h"
+#include "h3/ui/combat/sodsp_hints.h"
 
 namespace h3::ui {
 
@@ -42,7 +44,7 @@ std::optional<std::string> Format(size_t size, const char* format, ...) {
     va_start(args, format);
     const int n = std::vsnprintf(buffer, sizeof buffer, format, args);
     va_end(args);
-    if (n < 0 || size_t(n) >= size) return std::nullopt;
+    if (n < 0 || size_t(n) >= size) return H3_REFUSED;
     return std::string(buffer, size_t(n));
 }
 constexpr size_t kFormatString = 512, kGText = 768;
@@ -56,7 +58,7 @@ const char* Name(const SpellHintTexts& t, const BattleStack& s, int32_t count = 
 
 std::optional<std::string> FailureReason(const Battle& b, int32_t spell, const char* msg, int32_t hex,
                                          const SpellHintTexts& t, const CombatContext& c) {
-    if (spell < 0 || size_t(spell) >= c.spells->size()) return std::nullopt;  // akSpellTraits unchecked
+    if (spell < 0 || size_t(spell) >= c.spells->size()) return H3_REFUSED;  // akSpellTraits unchecked
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
     if (!(sp.flags & (kTargetSingle | kTargetMassAtAdvanced | kTargetMassAtExpert))) {
         if (spell == kFireWall || spell == kForceField) return Format(kFormatString, t.general(kTextNoRoom), sp.name.c_str());
@@ -64,7 +66,7 @@ std::optional<std::string> FailureReason(const Battle& b, int32_t spell, const c
     }
     if (hex < 0 || hex >= combat::kHexCount) return std::string(msg);
     const StackRef r = combat::CellStack(b, hex);
-    if (r.Bad()) return std::nullopt;
+    if (r.Bad()) return H3_REFUSED;
     if (r.Null()) return std::string(msg);
     const BattleStack& target = b.At(r);
     const int32_t side = b.currentActiveSide;
@@ -72,11 +74,11 @@ std::optional<std::string> FailureReason(const Battle& b, int32_t spell, const c
         return Format(kFormatString, t.general(kTextProtects), (*c.spells)[kAntiMagic].name.c_str(), Name(t, target));
     if (sp.target < 0 && target.side == side) return Format(kFormatString, t.general(kTextHostileOnly), sp.name.c_str());
     if (sp.target > 0 && target.side != side) return Format(kFormatString, t.general(kTextFriendlyOnly), sp.name.c_str());
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     // getSpellWorkChance reads akCreatureTypeTraits[type] unchecked: a type past the table reads the exe's data there
     // (SpellWorkChanceOf; unknown memory refused).
     const std::optional<float> chance = combat::SpellWorkChanceOf(spell, target.type, b.field.heroes[size_t(side)], nullptr, c);
-    if (!chance) return std::nullopt;
+    if (!chance) return H3_REFUSED;
     if (*chance <= 0.0f) {
         if (spell == kResurrection || spell == kAnimateDead || spell == kSacrifice)
             return Format(kFormatString, t.general(kTextNoEffect), sp.name.c_str(), Name(t, target, kPlural));
@@ -94,26 +96,30 @@ std::optional<std::string> DisplayFailureReason(const Battle& b, int32_t spell, 
 std::optional<std::string> SpellTargetMessage(const Battle& b, int32_t spell, int32_t hex, bool first,
                                               bool teleportSourcePicked, const SpellHintTexts& t,
                                               const CombatContext& c) {
-    // The caller tests combatManager::isQuickCombat GOG 0x46a4a0 first; ui only: TCombatWindow::combatMessage GOG
-    // 0x472e90 (text, 0, 0) shows the text — the caller's window.
-    if (spell < 0 || size_t(spell) >= c.spells->size()) return std::nullopt;
-    if (hex < 0 || hex >= combat::kHexCount) return std::nullopt;  // m_cells[hex] past the cells
+    // left out here: combatManager::isQuickCombat GOG 0x46a4a0 - the caller tests it first.
+    // ui only: TCombatWindow::combatMessage GOG 0x472e90 (text, 0, 0) shows the text - the caller's window
+    // (CombatManager::TargetAccepted, the spell's hover in combat_manager.cpp).
+    if (spell < 0 || size_t(spell) >= c.spells->size()) return H3_REFUSED;
+    if (hex < 0 || hex >= combat::kHexCount) return H3_REFUSED;  // m_cells[hex] past the cells
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
     const int32_t side = b.currentActiveSide;
     auto cellStack = [&]() -> std::optional<StackRef> {
         const StackRef r = combat::CellStack(b, hex);
-        if (r.Bad()) return std::nullopt;
+        if (r.Bad()) return H3_REFUSED;
         return r;
     };
     std::optional<StackRef> target;
     switch (spell) {
     case kSacrifice: {
         target = first ? combat::ResurrectionTarget(b, kResurrection, side, hex, 0, c) : cellStack();
-        if (!target || target->Null()) return std::nullopt;  // target->getName() of a null target
-        return Format(kGText, t.general(first ? kTextResurrectTarget : kTextSacrificeTarget), Name(t, b.At(*target)));
+        if (!target || target->Null()) return H3_REFUSED;  // target->getName() of a null target
+        const std::optional<std::string> line =
+            Format(kGText, t.general(first ? kTextResurrectTarget : kTextSacrificeTarget), Name(t, b.At(*target)));
+        if (!line) return H3_REFUSED;
+        return SodSpSpellHint(*line, b, spell, hex, c);  // both arms end at 0x5a8be1, before SoD_SP's LoHook too
     }
     case kTeleport:
-        if (teleportSourcePicked) return std::string(t.general(kTextTeleportHere));
+        if (teleportSourcePicked) return SodSpTeleportHint(t.general(kTextTeleportHere), hex);
         target = cellStack();
         break;
     case kRemoveObstacle:
@@ -136,10 +142,12 @@ std::optional<std::string> SpellTargetMessage(const Battle& b, int32_t spell, in
         target = cellStack();
         break;
     }
-    if (!target) return std::nullopt;
-    if (!target->Null())
-        return Format(kGText, t.general(kTextCastSpellOn), sp.name.c_str(), Name(t, b.At(*target)));
-    return Format(kGText, t.general(kTextCastSpell), sp.name.c_str());
+    if (!target) return H3_REFUSED;
+    const std::optional<std::string> text =
+        target->Null() ? Format(kGText, t.general(kTextCastSpell), sp.name.c_str())
+                       : Format(kGText, t.general(kTextCastSpellOn), sp.name.c_str(), Name(t, b.At(*target)));
+    if (!text) return H3_REFUSED;
+    return SodSpSpellHint(*text, b, spell, hex, c);  // SoD_SP's LoHook 0x5a8bf9
 }
 
 CreatureSpellErrorResult CreatureSpellError(const Battle& b, StackRef cur, const SpellHintTexts& t,
@@ -180,11 +188,17 @@ CreatureSpellErrorResult CreatureSpellError(const Battle& b, StackRef cur, const
     if (r.Null()) {
         if (b.field.obstacleBits[size_t(hex)] & kBlocked) return out;
         const combat::DeadList& dead = b.dead[size_t(hex)];
-        if (dead.count > combat::kDeadPerHex) return refused();
+        // m_bodiesInHex unchecked (CMB-F06): an index past 14 reads the cell's next bytes (DeadRowByte).
         for (int32_t i = dead.count - 1; i >= 0; --i) {
-            if (dead.side[i] == side) {
-                if (dead.index[i] < 0 || dead.index[i] >= combat::kStacksPerSide) return refused();
-                r = StackRef{dead.side[i], dead.index[i]};
+            const std::optional<int8_t> deadSide = combat::DeadRowByte(b, hex, combat::kDeadRowSide, i);
+            if (!deadSide) return refused();
+            if (*deadSide == side) {
+                // The slot byte is read before the compare (GOG 0x492359) but used only here.
+                const std::optional<int8_t> slot = combat::DeadRowByte(b, hex, combat::kDeadRowSlot, i);
+                if (!slot) return refused();
+                // &m_armies[side][slot] unchecked (GOG 0x492370..0x49238d): the flat index side * 21 + slot.
+                r = combat::DeadStack(*deadSide, *slot);
+                if (r.Bad()) return refused();
                 break;
             }
         }

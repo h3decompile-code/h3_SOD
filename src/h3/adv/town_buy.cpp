@@ -5,6 +5,7 @@
 
 #include "h3/adv/adv_ids.h"
 #include "h3/adv/new_day.h"
+#include "h3/game/player_did.h"
 #include "h3/map/newmap_heroes.h"
 #include "h3/map/town_setup.h"
 #include "h3/mod/options.h"
@@ -27,7 +28,7 @@ constexpr int kTower = Raw(TownType::Tower), kInferno = Raw(TownType::Inferno), 
               kFortress = Raw(TownType::Fortress);
 constexpr int kFort = Raw(BuildingId::Fort), kCitadel = Raw(BuildingId::Citadel), kCastleBuilding = Raw(BuildingId::Castle),
               kCapitolBuilding = Raw(BuildingId::Capitol), kBoatBuilt = Raw(BuildingId::Ship),
-              kLookout = Raw(BuildingId::TowerLookoutTower);
+              kLookout = Raw(BuildingId::TowerLookoutTower), kLighthouse = Raw(BuildingId::CastleLighthouse);
 constexpr int kLibrary = Raw(BuildingId::TowerLibrary), kGrail = Raw(BuildingId::Grail),
               kSpecial21 = Raw(BuildingId::Special21), kSpecial23 = Raw(BuildingId::Special23),
               kCageOfWarlords = Raw(BuildingId::FortressCageOfWarlords);
@@ -107,11 +108,31 @@ std::optional<bool> CanBuy(const TownState& t, int32_t b, int32_t localPlayer, c
     return true;
 }
 
+// Whether town::applySpecialBuildingEffect (ApplySpecialBuildingEffect below) reads its hero at all: each arm tests
+// the town type and a building before it touches the hero (ApplySpecialBuildingEffect's arms, in order).
+static bool SpecialEffectReadsHero(const TownState& t) {
+    return (t.type == kDungeon && t.manaVortex && Built(t, kSpecial21)) || (t.type == kCastle && Built(t, kSpecial21)) ||
+           ((t.type == kTower || t.type == kInferno || t.type == kDungeon || t.type == kStronghold) &&
+            Built(t, kSpecial23)) ||
+           (t.type == kFortress && Built(t, kCageOfWarlords));
+}
+
+bool SpecialBuildingEffectReadsHero(const TownState& t) {
+    // The tests of ApplySpecialBuildingEffect below in their order, each up to its first read of the hero.
+    if (t.type == kDungeon && t.manaVortex && Built(t, kSpecial21)) return true;  // getMaxMana
+    if (t.type == kCastle && Built(t, kSpecial21)) return true;                   // m_flags & 2
+    for (const int type : {int(kTower), int(kInferno), int(kDungeon), int(kStronghold)})
+        if (t.type == type && Built(t, kSpecial23)) return true;  // m_townSpecialGrantedMask
+    return t.type == kFortress && Built(t, kCageOfWarlords);
+}
+
 int ApplySpecialBuildingEffect(map::NewMapGame& g, TownState& t, HeroState& h, TownBuyContext& c) {
+    const game::Doing doing(game::Did::kTownGift, h.id, int32_t(&t - g.towns.data()));
     // genrltxt.txt lines 580..586 (the mana vortex, the stables, the Wall of Knowledge, the Order of Fire, the Battle
     // Scholar Academy, the Hall of Valhalla, the Cage of Warlords); the pictures are the primary skills (0x1f..0x22,
     // +1) and the experience (0x11).
     auto message = [&](int32_t owner, int32_t text, int32_t pictureType, int32_t pictureExtra) {
+        // host: effectMessage — game::isLocalHuman GOG 0x4ce970 (the host shows it to a local human only).
         if (c.effectMessage) c.effectMessage(owner, text, pictureType, pictureExtra);
     };
     if (t.type == kDungeon && t.manaVortex && Built(t, kSpecial21)) {
@@ -162,14 +183,16 @@ int ApplySpecialBuildingEffect(map::NewMapGame& g, TownState& t, HeroState& h, T
         const int32_t experience = Ftol(*factor * double(1000.0f));
         message(h.owner, 584, 0x11, experience);
         MarkVisited(h, t);
-        if (!game::GiveExperience(h, experience, true, *c.level)) return kNotReproduced;
+        if (!game::GiveExperience(h, experience, true, *c.level, true)) return kNotReproduced;  // (exp, 1, 1)
     }
     due = once(kStronghold, kSpecial23);
     if (!due) return kNotReproduced;
     if (*due) {
         message(h.owner, 585, 0x1f, 1);
         MarkVisited(h, t);
-        h.primarySkill[kAttack] = mod::AddPrimary(h.primarySkill[kAttack], 1);  // SoD_SP: 0x5be143
+        // SoD_SP's hook at 0x5be143 (handler 0x1000eb60, made for the two buildings above) tests BL, but the new attack is in AL here and EBX is
+        // the town's number: FixPrimaryOverflow does nothing for this building, and 127 becomes -128 as in the original.
+        h.primarySkill[kAttack] = int8_t(uint8_t(h.primarySkill[kAttack]) + 1);
     }
     due = once(kFortress, kCageOfWarlords);
     if (!due) return kNotReproduced;
@@ -189,15 +212,26 @@ int BuildBuilding(map::NewMapGame& g, int32_t town, int32_t b, bool setBuiltFlag
     const bool hadFort = Built(t, kFort) || Built(t, kCitadel) || Built(t, kCastleBuilding);
     const bool hadCapitol = Built(t, kCapitolBuilding);
     if (!game::CreateBuilding(t, b, tc, *c.own->tables->creatures)) return kNotReproduced;
+    // SoD_SP's HiHook on town::createBuilding (0x5bed30, handler 0x10004c90), this call only (return address
+    // 0x5bf262): a Castle's lighthouse (17) built by the local player (g_netLocalGamePos) refreshes the sea maximum of
+    // g_currentPlayer's heroes in a boat (FUN_10004ba0). In single player g_currentPlayer is the local player's record.
+    if (mod::SodSpLoaded() && t.type == kCastle && b == kLighthouse && int32_t(t.owner) == c.own->localPlayer) {
+        if (c.own->localPlayer < 0 || c.own->localPlayer >= map::kPlayerCount) return kNotReproduced;
+        const map::PlayerState& p = g.players[size_t(c.own->localPlayer)];
+        const game::HeroWorld hw = map::HeroWorldOf(g, c.own->rus);
+        if (!mod::RefreshBoatHeroesMax(g.heroes, p.heroes.data(), p.heroes.size(), *c.own->tables, hw))
+            return kNotReproduced;
+    }
     if (setBuiltFlag && b != kBoatBuilt)
         t.builtThisTurn = g.difficulty >= 2 || IsHumanAlly(g, t.owner) ? 1 : 2;
-    // updateFullBuildingMask.
-    if (int8_t(t.type) < 0 || t.type >= game::kTownTypeCount) return kNotReproduced;
-    t.builtIncluded = t.built;
-    for (int i = 0; i < game::kBuildingCount; ++i)
-        if (Built(t, i)) t.builtIncluded |= tc.included[t.type * game::kBuildingCount + i];
+    // updateFullBuildingMask (a type past 8 reads the dwelling costs after the table: types 9..18, TH-Q1).
+    if (!game::UpdateFullBuildingMask(t, tc)) return kNotReproduced;
     // setSpellsAvailable (inlined twice) for a new guild level and the Tower's library.
     auto setSpells = [&] {
+        // A stored mage level above 5 (a hacked save; only the library's call can see one: b <= 4 sets it first)
+        // reads the guild table past its 5 levels (0x6782a3 + level), scans past the spells array and writes past
+        // guildSpells into the name (TH-F16): not reproduced.
+        if (t.mageLevel > game::kGuildLevelCount) return false;
         for (int l = 0; l < game::kGuildLevelCount; ++l) t.guildSpells[l] = 0;
         for (int level = 1; level <= t.mageLevel; ++level) {
             int32_t count = tc.guildSpells[level];
@@ -205,18 +239,20 @@ int BuildBuilding(map::NewMapGame& g, int32_t town, int32_t b, bool setBuiltFlag
             while (count > 0 && t.spells[level - 1][count - 1] == -1) --count;
             t.guildSpells[level - 1] = uint8_t(count);
         }
+        return true;
     };
     if (b <= 4) {
         t.mageLevel = int8_t(b + 1);
         setSpells();
     }
-    if (t.type == kTower && b == kLibrary) setSpells();
+    if (t.type == kTower && b == kLibrary && !setSpells()) return kNotReproduced;
     {
         map::TownWorld tw = PlayTownWorld(g, *c.own);
         tw.spells = c.own->tables->spells;
         map::HeroPlacement hp;
         hp.towns = &tw;
         hp.heroes = &g.heroes;
+        hp.scenario = &g.map.scenario;  // giveSpells: a hacked hero id reads the setups
         hp.rus = c.own->rus;
         if (map::GiveTownSpells(t, -1, hp) != 0) return kNotReproduced;
     }
@@ -254,7 +290,12 @@ int BuildBuilding(map::NewMapGame& g, int32_t town, int32_t b, bool setBuiltFlag
     if (applySpecialEffect) {
         for (const int32_t id : {t.garrisonHero, t.visitingHero}) {
             if (id == -1) continue;
-            if (id < 0 || size_t(id) >= g.heroes.size()) return kNotReproduced;
+            // A hacked id (<= -2 or past the heroes): getHero(id) points at memory outside the heroes, read only by
+            // an arm that applies to this town (not modelled: not reproduced); otherwise nothing happens.
+            if (id < 0 || size_t(id) >= g.heroes.size()) {
+                if (SpecialEffectReadsHero(t)) return kNotReproduced;
+                continue;
+            }
             if (ApplySpecialBuildingEffect(g, t, g.heroes[size_t(id)], c) != 0) return kNotReproduced;
         }
     }
@@ -273,7 +314,8 @@ int BuyBuilding(map::NewMapGame& g, int32_t town, int32_t b, TownBuyContext& c, 
     const std::optional<game::ResourceCost> cost = game::BuildCost(t, b, *c.costs, c.own->townConstants);
     if (!cost) return kNotReproduced;
     map::PlayerState& p = g.players[size_t(t.owner)];
-    if (!p.human) {
+    if (!p.human) {  // Inlined here: playerData::isHuman GOG 0x4bada0
+        // host: tradeResources — tradePlayerResources GOG 0x526d20 (the AI turn's adv::TradeResources(owner, cost, 1))
         if (!c.tradeResources || c.tradeResources(t.owner, cost->r) != 0) return kNotReproduced;
         if (t.builtThisTurn) return 0;
     }

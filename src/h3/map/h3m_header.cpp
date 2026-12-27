@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "h3/map/map_ids.h"
+#include "h3/mod/options.h"
 
 namespace h3::map {
 
@@ -96,8 +97,13 @@ bool ReadPlayerSlot(MapFile& f, MapHeader& h, size_t i, const HeaderReadContext&
         std::string name;
         if (!ReadLengthPrefixedString(f, name, kHeaderStringLimit)) return false;
         const size_t n = std::strlen(name.c_str());
-        if (n >= 0x14) return false;  // strcpy reaches the vector's begin pointer at +0x38 (corrupts it in the original)
-        std::memcpy(&h.raw[s + 0x24], name.c_str(), n + 1);  // strcpy: no length limit (overwrites +0x30..+0x37)
+        // strcpy into the 12-byte name at +0x24 with no limit: 12..19 characters overwrite m_defaultPlaceholders
+        // (+0x30..+0x37, modelled in raw). GF-IO-04a: exactly 20 write only the terminator into the low byte of
+        // m_heroes' begin pointer (+0x38), which changes nothing while the vector never held anything (NULL: a fresh
+        // header; capacity 0 here); a vector that held heroes has a heap pointer there, and 21+ characters put a
+        // name byte into it - clear() below then erases from a corrupt pointer: refused.
+        if (n > 0x14 || (n == 0x14 && h.slotHeroes[i].capacity() != 0)) return false;
+        std::memcpy(&h.raw[s + 0x24], name.c_str(), n + 1);
     } else {
         h.SetI32(s + 0x20, -1);
         h.SetU8(s + 0x24, 0);
@@ -112,7 +118,11 @@ bool ReadPlayerSlot(MapFile& f, MapHeader& h, size_t i, const HeaderReadContext&
     h.SetI32(s + 0x30, aC.b[kBottomByte]);
     f.Read(&aC.b[kBottomByte], 4);  // on failure: power byte + upper bytes of the version
     const uint32_t count = uint32_t(aC.I32());
-    if (count > 0x10000) return false;  // the original allocates and loops on it (bad_alloc / very long read)
+    // GF-IO-04b: m_heroes.resize(count) (0x14-byte elements), then count reads of a hero byte and a string; past the
+    // file's end every read fails quietly (the byte stays in [EBP+8], the string empty), so any count the heap gives
+    // loads. Above that (and the wrapping sizes of 0x80000000 and more) host-dependent: refused.
+    constexpr uint64_t kImageSlotHeroSize = 0x14;
+    if (!HostAllocates(count, kImageSlotHeroSize)) return false;
     heroes.resize(count);
     if (int32_t(count) > 0)
         for (uint32_t k = 0; k < count; ++k) {
@@ -174,7 +184,8 @@ void ReadVictory(MapFile& f, MapHeader& h, uint8_t type, const HeaderReadContext
     case kVictorySurvive: h.SetI32(0x74, dword()); break;
     default: break;  // flag dwellings / mines, all monsters and the rest carry no data
     }
-    ValidateVictoryOnRead(h, ctx);
+    if (ctx.readsGameHeader) ValidateVictoryOnRead(h, ctx);
+    else if (ctx.gameHeader) ValidateVictoryOnRead(*ctx.gameHeader, ctx);
 }
 
 // readLossCondition 0x4c3940: coordinates go through the file pointer's bottom byte ([EBP+0xc]).
@@ -201,6 +212,7 @@ int ReadLoss(MapFile& f, MapHeader& h, uint8_t type, const HeaderReadContext& ct
 }  // namespace
 
 void ValidateVictoryOnRead(MapHeader& h, const HeaderReadContext& ctx) {
+    // Inlined here: game::validateVictoryLossConditions GOG 0x4bf780 (its checkMapLocations = 0 part, on the game's header)
     const uint8_t type = h.U8(0x30);
     if (type == kVictoryArtifact || type == kVictoryGrail || type == kVictoryTransportArtifact) {
         int alive = 0;
@@ -234,7 +246,8 @@ int ReadMapHeader(MapFile& f, MapHeader& h, const HeaderReadContext& ctx) {
     auto failed = [](int r, uint32_t n) { return uint32_t(r) < n; };  // CMP EAX,n; JNC — -1 passes
     if (failed(f.Read(&h.raw[0x00], 4), 4)) return -1;
     const int32_t version = h.Version();
-    if (version != kVersionSoD && version != kVersionRoE && version != kVersionAB) {
+    const int32_t edition = mod::SodSpEditionVersion(version);  // SoD_SP: 0x1f read as SoD, kept 0x1f
+    if (edition != kVersionSoD && edition != kVersionRoE && edition != kVersionAB) {
         h.name = ctx.oldFormatText;
         return -1;
     }

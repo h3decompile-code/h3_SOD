@@ -469,7 +469,11 @@ TEST(Diff_MoraleInfoBoxes) {
     uint8_t* g = s.Game();
     const std::vector<uint8_t> savedPlayers(g + ca::kPlayers, g + ca::kPlayers + 8 * ca::kPlayerSize);
     static const int32_t kArtifacts[] = {108, 45, 0x31, 50, 51, 46, 47, 48, 0x54, 0x55};
+    int blanked = 0;
     for (int it = 0; it < test::Cases(6000); ++it) {
+        // OORU3-T2: empty lines of an edited LOD text (the description strings' c_str NULL arms in the image).
+        fake.Blank(it % 8 == 7, uint32_t(it));
+        blanked += it % 8 == 7;
         LuckMoraleWorld lw;
         lw.masks = &s.masks;
         lw.mapKind = int32_t(r() % 3);
@@ -538,10 +542,11 @@ TEST(Diff_MoraleInfoBoxes) {
     }
     Put32(g + ca::kTowns, 0);
     std::memcpy(g + ca::kPlayers, savedPlayers.data(), savedPlayers.size());
+    fake.Blank(false, 0);
     std::printf("  morale boxes %d, luck boxes %d, refused %d; icons 11..16: %d %d %d %d %d %d; empty descriptions: "
-                "morale %d, luck %d\n",
+                "morale %d, luck %d; %d cases with empty text lines\n",
                 morale.runs, luck.runs, refused, icons[0], icons[1], icons[2], icons[3], icons[4], icons[5],
-                emptyMorale, emptyLuck);
+                emptyMorale, emptyLuck, blanked);
     CHECK_EQ(morale.bad, 0);
     CHECK_EQ(luck.bad, 0);
     for (int k = 0; k < 6; ++k)

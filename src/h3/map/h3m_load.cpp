@@ -39,7 +39,7 @@ int ReadFullMap(MapFile& f, int32_t size, uint8_t underground, int32_t version, 
     ObjectReadContext& octx = ctx.objects.objects;
     octx.version = version;
     octx.body = &m.body;
-    if (ctx.library) ctx.objects.rebuildIndex = [&] { RebuildObjectTypeIndex(s.templates, *ctx.library); };
+    if (ctx.library) ctx.objects.rebuildIndex = [&] { return RebuildObjectTypeIndex(s.templates, *ctx.library); };
     int r = ReadMapObjects(f, s, ctx.objects);
     if (r == kNotReproduced || r == kObjectNotPorted) return kNotReproduced;
     if (r < 0) return -1;
@@ -68,7 +68,9 @@ int LoadMap(MapFile& f, LoadedMap& m, LoadMapContext& ctx) {
     octx.mapWidth = octx.mapHeight = m.header.Size();  // globals 0x6783c8, 0x6783cc
     octx.scenario = &m.scenario;
     octx.header = &m.header;
+    octx.writableHeader = &m.header;
     octx.artifactBanned = &m.scenario.artifactBanned;
+    octx.tail = ctx.scenario.tail;
     return ReadFullMap(f, m.header.Size(), m.header.U8(0x1C), m.header.Version(), m.map, ctx.map);
 }
 

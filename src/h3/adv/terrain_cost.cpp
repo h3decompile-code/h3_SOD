@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "h3/adv/adv_ids.h"
+#include "h3/mod/options.h"
 
 namespace h3::adv {
 
@@ -31,6 +32,7 @@ constexpr int32_t kHero = Raw(ObjectType::Hero), kGarrison = Raw(ObjectType::Gar
 constexpr int32_t kAntiMagicGarrison = 1;  // the garrison subtype that forbids spells
 constexpr int32_t kCursedGround = Raw(ObjectType::CursedGround), kFavorableWinds = Raw(ObjectType::FavorableWinds);
 constexpr int32_t kSand = Raw(Terrain::Sand), kDirt = Raw(Terrain::Dirt);
+constexpr int32_t kPointLimit = 512;  // type_point's x and y: signed 10 bits (-512..511)
 
 // g_terrainCost[row][level], flat and unchecked: past the table k's window (from the exe).
 std::optional<int32_t> CostAt(int32_t level, int32_t row, const game::HeroConstants* k) {
@@ -55,8 +57,12 @@ std::optional<int32_t> SpellMoveCost(int32_t mastery, const game::HeroConstants*
 
 std::optional<int32_t> SpecialTerrain(const map::MapCell& c, const map::MapObjects& s, const std::vector<HeroUnder>& heroes) {
     if (c.objectType == kHero && (c.flags & cell_flag::kTrigger)) {
-        if (c.setup == 0xFFFFFFFF || c.setup >= heroes.size()) return std::nullopt;  // NULL or past the heroes
-        const HeroUnder& h = heroes[c.setup];
+        // NULL (getHero(-1)) or past the heroes. SoD_SP's direct write 0x4fd496 (0x11 -> 0x0a, always with the pack)
+        // makes the -1 read hero 0 instead of faulting.
+        const bool sodsp = c.setup == 0xFFFFFFFF && mod::SodSpLoaded() && !heroes.empty();
+        if (!sodsp && (c.setup == 0xFFFFFFFF || c.setup >= heroes.size())) return std::nullopt;
+        if (sodsp) mod::NoteChange("SoD_SP loaded: getSpecialTerrain's hero -1");
+        const HeroUnder& h = heroes[sodsp ? 0 : c.setup];
         if (h.visible != 0 && h.objectTypeUnder == kGarrison && h.belowFlag != 0 && c.objectSubtype == kAntiMagicGarrison)
             return kGarrison;
     }
@@ -125,6 +131,7 @@ std::optional<int32_t> CalcTerrainCost(const map::MapCell& c, uint32_t flags, in
 
 std::optional<AiTerrainStats> AiExamineMap(const map::MapBody& m, int32_t mapWidth, int32_t mapHeight, const map::MapObjects& s,
                                            const std::vector<HeroUnder>& heroes) {
+    if (mapWidth >= kPointLimit || mapHeight >= kPointLimit) return std::nullopt;  // the 10-bit counters wrap
     int32_t count = 0, water = 0;
     std::array<int32_t, kRoughLevels> rough{};
     const int levels = m.underground + 1;

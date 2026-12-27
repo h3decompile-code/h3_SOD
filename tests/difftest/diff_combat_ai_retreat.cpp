@@ -64,6 +64,8 @@ TEST(Diff_CombatAi_Retreat) {
     *pfSlot = uint32_t(uintptr_t(sa));
     std::mt19937 r(2323);
     std::mt19937 r22(2222);  // coverage round 22's cases (their own stream)
+    std::mt19937 rn(0x41ea7c);  // DI-Q8-9: every fight value 0 (its own stream)
+    int zeroValueCases = 0, zeroValueRetreats = 0;
     int fewArtifacts = 0;
     h3::Random rng;
     Counter siege, cost, retreat, spell, next, loop, world, rngs;
@@ -295,6 +297,12 @@ TEST(Diff_CombatAi_Retreat) {
             valued += v && *v > 10;
             return v;
         };
+        // DI-Q8-9: every stack's fight value 0 (a modded CRTRAITS.TXT AI value): aiCheckRetreat's ratio is 0 / 0, a NaN;
+        // FCOMP leaves C0 set (unordered) and the original retreats (GOG 0x41ea7c..0x41eaa2).
+        const bool zeroValues = op == 2 && rn() % 3 == 0;
+        if (zeroValues)
+            for (auto& sideStacks : b.stacks)
+                for (BattleStack& x : sideStacks) x.info.fightValue = 0;
         WriteWorld(s, w);
         if (f.hasTown) {  // the defending town is the owner's town record (as the image compares pointers)
             std::memcpy(towns + defending * kPlayerSize, w.town.data(), std::min<size_t>(w.town.size(), kPlayerSize));
@@ -401,6 +409,8 @@ TEST(Diff_CombatAi_Retreat) {
         k.Check(i == *o, "it " + Str(it) + " op " + Str(int(op)) + ": " + Str(i) + "/" + Str(*o));
         if (op == 0) failedSieges += *o;
         if (op == 2) retreats += *o;
+        zeroValueCases += zeroValues;
+        zeroValueRetreats += zeroValues && *o == 1;
         if (op == 3) casts += *o;
         if (op == 4) nextCasts += *o;
         if (op == 5) {
@@ -431,6 +441,8 @@ TEST(Diff_CombatAi_Retreat) {
                 "fear %d; wait phase begun %d)\n", loop.runs, loopNone, loopCatapult, loopTactics, seen.incapacitated,
                 seen.badMorale, seen.fear, seen.secondPhase);
     std::printf("  retreating heroes with at most one artifact (cov22) %d\n", fewArtifacts);
+    std::printf("  aiCheckRetreat with every fight value 0 (DI-Q8-9) %d, retreated %d\n", zeroValueCases,
+                zeroValueRetreats);
     *costVar = savedCost;
     std::printf("  checkGetAIMove %d (human sides %d; retreats %d, surrenders %d; prompts: overwhelmed %d, buy the army "
                 "%d)\n", getMove.runs, humanMoves, moveRetreats, moveSurrenders, prompts[0], prompts[1]);

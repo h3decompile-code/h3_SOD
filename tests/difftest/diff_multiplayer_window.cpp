@@ -41,17 +41,17 @@ namespace {
 using namespace dpfake;
 
 // GOG addresses.
-constexpr uint32_t kDoMultiPlayerWindow = 0x4f0590, kInitRemote = 0x554410, kInitConnection = 0x5556e0,
+constexpr uistand::GogAddr kDoMultiPlayerWindow = 0x4f0590, kInitRemote = 0x554410, kInitConnection = 0x5556e0,
                    kRemoteCleanup = 0x5544b0, kChDir = 0x6194d0, kShutDown = 0x4f3690, kLobbyCtor = 0x498870,
                    kHeroesVt = 0x640d04, kDelete = 0x60ab30;
-constexpr uint32_t kConfig = 0x698758, kNoCdRom = 0x698a2c, kVideoGameState = 0x69923c, kMpNetProtocol = 0x6989f0,
+constexpr uistand::GogAddr kConfig = 0x698758, kNoCdRom = 0x698a2c, kVideoGameState = 0x69923c, kMpNetProtocol = 0x6989f0,
                    kMpExtendedType = 0x69927c, kMpBaseType = 0x6994e4, kWaitForRemote = 0x699288,
                    kThisNetPlayer = 0x69d608, kHotSeatMan = 0x69ca50, kDPlay = 0x69d808, kGameMode = 0x69d804,
                    kMpWindow = 0x69ca28, kMouseThread = 0x69fdcc;
 // IAT slots.
-constexpr uint32_t kIatSleep = 0x63a0a8, kIatCreateEvent = 0x63a0cc, kIatDeleteFile = 0x63a198,
+constexpr uistand::GogAddr kIatSleep = 0x63a0a8, kIatCreateEvent = 0x63a0cc, kIatDeleteFile = 0x63a198,
                    kIatGetKeyState = 0x63a294, kIatShowCursor = 0x63a314, kIatShellExecute = 0x63a250;
-constexpr uint32_t kIatCloseSocket = 0x63a360, kIatInetNtoa = 0x63a364, kIatGetHostName = 0x63a368,
+constexpr uistand::GogAddr kIatCloseSocket = 0x63a360, kIatInetNtoa = 0x63a364, kIatGetHostName = 0x63a368,
                    kIatIoctl = 0x63a36c, kIatBind = 0x63a370, kIatHtonl = 0x63a374, kIatWsaStartup = 0x63a378,
                    kIatGetHostByName = 0x63a37c, kIatHtons = 0x63a380, kIatSocket = 0x63a384;
 constexpr int kReturnCancel = 0x7801;
@@ -485,7 +485,7 @@ static void MpWindowCases(uint32_t seed0, int count, bool focused) {
     keep(kGameMode, 1);
     keep(kThisNetPlayer, 0x20);
     s.st.SetGlobal(kVideoGameState, uint32_t(uintptr_t(&g_videoState)));
-    s.st.SetGlobal(0x698a08, uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));  // g_smallFont
+    s.st.SetGlobal(uistand::GogAddr(0x698a08), uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));  // g_smallFont
     s.st.Patch(kInitRemote, uistand::Jump(kInitRemote, reinterpret_cast<const void*>(&img::InitRemote)));
     s.st.Patch(kInitConnection, uistand::Jump(kInitConnection, reinterpret_cast<const void*>(&img::InitConnection)));
     s.st.Patch(kRemoteCleanup, uistand::Jump(kRemoteCleanup, reinterpret_cast<const void*>(&img::RemoteCleanup)));

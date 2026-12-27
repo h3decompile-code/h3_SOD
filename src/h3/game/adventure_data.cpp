@@ -21,6 +21,7 @@ constexpr int kSulfur = content::Raw(content::Resource::Sulfur), kGems = content
 bool LoadCreatureBankTable(const res::ExeImage& exe, const CreatureBankExeData& data, const res::TextTable& crbanks,
                            std::vector<CreatureBankSetup>& out) {
     if (crbanks.Rows() < 46) return false;
+    // Inlined here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 (crbanks.txt is loaded by the caller, LoadTextTable, and passed in)
     std::vector<CreatureBankSetup> t(kCreatureBankCount);
     for (int b = 0; b < kCreatureBankCount; ++b) {
         int32_t guards[kBankGuardTypes], reward;
@@ -54,6 +55,19 @@ bool LoadCreatureBankTable(const res::ExeImage& exe, const CreatureBankExeData& 
             for (int k = 0; k < kBankArtifactSlots; ++k) s.artifacts[k] = uint8_t(num(22 + size_t(k)));
         }
     }
+    ApplyNagaBankRules(t);
+    out = std::move(t);
+    return true;
+}
+
+void ApplyNagaBankRules(std::vector<CreatureBankSetup>& t) {
+    // HD+ (HiHook 0x55c2b0 on GetSpreadsheet, handler 0x01096c10: in the text of CrBanks.txt, so before SoD_SP): the
+    // Naga Bank's sulfur and gems change places on all levels when the first one's sulfur is 8, as in the game's file.
+    constexpr int32_t kFileSulfur = 8;
+    if (mod::HdMapRules() && t.size() > kNagaBank && t[kNagaBank].states[0].resources[kSulfur] == kFileSulfur) {
+        for (CreatureBankState& s : t[kNagaBank].states) std::swap(s.resources[kSulfur], s.resources[kGems]);
+        mod::NoteChange("HD+: the naga bank's gems");
+    }
     // SoD_SP's NagaBank (HiHook 0x47a460, handler 0x10016f90 with 0x10016ea0, after the table is read): the Naga
     // Bank's (bank 5) gems of each level become sulfur (the game's crbanks.txt already gives sulfur: no change there).
     if (mod::SodSp(&mod::Options::SodSp::nagaBank) && t.size() > kNagaBank)
@@ -63,8 +77,6 @@ bool LoadCreatureBankTable(const res::ExeImage& exe, const CreatureBankExeData& 
                 s.resources[kGems] = 0;
                 mod::NoteChange("NagaBank");
             }
-    out = std::move(t);
-    return true;
 }
 
 bool LoadObjectTypeTable(const res::ExeImage& exe, const ObjectTypeExeData& data, const res::TextFile* objnames,
@@ -91,6 +103,9 @@ bool LoadObjectTypeTable(const res::ExeImage& exe, const ObjectTypeExeData& data
         return false;
     out = t;  // names are empty before reading the TXT ("" from .rdata)
     if (!objnames || objnames->Count() < size_t(kObjectTypeCount)) return false;
+    // Inlined here: philAI::philAI GOG 0x524360 (the folded empty constructor of the thrown allocation failure: no effect)
+    // Inlined here: TRuntimeError::TRuntimeError GOG 0x49a0c0 (no objnames.txt: the throw; here false, the load fails)
+    // Inlined here: ResourceManager::GetText GOG 0x55bdd0 (objnames.txt is loaded by the caller and passed in)
     for (int i = 0; i < kObjectTypeCount; ++i) out[i].name = objnames->Line(size_t(i));
     return true;
 }

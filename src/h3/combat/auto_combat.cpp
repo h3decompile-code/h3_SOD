@@ -1,4 +1,5 @@
 #include "h3/combat/auto_combat.h"
+#include "h3/core/refusal.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/ai_spell_value.h"
 #include "h3/game/hero_skills.h"
+#include "h3/mod/hdplus.h"
 #include "h3/mod/options.h"
 
 namespace h3::combat {
@@ -84,7 +86,7 @@ struct Sim {
             m.number = 0;
         } else {
             m.totalValue -= damage;
-            if (m.value == 0) return std::nullopt;
+            if (m.value == 0) return H3_REFUSED;
             m.number = (m.totalValue + m.value - 1) / m.value;
         }
         return damage;
@@ -98,9 +100,9 @@ struct Sim {
         if (damage == 0) return 0;
         damage = CreatureSpellDamage(damage, spell, m.type);
         if (damage == 0) return 0;
-        if (!casting) return std::nullopt;  // hero::modifySpellDamage on null
+        if (!casting) return H3_REFUSED;  // hero::modifySpellDamage on null
         const Opt d = SorceryDamage(*casting, spell, damage, nullptr, c);
-        if (!d) return std::nullopt;
+        if (!d) return H3_REFUSED;
         if (*d == 0) return 0;
         const int32_t v = Ftol(double(*d) * m.valuePerHit);
         return m.totalValue < v ? m.totalValue : v;
@@ -122,12 +124,12 @@ struct Sim {
         int32_t value = SpellAmount(ch);
         if (casting) {
             const std::optional<CreatureStats> row = CreatureStatsAt(c, m.type);  // the exe's row past the table (UI round 22)
-            if (!row) return std::nullopt;
+            if (!row) return H3_REFUSED;
             const Opt bonus = HeroSpellBonus(*casting, ch.spell, row->level, value, c);
-            if (!bonus) return std::nullopt;
+            if (!bonus) return H3_REFUSED;
             value += *bonus;
         }
-        if (m.value == 0) return std::nullopt;
+        if (m.value == 0) return H3_REFUSED;
         int32_t raised = Ftol(double(value) * m.valuePerHit) / m.value;
         if (m.originalNumber - m.number < raised) raised = m.originalNumber - m.number;
         return raised * m.value;
@@ -138,7 +140,7 @@ struct Sim {
     std::optional<bool> CastMonsterEnchantment(AiMonster& m, int32_t spellValue, bool increase,
                                                bool massCopy = false) const {
         const double previous = double(m.totalValue) * m.valuePerHit;
-        if (m.totalValue == 0) return std::nullopt;  // __alldiv by zero
+        if (m.totalValue == 0) return H3_REFUSED;  // __alldiv by zero
         const int64_t perCreature = int64_t(m.value) * int64_t(spellValue) / int64_t(m.totalValue);
         if (increase) {
             m.totalValue += spellValue;
@@ -158,6 +160,7 @@ struct Sim {
         return true;
     }
 
+    // type_AI_combat_data::getFastestSpeed GOG 0x424960.
     int32_t FastestSpeed(const AiCombatData& d) const {
         int32_t fastest = 0;
         for (size_t i = d.creatures.size(); i-- > 0;)
@@ -178,14 +181,14 @@ struct Sim {
         for (i = start; i-- > 0;) {
             if (excluded & (1 << i)) continue;
             const Opt v = SpellDamage(def.creatures[size_t(i)], kChainLightning, self.hero, def.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             if (*v > 0) break;
         }
         if (i >= 0) return i;
         for (i = start; uint32_t(++i) < def.creatures.size();) {
             if (excluded & (1 << i)) continue;
             const Opt v = SpellDamage(def.creatures[size_t(i)], kChainLightning, self.hero, def.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             if (*v > 0) break;
         }
         if (uint32_t(i) < def.creatures.size()) return i;
@@ -197,11 +200,11 @@ struct Sim {
         for (int k = 0; k < kChainJumps; ++k) {
             damage /= 2;
             const Opt t = NextChainTarget(self, excluded, def, target, damage);
-            if (!t) return std::nullopt;
+            if (!t) return H3_REFUSED;
             target = *t;
             if (target < 0) break;
             const Opt v = SpellDamage(def.creatures[size_t(target)], ch.spell, self.hero, def.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             ch.value += *v;
             excluded |= 1 << target;
         }
@@ -213,7 +216,7 @@ struct Sim {
         for (size_t i = 0; i < def.creatures.size(); ++i) {
             if (std::abs(targetIndex - def.creatures[i].index) != 1) continue;
             const Opt v = SpellDamage(def.creatures[i], ch.spell, self.hero, def.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             if (*v <= 0) continue;
             ch.value += *v;
             if (--extra == 0) break;
@@ -221,10 +224,11 @@ struct Sim {
         return true;
     }
     std::optional<bool> DamageSpellValue(const AiCombatData& self, Choice& ch, const AiCombatData& def) const {
+        // Inlined here: type_AI_combat_data::getDamageSpellValue GOG 0x424d20 (this helper is its body).
         const int32_t damage = SpellAmount(ch);
         for (size_t i = def.creatures.size(); i-- > 0;) {
             const Opt v = SpellDamage(def.creatures[i], ch.spell, self.hero, def.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             if (*v > ch.value) {
                 ch.target = int32_t(i);
                 ch.value = *v;
@@ -241,17 +245,18 @@ struct Sim {
         }
     }
     std::optional<bool> CastChain(const AiCombatData& self, Choice& ch, AiCombatData& def, int32_t damage) const {
+        // Inlined here: type_AI_combat_data::castChainLightning GOG 0x424fb0 (this helper is its body).
         int32_t excluded = 1 << ch.target, target = ch.target;
         for (int k = 0; k < kChainJumps; ++k) {
             damage /= 2;
             const Opt t = NextChainTarget(self, excluded, def, target, damage);
-            if (!t) return std::nullopt;
+            if (!t) return H3_REFUSED;
             target = *t;
             if (target < 0) break;
             const Opt v = SpellDamage(def.creatures[size_t(target)], ch.spell, self.hero, def.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             const Opt taken = TakeDamage(def.creatures[size_t(target)], *v);
-            if (!taken) return std::nullopt;
+            if (!taken) return H3_REFUSED;
             def.total -= *taken;
             excluded |= 1 << target;
         }
@@ -259,14 +264,15 @@ struct Sim {
     }
     std::optional<bool> CastArea(const AiCombatData& self, Choice& ch, AiCombatData& def, int32_t damage,
                                  int32_t extra) const {
+        // Inlined here: type_AI_combat_data::castAreaEffect GOG 0x425100 (this helper is its body).
         const int32_t targetIndex = def.creatures[size_t(ch.target)].index;
         for (size_t i = 0; i < def.creatures.size(); ++i) {
             if (std::abs(targetIndex - def.creatures[i].index) != 1) continue;
             const Opt v = SpellDamage(def.creatures[i], ch.spell, self.hero, def.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             if (*v <= 0) continue;
             const Opt taken = TakeDamage(def.creatures[i], *v);
-            if (!taken) return std::nullopt;
+            if (!taken) return H3_REFUSED;
             def.total -= *taken;
             if (--extra == 0) break;
         }
@@ -276,9 +282,9 @@ struct Sim {
         const int32_t damage = SpellAmount(ch);
         AiMonster& m = def.creatures[size_t(ch.target)];
         const Opt v = SpellDamage(m, ch.spell, self.hero, def.hero, damage);
-        if (!v) return std::nullopt;
+        if (!v) return H3_REFUSED;
         const Opt taken = TakeDamage(m, *v);
-        if (!taken) return std::nullopt;
+        if (!taken) return H3_REFUSED;
         def.total -= *taken;
         switch (ch.spell) {
         case kChainLightning: return CastChain(self, ch, def, damage);
@@ -295,7 +301,7 @@ struct Sim {
         const int32_t damage = SpellAmount(ch);
         for (size_t i = d.creatures.size(); i-- > 0;) {
             const Opt v = SpellDamage(d.creatures[i], ch.spell, casting, d.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             value += *v;
         }
         return value;
@@ -305,16 +311,17 @@ struct Sim {
         const int32_t damage = SpellAmount(ch);
         for (size_t i = d.creatures.size(); i-- > 0;) {
             const Opt v = SpellDamage(d.creatures[i], ch.spell, casting, d.hero, damage);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             value += *v;
             const Opt taken = TakeDamage(d.creatures[i], value);
-            if (!taken) return std::nullopt;
+            if (!taken) return H3_REFUSED;
             value = *taken;
             d.total -= value;
         }
         return true;
     }
     // getEnchantmentValue GOG 0x425510 (choice, castingHero) of one side.
+    // covers: getSpellWorkChance GOG 0x44a4d0 via EnchantmentValue -> SpellWorkChance -> WorkChance
     void SideEnchantment(const AiCombatData& d, Choice& ch, const game::HeroState* casting) const {
         const bool mass = !SingleTarget(Spell(ch.spell), ch.mastery);
         for (size_t i = d.creatures.size(); i-- > 0;) {
@@ -352,13 +359,13 @@ struct Sim {
     std::optional<bool> CastSideEnchantment(AiCombatData& d, const Choice& ch, const game::HeroState* casting,
                                             bool increase) const {
         if (SingleTarget(Spell(ch.spell), ch.mastery)) {
-            if (ch.target < 0 || size_t(ch.target) >= d.creatures.size()) return std::nullopt;
+            if (ch.target < 0 || size_t(ch.target) >= d.creatures.size()) return H3_REFUSED;
             AiMonster& m = d.creatures[size_t(ch.target)];
             return CastMonsterEnchantment(m, EnchantmentValue(m, ch, casting, d.hero), increase);
         }
         for (size_t i = d.creatures.size(); i-- > 0;) {
             const int32_t v = EnchantmentValue(d.creatures[i], ch, casting, d.hero);
-            if (v > 0 && !CastMonsterEnchantment(d.creatures[i], v, increase, true)) return std::nullopt;
+            if (v > 0 && !CastMonsterEnchantment(d.creatures[i], v, increase, true)) return H3_REFUSED;
         }
         return true;
     }
@@ -374,7 +381,7 @@ struct Sim {
                 }
                 return CastSideEnchantment(self, ch, self.hero, true);
             }
-            if (!CastSideEnchantment(self, ch, self.hero, true)) return std::nullopt;
+            if (!CastSideEnchantment(self, ch, self.hero, true)) return H3_REFUSED;
             return CastSideEnchantment(def, ch, self.hero, false);
         }
         if (Spell(ch.spell).target > 0) return CastSideEnchantment(self, ch, self.hero, true);
@@ -383,6 +390,8 @@ struct Sim {
 
     // type_AI_combat_data::castSpell(defender, round).
     std::optional<bool> CastSpell(AiCombatData& self, AiCombatData& def, int32_t round) const {
+        // Inlined here: type_spell_choice::type_spell_choice GOG 0x436950 (Choice's member defaults)
+        // Inlined here: type_spell_choice::type_spell_choice GOG 0x436980 (Choice's spell, mastery, power, duration)
         if (self.total == 0 || self.mana == 0 || !self.canCastSpells) return true;
         const game::HeroState& h = *self.hero;
         const game::HeroTables& t = *c.tables;
@@ -402,7 +411,7 @@ struct Sim {
             if (sp.level > kRecantersCloakMaxLevel && recanter) continue;
             const std::optional<int32_t> mastery = adv::SpellExpertise(h, spell, self.terrain, t);
             const std::optional<int32_t> cost = adv::SpellCost(h, spell, def.army->types.data(), self.terrain, t);
-            if (!mastery || !cost) return std::nullopt;
+            if (!mastery || !cost) return H3_REFUSED;
             if (*cost > self.mana) continue;
             Choice ch;
             ch.spell = spell;
@@ -411,14 +420,14 @@ struct Sim {
             ch.duration = duration;
             switch (sp.flags & kClassMask) {
             case kDirectDamage:
-                if (!DamageSpellValue(self, ch, def)) return std::nullopt;
+                if (!DamageSpellValue(self, ch, def)) return H3_REFUSED;
                 break;
             case kOpeningDamage:
-                if (round == 1 && !DamageSpellValue(self, ch, def)) return std::nullopt;
+                if (round == 1 && !DamageSpellValue(self, ch, def)) return H3_REFUSED;
                 break;
             case kMassDamage: {
                 const Opt own = MassDamage(self, ch, self.hero), theirs = MassDamage(def, ch, self.hero);
-                if (!own || !theirs) return std::nullopt;
+                if (!own || !theirs) return H3_REFUSED;
                 if (*own < self.total && *own < *theirs) ch.value = *theirs - *own;
                 break;
             }
@@ -427,7 +436,7 @@ struct Sim {
                 if (spell == kResurrect || spell == kAnimateDead)
                     for (size_t i = self.creatures.size(); i-- > 0;) {
                         const Opt v = ResurrectionValue(self.creatures[i], ch, self.hero);
-                        if (!v) return std::nullopt;
+                        if (!v) return H3_REFUSED;
                         if (*v > ch.value) {
                             ch.value = *v;
                             ch.target = int32_t(i);
@@ -448,14 +457,14 @@ struct Sim {
         case kDirectDamage:
         case kOpeningDamage: return CastDamageSpell(self, best, def);
         case kMassDamage:
-            if (!CastMassDamage(self, best, self.hero)) return std::nullopt;
+            if (!CastMassDamage(self, best, self.hero)) return H3_REFUSED;
             return CastMassDamage(def, best, self.hero);
         case kEnchantment: return CastEnchantment(self, best, def);
         case kResurrection:
             if (best.spell == kResurrect || best.spell == kAnimateDead) {
                 AiMonster& m = self.creatures[size_t(best.target)];
                 const Opt v = ResurrectionValue(m, best, self.hero);
-                if (!v) return std::nullopt;
+                if (!v) return H3_REFUSED;
                 const int32_t raised = *v / m.value;
                 m.number += raised;
                 m.totalValue += raised * m.value;
@@ -466,10 +475,10 @@ struct Sim {
     }
     std::optional<bool> CastSpells(AiCombatData& self, AiCombatData& def, int32_t round) const {
         if (FastestSpeed(self) < FastestSpeed(def)) {
-            if (!CastSpell(def, self, round)) return std::nullopt;
+            if (!CastSpell(def, self, round)) return H3_REFUSED;
             return CastSpell(self, def, round);
         }
-        if (!CastSpell(self, def, round)) return std::nullopt;
+        if (!CastSpell(self, def, round)) return H3_REFUSED;
         return CastSpell(def, self, round);
     }
 
@@ -492,7 +501,7 @@ struct Sim {
             const int32_t share = Ftol(double(hits) * double(damage) / double(sum));
             sum -= hits;
             const Opt taken = TakeDamage(m, share);
-            if (!taken) return std::nullopt;
+            if (!taken) return H3_REFUSED;
             damage -= *taken;
             if (damage <= 0) break;
             if (sum <= 0) break;
@@ -506,10 +515,11 @@ struct Sim {
             return true;
         }
         const Opt rest = InflictMeleeDamage(d, damage, 1, blockerSpeed);
-        if (!rest) return std::nullopt;
-        if (*rest != 0 && !InflictMeleeDamage(d, *rest, 0, 4)) return std::nullopt;
+        if (!rest) return H3_REFUSED;
+        if (*rest != 0 && !InflictMeleeDamage(d, *rest, 0, 4)) return H3_REFUSED;
         return true;
     }
+    // type_AI_combat_data::getAttack GOG 0x426390 (speedLimit, shootersBlocked).
     int32_t Attack(const AiCombatData& d, int32_t limit, bool shootersBlocked) const {
         int32_t value = 0;
         for (size_t i = d.creatures.size(); i-- > 0;) {
@@ -518,8 +528,9 @@ struct Sim {
             const double mod = !shootersBlocked && m.category == 0 ? m.rangedModifier : m.meleeModifier;
             value = Ftol(double(int32_t(uint32_t(m.number) * uint32_t(m.value))) * mod + double(value));
         }
-        return value;
+        return mod::QcOverflowAttack(d.total, value);  // every use is a real call of the exe (SoD_SP's QCoverflow)
     }
+    // type_AI_combat_data::getFinalMeleeValue GOG 0x426450.
     int32_t FinalMeleeValue(const AiCombatData& d) const {
         int32_t value = 0;
         for (size_t i = d.creatures.size(); i-- > 0;)
@@ -528,17 +539,17 @@ struct Sim {
     }
     std::optional<bool> RangedCombat(AiCombatData& a, AiCombatData& d) const {
         const int32_t ours = Attack(a, 0, false), theirs = Attack(d, 0, false);
-        if (!InflictDamage(a, theirs, 0)) return std::nullopt;
+        if (!InflictDamage(a, theirs, 0)) return H3_REFUSED;
         return InflictDamage(d, ours, 0);
     }
     std::optional<bool> MeleeCombat(AiCombatData& a, int32_t speed, AiCombatData& d) const {
         const int32_t ours = Attack(a, speed, false), theirs = Attack(d, 4, true);
-        if (!InflictDamage(a, theirs, speed)) return std::nullopt;
+        if (!InflictDamage(a, theirs, speed)) return H3_REFUSED;
         return InflictDamage(d, ours, 0);
     }
     std::optional<bool> MeleeCombat(AiCombatData& a, AiCombatData& d) const {
         const int32_t ours = Attack(a, 4, true), theirs = Attack(d, 4, true);
-        if (!InflictDamage(a, theirs, 0)) return std::nullopt;
+        if (!InflictDamage(a, theirs, 0)) return H3_REFUSED;
         return InflictDamage(d, ours, 0);
     }
     // doGeneralMelee 0x4264d0; `called`: the out-of-line function (simulateCombat's call 0x426dd6), where SoD_SP's
@@ -576,13 +587,13 @@ struct Sim {
             int32_t round;
             for (round = current; round < meleeRound; ++round) {
                 if (data.total <= 0 || foe.total <= 0) break;
-                if (!CastSpells(data, foe, round) || !RangedCombat(data, foe)) return std::nullopt;
+                if (!CastSpells(data, foe, round) || !RangedCombat(data, foe)) return H3_REFUSED;
             }
             for (round = meleeRound; round < kAiCombatRounds; ++round) {
                 if (data.total <= 0 || foe.total <= 0) break;
-                if (!CastSpells(data, foe, round) || !MeleeCombat(data, round, foe)) return std::nullopt;
+                if (!CastSpells(data, foe, round) || !MeleeCombat(data, round, foe)) return H3_REFUSED;
             }
-            if (!GeneralMelee(data, foe)) return std::nullopt;
+            if (!GeneralMelee(data, foe)) return H3_REFUSED;
             int32_t value = data.total;
             if (value == 0) value = -foe.total;
             if (meleeRound == kAiCombatRounds || bestValue < value) {
@@ -623,7 +634,7 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
     int32_t speedBonus = 0;
     if (h) {
         const std::optional<int32_t> bonus = CombatSpeedBonus(*h, c);
-        if (!bonus) return std::nullopt;
+        if (!bonus) return H3_REFUSED;
         speedBonus = *bonus;
     }
     d.total = 0;
@@ -632,12 +643,12 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
         const int32_t type = d.army->types[size_t(i)];
         if (type == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, type);  // the exe's row past the table (UI round 22)
-        if (!row) return std::nullopt;
+        if (!row) return H3_REFUSED;
         const CreatureStats& traits = *row;
         double hitPoints = double(traits.hitPoints);
         if (h) {
             const std::optional<int32_t> bonus = HitPointBonus(*h, type, c);
-            if (!bonus) return std::nullopt;
+            if (!bonus) return H3_REFUSED;
             hitPoints = double(*bonus) + hitPoints;
         }
         const int32_t speed = traits.speed + speedBonus;
@@ -651,8 +662,12 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
         m.totalValue = int32_t(uint32_t(m.value) * uint32_t(m.number));
         int32_t category = 0;
         if (!(traits.flags & kShooter)) {
-            if (speed == 0) return std::nullopt;  // division by zero
-            category = (speed + 2 * (7 - d.tacticsAdvantage)) / speed;
+            int32_t divisor = speed;
+            if (speed == 0) {  // division by zero, unless SoD_SP's guard makes the divisor 1
+                if (!mod::ZeroSpeedDivisorGuard()) return H3_REFUSED;
+                divisor = 1;
+            }
+            category = (speed + 2 * (7 - d.tacticsAdvantage)) / divisor;
             if (category > 4) category = 4;
             if (d.wallSpeedLimit > category && !(traits.flags & kFlyer)) category = d.wallSpeedLimit;
         }
@@ -670,7 +685,7 @@ std::optional<bool> InitializeCreatures(AiCombatData& d, double baseModifier, co
             if (traits.flags & kDoubleAttack) m.rangedModifier = archery + archery;
             if (d.wallArcheryPenalty && type != Raw(CreatureId::ArchMage)) m.rangedModifier = m.rangedModifier / 2.0;
         }
-        d.total += m.totalValue;
+        d.total = mod::QcOverflowTotal(int32_t(uint32_t(d.total) + uint32_t(m.totalValue)));
         d.creatures.push_back(m);
     }
     Vc6Sort(d.creatures, [](const AiMonster& a, const AiMonster& b) { return a.value < b.value; });
@@ -685,7 +700,8 @@ std::optional<AiCombatData> MakeAiCombatData(const game::HeroState* hero, AiArmy
     AiCombatData d;
     d.hero = hero;
     d.army = army;
-    // checkWallArcheryPenalty.
+    // Inlined here: NewmapCell::getSpecialTerrain GOG 0x4fce20 (cellSpecial, the callers' value of the cell)
+    // Inlined here: type_AI_combat_data::checkWallArcheryPenalty GOG 0x424790
     d.wallArcheryPenalty = 0;
     d.wallSpeedLimit = 0;
     if (enemyTown) {
@@ -728,32 +744,41 @@ std::optional<AiCombatData> MakeAiCombatData(const game::HeroState* hero, AiArmy
         }
     }
     if (enemyHero && game::WearsArtifact(*enemyHero, Raw(ArtifactId::OrbOfInhibition), t)) d.canCastSpells = 0;
-    if (!InitializeCreatures(d, baseModifier, enemyHero, c)) return std::nullopt;
+    if (!InitializeCreatures(d, baseModifier, enemyHero, c)) return H3_REFUSED;
     return d;
 }
 
 std::optional<bool> SimulateAiCombat(AiCombatData& attacker, AiCombatData& defender, const CombatContext& c) {
+    // GOG inlines doMeleeCombat / doRangedCombat with their inflictDamage copies here; ours: MeleeCombat /
+    // RangedCombat -> Sim::InflictDamage, which calls Sim::Kill and Sim::InflictMeleeDamage.
+    // Inlined here: type_AI_combat_data::kill GOG 0x4262b0
+    // Inlined here: type_AI_combat_data::inflictMeleeDamage GOG 0x426170
     const Sim s{c};
     for (int32_t round = 1; round < kAiCombatRounds; ++round) {
         if (attacker.total <= 0 || defender.total <= 0) break;
         const std::optional<bool> we = s.ChooseMelee(attacker, defender, round);
-        if (!we) return std::nullopt;
+        if (!we) return H3_REFUSED;
         const std::optional<bool> they = s.ChooseMelee(defender, attacker, round);
-        if (!they) return std::nullopt;
-        if (!s.CastSpells(attacker, defender, round)) return std::nullopt;
+        if (!they) return H3_REFUSED;
+        if (!s.CastSpells(attacker, defender, round)) return H3_REFUSED;
         std::optional<bool> ok;
         if (*we)
             ok = *they ? s.MeleeCombat(attacker, defender) : s.MeleeCombat(attacker, round, defender);
         else
             ok = *they ? s.MeleeCombat(defender, attacker) : s.RangedCombat(attacker, defender);
-        if (!ok || s.unknownRead) return std::nullopt;
+        if (!ok || s.unknownRead) return H3_REFUSED;
     }
     const std::optional<bool> done = s.GeneralMelee(attacker, defender, true);
-    if (s.unknownRead) return std::nullopt;
+    if (s.unknownRead) return H3_REFUSED;
     return done;
 }
 
 void AdjustAiArmy(AiCombatData& d) {
+    // not called here: advManager::heroLoses GOG 0x4ac930 - by design: adjustArmy(true)'s hero loss (a side left
+    // with nothing) is AiQuickCombat's adjust step (hooks->heroLoses right after this); AiValueOfCombat's
+    // adjustArmy(true) runs only with a total above 0, aiAutoCombat's is adjustArmy(false).
+
+    // Inlined here: armyGroup::dismiss GOG 0x44ab60 (the emptied slots: type -1, count 0)
     // adjustArmy(true)'s advManager::heroLoses GOG 0x4ac930 (a hero left with nothing) is the aftermath's: the
     // QuickCombatHooks' heroLoses.
     AiArmy& a = *d.army;
@@ -783,28 +808,28 @@ std::optional<bool> AiAutoCombat(game::HeroState* attackingHero, game::HeroState
     const float defenderModifier = float(double(rng.Range(75, 125)) / double(100.0f));
     std::optional<AiCombatData> attacker =
         MakeAiCombatData(attackingHero, &attackingArmy, attackerLuck, defendingHero, defendingTown, cellSpecial, c);
-    if (!attacker) return std::nullopt;
+    if (!attacker) return H3_REFUSED;
     std::optional<AiCombatData> defender =
         MakeAiCombatData(defendingHero, &defendingArmy, defenderModifier, attackingHero, nullptr, cellSpecial, c);
-    if (!defender) return std::nullopt;
-    if (!SimulateAiCombat(*attacker, *defender, c)) return std::nullopt;
+    if (!defender) return H3_REFUSED;
+    if (!SimulateAiCombat(*attacker, *defender, c)) return H3_REFUSED;
     AdjustAiArmy(*attacker);
     AdjustAiArmy(*defender);
-    if (!attackingHero) return std::nullopt;  // the mana is written through null
+    if (!attackingHero) return H3_REFUSED;  // the mana is written through null
     attackingHero->spellPoints = int16_t(attacker->mana);
     if (defendingHero) defendingHero->spellPoints = int16_t(defender->mana);
     return true;
 }
 
 std::optional<bool> AutoResolveCombat(Battle& b, const AutoResolveInputs& in, const CombatContext& c, Random& rng) {
-    if (!b.hasArmyGroup[0] || !b.hasArmyGroup[1]) return std::nullopt;
+    if (!b.hasArmyGroup[0] || !b.hasArmyGroup[1]) return H3_REFUSED;
     AiArmy local[kSides];
     for (size_t side = 0; side < kSides; ++side) {
         local[side].types = b.armyGroupTypes[side];
         local[side].counts = b.armyGroupCounts[side];
     }
     if (!AiAutoCombat(in.heroes[0], in.heroes[1], local[0], local[1], in.town, in.cellSpecial, c, rng))
-        return std::nullopt;
+        return H3_REFUSED;
     // The two copies lie one after the other: a slot past 6 reads the next copy's fields.
     int32_t flat[kSides * kFlatPerSide];
     for (size_t side = 0; side < kSides; ++side)
@@ -817,7 +842,7 @@ std::optional<bool> AutoResolveCombat(Battle& b, const AutoResolveInputs& in, co
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if (s.count <= 0 || (s.info.flags & kSiegeWeapon) || s.slotIndex < 0) continue;
             const int32_t k = side * kFlatPerSide + kHeroArmySlots + s.slotIndex;
-            if (k >= kSides * kFlatPerSide) return std::nullopt;
+            if (k >= kSides * kFlatPerSide) return H3_REFUSED;
             s.count = flat[k];
             if (s.count == 0) s.info.flags |= kStackGone;
         }
@@ -851,10 +876,10 @@ std::optional<int32_t> ArmyAiValue(const AiArmy& a, const CombatContext& c) {
         const int32_t t = a.types[i];
         if (t == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
-        if (!row) return std::nullopt;
+        if (!row) return H3_REFUSED;
         total += uint32_t(row->aiValue) * uint32_t(a.counts[i]);
     }
-    return int32_t(total);
+    return mod::QcOverflowArmyValue(int32_t(total));  // a real call of the exe at every use (SoD_SP's QCoverflow)
 }
 
 AiArmy HeroArmy(const game::HeroState& h) {
@@ -892,7 +917,7 @@ std::optional<int32_t> ExperienceValueOfStack(const AiArmy& a, bool hero, const 
             hp = c.constants->hitPointsBefore[t + kHitPointsBefore];
         } else {
             const std::optional<CreatureStats> row = CreatureStatsAt(c, t);  // the exe's row past the table (UI round 22)
-            if (!row) return std::nullopt;
+            if (!row) return H3_REFUSED;
             hp = row->hitPoints;
         }
         total += uint32_t(hp) * uint32_t(a.counts[i]);
@@ -903,17 +928,22 @@ std::optional<int32_t> ExperienceValueOfStack(const AiArmy& a, bool hero, const 
 
 std::optional<double> ValueOfExperience(const game::HeroState& h, const AiArmy& army, const AiCombatWorld& w,
                                         const CombatContext& c) {
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (ArmyAiValue)
+    // Inlined here: hero::getExperienceIncrement GOG 0x4da420 (ExperienceForLevel(level + 1) - ExperienceForLevel(level))
     const std::optional<int32_t> next = game::ExperienceForLevel(h.level + 1, *w.levels);
     const std::optional<int32_t> now = game::ExperienceForLevel(h.level, *w.levels);
     const std::optional<int32_t> value = ArmyAiValue(army, c);
-    if (!next || !now || !value) return std::nullopt;
+    if (!next || !now || !value) return H3_REFUSED;
     const int32_t increment = int32_t(uint32_t(*next) - uint32_t(*now));
     const float divisor = float(int32_t(uint32_t(increment) * 40u));
-    if (divisor == 0.0f) return std::nullopt;  // a zero divide (masked on the x87: an infinity)
+    // A zero divisor (an increment of 0 or a multiple of 2^30: hacked levels) is a masked x87 zero divide: an
+    // infinity (the IEEE division below gives the same; R-3); the callers' _ftol (a 64-bit FISTP) turns it into the
+    // integer indefinite, low 32 bits 0.
     return (double(float(w.heroGoldCost)) + double(float(*value))) / double(divisor);
 }
 
 float AttackBonus(int16_t player, const AiCombatWorld& w) {
+    // Inlined here: game::isHuman GOG 0x4ce940 (IsHuman)
     if (player < 0) return 0.0f;
     return IsHuman(player, w) ? w.attackHumanBonus : w.attackComputerBonus;
 }
@@ -955,7 +985,9 @@ std::optional<int32_t> AiValueOfCombat(const game::HeroState* attackingHero, con
                                        const AiArmy& defendingArmy, const AiTown* defendingTown,
                                        std::optional<int32_t> cellSpecial, const AiCombatWorld& w,
                                        const CombatContext& c) {
-    if (!attackingHero) return std::nullopt;
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (ArmyAiValue)
+    // Inlined here: game::isHuman GOG 0x4ce940 (IsHuman, BelongsToHuman)
+    if (!attackingHero) return H3_REFUSED;
     const game::HeroState& a = *attackingHero;
     AiArmy localArmy = HeroArmy(a);
     double aggression = double(a.aiAggressiveness);
@@ -965,29 +997,40 @@ std::optional<int32_t> AiValueOfCombat(const game::HeroState* attackingHero, con
     bool human = BelongsToHuman(a, w);
     if (defendingHero && BelongsToHuman(*defendingHero, w)) human = true;
     if ((defendingTown && defendingTown->owner >= 0 && IsHuman(defendingTown->owner, w)) || human) {
-        if (w.difficulty < 0 || w.difficulty > kHardestDifficulty) return std::nullopt;
+        if (w.difficulty < 0 || w.difficulty > kHardestDifficulty) return H3_REFUSED;
         defenderLuck = kDefenseEstimates[size_t(w.difficulty)];
     }
     std::optional<AiCombatData> attacker =
         MakeAiCombatData(attackingHero, &localArmy, aggression, defendingHero, defendingTown, cellSpecial, c);
-    if (!attacker) return std::nullopt;
+    if (!attacker) return H3_REFUSED;
     std::optional<AiCombatData> defender =
         MakeAiCombatData(defendingHero, &localDefender, defenderLuck, attackingHero, nullptr, cellSpecial, c);
-    if (!defender) return std::nullopt;
-    if (!SimulateAiCombat(*attacker, *defender, c)) return std::nullopt;
+    if (!defender) return H3_REFUSED;
+    if (!SimulateAiCombat(*attacker, *defender, c)) return H3_REFUSED;
     if (attacker->total == 0) return -1000000000;
-    AdjustAiArmy(*attacker);
+    {
+        // SoD_SP's QCoverflow in single player (call hook 0x4274d4): adjustArmy may not raise a surviving count.
+        const bool keep = mod::QcOverflowKeepCounts();
+        const AiArmy before = localArmy;
+        AdjustAiArmy(*attacker);
+        if (keep)
+            for (size_t i = 0; i < kHeroArmySlots; ++i)
+                if (localArmy.types[i] != -1 && before.counts[i] < localArmy.counts[i]) {
+                    mod::NoteChange("QCoverflow: aiValueOfCombat's adjustArmy");
+                    localArmy.counts[i] = before.counts[i];
+                }
+    }
     const std::optional<int32_t> exp = ExperienceValueOfStack(defendingArmy, false, c);
     const std::optional<double> bonus = ExperienceBonusFactor(a, c);
-    if (!exp || !bonus) return std::nullopt;
+    if (!exp || !bonus) return H3_REFUSED;
     const int32_t experience = Ftol(*bonus * double(float(*exp)));
     const std::optional<double> worth = ValueOfExperience(a, localArmy, w, c);
-    if (!worth) return std::nullopt;
+    if (!worth) return H3_REFUSED;
     int32_t value = Ftol(*worth * double(float(experience)));
-    if (!CreateSkeletons(a, defendingArmy, localArmy, w, c)) return std::nullopt;
+    if (!CreateSkeletons(a, defendingArmy, localArmy, w, c)) return H3_REFUSED;
     const std::optional<int32_t> original = ArmyAiValue(HeroArmy(a), c);
     const std::optional<int32_t> left = ArmyAiValue(localArmy, c);
-    if (!original || !left) return std::nullopt;
+    if (!original || !left) return H3_REFUSED;
     const int32_t loss = int32_t(uint32_t(*original) - uint32_t(*left));
     value = int32_t(uint32_t(value) - uint32_t(loss));
     if (value < 0 && int32_t(uint32_t(loss) * 4u) < *original) value = 0;
@@ -996,7 +1039,7 @@ std::optional<int32_t> AiValueOfCombat(const game::HeroState* attackingHero, con
         if (defendingHero) player = defendingHero->owner;
         if (defendingTown) player = defendingTown->owner;
         const std::optional<int32_t> armyValue = ArmyAiValue(defendingArmy, c);
-        if (!armyValue) return std::nullopt;
+        if (!armyValue) return H3_REFUSED;
         value = Ftol(double(AttackBonus(player, w)) * double(float(*armyValue)) + double(float(value)));
         if (defendingHero) {
             if (w.victoryType == kVictoryDefeatHero && w.victoryHeroId == defendingHero->id &&
@@ -1065,11 +1108,11 @@ std::optional<bool> AiQuickCombat(game::HeroState& attackingHero, game::HeroStat
     AiArmy army = HeroArmy(attackingHero);  // the hero's own army group, written back below
     std::optional<AiCombatData> attacker =
         MakeAiCombatData(&attackingHero, &army, attackerModifier, defendingHero, defendingTown, cellSpecial, c);
-    if (!attacker) return std::nullopt;
+    if (!attacker) return H3_REFUSED;
     std::optional<AiCombatData> defender =
         MakeAiCombatData(defendingHero, &defendingArmy, defenderModifier, &attackingHero, nullptr, cellSpecial, c);
-    if (!defender) return std::nullopt;
-    if (!SimulateAiCombat(*attacker, *defender, c)) return std::nullopt;
+    if (!defender) return H3_REFUSED;
+    if (!SimulateAiCombat(*attacker, *defender, c)) return H3_REFUSED;
     const bool won = attacker->total > 0;
     // type_AI_combat_data::doAftermath(loser, town) of the winner; the level-ups see the army before the battle.
     AiCombatData& wd = won ? *attacker : *defender;
@@ -1085,24 +1128,24 @@ std::optional<bool> AiQuickCombat(game::HeroState& attackingHero, game::HeroStat
     if (wd.total > 0) {
         if (wh) {
             bool retreated = false;
+            // rng: GOG 0x426f3a (type_AI_combat_data::doAftermath)
             if (lh && rng.Range(0, kPercentMax) < kLoserRetreatPercent) retreated = true;
             const std::optional<int32_t> exp = ExperienceValueOfStack(la, lh && !retreated, c);
             const std::optional<double> bonus = ExperienceBonusFactor(*wh, c);
-            if (!exp || !bonus) return std::nullopt;
+            if (!exp || !bonus) return H3_REFUSED;
             const int32_t experience = Ftol(*bonus * double(float(*exp)));
-            if (level.maxHeroLevel > 0) {  // giveExperience's message for a local human at the level cap
-                const std::optional<int32_t> cap = game::ExperienceForLevel(level.maxHeroLevel, *level.constants);
-                if (!cap) return std::nullopt;
-                const bool capped = int32_t(uint32_t(wh->experience) + uint32_t(experience)) > *cap;
-                if (capped && wh->owner >= 0 && wh->owner < kPlayerSlots && level.localHuman[size_t(wh->owner)])
-                    return std::nullopt;
-            }
-            if (!game::GiveExperience(*wh, experience, true, level)) return std::nullopt;
+            // giveExperience(exp, 1, 1): a local human winner at the level cap gets the limit's window (level.limitWindow).
+            if (!game::GiveExperience(*wh, experience, true, level, true)) return H3_REFUSED;
             if (lh) RemoveArtifactById(*lh, Raw(ArtifactId::Grail), t);
-            if (!retreated && lh && !TransferArtifacts(*lh, *wh, t)) return std::nullopt;
+            // The loser takes the winner's artifacts: the original's mistake. HD+'s bytes at 0x426fa2 (ENG) swap the two.
+            const bool swapped = mod::HdPlus();
+            if (swapped && !retreated && lh) mod::NoteChange("HD+: the winner takes the artifacts");
+            if (!retreated && lh && !TransferArtifacts(swapped ? *wh : *lh, swapped ? *lh : *wh, t)) return H3_REFUSED;
             if (town) {
-                if (!hooks || !hooks->claimTown || !hooks->claimTown(town->number, wh->owner)) return std::nullopt;
-                if (hooks->townArmy) la = AiArmy{};
+                if (!hooks || !hooks->claimTown || !hooks->claimTown(town->number, wh->owner)) return H3_REFUSED;
+                // claimTown clears the town's army, but leaves a town of the same owner at once (an unowned hero at a
+                // neutral town): then the army is still there for createSkeletons with AINecromancy.
+                if (hooks->townArmy && town->owner != wh->owner) la = AiArmy{};
             }
         }
     } else if (wh) {
@@ -1125,16 +1168,16 @@ std::optional<bool> AiQuickCombat(game::HeroState& attackingHero, game::HeroStat
         }
         return true;
     };
-    if (!adjust(true)) return std::nullopt;
-    if (!loserLast && !adjust(false)) return std::nullopt;
+    if (!adjust(true)) return H3_REFUSED;
+    if (!loserLast && !adjust(false)) return H3_REFUSED;
     if (wd.total > 0 && wh) {
-        if (!CreateSkeletons(*wh, la, wa, w, c)) return std::nullopt;
+        if (!CreateSkeletons(*wh, la, wa, w, c)) return H3_REFUSED;
         PutHeroArmy(*wh, wa);
         if (lh) AiEagleEye(*wh, *lh, c);
     }
     if (wh) ApplyBattleTemps(*wh);
     if (lh) ApplyBattleTemps(*lh);
-    if (loserLast && !adjust(false)) return std::nullopt;
+    if (loserLast && !adjust(false)) return H3_REFUSED;
     return won;
 }
 

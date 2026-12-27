@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "difftest/ref_image.h"
+#include "difftest/throw_catch.h"
 #include "h3/core/text.h"
 #include "h3/res/loader.h"
 #include "h3/ui/screens/town_screen.h"
@@ -315,6 +316,178 @@ TEST(Diff_CovOpen_ResourceModes) {
     CHECK_EQ(cache.Size(), size_t(0));
 }
 
+// OORU3-T2: a modded LOD set - the default resources in a later archive of the walk. Two crafted archives are mounted in
+// the slots resource mode 0 walks first (h3pbitma.lod: default.fnt, dfault24.pcx, default.pal and a font of its own;
+// h3psprit.lod: empty), on both sides (the image's H3Lod load at those slots, ours through OpenArchives' path
+// override). Then in mode 0, a name in no archive: loadBitmap16's dfault24.pcx (0x55ae78), loadPalette's and
+// GetPalette24's default.pal fallbacks take the crafted entries; loadFont's walk finds default.fnt and then reads the
+// entry by the requested name (0x55ba96): the image faults there, ours refuses (the accepted stand-in for a crash).
+// Names found in the crafted archive and names found only in h3bitmap.lod past it are loaded too.
+TEST(Diff_CovOpen_ModdedLods) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    LodSet base;
+    const std::string dataDir = test::OriginalDir() + "/Data";
+    base.Open(dataDir);
+    if (!base.Lod(0).IsOpen() || !base.Lod(1).IsOpen()) SKIP("no H3bitmap.lod / H3sprite.lod");
+    if (base.Lod(4).IsOpen() || base.Lod(5).IsOpen()) SKIP("an installation with h3pbitma.lod / h3psprit.lod");
+    ref::InitRefLods(dataDir);
+    ref::InitRefResourceManager();
+    const PixelFormat fmt = PixelFormat::Rgb565();
+    ref::CallFast<void>(rm::kSetPixelFormat, fmt.rMask, fmt.gMask, fmt.bMask);
+    EntryJump j1(rm::kReportTyped, reinterpret_cast<const void*>(&RecordMiss));
+    EntryJump j2(rm::kReportSprite, reinterpret_cast<const void*>(&RecordMiss));
+
+    // The crafted archive's entries: copies of h3bitmap.lod's (a font, a 24-bit picture, a palette), uncompressed.
+    std::string fontName, pcxName, palName;
+    for (const LodEntry& e : base.Lod(0).Entries()) {
+        const std::string n(e.name, strnlen(e.name, 16));
+        if (fontName.empty() && e.type == 0x50) fontName = n;
+        else if (pcxName.empty() && e.type == 0x11) pcxName = n;
+        else if (palName.empty() && EndsWith(n, ".pal")) palName = n;
+    }
+    if (fontName.empty() || pcxName.empty() || palName.empty()) SKIP("no font, 24-bit picture or palette");
+    struct Item {
+        std::string name, from;
+        uint32_t type;
+    };
+    std::vector<Item> items = {{"default.fnt", fontName, 0x50}, {"dfault24.pcx", pcxName, 0x11},
+                               {"default.pal", palName, 0}, {"moddonly.fnt", fontName, 0x50}};
+    for (Item& it : items) {
+        const int i = base.Lod(0).FindIndex(it.from.c_str());
+        if (i >= 0 && it.type == 0) it.type = base.Lod(0).Entries()[size_t(i)].type;
+    }
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return Lower(a.name) < Lower(b.name); });
+    std::vector<uint8_t> lod(0x5c + 0x20 * items.size(), 0), body;
+    std::memcpy(lod.data(), "LOD\0", 4);
+    const uint32_t type = 200, count = uint32_t(items.size());
+    std::memcpy(lod.data() + 4, &type, 4);
+    std::memcpy(lod.data() + 8, &count, 4);
+    for (size_t k = 0; k < items.size(); ++k) {
+        std::vector<uint8_t> d;
+        CHECK(base.Lod(0).Read(base.Lod(0).FindIndex(items[k].from.c_str()), d) && !d.empty());
+        LodEntry e{};
+        std::memcpy(e.name, items[k].name.c_str(), items[k].name.size());
+        e.offset = uint32_t(lod.size() + body.size());
+        e.size = uint32_t(d.size());
+        e.type = items[k].type;
+        std::memcpy(lod.data() + 0x5c + 0x20 * k, &e, sizeof e);
+        body.insert(body.end(), d.begin(), d.end());
+    }
+    lod.insert(lod.end(), body.begin(), body.end());
+    std::vector<uint8_t> empty(0x5c, 0);
+    std::memcpy(empty.data(), "LOD\0", 4);
+    std::memcpy(empty.data() + 4, &type, 4);
+    // (The image's archives are closed at the end; the folder is removed then.)
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / test::TempName("h3_difftest_moddedlod");
+    std::filesystem::create_directories(dir);
+    const std::string bitmaps = (dir / "h3pbitma.lod").string(), sprites = (dir / "h3psprit.lod").string();
+    std::ofstream(bitmaps, std::ios::binary).write(reinterpret_cast<const char*>(lod.data()), std::streamsize(lod.size()));
+    std::ofstream(sprites, std::ios::binary).write(reinterpret_cast<const char*>(empty.data()), std::streamsize(empty.size()));
+
+    // Ours: mode 0's archives (sprites 5, 1; bitmaps 4, 0) with 4 and 5 from the crafted files.
+    LodSet set;
+    LodSet::pathOverride[4] = bitmaps;
+    LodSet::pathOverride[5] = sprites;
+    int err = 0;
+    const bool opened = set.OpenArchives(dataDir + "\\", 0, true, true, &err);
+    LodSet::pathOverride[4].clear();
+    LodSet::pathOverride[5].clear();
+    CHECK(opened);
+    if (!opened) return;
+    // The image: the same files loaded into its H3Lod slots 4 and 5 (put back as they were at the end).
+    const uint32_t slots = uint32_t(ref::addr::kLodArray);
+    std::vector<uint8_t> savedSlots(reinterpret_cast<uint8_t*>(uintptr_t(slots + 4 * ref::addr::kLodStride)),
+                                    reinterpret_cast<uint8_t*>(uintptr_t(slots + 6 * ref::addr::kLodStride)));
+    const int b4 = ref::CallThis<int>(ref::addr::kLodLoad, reinterpret_cast<void*>(uintptr_t(slots + 4 + 4 * ref::addr::kLodStride)),
+                                      bitmaps.c_str(), 0);
+    const int b5 = ref::CallThis<int>(ref::addr::kLodLoad, reinterpret_cast<void*>(uintptr_t(slots + 4 + 5 * ref::addr::kLodStride)),
+                                      sprites.c_str(), 0);
+    CHECK(b4 == 0 && b5 == 0);
+
+    ResourceCache cache;
+    ResourceContext ctx;
+    ctx.cache = &cache;
+    ctx.lods = &set;
+    ctx.format = fmt;
+    ctx.mode = 0;
+    ref::SetRefMode(0);
+    std::vector<Miss> myMiss;
+    ctx.onMissing = [&](const char* f, int t, const char* n) { myMiss.emplace_back(f ? f : "", t, n ? n : ""); };
+    struct Case {
+        Kind kind;
+        std::string name;
+    };
+    // Names in no archive (the fallbacks), in the crafted archive, and in h3bitmap.lod only (the walk past slot 4).
+    const std::vector<Case> cases = {{kPcx16, "modmiss24.pcx"}, {kPal, "modmisscv.pal"}, {kPal888, "modmiss8.pal"},
+                                     {kFont, "modmisscv.fnt"},  {kFont, "MODDONLY.FNT"},  {kPcx16, "dfault24.pcx"},
+                                     {kPal, "default.pal"},     {kFont, "default.fnt"},   {kPcx16, pcxName},
+                                     {kPal888, palName}};
+    int compared = 0, bad = 0, fallbacks = 0, faultsRefused = 0;
+    for (const Case& c : cases) {
+        const char* n = c.name.c_str();
+        g_refMiss.clear();
+        myMiss.clear();
+        uint8_t* r = nullptr;
+        ResourceItem* m = nullptr;
+        Palette888 m888{};
+        bool mOk = false;
+        uint32_t fault = 0;
+        switch (c.kind) {
+        case kPcx16:
+            fault = throwcatch::CallGuarded([&] { r = ref::CallThis<uint8_t*>(rm::kPcx16Load, n); });
+            m = LoadPcx16(ctx, n);
+            break;
+        case kPal:
+            fault = throwcatch::CallGuarded([&] { r = ref::CallThis<uint8_t*>(rm::kPalLoad, n); });
+            m = LoadPalette565(ctx, n);
+            break;
+        case kPal888:
+            fault = throwcatch::CallGuarded([&] { r = ref::CallFast<uint8_t*>(rm::kPal888Load, n); });
+            mOk = LoadPalette888(ctx, n, m888);
+            break;
+        default:
+            fault = throwcatch::CallGuarded([&] { r = ref::CallFast<uint8_t*>(rm::kFontLoad, n); });
+            m = LoadFont(ctx, n);
+            break;
+        }
+        if (c.kind != kPal888) mOk = m != nullptr;
+        ++compared;
+        std::string why;
+        if (fault) {
+            if (mOk) why = "the image faults, ours loads";
+            else ++faultsRefused;
+        } else if ((r != nullptr) != mOk) {
+            why = std::string("loaded by ") + (r ? "the image only" : "ours only");
+        } else {
+            if (r) why = Compare(c.kind, r, m, &m888);
+            if (why.empty() && g_refMiss != myMiss) why = "\"not found\" reports differ";
+            fallbacks += r && !myMiss.empty();
+        }
+        if (!why.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, c.name + ": " + why);
+        if (r && !fault) (c.kind == kPal888 ? RefDestroy : RefRelease)(r);
+        if (m) cache.Release(m);
+    }
+    // The image's two archives closed (LODFile::~LODFile GOG 0x4fa800: clear's fclose, the entry vector freed) before
+    // the slots get their bytes back: left open, their FILE streams (7 and 8 after the shipped archives' 3..6) stayed
+    // taken for the process, a later test's fopen took stream 9 and made the CRT's lock 37, whose pointer
+    // isalpha(0xe0) reads (Diff_CombatCheatCode took "nwcbluepill\xe0" for the code after this test; ORD-4).
+    constexpr uint32_t kLodFileDtor = 0x4fa800;  // thiscall LODFile::~LODFile (the archive at H3Lod + 4)
+    for (int slot = 4; slot < 6; ++slot)
+        ref::CallThis<void>(kLodFileDtor, reinterpret_cast<void*>(uintptr_t(slots + 4 + slot * ref::addr::kLodStride)));
+    std::memcpy(reinterpret_cast<uint8_t*>(uintptr_t(slots + 4 * ref::addr::kLodStride)), savedSlots.data(),
+                savedSlots.size());
+    std::error_code removeError;
+    std::filesystem::remove_all(dir, removeError);
+    ref::SetRefMode(2);
+    std::printf("  %d loads compared over a modded LOD set: %d by a default resource of the later archive, %d faulted "
+                "(the image) / refused (ours)\n",
+                compared, fallbacks, faultsRefused);
+    CHECK_EQ(bad, 0);
+    CHECK(fallbacks >= 3);
+    CHECK_EQ(faultsRefused, 1);
+    CHECK_EQ(cache.Size(), size_t(0));
+}
+
 // TPalette16::Cycle GOG 0x522950 (h3/res/pcx.h CyclePalette16): the step > 0 arm (CSprite::ColorCycle's direction; the
 // adventure map's water and lava cycles go the other way) with steps 0 and below too, over ranges of the palette.
 TEST(Diff_CovOpen_PaletteCycle) {
@@ -376,10 +549,20 @@ TEST(Diff_CovOpen_ZBufferDraw) {
     ctx.lods = &set;
     ctx.format = fmt;
     std::mt19937 rng(44);
-    int compared = 0, bad = 0;
+    int compared = 0, bad = 0, otherType = 0;
     std::vector<uint16_t> theirs(800 * 600), ours(800 * 600);
     for (const char* name : {"TBCsBlak.pcx", "TOCSCAS2.pcx", "TBRmBl1A.pcx", "ZPCAS1.pcx", "AdRollvr.pcx"}) {
         uint8_t* r = ref::CallThis<uint8_t*>(rm::kPcx8Load, name);
+        // The image's resource manager finds a name in its cache whatever the item's type: an earlier test of the
+        // worker that left the picture there as a 16-bit one (type 18, e.g. AdRollvr.pcx) made zBufferDraw read it as
+        // a Bitmap816 and fault. Only a Bitmap816 (type 16) is drawn.
+        int32_t type = 0;
+        if (r) std::memcpy(&type, r + 0x14, 4);
+        if (r && type != 16) {
+            RefRelease(r);
+            ++otherType;
+            continue;
+        }
         Pcx8Resource* m = LoadPcx8(ctx, name);
         if (!r || !m) {
             if (r) RefRelease(r);
@@ -408,7 +591,8 @@ TEST(Diff_CovOpen_ZBufferDraw) {
         RefRelease(r);
         cache.Release(m);
     }
-    std::printf("  %d draws compared\n", compared);
+    std::printf("  %d draws compared (%d pictures the image's cache held as another type: not drawn)\n", compared,
+                otherType);
     CHECK(compared > 0);
     CHECK_EQ(bad, 0);
 }

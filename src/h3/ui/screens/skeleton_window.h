@@ -6,10 +6,10 @@
 // exitClick 0x566b30, sacrifice 0x566c20 (moveAllArmies and updateButtons inlined). The army moves are
 // h3/town/transformer.h's (the logic proven by Diff_TownTransformer); townManager::doSkeletonTransformer 0x5d2f90
 // opens it over the visitor's army, else town::getArmy (RunSkeletonTransformer).
-// Not modelled: the death samples sacrifice loads (ResourceManager::GetSample("<prefix>kill.82M") and
-// soundManager::memorySample, released by the destructor): the sound is the host's and is not played here.
-// not ported: the destructor's soundManager::stopSample GOG 0x599e80 — the death samples (sound)
+// The death samples sacrifice loads (ResourceManager::GetSample("<prefix>kill.82M"), soundManager::memorySample) and the
+// destructor stops and disposes go through the screen host (ScreenHost::GetSample and the rest).
 #include <array>
+#include <vector>
 
 #include "h3/town/transformer.h"
 #include "h3/ui/screens/adv_popup.h"
@@ -45,6 +45,8 @@ public:
     std::array<std::array<IconWidget*, game::kArmySlotCount>, 2> armyWidget{};    // +0xb4
     std::array<std::array<IconWidget*, game::kArmySlotCount>, 2> selectBorder{};  // +0xec
     std::array<std::array<TextWidget*, game::kArmySlotCount>, 2> armyLabel{};     // +0x124
+    std::vector<void*> deathSamples;  // m_deathSamples: the samples sacrifice played (the host's)
+    ~SkeletonWindow() override;
 
 private:
     void CreateCreatureIcons(int iconX, int iconY, int columns, int rows, int group, int item, int& widgetId);

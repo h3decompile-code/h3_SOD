@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -85,7 +86,176 @@ private:
     int id_ = 0;
 };
 
-int Run(const std::string& gameExe, const std::string& mcpExe) {
+// town::view's end (GOG 0x5be210): the hero at the gate of the town left is selected. T selects the town, Enter opens it,
+// Escape leaves it.
+void CheckTownLeft(Game& game) {
+    const auto human = [&]() -> Json {
+        const Json players = game.Call("game.players");
+        if (const Json* list = players.Find("players"))
+            for (const Json& p : list->Elements())
+                if (p.Find("human")->AsBool()) return p;
+        return Json();
+    };
+    // The key, then the game waiting for the next input on the screen wanted.
+    const auto key = [&](const char* name, bool adventure) {
+        Json k = Json::Object();
+        k["key"] = name;
+        game.Call("input.key", k);
+        constexpr int kTries = 100, kPauseMs = 200;
+        for (int i = 0; i < kTries; ++i) {
+            Sleep(kPauseMs);
+            const Json s = game.Call("ui.screen");
+            if (s.IsNull()) return false;
+            if (s.Find("waitingForInput")->AsBool() && s.Find("inputQueued")->AsInt() == 0 &&
+                (s.Find("screen")->AsString() == "adventure") == adventure)
+                return true;
+        }
+        return false;
+    };
+    Check(key("t", true) && human().Find("currentHero")->AsInt() == -1, "T selects the town");
+    // The gate's hero is the town's visitor only now: a selected hero is lifted off his cell.
+    const Json owner = human();
+    const Json* towns = owner.Find("towns");
+    int visitor = -1;
+    if (towns && towns->Size()) {
+        Json p = Json::Object();
+        p["id"] = towns->At(0).AsInt();
+        const Json town = game.Call("game.town", p);
+        if (town.Find("visitingHero")) visitor = int(town.Find("visitingHero")->AsInt());
+    }
+    Check(visitor >= 0, "a town with a hero at its gate");
+    Check(key("enter", false), "Enter opens it");
+    Check(key("escape", true), "Escape leaves it");
+    Check(human().Find("currentHero")->AsInt() == visitor, "the hero at the gate is selected after the town");
+
+    // processKeyPress (GOG 0x408c40) steps by moveHero itself: a hero put to sleep (Z) walks by an arrow and sleeps on. The
+    // walk by a click (doAdvCommand) wakes it.
+    const auto hero = [&] {
+        Json p = Json::Object();
+        p["id"] = visitor;
+        return game.Call("game.hero", p);
+    };
+    const auto place = [&] {
+        const Json h = hero();
+        const Json* at = h.Find("position");
+        return at ? std::pair<int, int>(int(at->At(0).AsInt()), int(at->At(1).AsInt())) : std::pair<int, int>(-1, -1);
+    };
+    const std::pair<int, int> from = place();
+    Check(key("z", true) && human().Find("currentHero")->AsInt() == visitor && hero().Find("sleeping")->AsBool(), "Z: the only hero sleeps");
+    for (const char* arrow : {"down", "left", "right", "up"})
+        if (place() == from) key(arrow, true);
+    const std::pair<int, int> to = place();
+    Check(to != from && std::abs(to.first - from.first) + std::abs(to.second - from.second) == 1, "an arrow key: one step");
+    Check(hero().Find("sleeping")->AsBool(), "the hero that stepped by a key sleeps on");
+}
+
+// A game loaded by a player who has a town and no hero: open's g_completeDrawEnabled (GOG 0x406fd0) switches the map's
+// drawing on, nobody's selection does it. The map stayed black until the next turn.
+void CheckMapWithoutHeroes(Game& game, const fs::path& work, bool hd) {
+    // Waits for the game to take input with (or without) the window named on top.
+    const auto wait = [&](const std::string& top, bool there, int tries = 200) {
+        constexpr int kPauseMs = 100;
+        for (int i = 0; i < tries; ++i) {
+            Sleep(kPauseMs);
+            const Json s = game.Call("ui.screen");
+            if (s.IsNull()) return false;
+            const Json* w = s.Find("windows");
+            if (!s.Find("waitingForInput")->AsBool() || s.Find("inputQueued")->AsInt() != 0 || !w || !w->Size()) continue;
+            const std::string name = w->At(w->Size() - 1).Find("class")->AsString();
+            if ((name.find(top) != std::string::npos) == there) return true;
+        }
+        if (tries > 15) std::printf("  no %s: %s\n", top.c_str(), game.Call("ui.screen").Dump().c_str());
+        return false;
+    };
+    const auto key = [&](const char* name) {
+        Json k = Json::Object();
+        k["key"] = name;
+        game.Call("input.key", k);
+    };
+    // Enter to everything asked and told, until the window is there.
+    const auto enterUntil = [&](const std::string& top) {
+        constexpr int kMost = 6, kTries = 15;
+        for (int i = 0; i < kMost; ++i) {
+            key("enter");
+            if (wait(top, true, kTries)) return true;
+        }
+        return wait(top, true);
+    };
+    const auto click = [&](int x, int y) {
+        Json c = Json::Object();
+        c["x"] = x;
+        c["y"] = y;
+        game.Call("input.click", c);
+    };
+    // The player's first hero, -1 without heroes.
+    const auto firstHero = [&]() -> int {
+        const Json players = game.Call("game.players");
+        if (const Json* list = players.Find("players"))
+            for (const Json& p : list->Elements())
+                if (p.Find("human")->AsBool() && p.Find("heroes")->Size()) return int(p.Find("heroes")->At(0).AsInt());
+        return -1;
+    };
+    constexpr int kMostHeroes = 8;
+    for (int i = 0; i < kMostHeroes && firstHero() >= 0; ++i) {
+        Json hero = Json::Object();
+        hero["hero"] = firstHero();
+        // Refused while the map pauses between two frames of its animation: asked again.
+        Json refused;
+        for (int k = 0; k < 100; ++k) {
+            refused = Json();
+            game.Call("play.select", hero, &refused);
+            if (!refused.Find("code")) break;
+            Sleep(100);
+        }
+        // Enter opens the hero's window; as in the original the first one may only lift the hero off his cell.
+        bool open = false;
+        for (int k = 0; k < 3 && !open; ++k) {
+            if (k) key("enter");
+            open = wait("HeroScreen", true, 15);
+        }
+        if (!open) break;
+        constexpr int kDismiss = 0x81;  // the hero screen's button
+        Json button = Json::Object();
+        button["widget"] = kDismiss;
+        game.Call("play.click", button);
+        if (!wait("DialogBox", true)) break;
+        key("enter");
+        if (!wait("AdvWindow", true)) break;
+    }
+    Check(firstHero() < 0, "every hero dismissed");
+    key("s");
+    Check(wait("AdvWindow", false), "S: the save window");
+    Check(enterUntil("AdvWindow"), "saved");
+    key("l");
+    Check(wait("DialogBox", true), "L: leave this game?");
+    Check(enterUntil("GameTypeWindow"), "L: the menu of the kinds of games");
+    click(640, 70);  // Single Scenario
+    Check(wait("LobbyWindow", true), "the load window");
+    // The list by name: the autosave (with HD Mod the map's folder above it), then this save.
+    constexpr int kFirstRow = 134, kRowStep = 25;
+    click(200, kFirstRow + kRowStep * (hd ? 2 : 1));
+    click(510, 553);  // Load
+    const Json date = wait("AdvWindow", true) ? game.Call("game.date") : Json();
+    Check(date.Find("dayNumber") && date.Find("running")->AsBool() && date.Find("dayNumber")->AsInt() == 2 && firstHero() < 0, "the save loaded");
+    const std::string png = (work / "loaded.png").string();
+    Json shot = Json::Object();
+    shot["path"] = png;
+    game.Call("ui.screenshot", shot);
+    // The PNG is stored, not packed: the lines' bytes lie in the file as they are. The middle of the map's lines.
+    constexpr size_t kHeader = 48, kLine = 800 * 3 + 1, kFrom = 150, kTo = 450, kLeft = 100 * 3, kRight = 500 * 3;
+    std::ifstream f(png, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    size_t lit = 0;
+    for (size_t y = kFrom; y < kTo; ++y)
+        for (size_t x = kLeft; x < kRight; ++x) {
+            const size_t at = kHeader + y * kLine + x;
+            lit += at < bytes.size() && bytes[at] != 0;
+        }
+    constexpr size_t kSome = 20000;  // of 360000: the town and the land around it
+    Check(lit > kSome, "the map is drawn for a player without heroes (" + std::to_string(lit) + " lit bytes)");
+}
+
+int Run(const std::string& gameExe, const std::string& mcpExe, bool hd) {
     const std::string gameDir = test::OriginalDir();
     if (gameDir.empty() || !fs::exists(fs::path(gameDir) / "Data" / "H3bitmap.lod")) {
         std::printf("SKIP: no game data (H3_ORIGINAL_DIR)\n");
@@ -100,8 +270,14 @@ int Run(const std::string& gameExe, const std::string& mcpExe) {
         std::printf("SKIP: no reference exe (H3_GOG_EXE)\n");
         return 77;
     }
-    const std::string map = "A Hard Journey.h3m";
-    if (!fs::exists(fs::path(gameDir) / "Maps" / map)) {
+    // The player starts there with a hero at the town's gate. The installation may keep its maps in folders.
+    const std::string map = "Elbow Room.h3m";
+    fs::path mapFile;
+    std::error_code walk;
+    for (fs::recursive_directory_iterator it(fs::path(gameDir) / "Maps", fs::directory_options::skip_permission_denied, walk), end;
+         !walk && it != end && mapFile.empty(); it.increment(walk))
+        if (it->path().filename() == fs::path(map)) mapFile = it->path();
+    if (mapFile.empty()) {
         std::printf("SKIP: no test map %s\n", map.c_str());
         return 77;
     }
@@ -109,6 +285,13 @@ int Run(const std::string& gameExe, const std::string& mcpExe) {
     const fs::path work = fs::temp_directory_path(ec) / test::TempName("h3_control_smoke");
     fs::remove_all(work, ec);
     fs::create_directories(work / "Games", ec);
+    fs::create_directories(work / "Maps", ec);
+    fs::copy_file(mapFile, work / "Maps" / map, ec);
+    if (hd) {  // the HD group on, its shipped values
+        fs::create_directories(work / "H3SOD_Data", ec);
+        std::ofstream(work / "H3SOD_Data" / "h3_mod.ini") << "[Mod.hd]\nSettingsVersion=1\nPreset=hd\nEnabled=1\nValues=all\n"
+               "[Mod.hd.Rules]\nSettingsVersion=1\nPreset=hd\nValues=all\n";
+    }
     const std::string script = (work / "script.txt").string();
     {
         // The main menu's New Game, Single Scenario, then Begin with the lobby's defaults on --map.
@@ -118,8 +301,8 @@ int Run(const std::string& gameExe, const std::string& mcpExe) {
     const std::string log = (work / "game.log").string();
     const std::string pipe = test::TempName("h3_control_smoke");
     const std::string args = Quote(gameExe) + " --game " + Quote(gameDir) + " --exe " + Quote(exe) + " --user " +
-                             Quote(work.string()) + " --map " + Quote(map) + " --script " + Quote(script) +
-                             " --hidden --nosound --log " + Quote(log) + " --time-limit 240000 --control " + pipe;
+                             Quote(work.string()) + " --maps " + Quote((work / "Maps").string()) + " --map " + Quote(map) + " --script " + Quote(script) +
+                             " --hidden --nosound --log " + Quote(log) + " --time-limit 480000 --control " + pipe;
     SetEnvironmentVariableA("H3_AV_MUTE", "1");
     PROCESS_INFORMATION gp{};
     if (!Start(args, gp)) {
@@ -254,10 +437,20 @@ int Run(const std::string& gameExe, const std::string& mcpExe) {
             game.Call("game.hero", bad, &err);
             Check(err.Find("code") && err.Find("code")->AsInt() == -32602, "game.hero 9999 refused");
 
+            CheckTownLeft(game);
+
             // End Turn as a player presses it; the confirmation (heroes can still move) answered with Enter; the
             // computers play; the human's next turn comes on day 2.
             const uint64_t since = uint64_t(events.Find("next")->AsInt());
-            const Json end = game.Call("game.end_turn");
+            // Refused (-32001) while the map pauses between two frames of its animation: asked again, as a client would.
+            constexpr int kTries = 300, kPauseMs = 100;
+            Json end, busy;
+            for (int i = 0; i < kTries; ++i) {
+                busy = Json();
+                end = game.Call("game.end_turn", Json::Object(), &busy);
+                if (!busy.Find("code") || busy.Find("code")->AsInt() != -32001) break;
+                Sleep(kPauseMs);
+            }
             Check(end.Find("queued") != nullptr, "game.end_turn queued");
             Json err2;
             game.Call("game.end_turn", Json::Object(), &err2);
@@ -295,6 +488,7 @@ int Run(const std::string& gameExe, const std::string& mcpExe) {
                     dayStarted = dayStarted || type == "day_started";
                 }
             Check(computer && dayStarted, "events.poll: the computers' turns and day 2");
+            CheckMapWithoutHeroes(game, work, hd);
         }
         game.Disconnect();
     }
@@ -369,6 +563,10 @@ int Run(const std::string& gameExe, const std::string& mcpExe) {
     }
     Check(logText.find("the control API serves") != std::string::npos, "the log names the pipe");
     Check(logText.find("crash:") == std::string::npos, "no crash in the log");
+    // The loading bar's last picture is full: 11 segments of the new map, 9 of advManager::open.
+    Check(logText.find("advManager::open: the loading bar at 20\n") != std::string::npos ||
+              logText.find("advManager::open: the loading bar at 20\r") != std::string::npos,
+          "the loading bar is full when the adventure opens");
     if (failures) std::printf("--- game log ---\n%s\n", logText.c_str());
     std::printf("%.1f s\n", seconds());
     if (!failures) fs::remove_all(work, ec);
@@ -378,10 +576,10 @@ int Run(const std::string& gameExe, const std::string& mcpExe) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::printf("usage: h3_control_smoke <h3_game.exe> <h3_mcp.exe>\n");
+        std::printf("usage: h3_control_smoke <h3_game.exe> <h3_mcp.exe> [--hd]\n");
         return 2;
     }
-    const int r = Run(argv[1], argv[2]);
+    const int r = Run(argv[1], argv[2], argc > 3 && std::string(argv[3]) == "--hd");
     std::printf(r == 0 ? "PASSED\n" : r == 77 ? "SKIPPED\n" : "FAILED\n");
     return r;
 }

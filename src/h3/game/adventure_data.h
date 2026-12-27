@@ -48,6 +48,9 @@ struct CreatureBankExeData {
 // data.
 bool LoadCreatureBankTable(const res::ExeImage& exe, const CreatureBankExeData& data, const res::TextTable& crbanks,
                            std::vector<CreatureBankSetup>& out);
+// HD+'s and SoD_SP's rules for the Naga Bank over a read table (LoadCreatureBankTable's last step). The playable game reads the table once at
+// start-up, before h3_mod.ini: it redoes this step on a copy of the table as read for each new game (app/new_game.cpp).
+void ApplyNagaBankRules(std::vector<CreatureBankSetup>& table);
 
 constexpr int kObjectTypeCount = 232;
 

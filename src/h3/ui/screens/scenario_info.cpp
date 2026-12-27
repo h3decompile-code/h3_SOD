@@ -3,8 +3,10 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
 
 #include "h3/game/town_data.h"
+#include "h3/mod/options.h"
 #include "h3/ui/menu/lobby_popups.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/sprite.h"
@@ -29,10 +31,28 @@ constexpr int kTextStartingHeroCaption = 78, kTextHeroSpecialtyCaption = 79, kTe
               kTextResourceBonusDefaultDescription = 94, kTextStartingRandomBonusDescription = 95,
               kTextTeamNumberFormat = 657, kTextTeamAlignmentsCaption = 658;
 // Arraytxt.txt blocks (texts.h kArrayTextBlocks).
-constexpr int kArrayDifficulty = 10, kArrayHumanCpu = 16, kArrayHandicap = 17, kArrayAgr = 18, kArrayTownTypes = 19;
+constexpr int kArrayHumanCpu = 16, kArrayAgr = 18, kArrayTownTypes = 19;
 constexpr int kHelpSingleSelection = 2;  // Help.txt's "Single Scenario Selection" (g_singleSelectionHelp, 245 rows)
 // g_difficultyRatingPercent.
 constexpr int kDifficultyRating[5] = {80, 100, 130, 160, 200};
+
+// g_difficultyRatingPercent[d] as the original reads it (d: the setup's signed difficulty byte, unchecked, QR-F-10).
+// Past the five entries lie static .data no code writes, the same in the ENG, RUS and GOG files: d = 6..10 are the
+// file-dialog spec pointers (their addresses print as ints), d = 13..127 the string literals after them ("*.tgm" ...
+// "scsmbut.def"); read from the exe file there. d = 5 (g_lastDiff), 11 and 12 (the hover ids) and d < 0 (the file
+// name buffers) are run-time memory: nullopt.
+std::optional<int32_t> DifficultyRatingAt(const ScreenWorld& w, int d) {
+    if (d >= 0 && d <= 4) return kDifficultyRating[d];
+    constexpr int kSpecsFirst = 6, kSpecsLast = 10, kLiteralsFirst = 13;
+    const bool fixed = (d >= kSpecsFirst && d <= kSpecsLast) || d >= kLiteralsFirst;
+    const game::HeroTables& t = *w.heroTables;
+    if (!fixed || !t.exe || t.difficultyRating == 0) return std::nullopt;
+    const uint8_t* p = t.exe->At(t.difficultyRating + 4 * uint32_t(d), 4);
+    if (!p) return std::nullopt;
+    int32_t v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
 // font::TColor and the justifications.
 constexpr int kPrimary = 1, kPrimaryHighlight = 2, kWhite = 4, kHeadingHighlight = 8;
 constexpr uint32_t kCenter = 1, kRight = 2, kVCenter = 4;
@@ -54,7 +74,7 @@ void DrawString(Ui& ui, res::Font* f, const char* s, int x, int y, int w, int h,
     if (!f) return;
     f->SetSignedIndex(ui.signedFontIndex);
     Bitmap16& screen = ui.Screen();
-    res::TextSurface surface{reinterpret_cast<uint8_t*>(screen.Map(0, 0)), screen.Pitch()};
+    const res::TextSurface surface = screen.Text();
     bool hung = false, notReproduced = false;
     f->DrawBoundedString(s ? s : "", surface, x, y, w, h, color, align, -1, &hung, &notReproduced);
     if (hung || notReproduced) ++ui.textNotReproduced;
@@ -87,6 +107,7 @@ ScenarioPlayerRow::~ScenarioPlayerRow() { ui.Dispose(heroPortrait); }
 // handicap in a multiplayer game, the town, the hero's portrait and name ("no hero"), the bonus and its text (the
 // random bonus shows "random hero", as the original's).
 void ScenarioPlayerRow::Draw() const {
+    // Inlined here: game::isMultiplayer GOG 0x4cec90 (dlg.data.multiplayer)
     const int wx = parent->x, wy = parent->y + position * 50;
     const game::GameTexts& tx = dlg.world.db->texts;
     DrawBitmap(ui, dlg.panels[size_t(player)], wx + 54, wy + 122, true);
@@ -127,8 +148,22 @@ void ScenarioPlayerRow::Draw() const {
 
 // ---- CScenarioInfoDlg ----
 
+namespace {
+// HD.UI.HiRezCore (HD.SoD's patches ENG 0x567562, 0x567626..0x567639; its hook 0x567576 -> HD_SOD 0x01013b50 leaves
+// the place as it is): the type gets the game's shadow (2 -> 0x12) and the right half's GSelPop1.pcx becomes
+// hd_gselp.pcx over the whole dialog (763 x 585 at 0, 0; the left part transparent). At every size.
+constexpr const char* kHdPicture = "hd_gselp.pcx";
+constexpr int kInfoWidth = 763, kInfoHeight = 585, kPictureId = 100;
+bool HdLook(Ui& ui) { return ui.HdPictureAnySize("GSelPop1.pcx", kHdPicture) == std::string(kHdPicture); }
+}  // namespace
+
 ScenarioInfoDlg::ScenarioInfoDlg(ScreenWorld& w, const ScenarioInfoData& d)
-    : AdvPopup(w, (800 - 763) / 2, (600 - 585) / 2, 763, 585, 2), data(d) {
+    : AdvPopup(w, (800 - 763) / 2, (600 - 585) / 2, 763, 585, HdLook(*w.ui) ? kWinSaveBackground | kWinShadowed : 2),
+      data(d) {
+    // The condition texts are the opener's (Game::ScenarioInfo, src/app/adventure.cpp: game::VictoryConditionText and
+    // LossConditionText into data.victoryText / lossText; they read only the game, which nothing changes in between):
+    // not ported here: game::getVictoryConditionText GOG 0x5139e0 (the opener calls it).
+    // not ported here: game::getLossConditionText GOG 0x513800 (the opener calls it).
     Ui& u = ui;
     const map::MapHeader& h = *data.header;
     const menu::SetupOptions& s = *data.setup;
@@ -138,45 +173,54 @@ ScenarioInfoDlg::ScenarioInfoDlg(ScreenWorld& w, const ScenarioInfoData& d)
         std::snprintf(buffer, sizeof buffer, "%s:", w.General(line));
         return w.G(buffer);
     };
-    Own(std::make_unique<BitmapBorder>(u, 393, 0, 370, 585, 100, "GSelPop1.pcx", 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, 557, 585, 102, "AdvOptBk.pcx", 0x800));
+    if (HdLook(u)) {
+        mod::NoteChange("HD.UI.HiRezCore: the scenario information");
+        Own(std::make_unique<BitmapBorder>(u, 0, 0, kInfoWidth, kInfoHeight, kPictureId, kHdPicture, kPictureBorder));
+    } else {
+        Own(std::make_unique<BitmapBorder>(u, 393, 0, 370, 585, 100, "GSelPop1.pcx", kPictureBorder));
+    }
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, 557, 585, 102, "AdvOptBk.pcx", kPictureBorder));
     Own(std::make_unique<TextWidget>(u, 411, 429, 334, 19, colon(kTextPlayerDifficulty).c_str(), "smalfont.fnt",
-                                     kPrimaryHighlight, 132, kCenter | kVCenter, 0, 8));
+                                     kPrimaryHighlight, 132, kCenter | kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 662, 429, 84, 19, colon(kTextRating).c_str(), "smalfont.fnt", kPrimaryHighlight,
-                                     133, kCenter | kVCenter, 0, 8));
+                                     133, kCenter | kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 411, 429, 90, 19, w.General(kTextMapDifficulty), "smalfont.fnt",
-                                     kPrimaryHighlight, 134, kCenter | kVCenter, 0, 8));
+                                     kPrimaryHighlight, 134, kCenter | kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 419, 21, 278, 18, w.General(kTextName), "smalfont.fnt", kPrimaryHighlight, 100,
-                                     kVCenter, 0, 8));
+                                     kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 419, 131, 278, 18, w.General(kTextDescription), "smalfont.fnt",
-                                     kPrimaryHighlight, 105, kVCenter, 0, 8));
+                                     kPrimaryHighlight, 105, kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 419, 282, 278, 18, w.General(kTextVictory), "smalfont.fnt", kPrimaryHighlight,
-                                     100, kVCenter, 0, 8));
+                                     100, kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 419, 338, 278, 18, w.General(kTextLoss), "smalfont.fnt", kPrimaryHighlight, 100,
-                                     kVCenter, 0, 8));
+                                     kVCenter, 0, kTextKind));
     IconWidget* mapSizeIcon =
         Own(std::make_unique<IconWidget>(u, 711, 22, 29, 23, 189, "scnrmpsz.def", 0, 0, false, 0, IconWidget::kPlain));
     Own(std::make_unique<TextWidget>(u, 411, 397, 44, 23, colon(kTextAllies).c_str(), "smalfont.fnt", kWhite, 100,
-                                     kVCenter | kRight, 0, 8));
+                                     kVCenter | kRight, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 576, 397, 58, 23, colon(kTextEnemies).c_str(), "smalfont.fnt", kWhite, 386,
-                                     kVCenter | kRight, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 419, 39, 324, 30, h.name.c_str(), "bigfont.fnt", kHeadingHighlight, 100, 0, 0,
-                                     8));
+                                     kVCenter | kRight, 0, kTextKind));
+    const bool medium = mod::Current().hd.scenarioSetup;  // HD.TE's patches 0x567b4a, 0x567b57
+    Own(std::make_unique<TextWidget>(u, 419, medium ? 46 : 39, 324, 30, h.name.c_str(), medium ? "medfont.fnt" : "bigfont.fnt", kHeadingHighlight, 100, 0, 0,
+                                     kTextKind));
     Own(std::make_unique<TextScroller>(u, h.description.c_str(), 419, 149, 319, 115, "smalfont.fnt", kWhite,
                                        Slider::kBlue));
     const int mapDifficulty = int8_t(h.U8(hdr::kDifficulty));
-    if (mapDifficulty < 0 || mapDifficulty > 4) w.Refuse(__LINE__);  // g_difficulty past its lines
-    Own(std::make_unique<TextWidget>(u, 411, 448, 89, 48, ArrayText(tx, kArrayDifficulty, mapDifficulty), "smalfont.fnt",
-                                     kWhite, 100, kCenter | kVCenter, 0, 8));
-    const int difficulty = SetupI8(s, setup::kDifficulty);
-    if (difficulty < 0 || difficulty > 4) w.Refuse(__LINE__);  // g_difficultyRatingPercent past its end
+    // g_difficulty[5] lies right before g_handiText[3] and is read unchecked: past its lines the neighbouring texts.
+    constexpr int kDifficultyLines = 5;
+    const char* difficultyText = menu::HandicapText(tx, mapDifficulty - kDifficultyLines);
+    if (!difficultyText) w.Refuse(__LINE__);  // past the text globals
+    Own(std::make_unique<TextWidget>(u, 411, 448, 89, 48, difficultyText ? difficultyText : "", "smalfont.fnt", kWhite, 100,
+                                     kCenter | kVCenter, 0, kTextKind));
+    const std::optional<int32_t> percent = DifficultyRatingAt(w, SetupI8(s, setup::kDifficulty));
+    if (!percent) w.Refuse(__LINE__);  // g_difficultyRatingPercent past its end: run-time memory
     char rating[32];
-    std::snprintf(rating, sizeof rating, "%d%%", difficulty >= 0 && difficulty <= 4 ? kDifficultyRating[difficulty] : 0);
-    Own(std::make_unique<TextWidget>(u, 663, 448, 83, 48, rating, "smalfont.fnt", kWhite, 100, kCenter | kVCenter, 0, 8));
+    std::snprintf(rating, sizeof rating, "%d%%", percent.value_or(0));
+    Own(std::make_unique<TextWidget>(u, 663, 448, 83, 48, rating, "smalfont.fnt", kWhite, 100, kCenter | kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 453, 299, 288, 32, data.victoryText.c_str(), "smalfont.fnt", kWhite, 100,
-                                     kVCenter, 0, 8));
+                                     kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 453, 358, 288, 32, data.lossText.c_str(), "smalfont.fnt", kWhite, 100, kVCenter,
-                                     0, 8));
+                                     0, kTextKind));
     for (int i = 0; i < 8; ++i) {
         Own(std::make_unique<IconWidget>(u, 457 + i * 15, 399, 15, 20, kAllyFirst + i, "itgflags.def", 0, 0, false, 0,
                                          IconWidget::kPlain));
@@ -185,17 +229,17 @@ ScenarioInfoDlg::ScenarioInfoDlg(ScreenWorld& w, const ScenarioInfoData& d)
     }
     Own(std::make_unique<menu::HotspotWidget>(u, 453, 396, 310, 25, kTeam));
     Own(std::make_unique<TextWidget>(u, 55, 84, 104, 36, w.General(kTextNameHandicap), "smalfont.fnt", kPrimaryHighlight,
-                                     339, kCenter | kVCenter, 0, 8));
+                                     339, kCenter | kVCenter, 0, kTextKind));
     const int townHeaderId = data.videoGameState == 1 || data.videoGameState == 3 ? 342 : 341;
     Own(std::make_unique<TextWidget>(u, 160, 84, 75, 36, w.General(kTextStartingTown), "smalfont.fnt", kPrimaryHighlight,
-                                     townHeaderId, kCenter | kVCenter, 0, 8));
+                                     townHeaderId, kCenter | kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 236, 84, 75, 36, w.General(kTextStartingHero), "smalfont.fnt", kPrimaryHighlight,
-                                     343, kCenter | kVCenter, 0, 8));
+                                     343, kCenter | kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 312, 84, 75, 36, w.General(kTextStartingBonus), "smalfont.fnt",
-                                     kPrimaryHighlight, 344, kCenter | kVCenter, 0, 8));
+                                     kPrimaryHighlight, 344, kCenter | kVCenter, 0, kTextKind));
     Own(std::make_unique<TextWidget>(u, 55, 528, 334, 20, w.General(kTextTurnDuration), "smalfont.fnt",
-                                     kPrimaryHighlight, 340, kCenter | kVCenter, 0, 8));
-    Own(std::make_unique<Button>(u, 581, 529, 166, 40, kAccept, "scnrback.def", 0, 1, false, 1, 2));
+                                     kPrimaryHighlight, 340, kCenter | kVCenter, 0, kTextKind));
+    Own(std::make_unique<Button>(u, 581, 529, 166, 40, kAccept, "scnrback.def", 0, 1, false, 1, kButtonStyle));
     smallFont = u.GetFont("smalfont.fnt");  // g_smallFont, g_tinyFont (loaded at the game's start)
     tinyFont = u.GetFont("tiny.fnt");
     victoryIcon = u.GetSprite("scnrvict.def");
@@ -214,9 +258,13 @@ ScenarioInfoDlg::ScenarioInfoDlg(ScreenWorld& w, const ScenarioInfoData& d)
     Slider* durationSlider = Own(std::make_unique<Slider>(u, 55, 551, 194, 16, 338, 11, nullptr, Slider::kBlue, 0, false));
     durationSlider->SetState(turnDuration);
     Own(std::make_unique<TextWidget>(u, 55, 18, 334, 59, w.General(kTextScenarioInformation), "bigfont.fnt",
-                                     kHeadingHighlight, -1, kCenter | kVCenter, 0, 8));
+                                     kHeadingHighlight, -1, kCenter | kVCenter, 0, kTextKind));
+    // g_turnDurationText[(signed char) turnDuration] (GOG table 0x69fb44, 11 pointers) read unchecked (TH-F13): a save's
+    // byte outside 0..10 reads the globals around the table (unknown memory): refused, as the other reads here.
+    constexpr int kTurnDurationTexts = 11;
+    if (turnDuration < 0 || turnDuration >= kTurnDurationTexts) w.Refuse(__LINE__);
     Own(std::make_unique<TextWidget>(u, 253, 550, 134, 18, TextLine(tx, game::TextFileId::TurnDuration, turnDuration),
-                                     "smalfont.fnt", kWhite, -1, kCenter | kVCenter, 0, 8));
+                                     "smalfont.fnt", kWhite, -1, kCenter | kVCenter, 0, kTextKind));
     // The seated players' rows (setPlayerInfo inlined): the display row advances only with a row added.
     int rowPosition = 0;
     for (int i = 0; i < 8; ++i) {
@@ -240,8 +288,9 @@ ScenarioInfoDlg::ScenarioInfoDlg(ScreenWorld& w, const ScenarioInfoData& d)
         row->playerName = std::string(w.game->players[size_t(i)].name.data(),
                                       strnlen(w.game->players[size_t(i)].name.data(), w.game->players[size_t(i)].name.size()));
         const int handicap = SetupI8(s, setup::kHandicap + size_t(i));
-        if (handicap < 0 || handicap > 2) w.Refuse(__LINE__);  // g_handiText past its 3 lines
-        row->handicapText = ArrayText(tx, kArrayHandicap, handicap);
+        const char* handicapText = menu::HandicapText(tx, handicap);  // g_handiText read unchecked: its neighbours
+        if (!handicapText) w.Refuse(__LINE__);                        // past the text globals
+        row->handicapText = handicapText ? handicapText : "";
         row->playerTypeText = ArrayText(tx, kArrayHumanCpu, playerType);
         row->townType = SetupI32(s, setup::kAlignment + 4 * size_t(i));
         row->startingBonus = SetupI8(s, setup::kStartingBonus + size_t(i));
@@ -270,7 +319,7 @@ ScenarioInfoDlg::ScenarioInfoDlg(ScreenWorld& w, const ScenarioInfoData& d)
     for (int k = 0; k < 5; ++k) {
         char name[32];
         std::snprintf(name, sizeof name, "gspbut%d.def", 3 + k);
-        Own(std::make_unique<Button>(u, 503 + 32 * k, 450, 30, 46, 107 + k, name, 0, 1, false, 0, 2));
+        Own(std::make_unique<Button>(u, 503 + 32 * k, 450, 30, 46, 107 + k, name, 0, 1, false, 0, kButtonStyle));
     }
     AddWidgetsToMessageStream();
     UpdateAllyEnemyFlags();
@@ -315,6 +364,7 @@ void ScenarioInfoDlg::SetDifficultyHiLite() {
 
 // CScenarioInfoDlg::updateAllyEnemyFlags GOG 0x5698c0: the seated players' flags, the local player's team first.
 void ScenarioInfoDlg::UpdateAllyEnemyFlags() {
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
     const int local = world.localPlayer;
     const map::MapHeader& h = *data.header;
     // game::onSameTeam: no negative player; the header's team bytes compared (whatever the number of teams).

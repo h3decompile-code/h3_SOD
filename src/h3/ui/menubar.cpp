@@ -1,6 +1,8 @@
 // The Windows menu bar (h3/ui/menubar.h).
 #include "h3/ui/menubar.h"
 
+#include "h3/mod/options.h"
+
 namespace h3::ui {
 
 namespace {
@@ -85,6 +87,11 @@ long AppCommand(uint32_t wParam, int32_t fullScreen, const AppCommandHooks& h) {
         if (h.showSystemCursor) h.showSystemCursor(false);
         break;
     case kMenuHelp:
+        // SoD_SP writes a JMP over this arm (0x4f8758 = eb 63): F1 and the menu's Help do nothing, the game keeps the screen.
+        if (mod::SodSpLoaded()) {
+            mod::NoteChange("SoD_SP: no Windows help");
+            break;
+        }
         if (fullScreen && h.foregroundDesktop) h.foregroundDesktop();
         if (h.winHelp) h.winHelp(kHelpFile, 0xb, 0);  // HELP_FINDER
         break;

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "h3/net/dplay.h"
@@ -103,6 +104,11 @@ private:
 
 // A message block of `size` bytes (new char[size] in the original).
 NetMsg* NewMsg(uint32_t size);
+// The block uncompressMsg (inlined in getRemoteData, GOG 0x553166) news for a compressed message: the peer's
+// uncompressed size + the header, unchecked (BT3-T1). The original copies the header into it with no null check
+// (0x55317d), so nullopt where it faults or corrupts its heap: a sum that wraps past 4 GB (a block smaller than the
+// header, which the copy and zlib overrun) or of 2 GB or more (VC6's new returns null: the copy writes through it).
+std::optional<uint32_t> UncompressBlockSize(uint32_t uncompressedSize);
 
 // getRemoteData GOG 0x554400: g_dPlay's queue (no check: callers ask only with g_remoteOn).
 inline NetMsg* GetRemoteData(DPlayHeroes& dplay, uint8_t removeFromQueue) {

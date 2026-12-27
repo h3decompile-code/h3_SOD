@@ -12,6 +12,7 @@
 #include "app/net.h"
 #include "app/win.h"
 #include "app/win_wrappers.h"
+#include "h3/game/hero_state.h"
 
 namespace app {
 
@@ -19,9 +20,13 @@ using h3::ui::menu::LobbyMsg;
 using namespace h3::net;
 
 AppNetLobby::AppNetLobby(NetSession& n) : n_(n) {
+    // The transfer files are in the game's DATA folder, which the original always has; the player's folder gets it here
+    // (a guest that never saved a game could not take the host's).
+    CreateDirectoryA(n_.app.opt.userDir.c_str(), nullptr);
+    CreateDirectoryA((n_.app.opt.userDir + "\\DATA").c_str(), nullptr);
     chatHost.time = [this] { return Time(); };
-    chatHost.samplePlaying = [](uint32_t) { return false; };
-    chatHost.memorySample = [](int) { return 0u; };
+    chatHost.samplePlaying = [this](uint32_t h) { return n_.app.ChatSamplePlaying(h); };
+    chatHost.memorySample = [this](int sample) { return n_.app.ChatMemorySample(sample); };
     chatHost.turnClose = [](uint32_t) { return false; };
     chatHost.displayBlocked = [] { return false; };
 }
@@ -77,15 +82,8 @@ void AppNetLobby::CloseSessionToJoins() {
 uint32_t AppNetLobby::Time() { return n_.app.Time(); }
 
 // getGameVersion (see the header): GetModuleFileNameA's exe stands for App::opt.exePath here.
-const char* AppNetLobby::GameVersion() {
-    if (!gameVersionRead_) {
-        gameVersionRead_ = true;
-        FileVersionInfo info(n_.app.opt.exePath.c_str());
-        std::string productVersion;
-        gameVersion_ = info.GetVersionInfo("ProductVersion", &productVersion) ? productVersion.c_str() : "";
-    }
-    return gameVersion_.c_str();
-}
+const char* AppNetLobby::GameVersion() { return n_.app.GameVersion(); }
+void AppNetLobby::TakeNetRules(const std::vector<h3::save::SavedRule>& rules) { n_.app.SetNetRules(rules); }
 bool AppNetLobby::ReceiveSaveGame(int32_t fileSize, int32_t crc, int32_t from, uint8_t inGame, uint8_t isDiff) {
     return n_.ReceiveSaveGame(fileSize, crc, from, inGame, isDiff);
 }
@@ -110,7 +108,11 @@ void AppNetLobby::RemoteCleanup() { n_.RemoteCleanup(); }
 // --- SaveTransferHost ---
 
 int32_t AppNetLobby::AdvStatus() { return 0; }
-void AppNetLobby::BvMessage(const char* text) { n_.app.Log(std::string("net: ") + (text ? text : "")); }
+// advManager::bvMessage GOG 0x416210: the adventure screen's bottom view message (AUD-UI-13: was only logged).
+void AppNetLobby::BvMessage(const char* text) {
+    n_.app.Log(std::string("net: ") + (text ? text : ""));
+    if (n_.app.bvMessage) n_.app.bvMessage(text ? text : "");
+}
 void AppNetLobby::CompleteDraw(bool force) { n_.CompleteDraw(force); }
 bool AppNetLobby::SaveGame(const char* file, bool suffix, bool a, bool b, bool c) {
     return n_.app.WriteSavedGame(file, suffix, a, b, c);
@@ -185,6 +187,16 @@ void AppNetLobby::FileError(const char* name) {
     n_.ShutDown();
 }
 void AppNetLobby::CheckDoMain() { n_.Idle(false); }
+// The game's bytes past its player records (clearNetInfo on m_players[127], GF-IO-17): the heroes' records
+// (game +0x21620, 156 x 0x492) hold them.
+bool AppNetLobby::WriteGameBytes(uint32_t offset, const uint8_t* bytes, size_t n) {
+    std::vector<h3::game::HeroState>& heroes = n_.app.state.game.heroes;
+    if (heroes.empty()) return false;
+    for (size_t k = 0; k < n; ++k)
+        if (!h3::game::SetHeroRecordByte(heroes, heroes[0], int64_t(offset) + int64_t(k) - h3::game::kGameHeroes, bytes[k]))
+            return false;
+    return true;
+}
 void AppNetLobby::DestroyPlayer(uint32_t dpid) { n_.DestroyPlayer(dpid); }
 void AppNetLobby::HandlePlayerDrop(uint32_t dpid) { h3::net::HandlePlayerDrop(n_.st, n_, dpid); }
 void AppNetLobby::DPlayHandlePlayerDrop(uint32_t dpid) {

@@ -62,6 +62,7 @@ struct ImagePage {
     std::string text;
     std::vector<std::pair<int32_t, int32_t>> rewards;
     std::string sample;
+    int timeout = 0;  // extendedDialog's timeout (L2A-G2-2: doVictory's dialogtimeout)
 };
 std::vector<ImagePage> g_imagePages;
 std::string g_lastSample;
@@ -72,9 +73,10 @@ int __fastcall ResultsSample(const char* name, int, int) {
     g_lastSample = name ? name : "";
     return 0;
 }
-void __fastcall ResultsPage(const char* text, const void* rewards, int, int, int) {
+void __fastcall ResultsPage(const char* text, const void* rewards, int, int, int timeout) {
     ++g_pages;
     ImagePage page;
+    page.timeout = timeout;
     page.text = text ? text : "";
     const uint8_t* v = static_cast<const uint8_t*>(rewards);
     const uint8_t* first = reinterpret_cast<const uint8_t*>(uintptr_t(U32At(v + 4)));
@@ -85,6 +87,16 @@ void __fastcall ResultsPage(const char* text, const void* rewards, int, int, int
 }
 constexpr ref::Addr kGeneralTextPtr = {0x6a5dc4, 0};  // TTextResource* g_generalText: line pointers at +0x20
 constexpr ref::Addr kSpellTablePtr = {0x687fa8, 0};   // akSpellTraits (0x88 each, the name at +0x10)
+// L2A-G2-2: doVictory's g_dialogDeadline as the results window's doModal sees it, and GameTime::get (ENG 0x4f8970,
+// GOG 0x4f82e0) as a counter both sides read.
+constexpr ref::Addr kGameTimeGet = {0x4f8970, 0};
+int g_modals = 0;
+uint32_t g_modalDeadline = 0, g_victoryClock = 0;
+void __fastcall ResultsModal(void*, void*) {
+    ++g_modals;
+    g_modalDeadline = *At<uint32_t>(ref::Addr{0x6977d4, 0x6967f4});  // g_dialogDeadline
+}
+uint32_t __fastcall VictoryClock(void*, void*) { return g_victoryClock += 7; }
 constexpr ref::Addr kResultsCtor = {0x46fe20, 0};    // thiscall TCombatResultsWindow::(6 args)
 constexpr ref::Addr kResultsDtor = {0x4715c0, 0};    // thiscall TCombatResultsWindow::~()
 constexpr ref::Addr kDoModal = {0x4716c0, 0};        // thiscall TCombatResultsWindow::doModal()
@@ -155,7 +167,8 @@ TEST(Diff_CombatVictory) {
     const std::pair<ref::Addr, const void*> resultsStubs[] = {
         {kResultsCtor, reinterpret_cast<const void*>(&ResultsCtor)},
         {kResultsDtor, reinterpret_cast<const void*>(&ResultsStub0)},
-        {kDoModal, reinterpret_cast<const void*>(&ResultsStub0)},
+        {kDoModal, reinterpret_cast<const void*>(&ResultsModal)},
+        {kGameTimeGet, reinterpret_cast<const void*>(&VictoryClock)},
         {kStartMp3, reinterpret_cast<const void*>(&ResultsStub3)},
         {kLaunchSample, reinterpret_cast<const void*>(&ResultsSample)},
         {kExtendedDialog, reinterpret_cast<const void*>(&ResultsPage)},
@@ -164,6 +177,11 @@ TEST(Diff_CombatVictory) {
     for (const auto& st : resultsStubs)
         resultsPatches.push_back(std::make_unique<human_stand::EntryPatch>(st.first, st.second));
     int upgraded = 0, retreats = 0;
+    std::mt19937 deadlineR(0x477470);  // L2A-G2-2's flags
+    Counter deadlines;
+    int deadlineSet = 0, pageTimeouts = 0;
+    const int32_t remoteOnWas = ref::CurrentBuild() == ref::Build::Gog ? *reinterpret_cast<int32_t*>(uintptr_t(0x69954c)) : 0;
+    const int32_t controlWas = ref::CurrentBuild() == ref::Build::Gog ? *reinterpret_cast<int32_t*>(uintptr_t(0x697788)) : 0;
     for (int it = 0; it < test::Cases(3000); ++it) {
         World w;
         RandomWorld(r, s, w);
@@ -410,11 +428,36 @@ TEST(Diff_CombatVictory) {
         owned.players = &owners;
         owned.localPlayer = *localPos.p;
         in.owned = &owned;
+        // L2A-G2-2: g_goSolo, g_remoteOn (GOG 0x69954c) and g_thisNetGotAdventureControl (GOG 0x697788) at random
+        // (their own stream; the network pair on GOG only): doVictory's g_dialogDeadline and the pages' timeout.
+        const bool gog = ref::CurrentBuild() == ref::Build::Gog;
+        const uint8_t solo = uint8_t(deadlineR() % 2);
+        const int32_t remote = gog ? int32_t(deadlineR() % 2) : 0;
+        const int32_t control = gog ? int32_t(deadlineR() % 2) : 1;
+        *goSolo.p = solo;
+        if (gog) {
+            *reinterpret_cast<int32_t*>(uintptr_t(0x69954c)) = remote;
+            *reinterpret_cast<int32_t*>(uintptr_t(0x697788)) = control;
+        }
+        // A network battle of two humans is hidden only when both players' quick-combat words are on
+        // (combatManager::isQuickCombat GOG 0x46a4a0): the stand's battle is a quick combat.
+        if (remote && ours.b.notAi[0] && ours.b.notAi[1])
+            for (int k = 0; k < 2; ++k)
+                if (ours.b.playerIds[size_t(k)] >= 0 && ours.b.playerIds[size_t(k)] < 8)
+                    Put32(s.Game() + kPlayers + uint32_t(ours.b.playerIds[size_t(k)]) * kPlayerSize + 0xe4, 1);
+        ours.b.options.goSolo = solo;
+        ours.b.options.network = remote;
+        in.adventureControl = control != 0;
+        in.time = [] { return g_victoryClock += 7; };
+        const uint32_t clock0 = 0x10000u * uint32_t(it + 1);
+        g_victoryClock = clock0;
         const std::vector<uint8_t> snapshot = Snapshot(s);
         Seed(rng, r());
         const uint32_t state = rng.State();
         if (!CombatIsOver(ours.b)) continue;  // checkWin returns at once
         const std::optional<BattleResult> o = FinishBattle(ours.b, in, c);
+        const uint32_t ourClock = g_victoryClock;
+        g_victoryClock = clock0;
         if (!o) {
             ++refused;
             continue;
@@ -422,8 +465,25 @@ TEST(Diff_CombatVictory) {
         ref::CallCdecl<void>(ca::kSrand, state);
         g_pages = 0;
         g_imagePages.clear();
+        g_modals = 0;
+        g_modalDeadline = 0;
         uint8_t msg[0x20] = {};
         const int32_t i = ref::CallThis<int32_t>(kCheckWin, Vp(s.cm), Vp(msg));
+        {  // L2A-G2-2: the window's deadline, the pages' timeout, the clock reads, g_dialogDeadline cleared at the end
+            std::string dl;
+            const int ourModals = o->windowSide >= 0 ? 1 : 0;
+            if (g_modals != ourModals) dl += "windows " + Str(g_modals) + "/" + Str(ourModals) + " ";
+            if (g_modals && g_modalDeadline != o->dialogDeadline)
+                dl += "deadline " + Str(int64_t(g_modalDeadline) - clock0) + "/" + Str(int64_t(o->dialogDeadline) - clock0) + " ";
+            for (const ImagePage& page : g_imagePages)
+                if (page.timeout != o->dialogTimeout) dl += "page timeout " + Str(page.timeout) + "/" + Str(o->dialogTimeout) + " ";
+            if (g_victoryClock != ourClock) dl += "clock " + Str(g_victoryClock - clock0) + "/" + Str(ourClock - clock0) + " ";
+            if (*deadline.p != 0) dl += "g_dialogDeadline left " + Str(*deadline.p) + " ";
+            deadlines.Check(dl.empty(), "it " + Str(it) + " solo " + Str(solo) + " remote " + Str(remote) + " control " +
+                                            Str(control) + ": " + dl);
+            deadlineSet += g_modals && o->dialogDeadline != 0;
+            pageTimeouts += !g_imagePages.empty() && o->dialogTimeout != 0;
+        }
         pages.Check(g_pages == o->dialogPages, "it " + Str(it) + " pages " + Str(g_pages) + "/" + Str(o->dialogPages));
         // showEagleEye / showLootedArtifacts: each page's text, rewards and pickup sample.
         if (g_imagePages.size() == o->pages.size())
@@ -490,7 +550,14 @@ TEST(Diff_CombatVictory) {
     std::printf("  combination bits set by the loot: %d\n", combinationBits);
     std::printf("  local human winners %d (pages of spells and artifacts %d, %d with a text, %d full)\n", localWins,
                 localPages, pageTexts, fullPages);
-    for (const Counter* k : {&result, &world, &groups, &globals, &rngs, &pages}) CHECK_EQ(k->bad, 0);
+    if (ref::CurrentBuild() == ref::Build::Gog) {
+        *reinterpret_cast<int32_t*>(uintptr_t(0x69954c)) = remoteOnWas;
+        *reinterpret_cast<int32_t*>(uintptr_t(0x697788)) = controlWas;
+    }
+    std::printf("  L2A-G2-2: results windows with g_dialogDeadline set %d, pages with a timeout %d; equal %d of %d\n",
+                deadlineSet, pageTimeouts, deadlines.runs - deadlines.bad, deadlines.runs);
+    for (const Counter* k : {&result, &world, &groups, &globals, &rngs, &pages, &deadlines}) CHECK_EQ(k->bad, 0);
+    CHECK(deadlineSet > 0);
     CHECK(localWins > 0 && localPages > 0);
     CHECK(winners[0] > 0 && winners[1] > 0 && winners[2] > 0);
     CHECK(raised > 0 && levelUps > 0 && ownedLevelUps > 0 && looted > 0 && learned > 0 && retreats > 0);

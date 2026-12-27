@@ -29,6 +29,8 @@ public:
     };
     HallWindow(ScreenWorld& world, TownManagerState& town, int which);
     int WindowHandler(Message& msg) override;
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
     TownManagerState& town;
 };
 

@@ -27,12 +27,39 @@ constexpr ref::Addr kImageName = {0x514b70, 0x5147f0};      // thiscall TObjectT
 constexpr ref::Addr kAddItem = {0x55ddf0, 0x55db80};        // thiscall ResourceManager::AddItem(pair* out, value*)
 constexpr ref::Addr kNew = {0x617492, 0x616532};            // cdecl operator new(size)
 constexpr uint32_t kLists = 0xDC;                           // NewfullMap -> 232 x vector<CObjectType> (0x44)
+constexpr ref::Addr kImageInfos = {0x6abaf0, 0x6aab30};     // vector<TObjectType::_TImageInfo> (0x18), by image index
 }  // namespace lib
 
 // Our side of the TObjectType image registry: process-wide in the original, so one for all tests of this file.
 ObjectImageRegistry& Registry() {
     static ObjectImageRegistry r;
     return r;
+}
+
+// Our registry made the image's again (the image's names by index through TObjectType::getImageName, their .msk data
+// from the _TImageInfo vector): other tests in the same process number names in the image's registry too (map loads),
+// so a static copy of ours fell behind and every index after them differed (Diff_H3m_ObjectTypeTable "image index"
+// after other tests; alone it passed).
+void SyncRegistry() {
+    ObjectImageRegistry& r = Registry();
+    r = ObjectImageRegistry{};
+    const uint8_t* v = reinterpret_cast<const uint8_t*>(uintptr_t(uint32_t(lib::kImageInfos)));
+    const uint8_t* b = Ptr(v + 4);
+    const size_t n = b ? size_t(Ptr(v + 8) - b) / 0x18 : 0;
+    for (size_t i = 0; i < n; ++i) {
+        uint8_t rec[0x4C] = {};
+        const uint32_t index = uint32_t(i);
+        std::memcpy(rec, &index, 4);
+        const std::string name = VcStr(ref::CallThis<const uint8_t*>(lib::kImageName, static_cast<const void*>(rec)));
+        r.index.emplace(name, index);
+        r.names.push_back(name);
+        ObjectImageRegistry::Image im;
+        std::memcpy(&im.width, b + i * 0x18, 4);
+        std::memcpy(&im.height, b + i * 0x18 + 4, 4);
+        std::memcpy(&im.colors, b + i * 0x18 + 8, 8);
+        std::memcpy(&im.shadow, b + i * 0x18 + 0x10, 8);
+        r.images.push_back(im);
+    }
 }
 
 const uint8_t* ListBegin(const uint8_t* fm, size_t type) { return Ptr(fm + lib::kLists + 0x10 * type + 4); }
@@ -203,6 +230,7 @@ TEST(Diff_H3m_Library) {
     if (game.empty() || !std::filesystem::exists(game + "/Data")) SKIP("no game data");
     MapStand st(game);
     CHECK(st.Ready());
+    SyncRegistry();
     ref::CallFast<void>(t::kInitObjTypes);
     CHECK_EQ(int(ref::CallFast<uint8_t>(t::kInitAdvObjNames)), 1);
     CHECK(ref::HookImport("USER32.dll", "MessageBoxA", reinterpret_cast<const void*>(&RecordMessageBox)));
@@ -326,6 +354,7 @@ TEST(Diff_H3m_ObjectTypeTable) {
     if (game.empty() || !std::filesystem::exists(game + "/Data")) SKIP("no game data");
     MapStand st(game);
     CHECK(st.Ready());
+    SyncRegistry();
     std::mt19937 rng(321);
     const std::vector<std::string> names = {"AVWmon01.def", "avwmon01.DEF", "AVA0001.def", "AHplace.def", "nosuch.def",
                                             "noext", "a.b.c", "AVWmon01.def.x", "", "x.", ".msk", "default", "Avg2ele.def",

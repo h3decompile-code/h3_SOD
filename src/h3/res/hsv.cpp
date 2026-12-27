@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "h3/core/crt.h"
+#include "h3/res/pixel.h"
 
 namespace h3::res {
 
@@ -14,8 +15,8 @@ constexpr float kTwoThirds = 0.666666687f;  // 0x3f2aaaab (0x640374)
 constexpr double k2p31 = 2147483648.0;      // float 0x4f000000 (0x63ba10)
 
 // FLD float 1.5*2^52; FADD double x; FSTP double - the low word of the result.
-uint32_t RoundMagic(float x) {
-    const double d = 6755399441055744.0 + double(x);
+uint32_t RoundMagic(double x) {
+    const double d = 6755399441055744.0 + x;
     uint64_t bits;
     std::memcpy(&bits, &d, 8);
     return uint32_t(bits);
@@ -143,51 +144,118 @@ bool AdjustHsvPcx24(Pcx24& pic, int x, int y, int w, int h, const HsvAdjust& a) 
     return true;
 }
 
-bool AdjustHsv16(Palette16& pal, const PixelFormat& f, const HsvAdjust& a) {
+namespace {
+// HD.True32's own HSV code for the 32-bit tables (HD_TC2.dll 0x02006130 and 0x02006280): the original's formulas with
+// every intermediate value kept in double. Only what goes through memory is a float: the arguments, the results and
+// the hue the sector is taken of. With the hue just under a sector's edge that one rounds up and the fraction does not:
+// a colour whose red and blue are equal and the brightest loses its blue.
+void DeepRgbToHsv(uint32_t r, uint32_t g, uint32_t b, float& h, float& s, float& v) {
+    const uint32_t mx = std::max(std::max(r, g), b), mn = std::min(std::min(r, g), b);
+    constexpr double kSixth = 0.166666672f, kPer2p31 = 4.65661287e-10f;
+    v = float(double(mx) * kPer2p31);
+    s = mx ? float(double(mx - mn) / double(mx)) : 0.0f;
+    if (mx == mn) {
+        h = 0.0f;
+        return;
+    }
+    const double delta = double(mx - mn);
+    const double rc = double(mx - r) / delta, gc = double(mx - g) / delta, bc = double(mx - b) / delta;
+    if (r == mx) h = float((bc - gc) * kSixth);
+    else if (g == mx) h = float((rc - bc) * kSixth + double(kThird));
+    else h = float((gc - rc) * kSixth + double(kTwoThirds));
+    if (h < 0.0f) h = float(double(h) + 1.0);
+}
+
+// A sector outside 0..5: the channels stay.
+void DeepHsvToRgb(float h, float s, float v, uint32_t& r, uint32_t& g, uint32_t& b) {
+    const double vv = double(v) * k2p31;
+    if (s == 0.0f || s != s) {
+        r = g = b = RoundMagic(vv);
+        return;
+    }
+    const double hue6 = double(h) * 6.0, f = std::fmod(hue6, 1.0);
+    const uint32_t p = RoundMagic((1.0 - double(s)) * vv), q = RoundMagic((1.0 - f * double(s)) * vv);
+    const uint32_t t = RoundMagic((1.0 - (1.0 - f) * double(s)) * vv), top = RoundMagic(vv);
+    switch (uint32_t(Ftol(double(float(hue6))))) {
+    case 0: r = top; g = t; b = p; break;
+    case 1: r = q; g = top; b = p; break;
+    case 2: r = p; g = top; b = t; break;
+    case 3: r = p; g = q; b = top; break;
+    case 4: r = t; g = p; b = top; break;
+    case 5: r = top; g = p; b = q; break;
+    default: break;
+    }
+}
+
+// AdjustHue with one rounding to float, at the end.
+void DeepAdjustHue(float& h, const HsvAdjust& a) {
+    if (!(a.hueMix >= 0.0f)) return;
+    const double mix = a.hueMix, d = double(a.hueTarget) - double(h);
+    double hue = d * mix + double(h);
+    if (std::fabs(d) > 0.5) {
+        hue += d > 0.0 ? 1.0 - mix : mix;
+        if (hue >= 1.0) hue -= 1.0;
+    }
+    h = float(hue);
+}
+
+// The three TPalette16 adjustments share this walk: colours 10..255 of both tables, each channel spread to 31 bits,
+// adjusted, and cut back. The 16-bit table spreads by 0x7fffffff / mask; the deep one as the 24-bit palettes do
+// (HD.True32's functions), so it keeps what 565 would lose.
+template <class Adjust, class DeepAdjust>
+bool AdjustPalette(Palette16& pal, const PixelFormat& f, Adjust&& adjust, DeepAdjust&& deepAdjust) {
     if (!f.rMask || !f.gMask || !f.bMask) return false;
     const uint32_t kR = 0x7fffffffu / f.rMask, kG = 0x7fffffffu / f.gMask, kB = 0x7fffffffu / f.bMask;
-    for (int i = 10; i < 256; ++i) {
-        const uint32_t c = pal[size_t(i)];
+    for (size_t i = 10; i < 256; ++i) {
+        const uint32_t c = pal[i];
         uint32_t r = (c & f.rMask) * kR, g = (c & f.gMask) * kG, b = (c & f.bMask) * kB;
+        adjust(r, g, b);
+        pal[i] = uint16_t((b / kB) & f.bMask | (g / kG) & f.gMask | (r / kR) & f.rMask);
+        const uint32_t d = pal.deep[i];
+        r = Expand(uint8_t(d >> 16)), g = Expand(uint8_t(d >> 8)), b = Expand(uint8_t(d));
+        deepAdjust(r, g, b);
+        pal.deep[i] = DeepRgb(Shrink(r), Shrink(g), Shrink(b));
+    }
+    return true;
+}
+}  // namespace
+
+// TPalette16::AdjustHSV GOG 0x522b50
+bool AdjustHsv16(Palette16& pal, const PixelFormat& f, const HsvAdjust& a) {
+    return AdjustPalette(pal, f, [&](uint32_t& r, uint32_t& g, uint32_t& b) {
         float h, s, v;
         RgbToHsv(r, g, b, h, s, v);
         AdjustHue(h, a);
         s = Scale(s, a.satK, false);
         v = Scale(v, a.valK, true);
         HsvToRgb(h, s, v, r, g, b);
-        pal[size_t(i)] = uint16_t((b / kB) & f.bMask | (g / kG) & f.gMask | (r / kR) & f.rMask);
-    }
-    return true;
+    }, [&](uint32_t& r, uint32_t& g, uint32_t& b) {
+        float h, s, v;
+        DeepRgbToHsv(r, g, b, h, s, v);
+        DeepAdjustHue(h, a);
+        DeepHsvToRgb(h, Scale(s, a.satK, false), Scale(v, a.valK, true), r, g, b);
+    });
 }
 
 bool AdjustSaturation16(Palette16& pal, const PixelFormat& f, float amount) {
-    if (!f.rMask || !f.gMask || !f.bMask) return false;
-    const uint32_t kR = 0x7fffffffu / f.rMask, kG = 0x7fffffffu / f.gMask, kB = 0x7fffffffu / f.bMask;
-    for (int i = 10; i < 256; ++i) {
-        const uint32_t c = pal[size_t(i)];
-        uint32_t r = (c & f.rMask) * kR, g = (c & f.gMask) * kG, b = (c & f.bMask) * kB;
+    auto scaled = [&](float s) {
+        if (!(amount > 1.0f)) return float(double(s) * double(amount));  // FCOMP + TEST AH,0x41: at most 1 (or unordered)
+        return float(1.0 - (1.0 - double(s)) / double(amount));
+    };
+    return AdjustPalette(pal, f, [&](uint32_t& r, uint32_t& g, uint32_t& b) {
         float h, s, v;
         RgbToHsv(r, g, b, h, s, v);
-        if (!(amount > 1.0f))  // FCOMP + TEST AH,0x41: at most 1 (or unordered)
-            s = float(double(s) * double(amount));
-        else
-            s = float(1.0 - (1.0 - double(s)) / double(amount));
-        HsvToRgb(h, s, v, r, g, b);
-        pal[size_t(i)] = uint16_t((b / kB) & f.bMask | (g / kG) & f.gMask | (r / kR) & f.rMask);
-    }
-    return true;
+        HsvToRgb(h, scaled(s), v, r, g, b);
+    }, [&](uint32_t& r, uint32_t& g, uint32_t& b) {
+        float h, s, v;
+        DeepRgbToHsv(r, g, b, h, s, v);
+        DeepHsvToRgb(h, scaled(s), v, r, g, b);
+    });
 }
 
 bool Gray16(Palette16& pal, const PixelFormat& f) {
-    if (!f.rMask || !f.gMask || !f.bMask) return false;
-    const uint32_t kR = 0x7fffffffu / f.rMask, kG = 0x7fffffffu / f.gMask, kB = 0x7fffffffu / f.bMask;
-    for (int i = 10; i < 256; ++i) {
-        const uint32_t c = pal[size_t(i)];
-        const uint32_t r = (c & f.rMask) * kR, g = (c & f.gMask) * kG, b = (c & f.bMask) * kB;
-        const uint32_t gray = std::max(std::max(r, g), b);
-        pal[size_t(i)] = uint16_t((gray / kR) & f.rMask | (gray / kG) & f.gMask | (gray / kB) & f.bMask);
-    }
-    return true;
+    auto grey = [](uint32_t& r, uint32_t& g, uint32_t& b) { r = g = b = std::max(std::max(r, g), b); };
+    return AdjustPalette(pal, f, grey, grey);
 }
 
 }  // namespace h3::res

@@ -49,10 +49,10 @@ bool IsHumanTeam(int32_t team, const map::MapHeader& h, const map::NewMapPlayers
 // game::IntelligencePower.
 std::optional<int32_t> MaxSpellPoints(const game::HeroState& h, const game::HeroTables& t);
 
-// H3Hero::GetSpellPointsRestored: Mysticism's points (the Mysticism specialty: × (1 + 0.05·level), floats, + 1), plus 1,
-// 2, 3 for the charm of mana, talisman of mana and mystic orb of mana (worn, or worn as part of a combination). A
-// Mysticism level outside 0..3 reads the exe's window (levels->mysticism). nullopt: such a level without the window, a
-// hero id past the specialties.
+// hero::getMysticismBonus GOG 0x4e3f40 [H3Hero::GetSpellPointsRestored]: Mysticism's points (the Mysticism specialty:
+// × (1 + 0.05·level), floats, + 1), plus 1, 2, 3 for the charm of mana, talisman of mana and mystic orb of mana (worn,
+// or worn as part of a combination). A Mysticism level outside 0..3 reads the exe's window (levels->mysticism).
+// nullopt: such a level without the window, a hero id past the specialties.
 std::optional<int32_t> SpellPointsRestored(const game::HeroState& h, const game::HeroTables& t,
                                            const game::HeroLevelConstants* levels = nullptr);
 
@@ -66,7 +66,10 @@ struct NewDayContext {
     std::function<int()> perWeek, perMonth;
     // checkEndGame(0) 0x4f3370 after the "accumulate resources" victory is met; unset: kNotReproduced.
     std::function<int()> checkEndGame;
-    int32_t currentPlayer = 0;  // [0x69ccf4] (0x69bd18)
+    int32_t currentPlayer = 0;  // [0x69ccf4] (0x69bd18): g_netLocalGamePos (8 in nextPlayer's perDay)
+    // g_currentPlayer [0x69ccb0]'s player when it is not currentPlayer (nextPlayer's perDay: the player whose turn
+    // ended); -1: currentPlayer's record.
+    int32_t currentRecord = -1;
     bool activePlayer = false;  // [0x69ccfc] (0x69bd20) != NULL: that player's playerData
     bool replaying = false;     // [0x696a54] (0x695a74)
 };

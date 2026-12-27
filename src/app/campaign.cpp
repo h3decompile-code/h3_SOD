@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "app/app.h"
+#include "app/recorder.h"
 #include "app/av.h"
 #include "app/win.h"
 #include "h3/adv/ownership.h"
@@ -25,6 +26,7 @@
 #include "h3/ui/menu/custom_campaign.h"
 #include "h3/ui/menu/map_text_play.h"
 #include "h3/content/text.h"
+#include "h3/ui/screens/spellbook.h"
 
 namespace app {
 
@@ -56,6 +58,7 @@ bool App::LoadCampaignTables() {
     campaignTablesOk_ = data.Layout(ce) && h3::campaign::LoadCampaignConstants(data.exe, ce, campaignConstants) &&
                         data.Layout(be) && h3::ui::menu::LoadCampaignBriefTables(data.exe, be, briefTables);
     if (!campaignTablesOk_) Log("the campaign tables did not load");
+    else h3::ui::menu::SetCampaignRegionNames(briefTables, data.early.db.texts.campaign.scenarios);
     briefWorld.lobby = &lobbyWorld;
     briefWorld.host = this;
     briefWorld.campaign = &campaignState;
@@ -71,6 +74,9 @@ std::optional<h3::campaign::Campaign> App::LoadCampaignFile(const std::string& n
     ctx.constants = &campaignConstants;
     ctx.unnamedText = data.general.size() > 509 ? data.general[509] : "";
     ctx.header.oldFormatText = data.general.size() > 431 ? data.general[431] : "";
+    // The map headers are read into a local: the read header keeps the file's byte (GF-IO-15). not ported: the
+    // original then validates g_game's header; this path holds no game.
+    ctx.header.readsGameHeader = false;
     std::optional<h3::campaign::Campaign> c = h3::campaign::LoadCampaign(bytes, ctx);
     if (c && c->fileError != h3::campaign::kFileOk) return std::nullopt;
     return c;
@@ -83,7 +89,7 @@ std::string App::MapsFolder() const { return opt.mapsDir.empty() ? opt.gameDir +
 // CampaignHeaderStruct::load's source: maps\ of the game folder, else the LODs.
 std::vector<uint8_t> App::CampaignFile(const std::string& name) {
     std::vector<uint8_t> out;
-    if (FILE* f = std::fopen((MapsFolder() + "\\" + name).c_str(), "rb")) {
+    if (FILE* f = std::fopen(HdFile(MapsFolder() + "\\" + name).c_str(), "rb")) {
         std::fseek(f, 0, SEEK_END);
         out.resize(size_t(std::ftell(f)));
         std::fseek(f, 0, SEEK_SET);
@@ -101,6 +107,30 @@ std::optional<int> App::ScenarioCount(const char* file) {
     const std::optional<h3::campaign::Campaign> c = LoadCampaignFile(file, bytes);
     if (!c) return 0;  // the file did not load: the list stays empty
     return int(c->scenarios.size());
+}
+
+// The campaign window's previews (the playback host's part of h3/ui/menu/campaign_window's handler, openPreview and
+// destructor). Without the playback host nothing plays (the original's BinkManager with no Bink open).
+bool App::PreviewNeedsUpdate() { return av && av->PreviewNeedsUpdate(); }
+void App::PreviewRect(int& x, int& y, int& w, int& h) {
+    x = y = w = h = 0;
+    if (!av) return;
+    const h3::av::VideoState::Bink& b = av->PlayingBink();
+    x = b.x, y = b.y, w = b.w, h = b.h;
+}
+void App::PreviewPlay(int campaign) {
+    if (av && campaign >= 0 && size_t(campaign) < campaignPreviews_.size()) av->PreviewPlay(campaignPreviews_[size_t(campaign)]);
+}
+void App::PreviewPause() {
+    if (av) av->PreviewPause();
+}
+void App::PreviewKeep(int campaign) {
+    if (av && campaign >= 0 && size_t(campaign) < campaignPreviews_.size()) av->PreviewKeep(campaignPreviews_[size_t(campaign)]);
+}
+void App::PreviewsClose() {
+    constexpr size_t kClosedRows = 6;  // the destructor's loop bound
+    if (av)
+        for (size_t row = 0; row < kClosedRows; ++row) av->PreviewClose(campaignPreviews_[row]);
 }
 
 std::vector<std::string> App::CampaignFiles() {
@@ -131,10 +161,9 @@ std::optional<h3::ui::menu::CustomCampaignEntry> App::LoadCampaign(const std::st
 // CampaignHeaderStruct::startMusic GOG 0x488ee0: startMP3(g_campaignMusicTraits[music].m_name, 0, 1) (CmpMusic.txt; a
 // cue past its 49 lines reads the static buffer's neighbours in the original: refused here).
 void App::StartCampaignMusic(int music) {
-    if (!av) return Stub("startMP3 (campaign music " + std::to_string(music) + ")");
     const auto& names = data.early.db.texts.campaign.music;
     if (music < 0 || size_t(music) >= names.size()) return Log("campaign music " + std::to_string(music) + " past CmpMusic.txt");
-    av->StartMp3(names[size_t(music)].c_str(), 0, true);
+    SoundStartMp3(names[size_t(music)].c_str(), 0, true);
 }
 // CampaignHeaderStruct::playScenarioText(scenario, prologue) for the briefing (its video button and the scenario's
 // start): stopAllSamples(1), then MapTextStruct::play of the scenario's prologue when it has one.
@@ -168,13 +197,13 @@ void App::PlayCampaignText(const h3::campaign::MapText& t) {
         // manager's memorySample / getSampleInfo (0) / stopSample ignore. So play takes its speech arm (speechEnd set,
         // speechDone once the music started) and never its no-speech arm, whose speechEnd is the stack's garbage.
         void* GetSample(const char* name) override {
-            static char noDeviceSample;
             if (app.av) return app.av->GetSample(name);
-            return &noDeviceSample;
+            // A sample of the name without its data (a host effect's record names it; nothing plays it).
+            noDeviceSamples.push_back(std::make_unique<h3::res::SampleResource>(name ? name : ""));
+            return noDeviceSamples.back().get();
         }
-        void MemorySample(void* s) override {
-            if (app.av) app.av->MemorySample(static_cast<h3::res::SampleResource*>(s));
-        }
+        void MemorySample(void* s) override { app.SoundMemorySample(static_cast<h3::res::SampleResource*>(s)); }
+        std::vector<std::unique_ptr<h3::res::SampleResource>> noDeviceSamples;
         int32_t SampleStatus(void* s) override {
             return app.av ? app.av->SampleInfo(static_cast<h3::res::SampleResource*>(s)->hsample, 4) : 0;
         }
@@ -185,9 +214,7 @@ void App::PlayCampaignText(const h3::campaign::MapText& t) {
             if (app.av) app.av->DisposeSample(static_cast<h3::res::SampleResource*>(s));
         }
         int32_t StreamStatus() override { return app.av ? app.av->StreamStatus() : 0; }
-        void StartMp3(const char* name) override {
-            if (app.av) app.av->StartMp3(name, 0, true);
-        }
+        void StartMp3(const char* name) override { app.SoundStartMp3(name, 0, true); }
     } host(*this);
     h3::ui::menu::MapTextPlayState st;
     st.musicVolume = &data.early.startup.prefs.config.musicVolume;
@@ -202,10 +229,7 @@ void App::PlayCampaignText(const h3::campaign::MapText& t) {
     }
     if (!h3::ui::menu::PlayMapText(menuWorld, host, st, t)) Log("MapTextStruct::play not reproduced");
 }
-void App::StopMusic() {
-    if (av) return av->StopMp3();
-    Stub("stopMP3");
-}
+void App::StopMusic() { SoundStopMp3(); }
 // The in-game briefing's music volume (g_config.m_musicVolume halved while it shows) and its end's terrain music
 // (soundManager::switchAmbientMusic of g_terrainMusicIds[m_lastTerrain]); stopAllSamples(1) around the prologue.
 int App::MusicVolume() { return av ? data.early.startup.prefs.config.musicVolume : 0; }
@@ -213,11 +237,10 @@ void App::SetMusicVolume(int volume) {
     if (av) data.early.startup.prefs.config.musicVolume = volume;
 }
 void App::SwitchAmbientMusic() {
-    if (av) av->AdjustTerrainMusic();
+    const int32_t t = advLastTerrain ? advLastTerrain() : 0;
+    if (const std::optional<uint8_t> id = h3::av::TerrainMusicAt(t)) SoundSwitchAmbientMusic(*id);
 }
-void App::StopAllSamples() {
-    if (av) av->StopAllSamples(true);
-}
+void App::StopAllSamples() { SoundStopAllSamples(true); }
 
 // game::resetGame GOG 0x4cecb0: the players reset, a new setup from the scenario's header (setupOrigData,
 // initNewGame).
@@ -247,7 +270,7 @@ bool App::ResetGame(int difficulty, int scenario, const h3::map::MapHeader* head
     lobby.startingHeroOverrides.fill(-1);  // setupOrigData's memset(g_startingHeroOverrides GOG 0x69fb24, -1)
     const bool ok = h3::ui::menu::InitNewGame(lobbyWorld, difficulty, scenario, header);
     turnDuration.Clear();  // CTurnDuration::clear GOG 0x557d60
-    // not ported: TSpellbookWindow::reset (the spellbook window's remembered page, UI only).
+    h3::ui::screens::ResetSpellbookMemory(world.spellbook);  // TSpellbookWindow::reset GOG 0x59ba80
     g.visits.keymasters = {};  // memset(borderTentVisitFlags)
     return ok;
 }
@@ -367,7 +390,14 @@ h3::ui::menu::SetupOptions App::GameSetup() const {
 // resetGame(difficulty, 0, 0), then each player's alignment (when the map allows it), starting hero and bonus, name,
 // local and human flags back, setupFirstPlayer (RunAdventure's) and newMap of the setup's file with the starting
 // heroes.
+// drawing only: Bitmap16Bit::GetMap GOG 0x4efff0, Bitmap16Bit::Draw GOG 0x4f0010 and CSprite::Draw GOG 0x4f0050 -
+// kb.obj's COMDAT copies oldmain draws with (the screens' drawing, h3/ui).
+// ui only: oldmain's window arms are App's menu loop, not this one: TCampaignWindow GOG 0x45ea40, ~TCampaignWindow
+// ui only: GOG 0x45f210, TCampaignWindow::doModal GOG 0x45f2c0, TSingleSelectionWindow GOG 0x579960,
+// ui only: ~TSingleSelectionWindow GOG 0x583b40, TSingleSelectionWindow::doModal GOG 0x584bf0, drawProgressCount GOG 0x4ed230.
 bool App::RestartGame() {
+    // not needed: playerData::init GOG 0x4b9e20 — oldmain's loop at the program's start, before any game; every way
+    // into a game (the lobby's constructor, the campaign brief, App::ResetGame here) inits the records again first.
     namespace setup = h3::ui::menu::setup;
     namespace hdr = h3::ui::menu::hdr;
     h3::map::NewMapGame& g = state.game;
@@ -383,7 +413,9 @@ bool App::RestartGame() {
             Log("restart: initNewGame not reproduced");
         // CampaignHeaderStruct(getCampaignFileName()).load(), then SCampaign::applyBriefingChoice GOG 0x48b2e0 with the
         // remembered choice: the option's player human and local (g_localGamePos), setupFirstPlayer and
-        // CampaignHeaderStruct::startScenario GOG 0x4894e0 (ScenarioStruct::startScenario: App::StartScenario).
+        // CampaignHeaderStruct::startScenario (ScenarioStruct::startScenario: App::StartScenario).
+        // Inlined here: TCampaignBrief::CampaignHeaderStruct::startScenario GOG 0x4894e0 (m_scenarios[which]->startScenario)
+        // covers: TCampaignBrief::CampaignHeaderStruct::CampaignHeaderStruct GOG 0x4885d0 via LoadCampaignFile -> LoadCampaign -> Campaign::Campaign
         std::vector<uint8_t> bytes;
         const std::optional<h3::campaign::Campaign> c = LoadCampaignFile(campaignState.fileName, bytes);
         const int choice = campaignState.briefingChoice, currentMap = campaignState.currentMap;
@@ -420,7 +452,15 @@ bool App::RestartGame() {
             h3::ui::menu::SetSetupI32(lobby.setup, setup::kAlignment + 4 * size_t(j), alignment[size_t(j)]);
             lobby.startingHeroOverrides[size_t(j)] = h3::ui::menu::SetupI32(lobby.setup, setup::kStartingHero + 4 * size_t(j));
         }
-        g.players[size_t(j)].name = saved[size_t(j)].name;  // strcpy(m_name)
+        // strcpy(m_name, playerSave[j].m_name) (GOG 0x4ef618..0x4ef64c, DI-Q8-10): up to and including the NUL; the
+        // bytes after it keep what resetGame wrote. A saved name without a NUL in its 21 bytes runs on into the record.
+        const auto& from = saved[size_t(j)].name;
+        const size_t len = strnlen(from.data(), from.size());
+        if (len == from.size()) {
+            Log("restart: a player name without a terminator (strcpy past the field)");
+            return false;
+        }
+        std::memcpy(g.players[size_t(j)].name.data(), from.data(), len + 1);
         world.playerIsLocal[size_t(j)] = savedLocal[size_t(j)];
         state.rest.players[size_t(j)].raw[0xe1] = savedLocal[size_t(j)];
         g.players[size_t(j)].human = saved[size_t(j)].human;
@@ -433,12 +473,13 @@ bool App::RestartGame() {
     return gameReady;
 }
 
-// ScenarioStruct::startScenario: the option's player human and local, its starting hero, setupFirstPlayer, then
-// newMap over the scenario's map with the campaign's callbacks (doPreLoadCustomization, placeCrossoverHeroes,
-// giveCrossoverArtifacts).
+// TCampaignBrief::ScenarioStruct::startScenario GOG 0x4884c0: the option's player human and local, its starting hero,
+// setupFirstPlayer, then newMap over the scenario's map with the campaign's callbacks (doPreLoadCustomization,
+// placeCrossoverHeroes, giveCrossoverArtifacts).
 void App::StartScenario(const h3::campaign::Campaign& c, const std::vector<uint8_t>& file, int scenario, int choice) {
     h3::map::NewMapGame& g = state.game;
     gameReady = false;
+    ModsBeforeGame();
     campaignScenario_ = c.scenarios[size_t(scenario)];
     h3::campaign::Scenario& sc = campaignScenario_;
     const std::optional<int32_t> pos = h3::campaign::OptionPlayer(sc.options, choice);
@@ -452,7 +493,7 @@ void App::StartScenario(const h3::campaign::Campaign& c, const std::vector<uint8
     faces.fill(-1);
     if (const std::optional<int32_t> hero = h3::campaign::OptionStartingHeroId(sc.options, choice))
         faces[size_t(*pos)] = *hero;
-    // game::setupFirstPlayer.
+    // Inlined here: game::setupFirstPlayer GOG 0x4c0630
     int start = 0;
     while (start < 8 && !g.players[size_t(start)].human) ++start;
     lobby.netLocalGamePos = lobby.currentPlayer = lobby.playerTurn = start;
@@ -466,6 +507,7 @@ void App::StartScenario(const h3::campaign::Campaign& c, const std::vector<uint8
         return;
     }
     h3::campaign::GzInflateBuf f(file.data() + sc.offset, file.size() - size_t(sc.offset));
+    // Inlined here: TGzInflateBuf::~TGzInflateBuf GOG 0x4d6820 (f's scope end).
     // The setup options the briefing left are the game's (game::m_setup), with setupOrigData's rest and the lobby's
     // globals newMap reads (as App::NewMap gives them).
     h3::play::SetSetupOptions(state, lobby.setup);
@@ -499,7 +541,13 @@ void App::StartScenario(const h3::campaign::Campaign& c, const std::vector<uint8
     stc.tables = &data.heroTables;
     stc.resourceMode = 3;
     h3::campaign::WireNewMapCampaign(ctx, g, sc, campaignState, stc, bc);
-    const int r = h3::map::NewMap(f, &faces, -1, g, ctx);
+    int r = 0;
+    {
+        // ADV-F10a: the appends past a list (newMap's and the campaign's placement) over the records the briefing's
+        // playerData::init left in state.rest.
+        const h3::play::ScopedStateRecords records(state);
+        r = h3::map::NewMap(f, &faces, -1, g, ctx);
+    }
     if (r == 0 && f.Refused()) {
         Log("newMap (campaign): the inflater's TDataError or endless read is not reproduced");
         return;
@@ -512,11 +560,20 @@ void App::StartScenario(const h3::campaign::Campaign& c, const std::vector<uint8
         RunNormalDialog(a);
         return;
     }
+    // GF-IO-26: newMap's records past m_eventRecords' poisoned block (see App::NewMapWith).
+    if (h3::play::NewMapRecords(state) != 0) {
+        Log("newMap (campaign) not reproduced: its records pushed past m_eventRecords' poisoned block");
+        h3::ui::screens::NormalDialogArgs a;
+        a.text = h3::content::CoreGameText("newGame.campaignNotSupported", {{"step", "clearEventRecords' block"}});
+        RunNormalDialog(a);
+        return;
+    }
     h3::play::ResetObjectExtras(state);
     SyncCampaignRecord();
     loadedGame = false;
     gameReady = true;
     ++gamesMade;
+    RecordNewGame();
     Log("newMap: campaign " + campaignState.fileName + " scenario " + std::to_string(scenario) + " (" +
         std::to_string(g.map.map.objects.objects.size()) + " objects)");
 }
@@ -526,6 +583,8 @@ constexpr uint32_t kGetPlayerNameEng = 0x4ce820;
 
 // doCampaignWindow(newGame, set): the campaign window, then the briefing; a cancelled briefing goes back to the
 // campaigns. 1: a scenario was started.
+// ui only: TCustomCampaignWindow::TCustomCampaignWindow GOG 0x4827b0 and ~TCustomCampaignWindow GOG 0x482f10 are
+// ui::menu's CampaignWindow below.
 int App::DoCampaignWindow(bool newGame, int set) {
     lobby.inCampaign = true;
     state.game.campaign = true;  // g_inCampaign is one global: the game model's flag follows it
@@ -553,8 +612,8 @@ int App::DoCampaignWindow(bool newGame, int set) {
 }
 
 // doCampaignWindow 0x4f00a0: the set chooser until a campaign starts or Exit. Each round ends with the video resumed
-// and restarted and g_gameSelectBack drawn again (the first draw is the caller's: DoNewGame).
-// not ported (the host's): videoRestart GOG 0x5972c0 (no video is played).
+// and restarted (videoResume GOG 0x597850, videoRestart GOG 0x597900: asm 0x4f03ff / 0x4f0404) and g_gameSelectBack
+// drawn again (the first draw is the caller's: DoNewGame).
 int App::DoCampaignWindow(const std::function<void()>& drawGameSelectBack) {
     for (;;) {
         bool exitCampaigns = false;
@@ -595,6 +654,8 @@ int App::DoCampaignWindow(const std::function<void()>& drawGameSelectBack) {
         default: break;
         }
         VideoResume();
+        VideoRestart();
+        // ui only: Bitmap16Bit::Draw GOG 0x44e2b0 (g_gameSelectBack: the caller's drawGameSelectBack)
         drawGameSelectBack();
         if (exitCampaigns) return 0;
     }
@@ -607,6 +668,7 @@ void App::ShowCongrats(int hsType) {
     const h3::map::NewMapGame& g = state.game;
     int baseScore = 0, score = 0, days = 0, rating = 100;
     std::string land;
+    wm->HdFrame(true);  // HD.UI.HiRezCore: HiHook 0x4f45f0 (HD_SOD 0x01013990): the screen black with HD's frame first
     HidePointer();
     wm->colorCyclingOn = 0;
     if (hsType == 1) {
@@ -622,14 +684,14 @@ void App::ShowCongrats(int hsType) {
         sg.localGamePos = lobby.localGamePos;
         sg.netLocalGamePos = lobby.netLocalGamePos;
         sg.normalVictory = state.normalVictory;
-        // partial: g_grailOwner GOG 0x69950c - the game state does not keep it past the turn (EndGameState): -1.
+        sg.grailOwner = h3::play::GrailOwner(state);  // g_grailOwner GOG 0x69950c (GF-VIC-01)
         const std::optional<int16_t> base = h3::campaign::BaseMapScore(sg);
         const std::optional<int16_t> s = h3::campaign::MapScore(sg, scoreConstants);
         baseScore = base ? *base : 0;
         score = s ? *s : 0;
         days = h3::campaign::CurrentTurn(sg);
-        const int d = sg.difficulty >= 0 && sg.difficulty < 5 ? sg.difficulty : 0;
-        rating = int(scoreConstants.difficultyFactors[size_t(d)] * 100.0f);
+        const std::optional<int32_t> r = h3::campaign::DifficultyRating(sg.difficulty, scoreConstants);
+        rating = r ? *r : 0;  // nullopt only without the exe data around the table (as MapScore)
         land = g.map.header.name;
     } else {
         score = h3::campaign::CampaignScore(campaignState.results);
@@ -637,8 +699,8 @@ void App::ShowCongrats(int hsType) {
         days = h3::campaign::CampaignTotalTime(campaignState.results);
         std::vector<uint8_t> bytes;
         const std::optional<h3::campaign::Campaign> c = LoadCampaignFile(campaignState.fileName, bytes);
-        // getCampaignName GOG 0x45bc10: load's result is not checked - a file that does not load gives the
-        // header's empty name (Diff_MainMenuCampaignName).
+        // Inlined here: getCampaignName GOG 0x45bc10: load's result is not checked - a file that does not load
+        // gives the header's empty name (Diff_MainMenuCampaignName).
         land = c && c->fileError == h3::campaign::kFileOk ? c->name : std::string();
     }
     // The rank: getArmyName(getMonType(score, hsType), 1), or the cheater's text; its first letter capitalized.
@@ -664,14 +726,23 @@ void App::ShowCongrats(int hsType) {
     add.gameCheater = state.rest.cheater == 1;  // g_game->m_isCheater == 1
     add.campaignCheater = campaignState.isCheater != 0;
     // The name dialog's default: g_game->getLocalPlayer()->getName() (playerData::getName GOG 0x4badb0: a human still
-    // named "Player" takes its colour's name - in the game too).
-    const int local = lobby.localGamePos >= 0 && lobby.localGamePos < 8 ? lobby.localGamePos : 0;
+    // named "Player" takes its colour's name - in the game too). getLocalPlayer: hot seat takes the net seat when
+    // human, else the last human (L2B-D02).
     {
         h3::game::VictoryContext vc;
         vc.general = &data.general;
         for (int k = 0; k < 8; ++k) vc.playerColors[size_t(k)] = ColorName(k);
         vc.emptyPlayerName = data.exe.CString(data.exe.U32(data.Address(kGetPlayerNameEng) + 0x5f));
-        add.playerName = h3::game::PlayerDataName(state.game.players[size_t(local)], vc);
+        vc.mpProtocol = lobby.netProtocol;
+        vc.localGamePos = lobby.localGamePos;
+        h3::adv::OwnershipContext own;
+        own.localPlayer = lobby.netLocalGamePos;
+        vc.own = &own;
+        // Inlined here: game::getLocalPlayer GOG 0x4ce9b0.
+        // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (h3::game::LocalPlayerName).
+        const std::optional<std::string> name = h3::game::LocalPlayerName(state.game, vc);
+        if (name) add.playerName = *name;
+        else Log("showCongrats: g_localGamePos outside the players (the original reads past m_players)");
     }
     h3::ui::menu::AddScoreToHighScore(highScoreWorld, add);
     ShowPointer(false);
@@ -696,15 +767,18 @@ void App::CongratsWait(const std::string& rank, int base, int score, int days) {
 // lostGame GOG 0x4ee2b0: the defeat video (34) with "UltimateLose", the wait (h3::ui::menu::LostGameWait: a click or a
 // key; the video is not played: at once), the video's close, the fade, then the music's end unless the player ended it.
 void App::LostGame() {
+    const h3::ui::WindowManager::CentredScope centred(*wm);
+    // HD.UI.HiRezCore: HiHook 0x4ee940 (HD_SOD 0x010137f0): the screen black with HD's frame first; the patch 0x4ee984
+    // makes the three pauses 0 ms long.
+    constexpr DWORD kPause = 500;
+    const bool hdFrame = wm->HdFrame(true);
     VideoOpen(34, 0, 0, 0, 0, 0, 1, 1);
+    SoundStartMp3("UltimateLose", 1, true);  // soundManager::startMP3 GOG 0x59acb0 (played once)
     if (av) {
-        av->StartMp3("UltimateLose", 1, true);  // soundManager::startMP3 GOG 0x59acb0 (played once)
         for (int i = 0; i < 3; ++i) {
-            Sleep(500);
+            Sleep(hdFrame ? 0 : kPause);
             av->ServiceSounds();
         }
-    } else {
-        Stub("startMP3 UltimateLose");
     }
     const bool done = h3::ui::menu::LostGameWait(menuWorld, data.early.startup.prefs.firstTimeThrough != 0);
     VideoClose();
@@ -714,9 +788,14 @@ void App::LostGame() {
 }
 
 // SCampaign::getCurrentScenario()->m_completed: the campaign's current scenario was scored (a won scenario's save).
-bool App::CampaignMapScored() const {
-    return campaignState.currentMap >= 0 && size_t(campaignState.currentMap) < campaignState.results.size() &&
-           campaignState.results[size_t(campaignState.currentMap)].completed;
+// The original reads m_mapScores[m_currentMap] unchecked (oldmain's runGame, the save window's Back): a current map
+// outside the scores (a hacked save) reads past the vector, which is not modelled: logged as a refusal, false.
+bool App::CampaignMapScored() {
+    const std::optional<bool> completed = h3::campaign::CurrentScenarioCompleted(campaignState);
+    if (!completed)
+        Log("getCurrentScenario not reproduced: the current map " + std::to_string(int(campaignState.currentMap)) +
+            " is outside the " + std::to_string(campaignState.results.size()) + " map scores");
+    return completed.value_or(false);
 }
 
 // oldmain's end of a game (kb.cpp, inlined into oldmain 0x4ee3e0), after the adventure's loop or for a scenario scored
@@ -730,6 +809,7 @@ bool App::EndOfGame(bool campaignScored) {
     constexpr int kScored = 2;  // g_gameResultCampaignMapScored
     constexpr int kCampaign3 = 3, kCampaign18 = 18, kLastCampaign = 20;  // g_campaignOrdinal03, 18, Last
     if (!campaignScored && !state.gameOver) return false;
+    ++gamesEnded;
     RemoteCleanupLocal();  // remoteCleanup GOG 0x5544b0 (its local part)
     lobby.completeDrawEnabled = 1;
     SetPointer(0, 0);
@@ -744,11 +824,8 @@ bool App::EndOfGame(bool campaignScored) {
             state.gameOver = 0;
             return false;
         }
-        const auto complete = [&] {  // SCampaign::campaignComplete
-            bool all = !campaignState.results.empty();
-            for (const auto& res : campaignState.results) all = all && res.completed;
-            return all;
-        };
+        // SCampaign::campaignComplete GOG 0x4897d0: true when no map score is incomplete (also with no scores).
+        const auto complete = [&] { return h3::campaign::CampaignComplete(campaignState); };
         if (state.defeatedAllPlayers != kScored) {
             // CampaignHeaderStruct::load, completeCurrentMap over the game the scenario left.
             const h3::map::NewMapGame& g = state.game;
@@ -819,6 +896,10 @@ bool App::EndOfGame(bool campaignScored) {
                 state.gameOver = 0;
                 return true;  // g_runStartEventsOnEntry = 1; goto runGame
             }
+            // `cmp [esi+4],0x14; jz 0x4eff2b` and the window's cancel (0x4efacd): straight to the common end - this
+            // branch never tests the stale dialogReturn (only the scored and briefing branches do, 0x4efc2e).
+            state.gameOver = 0;
+            return false;
         } else if (state.defeatedAllPlayers == kScored && complete()) {
             if (cur != kLastCampaign) DoCampaignWindow(false, nextCampaign);
         } else {

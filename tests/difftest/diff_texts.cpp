@@ -22,6 +22,10 @@ using h3::game::TextFileId;
 using h3::game::TextInit;
 using h3::game::TextTableId;
 
+namespace difftexts {
+void RestoreImageTexts(const ExeImage& exe);  // diff_early_setup.cpp: the image's text tables as a fresh image holds them
+}
+
 namespace {
 bool Eng() { return ref::CurrentBuild() != ref::Build::Rus; }
 uint32_t U32(uint32_t va) {
@@ -378,6 +382,7 @@ TEST(Diff_Texts) {
                 c.texts.highScores.scenario[0].name, c.texts.highScores.scenario[0].score);
 
     for (const char* k : keys) RefPurge(k);  // the following tests start with a clean image cache
+    difftexts::RestoreImageTexts(c.exe);       // and the text tables point into none of the freed files
     const uint32_t zero = 0;
     std::memcpy(reinterpret_cast<void*>(uintptr_t(uint32_t(a::kHighScoreMgr))), &zero, 4);
     CHECK_EQ(c.bad, 0);
@@ -584,6 +589,7 @@ TEST(Diff_Texts_Damaged) {
         }
     }
     RemoveDirectoryA(dir.c_str());
+    difftexts::RestoreImageTexts(c.exe);  // the files were purged: no text table points into them
     if (hadPath)
         ref::CallFast<void>(kSetPath, oldPath.c_str());
     else

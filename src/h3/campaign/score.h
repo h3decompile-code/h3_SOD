@@ -26,8 +26,18 @@ struct ScoreExeData {
     uint32_t creatureTable = 0x67f1fc;      // i16[118][2] g_highScoreCreatureTable: (score limit, creature)
     static ScoreExeData Rus();
 };
+// DI-Q7-10: getMapScore and showCongrats index the factor table with the setup's signed difficulty byte unchecked.
+// The dwords a byte reaches (index -128..127, 512 bytes on either side) lie in the exe's .data, among constants: GOG
+// 0x67f358..0x67f757 holds the high-score creature tables, string literals, g_defaultGameContext (3) and
+// g_townBuildingSpriteNames (pointers). The only dwords written at run time, g_highMemBuffer (index 6: 5 in the file,
+// 8000 after oldmain's checkMem) and g_colorCyclingEnabled (index 7: 1 or 0), are denormal floats either way, so
+// both products truncate to 0 whichever value the game holds: the exe file's bytes stand for the running game's.
+constexpr int kDifficultyWindow = 256, kDifficultyWindowZero = 128;  // a signed byte: index = difficulty + 128
+
 struct ScoreConstants {
     std::array<float, kDifficultyCount> difficultyFactors{};
+    std::array<float, kDifficultyWindow> difficultyWindow{};  // the dwords at the table + 4 * (-128..127)
+    bool hasDifficultyWindow = false;  // false: the exe has no data around the table (out-of-range refused)
     std::array<std::array<int16_t, 2>, kScoreCreatureRows> creatureTable{};
 };
 bool LoadScoreConstants(const res::ExeImage& exe, const ScoreExeData& d, ScoreConstants& out);
@@ -60,6 +70,15 @@ std::optional<int16_t> BaseMapScore(const ScoreGame& g);
 // game::getMapScore GOG 0x4f3eb0: ftol(float(base) * factor[difficulty]) in 16 bits (the x87 product, not rounded to a
 // float). nullopt: as BaseMapScore, or a difficulty outside 0..4.
 std::optional<int16_t> MapScore(const ScoreGame& g, const ScoreConstants& k);
+
+// The factor the original reads for a difficulty byte: the table for 0..4, the exe's dwords around it otherwise
+// (ScoreConstants::difficultyWindow); nullopt outside a signed byte or without the window.
+std::optional<float> DifficultyFactor(int32_t difficulty, const ScoreConstants& k);
+
+// showCongrats' rating of a scenario (GOG 0x4f4085..0x4f40a6): _ftol(fld float factor[difficulty]; fmul float 100.0f),
+// the x87 product unrounded (Hard: 1.2999999523 * 100 = 129.99999523 gives 129, a float product 130). A hacked
+// difficulty byte reads the exe's dwords around the table (DifficultyFactor); nullopt where DifficultyFactor is.
+std::optional<int32_t> DifficultyRating(int32_t difficulty, const ScoreConstants& k);
 
 // highScoreManager::getMonType GOG 0x4e9830 (score, type) (__fastcall): a scenario score (type 1) as it is, a campaign
 // score (type 0) divided by 5; the first table row whose limit is not below it gives the creature. nullopt: the search

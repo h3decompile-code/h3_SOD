@@ -5,7 +5,7 @@
 
 namespace h3::map {
 
-int ReadTownTimedEvent(MapFile& f, TownTimedEvent& e, int32_t version, bool* complete) {
+int ReadTownTimedEvent(MapFile& f, TownTimedEvent& e, int32_t version, bool* complete, uint32_t filePointer) {
     if (complete) *complete = false;
     std::string name;
     bool undefined = false;
@@ -20,8 +20,11 @@ int ReadTownTimedEvent(MapFile& f, TownTimedEvent& e, int32_t version, bool* com
     if (r < 0) return kNotReproduced;
     if (r < 1) return -1;
     if (version >= kVersionSoD) {
-        uint8_t b = 0;
-        if (f.Read(&b, 1) != 1) return kNotReproduced;  // not checked: the byte of the file pointer would remain
+        // TTimedEvent::Read GOG 0x4fc25f..0x4fc27d: readValue into [EBP+0xb], the top byte of the file argument, not
+        // checked; a short read leaves that byte (the next checked read then fails).
+        constexpr int kTopByteShift = 24;
+        uint8_t b = uint8_t(filePointer >> kTopByteShift);
+        f.Read(&b, 1);
         e.humans = b != 0;
     } else {
         e.humans = 1;

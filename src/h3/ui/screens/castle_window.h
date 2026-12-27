@@ -33,6 +33,8 @@ public:
     };
     CastleWindow(ScreenWorld& world, TownManagerState& town, const town::RecruitWorld& rw);
     int WindowHandler(Message& msg) override;
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
 
     TownManagerState& town;
     town::RecruitWorld rw;

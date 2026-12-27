@@ -6,6 +6,7 @@
 #include "difftest/human_stand.h"
 #include "h3/combat/human.h"
 #include "h3/combat/siege.h"
+#include "h3/mod/options.h"
 #include "h3/ui/combat/spell_hints.h"
 
 using namespace combat_stand;
@@ -51,9 +52,12 @@ TEST(Diff_CombatHuman_Commands) {
 
     std::mt19937 r(9091);
     std::mt19937 rc(9092);  // the catapult cases
+    std::mt19937 re(9093);  // the two-hex stack at the grid's ends
+    std::mt19937 rt(9094);  // the arrow towers
     h3::Random rng;
     Counter computer, grid, world, rngs, dialogs;
-    int refused = 0, clicks = 0, again = 0, buttons = 0, placements = 0, sieges = 0;
+    int refused = 0, clicks = 0, again = 0, buttons = 0, placements = 0, sieges = 0, edges = 0, edgeRefused = 0;
+    int towers = 0, towersRefused = 0;
     int commands[23] = {}, actions[13] = {}, pressed[8] = {};
     for (int it = 0; it < test::Cases(2400); ++it) {
         World w;
@@ -122,6 +126,51 @@ TEST(Diff_CombatHuman_Commands) {
             cs.info = s.stats[size_t(cs.type)];
             b.tacticsPhase = uint8_t(rc() % 8 == 0);
         }
+        // An arrow tower a human shoots with (the defender's hero has Ballistics): it stands off the field, and the
+        // mouse on an empty cell asks for its walk (searchArray::setMoat writes past its 187 bytes there).
+        const bool towerCase = f.siege && cur.side == 1 && rt() % 3 == 0;
+        if (towerCase) {
+            static const int32_t kPlaces[] = {251, 254, 255};
+            for (int32_t h = 0; h < kHexCount; ++h)
+                if (f.cellSide[size_t(h)] == cur.side && f.cellIndex[size_t(h)] == cur.index) {
+                    f.cellSide[size_t(h)] = -1;
+                    f.cellIndex[size_t(h)] = -1;
+                    f.cellSecondHex[size_t(h)] = -1;
+                }
+            cs.type = 0x95;
+            cs.info = s.stats[size_t(cs.type)];
+            cs.position = kPlaces[rt() % 3];
+            for (auto& bits : f.obstacleBits) bits &= ~0x04;  // quicksand without its obstacle record: refused
+            b.tacticsPhase = 0;
+        }
+        // A two-hex stack pointed at an enemy on hex 1 (facing right) or 185 (facing left), its own stream: the first
+        // approach hex 0 / 186 puts the second hex at -1 / 187, which setCombatDirections reads as manager +0x19e
+        // (gridShade[151]) / +0x53de (heroReaction[2]) (CMB-F01).
+        int32_t edgeHex = -1;
+        if (!catapultCase && (cs.info.flags & kDoubleWide) && re() % 6 == 0) {
+            const bool right = re() % 2 == 0;
+            const int32_t at = right ? 1 : kHexCount - 2;
+            const int enemy = 1 - cur.side;
+            for (int32_t i = 0; i < b.stackCount[size_t(enemy)] && edgeHex < 0; ++i) {
+                BattleStack& t = b.stacks[size_t(enemy)][size_t(i)];
+                if ((t.info.flags & (kDoubleWide | kStackGone)) || f.cellSide[size_t(at)] >= 0) continue;
+                if (OnGrid(t.position) && f.cellSide[size_t(t.position)] == enemy && f.cellIndex[size_t(t.position)] == i) {
+                    f.cellSide[size_t(t.position)] = -1;
+                    f.cellIndex[size_t(t.position)] = -1;
+                    f.cellSecondHex[size_t(t.position)] = -1;
+                }
+                t.position = at;
+                f.cellSide[size_t(at)] = int8_t(enemy);
+                f.cellIndex[size_t(at)] = int8_t(i);
+                f.cellSecondHex[size_t(at)] = 0;
+                edgeHex = at;
+            }
+            if (edgeHex >= 0) {
+                cs.orientation = right ? 1 : 0;
+                b.gridShade[151] = uint8_t(re() % 4 == 0 ? 1 + re() % 255 : 0);
+                b.heroReaction[2] = uint8_t(re() % 4 == 0 ? 1 + re() % 255 : 0);
+            }
+        }
         b.currentMonSide = cur.side;
         b.currentMonIndex = cur.index;
         b.currentActiveSide = ControllingSide(cs);
@@ -183,6 +232,7 @@ TEST(Diff_CombatHuman_Commands) {
             } else {
                 hex = int32_t(r() % kHexCount);
             }
+            if (edgeHex >= 0) hex = edgeHex;
             int32_t x, y;
             PointIn(r, hex, x, y);
             static const int32_t kPoints[4][2] = {{30, 70}, {770, 70}, {770, 250}, {600, 40}};
@@ -206,6 +256,8 @@ TEST(Diff_CombatHuman_Commands) {
             done = ClickCell(ours.b, q, x, y, pk, oc).has_value();
             if (done && twice) done = ClickCell(ours.b, q, x2, y2, pk, oc).has_value();
             what = "click " + Str(x) + "," + Str(y) + (twice ? " twice" : "");
+            if (edgeHex >= 0) ++(done ? edges : edgeRefused);
+            if (towerCase) ++(done ? towers : towersRefused);
             if (done) {
                 ++clicks;
                 again += twice;
@@ -270,6 +322,8 @@ TEST(Diff_CombatHuman_Commands) {
     std::memcpy(s.Game() + hc::kPlayers, savedPlayers.data(), savedPlayers.size());
     std::printf("  clicks %d (again %d), buttons %d, refused %d; sieges %d, placements %d\n", clicks, again, buttons,
                 refused, sieges, placements);
+    std::printf("  the two-hex stack at the grid's ends: %d clicks, %d refused\n", edges, edgeRefused);
+    std::printf("  the arrow towers: %d clicks, %d refused\n", towers, towersRefused);
     std::printf("  commands:");
     for (int k = 0; k <= 22; ++k)
         if (commands[k]) std::printf(" %d:%d", k, commands[k]);
@@ -282,6 +336,8 @@ TEST(Diff_CombatHuman_Commands) {
     for (const Counter* k : {&computer, &grid, &world, &rngs, &dialogs}) CHECK_EQ(k->bad, 0);
     for (int k : {kCommandWalk, kCommandFly, kCommandShoot, kCommandViewArmy, kCommandAttack}) CHECK(commands[k] > 0);
     for (int k : {2, 3, 4, 6, 7, 8}) CHECK(actions[k] > 0);
+    CHECK(towers > 0);
+    if (!g_bias) CHECK_EQ(towersRefused, 0);  // boundary values put an enemy off the grid: refused by design
 }
 
 namespace {
@@ -296,6 +352,9 @@ size_t g_click = 0;
 // click for -1 (the same cancel). Ours has no key: its clicks are the same.
 std::mt19937 g_keyRng(0x5a317a);
 int g_keyMessages = 0;
+// The screen point the stand's doDialog clicks for a cell (its centre).
+int32_t ClickX(int32_t hex) { return hex % kHexColumns * 44 + 36 + (hex / kHexColumns & 1 ? 0 : 22); }
+int32_t ClickY(int32_t hex) { return 112 + hex / kHexColumns * 42; }
 int __fastcall FakeDoDialog(void*, void*, void*, int(__fastcall* handler)(uint32_t*), int) {  // handlers: message& in ECX
     const bool castSpell = uint32_t(uintptr_t(handler)) == 0x5a3070u;
     while (g_click < g_clicks.size()) {
@@ -316,8 +375,7 @@ int __fastcall FakeDoDialog(void*, void*, void*, int(__fastcall* handler)(uint32
             handler(msg);
             return 0;
         }
-        const int32_t row = hex / kHexColumns, col = hex % kHexColumns;
-        const uint32_t x = uint32_t(col * 44 + 36 + (row & 1 ? 0 : 22)), y = uint32_t(112 + row * 42);
+        const uint32_t x = uint32_t(ClickX(hex)), y = uint32_t(ClickY(hex));
         uint32_t move[8] = {4, x, y, 0, x, y, 0, 0};
         handler(move);
         uint32_t click[8] = {8, x, y, 0, x, y, 0, 0};
@@ -397,6 +455,8 @@ static void HumanSpells(bool area) {
     h3::Random rng;
     Counter world, rngs, dialogs;
     int refused = 0, cast = 0, cancelled = 0, mirrored = 0, messages = 0, creature = 0;
+    int staleWalls = 0;  // H-2: walls cast on the dialog's held cell without a move
+    int sacrificePairs = 0, summonLimits = 0;  // COV-4 (below)
     int bySpell[70] = {};
     for (int it = 0; it < test::Cases(3000); ++it) {
         World w;
@@ -466,8 +526,67 @@ static void HumanSpells(bool area) {
             }
             clicks.hexes.push_back(hex);
         }
+        // COV-4 (a stream of its own; the draws above unchanged), the single-spell run only:
+        //  - Sacrifice: one case in two the clicks are a hurt stack of the side and another of its living stacks, so
+        //    the first dialog takes a stack and the victim's dialog (initiateSpell GOG 0x59f341) runs (the random
+        //    clicks seldom gave the first a valid target);
+        //  - a summon spell with 20 stacks on the side and no elemental summoned yet: the limit message names
+        //    m_summonedElemental -1 with the inlined getArmyName's "" (GOG 0x59f61a).
+        if (!area) {
+            std::mt19937 rq(uint32_t(it) * 0x59f341u + 4u);
+            if (spell == 40 && rq() % 2 == 0) {
+                // Sacrifice: a living hurt stack of the side to raise, then another living stack of the side (not
+                // undead, not summoned) to give its life, then a right click if the second click took nothing.
+                constexpr uint32_t kAliveFlag = 1u << 4, kUndeadFlag = 1u << 18, kSummonedFlag = 1u << 22;
+                std::vector<int32_t> fit;
+                for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
+                    const BattleStack& x = b.stacks[size_t(side)][size_t(i)];
+                    if (x.position >= 0 && x.position < kHexCount && x.count > 0 && !(x.info.flags & kStackGone) &&
+                        (x.info.flags & kAliveFlag) && !(x.info.flags & (kUndeadFlag | kSummonedFlag)) &&
+                        ControllingSide(x) == side && x.spellDuration[34] == 0)  // no Anti-Magic
+                        fit.push_back(i);
+                }
+                if (fit.size() >= 2) {
+                    const size_t a = rq() % fit.size(), v = (a + 1 + rq() % (fit.size() - 1)) % fit.size();
+                    BattleStack& raised = b.stacks[size_t(side)][size_t(fit[a])];
+                    raised.startCount = raised.count + 1 + int32_t(rq() % 20);
+                    hero.secSkill[14] = int8_t(1 + rq() % 3);  // Fire Magic: Sacrifice's level
+                    clicks.hexes = {raised.position, b.stacks[size_t(side)][size_t(fit[v])].position, -1};
+                    ++sacrificePairs;
+                }
+            }
+            if (spell >= 66 && spell <= 69 && rq() % 2 == 0) {
+                b.stackCount[size_t(side)] = 20;
+                b.summonedElemental[size_t(side)] = -1;
+                ++summonLimits;
+            }
+        }
+        // H-2 (q7-combat; a stream of its own): Force Field / Fire Wall cast again without a mouse move. The wall
+        // dialog's held cell (g_castWallIndexToCastOn) is never reset, so a click on the cell an earlier cast left
+        // there (no move onto another cell first) takes it unchecked - occupied or not. Ours: the screen's dialog
+        // (SpellClicks::dialog) hands the held cell back as it is.
+        int32_t staleWall = -1;
+        if (area && (spell == 12 || spell == 13)) {
+            std::mt19937 rw(uint32_t(it) * 7919u + 2u);
+            if (rw() % 2 == 0) {
+                staleWall = int32_t(rw() % kHexCount);
+                if (rw() % 2 == 0) {  // most often a stack's cell: one the check would refuse now
+                    const StackRef t = PickStack(rw, b, -1);
+                    if (!t.Null() && b.At(t).position >= 0 && b.At(t).position < kHexCount) staleWall = b.At(t).position;
+                }
+                // The held cell is one a mouse move once resolved (getGridIndex): the right column's cells under
+                // the keep's rectangle (rows 2..5 of column 16) resolve to 254 at their centre, so no move ever held
+                // them - not a held cell (the image's move onto the point resolves elsewhere and drops it).
+                if (GridIndex(ClickX(staleWall), ClickY(staleWall)) != staleWall) staleWall = -1;
+            }
+            if (staleWall != -1) {
+                clicks.hexes = {staleWall};
+                clicks.dialog = [staleWall](TargetDialog) -> std::optional<int32_t> { return staleWall; };
+                ++staleWalls;
+            }
+        }
         WriteWorld(s, w);
-        *At<int32_t>(sc::kWallIndex) = -1;
+        *At<int32_t>(sc::kWallIndex) = staleWall;
         World ours = w;
         const CombatContext c = s.Context(ours.b.field, int32_t(r() % 3));
         Seed(rng, r());
@@ -503,8 +622,13 @@ static void HumanSpells(bool area) {
     std::printf("  initiateSpell %d (spells %d, as the creature's %d): ordered %d, cancelled %d, messages %d, bounced "
                 "off a Magic Mirror %d; refused %d; key messages to handleCastSpell %d\n", world.runs, spells, creature,
                 cast, cancelled, messages, mirrored, refused, g_keyMessages);
+    if (area) std::printf("  walls cast on the held cell without a move (H-2) %d\n", staleWalls);
+    if (!area)
+        std::printf("  COV-4: Sacrifice on a hurt stack then a victim %d, summons with 20 stacks and none summoned %d\n",
+                    sacrificePairs, summonLimits);
     for (const Counter* k : {&world, &rngs, &dialogs}) CHECK_EQ(k->bad, 0);
     CHECK(cast > 0 && cancelled > 0 && (area || (messages > 0 && mirrored > 0)));
+    CHECK(!area || staleWalls > 0);
 }
 
 TEST(Diff_CombatHuman_Spells) { HumanSpells(false); }
@@ -576,7 +700,7 @@ TEST(Diff_CombatHuman_SpellHints) {
     std::mt19937 sacrificeRng(5153), r2(5157);
     std::mt19937 oorRng(0x5a2880);
     std::mt19937 windowRng(0x5a2add);
-    int forcedSacrifice = 0, oorCases = 0, windowCases = 0;
+    int forcedSacrifice = 0, oorCases = 0, windowCases = 0, withoutHero = 0;
     Counter reasons, messages;
     int refused = 0;
     int kinds[12] = {};
@@ -677,11 +801,20 @@ TEST(Diff_CombatHuman_SpellHints) {
             ++refused;
         }
         // spellTargetMessage
+        // SoD_SP's handler of the line (0x1000bbe0) takes a side without a hero for one that has it: hero::getSpellLevel
+        // (HD+'s hook 0x4e52f0 answers it) and then getSpellDamageBonus (0x4e59d0, no hook) read a NULL hero. The mod
+        // itself faults there; ours leaves the line as it is.
+        const bool nullHero = h3::mod::SodSpLoaded() && !b.field.heroes[size_t(side)];
+        if (nullHero) ++withoutHero;
         const std::optional<std::string> line =
-            h3::ui::SpellTargetMessage(b, spell, hex, first, sourcePicked, texts, c);
+            nullHero ? std::nullopt : h3::ui::SpellTargetMessage(b, spell, hex, first, sourcePicked, texts, c);
         if (line) {
             *At<uint32_t>(ca::kQuickCombat) = 0;
             *picked = uint8_t(sourcePicked);
+            // Remove Obstacle's line is copied with `rep movs`, which leaves edi past the text in g_text: SoD_SP takes
+            // the bytes there for the square. Set to a square without a stack, as a longer Russian line leaves them.
+            if (spell == 0x40 && h3::mod::SodSpLoaded())
+                std::memset(reinterpret_cast<void*>(uintptr_t(ref::Addr{0x697428, 0})), 0xff, 0x80);
             g_logs = 0;
             ref::CallThis<void>(sh::kTargetMessage, Vp(s.cm), spell, hex, uint32_t(first));
             *At<uint32_t>(ca::kQuickCombat) = 1;
@@ -702,6 +835,7 @@ TEST(Diff_CombatHuman_SpellHints) {
                 "outside 0..150 %d (past the table, read there: %d)\n",
                 reasons.runs, kinds[0], kinds[1], kinds[2], kinds[3], kinds[4], kinds[5], messages.runs, kinds[7],
                 kinds[8], kinds[9], kinds[10], refused, forcedSacrifice, oorCases, windowCases);
+    if (withoutHero) std::printf("  %d lines of a side without a hero left out (SoD_SP reads a NULL hero)\n", withoutHero);
     CHECK_EQ(reasons.bad, 0);
     CHECK_EQ(messages.bad, 0);
     for (int k : {0, 1, 2, 3, 4, 5, 7, 8, 9, 10}) CHECK(kinds[k] > 0);

@@ -55,6 +55,8 @@ bool InsideCircle(Point first, Point second, Point third, Point point) {
 // computeRmgCircumcenter: origin + (axis + perpendicular * (secondSide . thirdSide) / (perpendicular . thirdSide)) / 2
 // with integer vectors; the dot products take y first (the same value).
 Point Circumcenter(Point third, Point origin, Point second) {
+    // Inlined here: operator- GOG 0x5fdd40, TRmgVector::operator* GOG 0x5fdcd0, TRmgVector::operator/ GOG 0x5fdcf0,
+    // Inlined here: TRmgVector::operator+ GOG 0x5fdcb0, operator+ GOG 0x5fdd20 (int components, signed division).
     const int32_t ax = second.x - origin.x, ay = second.y - origin.y;
     const int32_t px = -ay, py = ax;
     const int32_t sx = third.x - second.x, sy = third.y - second.y;
@@ -68,6 +70,7 @@ Point Circumcenter(Point third, Point origin, Point second) {
 
 }  // namespace
 
+// getRmgPointOrientation GOG 0x5fdae0: twice the signed area of the triangle.
 int32_t Orientation(Point first, Point second, Point third) {
     return (second.x - first.x) * (third.y - first.y) - (second.y - first.y) * (third.x - first.x);
 }
@@ -89,6 +92,7 @@ void HalfEdge::Detach() {
 }
 
 Voronoi::Voronoi() {
+    // Inlined here: TRmgHalfEdge::TRmgHalfEdge GOG 0x5fcef0 (CreateEdge's make_unique<HalfEdge>: its initializers)
     const Point first{-200, -200}, second{400, -200}, third{400, 400}, fourth{-200, 400};
     HalfEdge* e1 = CreateEdge(first, nullptr, second, nullptr);
     HalfEdge* e2 = CreateEdge(second, nullptr, third, nullptr);
@@ -129,6 +133,7 @@ HalfEdge* Voronoi::ConnectEdges(HalfEdge* first, HalfEdge* second) {
 }
 
 void Voronoi::RemoveEdge(HalfEdge* edge) {
+    // covers: TRmgHalfEdge::splice GOG 0x5fcf60 via HalfEdge::Detach -> HalfEdge::Splice
     edge->Detach();
     HalfEdge* twin = edge->twin;
     for (HalfEdge* h : {edge, twin}) {

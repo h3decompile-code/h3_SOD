@@ -24,7 +24,8 @@ Inputs:
   re/patchmap/sodsp_handler_options.csv   SoD_SP handler -> options it reads
   re/patchmap/stand_installs.csv          the settings under which the HD stand does not install each injection
                                           (hd_stand_installs.py): ties the injections with no static install site
-  re/patchmap/injection_overrides.csv     manual decisions (an optional `basis` column says where the option comes from)
+  re/patchmap/injection_overrides.csv     manual decisions (optional columns: `basis` where the option comes from,
+                                          `our_file` and `handler` replace the looked-up ones)
   re/audit/ports.csv, re/audit/not_planned.csv   our ports of the original functions (GOG / ENG addresses)
   tests/difftest/hd_options.h             the injections our mod already reproduces (h3::mod options)
 
@@ -513,6 +514,7 @@ def main():
                 our, our_file = '', ''
                 status = {'yes': 'ported (address comment)', 'maybe': 'maybe'}.get(inj['ported'], 'not ported')
         # overrides
+        handler = inj['handler']
         best = []
         for o in overrides:
             s = override_matches(o, inj, opts)
@@ -537,6 +539,10 @@ def main():
             if o.get('our_port'):
                 our = o['our_port']
                 status = o.get('port_status') or 'ported'
+            if o.get('our_file'):
+                our_file = o['our_file']
+            if o.get('handler'):
+                handler = o['handler']
         assert kind in KINDS, (kind, inj['eng'])
         out.append({
             'eng': inj['eng'], 'size': inj['size'], 'hook': inj['kind'], 'patch_id': inj['patch_id'],
@@ -544,7 +550,7 @@ def main():
             'offset': inj['offset'], 'gog_function': inj['gog_function'], 'original': name, 'unit': inj['unit'],
             'our_port': our, 'our_file': our_file, 'port_status': status, 'subsystem': sub,
             'options': ' '.join(opts) if opts else '-', 'option_basis': basis, 'kind': kind, 'point': point,
-            'mod_done': done.get(hexnorm(inj['eng']), ''), 'rule': rule, 'handler': inj['handler'], 'note': note,
+            'mod_done': done.get(hexnorm(inj['eng']), ''), 'rule': rule, 'handler': handler, 'note': note,
         })
 
     cols = list(out[0].keys())

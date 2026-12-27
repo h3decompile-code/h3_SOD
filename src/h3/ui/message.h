@@ -17,6 +17,10 @@ enum MessageId : int32_t {
     kMsgRightDown = 0x20,
     kMsgRightUp = 0x40,
     kMsgWidget = 0x200,
+    // HD Mod's: WM_MOUSEWHEEL posted by its window procedure (codeX: the notches, positive away from the player).
+    kMsgHdWheel = 0x20a,
+    // HD Mod's: its window procedure posts each mouse button message under this id (codeX: the Windows message).
+    kMsgHdMouse = 0x309,
     kMsgExecutive = 0x4000,
 };
 
@@ -78,7 +82,9 @@ constexpr int16_t kStyleAutoRepeat = 0x1000;
 enum KeyCode : int32_t {
     kKeyEscape = 0x01,
     kKeyTab = 0x0f,
+    kKeyBackspace = 0x0e,
     kKeyEnter = 0x1c,
+    kKeyGrave = 0x29,
     kKeyF1 = 0x3b,
     kKeyF4 = 0x3e,
     kKeyF10 = 0x44,

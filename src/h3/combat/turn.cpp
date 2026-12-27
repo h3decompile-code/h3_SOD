@@ -1,4 +1,5 @@
 #include "h3/combat/turn.h"
+#include "h3/core/refusal.h"
 
 #include "h3/combat/attack.h"
 #include "h3/combat/cast_spell.h"
@@ -57,7 +58,7 @@ bool ActsBefore(const Battle& b, const BattleStack& a, const BattleStack& c) {
 }
 
 std::optional<bool> IsWinner(const Battle& b, int32_t side) {
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     bool any = false;
     for (int32_t i = 0; i < kSideStacks && !any; ++i) any = Present(b.stacks[size_t(side)][size_t(i)], true);
     if (!any) return false;
@@ -94,7 +95,7 @@ bool CheckGoodMorale(Battle& b, int32_t side, int32_t index, Random& rng) {
 
 std::optional<bool> CheckBadMorale(Battle& b, int32_t side, int32_t index, Random& rng) {
     if (side < 0 || index < 0) return false;
-    if (!Runs(b) || !ValidSlot(side, index)) return std::nullopt;
+    if (!Runs(b) || !ValidSlot(side, index)) return H3_REFUSED;
     BattleStack& s = b.stacks[size_t(side)][size_t(index)];
     if (rng.Range(1, kBadMoraleDie) > -ClampMorale(s.morale)) return false;
     if (!b.notAi[size_t(side)] && rng.Range(1, kAiMoraleReprieve) == 1) return false;
@@ -106,23 +107,23 @@ std::optional<bool> CheckBadMorale(Battle& b, int32_t side, int32_t index, Rando
         const StackRef r{int8_t(side), int8_t(index)};
         const int32_t sample = v.PlaySound("BadMrle.wav");
         v.Message(FormatGameText(v.GeneralText(kTextBadMorale).c_str(), v.StackName(r, -1).c_str()), true, false);
-        if (!v.SpellEffect(kEffectBadMorale, r, kEffectDelay, true)) return std::nullopt;
+        if (!v.SpellEffect(kEffectBadMorale, r, kEffectDelay, true)) return H3_REFUSED;
         v.WaitSound(sample);
     }
     return true;
 }
 
 std::optional<bool> AzureDragonFear(Battle& b, StackRef self, Random& rng) {
-    if (!Runs(b) || self.Null() || self.Bad()) return std::nullopt;
+    if (!Runs(b) || self.Null() || self.Bad()) return H3_REFUSED;
     BattleStack& s = b.At(self);
     if (s.info.flags & kNoMorale) return false;
     if (s.type == kAzureDragon) return false;
     const int32_t enemy = 1 - ControllingSide(s);
-    if (enemy < 0 || enemy > 1) return std::nullopt;
+    if (enemy < 0 || enemy > 1) return H3_REFUSED;
     const int32_t n = b.stackCount[size_t(enemy)];
     int32_t dragons = 0;
     for (int32_t i = 0; i < n; ++i) {
-        if (i >= kStacksPerSide) return std::nullopt;  // the loop runs on past army[2][21]
+        if (i >= kStacksPerSide) return H3_REFUSED;  // the loop runs on past army[2][21]
         const BattleStack& e = b.stacks[size_t(enemy)][size_t(i)];
         if (e.type == kAzureDragon) dragons += e.count;
     }
@@ -139,7 +140,7 @@ std::optional<bool> AzureDragonFear(Battle& b, StackRef self, Random& rng) {
         v.Message(FormatGameText(v.GeneralText(kTextFear).c_str(), v.TypeName(kAzureDragon, dragons).c_str(),
                                  v.StackName(self, -1).c_str()),
                   true, false);
-        if (!v.SpellEffect(kEffectFear, self, kEffectDelay, true)) return std::nullopt;
+        if (!v.SpellEffect(kEffectFear, self, kEffectDelay, true)) return H3_REFUSED;
         v.WaitSound(sample);
     }
     return true;
@@ -169,6 +170,8 @@ bool NewTurn(Battle& b, StackRef self, const CombatContext& c) {
         }
         if (regenerates) {
             s.healthLost -= s.healthLost > kRegeneration ? kRegeneration : s.healthLost;
+            // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown(b)); formatString GOG 0x50c600
+            // (FormatGameText)
             // A visible battle: Regener.wav, the log line (GENERAL_TEXT_REGENERATION_ONE / MANY_FORMAT with the
             // stack's name), the regeneration effect over the stack (spellEffect(79, this, 100, 0)), the sample
             // waited for.
@@ -223,6 +226,7 @@ bool ResetRound(Battle& b, StackRef self, const CombatContext& c, Random& rng) {
             // A visible battle: Poison.wav and showSpellMessage(1, SPELL_POISON, this) before powEffect, the sample
             // waited for after it.
             int32_t sample = 0;
+            // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown(b))
             if (Shown(b)) {
                 sample = b.view->PlaySound("Poison.wav");
                 if (!ShowSpellMessageOf(b, Caster::Creature, kSpellPoison, self, c)) return false;

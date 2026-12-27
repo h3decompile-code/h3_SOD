@@ -57,7 +57,7 @@ struct SpellValue {
 // type_spellvalue::type_spellvalue GOG 0x526d40: nothing (all 0) without a spellbook or with the Orb of Inhibition; else the army's value, power,
 // duration, maximum mana and the slots sorted by value (VC6's sort, greater first). nullopt: not reproduced.
 std::optional<SpellValue> MakeSpellValue(const game::HeroState& hero, int32_t magicTerrain, const CombatContext& c);
-// getRawSpellValue(spell): by the spell's class (flags 0x1f8000), at the hero's expertise on the ground under it,
+// type_spellvalue::getRawSpellValue GOG 0x5273d0 (spell): by the spell's class (flags 0x1f8000), at the hero's expertise on the ground under it,
 // when its cost (anywhere) fits the mana; 1 for no class.
 std::optional<int32_t> RawSpellValue(const SpellValue& v, int32_t spell, const CombatContext& c);
 // getBestSpellValue GOG 0x5275b0 (bits): the best raw value of the available spells of those classes (the Recanter's

@@ -17,6 +17,7 @@
 #include "difftest/h3m_load_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/rng_trace.h"
 #include "h3/game/hero_skills.h"
 #include "h3/game/texts.h"
 #include "h3/game/town_state.h"
@@ -322,7 +323,7 @@ std::string CompareTowns(const uint8_t* g, const std::vector<TownState>& ours) {
     return {};
 }
 
-bool SameRng(h3::Random& rng) { return ref::CallCdecl<int>(h3mtest::o::kRand) == rng.Next(); }
+bool SameRng(h3::Random& rng) { return rngtrace::SameRng(h3mtest::o::kRand, rng); }
 void Seed(h3::Random& rng, uint32_t seed) {
     ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
     rng.Seed(seed);
@@ -459,6 +460,60 @@ TEST(Diff_TownState_Buildings) {
     CHECK_EQ(bad, 0);
 }
 
+// TH-T5: townManager::buildObj's newBuilding (game::CreatedBuildingId: createBuilding's return from the built mask,
+// the horde slots read only where createBuilding reads them) against the image's town::createBuilding return: every
+// town type x every building 0..43 x {the building not built and the rest random, the upgraded dwellings and the
+// hordes built} (792 cases), then random towns. 0 refusals; the image is not run where ours says it faults (the horde
+// chain past its fourth building).
+TEST(Diff_TownState_CreatedBuilding) {
+    h3mtest::MapStand st(test::OriginalDir());
+    TownTables tt(st);
+    if (!tt.ok) SKIP("no game data");
+    std::mt19937 r(0x5d6a80);
+    alignas(4) uint8_t raw[kTownStateSize] = {};
+    int bad = 0, runs = 0, refused = 0, crashes = 0, upgraded = 0;
+    const int fixed = kTownTypeCount * kBuildingCount * 2;
+    for (int it = 0; it < fixed + test::Cases(4000); ++it) {
+        TownState t = RandomTown(r, false);
+        t.name.clear();
+        int b = int(r() % kBuildingCount);
+        if (it < fixed) {
+            t.type = uint8_t(it / (kBuildingCount * 2));
+            b = (it / 2) % kBuildingCount;
+            if (it % 2) {  // the upgraded dwellings and the hordes built (the horde chain's arms)
+                for (int k = 37; k <= 43; ++k)
+                    if (r() % 2) t.built |= BuildingBit(k);
+                for (int k : {18, 19, 24, 25})
+                    if (r() % 2) t.built |= BuildingBit(k);
+            }
+            t.built &= ~BuildingBit(b);
+        }
+        WriteTown(raw, t);
+        ++runs;
+        bool crash = false;
+        const std::optional<int> ours = CreatedBuildingId(t, b, tt.consts, crash);
+        if (!ours) {
+            if (crash) {
+                ++crashes;
+                continue;
+            }
+            ++refused;
+            if (bad++ < 8) test::Fail(__FILE__, __LINE__, "not reproduced: building " + std::to_string(b) + " type " + std::to_string(t.type));
+            continue;
+        }
+        const int theirs = ref::CallThis<int>(ts::kCreateBuilding, static_cast<void*>(raw), b);
+        upgraded += *ours != b;
+        if (theirs != *ours && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "building " + std::to_string(b) + " type " + std::to_string(t.type) + ": " +
+                                               std::to_string(theirs) + "/" + std::to_string(*ours));
+    }
+    std::printf("  %d buildObj results (%d not reproduced, %d where the original faults, %d upgraded hordes)\n", runs,
+                refused, crashes, upgraded);
+    CHECK(upgraded > 0);
+    CHECK_EQ(refused, 0);
+    CHECK_EQ(bad, 0);
+}
+
 // town::initializeSpells on random towns (types, mage guild levels, the Tower's library, excluded, forced and disabled
 // spells) with the installed spell table and with synthetic ones (levels 0..6, chances with zeros).
 TEST(Diff_TownState_Spells) {
@@ -471,7 +526,7 @@ TEST(Diff_TownState_Spells) {
     h3::Random rng;
     alignas(4) uint8_t raw[kTownStateSize] = {};
     alignas(4) uint8_t setup[0x88] = {};
-    int bad = 0, runs = 0, notReproduced = 0, empty = 0;
+    int bad = 0, runs = 0, notReproduced = 0, empty = 0, levelBans = 0;
     auto run = [&](const std::vector<SpellInfo>& spells, int count) {
         for (int it = 0; it < count; ++it) {
             TownState t = RandomTown(r, false);
@@ -486,6 +541,15 @@ TEST(Diff_TownState_Spells) {
             std::memcpy(setup + 0x7c, forcedWords, 12);
             uint8_t disabled[70];
             for (uint8_t& d : disabled) d = r() % 10 == 0 ? uint8_t(1 + r() % 3) : 0;
+            // TH-G7 (its own stream): one town in eight with every spell of one level banned by the map (the guild's
+            // draw for that level finds nothing; spells of another level are not taken instead).
+            static std::mt19937 levelBan(0x5be600u);
+            if (levelBan() % 8 == 0) {
+                const int32_t level = int32_t(1 + levelBan() % 5);
+                for (size_t i = 0; i < 70 && i < spells.size(); ++i)
+                    if (spells[i].level == level) disabled[i] = uint8_t(1 + levelBan() % 3);
+                ++levelBans;
+            }
             std::memcpy(g + ts::kDisabledSpells, disabled, 70);
             WriteTown(raw, t);
             const uint32_t seed = uint32_t(r());
@@ -518,7 +582,9 @@ TEST(Diff_TownState_Spells) {
         run(spells, 1500);
     }
     h3mtest::MapStand::Use(st.gameObj.data());
-    std::printf("  %d runs (%d not reproduced), %d empty slots\n", runs, notReproduced, empty);
+    std::printf("  %d runs (%d not reproduced), %d empty slots; TH-G7: %d towns with a whole level banned\n", runs,
+                notReproduced, empty, levelBans);
+    CHECK(levelBans > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -1017,7 +1083,12 @@ TEST(Diff_TownState_OnMapTowns) {
 // HdSodSp_FixCreaturesOverflow_Swap on the HD stand). No game data needed.
 TEST(Diff_ArmyGroupSwap_Counts) {
     constexpr ref::Addr kArmySwap = {0x44aa30, 0x44b2c0};  // thiscall armyGroup::swap(srcIndex, dest*, destIndex)
+    // The run's options that read the whole count: HD.TE's (HD+.AiRules) and SoD_SP's FixCreaturesOverflow.
+    const h3::mod::Options run = h3::mod::Current();
     h3::mod::Current() = h3::mod::Options{};
+    h3::mod::Current().hd.aiRules = run.hd.aiRules;
+    h3::mod::Current().sodsp.loaded = run.sodsp.loaded;
+    h3::mod::Current().sodsp.fixCreaturesOverflow = run.sodsp.fixCreaturesOverflow;
     std::mt19937 r(0x44ad60);
     auto count = [&]() -> int32_t {
         switch (r() % 6) {

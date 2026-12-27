@@ -6,6 +6,7 @@
 
 #include "difftest/ref_image.h"
 #include "h3/core/random.h"
+#include "h3/mod/hdplus.h"
 #include "test.h"
 
 namespace {
@@ -42,7 +43,7 @@ TEST(Diff_Random) {
             const int op = int(rng() % 3);
             if (op == 0) { theirs = ref::CallCdecl<int>(a::kRand); ours = mine.Next(); }
             else if (op == 1) { theirs = ref::CallFast<int>(a::kRange, lo, hi); ours = mine.Range(lo, hi); }
-            else { theirs = ref::CallFast<int>(a::kMultiplayer, lo, hi); ours = h3::MultiplayerRandom(mine, lo, hi, false, nullptr); }
+            else { theirs = ref::CallFast<int>(a::kMultiplayer, lo, hi); ours = h3::MultiplayerRandom(h3::mod::SafeStream(mine), lo, hi, false, nullptr); }
             ++calls;
             if (theirs != ours && bad++ < 5)
                 test::Fail(__FILE__, __LINE__, "seed " + std::to_string(seed) + " op " + std::to_string(op) + " [" +

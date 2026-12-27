@@ -1,9 +1,17 @@
 #include "h3/play/human_turn.h"
+#include "h3/content/text.h"
+#include "h3/mod/hdplus.h"
+#include "h3/mod/options.h"
+#include "h3/mod/sodsp_event_hero.h"
+#include "h3/mod/sodsp_movement.h"
+#include "h3/map/newmap.h"
 #include "h3/map/player_record.h"
 #include "h3/adv/event_replay.h"
 
 #include "h3/adv/adv_spells.h"
 #include "h3/adv/adv_step.h"
+#include "h3/adv/env_sounds.h"
+#include "h3/av/game_sound.h"
 #include "h3/adv/hero_magic.h"
 #include "h3/adv/town_buy.h"
 #include "h3/game/hero_skills.h"
@@ -17,13 +25,18 @@
 #include "h3/adv/terrain_cost.h"
 #include "h3/adv/env_sounds.h"
 
+#include <iterator>
 #include <climits>
 #include <cstdio>
 #include "h3/adv/new_week.h"
+#include "h3/adv/pathfinder.h"
 #include "h3/adv/puzzle.h"
+#include "h3/game/player_did.h"
 #include "h3/map/newmap_gates_grail.h"
 #include "h3/map/newmap_tail.h"
+#include "h3/map/overlaid_player.h"
 #include "h3/play/turn_worlds.h"
+#include "h3/mod/sodsp_fusion.h"
 
 namespace h3::play {
 
@@ -88,7 +101,7 @@ std::optional<bool> CanLand(const game::HeroState& h, const adv::HeroContextWorl
     if (cell.flags & kEntrance) {
         if (!w.sw || !w.sw->types || cell.objectType < 0 || size_t(cell.objectType) >= w.sw->types->size())
             return std::nullopt;
-        if ((*w.sw->types)[size_t(cell.objectType)].cannotEnter) return false;
+        if (mod::BlocksLanding(cell.objectType, (*w.sw->types)[size_t(cell.objectType)].cannotEnter)) return false;
     }
     return true;
 }
@@ -106,7 +119,10 @@ HumanTurn::HumanTurn(GameState& st, const TurnData& data, AiSession& session, Ai
     AiTurn::Worlds& w = turn_->worlds();
     w.vc.dialogs = hooks.dialogs;
     // A local human's turn shows checkEndGame's messages as normalDialog does (the computers' turns record them).
-    w.vc.show = [&hooks](const game::EndGameDialog& d) {
+    // checkPlayerLoss's countdowns (playerData +0x3d) are the players' before its messages show (the original writes
+    // them in place: a message inside a battle's checkEndGame sees them set).
+    w.vc.show = [this, &hooks](const game::EndGameDialog& d) {
+        KeepDeathCountdowns(st_, turn_->worlds().es);
         if (hooks.answer) hooks.answer(d);
     };
     w.vc.mpProtocol = data.mpProtocol;
@@ -122,8 +138,32 @@ HumanTurn::HumanTurn(GameState& st, const TurnData& data, AiSession& session, Ai
     w.hc.heroContextShown = [this](int32_t hero, bool routeShown) {
         if (heroContextShown) heroContextShown(hero, routeShown);
     };
+    w.hc.contextScreen = [this](int32_t hero, const adv::HeroContextWorld::ContextScreen& s) {
+        if (contextScreen) contextScreen(hero, s);
+    };
+    w.hc.elevationImage = [this](int32_t level, bool redraw) {
+        if (elevationImage) elevationImage(level, redraw);
+    };
     w.hc.environmentOrigin = [this](uint32_t center, int32_t reset) {
         if (environmentOrigin) environmentOrigin(center, reset);
+    };
+    w.hc.terrainMusic = [this](int32_t terrain) {
+        if (terrainMusic) terrainMusic(terrain);
+    };
+    w.hc.forceMouseMove = [this] {
+        if (forceMouseMove) forceMouseMove();
+    };
+    w.hc.eraseDraw = [this] {
+        if (eraseDraw) eraseDraw();
+    };
+    w.hc.fizzleDraw = [this] {
+        if (fizzleDraw) fizzleDraw();
+    };
+    w.hc.resourceDisplay = [this] {
+        if (resourceDisplay) resourceDisplay();
+    };
+    w.hc.heroLocatorRedraw = [this] {
+        if (heroLocatorShown) heroLocatorShown();
     };
     // hero::deallocate's mobilizeCurrHero(0, 0, 1) and hideRoute(0, 0, 0) (a dismissed or lost hero).
     w.oc.mobilize = [&w] {
@@ -132,6 +172,18 @@ HumanTurn::HumanTurn(GameState& st, const TurnData& data, AiSession& session, Ai
     };
     w.oc.heroLost = [this] {
         if (heroLostShown) heroLostShown();
+    };
+    w.oc.heroLosing = [this] {
+        if (heroLosingShown) heroLosingShown();
+    };
+    w.oc.fizzleDraw = [this] {
+        if (fizzleDraw) fizzleDraw();
+    };
+    w.oc.townLost = [this] {
+        if (townLostShown) townLostShown();
+    };
+    w.oc.heroDeallocated = [this] {
+        if (heroDeallocatedShown) heroDeallocatedShown();
     };
 }
 
@@ -150,6 +202,19 @@ int HumanTurn::CheckEndGame(int32_t forceWin) {
     return w.es.gameOver ? kStop : 0;
 }
 
+int HumanTurn::CommandCheckEndGame() {
+    AiTurn::Worlds& w = turn_->worlds();
+    if (game::CheckEndGame(st_.game, 0, w.vc) != 0) return Refuse("checkEndGame");
+    KeepDeathCountdowns(st_, w.es);
+    return 0;
+}
+
+int HumanTurn::ArtifactWin() {
+    const int r = game::CheckForArtifactWin(st_.game, turn_->worlds().vc);
+    if (r != 0 && r != 1) failed_ = "checkForArtifactWin";
+    return r;
+}
+
 int HumanTurn::Refuse(const char* why) {
     failed_ = why;
     return kNotReproduced;
@@ -166,6 +231,7 @@ void HumanTurn::Message(const std::string& text) {
 
 int32_t HumanTurn::Dialog(const game::EndGameDialog& d) {
     if (hooks_.dialogs) hooks_.dialogs->push_back(d);
+    // host: answer — normalDialog GOG 0x4f6570 (the host shows the recorded box: App::ShowRecordedDialog)
     return hooks_.answer ? hooks_.answer(d) : kAccept;
 }
 
@@ -173,6 +239,7 @@ int32_t HumanTurn::Dialog(const game::EndGameDialog& d) {
 int32_t HumanTurn::LocalPlayer() const { return data_.mpProtocol == kHotSeat ? st_.currentPlayer : data_.localGamePos; }
 
 // The tail of doAdvCommand after every command: no command, no last hover (m_lastHoverX and Y −1).
+// not called: CDPlayHeroes::getNetMsgHandler GOG 0x5537a0 - VIEW_HERO's setInPopup(0) is the app's (L2B-B05).
 int HumanTurn::Done(int v) {
     if (v != kNotReproduced) turn_->worlds().hc.adv->lastHoverX = -1;
     // checkEndGame's countdowns (a walk's battle or visit may start one) back into the players' records.
@@ -206,6 +273,8 @@ int HumanTurn::SelectCommand(int32_t command, uint32_t point) {
     if (i < 0 || i >= int64_t(b.cells.size())) return Refuse("select: a cell past the map");
     const int32_t id = int32_t(b.cells[size_t(i)].setup);
     const bool wait = !LocalHuman(st_.currentPlayer);
+    // not ported: type_obscuring_object::getObscuredTown GOG 0x4d7490 - only ADV_COMMAND_VIEW_OBSCURED_TOWN (6) calls it,
+    // and no writer of m_advCommand stores 6 (the hover handlers set 1..5 and 8, processDeSelect 7): unreachable.
     if (command == 4) {
         if (adv::SetHeroContext(w.hc, id, 0, wait, true) != 0) return Refuse("setHeroContext");
     } else {
@@ -222,10 +291,15 @@ int HumanTurn::SelectCommand(int32_t command, uint32_t point) {
 // not ported: advManager::completeDraw GOG 0x40f3f0 - the map view (UI)
 // not ported: advManager::updateScreen GOG 0x40f270 - the screen (UI)
 // not ported: soundManager::switchAmbientMusic GOG 0x59a1e0 - the music (sound)
+// not called here: searchArray::buildPath GOG 0x56a0d0 - the walk arms' (HumanTurn::Walk calls adv::BuildPath)
+// not called here: town::view GOG 0x5be210 - the VIEW_TOWN arm's town screen (its end: HumanTurn::TownClose)
+// not called here: advManager::moveHero GOG 0x4805e0 - the walk arms' (HumanTurn::Walk)
+// ui only: TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 - other arms' screen updates (the host's)
 int HumanTurn::ShipyardCommand(uint32_t point) {
     map::NewMapGame& g = st_.game;
     AiTurn::Worlds& w = turn_->worlds();
     map::MapBody& b = g.map.map.body;
+    // Inlined here: NewfullMap::zCell GOG 0x408770 (getCell's cell index; the pointer is on the map).
     const int64_t i = (int64_t(adv::PointZ(point)) * b.size + adv::PointY(point)) * b.size + adv::PointX(point);
     if (i < 0 || i >= int64_t(b.cells.size())) return Refuse("shipyard: a cell past the map");
     const int v = adv::DoEventShipyard(w.vw, &b.cells[size_t(i)], point, LocalHuman(st_.currentPlayer));
@@ -269,6 +343,7 @@ int HumanTurn::Sleep() {
     if (p.currentHero == -1) return 0;
     if (p.currentHero < 0 || size_t(p.currentHero) >= g.heroes.size()) return Refuse("sleep: the current hero");
     game::HeroState& sleeper = g.heroes[size_t(p.currentHero)];
+    const game::Doing doing(game::Did::kSleep, p.currentHero);
     sleeper.isSleeping = !sleeper.isSleeping;
     if (sleeper.isSleeping) {
         if (adv::HideRoute(hc, true, false, true) != 0) return Refuse("hideRoute");
@@ -282,7 +357,9 @@ int HumanTurn::Sleep() {
 
 std::optional<bool> HumanTurn::EndTurnAsks() {
     if (st_.game.tutorial) return false;
-    const std::optional<int32_t> next = adv::NextHero(turn_->worlds().hc, st_.currentPlayer);  // hasMobileHero
+    // hasMobileHero; with HD+ the watched player's (0x409c84).
+    const std::optional<int32_t> next =
+        adv::NextHero(turn_->worlds().hc, mod::ShownPlayer(st_.currentPlayer, session_.curWatchPlayer));
     if (!next) return std::nullopt;
     return *next != -1 && config_.moveReminder;
 }
@@ -304,19 +381,24 @@ std::optional<bool> HumanTurn::EndTurn(int32_t answer) {
     return answer == kAccept;
 }
 
-int HumanTurn::ReplayEvents(int32_t& walkSpeed) {
+int HumanTurn::ReplayEvents(int32_t& walkSpeed, bool ownTurn) {
     adv::ReplayWorld rw;
+    rw.ownTurn = ownTurn;
     rw.walkSpeed = walkSpeed;
     rw.screen = [this] {
         if (mapDrawn) mapDrawn();
     };
     rw.getEvent = replayInput;
+    rw.eventKey = replayKey;
     rw.playerDefeated = replayDefeat;
     const int r = turn_->PlayRecordedEvents(rw);
     walkSpeed = rw.walkSpeed;
+    replayInterrupted = rw.interrupted;
     if (r != 0) return Refuse(rw.failed ? rw.failed : "playRecordedEvents");
     return Done(0);
 }
+
+int HumanTurn::HdRepairMap() { return turn_->HdRepairMap() == 0 ? 0 : Refuse("HD's repair of the map"); }
 
 bool HumanTurn::ReplayAvailable() const {
     return adv::ReplayAvailable(st_.game, turn_->worlds().hc.localPlayer);
@@ -327,8 +409,12 @@ int HumanTurn::Dig() {
     const int32_t id = st_.game.players[size_t(st_.currentPlayer)].currentHero;  // g_game->getCurrHero
     if (id == -1) return 0;
     AiTurn::SearchHooks sh;
+    const game::Doing doing(game::Did::kDig, id);
     sh.message = [this](const std::string& text) { Message(text); };
     sh.localPlayer = LocalPlayer();
+    sh.heroDimmed = heroDimmed;
+    sh.bottomView = digBottomView;
+    sh.ambientMusic = digMusic;
     const int v = turn_->ProcessSearch(-1, -1, -1, sh);
     digs_ += sh.digs;
     if (v != 0) return Refuse(sh.failed ? sh.failed : "processSearch");
@@ -338,6 +424,7 @@ int HumanTurn::Dig() {
 int HumanTurn::Search(int32_t x, int32_t y, int32_t z) {
     AiTurn::SearchHooks sh;
     sh.localPlayer = LocalPlayer();
+    sh.heroDimmed = heroDimmed;
     const int v = turn_->ProcessSearch(x, y, z, sh);
     digs_ += sh.digs;
     if (v != 0) return Refuse(sh.failed ? sh.failed : "processSearch");
@@ -354,6 +441,8 @@ int HumanTurn::CastSpell(const SpellWindows& c) {
     if (id < 0 || size_t(id) >= g.heroes.size()) return Refuse("cast: the current hero");
     if (adv::MobilizeCurrHero(hc, 0, false, true) != 0) return Refuse("mobilizeCurrHero");
     // completeDraw, updateScreen, the pointer; the spellbook (TSpellbookWindow, the adventure context).
+    // ui only: TSpellbookWindow::TSpellbookWindow GOG 0x59bdf0 and ~TSpellbookWindow GOG 0x59c8f0 - the app's
+    // Game::CastSpell runs the book (after this mobilize, done there first) and passes its pick in c.spell.
     if (c.spell == kCancel) return 0;
     game::HeroState& h = g.heroes[size_t(id)];
     const std::vector<std::string>& general = data_.ai->texts->general;
@@ -388,6 +477,7 @@ int HumanTurn::Cast(const SpellWindows& c) {
     AiTurn::Worlds& w = turn_->worlds();
     adv::AdvSpellWorld& sw = w.spells;
     game::HeroState& h = g.heroes[size_t(g.players[size_t(st_.currentPlayer)].currentHero)];
+    const game::Doing doing(game::Did::kCast, h.id, -1, c.spell);
     const std::optional<int32_t> level = adv::HeroSpellLevel(h, c.spell, sw);
     if (!level) return Refuse("cast: getSpellLevel");
     ++casts_;
@@ -396,8 +486,9 @@ int HumanTurn::Cast(const SpellWindows& c) {
     switch (c.spell) {
     case kSpellViewEarth:
     case kSpellViewAir:
-        // launchSample; viewWorld(spell, level): the window (the view flags, the scale) after
+        // launchSample("view.wav", -1, 3); viewWorld(spell, level): the window (the view flags, the scale) after
         // demobilizeCurrHero(0, 1); then the mana.
+        av::LaunchSample("view.wav", av::kNoTimeLimit, av::kSampleChannel);
         if (adv::DemobilizeCurrHero(w.hc, false, true) != 0) return Refuse("demobilizeCurrHero");
         if (c.viewWorld) c.viewWorld(c.spell, *level);
         if (adv::UseSpell(h, c.spell, sw) != 0) return Refuse("useSpell");
@@ -420,8 +511,10 @@ int HumanTurn::Cast(const SpellWindows& c) {
 
 // advManager::dimensionDoor 0x41d090 (0x41d210).
 int HumanTurn::DimensionDoor(const SpellWindows& windows, int32_t level) {
-    // not ported: advManager::updateRadar GOG 0x413790 — the minimap redraw (UI).
-    // level: hero::getSpellLevel GOG 0x4e5080, which the caller (CastSpell) reads.
+    // host: radarShown - advManager::updateRadar GOG 0x413790 (1, 1, 0, 0, 0) after the blocked message and before the
+    // no-target one (the teleport's own: TeleportTo's teleportShown).
+    // not called here: hero::getSpellLevel GOG 0x4e5080 - Cast passes HeroSpellLevel(h, DD) of the same hero and
+    // state (nothing written between); the original ignores its parameter and reads it again.
     map::NewMapGame& g = st_.game;
     AiTurn::Worlds& w = turn_->worlds();
     adv::AdvContext& a = *w.hc.adv;
@@ -447,6 +540,8 @@ int HumanTurn::DimensionDoor(const SpellWindows& windows, int32_t level) {
     // TDimensionDoorWindow: the last hovered cell of the view (m_lastHoverX/Y) and a click on an allowed one (neither
     // blocked nor an entrance: m_dialogReturn 1).
     SpellWindows c = windows;
+    // host: pickCell - TDimensionDoorWindow::TDimensionDoorWindow GOG 0x4916f0, heroWindow::doModal GOG 0x5ff460 (0)
+    // host: pickCell - TDimensionDoorWindow::~TDimensionDoorWindow GOG 0x491890
     if (c.pickCell) c.pickCell(adv::kSpellDimensionDoor, c);
     doorReturn_ = 0;
     if (c.hovered) {
@@ -458,6 +553,7 @@ int HumanTurn::DimensionDoor(const SpellWindows& windows, int32_t level) {
     }
     const uint32_t point = adv::MouseMapPoint(a.radarOrigin, a.lastHoverX, lastHoverY_);
     const map::MapBody& body = g.map.map.body;
+    // Inlined here: type_point::isValid GOG 0x4b1330
     const bool valid = adv::PointX(point) >= 0 && adv::PointX(point) < g.map.scenario.mapWidth &&
                        adv::PointY(point) >= 0 && adv::PointY(point) < g.map.scenario.mapHeight;  // isValid
     if (valid && doorReturn_ == 1) {
@@ -465,21 +561,48 @@ int HumanTurn::DimensionDoor(const SpellWindows& windows, int32_t level) {
         if (at >= int64_t(body.cells.size())) return Refuse("dimension door: the cell");
         const bool water = body.cells[size_t(at)].terrain == kWater;
         if (((h.flags & kInBoat) && !water) || (!(h.flags & kInBoat) && water)) {
-            if (localHuman) Message(text(kDimensionDoorBlocked));  // updateRadar: the screen
+            if (localHuman) Message(text(kDimensionDoorBlocked));
+            if (radarShown) radarShown();
+            // wzx_HW (LoHooks 0x41d3a4 / 0x41d4c3, handler 0x10006800): the refused cast ends here - no movement, spell
+            // points or cast counted, no reseed.
+            if (mod::HdMapRules()) {
+                mod::NoteChange("wzx_HW: a refused Dimension Door is free");
+                return 0;
+            }
         } else {
-            if (adv::TeleportTo(w.spells, id, point, false, true, false) != 0) return Refuse("teleportTo");
+            if (battleDoor) battleDoor(point);
+            // teleportTo(who, destination, traits.m_sample, 0, 1, 0)
+            if (adv::TeleportTo(w.spells, id, point, false, true, false,
+                                adv::SpellSample(w.spells, adv::kSpellDimensionDoor)) != 0)
+                return Refuse("teleportTo");
             ++teleports_;
         }
         h.movement -= level == 3 ? 200 : 300;
         if (h.movement < 0) h.movement = 0;
-        if (adv::UseSpell(h, adv::kSpellDimensionDoor, w.spells) != 0) return Refuse("useSpell");
+        if (mod::SodSpLoaded()) {
+            // SoD_SP (LoHook 0x41d433, handler 0x10004770): the cost is m_manaCost[level] at the cast's mastery (the
+            // level argument), with no "below 1 is 1", instead of getManaCost at the terrain after the teleport.
+            const std::optional<int32_t> cost =
+                game::SpellCostAt(*w.vw.own->tables->spells, adv::kSpellDimensionDoor, level);
+            if (!cost) return Refuse("dimension door: SoD_SP's cost");
+            const std::optional<int32_t> plain = adv::HeroSpellCost(h, adv::kSpellDimensionDoor, w.spells);
+            if (plain && *plain != *cost) mod::NoteChange("SoD_SP: Dimension Door's cost");
+            adv::UseSpellCost(h, *cost, *w.spells.context);
+        } else {
+            // Inlined here: hero::getManaCost GOG 0x4e5240 (spell) and hero::getSpecialTerrain GOG 0x4e4fa0, inside adv::UseSpell.
+            if (adv::UseSpell(h, adv::kSpellDimensionDoor, w.spells) != 0) return Refuse("useSpell");
+        }
+        // host: heroLocatorShown - TAdventureMapWindow::updateHeroLocator GOG 0x403560 (-1, 1, 1) after useSpell's own
+        if (heroLocatorShown) heroLocatorShown();
+        // Inlined here: advManager::reseed GOG 0x40ec80 (m_seedingValid = 0).
         a.seeding.calculated = 0;  // reseed
         ++h.dimDoorCastCount;
         g.lastSeed = w.lev.lastSeed;
         turn_->Refresh();
         return 0;
     }
-    Message(text(kNoTarget));  // updateRadar: the screen
+    if (radarShown) radarShown();
+    Message(text(kNoTarget));
     return 0;
 }
 
@@ -489,6 +612,7 @@ MapCell* HumanTurn::HoverCell(int32_t hoverX, int32_t hoverY) const {
     map::NewMapGame& g = st_.game;
     const adv::AdvContext& a = *turn_->worlds().hc.adv;
     const uint32_t p = adv::MouseMapPoint(a.radarOrigin, hoverX, hoverY);
+    // Inlined here: advManager::getCell GOG 0x412bd0 (with type_point::isValid GOG 0x4b1330 as the bounds)
     map::MapBody& body = g.map.map.body;
     size_t at = 0;
     if (adv::PointX(p) >= 0 && adv::PointX(p) < g.map.scenario.mapWidth && adv::PointY(p) >= 0 &&
@@ -511,6 +635,8 @@ int HumanTurn::ScuttleBoat(const SpellWindows& windows, int32_t level) {
     AiTurn::Worlds& w = turn_->worlds();
     adv::AdvContext& a = *w.hc.adv;
     SpellWindows c = windows;  // TSkuttleBoatWindow
+    // host: pickCell - TSkuttleBoatWindow::TSkuttleBoatWindow GOG 0x491af0, heroWindow::doModal GOG 0x5ff460 (0)
+    // host: pickCell - TSkuttleBoatWindow::~TSkuttleBoatWindow GOG 0x491c90
     if (c.pickCell) c.pickCell(kSpellScuttleBoat, c);
     doorReturn_ = 0;
     if (c.hovered) {
@@ -532,31 +658,53 @@ int HumanTurn::ScuttleBoat(const SpellWindows& windows, int32_t level) {
         std::vector<map::Boat>& boats = g.map.map.objects.boats;
         if (!cell || cell->setup >= boats.size()) return Refuse("scuttle boat: the boat");
         map::Boat& b = boats[cell->setup];
-        if (!map::RestoreCell(b, g.map.map.body)) return Refuse("scuttle boat: restoreCell");
+        // SoD_SP (LoHook 0x41d093, handler 0x10005040): game::recordHideBoat(boat, 1, caster) before restoreCell.
+        if (mod::SodSpLoaded()) {
+            adv::RecordBoat(g, w.hc.localPlayer, map::PlayRecord::kHideBoat, int32_t(cell->setup), 1, h.id, 0);
+            mod::NoteChange("SoD_SP: Scuttle Boat's record");
+        }
+        // loadPlaySample(traits.m_sample) before the fizzle, waitEndSample after the reseed.
+        const int32_t sample = av::LoadPlaySample(adv::SpellSample(w.spells, kSpellScuttleBoat));
+        if (!map::RestoreCell(b, g.map.map.body, &g.towns)) return Refuse("scuttle boat: restoreCell");
+        // The boat's fizzle (m_x / m_y shorts): saveFizzleSourceX, completeDraw(0), fizzleForwardX.
+        adv::BoatFizzle(w.hc, int16_t(b.x), int16_t(b.y), false);
         b.active = 0;
+        // Inlined here: advManager::reseed GOG 0x40ec80 (m_seedingValid = 0).
         a.seeding.calculated = 0;  // reseed
+        av::WaitEndSample(sample, av::kNoTimeLimit);
         ++scuttled_;
     } else if (LocalHuman(h.owner)) {
         char buf[512];
         std::snprintf(buf, sizeof buf, GeneralText(kScuttleFailed).c_str(), game::HeroNameText(h).c_str());
         Message(buf);
     }
+    // Inlined here: hero::getManaCost GOG 0x4e5240 (spell) and hero::getSpecialTerrain GOG 0x4e4fa0, inside adv::UseSpell.
     if (adv::UseSpell(h, kSpellScuttleBoat, w.spells) != 0) return Refuse("useSpell");
     g.lastSeed = w.lev.lastSeed;
     turn_->Refresh();
     return 0;
 }
 
+std::optional<int32_t> HumanTurn::SpellbookTerrain() const {
+    const map::NewMapGame& g = st_.game;
+    const int32_t id = g.players[size_t(st_.currentPlayer)].currentHero;
+    if (id == -1) return -1;  // getCurrHero: NULL only for -1
+    // OOR-12: any other id outside the heroes (a hacked save's m_currHeroId) is &m_heroes[id] read unchecked: refused.
+    if (id < 0 || size_t(id) >= g.heroes.size()) return std::nullopt;
+    std::vector<adv::HeroUnder> under(g.heroes.size());
+    for (size_t i = 0; i < under.size(); ++i)
+        under[i] = {g.heroes[i].isVisible, g.heroes[i].objectTypeUnder, g.heroes[i].objectBelowFlag};
+    return adv::SpecialSpellTerrain(g.heroes[size_t(id)], g.map.map.body, g.map.map.objects, under);
+}
+
 std::optional<std::vector<int32_t>> HumanTurn::CastableSpells() const {
     const map::NewMapGame& g = st_.game;
     std::vector<int32_t> spells;
     const int32_t id = g.players[size_t(st_.currentPlayer)].currentHero;
-    if (id < 0 || size_t(id) >= g.heroes.size()) return spells;
+    if (id == -1) return spells;
+    if (id < 0 || size_t(id) >= g.heroes.size()) return std::nullopt;  // OOR-12: m_heroes[id] unchecked: refused
     const game::HeroState& h = g.heroes[size_t(id)];
-    std::vector<adv::HeroUnder> under(g.heroes.size());
-    for (size_t i = 0; i < under.size(); ++i)
-        under[i] = {g.heroes[i].isVisible, g.heroes[i].objectTypeUnder, g.heroes[i].objectBelowFlag};
-    const std::optional<int32_t> terrain = adv::SpecialSpellTerrain(h, g.map.map.body, g.map.map.objects, under);
+    const std::optional<int32_t> terrain = SpellbookTerrain();
     if (!terrain) return std::nullopt;
     for (int32_t s = 0; s <= adv::kSpellTownPortal; ++s) {
         if (!h.availableSpells[s]) continue;
@@ -578,6 +726,80 @@ std::vector<int32_t> HumanTurn::GateTowns() const {
     return towns;
 }
 
+// townGate's movementCost[level] (GOG 0x41d3d5: mov eax, [ebp + eax·4 - 0x40], no range check). The frames, from
+// the asm: townGate (GOG 0x41d360) has the table at ebp-0x40, this at ebp-0x30, &akSpellTraits[TOWN_PORTAL] at
+// ebp-0x2c (both written before the read), the cost itself at ebp-0x28 (written after it), its other locals
+// uninitialized, the SEH record at ebp-0xc..-4 (the link, the handler 0x6279ab, the try level -1), then the saved
+// EBP, the return address into castSpell 0x41c861 and the level argument; below the locals the registers it saved:
+// EBX (castSpell's this), ESI (the hero's record), EDI (the level). castSpell (GOG 0x41c490, EBP = townGate's + 0x20)
+// saved EDI (checkCastSpell's this) and ESI (the hero's record) and EBX (checkCastSpell's caller's), has two unused
+// locals, then its saved EBP, the return address 0x41c465 and its argument, the spell. checkCastSpell (GOG 0x41c2f0,
+// EBP = castSpell's + 0xec) saved its caller's EDI and ESI, holds the spellbook window's leftovers in its locals,
+// then its SEH record (the link, the handler 0x62794b, the try level back at -1) and its caller's frame. Slot k is
+// [townGate's ebp + 4k - 0x40].
+namespace gate_frame {
+// Slots (the level as an index into movementCost: [townGate's ebp + 4 level - 0x40]).
+constexpr int32_t kSavedEdi = -34, kSavedEsi = -33, kSavedEbx = -32;   // townGate's saved registers
+constexpr int32_t kThis = 4, kTraits = 5;                              // townGate's locals written before the read
+constexpr int32_t kSehLink = 13, kSehHandler = 14, kTryLevel = 15;     // townGate's SEH record
+constexpr int32_t kSavedEbp = 16, kReturn = 17, kLevelArg = 18;        // townGate's frame pointer, return, argument
+constexpr int32_t kCastSavedEdi = 19, kCastSavedEsi = 20;              // castSpell's saved registers
+constexpr int32_t kCastSavedEbp = 24, kCastReturn = 25, kCastSpellArg = 26;
+constexpr int32_t kCheckSehHandler = 81, kCheckTryLevel = 82;          // checkCastSpell's SEH record
+// Their values.
+constexpr uint32_t kMovementCost[4] = {300, 300, 300, 200};
+constexpr uint32_t kHeroRecords = 0x21620, kHeroRecordSize = 0x492, kTraitsSize = 0x88;  // g_game's heroes, akSpellTraits
+constexpr uint32_t kSehHandlerVa = 0x6279ab, kReturnVa = 0x41c861;       // townGate's
+constexpr uint32_t kCastReturnVa = 0x41c465, kCheckSehHandlerVa = 0x62794b;
+constexpr uint32_t kNoTryLevel = 0xffffffffu;
+constexpr uint32_t kSehLinkBelowCheckFrame = 0xc, kCastFrameBelowCheckFrame = 0xec;  // from checkCastSpell's EBP
+}  // namespace gate_frame
+
+uint32_t HumanTurn::TownGateFrameWord(const SpellWindows& c, int32_t level, int32_t hero) {
+    using namespace gate_frame;
+    if (level >= 0 && level < int32_t(std::size(kMovementCost))) return kMovementCost[level];
+    const uint32_t heroRecord = c.gate.game + kHeroRecords + kHeroRecordSize * uint32_t(hero);
+    switch (level) {
+    case kSavedEdi:  // castSpell's level
+    case kLevelArg:
+        return uint32_t(level);
+    case kSavedEsi:
+    case kCastSavedEsi:  // checkCastSpell's current hero
+        return heroRecord;
+    case kSavedEbx:      // castSpell's this
+    case kThis:
+    case kCastSavedEdi:  // checkCastSpell's this
+        return c.gate.advManager;
+    case kTraits: return c.gate.spellTraits + kTraitsSize * uint32_t(adv::kSpellTownPortal);
+    case kSehHandler: return kSehHandlerVa;
+    case kTryLevel:       // the town gate window not built yet
+    case kCheckTryLevel:  // checkCastSpell's spellbook window destroyed
+        return kNoTryLevel;
+    case kReturn: return kReturnVa;
+    case kCastReturn: return kCastReturnVa;
+    case kCastSpellArg: return uint32_t(adv::kSpellTownPortal);
+    case kCheckSehHandler: return kCheckSehHandlerVa;
+    default: break;
+    }
+    if (c.gate.word) return c.gate.word(level);
+    // Stand-ins for the process's stack: the SEH link (checkCastSpell's record) and the saved frame pointers.
+    switch (level) {
+    case kSehLink: return c.gate.checkFrame - kSehLinkBelowCheckFrame;
+    case kSavedEbp: return c.gate.checkFrame - kCastFrameBelowCheckFrame;  // castSpell's EBP
+    case kCastSavedEbp: return c.gate.checkFrame;
+    default: return 0;  // an uninitialized word (the original's stack garbage)
+    }
+}
+
+int32_t TownGateDistance(const game::HeroState& h, const game::TownState& t) {
+    const uint32_t from = adv::MakePoint(h.x, h.y, h.z), to = adv::MakePoint(t.x, t.y, t.z);
+    const int32_t dx = adv::PointX(from) - adv::PointX(to);
+    const int32_t dy = adv::PointY(from) - adv::PointY(to);
+    constexpr int32_t kOtherLevelDistance = 3;
+    const int32_t levels = mod::HdMapRules() ? std::abs(int32_t(h.z) - int32_t(t.z)) : 0;
+    return dx * dx + dy * dy + kOtherLevelDistance * levels;
+}
+
 // advManager::townGate 0x41d360 (0x41d4e0).
 int HumanTurn::TownGate(const SpellWindows& c, int32_t level) {
     map::NewMapGame& g = st_.game;
@@ -587,9 +809,9 @@ int HumanTurn::TownGate(const SpellWindows& c, int32_t level) {
     const std::vector<std::string>& general = data_.ai->texts->general;
     auto text = [&general](size_t row) { return row < general.size() ? general[row] : std::string(); };
     const bool localHuman = LocalHuman(h.owner);
-    if (level < 0 || level > 3) return Refuse("town portal: a mastery past the costs");  // a stack read
-    static constexpr int32_t kMovementCost[4] = {300, 300, 300, 200};
-    const int32_t cost = kMovementCost[level];
+    const int32_t cost = int32_t(TownGateFrameWord(c, level, id));
+    ++gateReads_;
+    gateCost_ = uint32_t(cost);
     if (h.movement < cost) {
         if (localHuman) Message(text(kSpellNeedsMovement));
         return 0;
@@ -608,6 +830,8 @@ int HumanTurn::TownGate(const SpellWindows& c, int32_t level) {
     if (level >= 2) {
         // TTownGateWindow over the team's towns without a visitor: the chosen one, or -1.
         const std::vector<int32_t> list = GateTowns();
+        // host: pickTown - TTownGateWindow::TTownGateWindow GOG 0x5c1ab0, addTown GOG 0x5c2400 (each town),
+        // host: pickTown - TTownGateWindow::doModal GOG 0x5c2770, ~TTownGateWindow GOG 0x5c2370
         const int32_t index = c.pickTown ? c.pickTown(list) : c.townIndex;
         selected = index >= 0 && size_t(index) < list.size() ? list[size_t(index)] : -1;
     } else {
@@ -615,10 +839,7 @@ int HumanTurn::TownGate(const SpellWindows& c, int32_t level) {
         for (size_t i = 0; i < g.towns.size(); ++i) {
             const game::TownState& t = g.towns[i];
             if (!game::OnSameTeam(g, h.owner, t.owner)) continue;
-            // type_point::distanceSquared of the packed points (no z term).
-            const int32_t dx = adv::PointX(adv::MakePoint(h.x, h.y, h.z)) - adv::PointX(adv::MakePoint(t.x, t.y, t.z));
-            const int32_t dy = adv::PointY(adv::MakePoint(h.x, h.y, h.z)) - adv::PointY(adv::MakePoint(t.x, t.y, t.z));
-            const int32_t d = dx * dx + dy * dy;
+            const int32_t d = TownGateDistance(h, t);
             if (d < best) {
                 best = d;
                 selected = int32_t(i);
@@ -631,8 +852,33 @@ int HumanTurn::TownGate(const SpellWindows& c, int32_t level) {
         if (localHuman) Message(text(kTownPortalOccupied));
         return 0;
     }
+    // HD.SoD (LoHooks 0x41d4e0 / 0x41d98b): below level 2 (the nearest town) the question with the town's name; not OK: the cast
+    // ends here (no teleport, spells, movement or mana).
+    if (mod::TownPortalConfirm(level)) {
+        constexpr size_t kQuestionBuffer = 512;  // ours; HD formats into its own sprintf buffer
+        char question[kQuestionBuffer];
+        // HD's text of its language file, ours from lang/<code>.json; without the language files HD's English one. The
+        // town's name is in the game's code page already: it goes in after the conversion.
+        const std::string format = content::Texts().Find(content::kCoreOwner, "hd.townPortal.confirm")
+                                       ? content::CoreGameText("hd.townPortal.confirm", {{"town", "%s"}})
+                                       : std::string(mod::kHdTownPortalConfirmation);
+        std::snprintf(question, sizeof question, format.c_str(), t.name.c_str());
+        // host: confirmTownPortal - normalDialog GOG 0x4f6570 (the text, 2, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0)
+        if (!(c.confirmTownPortal ? c.confirmTownPortal(question) : c.portalAnswer)) return 0;
+    }
     const uint32_t point = adv::MakePoint(t.x, t.y, t.z);
-    if (adv::TeleportTo(w.spells, id, point, false, true, false) != 0) return Refuse("teleportTo");
+    // SoD_SP (LoHooks 0x41d9d4 / 0x41da12, handlers 0x100047f0 / 0x10004880): the mana is charged here, at the special
+    // terrain before the teleport, the cost truncated to 16 bits (movzx), and not after it.
+    const bool chargedBefore = mod::SodSpLoaded();
+    std::optional<int32_t> before;
+    if (chargedBefore) {
+        before = adv::HeroSpellCost(h, adv::kSpellTownPortal, w.spells);
+        if (!before) return Refuse("town gate: SoD_SP's cost");
+        adv::UseSpellCost(h, *before & 0xffff, *w.spells.context);
+    }
+    // teleportTo(who, the town's location, traits.m_sample, 0, 1, 0)
+    if (adv::TeleportTo(w.spells, id, point, false, true, false, adv::SpellSample(w.spells, adv::kSpellTownPortal)) != 0)
+        return Refuse("teleportTo");
     ++teleports_;
     // town::giveSpells(0).
     map::TownWorld tw = adv::PlayTownWorld(g, *w.vw.own);
@@ -640,11 +886,20 @@ int HumanTurn::TownGate(const SpellWindows& c, int32_t level) {
     map::HeroPlacement hp;
     hp.towns = &tw;
     hp.heroes = &g.heroes;
+    hp.scenario = &g.map.scenario;  // giveSpells: a hacked hero id reads the setups
     hp.rus = w.vw.own->rus;
     if (map::GiveTownSpells(t, -1, hp) != 0) return Refuse("giveSpells");
-    h.movement -= cost;
+    h.movement = int32_t(uint32_t(h.movement) - uint32_t(cost));  // a frame word as the cost: the sub wraps
     if (h.movement < 0) h.movement = 0;
-    if (adv::UseSpell(h, adv::kSpellTownPortal, w.spells) != 0) return Refuse("useSpell");
+    if (!chargedBefore) {
+        // Inlined here: hero::getManaCost GOG 0x4e5240 (spell) and hero::getSpecialTerrain GOG 0x4e4fa0, inside adv::UseSpell.
+        if (adv::UseSpell(h, adv::kSpellTownPortal, w.spells) != 0) return Refuse("useSpell");
+    } else {
+        const std::optional<int32_t> after = adv::HeroSpellCost(h, adv::kSpellTownPortal, w.spells);
+        if (after && (*after != (*before & 0xffff))) mod::NoteChange("SoD_SP: Town Portal's cost");
+    }
+    // host: heroLocatorShown - TAdventureMapWindow::updateHeroLocator GOG 0x403560 (-1, 1, 1) after useSpell's own
+    if (heroLocatorShown) heroLocatorShown();
     g.lastSeed = w.lev.lastSeed;
     turn_->Refresh();
     const int won = game::CheckForArtifactTransportWin(g, id, t.x, t.y, t.z, w.vc);
@@ -708,6 +963,7 @@ int HumanTurn::GiveSpells(int32_t town) {
     map::HeroPlacement hp;
     hp.towns = &tw;
     hp.heroes = &g.heroes;
+    hp.scenario = &g.map.scenario;  // giveSpells: a hacked hero id reads the setups
     hp.rus = w.vw.own->rus;
     return map::GiveTownSpells(t, -1, hp) == 0 ? 0 : Refuse("town::giveSpells");
 }
@@ -728,6 +984,11 @@ int HumanTurn::SetupTown(int32_t town) {
         map::OwnedArtifactContext oc;
         game::HeroWorld hw;
         const town::ServicesWorld s = Services(oc, hw);
+        // SoD_SP's LoHook 0x5c380c: every dwelling first, whatever the town's type may build, without its special effect.
+        constexpr int32_t kFirstDwelling = 30, kBuildings = 44;
+        for (int32_t i = kFirstDwelling; mod::SodSpLoaded() && i < kBuildings; ++i)
+            if (!(t.builtIncluded & game::BuildingBit(i)) && adv::BuildBuilding(g, town, i, false, false, *s.buy) != 0)
+                return Refuse("setupExtraStuff: buildBuilding");
         for (int32_t i = 0; i < 44; ++i) {
             if ((t.builtIncluded & game::BuildingBit(i)) || !(c.allowed[size_t(t.type)] & game::BuildingBit(i))) continue;
             if (adv::BuildBuilding(g, town, i, false, true, *s.buy) != 0) return Refuse("setupExtraStuff: buildBuilding");
@@ -868,6 +1129,7 @@ town::RecruitWorld HumanTurn::Recruits(map::OwnedArtifactContext& oc, game::Hero
     r.tables = data_.ai->tables;
     r.localPlayer = s.localPlayer;
     r.currentPlayer = st_.currentPlayer;
+    r.watchPlayer = session_.curWatchPlayer;
     r.artifacts = &oc;
     r.rng = &st_.game.rng;
     return r;
@@ -1044,11 +1306,7 @@ std::optional<bool> HumanTurn::TownHall(int32_t town) {
     // The grail building's victory: checkEndGame(0) as townGate's.
     AiTurn::Worlds& w = turn_->worlds();
     std::function<int()> saved = std::move(w.oc.checkEndGame);
-    w.oc.checkEndGame = [this, &g, &w] {
-        if (game::CheckEndGame(g, 0, w.vc) != 0) return int(kNotReproduced);
-        KeepDeathCountdowns(st_, w.es);
-        return 0;
-    };
+    w.oc.checkEndGame = [this] { return CommandCheckEndGame(); };
     const std::optional<bool> hall = town::HallClick(s, town, accept);
     w.oc.checkEndGame = std::move(saved);
     if (!hall) failed_ = "handleHallClick";
@@ -1062,6 +1320,7 @@ std::optional<town::RecruitUnit> HumanTurn::TownPortalOpen(int32_t town) {
     const town::RecruitWorld r = Recruits(oc, hw);
     bool none = false;
     std::optional<town::RecruitUnit> u = town::PortalRecruit(r, town, none);
+    if (u) town::HdPlusTownPortal(*u, r, town);
     if (none) {
         Message(data_.texts ? ui::screens::TextLine(*data_.texts, game::TextFileId::TownCommand, kPortalNothing) : "");
         return std::nullopt;
@@ -1095,9 +1354,8 @@ std::vector<int32_t> HumanTurn::TownGateTowns(int32_t town) const {
     return CastleGateTowns(st_.game, LocalPlayer(), town).value_or(std::vector<int32_t>{});
 }
 
-int32_t HumanTurn::TownCastleGate(int32_t town, int32_t index) {
+int32_t HumanTurn::TownCastleGate(int32_t town, int32_t index, bool applyEffect) {
     map::NewMapGame& g = st_.game;
-    AiTurn::Worlds& w = turn_->worlds();
     game::TownState& from = g.towns[size_t(town)];
     if (from.visitingHero == -1) {
         Message(GeneralText(kGateVisitorOnly));
@@ -1107,10 +1365,18 @@ int32_t HumanTurn::TownCastleGate(int32_t town, int32_t index) {
     if (!towns) return Refuse("castle gate: a town id outside the town list (the original reads through it)");
     const std::vector<int32_t>& list = *towns;
     if (index < 0 || size_t(index) >= list.size()) return town;  // cancelled: redrawTownScreen
-    const int32_t to = list[size_t(index)];
+    return TownCastleGateTo(town, list[size_t(index)], applyEffect);
+}
+
+int32_t HumanTurn::TownCastleGateTo(int32_t town, int32_t to, bool applyEffect) {
+    map::NewMapGame& g = st_.game;
+    AiTurn::Worlds& w = turn_->worlds();
+    game::TownState& from = g.towns[size_t(town)];
+    if (to < 0 || size_t(to) >= g.towns.size() || from.visitingHero == -1) return town;
     game::TownState& t = g.towns[size_t(to)];
     // townManager::moveHero: teleportTo(hero, the town, 0, 0, 0, 0), the new town's giveSpells(0).
     const int32_t id = from.visitingHero;
+    const game::Doing doing(game::Did::kCastleGate, id, to);
     if (adv::TeleportTo(w.spells, id, adv::MakePoint(t.x, t.y, t.z), false, false, false) != 0)
         return Refuse("castle gate: teleportTo");
     g.lastSeed = w.lev.lastSeed;
@@ -1118,6 +1384,11 @@ int32_t HumanTurn::TownCastleGate(int32_t town, int32_t index) {
     if (GiveSpells(to) != 0) return kNotReproduced;
     // changeTown(1) on the new town (setupExtraStuff, setupTown), then the visitor's special building effects.
     if (SetupTown(to) != 0) return kNotReproduced;
+    if (!applyEffect) return to;
+    // getHero(-1) is NULL (the teleport placed no visitor: the arrival cell held a hero record already): the effect
+    // faults where it reads the hero, else does nothing.
+    if (t.visitingHero == -1 && adv::SpecialBuildingEffectReadsHero(t))
+        return Refuse("castle gate: applySpecialBuildingEffect of getHero(-1) (the original faults)");
     if (t.visitingHero >= 0 && size_t(t.visitingHero) < g.heroes.size() &&
         adv::ApplySpecialBuildingEffect(g, t, g.heroes[size_t(t.visitingHero)], w.buy) != 0)
         return Refuse("castle gate: applySpecialBuildingEffect");
@@ -1239,12 +1510,30 @@ int HumanTurn::ViewPuzzle(adv::VisitWindows* windows) {
     g.visits.puzzleRemoved = removed.to_ullong();
     g.lastSeed = w.lev.lastSeed;
     turn_->Refresh();
-    if (windows && windows->Puzzle(g.start.townType[size_t(pos)], g.visits.puzzleRemoved, g.lists.obeliskCount > 0) != 0)
-        return Refuse("viewPuzzle: the window");
-    // With obelisks on the map the board's terrain is drawn at game::getPuzzleOrigin: its sRand and two sRandom.
-    if (g.lists.obeliskCount > 0) {
-        adv::PuzzleOrigin(g, g.rng, &w.lev.lastSeed);
+    // After TPuzzleWindow's constructor the sample (across the window, clearMemSample after it); with obelisks on the
+    // map, before doModal, the board's terrain drawn at game::getPuzzleOrigin: its sRand and two sRandom.
+    int32_t sample = -1;
+    const auto opened = [&sample] { sample = av::LoadPlaySample("Obelisk.wav"); };
+    const auto board = [&g, &w] {
+        const uint32_t origin = adv::PuzzleOrigin(g, g.rng, &w.lev.lastSeed);
         g.lastSeed = w.lev.lastSeed;
+        return origin;
+    };
+    const bool obelisks = g.lists.obeliskCount > 0;
+    if (windows) {
+        if (windows->Puzzle(g.start.townType[size_t(pos)], g.visits.puzzleRemoved, obelisks, opened, board) != 0)
+            return Refuse("viewPuzzle: the window");
+    } else {
+        opened();
+        if (obelisks) board();
+    }
+    av::ClearMemSample(sample);
+    // Outside the world view: redrawAdvScreen(1, 0) (the screens' host, after the window), then
+    // switchAmbientMusic(g_terrainMusicIds[m_lastTerrain]) GOG 0x59a1e0 and setEnvironmentOrigin(getMapCenter(), 1)
+    // GOG 0x4183d0 (viewPuzzle GOG 0x41aa3f..0x41aad5).
+    if (const adv::AdvContext* a = w.hc.adv; a && !a->inViewWorld) {
+        if (w.hc.terrainMusic) w.hc.terrainMusic(a->lastTerrain);
+        if (w.hc.environmentOrigin) w.hc.environmentOrigin(adv::MapCenterOf(*a), 1);
     }
     return 0;
 }
@@ -1285,13 +1574,20 @@ int HumanTurn::ViewTown(adv::VisitWindows* windows) {
 
 // ADV_COMMAND_VIEW_HERO 0x407b80 and heroView 0x4e1800 (0x4e1a70) up to the window's modal loop.
 std::optional<int32_t> HumanTurn::HeroScreenOpen() {
-    // not ported: advManager::updateRadar GOG 0x412c40 and GOG 0x413790 (the minimap), advManager::setEnvironmentOrigin
-    // GOG 0x4183d0 (the view's origin) — UI.
+    // ui only: advManager::redrawAdvScreen GOG 0x417420 (1, 0) after heroView is the app's (Game::HeroScreen); the arm
+    // breaks before it without a local player's current hero.
+    // left out: advManager::trimLoopingSounds GOG 0x41a1e0 (0) before heroView - the app's arm (Game::TrimSounds(0))
+    // not ported: advManager::updateRadar GOG 0x412c40 and GOG 0x413790 (the minimap) - UI.
+    // not called: advManager::setEnvironmentOrigin GOG 0x4183d0 - unreachable: only under g_lowMemory 0x699560,
+    // which nothing in the exe writes (always 0).
     map::NewMapGame& g = st_.game;
     adv::HeroContextWorld& hc = turn_->worlds().hc;
     heroScreenHero_ = -1;
     dragged_ = {};
     dismissed_ = false;
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (g.players[LocalPlayer()]).
+    // not ported: playerData::findHero GOG 0x4ba9e0 - g_heroScreenHeroPosition, the hero screen's list position (UI only).
+    // not ported: memError GOG 0x4f42c0 - only when `new THeroScreenWindow` fails (an allocation failure).
     const int32_t local = LocalPlayer();
     if (local < 0 || local >= map::kPlayerCount) {
         failed_ = "hero screen: the local player";
@@ -1303,6 +1599,7 @@ std::optional<int32_t> HumanTurn::HeroScreenOpen() {
         failed_ = "hero screen: the hero";
         return std::nullopt;
     }
+    mod::SodSpEventHero(g, st_.currentPlayer);
     // heroView(id, 0, 0, 0): the current hero of a local human off a hero entrance is demobilized.
     const game::HeroState& h = g.heroes[size_t(id)];
     if (LocalHuman(st_.currentPlayer) && g.players[size_t(st_.currentPlayer)].currentHero == id) {
@@ -1370,8 +1667,6 @@ int HumanTurn::HeroPutBody(int32_t slot) {
     if (old.id != -1) map::RemoveArtifact(h, slot, t);
     if (!game::EquipArtifact(h, dragged_, slot, t, hw)) return Refuse("hero screen: equipArtifact");
     if (g.mapKind >= 2) {  // getGameVersion() >= 2: SoD
-        if (h.owner < 0 || h.owner >= map::kPlayerCount) return Refuse("hero screen: the owner");
-        uint32_t& bits = g.players[size_t(h.owner)].combinations;
         const std::vector<std::string>& general = data_.ai->texts->general;
         auto ask = [&](int32_t combination) {
             const auto& arts = *t.artifacts;
@@ -1384,7 +1679,8 @@ int HumanTurn::HeroPutBody(int32_t slot) {
             d.args = {2, -1, -1, 8, combination, -1, 0, -1, 0, -1, 0};
             return Dialog(d) == kAccept;
         };
-        if (game::OfferCombinationAssembly(h, slot, bits, ask, t, hw) == game::kOfferNotReproduced)
+        // The owner byte unchecked (a hacked owner: the overlaid record, map::OfferOwnerCombinationAssembly).
+        if (map::OfferOwnerCombinationAssembly(g, h, slot, ask, t, hw) == game::kOfferNotReproduced)
             return Refuse("offerCombinationArtifactAssembly");
     }
     dragged_ = old.id != -1 ? old : game::HeroArtifact{};
@@ -1560,13 +1856,14 @@ bool HumanTurn::HeroDismissClick() {
     return dismissed_;
 }
 
-// The rest of heroView: reseed; the window's destructor gives a dragged artifact back (giveArtifact(art, 0, 0));
-// dismissed: hero::deallocate(1, 0) (the fizzle: the screen), else the hero's maximum movement recomputed. Then
+// The rest of heroView GOG 0x4e1800: reseed; the window's destructor gives a dragged artifact back (giveArtifact(art,
+// 0, 0)); dismissed: hero::deallocate(1, 0) (the fizzle: the screen), else the hero's maximum movement recomputed. Then
 // doAdvCommand's tail.
 int HumanTurn::HeroScreenClose() {
     if (heroScreenHero_ == -1) return Done(0);  // no current hero: nothing shown
     map::NewMapGame& g = st_.game;
     AiTurn::Worlds& w = turn_->worlds();
+    // Inlined here: advManager::reseed GOG 0x40ec80 (m_seedingValid = 0).
     w.hc.adv->seeding.calculated = 0;  // reseed
     game::HeroState& h = ScreenHero();
     if (dragged_.id != -1) {
@@ -1577,7 +1874,14 @@ int HumanTurn::HeroScreenClose() {
         dragged_ = {};
     }
     if (dismissed_) {
+        const game::Doing doing(game::Did::kDismissHero, heroScreenHero_);
         if (adv::DeallocateHero(g, heroScreenHero_, true, false, *w.vw.own) != 0) return Refuse("hero::deallocate");
+        // Inlined here: advManager::fizzleCenter GOG 0x4acbb0 (0): its kill-fade sound (the fizzle is the screen's).
+        const bool drawn = w.hc.adv->completeDrawEnabled != 0;
+        adv::FizzleCenterSound(drawn, int(adv::FizzleSound::kKillFade), g.rng);
+        if (drawn && w.hc.fizzleDraw) w.hc.fizzleDraw();
+        // host: heroLostShown - advManager::updateRadar (1, 1, 0, 0, 0), updateHeroLocators GOG 0x4032e0 (-1, 1, 1)
+        if (heroLostShown) heroLostShown();
         ++dismissals_;
     } else {
         const game::HeroWorld hw = map::HeroWorldOf(g, w.vw.own->rus);
@@ -1590,28 +1894,56 @@ int HumanTurn::HeroScreenClose() {
     return Done(0);
 }
 
+void HumanTurn::HeroViewReseed() { turn_->worlds().hc.adv->seeding.calculated = 0; }
+
+int HumanTurn::HeroViewDismissed(int32_t hero, bool alreadyFaded) {
+    map::NewMapGame& g = st_.game;
+    AiTurn::Worlds& w = turn_->worlds();
+    const game::Doing doing(game::Did::kDismissHero, hero);
+    if (adv::DeallocateHero(g, hero, true, false, *w.vw.own) != 0) return Refuse("hero::deallocate");
+    if (!alreadyFaded) {
+        // Inlined here: advManager::fizzleCenter GOG 0x4acbb0 (0): its kill-fade sound (the fizzle is the screen's).
+        // fizzleCenter(0), updateRadar(1, 1, 0, 0, 0) and updateHeroLocators(-1, 1, 1) (the screen's).
+        adv::FizzleCenterSound(w.hc.adv->completeDrawEnabled != 0, int(adv::FizzleSound::kKillFade), g.rng);
+        // host: heroLostShown - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (-1, 1, 1)
+        if (heroLostShown) heroLostShown();
+    }
+    ++dismissals_;
+    turn_->Refresh();
+    return 0;
+}
+
+void HumanTurn::HeroViewDone() {
+    st_.game.lastSeed = turn_->worlds().lev.lastSeed;
+    turn_->Refresh();
+}
+
 // game::isLocalHuman(player).
 bool HumanTurn::LocalHuman(int32_t p) const {
+    // Inlined here: game::isLocalHuman GOG 0x4ce970 (the range test) and playerData::isLocalHuman GOG 0x4bad80.
     return model::GameOf(st_.game).IsPlayer(p) && st_.game.players[size_t(p)].human && turn_->worlds().hc.isLocal[size_t(p)];
 }
 
-// checkDimHero: an immobile current hero of the local human gets its route shown again (the locators and the
-// next-hero button: the screen).
+// checkDimHero: an immobile current hero of the local human gets its route shown again, then the locators and the
+// next-hero button (heroDimmed: the screen).
 int HumanTurn::CheckDimHero() {
     map::NewMapGame& g = st_.game;
     adv::HeroContextWorld& hc = turn_->worlds().hc;
     const int32_t cur = g.players[size_t(st_.currentPlayer)].currentHero;
-    if (cur == -1) return 0;
+    // g_currentPlayer->isLocalHuman (playerData::isLocalHuman GOG 0x4bad80), then the current hero.
+    if (!LocalHuman(st_.currentPlayer) || cur == -1) return 0;
     if (cur < 0 || size_t(cur) >= g.heroes.size()) return Refuse("checkDimHero: the current hero");
     const std::optional<bool> mobile = adv::HeroIsMobile(g.heroes[size_t(cur)], hc);
     if (!mobile) return Refuse("isMobile");
     if (!*mobile && adv::ShowRoute(hc) != 0) return Refuse("showRoute");
+    // host: heroDimmed - advManager::checkDimNextHeroBut GOG 0x419450 (with updateHeroLocators(-1, 1, 1)).
+    if (!*mobile && heroDimmed) heroDimmed(hc);
     return 0;
 }
 
 int HumanTurn::DoEvent(MapCell* cell, uint32_t point) {
-    // not ported: advManager::updateRadar GOG 0x413790 — the minimap redraw (UI). advManager::eventSound GOG 0x4ab410:
-    // adv::EventSoundName, played through eventSample.
+    if (battleEvent) battleEvent();
+    // advManager::eventSound GOG 0x4ab410: adv::EventSoundName, played through eventSample.
     map::NewMapGame& g = st_.game;
     AiTurn::Worlds& w = turn_->worlds();
     w.hc.adv->seeding.calculated = 0;  // reseed
@@ -1625,7 +1957,23 @@ int HumanTurn::DoEvent(MapCell* cell, uint32_t point) {
     g.lastSeed = w.lev.lastSeed;  // sRand's seed during the visit lives in the level world
     turn_->Refresh();
     if (v != 0) return Refuse(w.vw.refused ? w.vw.refused : "a visit");
-    // The radar, the locators, the buttons, the bottom view, the resource bar and the music: the screen.
+    // SoD_SP (LoHook 0x4aa76b, handler 0x100049f0): the visiting hero's maximum movement is getMobility() again. Without a
+    // hero (the guards of a map event killed them on the way, GOG 0x4aaace) SoD_SP calls it on a null pointer and the
+    // game falls (Diff_E2E_HumanDays holds the image to it); ours has nothing to refresh and goes on.
+    if (mod::SodSpLoaded() && hero != -1) {
+        if (hero < 0 || size_t(hero) >= g.heroes.size()) return Refuse("doEvent: SoD_SP's hero");
+        const game::HeroWorld hw = map::HeroWorldOf(g, w.vw.own->rus);
+        if (!mod::RefreshMaxMovement(g.heroes[size_t(hero)], -1, *w.vw.own->tables, hw))
+            return Refuse("doEvent: getMobility");
+    }
+    // The radar, the locators, the buttons, the bottom view and the resource bar; then the music resumed when it
+    // stopped (the playback host's).
+    // host: eventShown - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0, updateTownLocators GOG 0x403420,
+    // host: eventShown - updateQuestLogButton GOG 0x4039b0, updateSpellButton GOG 0x403bf0, updateSleepButton GOG 0x403ba0
+    // host: eventShown - updateResourceDisplay GOG 0x403f00 (with updateRadar and updBottomView)
+    if (eventShown) eventShown(hero);
+    if (resumeMusic) resumeMusic();
+    // Inlined here: VictoryConditionStruct::checkForTotalCreatures GOG 0x5f1b10 and checkForTotalResources GOG 0x5f1c80
     for (int (*check)(map::NewMapGame&, const game::VictoryContext&) :
          {&game::CheckForTotalCreatures, &game::CheckForTotalResources}) {
         const int met = check(g, w.vc);
@@ -1649,9 +1997,35 @@ int HumanTurn::MoveHero(uint32_t target, bool& moved) {
     return Done(Walk(false, moved));
 }
 
+// advManager::doAdvCommand GOG 0x407b80, ADV_COMMAND_WALK_ROUTE (and MOVE_HERO through MoveHero, which sets the
+// destination first): the walk (Walk).
 int HumanTurn::WalkRoute(bool& moved) {
     moved = false;
     return Done(Walk(true, moved));
+}
+
+int HumanTurn::KeyStep(int32_t direction) {
+    map::NewMapGame& g = st_.game;
+    AiTurn::Worlds& w = turn_->worlds();
+    adv::AdvContext& a = *w.hc.adv;
+    if (battleStep) battleStep(direction);
+    uint32_t trigger = 0;
+    MapCell* eventCell = nullptr;
+    int32_t noMove = 0, fought = 0;
+    if (adv::AdvMoveHero(w.step, direction, true, trigger, noMove, false, fought, false, eventCell) != 0)
+        return Refuse(w.refused ? w.refused : w.vw.refused ? w.vw.refused : "moveHero");
+    ++steps_;
+    g.lastSeed = w.lev.lastSeed;
+    turn_->Refresh();
+    if (stepShown) stepShown();
+    if (keyStepped) keyStepped();
+    int result = 0;
+    if (eventCell) {
+        adv::StopCursor(w.hc, true);
+        result = DoEvent(eventCell, trigger);
+    }
+    a.seeding.calculated = 0;  // reseed
+    return Done(result);
 }
 
 int HumanTurn::Walk(bool walkRoute, bool& moved) {
@@ -1660,15 +2034,22 @@ int HumanTurn::Walk(bool walkRoute, bool& moved) {
     adv::HeroContextWorld& hc = w.hc;
     adv::AdvContext& a = *hc.adv;
     const int32_t id = g.players[size_t(st_.currentPlayer)].currentHero;
-    if (id < 0 || size_t(id) >= g.heroes.size()) return 0;  // no current hero
+    if (id == -1) return 0;  // no current hero (getCurrHero: NULL only for -1)
+    // OOR-12: any other id outside the heroes (a hacked save) is &m_heroes[id] read unchecked: refused.
+    if (id < 0 || size_t(id) >= g.heroes.size()) return Refuse("walk: the current hero past the heroes");
     game::HeroState& h = g.heroes[size_t(id)];
     if (h.destX == -1 || h.destY == -1) return 0;
+    // host: walkSample — soundManager::memorySample GOG 0x59a210 (g_walkSample of cursorSamples[...]) before the path
+    // is built (ADV-F41).
+    if (walkSample) walkSample();
     const game::HeroTables& t = *hc.sw->tables;
     if (adv::SeedTo(hc, adv::MakePoint(h.destX, h.destY, h.destZ)) != 0) return Refuse("seedTo");
     if (adv::BuildPath(*hc.search, *hc.sw, h, Flying(h, t) || WalksOnWater(h, t) ? h.movement : kWalkLimit) ==
         kNotReproduced)
         return Refuse("buildPath");
-    h.isSleeping = 0;  // setSleepImage(0): the screen
+    h.isSleeping = 0;
+    // host: sleepImage - TAdventureMapWindow::setSleepImage GOG 0x403cc0 (0)
+    if (sleepImage) sleepImage(0);
     if (hc.search->path.empty()) return 0;
     const int32_t savedShowRoute = a.routeShown;
     if (adv::MobilizeCurrHero(hc, 1, false, false) != 0) return Refuse("mobilizeCurrHero");
@@ -1680,7 +2061,16 @@ int HumanTurn::Walk(bool walkRoute, bool& moved) {
         a.routeShown = 0;  // hideRoute(1, 0, 1)
         routeDrawn = true;
     }
-    // hidePointer, inputManager::flush: the screen.
+    // host: walkStarting - mouseManager::hidePointer GOG 0x50d540 (the pointer hidden for the walk)
+    // host: walkStarting - inputManager::flush GOG 0x4ec570 (the input queue emptied before the steps).
+    if (battleWalk) {
+        std::vector<uint32_t> way;
+        for (const uint32_t at : hc.search->path) {
+            if (at >= hc.search->cells.size()) return Refuse("a path cell past the search");
+            way.push_back(hc.search->cells[at].pos);
+        }
+        battleWalk(way, !way.empty() && (hc.search->cells[hc.search->path[0]].flags & adv::kCellFly) != 0);
+    }
     if (walkStarting) walkStarting(routeDrawn);
     uint32_t trigger = 0;
     MapCell* eventCell = nullptr;
@@ -1693,12 +2083,14 @@ int HumanTurn::Walk(bool walkRoute, bool& moved) {
         if (size_t(i) >= path.size() || path[size_t(i)] >= hc.search->cells.size())
             return Refuse("a path cell past the search");
         const int32_t direction = int32_t((hc.search->cells[path[size_t(i)]].flags >> 12) & 0xf);
+        if (battleStep) battleStep(direction);
         if (adv::AdvMoveHero(w.step, direction, i == 0, trigger, noMove, false, fought, false, eventCell) != 0)
             return Refuse(w.refused ? w.refused : w.vw.refused ? w.vw.refused : "moveHero");
         ++steps_;
         moved = true;
         g.lastSeed = w.lev.lastSeed;
         turn_->Refresh();
+        // host: stepShown - TAdventureMapWindow::updateHeroLocator GOG 0x403560 (-1, 1, 1)
         if (stepShown) stepShown();
         if (eventCell || noMove || fought || a.heroMoveTriggeredEvent) break;
         // The input between steps unless the hero is over ground it cannot land on (isFlying(1), canWalkOnWater(1)).
@@ -1708,6 +2100,8 @@ int HumanTurn::Walk(bool walkRoute, bool& moved) {
             if (!land) return Refuse("canLand");
             overhead = !*land;
         }
+        // host: interrupt - inputManager::getEvent GOG 0x4ec590 (the polled key / button / widget that stops the walk).
+        // host: interrupt - process1WindowsMessage GOG 0x4f7fb0 (before each getEvent)
         if (!overhead && interrupt && interrupt()) {
             interrupted = true;
             ++interruptions_;
@@ -1733,9 +2127,23 @@ int HumanTurn::Walk(bool walkRoute, bool& moved) {
         a.seeding.calculated = 0;  // reseed
         if (result == kNotReproduced) return result;
     }
-    // forceNewHover, the pointer and the ambient music: the screen.
+    // host: walkEnd - advManager::forceNewHover inlined: mouseManager::mouseCoords GOG 0x50d500, processHover GOG 0x40e360
+    // (then showPointer(1) and the ambient music, the host's).
+    if (walkEnd) walkEnd();
     if (CheckDimHero() != 0) return kNotReproduced;
     return result;
+}
+
+std::optional<int32_t> WalkSampleSet(const map::NewMapGame& g, const game::HeroState& h, const game::HeroTables& t) {
+    const map::MapBody& body = g.map.map.body;
+    // Inlined here: advManager::getCell GOG 0x412bd0 (getCell(currHero->getLocation()): AdvCellIndex)
+    const int64_t at = adv::AdvCellIndex(adv::MakePoint(h.x, h.y, h.z), g.map.scenario.mapWidth,
+                                         g.map.scenario.mapHeight, body.size);
+    if (at < 0 || at >= int64_t(body.cells.size())) return std::nullopt;
+    constexpr int32_t kFlyingSet = 10;
+    // cursorSamples[m_groundSet] is loaded first (movsx of the ground byte), then replaced by cursorSamples[10].
+    if (Flying(h, t)) return kFlyingSet;
+    return int32_t(int8_t(body.cells[size_t(at)].terrain));
 }
 
 }  // namespace h3::play

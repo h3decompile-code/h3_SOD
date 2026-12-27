@@ -5,15 +5,20 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 
 #include "difftest/cache_guard.h"
 #include "difftest/combat_stand.h"
+#include "difftest/hd_picture.h"
 #include "difftest/screen_stand.h"
+#include "difftest/superrus_rows.h"
 #include "h3/combat/battle.h"
 #include "h3/combat/damage.h"
+#include "h3/mod/options.h"
 #include "h3/ui/combat/combat_window.h"
+#include "h3/ui/combat/sodsp_panels.h"
 #include "test.h"
 
 using namespace h3::ui;
@@ -24,11 +29,11 @@ using h3::combat::StackRef;
 namespace {
 
 namespace cw {  // GOG addresses
-constexpr uint32_t kCtor = 0x4721d0, kDtor = 0x472900, kDrawWindow = 0x4732f0, kCombatMessage = 0x472e90;
-constexpr uint32_t kScroll = 0x472db0, kClearMessages = 0x472bf0, kHover = 0x472b80, kEndPlacement = 0x4731f0;
-constexpr uint32_t kGetWidget = 0x5feff0, kUpdateScreen = 0x602bd0;
-constexpr uint32_t kBarDisable = 0x46bf90, kPlacementDisable = 0x46c290;
-constexpr uint32_t kCreatureUpdate = 0x46dc30, kCreatureShow = 0x46df00, kCreatureUnShow = 0x46df80;
+constexpr uistand::GogAddr kCtor = 0x4721d0, kDtor = 0x472900, kDrawWindow = 0x4732f0, kCombatMessage = 0x472e90;
+constexpr uistand::GogAddr kScroll = 0x472db0, kClearMessages = 0x472bf0, kHover = 0x472b80, kEndPlacement = 0x4731f0;
+constexpr uistand::GogAddr kGetWidget = 0x5feff0, kUpdateScreen = 0x602bd0;
+constexpr uistand::GogAddr kBarDisable = 0x46bf90, kPlacementDisable = 0x46c290;
+constexpr uistand::GogAddr kCreatureUpdate = 0x46dc30, kCreatureShow = 0x46df00, kCreatureUnShow = 0x46df80;
 }  // namespace cw
 
 constexpr uint32_t kCmSize = 0x140ec;
@@ -43,6 +48,12 @@ std::string LogText(std::mt19937& r, const scrstand::Screens& s) {
     t += '\n';
     t += s.world.General(Between(r, 1, 600));
     return t;
+}
+
+// handleWidgetHover; in the whole-picture runs as the window's table has it (0x63d538 ENG): HD's hint line stands there.
+uint32_t HoverEntry() {
+    constexpr uint32_t kSlot = 0x63d538;
+    return uistand::g_surface.picture ? *reinterpret_cast<const uint32_t*>(uintptr_t(kSlot)) : uint32_t(cw::kHover);
 }
 
 }  // namespace
@@ -63,17 +74,17 @@ TEST(Diff_CombatWindow) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     // The image's creature table for our stacks' stats.
-    const uint8_t* ct = reinterpret_cast<const uint8_t*>(uintptr_t(*reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(0x6747b0)))));
+    const uint8_t* ct = reinterpret_cast<const uint8_t*>(uintptr_t(*reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{0x6747b0, 0}))));
     std::vector<h3::combat::CreatureStats> stats(h3::game::kCreatureCount);
     for (int i = 0; i < h3::game::kCreatureCount; ++i)
         h3::combat::StatsFromBytes(ct + size_t(i) * h3::combat::kCreatureStatsSize, stats[size_t(i)]);
     cacheguard::Guard guard(s.st.cache);
     // g_smallFont (combatMessage measures a split line with it; set at startup in the game).
     void* refSmall = uistand::Stand::RefGetFont("smalfont.fnt");
-    s.st.SetGlobal(0x698a08, uint32_t(uintptr_t(refSmall)));
+    s.st.SetGlobal(uistand::GogAddr(0x698a08), uint32_t(uintptr_t(refSmall)));
     std::vector<uint8_t> cm(kCmSize, 0);
-    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(0x699420)));
-    uint32_t* quickSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(0x6987cc)));
+    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{0x699420, 0}));
+    uint32_t* quickSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{0x6987cc, 0}));
     const uint32_t savedCm = *cmSlot, savedQuick = *quickSlot;
     *cmSlot = uint32_t(uintptr_t(cm.data()));
     *quickSlot = 0;
@@ -113,7 +124,7 @@ TEST(Diff_CombatWindow) {
             uint8_t* e = cm.data() + h3::combat::kStacksOffset + size_t(side) * 21 * h3::combat::kBattleStackSize;
             std::memset(e + h3::combat::kSpellQueueOffset, 0, h3::combat::kSpellQueueSize);
             for (int32_t id : b.stacks[size_t(side)][0].spellQueue)
-                ref::CallThis<void>(ref::GogOf(0x43c810), static_cast<void*>(e + h3::combat::kSpellQueueOffset), &id);
+                ref::CallThis<void>(ref::Addr{0x43c810, 0}, static_cast<void*>(e + h3::combat::kSpellQueueOffset), &id);
         }
         combat_stand::Put32(cm.data() + 0x13300, 1);  // shown
         const bool placement = r() % 3 == 0;
@@ -123,18 +134,36 @@ TEST(Diff_CombatWindow) {
         world.panelPlayer = b.playerIds[size_t(b.currentActiveSide)];
         world.localPlayer = *reinterpret_cast<int32_t*>(uintptr_t(scrstand::g::kLocalGamePos));
         world.bothHuman = b.notAi[0] && b.notAi[1];
+        if (uistand::g_surface.picture && h3::mod::Current().sodsp.loaded) {
+            // SoD_SP's panels beside the field as they are before a battle opens: the backgrounds. No battle runs here, so
+            // there is no order of moves; HdPicture_Combat and HdPicture_CombatInput compare the filled ones.
+            static const bool sprites = hdpicture::LoadSodSpBattleSprites();
+            CHECK(sprites);
+            hdpicture::ForgetSodSpBattlePanels();
+            world.panels = h3::ui::SodSpPanelSet::Of(s.st.ui, b);
+            world.panels.cells = false;
+            world.sodSpArchive = hdpicture::SodSpArchive();
+        }
 
         std::vector<uint8_t> rw(0x100, 0);
         trace("refctor", c);
-        ref::CallThis<void*>(cw::kCtor, rw.data(), uint32_t(placement));
+        uistand::MakeImageBattleWindow(s.st.refScreen, rw.data(), uint32_t(placement));
         ref::CallThis<void>(cw::kDrawWindow, rw.data(), 1u, kAllWidgetsLow, kAllWidgetsHigh);
         trace("refdraw", c);
-        ref::CallThis<void>(cw::kUpdateScreen, static_cast<void*>(s.st.refWm), 0, 0, 800, 600);
+        ref::CallThis<void>(cw::kUpdateScreen, static_cast<void*>(s.st.refWm), 0, 0, uistand::g_surface.w, uistand::g_surface.h);
+        const std::vector<uint16_t> screenBefore = s.st.myScreen;
+        // HD's bar goes below the 600th line; the surface of a battle has the lines for it.
+        std::optional<WindowManager::BattleScope> battleScope;
+        if (uistand::g_surface.picture) battleScope.emplace(*s.st.wm);
         auto mine = std::make_unique<CombatWindow>(s.st.ui, world, placement);
+        if (uistand::g_surface.Large()) s.st.myScreen = screenBefore;  // as the image's (MakeImageBattleWindow)
         trace("myctor", c);
         mine->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
         trace("mydraw", c);
-        s.st.wm->UpdateScreen();
+        if (uistand::g_surface.picture)
+            s.st.wm->UpdateFull(0, 0, uistand::g_surface.w, uistand::g_surface.h);
+        else
+            s.st.wm->UpdateScreen();
         std::string d = s.Compare();
         std::string what = placement ? "placement" : "control";
         bool placed = placement;
@@ -181,7 +210,7 @@ TEST(Diff_CombatWindow) {
                     if ((rwid != nullptr) != (mw != nullptr)) d = "widget " + std::to_string(id) + " presence";
                     continue;
                 }
-                both([&] { ref::CallThis<void>(cw::kHover, rw.data(), rwid); }, [&] { mine->HandleWidgetHover(mw); });
+                both([&] { ref::CallThis<void>(HoverEntry(), rw.data(), rwid); }, [&] { mine->HandleWidgetHover(mw); });
                 what += " hover" + std::to_string(id);
             } else if (op == 5) {
                 const int panel = int(r() % 4);
@@ -264,4 +293,12 @@ TEST(Diff_CombatWindow) {
     *quickSlot = savedQuick;
     std::printf("  %d windows, %d steps (%d not reproduced)\n", cases, steps, refused);
     CHECK_EQ(bad, 0);
+}
+
+// The same with the numbers of the Russian MegaPack's SUPER_RUS.DLL in the image: the side panels of the battle.
+TEST(Diff_MegaPackCombatWindow) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    superrus::SuperRusScope pack;
+    CHECK(pack.Ok());
+    test_fn_Diff_CombatWindow();
 }

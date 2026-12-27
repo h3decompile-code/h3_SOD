@@ -20,6 +20,7 @@
 // copied from the screen globals, and the attack animation number army::doAttack stores at +0x02 (always 12 in a
 // hidden battle). Every procedure requires a hidden battle (field.hidden).
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -58,7 +59,12 @@ struct CombatCheatContext {
     const game::HeroTables* tables = nullptr;
     const game::HeroWorld* heroWorld = nullptr;
     const char* cheaterText = "";
-    bool artifactWin = false;  // VictoryConditionStruct::checkForArtifactWin after the spellbook was given
+    // Without checkArtifactWin: the map's victory is acquiring the spellbook (its checkEndGame refused).
+    bool artifactWin = false;
+    // hero::giveArtifact GOG 0x4e3070's end after the spellbook was placed: VictoryConditionStruct::checkForArtifactWin
+    // (1 met - the won flag and the winner set -, 0 not, else refused), then when met checkEndGame(0) GOG 0x4f2ce0
+    // (inside the battle: a won game sets g_gameOver and shows its message; the battle goes on; 0 or refused).
+    std::function<int()> checkArtifactWin, checkEndGame;
     // markGameAsCheated's campaign arm: game+0x1f458 (the campaign record's cheater flag) when g_inCampaign
     // [0x69774c]; null outside a campaign.
     uint8_t* campaignCheater = nullptr;

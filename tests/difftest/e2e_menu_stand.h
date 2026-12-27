@@ -67,8 +67,28 @@ struct Side {
     uint64_t polls = 0, emptyPolls = 0;
     std::vector<Dialog> dialogs;
     std::vector<std::string> calls;  // the stubs met (video, sound, ...), in order
+    // Each advManager::animateMove (a hero's step, the human's or a computer's): the hero, g_completeDrawEnabled and
+    // m_drawCursor at its entry - whether the step is shown and the walking hero drawn (as the cursor: it is off its
+    // cell while it walks).
+    std::vector<std::string> moves;
+    // Host effects (parity P2, app/host_effects.h): every sound, music and video request in the original's terms
+    // (the image: its soundManager / smackmgr entries trapped; ours: App::onHostEffect), and every normalDialog's
+    // answer ("dialog answer N": the window manager's dialogReturn when the box closed), in order.
+    std::vector<std::string> effects;
+    // The pointer's shape: mouseManager::setPointer GOG 0x50cca0's m_set and m_frame as its calls leave them (each
+    // side's calls: the image's trapped, ours App::onSetPointer): a new set clears the frame to -1, a frame below 0
+    // or equal to the current one changes nothing, SPELL_SET loads frame 0 (its frames cycle with the clock).
+    int pointerSet = -1, pointerFrame = -1;
+    void SetPointer(int frame, int set);
+    // Ours: the log lines that say a refusal ("not reproduced", "refused"): a refusal where the image did not fault is
+    // a failure (parity P2).
+    std::vector<std::string> refusals;
     std::vector<uint16_t> screen;    // the 800 x 600 surface the window manager draws into
     int blits = 0;
+    // oldmain's runGame entries (the image: its stopAllSamples(1) at GOG 0x4efc7b; ours: App::onRunGame) and whether
+    // the first blit after the last one is still to come (OORR-Q7-3: the scored campaign scenario's progress bar).
+    int runGames = 0;
+    bool blitAfterRunGamePending = false;
     uint32_t clock = 0;  // the side's clock when it waited (the clocks are set equal at each step's start)
 };
 
@@ -91,6 +111,13 @@ public:
 
     Side image, ours;
     std::unique_ptr<app::App> app;
+    // OORR-Q7-3: called on the side's fiber at each runGame entry (blit false; side.runGames counts it) and at the
+    // first blit after it (blit true: the scored arm's progress bar drawn, the screen as updateScreen left it). The
+    // callback may end the side (FinishSide): the original's scored-campaign loop never waits for input.
+    std::function<void(Side& side, bool blit)> onRunGame;
+    // Registry values (DWORDs) both sides read over the first run's defaults (set before Start): the monkey's
+    // "Quick Combat".
+    std::vector<std::pair<std::string, uint32_t>> registryDwords;
     // The image's globals.
     uint8_t* ImageGame() const;
     int ImageDialogReturn() const;
@@ -107,6 +134,16 @@ private:
 };
 
 Stand* Current();
+// Ends a side from a callback on its own fiber (Stand::onRunGame): finished with `why`, back to the controller.
+void FinishSide(Side& s, const std::string& why);
+
+// Parity P2: the step's host effects compared (Side::effects, the pointer's shape, ours' refusals). Records of an open
+// finding (re/notes/parity-p2.md, the stand's kKnownEffects: a request the port does not make yet) are left out and
+// named in `known`; H3_E2E_STRICT=1 compares them too. Empty: alike.
+std::string CompareHostEffects(const Side& image, const Side& ours, std::string* known);
+// A refusal of ours where the image did not fault (Side::refusals; an image that faulted - its end a fault or an
+// exception - may meet a refusal of ours: hacked data). Empty: none.
+std::string RefusalFailure(const Side& image, const Side& ours);
 
 // Before the Stand starts: both sides open `path` as DATA\h3ab_bmp.lod (the image through its DATA\ hook, ours through
 // LodSet::pathOverride) - HD Mod's compatibility pack holds the AB campaigns' files the installed empty h3ab_bmp.lod lacks.

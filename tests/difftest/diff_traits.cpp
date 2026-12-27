@@ -21,6 +21,7 @@
 #include "h3/game/heroes.h"
 #include "h3/game/spells.h"
 #include "h3/game/town_data.h"
+#include "h3/mod/sodsp_fusion.h"
 #include "h3/res/loader.h"
 #include "test.h"
 
@@ -115,6 +116,14 @@ void* RefCached(const char* key) {
     return nullptr;
 }
 bool InRefCache(const char* key) { return RefCached(key) != nullptr; }
+// The image cache entry's reference count (item + 0x18), -1 when the key is not cached.
+int32_t RefRefs(const char* key) {
+    const void* item = RefCached(key);
+    if (!item) return -1;
+    int32_t refs = 0;
+    std::memcpy(&refs, static_cast<const uint8_t*>(item) + 0x18, 4);
+    return refs;
+}
 // Evict a resource from the image's cache: release it (vtable slot 1, ref--) until it is gone.
 void RefPurge(const char* key) {
     for (int guard = 0; guard < 100; ++guard) {
@@ -343,7 +352,9 @@ Outcome CheckObjectTypes(GameData& g) {
     for (size_t i = 0; i < mine.size(); ++i) {
         const uint8_t* e = RefTable(a::kObjTypeTable) + i * 0x10;
         const h3::game::ObjectTypeTraits& t = mine[i];
-        if (!(e[0] == t.cannotEnter && e[1] == t.exitTop && e[2] == t.canBeRemoved && Str(e, 4) == t.name &&
+        // (HeroFusion writes the byte of a type in the table itself; ours asks where it is read.)
+        const bool cannotEnter = h3::mod::BlocksLanding(int32_t(i), t.cannotEnter);
+        if (!(e[0] == uint8_t(cannotEnter) && e[1] == t.exitTop && e[2] == t.canBeRemoved && Str(e, 4) == t.name &&
               int32_t(U32(e, 8)) == t.id && e[0xc] == t.decor))
             Mismatch(o, "object type " + std::to_string(i) + " " + t.name);
         decor += t.decor;
@@ -441,10 +452,16 @@ Outcome CheckHeroClasses(GameData& g) {
 void RunReal(Outcome (*check)(GameData&), std::initializer_list<const char*> released, const char* kept = nullptr) {
     GameData g;
     if (!g.ok) SKIP("no game data");
+    // The loaders release what they took: the image's cache holds each released key as before the check (an earlier
+    // test in the same process may have left objnames.txt cached with its own references; a fresh process has none,
+    // and then the key must be gone).
+    std::vector<int32_t> refsBefore;
+    for (const char* key : released) refsBefore.push_back(RefRefs(key));
     const Outcome o = check(g);
     CHECK(o.ours);
     CHECK(o.theirs);
-    for (const char* key : released) CHECK(!InRefCache(key));
+    size_t k = 0;
+    for (const char* key : released) CHECK_EQ(RefRefs(key), refsBefore[k++]);
     if (kept) CHECK(InRefCache(kept));
     if (!o.info.empty()) std::printf("  compared %s\n", o.info.c_str());
     CHECK_EQ(o.bad, 0);

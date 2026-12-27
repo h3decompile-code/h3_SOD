@@ -7,8 +7,9 @@
 // checkForFlaggedGeneratorWin (game::setVisibility is SetVisibility of town_setup.h). Checked against the instructions
 // (identical in both builds); spec — re/notes/h3m.md §13.5.
 //
-// SoD_SP hooks randomizeEvents (LoHooks on the monolith cases 0x4c1313, 0x4c140c) and newMap's call of it (HiHook
-// 0x4bfcbe); not ported. sendMapChange (a network message, sent only in a network game) is not modelled.
+// SoD_SP hooks randomizeEvents (LoHooks on the monolith cases 0x4c1313, 0x4c140c: mod/sodsp_map.h) and newMap's call
+// of it (HiHook 0x4bfcbe: the map maker's blob, map/sodsp_records.h and NewMap). sendMapChange (a network message,
+// sent only in a network game) is not modelled.
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -22,6 +23,10 @@
 #include "h3/map/newmap_gates_grail.h"
 #include "h3/map/town_setup.h"
 #include "h3/map/h3m_scenario.h"
+
+namespace h3::game {
+struct HeroTables;
+}  // namespace h3::game
 
 namespace h3::map {
 
@@ -74,6 +79,9 @@ struct RandomizeContext {
     bool replaying = false;     // u8 [0x696a54] (0x695a74): recorded events are played (new records are dropped)
     bool tutorial = false;      // game+0x1f69d: the tutorial (a treasure chest then always gives 1500 gold)
     std::vector<std::string>* messages = nullptr;  // MessageBoxA texts ("Invalid Generator"), "caption|text"
+    // The creature rows past the table as the image reads them (game::CreatureRowAt: the exe's data around it); null:
+    // a monster subtype outside the table is refused.
+    const game::HeroTables* heroTables = nullptr;
 };
 
 // The state randomizeEvents and its callees write besides MapObjects (cells, mines, dwellings, garrisons).
@@ -103,6 +111,12 @@ int RandomizeUniversity(MapCell& c, const RandomizeState& st, const RandomizeCon
 // kNotReproduced: a type outside the table, an artifact search that never ends, an upgrade of an empty stack or of a
 // creature past the tables.
 int InitializeCreatureBank(CreatureBank& b, int32_t type, const RandomizeContext& ctx);
+
+// The upgrade tests initializeCreatureBank uses, for SoD_SP's blob records (h3/map/sodsp_records.h):
+// isBaseCreature 0x47aa50 (H3Creature::HasUpgrade) and upgradedCreatureType 0x47aad0 (H3Creature::GetUpgrade, -1
+// without one). nullopt: a creature outside the table or an entry past the town table.
+std::optional<bool> CreatureHasUpgrade(int32_t creature, const std::vector<game::CreatureInfo>& creatures);
+std::optional<int32_t> CreatureUpgrade(int32_t creature, const std::vector<game::CreatureInfo>& creatures);
 
 // game::claimMine 0x4c63a0 (0x4c64a0)(index, owner, 0): the owner byte, then setVisibility(mine, owner, 3, 0) for an
 // owner other than −1. kNotReproduced: an index past the mines or a visibility cell outside the array.

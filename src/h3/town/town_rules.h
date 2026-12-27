@@ -37,6 +37,7 @@ struct CostList {
     std::array<int32_t, game::kResourceCount> types{};
     std::array<int32_t, game::kResourceCount> amounts{};
 };
+// town::getBuildCost GOG 0x5c1180.
 std::optional<CostList> BuildCostList(const game::TownState& t, int32_t b, const game::BuildingCosts& costs,
                                       const game::TownConstants* constants);
 

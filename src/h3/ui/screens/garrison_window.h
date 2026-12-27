@@ -59,6 +59,8 @@ public:
     uint8_t isJoinDialog = 0;  // +0x6c
 
 protected:
+    friend struct HdTownTestAccess;  // the HD stand's tests (tests/difftest/hd_diff_town.cpp)
+    friend struct SodSpTownTestAccess;  // tests/difftest/hd_diff_sodsp_rest.cpp
     void SetCommandAndText(Message& msg);
     void ShowText();
     void ViewArmy();
@@ -68,6 +70,12 @@ protected:
     void DoCommand(int inCommand);
     void ResetStrips();
     void SetStatus(std::string text);
+    // Block B5: HD's hooks (HD.UI.Ext.TownMgr; garrison_window.cpp's end).
+    int WindowHandlerOriginal(Message& msg);  // type_garrison_base_window::windowHandler GOG 0x5d0910
+    void HdResetSelection();
+    void HdExchangeArmies();
+    bool HdSetArmyCommand(bool splitEnabled);
+    bool HdDoCommand(int inCommand);
 };
 
 class MonsterJoinWindow : public GarrisonBaseWindow {

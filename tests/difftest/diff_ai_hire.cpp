@@ -8,14 +8,21 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <malloc.h>
 #include <map>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "difftest/ai_turn_stand.h"
+#include "difftest/image_timed.h"
+#include "difftest/throw_catch.h"
+#include "h3/adv/ai_creatures.h"
 #include "h3/adv/ai_hire.h"
 #include "h3/adv/ai_start_turn.h"
+#include "h3/core/refusal.h"
+#include "h3/map/map_ids.h"
+#include "h3/map/player_record.h"
 
 using namespace aiturn;
 
@@ -68,7 +75,7 @@ TEST(Diff_AiFindAllDestinations) {
     uint8_t* g = s.ls->g;
     NewMapGame game;
     int bad = 0, maps0 = 0, calls = 0, refused = 0, destinations = 0, critical = 0, grails = 0, unseen = 0;
-    int protecting = 0, withSpells = 0, garrisonHeroes = 0;
+    int protecting = 0, withSpells = 0, garrisonHeroes = 0, hackedOwners = 0;
     std::map<std::string, int> skipped;
     ForEachMap(s, session, game, 131, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
         const int rounds = test::Full() ? 12 : 6;
@@ -109,6 +116,36 @@ TEST(Diff_AiFindAllDestinations) {
                 g[h3mtest::a::kMapInfo + 0x30] = victory;
                 w.es.cw.victoryType = int8_t(victory);
                 av.w.victoryType = int8_t(victory);
+            }
+            // DI-Q8-6 (a) / BT-Q8-8 (a stream of its own): a hero guarding its town, one time in two, sees other map
+            // heroes whose owner byte is 8..127 (a hacked save): the team bytes past the eight (map header +0x0d +
+            // owner) on both sides.
+            struct OwnerUndo {
+                std::vector<std::pair<int, int8_t>> v;
+                NewMapGame& game;
+                uint8_t* g;
+                ~OwnerUndo() {
+                    for (auto it = v.rbegin(); it != v.rend(); ++it) {
+                        game.heroes[size_t(it->first)].owner = it->second;
+                        nmtest::HeroAt(g, it->first)[0x22] = uint8_t(it->second);
+                    }
+                }
+            } ownerUndo{{}, game, g};
+            {
+                const HeroState& hp = game.heroes[size_t(hero)];
+                const int32_t townHere = h3::adv::TownIdAt(game, hp.x, hp.y, hp.z);
+                std::mt19937 ro(uint32_t(maps0 * 7907 + round * 131 + hero));
+                if (townHere >= 0 && game.towns[size_t(townHere)].unk03 > 0 && ro() % 2 == 0) {
+                    static const int8_t kOwners[] = {8, 9, 20, 50, 127};
+                    for (size_t i = 0; i < game.heroes.size(); ++i) {
+                        HeroState& o = game.heroes[i];
+                        if (int(i) == hero || o.owner < 0 || !o.isVisible || ro() % 2) continue;
+                        ownerUndo.v.push_back({int(i), o.owner});
+                        o.owner = kOwners[ro() % 5];
+                        nmtest::HeroAt(g, int(i))[0x22] = uint8_t(o.owner);
+                    }
+                    hackedOwners += !ownerUndo.v.empty();
+                }
             }
             const size_t boatsBefore = game.map.map.objects.boats.size();
             rd.Seed(r);
@@ -183,6 +220,7 @@ TEST(Diff_AiFindAllDestinations) {
                 "destinations (%d critical, %d unseen, %d puzzle guesses)\n",
                 maps0, calls, withSpells, protecting, refused, destinations, critical, unseen, grails);
     std::printf("  %d window calls patched\n", g_animations + g_mainChecks);
+    std::printf("  DI-Q8-6/BT-Q8-8: %d protecting searches with hero owners of 8..127\n", hackedOwners);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     CHECK(calls > 100 && destinations > 1000 && withSpells > 20);
     CHECK(unseen > 50 && protecting > 3 && grails > 10);
@@ -213,11 +251,13 @@ TEST(Diff_AiHireHeroes) {
     uint8_t* g = s.ls->g;
     NewMapGame game;
     int bad = 0, maps0 = 0, turns = 0, refused = 0, hires = 0, searches = 0, found = 0, taverns = 0, emptySlots = 0;
+    int oddDifficulties = 0;
     int garrisonHeroes = 0, alliances = 0;
     std::map<std::string, int> skipped;
     ForEachMap(s, session, game, 173, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
         const int rounds = test::Full() ? 12 : 6;
-        for (int round = 0; round < rounds; ++round) {
+        // (one more round at the end with a difficulty outside 0..4: AI-F04 below)
+        for (int round = 0; round <= rounds; ++round) {
             Round rd(s, av, game, g);
             if (!rd.Randomize(r, garrisonHeroes)) return {};
             if (r() % 2) rd.RandomBuildings(r);
@@ -242,6 +282,17 @@ TEST(Diff_AiHireHeroes) {
             ps.resources[6] = r() % 5 ? int32_t(2000 + r() % 40000) : int32_t(r() % 3000);
             nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x9c + 24, uint32_t(ps.resources[6]));
             game.difficulty = int8_t(r() % 4 ? 2 + r() % 3 : r() % 2);  // mostly the higher limits
+            {
+                // q6 AI-F04 (a stream of its own): the map's last round with a difficulty byte outside 0..4
+                // (hireHeroes reads g_heroLimits / g_globalLimits with no bound: the exe's data around them, the
+                // attack bonuses).
+                static std::mt19937 oddDifficulty(0xa1f07);
+                static const int8_t kOdd[] = {5, 6, 7, 9, 12, 20, 60, 127, -1, -2, -5, -7, -8, -12, -13, -20, -128};
+                if (round == rounds) {
+                    game.difficulty = kOdd[oddDifficulty() % (sizeof kOdd)];
+                    ++oddDifficulties;
+                }
+            }
             g[kDifficulty] = uint8_t(game.difficulty);
             if (r() % 5 == 0) {
                 const int slot = int(r() % 2);
@@ -302,6 +353,10 @@ TEST(Diff_AiHireHeroes) {
             hw.creatures = &rd.cw;
             hw.buy = &rd.buy;
             hw.heroGoldCost = *At<int32_t>(ref::Addr{0x67814c, 0});
+            {
+                const uint8_t* lim = At<uint8_t>(ref::Addr{h3::adv::kHireLimitsWindowVa, 0});
+                hw.limitsData.assign(lim, lim + h3::adv::kHireLimitsWindowSize);
+            }
             hw.resourceMode = run.ctx.load.map.objects.objects.resourceMode;
             hw.playerAddress = uint32_t(uintptr_t(nmtest::PlayerAt(g, rd.p)));
             hw.playersChanged = [&w, &rd] { RefreshCopies(rd, w.es); };
@@ -313,11 +368,13 @@ TEST(Diff_AiHireHeroes) {
             const size_t boatsBefore = game.map.map.objects.boats.size();
             rd.Seed(r);
             const int endsBefore = g_imageEnds;
+            h3::refusal::Clear();
             const int ours = h3::adv::HireHeroes(game, rd.p, hw);
             game.lastSeed = rd.lw->lev.lastSeed;
             if (ours < 0) {
                 ++refused;
-                std::printf("  not reproduced: %s round %d player %d\n", run.name.c_str(), round, rd.p);
+                std::printf("  not reproduced: %s round %d player %d difficulty %d (%s)\n", run.name.c_str(), round, rd.p,
+                            int(game.difficulty), h3::refusal::FirstText().c_str());
                 return "-hireHeroes not reproduced";
             }
             uint8_t theirs = 0;
@@ -343,9 +400,195 @@ TEST(Diff_AiHireHeroes) {
                 "destinations), %d taverns bought, %d empty tavern slots\n",
                 maps0, turns, refused, hires, searches, found, taverns, emptySlots);
     std::printf("  tavern heroes wearing the Angelic Alliance (cov22) %d\n", alliances);
+    std::printf("  rounds with a difficulty outside 0..4 (AI-F04): %d\n", oddDifficulties);
+    CHECK(oddDifficulties > 5);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     CHECK(turns > 100 && hires > 15 && searches > 50 && found > 500);
     CHECK(emptySlots > 10);
     CHECK_EQ(g_imageConverts, 0);
+    CHECK_EQ(bad, 0);
+}
+
+// AI-15 (re/tasks/ai.md): type_AI_player::hireHeroes (valueOfHiring of each tavern hero, considerHiring) over a grid:
+// the two tavern heroes' classes 18 x 18 (a free hero of the class the player may hire, put into the slot; the slot
+// empty when the map has none), the player's hero list cut to 0..8 heroes, gold 2499 / 2500 / 50000, the player's
+// towns with no population and no garrison or full ones = 17496 cases, every 16th unless H3_FULL (every 2nd), on the
+// sampled maps after newMap (40 per map). The result, the hired hero, the new tavern hero (RNG), the records, the AI
+// state, the whole game (valueOfHiring's temporary changes put back) and the RNG trace compared.
+TEST(Diff_AiHireGrid) {
+    if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    aitest::ArtifactValueStand av(s.exe, s.tables);
+    if (!av.ok) {
+        test::Fail(__FILE__, __LINE__, "the valuation stand");
+        return;
+    }
+    nmtest::Session session(s);
+    Patches patches;
+    AddBuildPatches(patches);
+    AddWindowPatches(patches);
+    if (!session.Ok() || !patches.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    Globals globals;
+    uint8_t* g = s.ls->g;
+    NewMapGame game;
+    constexpr int kGrid = 18 * 18 * 9 * 3 * 2;
+    const int step = test::Full() ? 2 : 16;
+    int bad = 0, maps0 = 0, turns = 0, hires = 0, noClass = 0, shortLists = 0, garrisonHeroes = 0, alike = 0;
+    std::mt19937 hack(0xa1f07);
+    // town::giveSpells' getHero(id) of these reads the spellbook slot (and adds spells) in the hero setups (-9, -50,
+    // -100) or hero 0 itself (INT32_MIN: the product wraps). Left out: -2 (the spells would go into the players'
+    // records, read-only to the model) and -3..-7 (NewfullMap, not modelled).
+    constexpr int32_t kHackedGarrisonHeroes[] = {-9, -50, -100, INT32_MIN};
+    int hackedGarrisons = 0;
+    // The players' records those reads reach: the image's (the same state, written before each call).
+    const h3::map::ScopedPlayerRecordSource recordSource([g](int q, h3::map::PlayerRecordBytes& out) {
+        std::memcpy(out.data(), nmtest::PlayerAt(g, q), out.size());
+        return true;
+    });
+    int hangAlike = 0;
+    int next = 0;
+    std::map<std::string, int> skipped;
+    constexpr uint32_t kHeroOwnerA = 0x4df18;
+    ForEachMap(s, session, game, 1777, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
+        for (int op = 0; op < 40 && next < kGrid; ++op) {
+            const int c = next;
+            next += step;
+            const int clsA = c % 18, clsB = c / 18 % 18, heroes = c / 324 % 9, goldKind = c / 2916 % 3;
+            const bool full = c / 8748 % 2 != 0;
+            Round rd(s, av, game, g);
+            if (!rd.Randomize(r, garrisonHeroes)) return {};
+            RandomDestinations(game, g, r);
+            PlayerState& ps = game.players[size_t(rd.p)];
+            // The tavern slots.
+            h3::map::ScenarioState& sc = game.map.scenario;
+            for (int slot = 0; slot < 2; ++slot) {
+                const int cls = slot == 0 ? clsA : clsB;
+                int32_t& id = ps.tavernHeroes[size_t(slot)];
+                if (id >= 0 && size_t(id) < sc.heroOwner.size() && sc.heroOwner[size_t(id)] == h3::map::kHeroOwnerUnavailable)
+                    sc.heroOwner[size_t(id)] = h3::map::kHeroOwnerNone;
+                id = -1;
+                for (int i = 0; i < h3::game::kHeroCount; ++i)
+                    if (sc.heroOwner[size_t(i)] == h3::map::kHeroOwnerNone && game.heroes[size_t(i)].heroClass == cls &&
+                        ((uint32_t(sc.heroMayBeHiredBy[size_t(i)]) >> rd.p) & 1)) {
+                        id = i;
+                        sc.heroOwner[size_t(i)] = h3::map::kHeroOwnerUnavailable;
+                        break;
+                    }
+                noClass += id < 0;
+                nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x28 + 4 * slot, uint32_t(id));
+            }
+            for (int i = 0; i < h3::game::kHeroCount; ++i) g[kHeroOwnerA + size_t(i)] = sc.heroOwner[size_t(i)];
+            // The hero list.
+            if (heroes < ps.heroCount) {
+                ps.heroCount = int8_t(heroes);
+                nmtest::PlayerAt(g, rd.p)[1] = uint8_t(heroes);
+            } else if (heroes > ps.heroCount) {
+                ++shortLists;
+            }
+            ps.resources[6] = goldKind == 0 ? 2499 : goldKind == 1 ? 2500 : 50000;
+            nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x9c + 24, uint32_t(ps.resources[6]));
+            // The towns' population and garrisons.
+            const PlayerTowns& pt = game.playerTowns[size_t(rd.p)];
+            for (int i = 0; i < pt.count; ++i) {
+                const int32_t ti = pt.towns[size_t(i)];
+                if (ti < 0 || size_t(ti) >= game.towns.size()) continue;
+                TownState& t = game.towns[size_t(ti)];
+                for (int16_t& n : t.recruits) n = int16_t(full ? 50 : 0);
+                if (t.garrisonHero < 0)
+                    for (int k = 0; k < 7; ++k) {
+                        t.garrisonTypes[k] = full ? SomeCreature(av.stats, r) : -1;
+                        t.garrisonCounts[k] = full ? int32_t(1 + r() % 50) : 0;
+                    }
+                // AI-F07 (its own stream): a hacked garrison hero id <= -2; town::getArmy takes the garrison.
+                if (t.garrisonHero == -1 && hack() % 4 == 0) {
+                    t.garrisonHero = kHackedGarrisonHeroes[hack() % 4];
+                    ++hackedGarrisons;
+                }
+                nmtest::WriteTown(g, size_t(ti), t);
+            }
+            game.difficulty = int8_t(c % 5);
+            g[kDifficulty] = uint8_t(game.difficulty);
+            if (!StepOutOfTowns(game, g, rd.p, s, run, r)) return "-a hero's step not reproduced";
+            const std::string prep = rd.Prepare(r);
+            if (!prep.empty()) return prep;
+            SetCurrent(g, rd.p);
+            World w;
+            MakeWorld(w, s, av, run, game, g, rd, rd.p, globals.oneUse);
+            h3::adv::HireWorld hw;
+            hw.dest = &w.dw;
+            hw.creatures = &rd.cw;
+            hw.buy = &rd.buy;
+            hw.heroGoldCost = *At<int32_t>(ref::Addr{0x67814c, 0});
+            {
+                const uint8_t* lim = At<uint8_t>(ref::Addr{h3::adv::kHireLimitsWindowVa, 0});
+                hw.limitsData.assign(lim, lim + h3::adv::kHireLimitsWindowSize);
+            }
+            hw.resourceMode = run.ctx.load.map.objects.objects.resourceMode;
+            hw.playerAddress = uint32_t(uintptr_t(nmtest::PlayerAt(g, rd.p)));
+            hw.playersChanged = [&w, &rd] { RefreshCopies(rd, w.es); };
+            const size_t boatsBefore = game.map.map.objects.boats.size();
+            rd.Seed(r);
+            const int endsBefore = g_imageEnds;
+            h3::refusal::Clear();
+            const int endlessBefore = h3::adv::EndlessSwapCount();
+            const int ours = h3::adv::HireHeroes(game, rd.p, hw);
+            game.lastSeed = rd.lw->lev.lastSeed;
+            const std::string at = "case " + std::to_string(c) + " (classes " + std::to_string(clsA) + "/" +
+                                   std::to_string(clsB) + ", heroes " + std::to_string(heroes) + ", gold " +
+                                   std::to_string(ps.resources[6]) + (full ? ", full towns" : ", empty towns") + ")";
+            if (ours < 0) {
+                if (h3::adv::EndlessSwapCount() != endlessBefore) {
+                    // AI-21: the swap loop never ends in the original (a state repeats): its call runs with the swap
+                    // steps recorded and a time limit (image_timed.h); its loop must repeat through ours' states.
+                    size_t steps = 0;
+                    const std::string d = imagetimed::ProveEndlessSwap(
+                        [&] { ref::CallThis<uint8_t>(kHireHeroes, static_cast<void*>(rd.AiEntry())); }, &steps);
+                    if (!d.empty()) return at + ": " + d;
+                    if (hangAlike++ < 6)
+                        std::printf("  %s: the original's doSwap loop never ends (compared: %zu steps)\n", at.c_str(),
+                                    steps);
+                    return "-the original's swap loop never ends (compared)";
+                }
+                // Ours refuses where the original throws (a bitset test out of range, uncaught: the game ends) or
+                // faults: alike, counted; the map is left (the image's state is half-changed).
+                const std::string why = h3::refusal::FirstText();
+                throwcatch::ThrowCatcher catcher;
+                throwcatch::g_throwFrom = 0;
+                const uint32_t fault = throwcatch::CallGuarded(
+                    [&] { ref::CallThis<uint8_t>(kHireHeroes, static_cast<void*>(rd.AiEntry())); });
+                if (fault == 0xC00000FD) _resetstkoflw();  // the image overflowed its stack: the guard page back
+                if (fault == 0 && throwcatch::g_throwFrom == 0)
+                    return at + ": hireHeroes not reproduced (" + why + "), the image went on";
+                if (alike++ < 12)
+                    std::printf("  %s: ours refused (%s), the image %s %08x\n", at.c_str(), why.c_str(),
+                                fault ? "faulted" : "threw from", fault ? fault : unsigned(throwcatch::g_throwFrom));
+                return "-ours refused, the image threw or faulted";
+            }
+            uint8_t theirs = 0;
+            if (!Guarded([&] { theirs = ref::CallThis<uint8_t>(kHireHeroes, static_cast<void*>(rd.AiEntry())); }))
+                return at + ": faulted in the image";
+            AdoptNewBoats(game, g, boatsBefore);
+            ++turns;
+            hires += ours;
+            std::string d;
+            if (theirs != uint8_t(ours)) d = "result " + std::to_string(theirs) + "/" + std::to_string(ours);
+            if (d.empty()) d = rd.Compare(run, g_imageEnds - endsBefore);
+            if (!d.empty()) return at + ": " + d;
+        }
+        return {};
+    });
+    std::printf("  %d maps after newMap; %d hireHeroes calls of %d grid cases, %d hires; %d slots without a free hero "
+                "of the class, %d lists shorter than the case; %d refusals where the image threw or faulted, %d "
+                "endless swap loops\n",
+                maps0, turns, (kGrid + step - 1) / step, hires, noClass, shortLists, alike, hangAlike);
+    std::printf("  %d towns with a garrison hero id <= -2 (AI-F07)\n", hackedGarrisons);
+    for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    CHECK(next >= kGrid);
+    CHECK(hires > 0);
+    CHECK(hackedGarrisons > 0);
     CHECK_EQ(bad, 0);
 }

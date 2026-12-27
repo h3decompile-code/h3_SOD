@@ -1,24 +1,38 @@
 // The visits of the objects a player owns or takes (h3/adv/object_visit.h): mines, creature dwellings, garrisons,
 // shipyards, the refugee camp, the sirens, the prison and the robbed pyramid. Their guards' battles are not ported
 // yet (refused).
+#include <array>
 #include <cstdio>
 
 #include "h3/adv/garrison.h"
 #include "h3/adv/object_visit_impl.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/core/crt.h"
+#include "h3/game/hero_state.h"
+#include "h3/game/player_did.h"
 #include "h3/game/victory.h"
+#include "h3/map/game_memory.h"
+#include "h3/map/h3m_scenario.h"
+#include "h3/map/overlaid_player.h"
 #include "h3/mod/options.h"
+#include "h3/res/exe_image.h"
+#include "h3/mod/sodsp_fusion.h"
 
 namespace h3::adv::visit {
 
 namespace {
 
 constexpr int kMaxBoats = 64;  // the game's boat records
+constexpr size_t kNamePluralOffset = 0x18;  // akCreatureTypeTraits' plural name pointer
+constexpr int64_t kSpellNameOffset = 0x10;   // akSpellTraits' name pointer
+constexpr int64_t kSpellLevelOffset = 0x18;  // akSpellTraits' level
 
+// armyGroup::hasCreatures GOG 0x4496a0: any slot's type set (the count is not read: a hacked guard of a type and no
+// troops still guards).
 bool HasCreatures(const map::Army& a) {
+    // Inlined here: armyGroup::hasCreatures GOG 0x4496a0.
     for (int i = 0; i < game::kArmySlotCount; ++i)
-        if (a.types[i] != -1 && a.counts[i] > 0) return true;
+        if (a.types[i] != -1) return true;
     return false;
 }
 
@@ -50,7 +64,7 @@ int Visit::Mine() {
             if (!v) return Refuse("mine: aiValueOfEvent");
             if (*v <= 0) return 0;
         }
-        int armies = 0;
+        int armies = 0;  // Inlined here: armyGroup::getNumArmies GOG 0x44acc0
         for (int i = 0; i < game::kArmySlotCount; ++i) armies += m.guards.types[i] != -1;
         int winner = 0;
         if (int8_t(m.owner) < 0 && armies == 1) {
@@ -61,7 +75,7 @@ int Visit::Mine() {
                 return 0;
             }
             m.guards = map::Army{};  // armyGroup::initialize
-            if (human && Message(Event(85)) != 0) return kNotReproduced;  // the mine cleared
+            if (human && MapMessage(0x4a379b, Event(85)) != 0) return kNotReproduced;  // the mine cleared
         } else {
             if (FightArmy(int8_t(m.owner), m.guards, winner) != 0) return kNotReproduced;
             if (winner != 0) return 0;
@@ -73,7 +87,7 @@ int Visit::Mine() {
         const int32_t type = int8_t(m.type);
         const std::vector<std::string>& texts = w.texts->mineEvents;
         if (type < 0 || type > 7 || size_t(type) >= texts.size()) return Refuse("mine: a type past the texts");
-        if (Message(texts[size_t(type)], type, -kProduction[type]) != 0) return kNotReproduced;
+        if (MapMessage(0x4a3805, texts[size_t(type)], type, -kProduction[type]) != 0) return kNotReproduced;
     }
     if (!w.victory) return Refuse("mine: no victory context");
     return game::ClaimMineInPlay(g, int32_t(cell->setup), w.localPlayer, 1, *w.victory) == 0 ? 0 : Refuse("claimMine");
@@ -88,7 +102,7 @@ int Visit::Mine() {
 // generatorEvent.
 int Visit::Dwelling() {
     std::vector<map::Dwelling>& ds = g.map.map.objects.dwellings;
-    int32_t id = -1;
+    int32_t id = -1;  // Inlined here: game::getGeneratorId GOG 0x4bb900
     for (size_t i = 0; i < ds.size(); ++i)
         if (ds[i].x == uint32_t(PointX(point)) && ds[i].y == uint32_t(PointY(point)) && ds[i].z == uint32_t(PointZ(point))) {
             id = int32_t(i);
@@ -107,7 +121,7 @@ int Visit::Dwelling() {
                 // ends it).
                 int first = 0;
                 while (first < game::kArmySlotCount && d.guards.types[first] == -1) ++first;
-                int32_t total = 0;
+                int32_t total = 0;  // Inlined here: armyGroup::getCreatureTotal() GOG 0x44ada0
                 for (int k = 0; k < game::kArmySlotCount; ++k)
                     if (d.guards.types[k] != -1) total = int32_t(uint32_t(total) + uint32_t(d.guards.counts[k]));
                 const std::string text =
@@ -136,6 +150,27 @@ int Visit::Dwelling() {
             if (AiPurchaseCreatures(*w.townVisit, hero, d) != 0) return Refuse("aiPurchaseCreatures");
         }
         return 0;
+    }
+    // Options::Hd::skipMapMessages: HD.TE's LoHook 0x4a17b7 (handler 0x010b1ea0) skips the question of the 1- and
+    // 4-creature dwellings (to 0x4a1917, g_text not formatted) unless the first creature is past the creature count
+    // (the immediate at 0x5c8047: 150) or below 0, or joins free (level 0) and has a stock.
+    constexpr int32_t kHdCreatureLimit = 150;
+    if ((kind == o::kDwelling || kind == o::kDwellingMulti) && mod::Current().hd.skipMapMessages) {
+        const int32_t first = d.creatures[0];
+        bool skip = false;
+        if (first >= 0 && first < kHdCreatureLimit) {
+            const std::optional<int32_t> level = game::CreatureLevelAt(*w.own->tables, first);
+            if (!level) return Refuse("dwelling: a creature past the table");
+            skip = !(*level == 0 && d.counts[0] != 0);
+        }
+        if (skip && HdSkipsQuestion()) {
+            if (int8_t(d.owner) == w.localPlayer) {
+                bool canRecruit = false;
+                if (JoinFreeCreatures(d, true, canRecruit) != 0) return kNotReproduced;
+                if (!canRecruit) return 0;
+            }
+            return GeneratorEvent(id);
+        }
     }
     const std::string& name = names[size_t(cell->objectSubtype)];
     if (kind == o::kDwelling)
@@ -179,9 +214,18 @@ int Visit::JoinFreeCreatures(map::Dwelling& d, bool joinText, bool& canRecruit) 
         }
         const int16_t n = d.counts[i];
         if (n == 0) {
-            // The plural name's pointer (+0x18) of a row past the table is exe data, not a string: refused.
-            if (size_t(creature) >= cr.size()) return Refuse("dwelling: the plural name of a creature past the table");
-            result += FormatText(line(423), cr[size_t(creature)].namePlural.c_str());
+            // The plural name's pointer (+0x18, GOG 0x4a1d26 into formatString 0x50c600) of a row past the table: the
+            // string it points to in the exe's read-only data (ADV-F33); null or any other address refused.
+            std::string plural;
+            if (creature >= 0 && size_t(creature) < cr.size()) {
+                plural = cr[size_t(creature)].namePlural;
+            } else {
+                const std::optional<int32_t> at = game::CreatureRowI32(*w.own->tables, creature, kNamePluralOffset);
+                const res::ExeImage* exe = w.own->tables->exe;
+                if (!at || *at == 0 || !exe || !exe->ReadOnlyString(uint32_t(*at), plural))
+                    return Refuse("dwelling: the plural name of a creature past the table");
+            }
+            result += FormatText(line(423), plural.c_str());
         } else if (!ArmyAdd(creature, n)) {
             result += FormatText(line(426), CreatureName(creature, n != 1).c_str());
         } else {
@@ -197,6 +241,9 @@ int Visit::JoinFreeCreatures(map::Dwelling& d, bool joinText, bool& canRecruit) 
 // again (no "join" lines; with nothing else offered it ends); then recruitUnit's dialog over the hero's army with the
 // four creatures and stocks, view only when another player owns the dwelling.
 int Visit::GeneratorEvent(int32_t id) {
+    // Inlined here: game::getGeneratorId GOG 0x4bb900 (Dwelling's lookup by the point, the same first match: id)
+    // host: Recruit — executive::doDialog GOG 0x4b0a10 (recruitUnit's loop: VisitWindows' Recruit, RunRecruit's
+    // ExecutiveDialog)
     map::Dwelling& d = g.map.map.objects.dwellings[size_t(id)];
     if (int8_t(d.owner) == w.localPlayer) {
         bool canRecruit = false;
@@ -262,7 +309,7 @@ int Visit::Shipyard() {
         if (!p) return Refuse("shipyard: no current player");
         if (p->currentHero == -1) return Message(Event(189));
         if (p->currentHero < 0 || size_t(p->currentHero) >= g.heroes.size()) return Refuse("shipyard: the current hero");
-        char text[512];
+        char text[512];  // Inlined here: formatString GOG 0x50c600 (its static buffer is 512 bytes too)
         std::snprintf(text, sizeof text, general(135).c_str(), game::HeroNameText(g.heroes[size_t(p->currentHero)]).c_str());
         return Message(text);
     }
@@ -270,20 +317,38 @@ int Visit::Shipyard() {
     const int64_t i = (int64_t(bz) * b.size + by) * b.size + bx;
     if (i < 0 || i >= int64_t(b.cells.size())) return Refuse("shipyard: a cell past the map");
     const map::MapCell& bc = b.cells[size_t(i)];
+    auto cannotBuild = [&] {
+        return Dialog(general(52), 1, -1, 0, -1, 0, -1, 0, 0xd0, 0x28) ? 0 : Refuse("a dialog without an answer");
+    };
+    if (mod::HeroFusionOn()) {
+        // SoD_SP's HeroFusion (LoHook 0x49e177 on the boat cell's trigger test, handler 0x1001bfa0; no multiplayer
+        // test): the current player's current hero standing on the boat cell (mobilized off it above, so the original
+        // would build the boat under it) cannot have one built.
+        const map::PlayerState* p = Current();
+        if (!p) return Refuse("shipyard: no current player");
+        if (p->currentHero != -1) {
+            if (p->currentHero < 0 || size_t(p->currentHero) >= g.heroes.size()) return Refuse("shipyard: the current hero");
+            const HeroState& ch = g.heroes[size_t(p->currentHero)];
+            if ((int64_t(ch.z) * b.size + ch.y) * b.size + ch.x == i) {
+                mod::NoteChange("HeroFusion: a boat under the hero");
+                return cannotBuild();
+            }
+        }
+    }
     if (bc.flags & cell_flag::kTrigger) {
-        int boats = 0;
+        int boats = 0;  // Inlined here: game::getBoatsBuilt GOG 0x4ccdd0 (m_allocated +0x18)
         for (const map::Boat& boat : g.map.map.objects.boats) boats += boat.active != 0;
-        if (bc.objectType == o::kBoat || bc.objectType == o::kHero || boats >= kMaxBoats)
-            return Dialog(general(52), 1, -1, 0, -1, 0, -1, 0, 0xd0, 0x28) ? 0 : Refuse("a dialog without an answer");
+        if (bc.objectType == o::kBoat || bc.objectType == o::kHero || boats >= kMaxBoats) return cannotBuild();
     }
     if (w.localPlayer < 0 || w.localPlayer >= game::kPlayerCount) return Refuse("shipyard: the local player");
     std::array<int32_t, game::kResourceCount>& res = g.players[size_t(w.localPlayer)].resources;
     if (res[kGold] < 1000 || res[kWood] < 10) return Message(general(330));
-    // doShipyard(0) 0x5d2720 (ENG 0x5d2b20): the window; m_dialogReturn OK (0x7802) buys.
+    // host: answer — doShipyard(0) GOG 0x5d2720 (ENG 0x5d2b20): the window; m_dialogReturn OK (0x7802) buys.
     const std::optional<int32_t> r = DialogArgs("", {kShipyardWindow, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
     if (!r) return Refuse("shipyard: a window without an answer");
     if (*r != kDialogOk) return 0;
     int32_t id = -1;
+    const game::Doing doing(game::Did::kBuyBoat, hero);
     if (CreateBoat(g, bx, by, bz, w.localPlayer, false, 1, *w.own, id) != 0) return Refuse("shipyard: createBoat");
     if (id == -1) return 0;
     res[kGold] -= 1000;
@@ -297,6 +362,8 @@ int Visit::Shipyard() {
 // human player gets recruitUnit's dialog over its army (one creature, the stock a short of the data), any other
 // aiRecruitRefugees; the number left becomes the data.
 int Visit::RefugeeCamp() {
+    // host: Recruit — executive::doDialog GOG 0x4b0a10 (recruitUnit's loop: VisitWindows' Recruit, RunRecruit's
+    // ExecutiveDialog)
     if (human) {
         const std::vector<std::string>& names = w.texts->objectNames;
         if (cell->objectType < 0 || size_t(cell->objectType) >= names.size()) return Refuse("refugee camp: the name");
@@ -305,10 +372,14 @@ int Visit::RefugeeCamp() {
             gText = FormatText(Event(44).c_str(), name);
             return Message(gText);
         }
-        gText = FormatText(Event(112).c_str(), name, CreatureName(cell->objectSubtype, true).c_str());
-        const std::optional<int32_t> r = Dialog(gText, 2);
-        if (!r) return Refuse("refugee camp: a dialog without an answer");
-        if (*r != kDialogAccept) return 0;
+        // Options::Hd::skipMapMessages: HD.TE's LoHook 0x4a42e9 (handler 0x010b1fa0) goes on at 0x4a4370 (no question,
+        // g_text not formatted).
+        if (!HdSkipsQuestion()) {
+            gText = FormatText(Event(112).c_str(), name, CreatureName(cell->objectSubtype, true).c_str());
+            const std::optional<int32_t> r = Dialog(gText, 2);
+            if (!r) return Refuse("refugee camp: a dialog without an answer");
+            if (*r != kDialogAccept) return 0;
+        }
     } else if (cell->setup == 0) {
         return 0;
     }
@@ -334,7 +405,7 @@ int Visit::RefugeeCamp() {
 // is the experience given.
 int Visit::Sirens() {
     if (h.flags & hero_flag::kSirens) {
-        if (human) return Message(Event(133));
+        if (human) return MapMessage(0x4a5635, Event(133));
         return 0;
     }
     const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
@@ -355,7 +426,7 @@ int Visit::Sirens() {
         if (human) {
             char text[512];
             std::snprintf(text, sizeof text, Event(132).c_str(), experience);
-            if (Message(text) != 0) return kNotReproduced;
+            if (MapMessage(0x4a5696, text) != 0) return kNotReproduced;
         }
         if (GiveExperience(experience, true) != 0) return kNotReproduced;
     } else if (human && Message(Event(134)) != 0) {
@@ -370,11 +441,63 @@ int Visit::Sirens() {
 // visitor's owner (a show-hero record; availability, the hiring bits, g_currentPlayer's list), stands at the point
 // facing 2 with no flags and full movement (getMobility), the cell no entrance and type 0 before the hero obscures it.
 int Visit::Prison() {
+    // The fizzle's sample and screen (GOG calls fizzleCenter and has an inlined copy):
+    // covers: launchSample GOG 0x59a590 via FizzleCenter -> FizzleCenterSound -> LaunchSample
+    // covers: heroWindowManager::saveFizzleSourceX GOG 0x602cc0 via FizzleCenter -> fizzleDraw
+    // covers: heroWindowManager::fizzleForwardX GOG 0x602dc0 via FizzleCenter -> fizzleDraw
     const uint32_t id = cell->setup;
     std::array<uint8_t, game::kHeroCount>& available = g.map.scenario.heroOwner;
-    if (id >= available.size() || id >= g.heroes.size()) return Refuse("prison: a hero past the heroes");
-    if (available[id] != 0x41) {
-        if (human && Message(Event(104)) != 0) return kNotReproduced;
+    constexpr uint8_t kHeldInPrison = 0x41;  // m_heroOwner's value for a hero waiting in a prison
+    const int kHeroGoneEvent = 104;           // advevent 104: the prisoner is gone
+    // ADV-F11a: a held id past 155 joins through &m_heroes[id] over the game's later fields: the record's bytes (156:
+    // +0x000..+0x45f over the game's tail, map::GameMemory) in a copy that every write goes back through, in the
+    // original's order (the record's owner, then the availability byte - for 156 the record's +0x9c, its third army
+    // type's high byte -, the position, the movement, obscureCell's fields). A record over unknown memory (157 and
+    // on, 156's +0x460..) refused.
+    const bool past = id >= available.size() || id >= g.heroes.size();
+    uint8_t* availableByte = nullptr;
+    map::GameMemory memory(g);
+    game::HeroState pastRecord;
+    const int64_t pastAt = map::GameMemory::HeroOffset(int64_t(int32_t(id)));
+    constexpr int64_t kPastHeld = 0x460;  // 156's bytes held over the game's tail
+    auto pastByteHeld = [](int64_t k) {
+        return k < int64_t(game::kHeroBiographyOffset) || k >= int64_t(game::kHeroBiographyOffset + game::kHeroBiographySize);
+    };
+    auto loadPast = [&] {
+        std::array<uint8_t, game::kHeroStateSize> b{};
+        for (int64_t k = 0; k < kPastHeld; ++k) b[size_t(k)] = memory.U8(pastAt + k).value_or(0);
+        game::HeroFromBytes(b.data(), pastRecord);
+    };
+    auto storePast = [&] {  // the copy's changed bytes back (the biography's string bytes are not the copy's)
+        if (!past) return;
+        std::array<uint8_t, game::kHeroStateSize> b{};
+        game::HeroToBytes(pastRecord, b.data());
+        for (int64_t k = 0; k < kPastHeld; ++k)
+            if (pastByteHeld(k) && memory.U8(pastAt + k) != b[size_t(k)]) memory.PutU8(pastAt + k, b[size_t(k)]);
+        loadPast();
+    };
+    if (past) {
+        // QR-Q8-4: `cmp byte [eax+ebx+4DF18h],41h` (GOG 0x4a3ec5) unchecked: an id past 155 reads the game's next
+        // fields (heroMayBeHiredBy's dwords for 156..779: map::GameTailByte, where the loader wrote the prison's
+        // 0x41). Not held: the message and the erase as for any id.
+        constexpr int64_t kGameHeroOwner = 0x4df18;  // m_heroOwner[156]
+        availableByte = map::GameTailByte(g.map.scenario, map::ScenarioTail{}, kGameHeroOwner + int64_t(int32_t(id)));
+        if (!availableByte) return Refuse("prison: a hero id past the game's known fields");
+        if (*availableByte != kHeldInPrison) {
+            if (human && Message(Event(kHeroGoneEvent)) != 0) return kNotReproduced;
+            return EraseAndFizzle();
+        }
+        bool held = true;
+        for (int64_t k = 0; k < kPastHeld && held; ++k) held = !pastByteHeld(k) || memory.Writable(pastAt + k, 1);
+        if (!held || id != uint32_t(game::kHeroCount))
+            return Refuse("prison: a held hero past the heroes (its record over unknown memory)");
+        if (mod::MarkHeroHired()) return Refuse("prison: SoD_SP's hiring bit of a hero past the heroes");
+        loadPast();
+    } else {
+        availableByte = &available[id];
+    }
+    if (*availableByte != kHeldInPrison) {
+        if (human && Message(Event(kHeroGoneEvent)) != 0) return kNotReproduced;
         return EraseAndFizzle();
     }
     map::PlayerState* p = Current();
@@ -383,13 +506,25 @@ int Visit::Prison() {
         if (human) return Message(Event(103));
         return 0;
     }
-    // A hacked negative count: the original writes m_heroes[count] before the list (+0x04 the current hero, +0x00 the
-    // owner and the count, the previous record): the record's other fields, not reproduced.
-    if (p->heroCount < 0) return Refuse("prison: a negative hero count (the append writes before the list)");
-    if (human && Message(Event(102)) != 0) return kNotReproduced;
+    // ADV-F10: a hacked negative count: `mov [eax+ecx*4+8],ebx` (GOG 0x4a40b3) writes m_heroes[count] before the
+    // list - -1 the current hero (+0x04), -2 the colour, the count and two pad bytes (+0x00), -3 and below the
+    // previous records - then re-reads the count byte (+1) and adds one. Through the game object's bytes
+    // (map::GameMemory: the records over the registered source and sink); a write past what it holds (the world map
+    // before player 0) is refused here, before the first change.
+    const int64_t record = map::GameMemory::PlayerOffset(w.currentPlayer);
+    const int64_t slot = record + map::kRecordHeroList + int64_t(sizeof(int32_t)) * p->heroCount;
+    const bool viaMemory = p->heroCount < 0;
+    if (viaMemory && (!memory.Writable(slot, sizeof(int32_t)) || !memory.Writable(record + map::player_field::kHeroCount, 1)))
+        return Refuse("prison: a negative hero count writes past the held records");
+    if (human && MapMessage(0x4a3c4f, Event(102)) != 0) return kNotReproduced;
+    // The map drawn with the colour cycling off and the animation counter paused before the erase (ADV-F44: missing
+    // here, the fizzle faded in from the screen as the rescue message left it).
+    // host: eraseDraw - advManager::completeDraw GOG 0x40f870 (0) and advManager::updateScreen GOG 0x40f270 (0, 0)
+    if (w.context->eraseDraw) w.context->eraseDraw();
     if (EraseObject(*cell, point, true) != 0) return kNotReproduced;
-    HeroState& prisoner = g.heroes[id];
-    map::ShowHeroRecord r;  // game::recordShowHero(prisoner, owner, point, 0)
+    HeroState& prisoner = past ? pastRecord : g.heroes[id];
+    // Inlined here: game::recordShowHero GOG 0x49cb20 (prisoner, owner, point, 0): the show-hero record pushed
+    map::ShowHeroRecord r;
     r.currentPlayer = uint8_t(w.localPlayer);
     r.hero = int32_t(id);
     r.player = uint8_t(h.owner);
@@ -403,25 +538,45 @@ int Visit::Prison() {
     pr.show = r;
     g.playRecords.push_back(pr);
     prisoner.owner = h.owner;
-    available[id] = uint8_t(h.owner);
+    storePast();
+    *availableByte = uint8_t(h.owner);
+    if (past) loadPast();
     if (h.owner < 0 || h.owner >= game::kPlayerCount) return Refuse("prison: an owner past the bitset (the original throws)");
     if (mod::MarkHeroHired()) g.map.scenario.heroMayBeHiredBy[id] |= 1 << h.owner;  // SoD_SP: 0x4a3d14
-    p->heroes[size_t(p->heroCount)] = int32_t(id);
-    ++p->heroCount;
+    if (viaMemory) {
+        memory.PutI32(slot, int32_t(id));
+        const int64_t count = record + map::player_field::kHeroCount;
+        memory.PutU8(count, uint8_t(*memory.U8(count) + 1));
+    } else {
+        p->heroes[size_t(p->heroCount)] = int32_t(id);
+        ++p->heroCount;
+    }
     prisoner.x = int16_t(PointX(point));
     prisoner.y = int16_t(PointY(point));
     prisoner.z = int16_t(PointZ(point));
     prisoner.flags = 0;
     prisoner.unk47 = 2;
+    storePast();
     const game::HeroWorld hw = map::HeroWorldOf(g, w.own->rus);
     const std::optional<int32_t> mobility = game::CalcMaxMovement(prisoner, *w.own->tables, hw);
     if (!mobility) return Refuse("prison: getMobility");
     prisoner.movement = *mobility;
     prisoner.maxMovement = *mobility;
+    storePast();
     cell->flags &= uint16_t(~cell_flag::kTrigger);
     cell->objectType = 0;
     if (ObscureCell(prisoner, *w.context->sw) != 0) return Refuse("prison: obscureCell");
-    return FizzleCenter(1);
+    storePast();
+    game::HeroLooks(prisoner);
+    // drawing only: the fizzle's mouseManager::hidePointer GOG 0x50d540 and showPointer GOG 0x50d5b0 (the platform
+    // draws the pointer over the finished frame)
+    if (const int fizzled = FizzleCenter(1); fizzled != 0) return fizzled;
+    // L1-10: the CMCRecruitHero map change (sendMapChange GOG 0x482390; its gate is the host's) and
+    // updateHeroLocators(-1, 1, 1), for every player.
+    if (w.own) SendRecruitHero(int32_t(id), point, *w.own);
+    // host: screen - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (kHeroLocators)
+    Screen(VisitWorld::ScreenCall::kHeroLocators);
+    return 0;
 }
 
 // advManager::doEventPyramid 0x4a4230 (ENG 0x4a3ea0): a human accepts (a decline leaves), a computer goes when the
@@ -445,21 +600,49 @@ int Visit::Pyramid() {
         if (CombatMonsterEvent(0x74, golems, 0x75, 20, 2, -1, 0, 0, winner) != 0) return kNotReproduced;
         if (winner != 0) return 0;
         if (CheckLevel() != 0) return kNotReproduced;
+        // The spell: the cell's signed byte (bits 13..20), -128..127, used unchecked (BT-Q8-3).
         const int32_t spell = int32_t(cell->setup << 11) >> 24;
-        // A human's message: advevent 106 and the spell's name ("%s'%s'."), with 109 (no spellbook) or 108 (no
-        // Wisdom) after it, or the spell's icon (9). akSpellTraits[spell] is read before setPyramid.
-        if (human && (spell < 0 || spell >= game::kHeroSpellCount)) return Refuse("pyramid: a spell past the spells");
+        // The message: advevent 106 and akSpellTraits[spell]'s name ("%s'%s'."), formatted for both players before
+        // setPyramid (GOG 0x4a437b..0x4a4396); with 109 (no spellbook) or 108 (no Wisdom) after it, or the spell's
+        // icon (9) for a human. Rows 70..80 are the creature abilities; a row past the table reads the exe's data
+        // around it (game::SpellWord): a null name is sprintf's "(null)", a name in the exe's initialized data is
+        // shown (the probe of BT-Q8-3 found the run-time strings there equal to the file's: literals the game never
+        // writes), any other pointer (the heap, unmapped, .bss) refused.
+        const std::vector<game::SpellInfo>& spells = *w.own->tables->spells;
+        const bool inTable = spell >= 0 && size_t(spell) < spells.size();
+        std::string name;
+        if (inTable) {
+            name = SpellName(spell);
+        } else {
+            const std::optional<int32_t> at = game::SpellWord(spells, spell, kSpellNameOffset);
+            const res::ExeImage* exe = w.own->tables->exe;
+            if (!at) return Refuse("pyramid: the name of a spell past the table");
+            if (*at == 0) {
+                name = "(null)";
+            } else if (!exe || !exe->At(uint32_t(*at), 1)) {
+                return Refuse("pyramid: the name of a spell past the table");
+            } else {
+                name = exe->CString(uint32_t(*at));
+            }
+        }
         char text[500];
-        if (human) std::snprintf(text, sizeof text, "%s'%s'.", Event(106).c_str(), SpellName(spell).c_str());
+        std::snprintf(text, sizeof text, "%s'%s'.", Event(106).c_str(), name.c_str());
         cell->setup = (cell->setup & 0xffe01ffeu) | uint32_t(spell & 0xff) << 13;  // setPyramid(0, spell)
-        if (spell < 0 || spell >= game::kHeroSpellCount) return Refuse("pyramid: a spell past the spells");
         if (!game::WearsArtifact(h, kSpellbook, *w.own->tables))
             return human ? Message(std::string(text) + Event(109)) : 0;
-        if (SpellLevel(spell) > int32_t(h.secSkill[kWisdom]) + 2) return human ? Message(std::string(text) + Event(108)) : 0;
-        game::AddSpell(h, spell);
+        int32_t level = 0;
+        if (inTable) {
+            level = SpellLevel(spell);
+        } else {
+            const std::optional<int32_t> l = game::SpellWord(spells, spell, kSpellLevelOffset);
+            if (!l) return Refuse("pyramid: the level of a spell past the table");
+            level = *l;
+        }
+        if (level > int32_t(h.secSkill[kWisdom]) + 2) return human ? Message(std::string(text) + Event(108)) : 0;
+        if (!AddSpellRaw(g, h, spell)) return Refuse("pyramid: addSpell past the hero records");
         return human ? Message(text, 9, spell) : 0;
     }
-    if (human && Message(Event(107), 0xd, 0, 0xd, 0) != 0) return kNotReproduced;
+    if (human && MapMessage(0x4a3f65, Event(107), 0xd, 0, 0xd, 0) != 0) return kNotReproduced;
     if (!(h.flags & hero_flag::kPyramid)) {
         h.flags |= hero_flag::kPyramid;
         h.luckBonus = int8_t(h.luckBonus - 2);

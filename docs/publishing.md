@@ -38,6 +38,11 @@ scripts). It holds:
 It holds nothing else: no game files, no HD Mod files, no reference exes. Each exe and the archive are scanned with
 Microsoft Defender before upload. See [install/README.md](../install/README.md).
 
+From release 2 on, the archive is the mod version's: `scripts/make_release.ps1 -Version N [-Extras <folder>]` builds
+the portable 64-bit `h3_mod.exe` from this checkout, stages it with `H3SOD_Data\lang`, the README
+(`scripts/release_readme.txt`) and the extra files, checks the exe for machine paths and private strings, scans with
+Defender and writes `build/release/h3_SOD-release-N-win64.zip`. Nothing is uploaded by it.
+
 ## Contributions
 
 Anyone can fork the repository and open a pull request. Only the maintainer can push.

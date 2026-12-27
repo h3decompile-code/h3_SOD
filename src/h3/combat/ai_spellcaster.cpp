@@ -1,4 +1,5 @@
 #include "h3/combat/ai_spellcaster.h"
+#include "h3/core/refusal.h"
 
 #include <algorithm>
 #include <vector>
@@ -49,7 +50,7 @@ std::optional<bool> AddEnemy(const Battle& b, AiSpellcaster& a, AiEnemyData& sum
                              bool ranged, const CombatContext& c) {
     const BattleStack& e = b.At(enemy);
     const std::optional<int32_t> damage = AverageDamageAgainst(e, b.At(ours), ranged, e.count, false, 0, c);
-    if (!damage) return std::nullopt;
+    if (!damage) return H3_REFUSED;
     ++sum.count;
     sum.totalDamage += *damage;
     if (*damage > sum.damage) {
@@ -71,18 +72,18 @@ std::optional<bool> SetMeleeEnemies(const Battle& b, AiSpellcaster& a, const Com
         const StackRef target = DecodeAiTarget(ours.aiTarget);
         if (ours.aiTarget == 0) continue;
         const std::optional<bool> shoots = CanShoot(b, first, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         if (*shoots) continue;
         const std::optional<int32_t> time = AiTargetTime(b, first, c);
-        if (!time) return std::nullopt;
+        if (!time) return H3_REFUSED;
         if (*time > 1) continue;
-        if (target.Null()) return std::nullopt;  // a target pointer the model cannot follow
-        if (size_t(i) >= a.meleeEnemies.size()) return std::nullopt;
+        if (target.Null()) return H3_REFUSED;  // a target pointer the model cannot follow
+        if (size_t(i) >= a.meleeEnemies.size()) return H3_REFUSED;
         AiEnemyData& d = a.meleeEnemies[size_t(i)];
         d.enemy = ours.aiTarget;
         const BattleStack& t = b.At(target);
         const std::optional<int32_t> damage = AverageDamageAgainst(t, ours, false, t.count, false, 0, c);
-        if (!damage) return std::nullopt;
+        if (!damage) return H3_REFUSED;
         d.damage = *damage;
         d.totalDamage = *damage;
         d.count = 1;
@@ -96,8 +97,8 @@ std::optional<bool> FindEnemyAttacks(const Battle& b, AiSpellcaster& a, const Co
     a.worstEnemies.fill(AiEnemyData{});
     a.attacks.fill(AiEnemyData{});
     if (b.stackCount[size_t(a.side)] > kSideStacks || b.stackCount[size_t(a.enemySide)] > kStacksPerSide)
-        return std::nullopt;
-    if (!SetMeleeEnemies(b, a, c)) return std::nullopt;
+        return H3_REFUSED;
+    if (!SetMeleeEnemies(b, a, c)) return H3_REFUSED;
     for (int32_t i = 0; i < b.stackCount[size_t(a.side)]; ++i) {
         const StackRef ours{int8_t(a.side), int8_t(i)};
         const BattleStack& o = b.At(ours);
@@ -109,14 +110,14 @@ std::optional<bool> FindEnemyAttacks(const Battle& b, AiSpellcaster& a, const Co
             if (CannotAttack(e) || e.spellDuration[kHypnotizeSpell] || e.type == kArrowTowerType) continue;
             if (StackHitPoints(e, true) == 0) continue;
             const std::optional<bool> shoots = CanShoot(b, er, StackRef{}, c);
-            if (!shoots) return std::nullopt;
+            if (!shoots) return H3_REFUSED;
             if (*shoots) {
-                if (!AddEnemy(b, a, a.attacks[size_t(i)], ours, er, true, c)) return std::nullopt;
+                if (!AddEnemy(b, a, a.attacks[size_t(i)], ours, er, true, c)) return H3_REFUSED;
             } else {
                 if (EncodeAiTarget(er) == meleeEnemy) continue;
                 if (!(e.aiPossibleTargets & (1u << i))) continue;
                 a.canBeAttacked |= 1u << j;
-                if (!AddEnemy(b, a, a.meleeEnemies[size_t(i)], ours, er, false, c)) return std::nullopt;
+                if (!AddEnemy(b, a, a.meleeEnemies[size_t(i)], ours, er, false, c)) return H3_REFUSED;
             }
         }
     }
@@ -137,7 +138,7 @@ std::optional<std::unique_ptr<AiSpellcaster>> MakeAiSpellcaster(Battle& b, Comba
                                                                 Random& rng, const char** why) {
     auto fail = [why](const char* step) {
         if (why) *why = step;
-        return std::nullopt;
+        return H3_REFUSED;
     };
     auto a = std::make_unique<AiSpellcaster>();
     const std::optional<AiParams> estimate = MakeAiParams(b, side, difficulty, c);
@@ -189,7 +190,7 @@ std::optional<bool> ShouldAttackNow(const Battle& b, const AiSpellcaster& a, Sta
     if (cur.side == a.side && cur.aiTarget == EncodeAiTarget(enemy)) {
         const std::optional<int32_t> time = AiTargetTime(b, current, c);
         const std::optional<bool> shoots = CanShoot(b, current, StackRef{}, c);
-        if (!time || !shoots) return std::nullopt;
+        if (!time || !shoots) return H3_REFUSED;
         if (*time == 1 && !*shoots && !(cur.info.flags & kFreeAttack)) return true;
     }
     const BattleStack& e = b.At(enemy);
@@ -210,22 +211,22 @@ std::optional<int32_t> AiDamageValue(const Battle& b, const AiSpellcaster& a, in
     if ((t.info.flags & kStackGone) || t.type == kArrowTowerType) return 0;
     const std::optional<int32_t> damage = SpellDamageOnTarget(base, spell, a.ourHero, &t, c);
     const std::optional<double> chance = CastWorkChance(b, spell, a.side, target, false, true, c, a.isCreatureSpell != 0);
-    if (!damage || !chance) return std::nullopt;
+    if (!damage || !chance) return H3_REFUSED;
     // The damage goes through a float before the product (GOG 0x436e9a: fild, fstp dword, fmul dword): above 2^24 it
     // rounds, and a damage just under 2^31 becomes 2^31, whose _ftol is negative (coverage round 22's fix).
     int32_t value = Ftol(*chance * double(float(*damage)));
     if (value <= 0) return 0;
     const int32_t capped = std::min(StackHitPoints(t, false), value);
     const std::optional<bool> shoots = CanShoot(b, target, StackRef{}, c);
-    if (!shoots) return std::nullopt;
+    if (!shoots) return H3_REFUSED;
     const std::optional<int32_t> loss = LossCombatValue(b, target, a.estimate.lowestAttack, a.estimate.lowestDefense,
                                                         *shoots, capped, a.estimate.killsOnly != 0, c);
-    if (!loss) return std::nullopt;
+    if (!loss) return H3_REFUSED;
     value = *loss;
     if (CannotAttack(t)) {
         const std::optional<int32_t> total = StackCombatValue(b, target, a.estimate.lowestAttack,
                                                               a.estimate.lowestDefense, c);
-        if (!total) return std::nullopt;
+        if (!total) return H3_REFUSED;
         if (*total > value) value = value * 2 - *total;
     }
     return value;
@@ -235,7 +236,7 @@ std::optional<int32_t> AiDamageSpellValue(const Battle& b, const AiSpellcaster& 
                                           const SpellChoice& caster, const CombatContext& c) {
     const game::SpellInfo& sp = (*c.spells)[size_t(caster.spell)];
     const std::optional<int32_t> effect = MasteryEffect(c, caster.spell, caster.mastery);
-    if (!effect) return std::nullopt;
+    if (!effect) return H3_REFUSED;
     return AiDamageValue(b, a, caster.spell, sp.power * caster.power + *effect, enemy, c);
 }
 
@@ -253,11 +254,11 @@ int32_t AiMassDamageEffect(const AiSpellcaster& a, int32_t enemyDamage, int32_t 
 
 std::optional<int32_t> AiGroupDamageValue(const Battle& b, const AiSpellcaster& a, int32_t spell, int32_t base,
                                           int32_t group, const CombatContext& c) {
-    if (b.stackCount[size_t(group)] > kStacksPerSide) return std::nullopt;
+    if (b.stackCount[size_t(group)] > kStacksPerSide) return H3_REFUSED;
     int32_t value = 0;
     for (int32_t i = b.stackCount[size_t(group)]; i-- > 0;) {
         const std::optional<int32_t> v = AiDamageValue(b, a, spell, base, StackRef{int8_t(group), int8_t(i)}, c);
-        if (!v) return std::nullopt;
+        if (!v) return H3_REFUSED;
         value += *v;
     }
     return value;
@@ -267,11 +268,11 @@ std::optional<int32_t> AiAreaEffectValue(Battle& b, const AiSpellcaster& a, int3
                                          int32_t mastery, int32_t hex, const CombatContext& c) {
     int32_t friendly = 0, enemy = 0;
     const std::optional<std::vector<StackRef>> targets = MarkSpellArea(b, spell, hex, mastery, c);
-    if (!targets) return std::nullopt;
+    if (!targets) return H3_REFUSED;
     for (size_t i = targets->size(); i-- > 0;) {
         const StackRef t = (*targets)[i];
         const std::optional<int32_t> v = AiDamageValue(b, a, spell, base, t, c);
-        if (!v) return std::nullopt;
+        if (!v) return H3_REFUSED;
         if (b.At(t).side == a.side)
             friendly += *v;
         else
@@ -283,12 +284,12 @@ std::optional<int32_t> AiAreaEffectValue(Battle& b, const AiSpellcaster& a, int3
 std::optional<bool> ConsiderAreaEffect(Battle& b, const AiSpellcaster& a, SpellChoice& choice, const CombatContext& c) {
     const game::SpellInfo& sp = (*c.spells)[size_t(choice.spell)];
     const std::optional<int32_t> effect = MasteryEffect(c, choice.spell, choice.mastery);
-    if (!effect) return std::nullopt;
+    if (!effect) return H3_REFUSED;
     const int32_t base = sp.power * choice.power + *effect;
     for (int32_t hex = 0; hex < kHexCount; ++hex) {
         if (hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1) continue;
         const std::optional<int32_t> value = AiAreaEffectValue(b, a, choice.spell, base, choice.mastery, hex, c);
-        if (!value) return std::nullopt;
+        if (!value) return H3_REFUSED;
         if (*value > choice.value) {
             choice.target = hex;
             choice.value = *value;
@@ -302,30 +303,30 @@ std::optional<int32_t> AiChainLightningValue(Battle& b, const AiSpellcaster& a, 
                                              StackRef target, const CombatContext& c) {
     // g_chainLightningTargets[mastery] and effect[mastery], read on past expert.
     const std::optional<int32_t> targets = MasteryAt(c.constants->aiChainTargets, mastery);
-    if (!targets) return std::nullopt;
+    if (!targets) return H3_REFUSED;
     int32_t count = *targets;
     int32_t enemyDamage = 0, friendlyDamage = 0;
     ClearEffects(b);
     const game::SpellInfo& sp = (*c.spells)[0x13];
     const std::optional<int32_t> effect = MasteryEffect(c, 0x13, mastery);
-    if (!effect) return std::nullopt;
+    if (!effect) return H3_REFUSED;
     int32_t damage = *effect + sp.power * power;
     while (count--) {
         const BattleStack& t = b.At(target);
         const std::optional<int32_t> v = AiDamageValue(b, a, 0x13, damage, target, c);
-        if (!v) return std::nullopt;
+        if (!v) return H3_REFUSED;
         if (t.side == a.side)
             friendlyDamage += *v;
         else
             enemyDamage += *v;
         const size_t mark = size_t(t.side) * 20 + size_t(t.sideIndex);
-        if (t.side < 0 || t.side > 1 || mark >= b.massSpellTarget.size()) return std::nullopt;
+        if (t.side < 0 || t.side > 1 || mark >= b.massSpellTarget.size()) return H3_REFUSED;
         b.massSpellTarget[mark] = 1;
         const std::optional<int32_t> hex = NextChainLightningTarget(b, t, c, nullptr);
-        if (!hex) return std::nullopt;
+        if (!hex) return H3_REFUSED;
         if (*hex < 0 || *hex >= kHexCount) break;
         target = CellStack(b, *hex);
-        if (target.Null() || target.Bad()) return std::nullopt;
+        if (target.Null() || target.Bad()) return H3_REFUSED;
         damage = damage / 2;
     }
     return AiMassDamageEffect(a, enemyDamage, friendlyDamage);
@@ -334,15 +335,15 @@ std::optional<int32_t> AiChainLightningValue(Battle& b, const AiSpellcaster& a, 
 std::optional<bool> ConsiderChainLightning(Battle& b, const AiSpellcaster& a, SpellChoice& choice,
                                            const CombatContext& c) {
     const int32_t targetSide = 1 - a.side;
-    if (b.stackCount[size_t(targetSide)] > kStacksPerSide) return std::nullopt;
+    if (b.stackCount[size_t(targetSide)] > kStacksPerSide) return H3_REFUSED;
     for (int32_t i = 0; i < b.stackCount[size_t(targetSide)]; ++i) {
         const StackRef t{int8_t(targetSide), int8_t(i)};
         if (b.At(t).info.flags & kStackGone) continue;
         const std::optional<bool> valid = ValidSpellTarget(b, 0x13, a.side, t, true, c, a.isCreatureSpell != 0);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (!*valid) continue;
         const std::optional<int32_t> value = AiChainLightningValue(b, a, choice.power, choice.mastery, t, c);
-        if (!value) return std::nullopt;
+        if (!value) return H3_REFUSED;
         if (*value > choice.value) {
             choice.value = *value;
             choice.target = b.At(t).position;
@@ -356,11 +357,11 @@ std::optional<bool> ConsiderMassDamage(const Battle& b, const AiSpellcaster& a, 
                                        const CombatContext& c) {
     const game::SpellInfo& sp = (*c.spells)[size_t(choice.spell)];
     const std::optional<int32_t> effect = MasteryEffect(c, choice.spell, choice.mastery);
-    if (!effect) return std::nullopt;
+    if (!effect) return H3_REFUSED;
     const int32_t base = sp.power * choice.power + *effect;
     const std::optional<int32_t> enemy = AiGroupDamageValue(b, a, choice.spell, base, a.enemySide, c);
     const std::optional<int32_t> friendly = AiGroupDamageValue(b, a, choice.spell, base, a.side, c);
-    if (!enemy || !friendly) return std::nullopt;
+    if (!enemy || !friendly) return H3_REFUSED;
     choice.value = AiMassDamageEffect(a, *enemy, *friendly);
     choice.castNow = 1;
     return true;

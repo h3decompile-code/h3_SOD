@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "h3/game/game_ids.h"
 
@@ -27,6 +28,9 @@ struct VisitState {
     // only a keymaster colour 21..23 (KeymasterBytePtr; 0 as allocated). Not saved.
     std::array<uint8_t, 3> paddingSigns{};
     std::array<uint8_t, kObeliskCount> obelisks{};  // game+0x4e3e9: per obelisk, the players that visited
+    // HD+'s own (no field of the game): per university, the players that visited it; in the tail of its saved games
+    // (h3/save/hd_tail.h).
+    std::vector<uint8_t> universities;
     struct Player {                        // playerData (game+0x20ad0 + p·0x168)
         uint32_t gardens = 0;              // +0xb8: the mystical gardens visited (by the cell's id)
         uint32_t springs = 0;              // +0xbc: the magic springs

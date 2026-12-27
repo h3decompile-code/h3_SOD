@@ -3,15 +3,19 @@
 #include "h3/map/overlaid_player.h"
 
 #include "h3/play/turn_worlds.h"
+#include "h3/av/game_sound.h"
 
 #include <cstdio>
 #include <cstring>
 
+#include "h3/adv/hd_map_repair.h"
 #include "h3/adv/hero_magic.h"
 #include "h3/adv/puzzle.h"
 #include "h3/game/victory.h"
 #include "h3/map/newmap_gates_grail.h"
 #include "h3/map/newmap_tail.h"
+#include "h3/map/newmap.h"
+#include "h3/mod/sodsp_movement.h"
 #include "h3/adv/new_week.h"
 #include "h3/adv/ownership.h"
 #include "h3/combat/ai_spell_value.h"
@@ -112,8 +116,9 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     w.tc.world.creatures = d.creatures;
     w.tc.world.growth = &w.gw;
     w.tc.localPlayer = p;
+    w.tc.turnTimerOn = [&hooks] { return hooks.turnTimerOn && hooks.turnTimerOn(); };
     w.tc.giftDialog = [&st, &hooks, &d](int32_t to, int32_t team, const std::vector<std::pair<int32_t, int32_t>>& list,
-                                        bool request) {
+                                        bool request, int32_t timeout) {
         // For a human recipient who plays here: GENERAL_TEXT_AI_GIFT_RECEIVED_FORMAT (359) with g_colors[team], or the
         // request: 360 with the colour and the one resource's name, 361 with the colour for several.
         if (!st.game.players[size_t(to)].human || !IsLocal(st, to) || !hooks.extendedDialog) return;
@@ -123,7 +128,24 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
         const char* resource = list.empty() ? "" : d.resourceNames[size_t(list[0].first)].c_str();
         char buf[2048];
         std::snprintf(buf, sizeof buf, f.c_str(), colour, resource);
-        hooks.extendedDialog(buf, list);
+        hooks.extendedDialog(buf, list, timeout);
+    };
+    // makeGift to a remote human (AI-F05): the session's transmitRemoteData, as the victory checks' messages.
+    w.tc.remoteOn = d.remoteOn;
+    w.tc.transmit = d.victoryNet.transmit;
+    w.tc.isLocalHuman = [&st](int32_t q) { return IsLocal(st, q) != 0; };
+    w.tc.resourceWarning = [&hooks, &d](const std::vector<std::pair<int32_t, int32_t>>& negative) {
+        // endTurn's warning: the exe's format (GOG 0x660838) per resource below 0, shown with normalDialog (OK).
+        game::EndGameDialog e;
+        for (const auto& [resource, amount] : negative) {
+            char line[256];
+            std::snprintf(line, sizeof line, "Warning!  AI player has %i %s.\n", int(amount),
+                          d.resourceNames[size_t(resource)].c_str());
+            e.text += line;
+        }
+        e.args = {1, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0};
+        if (hooks.dialogs) hooks.dialogs->push_back(e);
+        if (hooks.answer) hooks.answer(e);
     };
     const combat::CombatContext& cc = w.av.c;
     // The level world (Dungeon's academy gives experience; the school values of the spells).
@@ -142,6 +164,7 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     lev.lastSeed = game.lastSeed;
     lev.inSetup = 0;
     if (hooks.levelUp) lev.levelUpWindow = hooks.levelUp;
+    if (hooks.experienceLimit) lev.limitWindow = hooks.experienceLimit;
     for (int q = 0; q < 8; ++q) {
         lev.localHuman[size_t(q)] = uint8_t(game.players[size_t(q)].human && IsLocal(st, q));
         lev.goldValue[size_t(q)] = session.ai[size_t(q)].resourceValue[6];
@@ -156,6 +179,7 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     };
     w.oc.tables = d.tables;
     w.oc.townConstants = d.townConstants;
+    w.look = std::make_unique<game::HeroLook>(adv::LookInPlay(game, w.oc, d.levels));
     w.oc.localPlayer = p;
     // getLocalPlayerGamePos from the victory context's g_mpNetProtocol and g_localGamePos (the caller sets them): during
     // a computer's turn the local player is not the current one, so the assembly question is not asked of the computer.
@@ -190,6 +214,8 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
             under[i] = {game.heroes[i].isVisible, game.heroes[i].objectTypeUnder, game.heroes[i].objectBelowFlag};
         return adv::SpecialSpellTerrain(hh, body, objects, under);
     };
+    // OORR-Q7-10: an ownerless hero's playerData over the game object (aiGetValueOfArtifact's unchecked record).
+    w.av.overlaidPlayerByte = [&game](int32_t p, uint32_t off) { return map::OverlaidPlayer(game, p).U8(off); };
     adv::AiEventWorld& ew = w.ew;
     ew.visits = &game.visits;
     ew.body = &body;
@@ -304,8 +330,11 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     w.hire.creatures = &w.cw;
     w.hire.buy = &w.buy;
     w.hire.heroGoldCost = d.heroGoldCost;
+    if (d.hireLimits) w.hire.limitsData = *d.hireLimits;
+    w.hire.attackComputerBonus = &session.attackComputerBonus;
+    w.hire.attackHumanBonus = &session.attackHumanBonus;
     w.hire.resourceMode = d.newMap->load.map.objects.objects.resourceMode;
-    w.hire.playerAddress = d.gameAddress ? d.gameAddress + 0x20ad0 + 0x168 * uint32_t(p) : 0;
+    w.hire.playerAddress = d.gameAddress + 0x20ad0 + 0x168 * uint32_t(p);
     w.hire.playersChanged = [this] { Refresh(); };
     w.etw.turn = &w.tc;
     w.etw.creatures = &w.cw;
@@ -326,7 +355,13 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     hc.currentPlayer = p;
     hc.localPlayer = p;
     hc.visibilityBit = session.visibilityBit;
+    hc.remoteOn = d.remoteOn ? 1 : 0;
+    w.step.remoteOn = d.remoteOn;  // moveHero's network arms (a remote move: the remote-turn world's)  // setHeroContext's network arm (g_followPlayerMode and g_goSolo are 0 here)
     for (int q = 0; q < 8; ++q) hc.isLocal[size_t(q)] = IsLocal(st, q);
+    hc.maxMovementAgain = [&w, tables = d.tables](map::NewMapGame& g, int32_t hero) {
+        const game::HeroWorld hw = map::HeroWorldOf(g, w.vw.own ? w.vw.own->rus : false);
+        return mod::RefreshMaxMovement(g.heroes[size_t(hero)], -1, *tables, hw);
+    };
     w.host.demobilize = [&hc](bool waiting, bool draw) { return adv::DemobilizeCurrHero(hc, waiting, draw); };
     w.host.setHeroContext = [&hc](int id, int inMove, bool waiting, bool draw) {
         return adv::SetHeroContext(hc, id, inMove, waiting, draw);
@@ -359,6 +394,39 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     w.step.computerStepped = [&hooks](int32_t hero) {
         if (hooks.onHeroStep) hooks.onHeroStep(hero);
     };
+    if (hooks.animateMove)
+        w.step.animateMove = [&hooks](int32_t direction, int32_t dx, int32_t dy) { hooks.animateMove(direction, dx, dy); };
+    if (hooks.completeDraw) hc.completeDraw = [&hooks] { hooks.completeDraw(); };
+    if (hooks.elevationImage)
+        hc.elevationImage = [&hooks](int32_t level, bool redraw) { hooks.elevationImage(level, redraw); };
+    if (hooks.terrainMusic) hc.terrainMusic = [&hooks](int32_t terrain) { hooks.terrainMusic(terrain); };
+    if (hooks.forceMouseMove) hc.forceMouseMove = [&hooks] { hooks.forceMouseMove(); };
+    if (hooks.teleportShown) hc.teleportShown = [&hooks] { hooks.teleportShown(); };
+    if (hooks.teleportStart) hc.teleportStart = [&hooks] { hooks.teleportStart(); };
+    if (hooks.animateBottomView) w.dw.animateBottomView = [&hooks] { hooks.animateBottomView(); };
+    if (hooks.fizzleDraw) hc.fizzleDraw = [&hooks] { hooks.fizzleDraw(); };
+    if (hooks.areaFizzle) hc.areaFizzle = [&hooks](const adv::HeroContextWorld::FizzleArea& f) { hooks.areaFizzle(f); };
+    // host: radarUpdated — advManager::updateRadar GOG 0x413790 (endMoveHero's and a remote move's; L1-05)
+    if (hooks.radarUpdated) w.step.radarUpdated = [&hooks] { hooks.radarUpdated(); };
+    if (hooks.noDialogMenus) w.step.noDialogMenus = [&hooks](int32_t on) { hooks.noDialogMenus(on); };
+    if (hooks.heroContextShown)
+        hc.heroContextShown = [&hooks](int32_t hero, bool routeShown) { hooks.heroContextShown(hero, routeShown); };
+    if (hooks.contextScreen)
+        hc.contextScreen = [&hooks](int32_t hero, const adv::HeroContextWorld::ContextScreen& s) {
+            hooks.contextScreen(hero, s);
+        };
+    if (hooks.walkSampleStart)
+        hc.walkSampleStart = [&hooks](int32_t set, bool stopOld) { hooks.walkSampleStart(set, stopOld); };
+    if (hooks.walkSampleStop) hc.walkSampleStop = [&hooks] { hooks.walkSampleStop(); };
+    if (hooks.environmentOrigin) {
+        hc.environmentOrigin = [&hooks](uint32_t center, int32_t reset) { hooks.environmentOrigin(center, reset); };
+        // moveHero's setEnvironmentOrigin(getMapCenter(), 0) after each step (nothing without m_playSounds: a
+        // computer's turn is silent, except the first turn of a hot-seat save loaded on it - ADV-F43).
+        w.step.environmentOrigin = [&hooks](uint32_t center, int32_t reset) { hooks.environmentOrigin(center, reset); };
+    }
+    if (hooks.townContextShown)
+        hc.townContextShown = [&hooks](int32_t slot, bool update) { hooks.townContextShown(slot, update); };
+    w.step.eventBoat = [&w](int32_t hero, MapCell* cell) { return adv::DoEventBoat(w.vw, hero, cell); };
     w.step.mapEvent = [&hooks, &w](int32_t hero, MapCell* cell, uint32_t point, bool human) {
         if (!hooks.mapEvent && hooks.portedMapEvent) return adv::MapEvent(w.vw, hero, cell, point, human);
         return hooks.mapEvent ? hooks.mapEvent(hero, cell, point, human) : map::kNotReproduced;
@@ -406,8 +474,34 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     w.events.own = &w.oc;
     w.events.level = &lev;
     mw.context = &hc;
+    mw.endedByCheck = &w.es.gameOver;  // moveAllHeroes and moveHero (GOG 0x525e80, 0x5261f0) read g_gameOver
+    mw.pointerVisible = hooks.pointerVisible;
+    mw.hidePointer = hooks.hidePointer;
+    mw.showPointer = hooks.showPointer;
+    mw.turnEndPointer = hooks.turnEndPointer;
     w.step.own = &w.oc;
     w.oc.adv = &session.adv;
+    // hero::deallocate's mobilizeCurrHero(0, 0, 1) and hideRoute(0, 0, 0) with gameLoaded: every turn's (doNewTurn's
+    // checkEndGame -> playerDead of a human with heroes left, OORR-Q7-6a; HumanTurn sets the same for its own world).
+    w.oc.mobilize = [&hc] {
+        if (adv::MobilizeCurrHero(hc, 0, false, true) != 0) return int(map::kNotReproduced);
+        return adv::HideRoute(hc, false, false, false);
+    };
+    w.oc.heroLost = [&hooks] {
+        if (hooks.heroLostShown) hooks.heroLostShown();
+    };
+    w.oc.heroLosing = [&hooks] {
+        if (hooks.heroLosingShown) hooks.heroLosingShown();
+    };
+    w.oc.fizzleDraw = [&hooks] {
+        if (hooks.fizzleDraw) hooks.fizzleDraw();
+    };
+    w.oc.townLost = [&hooks] {
+        if (hooks.townLostShown) hooks.townLostShown();
+    };
+    w.oc.heroDeallocated = [&hooks] {
+        if (hooks.heroDeallocatedShown) hooks.heroDeallocatedShown();
+    };
     w.step.levels = d.levels;
     w.csw.advFlags = &session.adv.seeding;
     mw.playersChanged = [this] { Refresh(); };
@@ -435,9 +529,20 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     w.vc.adventureControl = d.adventureControl;
     w.vc.remoteOn = d.remoteOn;
     w.vc.net = d.victoryNet;
+    // The checks of a computer's turn and of nextPlayer / doNewTurn show their messages too (a hero of the loss condition
+    // lost to a computer, a player vanquished, the last day): displayLCWinLoss GOG 0x4f2960 and the others call normalDialog
+    // whatever turn it is.
+    w.vc.dialogs = hooks.dialogs;
+    w.vc.resourceNames = d.resourceNames;
+    if (hooks.messageRecorded)
+        w.vc.show = [&st, &w, &hooks](const game::EndGameDialog& e) {
+            KeepDeathCountdowns(st, w.es);
+            hooks.messageRecorded(e);
+        };
     w.oc.sendMapChange = d.sendMapChange;
     adv::VisitWorld& vw = w.vw;
     vw.game = &game;
+    vw.playerRecord = [&st](int32_t q) { return st.rest.players[size_t(q)].raw.data(); };
     vw.context = &hc;
     vw.own = &w.oc;
     vw.victory = &w.vc;
@@ -451,8 +556,16 @@ AiTurn::AiTurn(GameState& st, const AiData& d, AiSession& session, AiTurnHooks& 
     vw.answer = [&hooks](const game::EndGameDialog& e) { return hooks.answer ? hooks.answer(e) : 0; };
     vw.bottomViewMessage = hooks.bottomViewMessage;
     vw.bottomViewDefault = hooks.bottomViewDefault;
+    vw.hdStatus = hooks.hdStatus;  // block B0 part 3
     if (hooks.humanQuickCombat) vw.humanQuickCombat = hooks.humanQuickCombat;
     if (hooks.humanCombat) vw.humanCombat = hooks.humanCombat;
+    vw.combatPointer = hooks.combatPointer;
+    vw.combatAdventurePointer = hooks.combatAdventurePointer;
+    vw.combatEnd = hooks.combatEnd;
+    vw.combatShowPointer = hooks.combatShowPointer;
+    vw.turnPause = hooks.turnPause;
+    vw.turnResume = hooks.turnResume;
+    vw.screen = hooks.screen;
     vw.netBattle = hooks.netBattle;
     vw.blackoutPlayer = hooks.blackoutPlayer;
     vw.numHumanPlayers = hooks.numHumanPlayers;
@@ -536,6 +649,21 @@ int AiTurn::PlayRecordedEvents(adv::ReplayWorld& rw) {
     const int r = adv::PlayRecordedEvents(rw);
     st_.currentPlayer = w.hc.currentPlayer;  // g_currentPlayer: setPlayer(the local player) at the end
     return r;
+}
+
+int AiTurn::HdRepairMap() {
+    const int r = adv::HdRepairMap(st_.game, st_.currentPlayer, [this](int32_t player, int32_t slot) {
+        return adv::ReplaceRecruit(st_.game, player, slot, w_->hire);
+    });
+    Refresh();
+    return r;
+}
+
+int HdRepairMapBetweenTurns(GameState& st, const AiData& data, AiSession& session, AiTurnHooks& hooks) {
+    return adv::HdRepairMap(st.game, st.currentPlayer, [&](int32_t player, int32_t slot) {
+        AiTurn turn(st, data, session, hooks, st.currentPlayer);
+        return adv::ReplaceRecruit(st.game, player, slot, turn.w_->hire);
+    });
 }
 
 void AiTurn::Refresh() {
@@ -665,6 +793,8 @@ int AiTurn::Run() {
         after("endTurn");
         return 0;
     };
+    w.steps.pollSound = hooks_.pollSound;
+    w.steps.bottomView = hooks_.updateBottomView;
     const int r = adv::DoAi(w.mw, p, w.steps);
     game.lastSeed = w.lev.lastSeed;
     session_.visibilityBit = w.hc.visibilityBit;
@@ -698,7 +828,7 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
     const int32_t id = ps.currentHero;  // g_game->getCurrHero (NULL: the original reads through it)
     if (id < 0 || size_t(id) >= g.heroes.size()) return fail("dig: the current hero");
     game::HeroState& h = g.heroes[size_t(id)];
-    const bool human = ps.human != 0;  // playerData::isHuman GOG 0x4bada0
+    const bool human = ps.human != 0;  // Inlined here: playerData::isHuman GOG 0x4bada0 (ps.human)
     const std::vector<std::string>* general = data_.texts ? &data_.texts->general : nullptr;
     auto message = [&sh, general](size_t row) {
         if (sh.message) sh.message(general && row < general->size() ? (*general)[row] : std::string());
@@ -712,6 +842,7 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
         message(kNeedsFullMove);
         return 0;
     }
+    // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0
     // hero::getNumberInBackpack(true) GOG 0x4d90c0: the count byte, signed (movsx): a hacked count of 128 or more is
     // below 64.
     if (int8_t(h.backpackCount) == kCapacity) {
@@ -729,6 +860,7 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
         z = h.z;
     }
     map::MapBody& body = g.map.map.body;
+    // Inlined here: NewfullMap::zCell GOG 0x408770 (getCell's cell lookup: AdvCellIndex)
     // getCell(type_point(x, y, z)) GOG 0x412bd0: cell (0, 0, 0) for a point outside the map (a hacked save's hero
     // position: x and y as the point's 10-bit fields, z not tested); a level past the cells is unknown memory.
     const int64_t at = adv::AdvCellIndex(adv::MakePoint(x, y, z), g.map.scenario.mapWidth, g.map.scenario.mapHeight,
@@ -753,7 +885,9 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
         return 0;
     }
     ++sh.digs;
-    // A human's dig sample: the screen. game::insertObject(x, y, z, TERRAIN_HOLE, -1, -1).
+    // A human's dig sample (loadPlaySample, waited for after the find); game::insertObject(x, y, z, TERRAIN_HOLE,
+    // -1, -1).
+    const int32_t digSample = human ? av::LoadPlaySample("DIGSOUND.82M") : -1;
     if (!data_.newMap) return fail("dig: the new-map context");
     const map::NewMapContext& nc = *data_.newMap;
     adv::PlaceOnMapContext pc;
@@ -777,11 +911,14 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
                 st_.g69955c = uint8_t(st_.currentPlayer);  // g_grailOwner = g_netLocalGamePos
                 if (size_t(kGrail) >= arts.size()) return fail("dig: the grail's traits");
                 // The sample, then "%s%s" of genrltxt 59 and the Grail's name, then its description; the music.
+                av::LaunchSample("UltimateArtifact.wav", av::kNoTimeLimit, av::kSampleChannel);
                 if (sh.message) {
                     sh.message((general && kFoundPrefix < general->size() ? (*general)[kFoundPrefix] : std::string()) +
                                arts[size_t(kGrail)].name);
+                    // Inlined here: type_artifact::getDescription GOG 0x4db3e0 (the Grail is no scroll: its text)
                     sh.message(arts[size_t(kGrail)].description);  // type_artifact(grail).getDescription()
                 }
+                if (sh.ambientMusic) sh.ambientMusic();
             }
             const game::HeroWorld hw = map::HeroWorldOf(g, w.vw.own->rus);
             map::OwnedArtifactContext c;
@@ -802,7 +939,9 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
     } else if (human) {
         message(kNothingFound);
     }
+    if (human) av::WaitEndSample(digSample, av::kNoTimeLimit);
     // computeUALoc of every living player: playerData::guessGrailLocation (aiAttemptPuzzleGuess).
+    // Inlined here: computeUALoc GOG 0x4baed0 (m_puzzleGuess := aiAttemptPuzzleGuess(player), the loop below)
     adv::PuzzleWorld pw;
     pw.tables = data_.puzzles;
     if (!pw.tables) return fail("dig: the puzzle tables");
@@ -821,13 +960,22 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
     g.lastSeed = w.lev.lastSeed;
     h.movement = 0;
     Refresh();
-    // updBottomView: the screen. advManager::checkDimHero GOG 0x417c80: the current hero's route when it cannot move.
+    // updBottomView(1, 1, 1): the screen (the host's; the map is not redrawn). advManager::checkDimHero GOG 0x417c80:
+    // the current hero's route when it cannot move.
+    if (sh.bottomView) sh.bottomView();
+    // Inlined here: playerData::isLocalHuman GOG 0x4bad80 (its first test, m_isHuman && m_isLocal: human && IsLocal)
     const int32_t cur = ps.currentHero;
-    if (cur != -1) {
+    if (human && IsLocal(st_, st_.currentPlayer) && cur != -1) {
         if (cur < 0 || size_t(cur) >= g.heroes.size()) return fail("checkDimHero: the current hero");
         const std::optional<bool> mobile = adv::HeroIsMobile(g.heroes[size_t(cur)], hc);
         if (!mobile) return fail("isMobile");
         if (!*mobile && adv::ShowRoute(hc) != 0) return fail("showRoute");
+        // advManager::checkDimNextHeroBut GOG 0x419450 is inline here, with updateHeroLocators(-1, 1, 1):
+        // host: heroDimmed - playerData::hasMobileHero GOG 0x4bab90 and the next-hero button.
+        // host: heroDimmed - heroWindow::widgetSetStatus GOG 0x5feed0 / widgetClearStatus GOG 0x5fef60 (the inlined
+        // host: heroDimmed - checkDimNextHeroBut's next-hero button)
+        // host: heroDimmed - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (-1, 1, 1)
+        if (!*mobile && sh.heroDimmed) sh.heroDimmed(hc);
     }
     hc.adv->seeding.calculated = 0;  // reseed
     return 0;
@@ -836,9 +984,13 @@ int AiTurn::ProcessSearch(int32_t x, int32_t y, int32_t z, SearchHooks& sh) {
 void AiTurn::SetLocalGamePos(int32_t mpProtocol, int32_t localGamePos) {
     w_->vc.mpProtocol = mpProtocol;
     w_->vc.localGamePos = localGamePos;
+    w_->hc.localGamePos = game::LocalPlayerGamePos(st_.game, w_->vc);
 }
 
 void AiTurn::SetZeroUninitializedDanger(bool on) { w_->mw.zeroUninitializedDanger = on; }
+void AiTurn::SetUninitializedDanger(std::function<bool(std::vector<int32_t>&)> fill) {
+    w_->mw.uninitializedDanger = std::move(fill);
+}
 
 std::function<int(int32_t, int32_t)> AiTurns(GameState& st, const AiData& data, AiSession& session, AiTurnHooks& hooks) {
     return [&st, &data, &session, &hooks](int32_t p, int32_t) {

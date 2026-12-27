@@ -56,6 +56,7 @@ public:
     bool Activate(int item, std::string* why) override;
     bool Save(std::string* why) override;
     bool changed = false;
+    std::function<bool(const std::string& question)> ask;  // ModsWindow::ask
 
 private:
     std::string G(const std::string& utf8) const;

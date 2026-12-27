@@ -1,0 +1,3 @@
+// h3_game's resources: our own file icon (tools/scripts/make_icon.py draws it; the game's icon is a game asset and
+// is only loaded at run time from the installed game's exe: Platform::SetWindowIcons).
+1 ICON "h3_game.ico"

@@ -40,14 +40,24 @@ struct GameDatabase;
 // akHeroTraits[picture].m_small / m_large_portrait_name: nullptr outside the exe's 163 rows (the original reads past
 // the table there).
 const char* HeroPortraitName(const GameDatabase& db, int32_t picture, bool large);
+// The same with the rows past the table (heroes.h PortraitKind): rows 0..162 are names, 163..255 what the original
+// finds there; anything else (or no past rows loaded) is Fault.
+PortraitRef HeroPortraitAt(const GameDatabase& db, int32_t picture, bool large);
+// akSpellTraits[spell].m_name as the original reads it unchecked (QR1-T2): rows 0..80 the loaded names, 81..255 the
+// exe's static data past the table (heroes.h StaticNameAt; row 88's name is the run-time g_sacrificeLastIndex:
+// Fault); anything else Fault.
+PortraitRef SpellNameAt(const GameDatabase& db, int32_t spell);
+constexpr int kSpellRowsWithPast = 256;
 
 struct GameDatabase {
     std::vector<CreatureInfo> creatures;
     std::vector<ArtifactInfo> artifacts;
     std::vector<ArtifactSlot> artifactSlots;
     std::vector<SpellInfo> spells;
+    std::vector<PortraitRef> spellNamesPast;  // rows 81..255 past akSpellTraits (SpellNameAt)
     std::vector<HeroInfo> heroes;
     std::vector<HeroPortrait> heroPortraits;  // the portraits of akHeroTraits' 163 rows (heroes.h)
+    std::vector<HeroPortraitPast> heroPortraitsPast;  // rows 163..255 past the table (ExtendPortraitsPastTable)
     std::vector<HeroClassInfo> heroClasses;
     std::vector<SecondarySkillText> secondarySkills;
     std::vector<BallisticsLevel> ballistics;
@@ -79,12 +89,15 @@ enum class EarlySetupStep : int {
 };
 
 // One step (as the corresponding original function; the original does not check the result of #25 — here true).
+// *threw (when given) is set when the original throws out of the step instead of returning: #25
+// (InitializeAdvObjectTypeTraitsTable) without objnames.txt throws TRuntimeError, which nothing catches (the process
+// dies); the result is then false.
 bool RunEarlySetupStep(EarlySetupStep step, res::ResourceContext& ctx, const res::ExeImage& exe, const ExeLayout& layout,
-                       GameDatabase& db);
+                       GameDatabase& db, bool* threw = nullptr);
 // The whole chain of steps 1..57; stops at the first false (the original calls shutDown "Initialization failed!"),
-// *failed gets the step. mapTraits also runs initializeCampaignMapTraitsTable (in the original after the chain, the
-// result is ignored).
+// *failed gets the step; *threw is set when that step throws in the original (no shutDown: the process dies).
+// mapTraits also runs initializeCampaignMapTraitsTable (in the original after the chain, the result is ignored).
 bool LoadEarlySetupData(res::ResourceContext& ctx, const res::ExeImage& exe, const ExeLayout& layout, GameDatabase& db,
-                        bool mapTraits = true, EarlySetupStep* failed = nullptr);
+                        bool mapTraits = true, EarlySetupStep* failed = nullptr, bool* threw = nullptr);
 
 }  // namespace h3::game

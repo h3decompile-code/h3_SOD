@@ -5,7 +5,7 @@
 // game::setupAdjacentMons (newmap_tail.h) and aiExamineMap (terrain_cost.h). Checked against the instructions.
 // Not modelled (other objects): clearEventRecords before the read, the sprites of the object templates
 // (loadMapObjects), searchArray::close of the pathfinder and advManager->centeredHero = 0 after it, the C runtime's
-// rand() state (LoadReadContext::questRandCalls counts the calls).
+// rand() state (LoadReadContext::objectRandCalls and questRandCalls count the calls: LoadRandCalls).
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +18,10 @@
 #include "h3/save/save_read.h"
 
 namespace h3::save {
+
+// game::load's rand() calls while it reads (GF-IO-25: made by a load that fails later too, in the reading's order: the
+// objects' random(0, 255) draws, then a rand() per quest created).
+inline int32_t LoadRandCalls(const LoadReadContext& c) { return c.objectRandCalls + c.questRandCalls; }
 
 struct LoadContext {
     // Inputs.
@@ -33,12 +37,16 @@ struct LoadContext {
     const game::HeroState* legacyCampaignHero = nullptr;
     const game::HeroTables* tables = nullptr;
     bool rus = false;
+    const LegacyScenarioWords* legacyScenarioWords = nullptr;  // LoadReadContext::legacyScenarioWords
 
     // Outputs.
     int32_t version = 0;    // the save's version
     LoadReadContext read;   // the reading's (rand() calls)
     // The saved human flags go to the global [0x69fe00] (0x69ee1c) instead (8 dwords).
     std::array<uint32_t, game::kPlayerCount> humanFlags{};
+    // applySavedGameHeader ran (the header read whole): the saved current player, dead and human flags are the
+    // game's even when a later read fails (GF-IO-27).
+    bool headerApplied = false;
     int32_t mapWidth = 0, mapHeight = 0;    // [0x6783c8], [0x6783cc]: the map size (mapInfo +0x18)
     uint8_t currentPlayerMask = 0;          // [0x69cd10] (0x69bd34): 1 << currentPlayer
     uint8_t viewPlayerMask = 0;             // [0x69cd08] (0x69bd2c): 1 << viewPlayer

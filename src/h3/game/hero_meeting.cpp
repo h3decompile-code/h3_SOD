@@ -48,6 +48,7 @@ std::optional<ScholarMessage> ExchangeSpells(HeroState& first, HeroState& second
                 if (!b->learnedSpells[spell] && spells[size_t(spell)].level <= secondLevel) {
                     AddSpell(*b, spell);
                     if (localHuman) taught.push_back(spell);
+                    // Inlined here: playerData::isLocalHuman GOG 0x4bad80 (g_currentPlayer's: the caller's localHuman)
                 }
             } else if (b->learnedSpells[spell]) {
                 if (spells[size_t(spell)].level <= firstLevel) {
@@ -57,6 +58,8 @@ std::optional<ScholarMessage> ExchangeSpells(HeroState& first, HeroState& second
             }
         }
     }
+    // ui only: extendedDialog GOG 0x4f7690 - the message is returned; the caller (Visit::Hero) shows it as the rewards
+    // window through its answer (DialogArgs).
     ScholarMessage m;
     if (learned.empty() && taught.empty()) return m;
     m.shown = true;

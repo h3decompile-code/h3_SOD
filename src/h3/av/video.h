@@ -13,7 +13,11 @@
 
 namespace h3::av {
 
-using VideoHandle = uint32_t;  // Smack* / HBINK (0 = none)
+// Smack* / HBINK (0 = none): pointer-sized (x64 blocker N5); the same 32-bit type on x86, where the diff tests
+// compare it with the original's dwords.
+using VideoHandle = uintptr_t;
+// A host address of the screen's pixels (g_windowManager->m_screenBitmap's +0x30, or a place in it): pointer-sized.
+using ScreenAddress = uintptr_t;
 
 // smackmgr's ids: below 28 always Bink; 0x1d (Bink) blits the whole back surface to the primary instead of the rects;
 // 0x21 plays Bink only in the two expansion states.
@@ -57,7 +61,7 @@ public:
     virtual BinkView Bink(VideoHandle h) = 0;
     virtual void SmackUseMmx(uint32_t flag) = 0;
     virtual void SmackVolumePan(VideoHandle h, uint32_t track, uint32_t volume, uint32_t pan) = 0;
-    virtual void SmackToBuffer(VideoHandle h, uint32_t x, uint32_t y, uint32_t pitch, uint32_t height, uint32_t buffer,
+    virtual void SmackToBuffer(VideoHandle h, uint32_t x, uint32_t y, uint32_t pitch, uint32_t height, ScreenAddress buffer,
                                uint32_t flags) = 0;
     virtual uint32_t SmackToBufferRect(VideoHandle h, uint32_t flags) = 0;
     virtual void SmackDoFrame(VideoHandle h) = 0;
@@ -68,7 +72,7 @@ public:
     virtual int32_t BinkDDSurfaceType(uint32_t surface) = 0;
     virtual void BinkPause(VideoHandle h, int32_t pause) = 0;
     virtual void BinkClose(VideoHandle h) = 0;
-    virtual void BinkCopyToBuffer(VideoHandle h, uint32_t dest, int32_t pitch, uint32_t height, uint32_t x, uint32_t y,
+    virtual void BinkCopyToBuffer(VideoHandle h, ScreenAddress dest, int32_t pitch, uint32_t height, uint32_t x, uint32_t y,
                                   uint32_t flags) = 0;
     virtual void BinkDoFrame(VideoHandle h) = 0;
     virtual void BinkGoto(VideoHandle h, uint32_t frame, int32_t flags) = 0;
@@ -89,6 +93,8 @@ public:
     virtual ~VideoHost() = default;
     virtual void ServiceSounds() = 0;                                 // soundManager::serviceSounds GOG 0x59a7d0
     virtual void UpdateScreen(int32_t x, int32_t y, int32_t w, int32_t h) = 0;  // heroWindowManager::updateScreen GOG 0x602bd0
+    // updateScreen(0, 0, 800, 600) after a Smacker video: with HD the whole surface (its patches 0x59932f, 0x599334).
+    virtual void UpdateWholeScreen() { UpdateScreen(0, 0, 800, 600); }
     virtual void FadeScreen(int32_t inOut, int32_t speed, uint8_t expectFadeIn) = 0;  // heroWindowManager::fadeScreen GOG 0x602c50
     virtual void HidePointer() = 0;                                   // mouseManager::hidePointer GOG 0x50d540
     virtual void ShowPointer(bool force) = 0;                         // mouseManager::showPointer GOG 0x50d5b0
@@ -105,15 +111,17 @@ public:
 // The game's state the player reads (and the sound manager's flag it writes).
 struct VideoGame {
     int32_t noSound = 0;          // g_noSound 0x699290
-    uint32_t soundDriver = 0;     // g_soundManager->m_ds
+    uintptr_t soundDriver = 0;    // g_soundManager->m_ds (a MilesHandle)
     int32_t* playSounds = nullptr;  // g_soundManager->m_playSounds: the blocking players set it to 1
     int32_t soundVolume = 0;      // g_config.m_soundVolume 0x698764
     int32_t binkVideo = 0;        // g_config.m_binkVideo 0x6987a8
+    bool hdScreens = false;       // HD Mod's UI.HiRezCore is in force (not the original's)
     int32_t videoGameState = 0;   // *g_videoGameState 0x69923c
     int32_t firstTimeThrough = 0; // 0x699524: the first run's intro cannot be skipped
     uint32_t ddsBack = 0;         // g_ddsBack 0x6aacc0 (BinkDDSurfaceType's argument)
-    uint32_t screenData = 0;      // g_windowManager->m_screenBitmap: +0x30 the pixels, +0x2c the pitch, +0x28 the height
+    ScreenAddress screenData = 0; // g_windowManager->m_screenBitmap: +0x30 the pixels, +0x2c the pitch, +0x28 the height
     int32_t screenPitch = 0, screenHeight = 0;
+    int32_t pixelBytes = 2;  // 4 on a 32-bit screen (not the original's; docs/true32.md)
 };
 
 // smackmgr.obj's and binkmanager.obj's globals.
@@ -133,7 +141,7 @@ struct VideoState {
     int32_t redShift = 0, redBits = 0, greenShift = 0, greenBits = 0, blueShift = 0, blueBits = 0;  // setPixelFormat
     struct Bink {              // BinkManager::g_playingBink 0x694cb0
         VideoHandle bink = 0, bink2 = 0;
-        uint32_t screen = 0;
+        ScreenAddress screen = 0;
         int32_t pitch = 0, height = 0, x = 0, y = 0, w = 0, h = 0, id = 0, loop = 0, paused = 0;
     } bink;
     int32_t surfaceType = 0;        // 0x694ca0
@@ -180,8 +188,10 @@ private:
     static bool Tabled(int32_t id) { return id >= 0 && id < kVideoDescriptors; }
     bool UseSmacker(int32_t id) const;
     uint32_t BufferFlags() const { return s_.greenBits == 6 ? 0xc0000000u : 0x80000000u; }  // SMACKBUFFER565 / 555
-    uint32_t ScreenMap(int32_t x, int32_t y) const {
-        return g_.screenData + uint32_t(y) * uint32_t(g_.screenPitch) + uint32_t(x) * 2u;
+    // The pixel address at (x, y): the offset in 32 bits as the original computes it (a negative x or y wraps the same
+    // way), added to the pointer-sized screen address.
+    ScreenAddress ScreenMap(int32_t x, int32_t y) const {
+        return g_.screenData + ScreenAddress(int32_t(uint32_t(y) * uint32_t(g_.screenPitch) + uint32_t(x) * uint32_t(g_.pixelBytes)));
     }
     int32_t PlaySmacker(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h);
 

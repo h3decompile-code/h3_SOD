@@ -29,15 +29,15 @@ using namespace h3::ui::advmap;
 namespace {
 
 namespace mm {  // GOG addresses
-constexpr uint32_t kCtor = 0x50cb50, kOpen = 0x50cbf0, kClose = 0x50cc40, kSetPointer = 0x50cca0, kUpdate = 0x50cd90;
-constexpr uint32_t kReset = 0x50cc80;  // mouseManager::reset (its callers: the window manager's set-up, the pointer's re-creation)
-constexpr uint32_t kMouseCoords = 0x50d500, kHide = 0x50d540, kShow = 0x50d5b0, kCheckUpdate = 0x50d680;
-constexpr uint32_t kLoadFrame = 0x50d8b0, kShowSystemCursor = 0x50da20;
-constexpr uint32_t kPrimary = 0x6aacbc, kPointer = 0x6aacc4, kSave = 0x6aacc8, kScratch = 0x6aaccc;
-constexpr uint32_t kHwnd = 0x699600, kTimersA = 0x69ca18, kTimersB = 0x69ca1c, kGuard = 0x69ca20;
-constexpr uint32_t kSetBusy = 0x69ca21, kInUpdate = 0x69ca22, kHotSpots = 0x67ff50;
-constexpr uint32_t kRedMask = 0x68c860, kGreenMask = 0x68c868, kBlueMask = 0x68c864;
-constexpr uint32_t kTimeGetTimeImport = 0x63a354;
+constexpr uistand::GogAddr kCtor = 0x50cb50, kOpen = 0x50cbf0, kClose = 0x50cc40, kSetPointer = 0x50cca0, kUpdate = 0x50cd90;
+constexpr uistand::GogAddr kReset = 0x50cc80;  // mouseManager::reset (its callers: the window manager's set-up, the pointer's re-creation)
+constexpr uistand::GogAddr kMouseCoords = 0x50d500, kHide = 0x50d540, kShow = 0x50d5b0, kCheckUpdate = 0x50d680;
+constexpr uistand::GogAddr kLoadFrame = 0x50d8b0, kShowSystemCursor = 0x50da20;
+constexpr uistand::GogAddr kPrimary = 0x6aacbc, kPointer = 0x6aacc4, kSave = 0x6aacc8, kScratch = 0x6aaccc;
+constexpr uistand::GogAddr kHwnd = 0x699600, kTimersA = 0x69ca18, kTimersB = 0x69ca1c, kGuard = 0x69ca20;
+constexpr uistand::GogAddr kSetBusy = 0x69ca21, kInUpdate = 0x69ca22, kHotSpots = 0x67ff50;
+constexpr uistand::GogAddr kRedMask = 0x68c860, kGreenMask = 0x68c868, kBlueMask = 0x68c864;
+constexpr uistand::GogAddr kTimeGetTimeImport = 0x63a354;
 }  // namespace mm
 
 constexpr uint16_t kKey = 0x07ff;
@@ -210,7 +210,7 @@ public:
 
 int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
 template <class T>
-T& At(uint32_t a) {
+T& GlobalAt(uint32_t a) {
     return *reinterpret_cast<T*>(uintptr_t(a));
 }
 template <class T>
@@ -266,9 +266,9 @@ std::string Compare(const uint8_t* ref, const MouseManager& m) {
             return std::string(f.name) + " " + std::to_string(Rd<int32_t>(ref, f.off)) + " vs " + std::to_string(f.mine);
     if (ref[0x64] != m.systemPointerIsOn) return "systemPointerIsOn";
     if ((Rd<uint32_t>(ref, 0x54) != 0) != (m.sprite != nullptr)) return "sprite";
-    if (At<uint8_t>(mm::kSetBusy) != m.setPointerBusy || At<uint8_t>(mm::kInUpdate) != m.inUpdate) return "latches";
-    if (At<uint8_t>(mm::kGuard) != m.timersGuard || At<uint32_t>(mm::kTimersA) != m.updateTime ||
-        At<uint32_t>(mm::kTimersB) != m.animateTime)
+    if (GlobalAt<uint8_t>(mm::kSetBusy) != m.setPointerBusy || GlobalAt<uint8_t>(mm::kInUpdate) != m.inUpdate) return "latches";
+    if (GlobalAt<uint8_t>(mm::kGuard) != m.timersGuard || GlobalAt<uint32_t>(mm::kTimersA) != m.updateTime ||
+        GlobalAt<uint32_t>(mm::kTimersB) != m.animateTime)
         return "timers";
     return "";
 }
@@ -278,7 +278,9 @@ std::string Compare(const uint8_t* ref, const MouseManager& m) {
 TEST(Diff_MouseManager) {
     uistand::Session session;
     uistand::Stand& st = session.st;
-    if (!st.Ok() || ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG with game data only");
+    if (!st.Ok()) SKIP("game data only");
+    // The game's screen: 800x600, or the stand copy's under HD (HdPicture_Mouse_).
+    const int W = uistand::g_surface.w, H = uistand::g_surface.h;
     st.Disarm();  // the stand traps the mouse manager itself; only the clock and our hooks here
     std::vector<std::unique_ptr<uistand::BytePatch>> patches;
     {
@@ -309,14 +311,14 @@ TEST(Diff_MouseManager) {
     for (uint32_t a : {mm::kPrimary, mm::kPointer, mm::kSave, mm::kScratch, mm::kHwnd, mm::kTimersA, mm::kTimersB,
                        mm::kGuard, mm::kRedMask, mm::kGreenMask, mm::kBlueMask})
         saveGlobal(a, 4);
-    At<uint32_t>(mm::kPrimary) = uint32_t(uintptr_t(&g_surfaces[0]));
-    At<uint32_t>(mm::kPointer) = uint32_t(uintptr_t(&g_surfaces[1]));
-    At<uint32_t>(mm::kSave) = uint32_t(uintptr_t(&g_surfaces[2]));
-    At<uint32_t>(mm::kScratch) = uint32_t(uintptr_t(&g_surfaces[3]));
-    At<uint32_t>(mm::kHwnd) = 0x1234;
-    At<uint32_t>(mm::kRedMask) = 0xf800;
-    At<uint32_t>(mm::kGreenMask) = 0x07e0;
-    At<uint32_t>(mm::kBlueMask) = 0x001f;
+    GlobalAt<uint32_t>(mm::kPrimary) = uint32_t(uintptr_t(&g_surfaces[0]));
+    GlobalAt<uint32_t>(mm::kPointer) = uint32_t(uintptr_t(&g_surfaces[1]));
+    GlobalAt<uint32_t>(mm::kSave) = uint32_t(uintptr_t(&g_surfaces[2]));
+    GlobalAt<uint32_t>(mm::kScratch) = uint32_t(uintptr_t(&g_surfaces[3]));
+    GlobalAt<uint32_t>(mm::kHwnd) = 0x1234;
+    GlobalAt<uint32_t>(mm::kRedMask) = 0xf800;
+    GlobalAt<uint32_t>(mm::kGreenMask) = 0x07e0;
+    GlobalAt<uint32_t>(mm::kBlueMask) = 0x001f;
     // The hot spots (the exe's table).
     std::array<std::array<int32_t, 2>, 5 * 144> hotSpots{};
     std::memcpy(hotSpots.data(), reinterpret_cast<const void*>(uintptr_t(mm::kHotSpots)), sizeof hotSpots);
@@ -334,17 +336,17 @@ TEST(Diff_MouseManager) {
     const int n = test::Cases(200);
     g_active = true;
     for (int c = 0; c < n && bad < 8; ++c) {
-        g_world.primaryW = r() % 3 ? 800 : Between(r, 800, 1280);
-        g_world.primaryH = r() % 3 ? 600 : Between(r, 600, 1024);
-        g_world.originX = r() % 3 ? 0 : Between(r, -50, g_world.primaryW - 700);
-        g_world.originY = r() % 3 ? 0 : Between(r, -50, g_world.primaryH - 500);
+        g_world.primaryW = r() % 3 ? W : Between(r, W, W + 480);
+        g_world.primaryH = r() % 3 ? H : Between(r, H, H + 424);
+        g_world.originX = r() % 3 ? 0 : Between(r, -50, g_world.primaryW - W + 100);
+        g_world.originY = r() % 3 ? 0 : Between(r, -50, g_world.primaryH - H + 100);
         {  // uitest14, a stream of its own: on a third of the cases the window hangs past the primary's right and
            // bottom edges (an origin past primary width - 800 / height - 600): update's disjoint arm clips the old
            // rectangle there (0x50d40b, 0x50d429).
             std::mt19937 ro(uint32_t(c) * 2654435761u + 14u);
             if (ro() % 3 == 0) {
-                g_world.originX = Between(ro, g_world.primaryW - 790, g_world.primaryW - 700);
-                g_world.originY = Between(ro, g_world.primaryH - 590, g_world.primaryH - 500);
+                g_world.originX = Between(ro, g_world.primaryW - W + 10, g_world.primaryW - W + 100);
+                g_world.originY = Between(ro, g_world.primaryH - H + 10, g_world.primaryH - H + 100);
             }
         }
         const int sizes[4][2] = {{g_world.primaryW, g_world.primaryH}, {64, 64}, {64, 64}, {128, 128}};
@@ -358,11 +360,11 @@ TEST(Diff_MouseManager) {
         for (size_t i = 0; i < g_ref.s[0].px.size(); ++i) g_ref.s[0].px[i] = g_my.s[0].px[i] = uint16_t(noise());
         g_ref.log.clear();
         g_my.log.clear();
-        At<uint32_t>(mm::kGuard) = 0;
-        At<uint32_t>(mm::kTimersA) = 0;
-        At<uint32_t>(mm::kTimersB) = 0;
-        At<uint8_t>(mm::kSetBusy) = 0;
-        At<uint8_t>(mm::kInUpdate) = 0;
+        GlobalAt<uint32_t>(mm::kGuard) = 0;
+        GlobalAt<uint32_t>(mm::kTimersA) = 0;
+        GlobalAt<uint32_t>(mm::kTimersB) = 0;
+        GlobalAt<uint8_t>(mm::kSetBusy) = 0;
+        GlobalAt<uint8_t>(mm::kInUpdate) = 0;
 
         std::vector<uint8_t> refObj(0x100, 0);
         void* ro = refObj.data();
@@ -375,13 +377,13 @@ TEST(Diff_MouseManager) {
             static const int kVar = std::getenv("H3_MM_VAR") ? std::atoi(std::getenv("H3_MM_VAR")) : 7;
             if (r() % 6 != 0 || k == 0 || !(kVar & 1)) {  // (else the pointer stays where it was: update's unchanged-position exit)
                 const int edge = int(r() % 8);
-                g_world.cursorX = r() % 5 == 0 ? Between(r, -100, 1300) : Between(r, 0, 820);
-                g_world.cursorY = r() % 5 == 0 ? Between(r, -100, 1100) : Between(r, 0, 620);
+                g_world.cursorX = r() % 5 == 0 ? Between(r, -100, W + 500) : Between(r, 0, W + 20);
+                g_world.cursorY = r() % 5 == 0 ? Between(r, -100, H + 500) : Between(r, 0, H + 20);
                 if (!(kVar & 2)) (void)0;
                 else if (edge == 0) g_world.cursorX = Between(r, -40, 40);  // the pointer's rectangle clipped at an edge
-                if (edge == 1) g_world.cursorX = Between(r, 760, 840);
+                if (edge == 1) g_world.cursorX = Between(r, W - 40, W + 40);
                 if (edge == 2) g_world.cursorY = Between(r, -40, 40);
-                if (edge == 3) g_world.cursorY = Between(r, 560, 640);
+                if (edge == 3) g_world.cursorY = Between(r, H - 40, H + 40);
             }
             g_world.iconic = r() % 12 == 0;
             g_world.ownThread = r() % 6 != 0;
@@ -390,8 +392,8 @@ TEST(Diff_MouseManager) {
                // update's disjoint arm clips (0x50d40b, 0x50d429).
                 std::mt19937 rw(uint32_t(c) * 7919u + uint32_t(k) * 104729u + 14u);
                 if (k > 0 && rw() % 5 == 0) {
-                    g_world.originX = Between(rw, g_world.primaryW - 800, g_world.primaryW - 600);
-                    g_world.originY = Between(rw, g_world.primaryH - 600, g_world.primaryH - 400);
+                    g_world.originX = Between(rw, g_world.primaryW - W, g_world.primaryW - W + 200);
+                    g_world.originY = Between(rw, g_world.primaryH - H, g_world.primaryH - H + 200);
                 }
             }
             if (r() % 3 == 0) uistand::g_clock += uint32_t(Between(r, 0, 300));
@@ -478,7 +480,7 @@ TEST(Diff_MouseManager) {
             // Rarely the re-entry guard (an update interrupted by another) or a disabled pointer on both sides.
             const bool reentered = op == 4 && r() % 8 == 0 && (kVar & 4), disabled = op == 4 && r() % 8 == 0 && (kVar & 4);
             if (reentered) {
-                At<uint8_t>(mm::kInUpdate) = 1;
+                GlobalAt<uint8_t>(mm::kInUpdate) = 1;
                 mine.inUpdate = 1;
             }
             const int32_t keepDisable = mine.disableCount;
@@ -494,7 +496,7 @@ TEST(Diff_MouseManager) {
             uistand::g_clock = clock1;
             myOp(mine);
             if (reentered) {
-                At<uint8_t>(mm::kInUpdate) = 0;
+                GlobalAt<uint8_t>(mm::kInUpdate) = 0;
                 mine.inUpdate = 0;
             }
             if (disabled) {

@@ -9,6 +9,11 @@
 namespace app::control {
 
 namespace {
+constexpr int kRgb = 3, kWhole = 255, kFiveBits = 31, kSixBits = 63;
+constexpr uint32_t kAdlerBase = 65521, kAdlerLow = 0xffff;
+// A .bmp's both headers, the second's size, its bits of a pixel, 72 dots an inch.
+constexpr uint32_t kBmpHead = 54, kBmpInfo = 40, kDotsPerMetre = 2835;
+constexpr uint16_t kBmpBits = 24;
 void Put32Be(std::vector<uint8_t>& out, uint32_t v) {
     out.push_back(uint8_t(v >> 24));
     out.push_back(uint8_t(v >> 16));
@@ -35,14 +40,25 @@ void Chunk(std::vector<uint8_t>& out, const char type[4], const std::vector<uint
 }  // namespace
 
 std::vector<uint8_t> Rgb565ToRgb(const uint16_t* pixels, int width, int height) {
-    std::vector<uint8_t> rgb(size_t(width) * size_t(height) * 3);
+    std::vector<uint8_t> rgb(size_t(width) * size_t(height) * kRgb);
     for (size_t i = 0, n = size_t(width) * size_t(height); i < n; ++i) {
         const uint16_t p = pixels[i];
         const int r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
-        rgb[i * 3 + 0] = uint8_t(r * 255 / 31);
-        rgb[i * 3 + 1] = uint8_t(g * 255 / 63);
-        rgb[i * 3 + 2] = uint8_t(b * 255 / 31);
+        rgb[i * kRgb + 0] = uint8_t(r * kWhole / kFiveBits);
+        rgb[i * kRgb + 1] = uint8_t(g * kWhole / kSixBits);
+        rgb[i * kRgb + 2] = uint8_t(b * kWhole / kFiveBits);
     }
+    return rgb;
+}
+
+std::vector<uint8_t> SurfaceToRgb(const h3::ui::Bitmap16& frame) {
+    std::vector<uint8_t> rgb;
+    rgb.reserve(size_t(frame.Width()) * size_t(frame.Height()) * h3::res::kRgbBytes);
+    for (int y = 0; y < frame.Height(); ++y)
+        for (int x = 0; x < frame.Width(); ++x) {
+            const uint32_t c = frame.PixelRgb(x, y);
+            for (int shift : {h3::res::kDeepRedShift, h3::res::kDeepGreenShift, 0}) rgb.push_back(uint8_t(c >> shift));
+        }
     return rgb;
 }
 
@@ -63,10 +79,10 @@ uint32_t Crc32(const uint8_t* data, size_t size, uint32_t crc) {
 }
 
 uint32_t Adler32(const uint8_t* data, size_t size, uint32_t adler) {
-    uint32_t a = adler & 0xffff, b = adler >> 16;
+    uint32_t a = adler & kAdlerLow, b = adler >> 16;
     for (size_t i = 0; i < size; ++i) {
-        a = (a + data[i]) % 65521u;
-        b = (b + a) % 65521u;
+        a = (a + data[i]) % kAdlerBase;
+        b = (b + a) % kAdlerBase;
     }
     return (b << 16) | a;
 }
@@ -114,28 +130,28 @@ std::vector<uint8_t> EncodeBmp(const std::vector<uint8_t>& rgb, int width, int h
     const uint32_t rowBytes = (uint32_t(width) * 3 + 3) & ~3u;
     const uint32_t dataSize = rowBytes * uint32_t(height);
     std::vector<uint8_t> out = {'B', 'M'};
-    Put32Le(out, 54 + dataSize);  // file size
+    Put32Le(out, kBmpHead + dataSize);  // file size
     Put32Le(out, 0);
-    Put32Le(out, 54);  // pixel data offset
-    Put32Le(out, 40);  // BITMAPINFOHEADER
+    Put32Le(out, kBmpHead);  // pixel data offset
+    Put32Le(out, kBmpInfo);
     Put32Le(out, uint32_t(width));
     Put32Le(out, uint32_t(height));  // bottom-up
     Put16Le(out, 1);
-    Put16Le(out, 24);
+    Put16Le(out, kBmpBits);
     Put32Le(out, 0);
     Put32Le(out, dataSize);
-    Put32Le(out, 2835);
-    Put32Le(out, 2835);
+    Put32Le(out, kDotsPerMetre);
+    Put32Le(out, kDotsPerMetre);
     Put32Le(out, 0);
     Put32Le(out, 0);
     for (int y = height - 1; y >= 0; --y) {
         const size_t row = size_t(y) * size_t(width) * 3;
         for (int x = 0; x < width; ++x) {
-            out.push_back(rgb[row + size_t(x) * 3 + 2]);
-            out.push_back(rgb[row + size_t(x) * 3 + 1]);
-            out.push_back(rgb[row + size_t(x) * 3 + 0]);
+            out.push_back(rgb[row + size_t(x) * kRgb + 2]);
+            out.push_back(rgb[row + size_t(x) * kRgb + 1]);
+            out.push_back(rgb[row + size_t(x) * kRgb + 0]);
         }
-        for (uint32_t pad = uint32_t(width) * 3; pad < rowBytes; ++pad) out.push_back(0);
+        for (uint32_t pad = uint32_t(width) * kRgb; pad < rowBytes; ++pad) out.push_back(0);
     }
     return out;
 }

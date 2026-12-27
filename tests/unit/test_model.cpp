@@ -288,8 +288,14 @@ TEST(Model_TwelvePlayers) {
     CHECK(e.players[10].income[2] > 2);
     CHECK_EQ(e.players[11].income[6], 5250);  // human: unchanged
 
-    // An owner past the game's players: refused (no neighbouring records in the extended storage).
+    // An owner past the game's players: nothing to add for a hero without a resource specialty (the original writes
+    // nothing for it either); with one, refused (production[k] of a record past the players: no neighbouring records
+    // in the extended storage, GF-GAME-10).
     e.heroes[5].owner = 12;
+    CHECK_EQ(adv::CalculateProduction(ctx), 0);
+    specialties[5] = {};
+    specialties[5].type = int32_t(model::SpecialtyKind::Resource);
+    specialties[5].bonusId = int32_t(model::Resource::Ore);
     CHECK_EQ(adv::CalculateProduction(ctx), map::kNotReproduced);
 }
 

@@ -1,5 +1,7 @@
 #include "h3/rmg/zones.h"
 #include "h3/rmg/rmg_ids.h"
+#include "h3/core/crt.h"
+#include "h3/mod/options.h"
 
 #include <algorithm>
 #include <cmath>
@@ -64,6 +66,11 @@ void MapCell::Clear() {
 
 namespace {
 
+// rmg.txt zone sizes are plain atoi values (OORR-Q7-18): the original's imul / add / sub on them wrap as dwords.
+int32_t Add32(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
+int32_t Sub32(int32_t a, int32_t b) { return int32_t(uint32_t(a) - uint32_t(b)); }
+int32_t Mul32(int32_t a, int32_t b) { return int32_t(uint32_t(a) * uint32_t(b)); }
+
 constexpr int32_t kTerrainDirt = 0, kTerrainSubterranean = 6, kTerrainLava = 7, kTerrainWater = 8;
 constexpr int32_t kTownInferno = 3, kTownNecropolis = 4, kTownDungeon = 5;
 
@@ -87,6 +94,7 @@ int32_t SelectAllowedTown(const TemplateZone& slot, Random& rng) {
     for (int t = 0; t < kRmgTownTypeCount; ++t)
         if (slot.allowedTowns[t]) ++available;
     if (!available) return -1;
+    // rng: GOG 0x532a5b (selectAllowedTown inlined in TRmgZone::TRmgZone)
     int32_t selected = rng.Next() % available;
     for (int t = 0; t < kRmgTownTypeCount; ++t)
         if (slot.allowedTowns[t] && --selected < 0) return t;
@@ -160,16 +168,16 @@ struct Placer {
             if (other.get() == &zone) continue;
             const MapPosition p = other->levelPosition;
             const int32_t size = other->templateZone->size;
-            minimumY = std::min(minimumY, p.y - size);
-            minimumX = std::min(minimumX, p.x - size);
-            maximumY = std::max(maximumY, p.y + size + 1);
-            maximumX = std::max(maximumX, p.x + size + 1);
+            minimumY = std::min(minimumY, Sub32(p.y, size));
+            minimumX = std::min(minimumX, Sub32(p.x, size));
+            maximumY = std::max(maximumY, Add32(Add32(p.y, size), 1));
+            maximumX = std::max(maximumX, Add32(Add32(p.x, size), 1));
         }
         const int32_t size = zone.templateZone->size;
         auto extent = [&](const MapPosition& p) {
-            const int32_t y0 = std::min(minimumY, p.y - size), x0 = std::min(minimumX, p.x - size);
-            const int32_t y1 = std::max(maximumY, p.y + size + 1), x1 = std::max(maximumX, p.x + size + 1);
-            return std::max(std::max(mapSize, y1 - y0), x1 - x0);
+            const int32_t y0 = std::min(minimumY, Sub32(p.y, size)), x0 = std::min(minimumX, Sub32(p.x, size));
+            const int32_t y1 = std::max(maximumY, Add32(Add32(p.y, size), 1)), x1 = std::max(maximumX, Add32(Add32(p.x, size), 1));
+            return std::max(std::max(mapSize, Sub32(y1, y0)), Sub32(x1, x0));
         };
         for (const MapPosition& p : c) bestSize = std::min(bestSize, extent(p));
         for (int32_t i = int32_t(c.size()) - 1; i >= 0; --i)
@@ -210,13 +218,20 @@ bool CanPlaceZone(const ZoneLayout& l, const Zone& zone) {
     for (const auto& other : l.zones) {
         if (other->levelPosition.z != p.z || other->templateZone->zoneIndex == slot.zoneIndex) continue;
         const int32_t d = RmgDistance(other->levelPosition.x, other->levelPosition.y, p.x, p.y);
-        if (10 * d < 8 * (other->templateZone->size + slot.size)) return false;
+        // GOG 0x53ae4d..0x53ae5c: `lea eax,[eax+eax*4]; shl eax,1` and `add edx,esi; shl edx,3`, a signed compare of
+        // the wrapped dwords (rmg.txt sizes are plain atoi values: OORR-Q7-18's 1 + 268435454 makes 8 * sum wrap).
+        const int32_t near = int32_t(10u * uint32_t(d));
+        const int32_t keep = int32_t(8u * (uint32_t(other->templateZone->size) + uint32_t(slot.size)));
+        if (near < keep) return false;
     }
     return true;
 }
 
+// getRmgDistance (inlined in canPlaceZone GOG 0x53ae12..0x53ae43): the dword differences and squares wrap (IMUL),
+// FILD of the sum, sqrt 0x617b94, _ftol 0x6179d4 - a sum that wrapped negative gives NaN and _ftol's indefinite 0.
 int32_t RmgDistance(int32_t x1, int32_t y1, int32_t x2, int32_t y2) {
-    return int32_t(std::sqrt(double((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2))));
+    const uint32_t dx = uint32_t(x1) - uint32_t(x2), dy = uint32_t(y1) - uint32_t(y2);
+    return Ftol(std::sqrt(double(int32_t(dx * dx + dy * dy))));
 }
 
 Zone::Zone(TemplateZone* slot, Random& rng) : templateZone(slot) {
@@ -256,9 +271,19 @@ void Zone::ChooseCreatureTownType(bool expanded, Random& rng) {
         return;
     }
     int32_t count = 0;
-    while (count < 4 && (kTerrainTownChoices[terrain][count] != -1 || expanded ||
+    if (mod::Current().hd.randomMapRules) {
+        // HD+: the scan stops at the first -1 (0x53c47f: `je` where the original has `jne`), and one zone in ten gets
+        // no town, by a draw of its own (LoHook 0x53c4b0, HD_SOD 0x01098750).
+        while (count < kTerrainTownChoiceCount && kTerrainTownChoices[terrain][count] != -1) ++count;
+        const bool none = count == 0 || rng.Next() % 10 == 9;
+        creatureTownType = none ? -1 : kTerrainTownChoices[terrain][rng.Next() % count];
+        mod::NoteChange("HD+: the creatures' town of a random map's zone");
+        return;
+    }
+    while (count < kTerrainTownChoiceCount && (kTerrainTownChoices[terrain][count] != -1 || expanded ||
                          kTerrainTownChoices[terrain][count] != 8))
         ++count;
+    // rng: GOG 0x53bfc0 (chooseCreatureTownType inlined in initializeZones)
     creatureTownType = count == 0 ? -1 : kTerrainTownChoices[terrain][rng.Next() % count];
 }
 
@@ -279,7 +304,7 @@ void InitializeZones(ZoneLayout& l, const Template& t, Random& rng) {
     l.zones.clear();
     int32_t minimumSize = 32000;
     for (const auto& slot : t.zones) minimumSize = std::min(minimumSize, slot->size);
-    int32_t mapSize = std::min(minimumSize * l.width, minimumSize * l.height);
+    int32_t mapSize = std::min(Mul32(minimumSize, l.width), Mul32(minimumSize, l.height));
     switch (l.waterContent) {
     case kWaterNone: mapSize /= 5; break;
     case kWaterNormal: mapSize /= 6; break;
@@ -290,23 +315,24 @@ void InitializeZones(ZoneLayout& l, const Template& t, Random& rng) {
         TemplateZone* slot = slotPtr.get();
         auto zone = std::make_unique<Zone>(slot, rng);
         if (slot->townPlacement[kPlayerTowns] + slot->townPlacement[kPlayerCastles] > 0 && slot->playerIndex >= 0 &&
-            l.playerIndexMap[slot->playerIndex + 1] >= 0 && l.townChoices[l.playerIndexMap[slot->playerIndex + 1]] != -1)
-            zone->alignment = l.townChoices[l.playerIndexMap[slot->playerIndex + 1]];
+            l.PlayerIndexAt(slot->playerIndex + 1) >= 0 && l.TownChoiceAt(l.PlayerIndexAt(slot->playerIndex + 1)) != -1)
+            zone->alignment = l.TownChoiceAt(l.PlayerIndexAt(slot->playerIndex + 1));
         placer.PositionZone(*zone, mapSize);
         l.zones.push_back(std::move(zone));
     }
     for (int pass = 0; pass < 2; ++pass)
         for (size_t i = 0; i < t.zones.size(); ++i) placer.PositionZone(*l.zones[i], mapSize);
+    // Inlined here: type_random_map_generator::getInitialZoneBounds GOG 0x53b1f0 (the zones' extent)
     int32_t minimumY = 0, minimumX = 0, maximumY = 0, maximumX = 0;
     for (const auto& z : l.zones) {
         const MapPosition p = z->levelPosition;
         const int32_t size = z->templateZone->size;
-        minimumY = std::min(minimumY, p.y - size);
-        minimumX = std::min(minimumX, p.x - size);
-        maximumY = std::max(maximumY, p.y + size + 1);
-        maximumX = std::max(maximumX, p.x + size + 1);
+        minimumY = std::min(minimumY, Sub32(p.y, size));
+        minimumX = std::min(minimumX, Sub32(p.x, size));
+        maximumY = std::max(maximumY, Add32(Add32(p.y, size), 1));
+        maximumX = std::max(maximumX, Add32(Add32(p.x, size), 1));
     }
-    const int32_t span = std::max(maximumY - minimumY, maximumX - minimumX);
+    const int32_t span = std::max(Sub32(maximumY, minimumY), Sub32(maximumX, minimumX));
     const int32_t size = std::max(l.width, l.height);
     minimumY = (minimumY - span + maximumY) / 2;
     minimumX = (minimumX - span + maximumX) / 2;
@@ -315,7 +341,7 @@ void InitializeZones(ZoneLayout& l, const Template& t, Random& rng) {
         p.x = (p.x - minimumX) * size / span;
         p.y = (p.y - minimumY) * size / span;
         z->levelPosition = p;
-        z->scaledSize = z->templateZone->size * size / span;
+        z->scaledSize = Mul32(z->templateZone->size, size) / span;
         z->ChooseTerrain(rng);
         z->ChooseCreatureTownType(l.mapVersion >= 0, rng);
     }

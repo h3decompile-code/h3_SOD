@@ -86,6 +86,10 @@ TEST(Diff_EarlySetupPrelude) {
     const std::vector<uint8_t> savedDesktop(At(g::kDesktop), At(g::kDesktop) + 12);
     // g_resourcePath is empty for the other tests (the loaders try g_resourcePath + name on disk first).
     const std::vector<uint8_t> savedPath(At(g::kResourcePath), At(g::kResourcePath) + 16);
+    // Detached (the fields zeroed, its buffer kept): the image's assignment would free the buffer a test before left
+    // there (SetPath("") keeps the current directory), and restoring these bytes would put back a freed pointer
+    // whose COW count the next `g_resourcePath + name` bumps inside the heap (the image's heap broken after this test).
+    std::memset(At(g::kResourcePath) + 4, 0, 12);
     {
         // mov eax, ebx; pop ebx; mov esp, ebp; pop ebp; ret
         Patch tail(g::kAfterOpen, {0x8B, 0xC3, 0x5B, 0x8B, 0xE5, 0x5D, 0xC3});

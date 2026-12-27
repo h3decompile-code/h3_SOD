@@ -56,7 +56,7 @@ private:
     std::condition_variable cv_;
     std::deque<std::shared_ptr<Pending>> queue_;
     bool stopping_ = false;
-    uint64_t answered_ = 0;
+    std::atomic<uint64_t> answered_{0};
     std::atomic<int> inFlight_{0};  // requests taken and not yet written back (Stop lets them finish, 1 s at most)
 };
 

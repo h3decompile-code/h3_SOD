@@ -1,11 +1,19 @@
 #include "h3/ui/advmap/adv_hover.h"
 
+#include <array>
 #include <cstring>
 
 #include "h3/adv/adv_ids.h"
+#include "h3/content/text.h"
 #include "h3/map/newmap_gates_grail.h"
 #include "h3/map/quest_texts.h"
+#include "h3/mod/hd_sod.h"
+#include "h3/mod/number_text.h"
+#include "h3/mod/hdplus.h"
+#include "h3/mod/options.h"
 #include "h3/ui/advmap/adv_cells.h"
+#include "h3/mod/sodsp_fusion.h"
+#include "h3/ui/combat/sodsp_hints.h"
 
 namespace h3::ui::advmap {
 
@@ -26,6 +34,7 @@ enum : int32_t {
     kWitchHut = 113, kBorderGate = 212, kQuestGuard = 215, kCloverField = 222, kEvilFog = 224,
     kFavorableWinds = 225, kFieryFields = 226, kHolyGround = 227, kLucidPools = 228, kMagicClouds = 229,
     kRocklands = 231, kObjectTypeCount = 232,
+    kLyingArtifact = 5,
 };
 
 // GlobalInfoFlags.
@@ -87,6 +96,14 @@ constexpr uint32_t kExtraMonsterCountMask = 0xfff;      // MonsterInfo::m_qty
 constexpr size_t kTextSize = 768;  // g_text
 const char* const kSeparator = " ";
 const char* const kVisitedFormat = " %s";
+
+// With HD+ the texts below know what the watched player knows (0x40cba9, 0x40cd16, 0x40cd86, 0x40cf6c, 0x40d885,
+// 0x40daa0, 0x40dc76, 0x40dd81, 0x4154e8, 0x415655, 0x4156c5, 0x4158b2), not the player in turn.
+HoverWorld ShownWorld(const HoverWorld& h) {
+    HoverWorld shown = h;
+    shown.netLocalGamePos = mod::ShownPlayer(h.netLocalGamePos, h.curWatchPlayer);
+    return shown;
+}
 
 struct Undefined {};  // the original reads past its arrays: the text is not reproduced
 
@@ -160,9 +177,34 @@ std::string InfoAndHero(const Ctx& c, const HoverCell& cell, int type, int info,
     return s;
 }
 
+// HD+ (LoHooks 0x40cb24 setRolloverText, 0x415478 quickInfo; the text 0x01099050): a university the player has been to
+// shows its four skills in place of the info flag's text, after genrltxt.txt's name of it (line 604; the first line in
+// a file too short for it).
+std::string UniversityText(const Ctx& c, const HoverCell& cell) {
+    constexpr int kUniversityName = 603;
+    if (mod::HdMapRules() && cell.trigger && c.InfoFlag(kInfoUniversity, c.thisPlayer)) {
+        const size_t index = (cell.extra >> 13) & 0xfff;
+        const std::vector<uint8_t>& marks = c.w.game->visits.universities;
+        const std::vector<map::University>& all = c.w.game->lists.universities;
+        if (index < marks.size() && (marks[index] & (1u << c.thisPlayer))) {
+            if (index >= all.size() || !c.t.skills) throw Undefined();
+            std::array<std::string, 4> names;
+            for (size_t i = 0; i < names.size(); ++i) {
+                const int32_t skill = all[index].skills[i];
+                if (skill < 0 || size_t(skill) >= c.t.skills->size()) throw Undefined();
+                names[i] = (*c.t.skills)[size_t(skill)].name;
+            }
+            const bool named = c.t.general && c.t.general->Count() > size_t(kUniversityName);
+            return std::string(c.General(named ? kUniversityName : 0)) + " (" + names[0] + ", " + names[1] + ", " + names[2] +
+                   ", " + names[3] + ")";
+        }
+    }
+    return InfoAndHero(c, cell, kUniversity, kInfoUniversity, std::nullopt);
+}
+
 std::string ArmyNameOf(const HoverTexts& t, int type, int count) { return ArmyName(t, type, count); }
 
-// getCreatureBankHelpText(buffer, cell, type, player, separator, showFullList).
+// getCreatureBankHelpText(buffer, cell, type, player, separator, showFullList) GOG 0x40d3f0.
 std::string CreatureBankText(const Ctx& c, const HoverCell& cell, int type, int player, bool showFullList,
                              const char* separator = kSeparator) {
     if (!c.t.bankNames || type < 0 || size_t(type) >= c.t.bankNames->size()) throw Undefined();
@@ -176,6 +218,7 @@ std::string CreatureBankText(const Ctx& c, const HoverCell& cell, int type, int 
     const size_t index = (cell.extra >> kExtraBankIndexShift) & kExtraBankIndexMask;
     if (index >= banks.size()) throw Undefined();
     const map::Army& guards = banks[index].guards;
+    // Inlined here: armyGroup::hasCreatures GOG 0x4496a0 (any slot's type set).
     bool has = false;
     for (int32_t g : guards.types) has = has || g != -1;
     if ((cell.extra & kExtraBankEmpty) || !has) {
@@ -190,7 +233,7 @@ std::string CreatureBankText(const Ctx& c, const HoverCell& cell, int type, int 
     return s;
 }
 
-// getMineHelpText(buffer, cell, player, separator, showFullList).
+// getMineHelpText(buffer, cell, player, separator, showFullList) GOG 0x40d670.
 std::string MineText(const Ctx& c, const HoverCell& cell, int player, bool showFullList,
                      const char* separator = kSeparator) {
     const std::vector<map::Mine>& mines = c.Objects().mines;
@@ -208,6 +251,7 @@ std::string MineText(const Ctx& c, const HoverCell& cell, int player, bool showF
         s += Ctx::Entry<8>(c.t.resources, type);
         s += ")";
     }
+    // Inlined here: armyGroup::hasCreatures GOG 0x4496a0 (any slot's type set).
     bool has = false;
     for (int32_t g : m.guards.types) has = has || g != -1;
     if (has) {
@@ -217,9 +261,10 @@ std::string MineText(const Ctx& c, const HoverCell& cell, int player, bool showF
     return s;
 }
 
-// setShrineHelpText(buffer, hero, cell, info, separator1, separator2).
+// setShrineHelpText GOG 0x40d8d0 (buffer, hero, cell, info, separator1, separator2).
 std::string ShrineText(const Ctx& c, const HoverCell& cell, int info, const char* separator1 = kSeparator,
                          const char* separator2 = kSeparator) {
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (its result unused; the reads take h.netLocalGamePos).
     std::string s = c.ObjectName(cell.type);
     if (!cell.trigger) return s;
     const bool knowsType = c.InfoFlag(info, c.h.netLocalGamePos);
@@ -244,7 +289,7 @@ std::string ShrineText(const Ctx& c, const HoverCell& cell, int info, const char
     return s;
 }
 
-// setTreeHelpText(buffer, hero, cell, separator1, separator2).
+// setTreeHelpText(buffer, hero, cell, separator1, separator2) GOG 0x40db00.
 std::string TreeText(const Ctx& c, const HoverCell& cell, const char* separator1 = kSeparator,
                          const char* separator2 = kSeparator) {
     std::string s = c.ObjectName(kTreeOfKnowledge);
@@ -266,7 +311,7 @@ std::string TreeText(const Ctx& c, const HoverCell& cell, const char* separator1
     return s;
 }
 
-// setWitchHutHelpText(buffer, hero, cell, separator1, separator2).
+// setWitchHutHelpText(buffer, hero, cell, separator1, separator2) GOG 0x40dcc0.
 std::string WitchHutText(const Ctx& c, const HoverCell& cell, const char* separator1 = kSeparator,
                          const char* separator2 = kSeparator) {
     std::string s = c.ObjectName(kWitchHut);
@@ -330,6 +375,7 @@ const char* ClassName(const Ctx& c, const game::HeroState& hero) {
 // NewmapCell::getSpecialTerrain: a garrison's trigger (or a hero on one), else the last magic ground among the cell's
 // objects.
 int SpecialTerrain(const Ctx& c, const HoverCell& cell) {
+    // Inlined here: NewmapCell::getSpecialTerrain GOG 0x4fce20 (the whole body).
     const map::MapCell& m = *cell.cell;
     if (cell.type == kObjectHero && cell.trigger) {
         const game::HeroState* hero = HeroById(c.w, int32_t(cell.extra));
@@ -426,7 +472,7 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
         return CreatureBankText(c, cell, kBankShipwreck, c.h.curWatchPlayer, false);  // CREATURE_BANK_SHIPWRECK
     case kDragonCity:
         return CreatureBankText(c, cell, kBankDragonCity, c.h.curWatchPlayer, false);  // CREATURE_BANK_DRAGON
-    case kQuestGuard: {
+    case kQuestGuard: {  // Inlined here: TQuestGuard::getRolloverText GOG 0x573040
         const std::vector<map::QuestGuard>& guards = c.Objects().questGuards;
         if (cell.extra >= guards.size()) throw Undefined();
         const map::QuestGuard& g = guards[cell.extra];
@@ -517,7 +563,10 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
     case kMine:
         return MineText(c, cell, c.thisPlayer, false);
     case kMonster: {
-        if (!cell.trigger) throw Undefined();  // the original leaves g_text as the last user of the buffer left it
+        if (!cell.trigger) {
+            if (mod::SodSpLoaded()) return "";  // SoD_SP's LoHook 0x40b0e2 empties g_text first
+            throw Undefined();                  // the original leaves g_text as the last user of the buffer left it
+        }
         return std::string(ArmySizeName(c.t, int(cell.extra & kExtraMonsterCountMask), 1)) + " " +
                ArmyNameOf(c.t, cell.cell->objectSubtype, 2);
     }
@@ -556,7 +605,7 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
                            hero ? std::optional<bool>((hero->flags & adv::hero_flag::kRallyFlag) != 0) : std::nullopt);
     case kResource:
         return Ctx::Entry<8>(c.t.resources, cell.cell->objectSubtype);
-    case kSeer: {
+    case kSeer: {  // Inlined here: TSeerHut::getRolloverText GOG 0x5741b0
         const std::vector<map::SeerHut>& huts = c.Objects().seerHuts;
         if (cell.extra >= huts.size()) throw Undefined();
         const map::SeerHut& hut = huts[cell.extra];
@@ -604,8 +653,7 @@ std::string Text(const Ctx& c, const HoverCell& cell) {
                  : std::nullopt);
     case kTreeOfKnowledge:
         return TreeText(c, cell);
-    case kUniversity:
-        return InfoAndHero(c, cell, kUniversity, kInfoUniversity, std::nullopt);
+    case kUniversity: return UniversityText(c, cell);
     case kWagon:
     case kWarriorTomb:
     case kWaterWheel:
@@ -646,7 +694,8 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
         return hero ? std::optional<bool>((HeroVisits(*hero, which) & (1u << ItemId(cell.extra))) != 0) : std::nullopt;
     };
     // g_currentPlayer's visit words (the acting player: the local human whose right click this is).
-    const int current = c.w.currentPlayer;
+    // HD+ (0x413f35, 0x414699, 0x4149ef, 0x414cd4): the watched player's.
+    const int current = mod::ShownPlayer(c.w.currentPlayer, c.h.curWatchPlayer);
     if (current < 0 || current >= kPlayerCount) throw Undefined();
     const auto& curVis = vis.players[size_t(current)];
     switch (cell.type) {
@@ -845,7 +894,7 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
     case kTrainingGrounds:
         return InfoAndHero(c, cell, kTrainingGrounds, kInfoTrainingGrounds, heroItemVisit(kVisitTrainingGrounds));
     case kTreeOfKnowledge: return TreeText(c, cell, kQuickNewLine, kQuickSeparator);  // setTreeHelpText 0x40db00
-    case kUniversity: return InfoAndHero(c, cell, kUniversity, kInfoUniversity, std::nullopt);
+    case kUniversity: return UniversityText(c, cell);
     case kWagon:        // setWagonHelpText (inlined)
     case kWarriorTomb:  // setTombHelpText (inlined)
     case kWaterWheel:   // setWaterWheelHelpText (inlined)
@@ -861,6 +910,7 @@ std::string QuickText(const Ctx& c, const HoverCell& cell) {
 }  // namespace
 
 const char* ArmySizeName(const HoverTexts& t, int count, int form) {
+    // Inlined here: armyGroup::getArmySizeName GOG 0x44ade0 (the nine size rows).
     static const int kLimits[8] = {5, 10, 20, 50, 100, 250, 500, 1000};
     int row = 8;
     for (int i = 0; i < 8; ++i)
@@ -873,14 +923,22 @@ const char* ArmySizeName(const HoverTexts& t, int count, int form) {
 }
 
 const char* ArmyName(const HoverTexts& t, int type, int count) {
+    // getArmyName GOG 0x440100: "" for a type outside 0..g_creatureTypeLast (150); the table has 150 rows, so type 150
+    // reads the record past it (exe data: Diff_VisitGen_BoxOor saw the image fault in formatString): Undefined
+    // (SP-F61).
+    constexpr int kCreatureTypeLastValue = 150;
+    if (t.creatures && type == kCreatureTypeLastValue && t.creatures->size() == size_t(kCreatureTypeLastValue))
+        throw Undefined();
     if (!t.creatures || type < 0 || size_t(type) >= t.creatures->size()) return "";
     const game::CreatureInfo& c = (*t.creatures)[size_t(type)];
     return count == 1 ? c.nameSingular.c_str() : c.namePlural.c_str();
 }
 
+// getArmyHelpText GOG 0x40abe0
 std::string ArmyHelpText(const HoverTexts& t, const map::Army& source, bool showFullList) {
     map::Army army;  // armyGroup::initialize: no creatures, no troops
     for (int32_t& n : army.counts) n = 0;
+    // Inlined here: armyGroup::add GOG 0x44ace0 (type, count, -1): the slot of the same type, else the first empty.
     for (int i = 0; i < game::kArmySlotCount; ++i) {
         if (source.types[i] == -1) continue;
         int slot = -1;
@@ -908,6 +966,7 @@ std::string ArmyHelpText(const HoverTexts& t, const map::Army& source, bool show
             result += ArmyName(t, army.types[i], 2);
         }
     } else {
+        // Inlined here: armyGroup::getCreatureTotal GOG 0x44ada0 (the troops of the set slots).
         int amount = 0;
         for (int i = 0; i < 7; ++i)
             if (army.types[i] != -1) amount += army.counts[i];
@@ -927,10 +986,13 @@ std::optional<HoverCell> AdjustedCell(const AdvMapWorld& w, const map::MapCell& 
     out.type = cell.objectType;
     out.extra = cell.setup;
     out.trigger = (cell.flags & kCellTrigger) != 0;
-    if (x == 9 && y == 8 && w.currentHero != -1) {
+    if (x == w.layout.viewCX && y == w.layout.viewCY && w.currentHero != -1) {
         const game::HeroState* hero = HeroById(w, w.currentHero);
         if (!hero) return std::nullopt;
         if (!hero->isVisible) {
+            // HD.SoD's guard 0x4d7840: a hero whose x, y, z are off the map is not put there, and the adjuster's
+            // restoreCell then finds it invisible: nothing changes, the pointer's cell is read as it is.
+            if (w.game && mod::HdCellOutside(hero->x, hero->y, hero->z, w.game->map.map.body)) return out;
             // obscureCell(HERO, id) on the hero's own cell: the cell under the pointer is taken as it is (the hero is
             // put on its own cell, which the pointer's cell is when the view is centred on it).
             const map::MapCell* own = CellOfPoint(w, Point::Make(hero->x, hero->y, hero->z));
@@ -975,6 +1037,11 @@ std::optional<HoverCell> AdjustedCell(const AdvMapWorld& w, const map::MapCell& 
             // hero not on the map, or a cell naming a hero standing elsewhere) the original changes the map.
             if (!hero || !hero->isVisible) return std::nullopt;
             const uint32_t m = hero->mixedPosition;
+            // HD.SoD's guard 0x4d7950: a hero whose packed location is off the map is not lifted (and obscureCell
+            // then finds it visible): the trigger is read with the hero on it.
+            if (w.game && mod::HdCellOutside(int32_t(m << 22) >> 22, int32_t(m << 6) >> 22, int32_t(m << 2) >> 28,
+                                             w.game->map.map.body))
+                return out;
             const Point at = Point::Make(int(m & 0x3ff), int((m >> 16) & 0x3ff), int((m >> 26) & 0xf));
             if (CellOf(w, at.x, at.y, at.z) != trigger || CellOf(w, hero->x, hero->y, hero->z) != trigger)
                 return std::nullopt;
@@ -984,6 +1051,10 @@ std::optional<HoverCell> AdjustedCell(const AdvMapWorld& w, const map::MapCell& 
         } else if (trigger->objectType == kObjectBoat) {
             const map::Boat* boat = BoatById(w, int32_t(trigger->setup));
             if (!boat || !boat->obscuring) return std::nullopt;
+            // HD.SoD's guard 0x4d7950 on the boat's packed location, as for a hero above.
+            int32_t bx = 0, by = 0, bz = 0;
+            map::ObscuredXyz(*boat, bx, by, bz);
+            if (w.game && mod::HdCellOutside(bx, by, bz, w.game->map.map.body)) return out;
             const Point at = Point::Make(int(boat->px), int(boat->py), int(boat->pz));
             if (CellOf(w, at.x, at.y, at.z) != trigger || CellOf(w, int16_t(boat->x), int16_t(boat->y), int16_t(boat->z)) != trigger)
                 return std::nullopt;
@@ -1000,13 +1071,19 @@ std::optional<std::string> RolloverText(const AdvMapWorld& w, const HoverWorld& 
     if (!h.texts) return std::nullopt;
     const int thisPlayer = w.localPlayer;
     if (thisPlayer < 0 || thisPlayer >= kPlayerCount) return std::nullopt;
-    Ctx c{w, h, *h.texts};
+    const HoverWorld shown = ShownWorld(h);
+    Ctx c{w, shown, *h.texts};
     c.thisPlayer = thisPlayer;
     c.playerBit = 1 << thisPlayer;
     c.currHero = w.localHero == -1 ? nullptr : HeroById(w, w.localHero);
     if (w.localHero != -1 && !c.currHero) return std::nullopt;
     const std::optional<HoverCell> adjusted = AdjustedCell(w, cell, rx, ry);
     if (!adjusted) return std::nullopt;
+    // HD.TE's LoHook 0x40b158 (0x010b5280), after the cell is adjusted: an artifact is named, "%s (%s)".
+    if (mod::Current().hd.advMovementHints && adjusted->type == kLyingArtifact && h.artifacts &&
+        size_t(uint16_t(adjusted->cell->objectSubtype)) < h.artifacts->size())
+        return std::string(c.ObjectName(kLyingArtifact)) + " (" +
+               (*h.artifacts)[size_t(uint16_t(adjusted->cell->objectSubtype))].name + ")";
     try {
         std::string s = Text(c, *adjusted);
         if (s.size() >= kTextSize) return std::nullopt;
@@ -1021,7 +1098,8 @@ std::optional<std::string> QuickInfoText(const AdvMapWorld& w, const HoverWorld&
     if (!h.texts) return std::nullopt;
     const int playerId = w.localPlayer;
     if (playerId < 0 || playerId >= kPlayerCount) return std::nullopt;
-    Ctx c{w, h, *h.texts};
+    const HoverWorld shown = ShownWorld(h);
+    Ctx c{w, shown, *h.texts};
     c.thisPlayer = playerId;
     c.playerBit = 1 << playerId;
     c.currHero = w.localHero == -1 ? nullptr : HeroById(w, w.localHero);
@@ -1030,9 +1108,21 @@ std::optional<std::string> QuickInfoText(const AdvMapWorld& w, const HoverWorld&
     c.knownFormat = kQuickKnownFormat;
     // game::getLocalPlayer 0x4ce9b0 / getLocalPlayerGamePos 0x4cea20 are the world's; NewfullMap::zCell 0x408770 is
     // CellOf, type_point::isValid 0x4b1330 the bounds test, getMapExtra 0x4f79b0 the vision word read below; type_cell_adjuster::getTriggerCell 0x40afb0 is
-    // AdjustedCell (type_obscuring_object::obscureCell 0x4d75d0 / restoreCell 0x4d76e0: the map is read as the
-    // adjuster leaves it); NewmapCell::getSpecialTerrain 0x4fce20 is SpecialTerrain, hero::getClassName 0x4d8f70
+    // AdjustedCell (the map is read as the adjuster leaves it, its net writes done there):
+    // Inlined here (AdjustedCell): type_obscuring_object::obscureCell GOG 0x4d75d0 / restoreCell GOG 0x4d76e0.
+    // NewmapCell::getSpecialTerrain 0x4fce20 is SpecialTerrain, hero::getClassName 0x4d8f70
     // ClassName. The caller sizes and shows the text (getQuickviewSize 0x4f62a0, normalDialog 0x4f6570).
+
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (the world's localPlayer / localHero).
+    // Inlined here: NewfullMap::zCell GOG 0x408770 (CellOf's cell index).
+    // Inlined here: type_point::isValid GOG 0x4b1330 (the bounds test below; z is not checked).
+    // Inlined here: getMapExtra GOG 0x4f79b0 (the vision word read below).
+    // Inlined here: NewmapCell::getSpecialTerrain GOG 0x4fce20 (SpecialTerrain, through QuickText).
+    // not called: type_obscuring_object::obscureCell GOG 0x4d75d0 - type_cell_adjuster's lift and restore leave the map
+    // as it was; AdjustedCell reads the cell as the adjuster sees it and refuses where they would change the map.
+    // getLocalPlayerGamePos 0x4cea20 is the world's; type_cell_adjuster::getTriggerCell 0x40afb0 is AdjustedCell;
+    // hero::getClassName 0x4d8f70 is ClassName. The caller (Game::QuickInfo) sizes and shows the text
+    // (getQuickviewSize 0x4f62a0, normalDialog 0x4f6570).
     const int x = origin.x + cellX, y = origin.y + cellY;
     try {
         std::string s;
@@ -1064,15 +1154,57 @@ void QuickInfoPosition(int cellX, int cellY, int width, int height, int& x, int&
     y = cellY * 32;
     if (x < 8) x = 8;
     if (y < 8) y = 8;
-    if (x + width > 600) x = 600 - width;
-    if (y + height > 552) y = 552 - height;
+    const int right = 600 + Layout().dx, bottom = 552 + Layout().dy;
+    if (x + width > right) x = right - width;
+    if (y + height > bottom) y = bottom - height;
 }
 
-bool SetRolloverText(const AdvMapWorld& w, const HoverWorld& h, const map::MapCell& cell, int rx, int ry) {
+namespace {
+
+// The cells whose way SoD_SP prices (the handler 0x1000a3d0): on land the ground, and on water only a boat, a hero or a
+// shipwreck to step on; from a boat the water and an anchor point.
+bool SodSpPricedCell(const map::MapCell& cell, bool inBoat) {
+    const bool water = cell.terrain == 8;
+    if (inBoat) return water || cell.objectType == kAnchorPoint;
+    return !water || ((cell.flags & kCellTrigger) != 0 &&
+                      (cell.objectType == kObjectBoat || cell.objectType == kObjectHero || cell.objectType == kShipwreck));
+}
+
+}  // namespace
+
+std::string SodSpRolloverText(const std::string& text, const AdvMapWorld& w, const HoverWorld& h,
+                              const map::MapCell& cell, Point at) {
+    if (!mod::SodSp(&mod::Options::SodSp::adventureCoordinates) || mod::Multiplayer()) return text;
+    if (at.x < 0 || at.y < 0 || at.x >= w.mapWidth || at.y >= w.mapWidth) return text;
+    std::string out = text;
+    const game::HeroState* hero = w.currentHero == -1 ? nullptr : HeroById(w, w.currentHero);
+    if (h.altHeld && !(cell.flags & kCellBlocked) && hero && (hero->x != at.x || hero->y != at.y) && hero->z == at.z &&
+        SodSpPricedCell(cell, (hero->flags & kHeroInBoat) != 0) && h.movementCost) {
+        if (const std::optional<int32_t> cost = h.movementCost(at))
+            out = content::CoreGameText("sodsp.movementCost", {{"cost", std::to_string(*cost)}});
+    }
+    mod::NoteChange("adventureCoordinates");
+    return out + " " + SodSpColorTag(mod::Current().sodsp.colorAdventureCoord) + "(" + std::to_string(at.x) + ", " +
+           std::to_string(at.y) + ", " + std::to_string(at.z) + ")}";
+}
+
+bool SetRolloverText(const AdvMapWorld& w, const HoverWorld& h, const map::MapCell& cell, int rx, int ry, Point at) {
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (RolloverText: the world's localPlayer / localHero).
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (RolloverText: the world's localPlayer, host-supplied).
+    // Inlined here: armyGroup::getArmySizeName GOG 0x44ade0 (ArmySizeName, through RolloverText's Text).
+    // Inlined here: NewmapCell::getSpecialTerrain GOG 0x4fce20 (SpecialTerrain, through RolloverText's Text).
+    // not called: type_obscuring_object::obscureCell GOG 0x4d75d0 - type_cell_adjuster's lift and restore leave the map
+    // as it was; AdjustedCell reads the cell as the adjuster sees it and refuses where they would change the map.
     if (h.chatHasFocus) return true;
+    // The adjuster's net writes are RolloverText's AdjustedCell:
+    // Inlined here: type_obscuring_object::restoreCell GOG 0x4d76e0 and obscureCell GOG 0x4d75d0.
     const std::optional<std::string> s = RolloverText(w, h, cell, rx, ry);
     if (!s) return false;
-    if (h.drawRolloverText) h.drawRolloverText(*s);
+    // drawRolloverText GOG 0x40b0e0, inlined in GOG (AdvWindow::SetRolloverLine through the callback):
+    // host: drawRolloverText - heroWindow::broadcastMessage GOG 0x5fee40 (the status line's text)
+    // host: drawRolloverText - heroWindowManager::updateScreen GOG 0x602bd0 (the status line's rectangle)
+    // SoD_SP's LoHook 0x40d0db stands right before that broadcast.
+    if (h.drawRolloverText) h.drawRolloverText(SodSpRolloverText(*s, w, h, cell, at));
     return true;
 }
 
@@ -1123,7 +1255,6 @@ enum : int {
     kPointerScrollLast = 39,
 };
 constexpr int32_t kShipyard = 87, kCursorBoat = 8, kWater = 8;
-constexpr uint16_t kCellBlocked = 0x100;  // NewmapCell +0x0c bit 8
 
 void SetPointer(const HoverHost& host, int frame) {
     if (host.setPointer) host.setPointer(frame);
@@ -1135,8 +1266,9 @@ int PointerFrame(const HoverHost& host) { return host.pointerFrame ? host.pointe
 bool InScrollZone(const HoverHost& host) {
     int x = 0, y = 0;
     if (host.mouseCoords) host.mouseCoords(x, y);
-    if (x < 0 || x >= 800 || y < 0 || y >= 600) return false;
-    return !(x >= 16 && x <= 784 && y >= 16 && y <= 584);
+    const int w = Layout().w, h = Layout().h;
+    if (x < 0 || x >= w || y < 0 || y >= h) return false;
+    return !(x >= 16 && x <= w - 16 && y >= 16 && y <= h - 16);
 }
 
 const game::TownState& TownAt(const AdvMapWorld& w, uint32_t i) {
@@ -1158,14 +1290,23 @@ uint32_t TriggerExtra(const AdvMapWorld& w, const map::MapCell& cell) {
     return extra;
 }
 
+// getMapExtra GOG 0x4f79b0 of the hovered point: past the vision array the original reads unknown memory.
+uint16_t HoverExtra(const AdvMapWorld& w, Point p) {
+    const std::optional<uint16_t> e = MapExtraAt(w, p.x, p.y, p.z);
+    if (!e) throw Undefined();
+    return *e;
+}
+
 bool Valid(const AdvMapWorld& w, Point p) { return p.x >= 0 && p.x < w.mapWidth && p.y >= 0 && p.y < w.mapHeight; }
 
+// advManager::getNormalCursor GOG 0x40e280
 int NormalCursorOf(const AdvMapView& v, const AdvMapWorld& w, const HoverControl& c, const map::MapCell& cell) {
     const bool trigger = (cell.flags & kCellTrigger) != 0;
-    if (MapExtra(w, v.lastMapHover.x, v.lastMapHover.y, v.lastMapHover.z) & 0x100) {
+    // Inlined here: getMapExtra GOG 0x4f79b0 (MapExtra: the vision word of the hovered cell).
+    if (HoverExtra(w, v.lastMapHover) & 0x100) {
         if (!trigger) return kPointerSword;
         if (!c.objectTypes || cell.objectType < 0 || size_t(cell.objectType) >= c.objectTypes->size()) throw Undefined();
-        if (!(*c.objectTypes)[size_t(cell.objectType)].cannotEnter) return kPointerSword;
+        if (!mod::BlocksLanding(cell.objectType, (*c.objectTypes)[size_t(cell.objectType)].cannotEnter)) return kPointerSword;
     }
     if (v.cursorType == kCursorBoat) return trigger && cell.terrain == kWater ? kPointerBoatEvent : kPointerBoat;
     if (trigger) {
@@ -1176,6 +1317,21 @@ int NormalCursorOf(const AdvMapView& v, const AdvMapWorld& w, const HoverControl
 }
 
 }  // namespace
+
+std::optional<bool> TownHasGarrison(const AdvMapWorld& w, const game::TownState& t) {
+    if (t.visitingHero >= 0) return true;
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the town's slots).
+    const int32_t* types = t.garrisonTypes;
+    if (t.garrisonHero >= 0) {
+        const game::HeroState* h = HeroById(w, t.garrisonHero);
+        if (!h) return std::nullopt;
+        types = h->armyTypes;
+    }
+    // Inlined here: armyGroup::hasCreatures GOG 0x4496a0 (any slot's type other than -1).
+    for (int k = 0; k < game::kArmySlotCount; ++k)
+        if (types[k] != -1) return true;
+    return false;
+}
 
 bool InMapArea(const HoverControl& c, int x, int y) {
     const AdvMapWorld::Rect& m = c.mapRect;
@@ -1200,17 +1356,22 @@ std::optional<int> ProcessWaitingHover(AdvMapView& v, const AdvMapWorld& w, cons
             v.lastHoverX = rx;
             v.lastHoverY = ry;
             v.lastMapHover = Point::Make(v.radarOrigin.x + rx, v.radarOrigin.y + ry, v.radarOrigin.z);
+            // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (players[w.localPlayer]).
+            // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (w.localPlayer, host-supplied: the player bit).
+            // Inlined here: type_point::isValid GOG 0x4b1330 (Valid) and getMapExtra GOG 0x4f79b0 (MapExtra).
+            // Inlined here: NewfullMap::zCell GOG 0x408770 (CellOfPoint's cell index).
+            // Inlined here: game::isLocalHuman GOG 0x4ce970 (the owner's range test and c.localHuman).
             const int local = w.localPlayer;
             if (local < 0 || local >= kPlayerCount) throw Undefined();
             const int bit = 1 << local;
             const map::PlayerState& player = w.game->players[size_t(local)];
-            if (Valid(w, v.lastMapHover) && (MapExtra(w, v.lastMapHover.x, v.lastMapHover.y, v.lastMapHover.z) & bit) &&
+            if (Valid(w, v.lastMapHover) && (HoverExtra(w, v.lastMapHover) & bit) &&
                 (w.localHero == -1 || HeroAt(w, w.localHero).z == v.radarOrigin.z)) {
                 const Point at = Point::Make(v.radarOrigin.x + v.lastHoverX, v.radarOrigin.y + v.lastHoverY,
                                              v.radarOrigin.z);
                 const map::MapCell* cell = CellOfPoint(w, at);
                 if (!cell) throw Undefined();
-                if (!SetRolloverText(w, h, *cell, rx, ry)) throw Undefined();
+                if (!SetRolloverText(w, h, *cell, rx, ry, v.lastMapHover)) throw Undefined();
                 if (cell->objectType == kObjectTown) {
                     const game::TownState& t = TownAt(w, cell->setup);
                     if (t.owner >= 0 && t.owner < kPlayerCount && c.localHuman[size_t(t.owner)]) {
@@ -1246,7 +1407,11 @@ std::optional<int> ProcessWaitingHover(AdvMapView& v, const AdvMapWorld& w, cons
 
 std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const HoverWorld& h, const HoverControl& c,
                                 const HoverHost& host, int mouseX, int mouseY) {
+    // Inlined here: playerData::isLocalHuman GOG 0x4bad80 (w.currentPlayerLocalHuman, g_currentPlayer's).
     if (!w.currentPlayerLocalHuman) return ProcessWaitingHover(v, w, h, c, host, mouseX, mouseY);
+    // Inlined here: type_point::isValid GOG 0x4b1330 (Valid) and getMapExtra GOG 0x4f79b0 (MapExtra).
+    // Inlined here: NewfullMap::zCell GOG 0x408770 (CellOfPoint's cell index).
+    // Inlined here: NewmapCell::getMapExtraInfo GOG 0x4fcc30 (TriggerExtra's CellMapExtraInfo).
     try {
         if (!InMapArea(c, mouseX, mouseY)) {
             const int frame = PointerFrame(host);
@@ -1261,14 +1426,14 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
         v.lastHoverX = rx;
         v.lastHoverY = ry;
         v.lastMapHover = Point::Make(v.radarOrigin.x + rx, v.radarOrigin.y + ry, v.radarOrigin.z);
-        if (!Valid(w, v.lastMapHover) || !(MapExtra(w, v.lastMapHover.x, v.lastMapHover.y, v.lastMapHover.z) & c.curPlayerBit)) {
+        if (!Valid(w, v.lastMapHover) || !(HoverExtra(w, v.lastMapHover) & c.curPlayerBit)) {
             SetPointer(host, kPointerArrow);
             return 1;
         }
         const map::MapCell* cellp = CellOfPoint(w, v.lastMapHover);
         if (!cellp) throw Undefined();
         const map::MapCell& cell = *cellp;
-        if (!SetRolloverText(w, h, cell, rx, ry)) throw Undefined();
+        if (!SetRolloverText(w, h, cell, rx, ry, v.lastMapHover)) throw Undefined();
         const int32_t current = w.currentHero;
         if (current != -1 && HeroAt(w, current).z != v.lastMapHover.z) {
             SetPointer(host, kPointerArrow);
@@ -1332,6 +1497,7 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
             (cell.objectType != kObjectBoat || !trigger) && (cell.objectType != kShipwreck || !trigger))
             return clear();
         if (inBoat && cell.terrain != kWater && cell.objectType != kAnchorPoint) return clear();
+        // host: seedTo - advManager::seedTo GOG 0x4194a0 (the pathfinder's seeding is the host's).
         if (host.seedTo) host.seedTo(v.lastMapHover);
         const std::optional<PathCellInfo> pc = host.pathCell ? host.pathCell(v.lastMapHover) : std::nullopt;
         if (!pc) throw Undefined();
@@ -1375,6 +1541,7 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
                 if (trigger) {
                     const std::vector<map::Garrison>& g = w.game->map.map.objects.garrisons;
                     if (cell.setup >= g.size()) throw Undefined();
+                    // Inlined here: armyGroup::hasCreatures GOG 0x4496a0 (getGarrisonCursor's guards test).
                     bool has = false;
                     for (int32_t t : g[cell.setup].army.types) has = has || t != -1;
                     if (!OnSameTeam(w, int8_t(g[cell.setup].owner), local) && has) cursor = kPointerSword;
@@ -1382,13 +1549,16 @@ std::optional<int> ProcessHover(AdvMapView& v, const AdvMapWorld& w, const Hover
                 if (cursor == -1) cursor = NormalCursorOf(v, w, c, cell);
                 break;
             case kObjectTown: {
-                const game::TownState& t = TownAt(w, cell.setup);
-                bool garrison = t.visitingHero >= 0;
-                for (int32_t a : t.garrisonTypes) garrison = garrison || a != -1;
-                if (trigger && !OnSameTeam(w, t.owner, local) && garrison)
-                    cursor = kPointerSword;
-                else
-                    cursor = NormalCursorOf(v, w, c, cell);
+                // GOG 0x40eaf8..0x40eb0f: the town's address is formed (NULL for -1) but m_isTrigger is tested first;
+                // a non-trigger cell takes getNormalCursor without reading the town.
+                bool sword = false;
+                if (trigger) {
+                    const game::TownState& t = TownAt(w, cell.setup);
+                    const std::optional<bool> garrison = TownHasGarrison(w, t);
+                    if (!garrison) throw Undefined();
+                    sword = !OnSameTeam(w, t.owner, local) && *garrison;
+                }
+                cursor = sword ? kPointerSword : NormalCursorOf(v, w, c, cell);
                 break;
             }
             default:
@@ -1421,6 +1591,16 @@ std::optional<std::string> CreatureNameOf(const map::QuestTextContext& c, int32_
     if (!c.creatures || size_t(type) >= c.creatures->size()) return std::nullopt;
     const game::CreatureInfo& info = (*c.creatures)[size_t(type)];
     return singular ? info.nameSingular : info.namePlural;
+}
+
+// type_resource_quest::getRequirementText's "%d %s" of a resource; the quest's description takes it from there too.
+std::optional<std::string> ResourceRequirement(int32_t amount, const std::string& name) {
+    // SoD_SP's ResourcesFormat (LoHook 0x571709, handler 0x1000a880): commas, a space and the name.
+    if (amount > mod::kSodSpPlainNumber && mod::SodSpNumbers()) {
+        mod::NoteChange("resourcesFormat");
+        return mod::SodSpCommas(amount) + " " + name;
+    }
+    return map::FormatText(map::kTextCountName, {amount, name});
 }
 
 }  // namespace
@@ -1479,7 +1659,7 @@ std::optional<std::string> QuestRequirementText(const map::Quest& q, const map::
         for (int k = 0; k < game::kResourceCount; ++k) {
             const int32_t v = q.resources[size_t(k)];
             if (v <= 0) continue;
-            const std::optional<std::string> s = map::FormatText(map::kTextCountName, {v, t.resources[size_t(k)]});
+            const std::optional<std::string> s = ResourceRequirement(v, t.resources[size_t(k)]);
             if (!s) return std::nullopt;
             items.push_back(*s);
         }
@@ -1491,10 +1671,10 @@ std::optional<std::string> QuestRequirementText(const map::Quest& q, const map::
 
 // The quest's log format (the column's fifth string, 5·type + 4).
 std::optional<std::string> QuestLogFormat(const map::Quest& q, const map::QuestTextContext& c) {
-    if (!c.texts || !c.texts->seerHut || q.textVariant < 0 || q.textVariant > 2 || q.type < kQuestExperience || q.type > kQuestBelongToPlayer)
-        return std::nullopt;
-    const game::SeerHutColumn& column = (q.seerHut ? c.texts->seerHut->seer : c.texts->seerHut->guard)[size_t(q.textVariant)];
-    return column[size_t(5 * q.type + 4)];
+    if (!c.texts || !c.texts->seerHut || q.type < kQuestExperience || q.type > kQuestBelongToPlayer) return std::nullopt;
+    const game::SeerHutColumn* column = c.texts->seerHut->Column(q.seerHut != 0, q.textVariant);  // outside 0..2: unchecked
+    if (!column) return std::nullopt;
+    return (*column)[size_t(5 * q.type + 4)];
 }
 
 std::optional<std::string> QuestLogText(const map::Quest& q, const map::QuestTextContext& c, const std::string* seerName) {
@@ -1582,7 +1762,7 @@ OptText ResourceQuestDescription(const map::Quest& q, const map::QuestTexts& t, 
     for (int k = 0; k < game::kResourceCount; ++k) {
         const int32_t v = q.resources[size_t(k)];
         if (v <= 0) continue;
-        const OptText s = map::FormatText(map::kTextCountName, {v, t.resources[size_t(k)]});
+        const OptText s = ResourceRequirement(v, t.resources[size_t(k)]);
         if (!s) return std::nullopt;
         items.push_back(*s);
     }
@@ -1612,10 +1792,11 @@ OptText BelongToPlayerQuestDescription(const map::Quest& q, const map::QuestText
 }  // namespace
 
 std::optional<std::string> QuestDescription(const map::Quest& q, const map::QuestTextContext& c) {
-    if (!c.texts || !c.texts->seerHut || q.textVariant < 0 || q.textVariant > 2 || q.type < kQuestExperience || q.type > kQuestBelongToPlayer)
-        return std::nullopt;
+    if (!c.texts || !c.texts->seerHut || q.type < kQuestExperience || q.type > kQuestBelongToPlayer) return std::nullopt;
     const map::QuestTexts& t = *c.texts;
-    const game::SeerHutColumn& column = (q.seerHut ? t.seerHut->seer : t.seerHut->guard)[size_t(q.textVariant)];
+    const game::SeerHutColumn* col = t.seerHut->Column(q.seerHut != 0, q.textVariant);  // outside 0..2: unchecked
+    if (!col) return std::nullopt;
+    const game::SeerHutColumn& column = *col;
     const std::string& format = column[size_t(5 * q.type + 3)];
     if (t.general.size() <= size_t(kAndLine)) return std::nullopt;
     const std::string& andWord = t.general[kAndLine];

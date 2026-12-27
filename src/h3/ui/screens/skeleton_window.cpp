@@ -1,4 +1,5 @@
 #include "h3/ui/screens/skeleton_window.h"
+#include "h3/game/player_did.h"
 
 #include <cstdio>
 #include <memory>
@@ -85,7 +86,7 @@ int ExitClick(Message& msg) {
 }
 
 // type_skeleton_window::sacrifice GOG 0x566c20: each stack of the transformer that is not its g_deathCreature becomes
-// it (the death sample is not modelled, see the header).
+// it, after its death sample ("%skill.82M" of the creature's sample prefix) is loaded, kept and played.
 int Sacrifice(Message& msg) {
     SkeletonWindow& win = Of(msg);
     if (RightHelp(msg)) return ShowHelp(win, kHelpSacrifice);
@@ -93,7 +94,15 @@ int Sacrifice(Message& msg) {
     for (int i = 0; i < 7; ++i) {
         const int type = win.t.types[size_t(i)];
         if (type == -1 || type == Death(win.world, type)) continue;
-        // not ported: ResourceManager::GetSample GOG 0x55c720 / soundManager::memorySample GOG 0x59a210 — the sound
+        const std::vector<game::CreatureInfo>* creatures = win.world.heroTables ? win.world.heroTables->creatures : nullptr;
+        if (!creatures || type < 0 || size_t(type) >= creatures->size()) {  // akCreatureTypeTraits[type] past the table
+            win.world.Refuse(__LINE__);
+            return kConsume;
+        }
+        const std::string name = (*creatures)[size_t(type)].soundName + "kill.82M";  // sprintf(g_text, "%skill.82M")
+        void* sample = win.world.host->GetSample(name.c_str());  // ResourceManager::GetSample GOG 0x55c720
+        win.deathSamples.push_back(sample);
+        win.world.host->MemorySample(sample);  // soundManager::memorySample GOG 0x59a210
         win.t.types[size_t(i)] = Death(win.world, type);
         win.Update(1, i);
     }
@@ -123,7 +132,7 @@ void SkeletonWindow::CreateCreatureIcons(int iconX, int iconY, int columns, int 
         for (int column = 0; column < columns; ++column) {
             const size_t k = size_t(item + count);
             armyLabel[size_t(group)][k] =
-                Own(std::make_unique<TextWidget>(ui, textX, textY, 66, 16, "", "smalfont.fnt", 1, widgetId++, 1, 0, 8));
+                Own(std::make_unique<TextWidget>(ui, textX, textY, 66, 16, "", "smalfont.fnt", 1, widgetId++, 1, 0, kTextKind));
             armyWidget[size_t(group)][k] = Own(std::make_unique<TransformerSlot>(ui, iconX, iconY, 58, 64, group,
                                                                                  item + count, widgetId++, "twcrport.def"));
             IconWidget* frame = Own(std::make_unique<TransformerSlot>(ui, iconX, iconY, 58, 64, group, item + count,
@@ -146,15 +155,15 @@ SkeletonWindow::SkeletonWindow(ScreenWorld& w, const town::ArmyRef& army) : AdvP
     t.army = army;
     int widgetId = 100;
     BitmapBorder* background =
-        Own(std::make_unique<BitmapBorder>(ui, 0, 0, 600, 485, widgetId++, "SkTrnBk.pcx", 0x800));
+        Own(std::make_unique<BitmapBorder>(ui, 0, 0, 600, 485, widgetId++, "SkTrnBk.pcx", kPictureBorder));
     background->SetPlayerColors(w.localPlayer);
-    Own(std::make_unique<TextWidget>(ui, 25, 21, 257, 18, w.General(kTextSourceTitle), "smalfont.fnt", 7, -1, 1, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 25, 21, 257, 18, w.General(kTextSourceTitle), "smalfont.fnt", 7, -1, 1, 0, kTextKind));
     Own(std::make_unique<TextWidget>(ui, 320, 21, 257, 18, w.General(kTextDestinationTitle), "smalfont.fnt", 7, -1, 1, 0,
-                                     8));
+                                     kTextKind));
     Own(std::make_unique<TextWidget>(ui, 25, 55, 257, 42, w.General(kTextSourceDescription), "medfont.fnt", 7, -1, 1, 0,
-                                     8));
+                                     kTextKind));
     Own(std::make_unique<TextWidget>(ui, 320, 55, 257, 42, w.General(kTextDestinationDescription), "medfont.fnt", 7, -1,
-                                     1, 0, 8));
+                                     1, 0, kTextKind));
     CreateCreatureIcons(45, 109, 3, 2, 0, 0, widgetId);
     CreateCreatureIcons(128, 305, 1, 1, 0, 6, widgetId);
     CreateCreatureIcons(334, 109, 3, 2, 1, 0, widgetId);
@@ -166,13 +175,28 @@ SkeletonWindow::SkeletonWindow(ScreenWorld& w, const town::ArmyRef& army) : AdvP
     sacrificeButton->Enable(false);
     FuncButton* exit = Own(std::make_unique<FuncButton>(ui, 392, 416, 64, 32, widgetId++, "iCancel.def", &ExitClick, 0, 1));
     exit->SetHelpText(Help(w, kHelpExit, false), nullptr, true);
-    rolloverText = Own(std::make_unique<TextWidget>(ui, 8, 459, 585, 19, "", "smalfont.fnt", 1, widgetId++, 1, 0, 8));
+    rolloverText = Own(std::make_unique<TextWidget>(ui, 8, 459, 585, 19, "", "smalfont.fnt", 1, widgetId++, 1, 0, kTextKind));
     for (int i = 0; i < 7; ++i) Update(0, i);
     AddWidgetsToMessageStream();
 }
 
 // type_skeleton_window::update GOG 0x566030: the slot's portrait (frame type + 2) and count, and the help texts:
 // "%s" (482) on the left; on the right the transformation (490), or already transformed (491 one, 492 many).
+// type_skeleton_window::~type_skeleton_window GOG 0x565f60: each death sample stopped (soundManager::stopSample of its
+// handle) and disposed, before the widgets go. A null sample (GetSample found none) is dereferenced unguarded: the
+// original faults there.
+SkeletonWindow::~SkeletonWindow() {
+    for (void* sample : deathSamples) {
+        if (!sample) {
+            world.Crash(__LINE__);
+            continue;
+        }
+        world.host->StopSample(sample);
+        world.host->DisposeSample(sample);
+    }
+    DeleteWidgets();  // heroWindow::deleteWidgets GOG 0x5ff510, then CAdvPopup::~CAdvPopup
+}
+
 void SkeletonWindow::Update(int group, int index) {
     const town::ArmyRef a = t.Side(group);
     const int type = a.types[index];
@@ -275,6 +299,7 @@ int SkeletonWindow::ExitDialog(Message& msg) {
 }
 
 void RunSkeletonTransformer(ScreenWorld& world, const town::ArmyRef& army) {
+    const game::Doing doing(game::Did::kTransform);
     SkeletonWindow window(world, army);
     window.DoModal(false);
 }

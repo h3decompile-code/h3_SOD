@@ -7,6 +7,7 @@
 // the windows other blocks own) go through ScreenHost.
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -24,7 +25,13 @@
 namespace h3::net {
 struct NetGameState;
 class NetGameHost;
+class NetMsgHandlerBase;
 }  // namespace h3::net
+
+namespace h3::ui::advmap {
+class ChatManager;
+struct ChatHost;
+}  // namespace h3::ui::advmap
 
 namespace h3::ui::screens {
 
@@ -33,6 +40,7 @@ class TownManager;
 // normalDialog 0x4f6570's arguments (fastcall: text, type, then the stack).
 struct NormalDialogArgs {
     std::string text;
+    // x and y: -1 is the middle, else from the corner of the whole surface (HD counts so on a larger screen too).
     int type = 1, x = -1, y = -1;
     int res1 = -1, extra1 = 0, res2 = -1, extra2 = 0;
     int special = -1, timeout = 0, res3 = -1, extra3 = 0;
@@ -68,8 +76,34 @@ public:
     virtual int NormalDialog(const NormalDialogArgs& a) = 0;
     // CTurnDuration::isExpired 0x557ff0 on g_turnDuration.
     virtual bool TurnExpired() { return false; }
+    // CTurnDuration::pause / resume on g_turnDuration (townManager::setupTown: the turn clock stops while the town is
+    // set up).
+    virtual void TurnTimerPause() {}
+    virtual void TurnTimerResume() {}
+    // playImmEffect(name, 1) GOG 0x4b69f0: the force-feedback effect (no device: nothing).
+    virtual void ImmEffect(const char* name) { (void)name; }
+    // g_soundManager->serviceSounds GOG 0x59a7d0 (townManager::main's first call).
+    virtual void ServiceSounds() {}
+    // startMouseThread GOG 0x577790 (on) / stopMouseThread GOG 0x577810 (off): townManager::open and changeTown around
+    // the town's set-up (h3/ui/mouse_thread.h: the wait pointer, serviceSounds and the thread, only when none runs).
+    // The default is the pointer alone (the stands' fakes record the image's calls so).
+    virtual void MouseThread(bool on) { SetPointer(on ? 1 : 0, 1); }
+    // g_soundManager->stopAllSamples(1) GOG 0x599d90 (TPuzzleWindow's constructor).
+    virtual void StopAllSamples() {}
+    // A cached sample played from memory and released (the skeleton transformer's death samples):
+    // ResourceManager::GetSample GOG 0x55c720 (null: none), soundManager::memorySample GOG 0x59a210, stopSample GOG
+    // 0x599e80 of the sample's handle, the resource's dispose (vtable slot 1).
+    virtual void* GetSample(const char* name) {
+        (void)name;
+        return nullptr;
+    }
+    virtual void MemorySample(void* sample) { (void)sample; }
+    virtual void StopSample(void* sample) { (void)sample; }
+    virtual void DisposeSample(void* sample) { (void)sample; }
     // mouseManager::setPointer(frame, set) 0x50cca0 (set 0 the default pointers, 4 the artifacts).
     virtual void SetPointer(int frame, int set) = 0;
+    // SoD_SP's own option window (F12) or its colours (Ctrl + F12) over the screen (sodsp_options_window.h).
+    virtual void SodSpOptions(bool colours) { (void)colours; }
     // The windows of other parts of the game the screens open (each modal; the game state they change is theirs):
     // game::viewArmy 0x4c6c50 on a hero's army (the creature window; x, y its position), game::showMoraleInfo /
     // showLuckInfo (the description boxes), doQuestLog, TQuickHeroWindow's quickWindowWait (a right click on a hero
@@ -120,6 +154,8 @@ public:
     // the adventure map's part around it; screens/hero_screen.h has the window).
     virtual void ThievesGuild(int numGuilds) = 0;
     virtual int HeroView(int hero, int noDismiss, int alreadyFaded, bool quickView) = 0;
+    // HD's meeting closed with "select the right hero": the adventure map's current hero from then on.
+    virtual void SelectHero(int hero) { (void)hero; }
     // The town screen's (town_screen.h): quickViewRecruit 0x551780 (TRecruitQuickWindow over a creature and its
     // stock), TQuickTownWindow(town, ViewAll) at 0x208, 0x172 with quickWindowWait, the university window of the
     // Conflux (type_university_window over the hero with the four magic schools), the Inferno's town gate
@@ -131,8 +167,9 @@ public:
     virtual void QuickViewRecruit(int creature, int count) = 0;
     virtual void QuickTown(int town) = 0;
     virtual void University(int hero) = 0;
-    // townManager::doTownGate 0x5d8480's window and move: returns the town viewed afterwards (the same town when
-    // cancelled; the screen then changes to another one: changeTown(1)).
+    // townManager::doTownGate 0x5d8480's window and move (moveHero: teleportTo, giveSpells): returns the town viewed
+    // afterwards (the same town when cancelled; the screen then changes to another one: changeTown(1), then the
+    // screen applies the new town's special building effects).
     virtual int TownGate(int town) = 0;
     virtual void SkeletonTransformer(int hero, int town) = 0;
     virtual void SplitStacks(int srcHero, int srcTown, int srcSlot, int destHero, int destTown, int destSlot,
@@ -193,13 +230,25 @@ struct ScreenWorld {
     bool hotseat = false;                   // g_mpNetProtocol 0x6989f0 == MP_HOTSEAT (3)
     bool remoteOn = false;                  // g_remoteOn 0x69954c (a network game)
     int netLocalPlayer = -1;                // g_netLocalGamePos 0x69cca8; -1: localPlayer
+    // The replay viewer's look at a town or a hero (App::LookAtTown): everything is shown, nothing can be done.
+    bool lookOnly = false;
     int NetLocalPlayer() const { return netLocalPlayer == -1 ? localPlayer : netLocalPlayer; }
     NetPopupPump* netPump = nullptr;        // g_dPlay->getNetMsgHandler() in a network game; null: none
     // The session (h3/net) for the windows that run the network's messages themselves (the hero meeting's trade);
     // null: no g_dPlay.
     ::h3::net::NetGameState* net = nullptr;
     ::h3::net::NetGameHost* netHost = nullptr;
+    // ::sendChat GOG 0x5547c0 (the host's: the chat manager's line, the ping, the network message): the hero meeting's
+    // chat line sends through it (CSwapManagerChatEdit::sendChat); null: refused.
+    std::function<void(const char* text, int toWho)> sendChat;
+    // g_chatMan and its host (the hero meeting's chat lines: swapManager::main's refresh); null: no chat lines.
+    advmap::ChatManager* chat = nullptr;
+    const advmap::ChatHost* chatHost = nullptr;
     int* townObjToBuild = nullptr;          // townManager::m_objToBuild (+0x1b8) while a town screen is open
+    int hdQuestLogPlace = 0;                // HD_SOD's 0x01116898: the place its own quest log went to (0: none)
+    // HD_SOD's 0x011167d4 (HD.UI.Ext.AdvMgr's main 0x0101da00): the space bar pressed on the adventure map and not yet
+    // released there. Its release in a town it opened moves no heroes.
+    bool hdSpaceFromMap = false;
     TownManager* townManager = nullptr;     // g_townManager 0x6994fc while a town screen is open (recruitUnit::close)
     SpellbookMemory spellbook;
     int viewArmyHover = -1;  // TViewArmyWindow's hover latch g_lastViewArmyHoverId 0x68c660 (outlives the window)
@@ -232,6 +281,26 @@ struct ScreenWorld {
         Refuse(line);
         crashed = true;
     }
+    // The refusals of one window's own work: `refused` is false within, and what was refused before it stays noted after. A
+    // window that stops at its own refusal must not stop at one of the screen under it, which stands until that screen closes.
+    class OwnRefusals {
+    public:
+        explicit OwnRefusals(const ScreenWorld& w) : w_(w), before_(w.refused) { w.refused = false; }
+        ~OwnRefusals() { w_.refused = w_.refused || before_; }
+        OwnRefusals(const OwnRefusals&) = delete;
+        OwnRefusals& operator=(const OwnRefusals&) = delete;
+
+    private:
+        const ScreenWorld& w_;
+        bool before_;
+    };
+
+    // normalDialog's y of the boxes about a hero (a skill, an artifact, morale, luck): near the top; HD with its
+    // pictures of a larger screen centres them (HD.UI.HiRezCore writes -1 over the 28 at 14 calls, ENG 0x4d9c57 ...).
+    int InfoBoxY() const {
+        constexpr int kNearTop = 28, kCentred = -1;
+        return ui && ui->hd ? kCentred : kNearTop;
+    }
 
     game::TownState& Town() const { return game->towns[size_t(townToView)]; }
     // genrltxt.txt line (g_generalText).
@@ -260,14 +329,17 @@ public:
     virtual int Open() = 0;
     virtual void Close() = 0;
     virtual int Main(Message& msg) = 0;
+    // The mouse wheel is read by the manager itself; else the executive's loop sends it on as HD's message 0x20a.
+    virtual bool OwnWheel() const { return false; }
     int status = 0;
 };
 
 // executive::doDialog 0x4b0a10 with mainLoop 0x4b0e40: the manager opened, then one loop over the mouse manager (not
 // active here: skipped), the window manager (mouse moves skip it) and the manager until an executive command ends
 // it; the manager closed. Returns the dialog return (the command message's extra: the executive's m_dialogReturn).
+// `flush` false: the loop goes on from one the original never left (no inputManager::flush at its start).
 constexpr int kMsgExecutiveId = 0x4000, kExecTerminate = 1, kExecRemove = 2, kExecReturnResult = 4;
-int ExecutiveDialog(ScreenWorld& world, Manager& manager);
+int ExecutiveDialog(ScreenWorld& world, Manager& manager, bool flush = true);
 
 // type_normal_dialog_frame::handleClick GOG 0x4f0b20's popup (a right click on a message box's icon; the frame is
 // ui::NormalDialogFrame): normalDialog(text, 4 (popup), ...) by the icon's resource - the luck and morale icons 11..16
@@ -288,6 +360,25 @@ const char* HelpText(const game::GameTexts& t, int block, int entry, bool rclick
 // A line of a text file as the original's pointer arrays give it (the files the loaders split into `lines`, else the
 // resource's lines; "" past the end).
 const char* TextLine(const game::GameTexts& t, game::TextFileId file, int line);
+
+// g_secondarySkillLevels[level - 1] (GOG 0x6a7570) read unchecked (QR1-T2): 1..3 skilllev.txt, -5..0 the pointers
+// before the array (Help.txt's Recruit block: three {text, right click} pairs), 4 the zero dword after it (nullptr),
+// 5..100 g_systemOptionsHelp's 48 pairs, 101 / 102 g_credits[0 / 1]. nullopt: unknown memory.
+std::optional<const char*> SkillLevelNameCell(const game::GameTexts& t, int32_t level);
+// akSSkillTraits[skill].m_name (GOG 0x698cf0, 0x10-byte rows) read unchecked (QR1-T2): 0..27 the skills, 28..66 the
+// heroStrings after the table (hero 4 * (skill - 28)'s name from hotraits.txt). nullopt: unknown memory.
+std::optional<const char*> SkillNameCell(const game::GameDatabase& db, int32_t skill);
+// The dword `field` (0 the name, 1..3 the level descriptions) of akSSkillTraits' record `skill` read unchecked
+// (QR-F-8: the university's skill names and right-click descriptions): record -1 is the tail of
+// secondarySkillLevelNames (skill 27's three descriptions, then an unknown dword), 0..27 the table, 28..66 heroStrings
+// (GOG 0x698eb0: hero 4 * (skill - 28) + field's name), 67..71 heroClassStrings (0x699120: class 4 * (skill - 67) +
+// field's name; past the 18 classes unknown). nullopt: memory not modelled.
+std::optional<const char*> SkillTraitsCell(const game::GameDatabase& db, int32_t skill, int32_t field);
+
+// The window's icon widget `id` about to be drawn with a frame its DEF does not have (QR-Q8-7: un44 / un32's 156 frames
+// for a hero id 156..255; a skill icon past secskill.def's 87): the original's CSpriteFrame::Draw reads past the
+// sequence's frame table (heap: a crash or garbage), so the case is refused. Frame -1 is the widget's "none".
+void CheckIconFrame(const ScreenWorld& w, Window& window, int id);
 
 // getBuildingName 0x4610e0: neutral buildings below 17 (15: the town's special slot 10), the town's special
 // buildings 17..29, its dwellings 30..

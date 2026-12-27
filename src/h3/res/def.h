@@ -81,6 +81,13 @@ public:
     int32_t left = 0, top = 0;
     int32_t width2 = 0;              // format 0 row stride (= frameW)
     std::vector<uint8_t> data;       // rawData, rawDataSize bytes
+    // Not a DEF frame: HD's picture put into a group (HD.UI.Ext.SpellScroll's "def.SpScrArt", h3/ui/hd_spell_scroll.h):
+    // an H3LoadedPcx16 of type 0x12 (16-bit pixels, or HD.True32's 32-bit ones) of fullW x fullH, rows of bitmapPitch
+    // bytes. CSpriteFrame::Draw's HiHook draws it as Bitmap16Bit::Draw with the key 3 (h3/ui/sprite.cpp). Empty: a
+    // DEF frame.
+    std::vector<uint8_t> bitmap;
+    int32_t bitmapPitch = 0;
+    bool bitmapDeep = false;
 };
 
 // DefGroup (0xC): capacity is count from the file; at most capacity frames (AddFrameToGroup silently drops the extras).
@@ -123,12 +130,13 @@ std::unique_ptr<Def> ParseDef(const uint8_t* data, size_t len, const char* name,
 
 // The loader with the cache (H3LoadedDef::Load) is LoadDef in h3/res/loader.h.
 
-// Common drawing arguments: the source rectangle in full-frame coordinates and the destination - 16-bit pixels
+// Common drawing arguments: the source rectangle in full-frame coordinates and the destination - pixels
 // dW x dH, row stride pitch bytes (may be odd), the point (dx, dy) corresponds to (sx, sy).
 struct DefBlit {
     int32_t sx = 0, sy = 0, sw = 0, sh = 0;
     uint8_t* dst = nullptr;
     int32_t dx = 0, dy = 0, dW = 0, dH = 0, pitch = 0;
+    bool deep = false;  // the destination has 32-bit pixels (h3/res/pixel.h); colour arguments stay 565
 };
 
 // Frame decoders. Dispatch by compressionType is as in the original (re\notes\def.md §7), including the srcX := srcW

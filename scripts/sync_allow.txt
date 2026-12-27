@@ -2,3 +2,8 @@
 # fake game folders used as test inputs of the network and preferences code
 tests/difftest/diff_dplay.cpp|C:\Games\H3
 tests/difftest/diff_prefs.cpp|C:\Games\Heroes
+tests/difftest/hd_diff_resources.cpp|C:\Games\Heroes
+tests/difftest/hd_diff_single_rows.cpp|C:\pack\Heroes3.snd
+tests/difftest/hd_diff_single_rows.cpp|E:\heroes3\data\heroes3.snd
+tests/difftest/hd_diff_single_rows.cpp|E:\heroes3\data\heroes3.vid
+src/app/res/h3_game.ico|binary file

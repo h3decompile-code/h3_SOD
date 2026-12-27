@@ -32,7 +32,10 @@ constexpr int32_t kNoCreatureTown = -1, kNoCreatureLevel = 0;
 // check (mapKind 0: not the elementals 112..115). upgradedCreatureType(type): the town's upgrade of a base creature,
 // else -1 (RoE elementals -1). nullopt: a type past the table (other than -1) or a level outside 0..13.
 // (isBaseCreature GOG 0x47b120, upgradedCreatureType GOG 0x47b1a0.)
-std::optional<bool> IsBaseCreature(int32_t type, int32_t mapKind, const std::vector<game::CreatureInfo>& creatures);
+// `past` (QR1-T9): a type past the table reads akCreatureTypeTraits' row there for its town and level
+// (game::CreatureRowI32; such a type is never its town's dwelling creature, so never base); without it, nullopt.
+std::optional<bool> IsBaseCreature(int32_t type, int32_t mapKind, const std::vector<game::CreatureInfo>& creatures,
+                                   const game::HeroTables* past = nullptr);
 std::optional<int32_t> UpgradedCreature(int32_t type, int32_t mapKind, const std::vector<game::CreatureInfo>& creatures);
 
 // getUpgradeCost GOG 0x54e750 (creature, upgrade, amount): each resource the upgrade costs more than the creature,
@@ -82,9 +85,9 @@ struct HillFort {
 extern const std::array<float, game::kDwellingLevelCount> kUpgradeCostFactor;  // per creature level
 
 // THillFortWindow::recalculate for the hero and the payer (g_currentPlayer). 0 or kNotReproduced (a creature outside
-// the tables).
+// the tables; with `past`, a type past the table whose row or dwelling read is unknown - QR1-T9).
 int HillFortRecalculate(HillFort& f, const game::HeroState& hero, const map::PlayerState& payer, int32_t mapKind,
-                        const std::vector<game::CreatureInfo>& creatures);
+                        const std::vector<game::CreatureInfo>& creatures, const game::HeroTables* past = nullptr);
 // THillFortWindow::upgradeSlot(which): an affordable slot with a base creature becomes its upgrade in the hero's
 // army and the payer pays its cost. upgradeAll (the handler's button): with the upgrade-all state affordable, every
 // slot. Neither recalculates (the handler does afterwards). 0 or kNotReproduced.

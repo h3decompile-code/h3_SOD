@@ -15,6 +15,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,14 +24,21 @@
 #include <string>
 #include <vector>
 
+#include "difftest/ui_stand.h"
 #include "difftest/newmap_stand.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
+#include "h3/res/exe_image.h"
+#include "h3/game/town_past.h"
 #include "h3/adv/economy.h"
 #include "h3/adv/new_week.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/game/town_data.h"
 #include "h3/res/gzip.h"
 #include "test.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_options.h"
+#endif
 
 using namespace h3::map;
 using h3::game::HeroState;
@@ -177,6 +185,8 @@ void Perturb(std::mt19937& r, NewMapGame& game, std::vector<bool>& heroChanged, 
 // The town's small queries of the image (on its record, or on a scratch record holding a mutated copy: a random
 // type, also past 0..8 for the queries that read no table, built masks, the dock site, the visitor, the garrison hero
 // and the owner) against ours. "" or the first difference. n: the queries compared.
+int pastTypeGrowth = 0;  // TH-Q1: getGrowthRate compared for a type past 0..8
+
 std::string CompareTownQueries(uint8_t* g, const NewMapGame& game, const nmtest::Stand& s, std::mt19937& r, int& n,
                                int& refused) {
     using h3::game::TownState;
@@ -249,12 +259,28 @@ std::string CompareTownQueries(uint8_t* g, const NewMapGame& game, const nmtest:
             }
             {
                 const uintptr_t theirs = ref::CallThis<uintptr_t>(kSiloIncome, te);
-                const std::array<int32_t, 7>* ours = h3::adv::TownSiloIncome(t);
+                // The signed type byte: 9..127 read the .data past the rows (TH-Q1; the image's run-time bytes
+                // there against the exe file's, game::PastSiloIncome).
+                const std::optional<std::array<int32_t, 7>> row = h3::adv::SiloIncomeRow(int8_t(t.type));
+                const std::array<int32_t, 7>* ours = row ? &*row : nullptr;
                 ++n;
-                if (ours ? theirs != uintptr_t(At<uint8_t>(kSiloTable)) + uintptr_t(t.type) * 28 ||
+                if (ours ? theirs != uintptr_t(At<uint8_t>(kSiloTable)) + uintptr_t(int8_t(t.type) * 28) ||
                                std::memcmp(reinterpret_cast<const void*>(theirs), ours->data(), 28) != 0
                          : validType)
                     return where + "getSiloIncome";
+            }
+            // TH-Q1: getGrowthRate of every dwelling, the signed type 9..127 reading g_dwellingType's and
+            // s_constHordeEffects' .data past their rows (game::TownCreatureAt, PastHordeEffect).
+            for (int16_t level = 0; level < 14; ++level) {
+                const std::optional<int16_t> ours = h3::adv::GrowthRate(t, level, w);
+                if (!ours) {
+                    ++refused;
+                    continue;
+                }
+                ++n;
+                pastTypeGrowth += !validType;
+                if (int16_t(ref::CallThis<uint32_t>(nw::kGrowthRate, te, level)) != *ours)
+                    return where + "getGrowthRate " + std::to_string(level);
             }
             {
                 const std::optional<int32_t> ours = h3::adv::TownNativeTerrain(t);
@@ -312,6 +338,78 @@ std::string CompareTownQueries(uint8_t* g, const NewMapGame& game, const nmtest:
 
 }  // namespace
 
+// ADV-F33: the image memory past the tables the adventure code reads at a hacked index, against the exe file's bytes
+// (after start-up and after the maps were played). Each range: bytes compared, bytes outside the file (.bss or past
+// the image), bytes that differ, and the first differing runs. A range read 1:1 from the file must stay at 0 differing.
+struct PastProbe {
+    const char* name;
+    uint32_t from, to;
+};
+std::vector<PastProbe> PastProbes() {
+    const uint32_t artifacts = *reinterpret_cast<const uint32_t*>(uintptr_t(0x660b68));  // g_artifactTraits
+    const uint32_t spells = *reinterpret_cast<const uint32_t*>(uintptr_t(0x687f58));     // akSpellTraits
+    return {
+        {"g_experienceForLevel below level -63 (i16, levels -32768..-64)", 0x679c88 - 0x10000, 0x679c88 - 0x80},
+        {"g_terrainMusicIds before it (index -0x44..-1)", 0x678330 - 0x44, 0x678330},
+        {"g_terrainMusicIds past its 12 bytes (index 12..255)", 0x678330 + 12, 0x678330 + 0x100},
+        {"g_creatureGenerator4Types past its 2 rows (subtypes 2..1023)", 0x677938 + 0x20, 0x677938 + 0x4000},
+        {"g_creatureGenerator4Types before its rows (subtypes -1024..-1)", 0x677938 - 0x4000, 0x677938},
+        {"g_artifactTraits past its 144 rows (ids 144..1023)", artifacts + 144 * 0x20, artifacts + 1024 * 0x20},
+        {"akSpellTraits past its 81 rows (ids 81..255)", spells + 81 * 0x88, spells + 256 * 0x88},
+    };
+}
+void ProbePastTables(const char* when) {
+    h3::res::ExeImage exe;
+    if (!exe.Open(ref::ExePath())) return;
+    for (const PastProbe& p : PastProbes()) {
+        uint32_t outside = 0, differ = 0, runs = 0;
+        std::string first;
+        uint32_t runStart = 0, runEnd = 0;
+        for (uint32_t a = p.from; a < p.to; ++a) {
+            const uint8_t* f = exe.At(a, 1);
+            if (!f || a >= 0x692000) {  // .data's file part ends at 0x692000 (.bss after it)
+                ++outside;
+                continue;
+            }
+            const uint8_t m = *reinterpret_cast<const uint8_t*>(uintptr_t(a));
+            if (m == *f) continue;
+            ++differ;
+            if (runs == 0 || a > runEnd + 8) {
+                if (runs > 0 && runs <= 12) first += " " + std::to_string(runStart) + ".." + std::to_string(runEnd);
+                ++runs;
+                runStart = a;
+            }
+            runEnd = a;
+        }
+        if (runs > 0 && runs <= 12) first += " " + std::to_string(runStart) + ".." + std::to_string(runEnd);
+        std::printf("  ADV-F33 probe (%s): %s: %u bytes, %u outside the file, %u differ in %u runs%s\n", when, p.name,
+                    p.to - p.from, outside, differ, runs, first.c_str());
+    }
+    // The bytes around g_terrainMusicIds the port reads (game::TerrainMusicPastByte) equal the image's.
+    const uint32_t music = ref::ExeFor<h3::game::TownPastTables>().terrainMusic;
+    int modelled = 0;
+    for (int32_t i = -0x48; i < 0x108; ++i) {
+        const std::optional<uint8_t> ours = h3::game::TerrainMusicPastByte(i);
+        if (!ours) continue;
+        ++modelled;
+        const uint8_t m = *reinterpret_cast<const uint8_t*>(uintptr_t(int64_t(music) + i));
+        if (*ours != m)
+            test::Fail(__FILE__, __LINE__, std::string("g_terrainMusicIds[") + std::to_string(i) + "] differs (" + when + ")");
+    }
+    std::printf("  ADV-F33 (%s): %d bytes around g_terrainMusicIds modelled, all equal to the image's\n", when, modelled);
+    // The rows around g_creatureGenerator4Types the port reads (game::Generator4CreaturesPast) equal the image's.
+    const uint32_t gen4 = ref::ExeFor<h3::game::TownPastTables>().generator4;
+    int rows = 0;
+    for (int32_t sub = -128; sub < 128; ++sub) {
+        const std::optional<std::array<int32_t, 4>> ours = h3::game::Generator4CreaturesPast(sub);
+        if (!ours) continue;
+        ++rows;
+        if (std::memcmp(ours->data(), reinterpret_cast<const void*>(uintptr_t(int64_t(gen4) + sub * 16)), 16) != 0)
+            test::Fail(__FILE__, __LINE__, "g_creatureGenerator4Types row " + std::to_string(sub) + " differs (" + when + ")");
+    }
+    std::printf("  ADV-F33 (%s): %d rows around g_creatureGenerator4Types modelled, all equal to the image's\n", when, rows);
+}
+
 TEST(Diff_NewWeek_UserMaps) {
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
@@ -322,6 +420,48 @@ TEST(Diff_NewWeek_UserMaps) {
         const std::string d = s.CheckTables();
         if (!d.empty()) test::Fail(__FILE__, __LINE__, d);
     }
+    // QR-F-5 / TH-Q1: the .data past the town tables' 9 rows (types 9..127), which the port reads from the exe file
+    // (game::TownCreatureAt, PastHordeEffect, PastSiloIncome), equals the image's run-time bytes after its start-up.
+    {
+        h3::res::ExeImage exe;
+        if (exe.Open(ref::ExePath())) {
+            const h3::game::TownPastTables tp = ref::ExeFor<h3::game::TownPastTables>();
+            struct Range {
+                uint32_t from, to;
+                const char* name;
+            };
+            const Range ranges[] = {{tp.dwellingType + 9 * 14 * 4, tp.dwellingType + 128 * 14 * 4, "g_dwellingType"},
+                                    {tp.hordes + 9 * 0x20, tp.hordes + 128 * 0x20, "s_constHordeEffects"},
+                                    {tp.siloIncome + 9 * 28, tp.siloIncome + 128 * 28, "g_siloIncome"}};
+            int differ = 0;
+            for (const Range& rg : ranges)
+                for (uint32_t a = rg.from; a < rg.to; ++a) {
+                    const uint8_t* f = exe.At(a, 1);
+                    const uint8_t m = *reinterpret_cast<const uint8_t*>(uintptr_t(a));
+#ifdef H3_HD_STAND
+                    if (hdopt::SodSpPictureSlot(a)) continue;
+#endif
+                    if ((!f || *f != m) && differ++ < 8)
+                        test::Fail(__FILE__, __LINE__, std::string(rg.name) + " past its rows differs at " +
+                                                           std::to_string(a) + " (run time " + std::to_string(m) + ")");
+                }
+            CHECK_EQ(differ, 0);
+        }
+    }
+    // TH-Q1: g_includedMask (GOG 0x6a8bb8) and the dwelling costs after it as the image holds them after start-up,
+    // against TownConstants::included (the 396 entries and the 441 qwords of costs a type 9..18 reads).
+    {
+        const uint32_t kGogIncluded = uistand::ImageAddress(0x6a8bb8);
+        int differ = 0;
+        for (size_t k = 0; k < std::size(s.townConsts.included); ++k) {
+            uint64_t m;
+            std::memcpy(&m, reinterpret_cast<const void*>(uintptr_t(kGogIncluded + 8 * k)), 8);
+            if (m != s.townConsts.included[k] && differ++ < 8)
+                test::Fail(__FILE__, __LINE__, "included / dwelling costs differ at entry " + std::to_string(k));
+        }
+        CHECK_EQ(differ, 0);
+    }
+    ProbePastTables("after start-up");
     // Our constant tables equal the exe's.
     for (int k = 0; k < 6; ++k) CHECK_EQ(At<int32_t>(nw::kLevelWeights)[k], h3::adv::kNeutralTroopLevelWeights[size_t(k)]);
     for (int k = 0; k < 12; ++k) CHECK_EQ(int(At<int8_t>(nw::kMonthCreatures)[k]), int(h3::adv::kMonthCreatures[size_t(k)]));
@@ -482,7 +622,7 @@ TEST(Diff_NewWeek_UserMaps) {
                 if (where.empty()) {
                     std::string d = nmtest::CompareTowns(g, game.towns);
                     if (d.empty()) d = nmtest::CompareHeroes(g, game.heroes);
-                    if (d.empty() && ref::CallCdecl<int>(h3mtest::o::kRand) != game.rng.Next()) d = "RNG";
+                    if (d.empty() && !rngtrace::SameRng(h3mtest::o::kRand, game.rng)) d = "RNG";
                     if (!d.empty()) where = std::string(summon ? "setSummoningGenerator" : "giveTroopsToNeutralTown") + ": " + d;
                 }
             }
@@ -614,6 +754,7 @@ TEST(Diff_NewWeek_UserMaps) {
         }
         if (!where.empty() && where != "-") fail(name + ": " + where);
     }
+    ProbePastTables("after the maps");
     std::printf("  %d crash cases (perWeek over a hero cell or a town list with -1: the image faulted, ours refused)\n",
                 crashCases);
     std::printf("  %d maps after newMap; %d weeks (types:", maps0, weeks);
@@ -624,7 +765,93 @@ TEST(Diff_NewWeek_UserMaps) {
                 "%d setSummoningGenerator, %d giveTroopsToNeutralTown calls compared\n",
                 newMonsters, neutralTowns, portals, growthCalls, summonCalls, troopCalls);
     std::printf("  %d getGrowthRate towns with an entrance hero cell -1\n", legionNullCells);
-    std::printf("  %d town queries alike (%d refused: types or dwellings past the tables)\n", townQueries, townRefused);
+    std::printf("  %d town queries alike (%d refused: types or dwellings past the tables; TH-Q1: %d growth rates of a "
+                "type past 0..8)\n", townQueries, townRefused, pastTypeGrowth);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    CHECK_EQ(bad, 0);
+}
+
+// RNG-G2 (re/tasks/rng.md): town::setSummoningGenerator's draws on crafted dwelling sets. For the towns of user maps
+// (after newMap, on both sides): the town's owner (each player and neutral) owning 0..all of the map's dwellings, the
+// dwellings' creature slots 0..4 filled, 3 seeds per set. Compared: the towns, the heroes, the RNG (state and the
+// trace of draws, rng_trace.h). Stops after ~240 sets (every 8th map unless H3_FULL).
+TEST(Diff_RngPortal) {
+    const std::string gameDir = test::OriginalDir();
+    const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
+    if (maps.empty()) SKIP("no maps");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    nmtest::Session session(s);
+    if (!session.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    h3mtest::LoadMapStand& ls = *s.ls;
+    uint8_t* g = ls.g;
+    NewMapGame game;
+    int bad = 0, sets = 0, calls = 0, emptyOwned = 0, set = 0, mapsUsed = 0;
+    const int kSets = test::Full() ? 1200 : 240;
+    for (size_t mi = 0; mi < maps.size() && sets < kSets && bad < 8; ++mi) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[mi].string())) continue;
+        const std::string name = maps[mi].filename().string();
+        nmtest::MapRun run(s, session, game, mi, name, gz.Data());
+        if (run.Run() != nmtest::MapRun::kRan || !run.Compare(true).empty()) continue;
+        std::vector<Dwelling>& ds = game.map.map.objects.dwellings;
+        if (game.towns.empty() || ds.empty()) continue;
+        ++mapsUsed;
+        std::mt19937 r(uint32_t(mi * 131 + 17));
+        // The creatures the map's dwellings hold (real ones by construction).
+        std::vector<int32_t> pool;
+        for (const Dwelling& d : ds)
+            for (int32_t c : d.creatures)
+                if (c >= 0) pool.push_back(c);
+        if (pool.empty()) pool = {0, 1, 14, 28, 42};
+        for (int k = 0; k < 40 && sets < kSets && bad < 8; ++k, ++sets) {
+            const size_t i = r() % game.towns.size();
+            const int8_t owner = int8_t(k % 9 == 8 ? -1 : k % 9);
+            game.towns[i].owner = owner;
+            nmtest::WriteTown(g, i, game.towns[i]);
+            // 0..all dwellings owned by the town's owner (k cycles through the counts); the rest by another owner.
+            const size_t own = size_t(k) % (ds.size() + 1);
+            std::vector<size_t> order(ds.size());
+            for (size_t j = 0; j < order.size(); ++j) order[j] = j;
+            std::shuffle(order.begin(), order.end(), r);
+            for (size_t j = 0; j < order.size(); ++j) {
+                Dwelling& d = ds[order[j]];
+                d.owner = uint8_t(j < own ? owner : int8_t(owner == 7 ? -1 : owner + 1));
+                const int filled = int(r() % 5);
+                for (int slot = 0; slot < 4; ++slot)
+                    d.creatures[slot] = slot < filled || (r() % 4 == 0 && slot >= filled)
+                                            ? pool[r() % pool.size()]
+                                            : -1;
+            }
+            WriteDwellings(g, ds);
+            for (int seedIndex = 0; seedIndex < 3 && bad < 8; ++seedIndex) {
+                const uint32_t seed = uint32_t(r());
+                ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
+                game.rng.Seed(seed);
+                if (!h3::adv::SetSummoningGenerator(game.towns[i], ds, s.db.creatures, game.rng)) {
+                    if (bad++ < 8) test::Fail(__FILE__, __LINE__, name + ": setSummoningGenerator not reproduced");
+                    break;
+                }
+                std::string d;
+                if (!GuardedThis(nw::kSummoning, ImageTown(g, i))) d = "setSummoningGenerator faulted";
+                ++calls;
+                emptyOwned += own == 0 && owner != -1;
+                set += game.towns[i].portalCreature >= 0;
+                if (d.empty()) d = nmtest::CompareTowns(g, game.towns);
+                if (d.empty() && !rngtrace::SameRng(h3mtest::o::kRand, game.rng)) d = "RNG (" + rngtrace::LastReport() + ")";
+                if (!d.empty() && bad++ < 8)
+                    test::Fail(__FILE__, __LINE__,
+                               name + " town " + std::to_string(i) + " owner " + std::to_string(owner) + " owning " +
+                                   std::to_string(own) + "/" + std::to_string(ds.size()) + " seed " +
+                                   std::to_string(seedIndex) + ": " + d);
+            }
+        }
+    }
+    std::printf("  %d maps, %d dwelling sets, %d setSummoningGenerator calls (%d with no dwelling owned, %d portals set)\n",
+                mapsUsed, sets, calls, emptyOwned, set);
+    CHECK(calls > 0);
     CHECK_EQ(bad, 0);
 }

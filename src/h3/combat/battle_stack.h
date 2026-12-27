@@ -295,7 +295,16 @@ struct CombatConstants {
     int32_t hypnotizeTurns[256] = {}, aiChainTargets[256] = {};
     // hitPoints (+0x4c) of the records -8..-1 before the creature table ([-1]: -1).
     int32_t hitPointsBefore[8] = {};
+    // The exe the tables came from (kept open by the loader's owner) and the two spell bonus tables' addresses:
+    // getHeroSpellBonus indexes them by a creature level unchecked (SpellBonusAt).
+    const res::ExeImage* exe = nullptr;
+    uint32_t spellBonusAVa = 0, spellBonusBVa = 0;
 };
+// hero::getHeroSpellBonus GOG 0x4e5ff0's `mov eax,[level*4+table]` (spellBonusA / spellBonusB, no range check): levels
+// 0..6 from the table; another level reads the exe's word at that address when it lies in a section the program never
+// writes (.text, .rdata: the words after the tables, QR-Q8-5); elsewhere (writable .data, outside the image: a fault
+// or memory the file does not hold) nullopt.
+std::optional<int32_t> SpellBonusAt(const CombatConstants& k, bool slayer, int32_t level);
 // t[mastery] as the original's unchecked int32 index reads it: masteries -128..127 read the exe window; further out
 // the original reads memory the window does not hold (nullopt). A hero's school level is 0..127.
 inline std::optional<int32_t> MasteryAt(const int32_t (&t)[256], int32_t mastery) {

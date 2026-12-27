@@ -92,6 +92,7 @@ struct Side {
     int32_t dialogReturn = 0;
     std::vector<std::string> log;
     std::vector<uint8_t> save;  // what saveGame writes
+    bool failGz = false;        // GF-NETSTUB-12: TGzFile's open fails (TOpenFailure)
     std::map<int32_t, std::string> handles;
     int32_t nextHandle = 3;
     uint32_t Time() {
@@ -122,6 +123,11 @@ public:
     Side& s;
     std::vector<std::string> texts;
     explicit Host(Side& side) : s(side) { texts.reserve(64); }
+    std::map<uint32_t, uint8_t> gameWrites;  // WriteGameBytes: game offset -> byte
+    bool WriteGameBytes(uint32_t offset, const uint8_t* bytes, size_t n) override {
+        for (size_t k = 0; k < n; ++k) gameWrites[offset + uint32_t(k)] = bytes[k];
+        return true;
+    }
     void L(const std::string& l) {
         s.log.push_back(l);
         if (std::getenv("H3_TRACE")) std::fprintf(stderr, "    %s: %s\n", &s == g_ref ? "ref" : "my", l.c_str());
@@ -207,6 +213,7 @@ public:
     }
     bool GzOpen(const char* name, const char* mode) override {
         L(std::string("gz ") + name + " " + mode);
+        if (s.failGz) return false;
         s.gzName = Key(name);
         if (mode[0] == 'w') s.files[s.gzName].clear();
         return true;
@@ -466,9 +473,20 @@ TEST(Diff_NetSaveTransfer) {
     Host host(mine);
     host.state = &s;
     std::mt19937 r(0x4cafd0);
-    int bad = 0, cases = 0, refused = 0, sends = 0, receives = 0, diffs = 0, failed = 0;
+    int bad = 0, cases = 0, refused = 0, sends = 0, receives = 0, diffs = 0, failed = 0, record127 = 0, ladder = 0,
+        zeroFaults = 0, shutDowns = 0;
+    // GF-IO-17: a broadcast's drop clears m_players[127], game +0x2bd68 (hero 36's backpack).
+    constexpr uint32_t kRecord127 = st::kGamePlayers + 127 * st::kPlayerSize;
+    const std::vector<uint8_t> record127Saved(game + kRecord127, game + kRecord127 + st::kPlayerSize);
+    // (its own generator: the cases' stream r stays the one the size ladder was verified with - drawn from r, the
+    // shifted cases reached the image's CDiffFile::apply fault at GOG 0x490f60)
+    std::mt19937 r127(0x2bd68);
     for (int c = 0; c < test::Cases(400) && bad < 8; ++c) {
         ref = Side{}, mine = Side{};
+        host.gameWrites.clear();
+        std::vector<uint8_t> past(game + kRecord127, game + kRecord127 + st::kPlayerSize);
+        for (uint8_t& b : past) b = uint8_t(r127());
+        std::memcpy(game + kRecord127, past.data(), past.size());
         const bool transmit = r() % 2 != 0;
         // The players and globals.
         for (int p = 0; p < 8; ++p) {
@@ -501,10 +519,31 @@ TEST(Diff_NetSaveTransfer) {
         std::memcpy(config + 0xb2, s.scFile, 13);
         std::memcpy(config + 0x98, s.rcFile, 13);
         // The files and the save.
-        std::vector<uint8_t> save(size_t(Between(r, 1, 6000)));
+        // GF-NET-10: every fourth case a size of the ladder (0, 1, 0x1ff, the block's payload -1 / = / +1, two blocks,
+        // a large save - 3 MB with H3_FULL); the rest 1..6000.
+        static const size_t kLadder[] = {0,
+                                         1,
+                                         0x1ff,
+                                         size_t(kTransmitPayload) - 1,
+                                         size_t(kTransmitPayload),
+                                         size_t(kTransmitPayload) + 1,
+                                         2 * size_t(kTransmitPayload),
+                                         2 * size_t(kTransmitPayload) + 1,
+                                         0};
+        size_t saveSize = size_t(Between(r, 1, 6000));
+        bool large = false;
+        if (c % 4 == 3) {
+            const size_t k = size_t(c / 4) % (sizeof kLadder / sizeof kLadder[0]);
+            // (the large save is sent only: the receive script's clock steps and messages are made for a few
+            // blocks - over 3000 the image's CDiffFile::apply GOG 0x490f60 ran past its buffers and faulted)
+            large = transmit && k + 1 == sizeof kLadder / sizeof kLadder[0];
+            saveSize = large ? (test::Full() ? 3u << 20 : 96u << 10) : kLadder[k];
+            ++ladder;
+        }
+        std::vector<uint8_t> save(saveSize);
         for (auto& b : save) b = uint8_t(r() % 7);
         std::vector<uint8_t> orig = save;
-        for (int k = Between(r, 0, 30); k > 0; --k) orig[r() % orig.size()] = uint8_t(r());
+        for (int k = Between(r, 0, 30); k > 0 && !orig.empty(); --k) orig[r() % orig.size()] = uint8_t(r());
         if (r() % 3 == 0) orig.resize(size_t(Between(r, 1, 6000)), 3);
         const bool hasOrig = r() % 2 != 0;
         for (Side* sd : {&ref, &mine}) {
@@ -610,15 +649,11 @@ TEST(Diff_NetSaveTransfer) {
         if (trace)
             std::fprintf(stderr, "case %d %s size %u inGame %d toWho %d isDiff %d\n", c, transmit ? "transmit" : "receive",
                          unsigned(save.size()), int(inGame), toWho, int(isDiff));
-        int32_t refResult;
-        if (transmit)
-            refResult = ref::CallThis<int32_t>(st::kTransmit, static_cast<void*>(game), toWho, dead, int32_t(inGame),
-                                               int32_t(makeOrig));
-        else
-            refResult = ref::CallThis<int32_t>(st::kReceive, static_cast<void*>(game), fileSize, crc, fromWho,
-                                               int32_t(inGame), int32_t(isDiff));
-        // Ours.
-        if (trace) std::fprintf(stderr, "  image %d, ours\n", refResult);
+        // Ours runs first; where it refuses, the image is not run. GF-NET-10: an empty payload makes the image's
+        // transmitSaveGame divide by zero (`totalBlocks % fileSize`, GOG 0x4cb375). FULL-CRASH-16: a receive whose
+        // end message never came (diffSize 0) has the image's CDiffFile::apply (GOG 0x490f60) read the header of an
+        // empty block - heap bytes earlier tests left: in one worker's order it ran past its buffers and faulted.
+        const bool emptySend = transmit && save.empty();
         const std::optional<int32_t> ours =
             transmit ? TransmitSaveGame(s, host, host, w, toWho, dead, inGame, makeOrig)
                      : ReceiveSaveGame(s, host, host, fileSize, crc, fromWho, uint8_t(inGame), isDiff);
@@ -626,11 +661,35 @@ TEST(Diff_NetSaveTransfer) {
         (transmit ? sends : receives)++;
         if (!ours) {
             ++refused;
-            if (trace) std::fprintf(stderr, "  refused (image %d): %s\n", refResult, mine.log.empty() ? "" : mine.log.back().c_str());
+            zeroFaults += emptySend;
+            if (trace) std::fprintf(stderr, "  ours refused: %s\n", mine.log.empty() ? "" : mine.log.back().c_str());
             continue;
         }
+        int32_t refResult;
+        if (transmit)
+            refResult = ref::CallThis<int32_t>(st::kTransmit, static_cast<void*>(game), toWho, dead, int32_t(inGame),
+                                               int32_t(makeOrig));
+        else
+            refResult = ref::CallThis<int32_t>(st::kReceive, static_cast<void*>(game), fileSize, crc, fromWho,
+                                               int32_t(inGame), int32_t(isDiff));
+        if (trace) std::fprintf(stderr, "  image %d, ours %d\n", refResult, *ours);
         failed += *ours == 0;
         std::string d;
+        // GF-NETSTUB-12: the original's shutDown exits the process (the stand's trap returns, and the image runs on);
+        // ours stops there: the calls compare up to it, and nothing after it counts.
+        const auto refShut = std::find(ref.log.begin(), ref.log.end(), "shut_down");
+        if (refShut != ref.log.end()) {
+            ++shutDowns;
+            ref.log.erase(refShut + 1, ref.log.end());
+            const auto myShut = std::find(mine.log.begin(), mine.log.end(), "shut_down");
+            if (myShut == mine.log.end()) d += "no shutDown ";
+            else mine.log.erase(myShut + 1, mine.log.end());
+            if (ref.log != mine.log) d += "calls before shutDown ";
+            if (*ours != 0) d += "a result after shutDown ";
+            if (!d.empty() && bad++ < 8)
+                test::Fail(__FILE__, __LINE__, "case " + N(c) + (transmit ? " transmit" : " receive") + ": " + d);
+            continue;
+        }
         if (refResult != *ours) d += "result " + N(refResult) + " vs " + N(*ours) + " ";
         // A diff (transmitSaveGame in a game with data\\orig.dat): its headers' padding bytes are the image's stack
         // garbage (h3/net/save_diff), so the file's bytes, its CRC in the init message and the blocks differ: the
@@ -661,6 +720,15 @@ TEST(Diff_NetSaveTransfer) {
             if (std::memcmp(game + st::kGamePlayers + st::kPlayerSize * p, s.Player(p), kPlayerRecordSize))
                 d += "player " + N(p) + " ";
         if (At<uint8_t>(st::kPlayerDrop) != s.playerDrop) d += "g_playerDrop ";
+        {
+            std::vector<uint8_t> expected = past;
+            for (const auto& [at, v] : host.gameWrites) {
+                if (at < kRecord127 || at >= kRecord127 + st::kPlayerSize) d += "a write past record 127 ";
+                else expected[at - kRecord127] = v;
+            }
+            record127 += !host.gameWrites.empty();
+            if (std::memcmp(game + kRecord127, expected.data(), expected.size())) d += "record 127 ";
+        }
         if (int32_t(herotest::U32At(sound + 0x84)) != s.playSounds) d += "playSounds ";
         if (At<int32_t>(st::kMonthType) != s.monthType || At<int32_t>(st::kMonthTypeExtra) != s.monthTypeExtra ||
             At<int32_t>(st::kWeekType) != s.weekType || At<int32_t>(st::kWeekTypeExtra) != s.weekTypeExtra)
@@ -669,10 +737,28 @@ TEST(Diff_NetSaveTransfer) {
             test::Fail(__FILE__, __LINE__, "case " + N(c) + (transmit ? " transmit" : " receive") + ": " + d);
     }
     for (auto [a, v] : saved) At<uint32_t>(a) = v;
+    std::memcpy(game + kRecord127, record127Saved.data(), record127Saved.size());
     std::memcpy(config + 0xb2, savedSc, 13);
     std::memcpy(config + 0x98, savedRc, 13);
-    std::printf("  %d transfers (%d sent, %d received, %d diffs, %d failed), %d refused\n", cases, sends, receives, diffs,
-                failed, refused);
+    std::printf("  %d transfers (%d sent, %d received, %d diffs, %d failed, %d of the size ladder), %d refused (%d empty "
+                "sends: the image divides by zero); %d cleared record 127; %d shut down\n", cases, sends, receives, diffs,
+                failed, ladder, refused, zeroFaults, record127, shutDowns);
+    // GF-NETSTUB-12: transmitSaveGame's TOpenFailure for the diff (game.cpp:8647: fileError(diff), shutDown, which
+    // exits): ours writes the file error, shuts down and stops - no transfer, the pause ended. (The image's catch funclet
+    // runs only for a C++ throw from TGzFile's constructor: ours alone.)
+    {
+        mine = Side{};
+        mine.save = std::vector<uint8_t>(3000, 5);
+        mine.files["data\\orig.dat"] = std::vector<uint8_t>(3000, 4);
+        mine.failGz = true;
+        SaveTransferWorld w;
+        const std::optional<int32_t> r0 = TransmitSaveGame(s, host, host, w, 1, 0, true, false);
+        CHECK(r0 && *r0 == 0);
+        const auto shut = std::find(mine.log.begin(), mine.log.end(), "shut_down");
+        CHECK(shut != mine.log.end() && shut != mine.log.begin() && (shut - 1)->rfind("file_error", 0) == 0);
+        CHECK(!mine.log.empty() && mine.log.back() == "~pause");
+        for (const std::string& l : mine.log) CHECK(l.rfind("transmit", 0) != 0 && l.rfind("crt_open", 0) != 0);
+    }
     CHECK(sends > 0 && receives > 0);
     CHECK_EQ(bad, 0);
 }

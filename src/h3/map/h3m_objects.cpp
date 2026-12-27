@@ -1,11 +1,17 @@
 #include "h3/map/h3m_objects.h"
+#include "h3/mod/hd_sod.h"
 
 #include <cstdio>
 
 #include "h3/game/adventure_data.h"
+#include "h3/game/hero_level.h"
+#include "h3/game/town_past.h"
+#include "h3/game/town_state.h"
 #include "h3/map/h3m_heroes.h"
 #include "h3/map/h3m_towns.h"
 #include "h3/map/map_ids.h"
+#include "h3/mod/sodsp_blob.h"
+#include "h3/mod/sodsp_map.h"
 
 namespace h3::map {
 
@@ -26,8 +32,8 @@ constexpr int kDwellingCreatureSlots = 4;    // Dwelling::creatures / counts
 constexpr int kEntranceFlag = 0x1000;        // MapCell::flags bit 12: the object's entrance (trigger) cell
 constexpr int kEntranceBit = 12;
 constexpr size_t kMaxTreasures = 4000;       // TreasureData records the game keeps (the index has 12 bits)
-constexpr size_t kMaxMonsterMessages = 4000;
-constexpr size_t kMaxBlackBoxes = 400;       // Pandora's boxes and events
+// The monster messages (4000) and Pandora's boxes / events (400) the game keeps: mod::MapReaderLimits() (SoD_SP's
+// direct writes raise them).
 constexpr size_t kMaxBoats = 64;
 // The monster's disposition byte (H3API eDisposition).
 constexpr int kDispositionCompliant = 0, kDispositionFriendly = 1, kDispositionAggressive = 2,
@@ -58,10 +64,10 @@ constexpr int kMonsterCountMask = 0xFFF;
 constexpr uint32_t kMonsterCountKeep = 0xFFFFF000u;
 constexpr int kMonsterDispositionMask = 0x1F, kMonsterDispositionShift = 12;
 constexpr uint32_t kMonsterDispositionKeep = 0xFFFE0FFFu;
-constexpr int kMonsterMessageMask = 0xFF, kMonsterMessageShift = 19;
+constexpr int kMonsterMessageShift = 19;  // the index's mask: mod::MapReaderLimits() (0xff, SoD_SP 0xfff)
 constexpr uint32_t kMonsterMessageKeep = 0xF807FFFFu, kMonsterHasMessage = 0x80000000u;
 constexpr int kMonsterNeverFleesBit = 17, kMonsterNoGrowBit = 18;
-constexpr uint32_t kMonsterNoGrowKeep = 0x87FBFFFFu;  // also clears bits 27..30
+// The "does not grow" store's keep mask (0x87fbffff: also clears bits 27..30): mod::MapReaderLimits().
 // Scholars: bits 0..2 bonus type, 3..5 primary skill, 6..12 secondary skill, 13..22 spell.
 constexpr uint32_t kScholarTypeMaskU = 7u;
 constexpr int kScholarTypeMask = 7, kScholarTypeBits = 3;
@@ -120,7 +126,8 @@ int ReadTreasure(MapFile& f, Treasure& t, int32_t version) {
 // The common start of readArtifactData 0x4ff770, readSpellScrollData 0x4ff940 and readResourceData 0x4ffb20: setup
 // := 0; "has message and guards"; a TreasureData is appended while there are fewer than 4000, and bit 31 plus bits
 // 19..30 of setup then hold its index. 1 (appended), 0 (no data, or the list is full), −1.
-int ReadTreasurePrefix(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
+// sodSpMarker: the object is SoD_SP's map maker's marker (readResourceData's LoHook 0x4ffbdd, before the count test).
+int ReadTreasurePrefix(MapFile& f, MapObject& o, MapObjects& s, int32_t version, bool sodSpMarker = false) {
     const size_t count = s.treasures.size();
     o.setup = 0;
     uint8_t has = 0;
@@ -130,6 +137,11 @@ int ReadTreasurePrefix(MapFile& f, MapObject& o, MapObjects& s, int32_t version)
     const int r = ReadTreasure(f, t, version);
     if (r == kNotReproduced) return r;
     if (r != 0) return -1;
+    if (sodSpMarker) {
+        const mod::SodSpBlobTake take = mod::SodSpTakeMapBlob(t.message);
+        if (take == mod::SodSpBlobTake::Undefined) return kNotReproduced;
+        if (take == mod::SodSpBlobTake::Taken) return 0;  // the JGE taken: no TreasureData
+    }
     if (count >= kMaxTreasures) return 0;
     s.treasures.push_back(std::move(t));
     o.setup = (o.setup & kTreasureKeep) | kTreasureHasData | uint32_t(count & kTreasureIndexMask) << kTreasureIndexShift;
@@ -150,8 +162,9 @@ int ReadSpellScroll(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
     return Short(f.Read(pad, 3), 3) ? -1 : 0;
 }
 
-int ReadResource(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
-    const int r = ReadTreasurePrefix(f, o, s, version);
+
+int ReadResource(MapFile& f, MapObject& o, MapObjects& s, int32_t version, bool sodSpMarker) {
+    const int r = ReadTreasurePrefix(f, o, s, version, sodSpMarker);
     if (r < 0) return r;
     uint32_t amount = 0;
     if (Short(f.Read(&amount, 4), 4)) return -1;
@@ -161,7 +174,8 @@ int ReadResource(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
 }
 
 // A count byte (signed) for one of the box's vectors: 0 clears it, a positive count resizes it (the elements are then
-// overwritten by the reads), a negative one asks for about 4e9 elements (length_error in the original).
+// overwritten by the reads), a negative one asks for about 4e9 elements: VC6's resize has no length_error, the
+// count wraps to operator new(0) and the fill writes past the block (an access violation in the original).
 template <class T>
 bool ResizeForCount(std::vector<T>& v, int8_t n) {
     if (n < 0) return false;
@@ -169,10 +183,28 @@ bool ResizeForCount(std::vector<T>& v, int8_t n) {
     return true;
 }
 
+// The caller's stack frame past its temporary BlackBoxData (0xe4 bytes) that the stack loop of readBlackBox writes into
+// for 8 and more creatures (GF-IO13-B4): stack k's type goes to m_armies[k] (box+0xac+4k), its count to m_numTroops[k]
+// (box+0xc8+4k). For k = 7..13 the type lands on m_numTroops[k-7] (counts[k-7]); the count of k = 7.. on the caller's
+// frame: `stacks` of them (k < 7 + stacks) land on slots the caller never reads again or reads only after writing them,
+// the one at `indexStack` on the caller's box-count local (the box index the object gets and the 400-box test), the
+// next on the frame's SEH record (not reproduced).
+struct BlackBoxFrame {
+    int maxStacks = game::kArmySlotCount;  // more is not reproduced
+    int indexStack = -1;                   // the stack whose count overwrites the box count local
+};
+// readBlackBoxData GOG 0x4ffbf0 (box at EBP-0xfc): +0xe4 the saved `this` (EBP-0x18, dead after the call), +0xe8
+// EBP-0x14 (unused), +0xec the box count (EBP-0x10), +0xf0 the SEH record's next pointer (EBP-0xc).
+constexpr BlackBoxFrame kPandoraFrame{10, 9};
+// readEventData GOG 0x5008b0 (box at EBP-0x104): +0xe4 the 4-byte padding buffer (EBP-0x20, read into before use),
+// +0xe8 the saved `this` (EBP-0x1c, dead), +0xec EBP-0x18 (unused), +0xf0 the box count (EBP-0x14), +0xf4 the flag
+// byte buffer (EBP-0x10: a 1-byte read before each use of its low byte), +0xf8 the SEH record (EBP-0xc).
+constexpr BlackBoxFrame kEventFrame{12, 10};
+
 // NewfullMap::readBlackBox GOG 0x4ff6b0 (ENG 0x4ffd00, RUS 0x4ffa20): 0 or -1.
-// kNotReproduced: a negative vector count, or more than 7 creatures, where the original writes past the army into its
-// caller's stack frame.
-int ReadBlackBox(MapFile& f, BlackBox& b, int32_t version) {
+// kNotReproduced: a negative vector count, or more creatures than `frame` holds (the stack loop's writes past the army
+// into the caller's frame, see BlackBoxFrame). boxIndex: the caller's box count local, overwritten by frame.indexStack.
+int ReadBlackBox(MapFile& f, BlackBox& b, int32_t version, const BlackBoxFrame& frame, int32_t& boxIndex) {
     uint8_t u8 = 0;
     if (Short(f.Read(&u8, 1), 1)) return -1;
     b.hasTreasure = u8 != 0;
@@ -228,20 +260,25 @@ int ReadBlackBox(MapFile& f, BlackBox& b, int32_t version) {
     if (Short(f.Read(&u8, 1), 1)) return -1;
     const int n = int8_t(u8);
     b.creatures = Army{};  // armyGroup::initialize
-    if (n > game::kArmySlotCount) return kNotReproduced;
+    if (n > frame.maxStacks) return kNotReproduced;
+    constexpr int kSlots = game::kArmySlotCount;
     for (int k = 0; k < n; ++k) {
+        int32_t type;
         if (version == kVersionRoE) {
-            int8_t type = 0;
-            f.Read(&type, 1);  // not checked
-            b.creatures.types[k] = type;
+            int8_t v = 0;
+            f.Read(&v, 1);  // not checked
+            type = v;
         } else {
-            int16_t type = 0;
-            f.Read(&type, 2);  // not checked
-            b.creatures.types[k] = type;
+            int16_t v = 0;
+            f.Read(&v, 2);  // not checked
+            type = v;
         }
+        if (k < kSlots) b.creatures.types[k] = type;
+        else b.creatures.counts[k - kSlots] = type;  // m_armies[k] is m_numTroops[k - 7]
         int16_t count = 0;
         if (Short(f.Read(&count, 2), 2)) return -1;
-        b.creatures.counts[k] = count;
+        if (k < kSlots) b.creatures.counts[k] = count;
+        else if (k == frame.indexStack) boxIndex = count;  // MOVSX into the box count local
     }
     uint8_t pad[8];
     return Short(f.Read(pad, 8), 8) ? -1 : 0;
@@ -250,13 +287,13 @@ int ReadBlackBox(MapFile& f, BlackBox& b, int32_t version) {
 // readBlackBoxData 0x500240 (0x4fff60), Pandora's box: setup bits 0..9 = the box's index while there are fewer than
 // 400 boxes; otherwise setup stays 0 (the first box).
 int ReadPandora(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
-    const size_t count = s.blackBoxes.size();
+    int32_t count = int32_t(s.blackBoxes.size());  // [EBP-0x10]: (end - begin) / 0xe4
     o.setup = 0;
     BlackBox b;
-    const int r = ReadBlackBox(f, b, version);
+    const int r = ReadBlackBox(f, b, version, kPandoraFrame, count);
     if (r == kNotReproduced) return r;
     if (r != 0) return -1;
-    if (count < kMaxBlackBoxes) {
+    if (count < mod::MapReaderLimits().blackBoxes) {  // JGE: signed
         s.blackBoxes.push_back(std::move(b));
         o.setup = (o.setup & ~uint32_t(kBoxIndexMask)) | uint32_t(count & kBoxIndexMask);
     }
@@ -265,10 +302,10 @@ int ReadPandora(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
 
 // readEventData 0x500f00 (0x500c20): the box, then players (bits 10..17), "for AI" (bit 18), "once only" (bit 19).
 int ReadEvent(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
-    const size_t count = s.blackBoxes.size();
+    int32_t count = int32_t(s.blackBoxes.size());  // [EBP-0x14]
     o.setup = 0;
     BlackBox b;
-    const int r = ReadBlackBox(f, b, version);
+    const int r = ReadBlackBox(f, b, version, kEventFrame, count);
     if (r == kNotReproduced) return r;
     if (r != 0) return -1;
     uint8_t u8 = 0;
@@ -278,7 +315,7 @@ int ReadEvent(MapFile& f, MapObject& o, MapObjects& s, int32_t version) {
     o.setup = (o.setup & kEventForAiKeep) | uint32_t(u8 & 1) << kEventForAiBit;
     if (Short(f.Read(&u8, 1), 1)) return -1;
     o.setup = (o.setup & kEventOnceKeep) | uint32_t(u8 & 1) << kEventOnceBit;
-    if (count < kMaxBlackBoxes) {
+    if (count < mod::MapReaderLimits().blackBoxes) {
         s.blackBoxes.push_back(std::move(b));
         o.setup = (o.setup & ~uint32_t(kBoxIndexMask)) | uint32_t(count & kBoxIndexMask);
     }
@@ -311,11 +348,18 @@ int InitDwelling(Dwelling& d, int32_t owner, const ObjectReadContext& ctx) {
     d.guards = Army{};
     const int sub = int8_t(d.subtype);
     if (d.type == kGenerator1) {
-        if (sub < 0 || sub >= game::kDwellingSubtypeCount) return kNotReproduced;  // reads past the table
-        d.creatures[0] = game::kDwellingCreatures[sub];
+        const std::optional<int32_t> creature = game::Generator1CreatureAt(ctx.tables, sub);  // movsx byte
+        if (!creature) return kNotReproduced;
+        d.creatures[0] = *creature;
     } else {
-        if (sub < 0 || sub >= game::kDwelling4SubtypeCount) return kNotReproduced;
-        for (int k = 0; k < kDwellingCreatureSlots; ++k) d.creatures[k] = game::kDwelling4Creatures[sub][k];
+        if (sub >= 0 && sub < game::kDwelling4SubtypeCount) {
+            for (int k = 0; k < kDwellingCreatureSlots; ++k) d.creatures[k] = game::kDwelling4Creatures[sub][k];
+        } else {
+            // The signed byte past the 2 rows: the .data around the table (ADV-F33).
+            const std::optional<std::array<int32_t, 4>> past = game::Generator4CreaturesPast(sub);
+            if (!past) return kNotReproduced;
+            for (int k = 0; k < kDwellingCreatureSlots; ++k) d.creatures[k] = (*past)[size_t(k)];
+        }
     }
     d.unknown58 = 0xFF;
     d.owner = 0xFF;
@@ -323,8 +367,13 @@ int InitDwelling(Dwelling& d, int32_t owner, const ObjectReadContext& ctx) {
     for (int k = 0; k < kDwellingCreatureSlots; ++k) {
         const int32_t c = d.creatures[k];
         if (c == -1) continue;
-        if (c < 0 || size_t(c) >= ctx.creatures->size()) return kNotReproduced;
-        const game::CreatureInfo& ci = (*ctx.creatures)[size_t(c)];
+        // generator::grow 0x4b8a60: akCreatureTypeTraits[c] unchecked (its grow word and level).
+        std::optional<game::CreatureInfo> past;
+        if (c < 0 || size_t(c) >= ctx.creatures->size()) {
+            if (ctx.tables) past = game::CreatureInfoAt(*ctx.tables, c);
+            if (!past) return kNotReproduced;
+        }
+        const game::CreatureInfo& ci = past ? *past : (*ctx.creatures)[size_t(c)];
         d.counts[k] = int16_t(ci.grow);
         if (ci.level >= 4) AddStack(d.guards, c, 3 * d.counts[k]);
     }
@@ -340,6 +389,7 @@ namespace {
 
 // readGeneratorData 0x4ff390 (0x4ff0b0): the owner read must return exactly 1 (−1 fails here).
 int ReadDwelling(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& ctx) {
+    // Inlined here: generator::generator GOG 0x4b8550 (Dwelling's initializers)
     Dwelling d;
     uint8_t owner = 0;
     if (f.Read(&owner, 1) != 1) return -1;
@@ -359,22 +409,42 @@ int ReadDwelling(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContex
     return 0;
 }
 
+}  // namespace
+
+// The saved location's sign-extended coordinates.
+void ObscuredXyz(const Boat& b, int32_t& cx, int32_t& cy, int32_t& cz) {
+    constexpr int kCoordShift = 32 - kPointCoordBits, kZShift = 32 - kPointZBits;  // sign extension
+    cx = int32_t(uint32_t(b.px & kPointCoordMask) << kCoordShift) >> kCoordShift;
+    cy = int32_t(uint32_t(b.py & kPointCoordMask) << kCoordShift) >> kCoordShift;
+    cz = int32_t(uint32_t(b.pz & kPointZMask) << kZShift) >> kZShift;
+}
+
+namespace {
+
 // The cell of a type_obscuring_object's position bitfields (x, y: signed 10 bits, z: signed 4 bits); nullptr outside the
 // cell array.
 MapCell* ObscuredCell(const Boat& b, MapBody& body) {
-    constexpr int kCoordShift = 32 - kPointCoordBits, kZShift = 32 - kPointZBits;  // sign extension
-    const int32_t cx = int32_t(uint32_t(b.px & kPointCoordMask) << kCoordShift) >> kCoordShift,
-                  cy = int32_t(uint32_t(b.py & kPointCoordMask) << kCoordShift) >> kCoordShift;
-    const int32_t cz = int32_t(uint32_t(b.pz & kPointZMask) << kZShift) >> kZShift;
+    int32_t cx, cy, cz;
+    ObscuredXyz(b, cx, cy, cz);
     const int64_t cell = (int64_t(cz) * body.size + cy) * body.size + cx;
     if (cell < 0 || cell >= int64_t(body.cells.size())) return nullptr;
     return &body.cells[size_t(cell)];
 }
 
+// game::getTown(id)->m_visitingHeroId (town +0x10) = value: false (not reproduced) without the towns (the loader), for
+// -1 (getTown's NULL) and for an id past the vector (the heap after it).
+bool SetTownVisiting(std::vector<game::TownState>* towns, uint32_t id, int32_t value) {
+    if (!towns || id >= towns->size()) return false;
+    (*towns)[id].visitingHero = value;
+    return true;
+}
+
 }  // namespace
 
-bool ObscureCell(Boat& b, int32_t type, uint32_t setup, MapBody& body) {
+bool ObscureCell(Boat& b, int32_t type, uint32_t setup, MapBody& body, std::vector<game::TownState>* towns) {
     if (b.obscuring) return true;
+    // HD.SoD's guard 0x4d7840 (the shorts as signed)
+    if (mod::HdCellOutside(int16_t(b.x), int16_t(b.y), int16_t(b.z), body)) return true;
     b.px = uint16_t(b.x & kPointCoordMask);
     b.py = uint16_t(b.y & kPointCoordMask);
     b.pz = uint8_t(b.z & kPointZMask);
@@ -387,18 +457,26 @@ bool ObscureCell(Boat& b, int32_t type, uint32_t setup, MapBody& body) {
     c->flags |= kEntranceFlag;
     c->objectType = type;
     c->setup = setup;
-    return !(b.cellObjectType == kTownObject && b.cellEntrance);  // writes into the town (or through NULL)
+    // getTown(m_extraInfo)->m_visitingHeroId = setup (0x4d769a..0x4d76c4): NULL for -1 faults, an id past the vector
+    // writes the heap (refused); a town of the vector gets the new object's data (BT-Q8-12).
+    if (b.cellObjectType == kTownObject && b.cellEntrance) return SetTownVisiting(towns, b.cellSetup, int32_t(setup));
+    return true;
 }
 
-bool RestoreCell(Boat& b, MapBody& body) {
+bool RestoreCell(Boat& b, MapBody& body, std::vector<game::TownState>* towns) {
     if (!b.obscuring) return true;
+    int32_t ox, oy, oz;
+    ObscuredXyz(b, ox, oy, oz);
+    if (mod::HdCellOutside(ox, oy, oz, body)) return true;  // HD.SoD's guard 0x4d7950
     MapCell* c = ObscuredCell(b, body);
     if (!c) return false;
     b.obscuring = 0;
     c->objectType = b.cellObjectType;
     c->flags = uint16_t((c->flags & (0xFFFF & ~kEntranceFlag)) | (b.cellEntrance & 1) << kEntranceBit);
     c->setup = b.cellSetup;
-    return !(b.cellObjectType == kTownObject && b.cellEntrance);  // −1 into the town (or through NULL)
+    // getTown(m_extraInfo)->m_visitingHeroId = -1 (0x4d7787..): as in ObscureCell.
+    if (b.cellObjectType == kTownObject && b.cellEntrance) return SetTownVisiting(towns, b.cellSetup, -1);
+    return true;
 }
 
 namespace {
@@ -484,16 +562,16 @@ int ReadMonster(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext
             f.Read(&art, 2);  // not checked
             m.artifact = art;
         }
-        if (count < kMaxMonsterMessages) {
+        if (count < mod::MapReaderLimits().monsterMessages) {
             s.monsterMessages.push_back(std::move(m));
             o.setup = (o.setup & kMonsterMessageKeep) | kMonsterHasMessage |
-                      uint32_t(count & kMonsterMessageMask) << kMonsterMessageShift;
+                      uint32_t(count & mod::MapReaderLimits().monsterMessageMask) << kMonsterMessageShift;
         }
     }
     if (Short(f.Read(&b, 1), 1)) return -1;
     o.setup = (o.setup & ~(1u << kMonsterNeverFleesBit)) | uint32_t(b & 1) << kMonsterNeverFleesBit;
     if (Short(f.Read(&b, 1), 1)) return -1;
-    o.setup = (o.setup & kMonsterNoGrowKeep) | uint32_t(b & 1) << kMonsterNoGrowBit;
+    o.setup = (o.setup & mod::MapReaderLimits().monsterNoGrowKeep) | uint32_t(b & 1) << kMonsterNoGrowBit;
     uint8_t pad[2];
     if (Short(f.Read(pad, 2), 2)) return -1;
     RecordMonsterIdentifier(s, id, o.x, o.y, uint8_t(o.z & kPointZMask));
@@ -728,7 +806,9 @@ int ReadMapObject(MapFile& file, MapObject& o, uint32_t index, MapObjects& s, co
     case Raw(O::RandomMajorArt):
     case Raw(O::RandomRelicArt): r = ReadArtifact(f, o, s, ctx.version); break;
     case Raw(O::SpellScroll): r = ReadSpellScroll(f, o, s, ctx.version); break;
-    case Raw(O::RandomResource): case Raw(O::Resource): r = ReadResource(f, o, s, ctx.version); break;
+    case Raw(O::RandomResource): case Raw(O::Resource):
+        r = ReadResource(f, o, s, ctx.version, SodSpBlobMarker(o, t, ctx.mapWidth));
+        break;
     case Raw(O::Monster):
     case Raw(O::RandomMonster):
     case Raw(O::RandomMonsterL1):
@@ -773,7 +853,7 @@ int ReadMapObject(MapFile& file, MapObject& o, uint32_t index, MapObjects& s, co
     }
     case Raw(O::WitchHut):  // RoE: every skill except Leadership and Necromancy
         if (ctx.version == kVersionRoE) {
-            o.setup = kRoeWitchHutSkills;
+            o.setup = mod::HdMapRules() ? mod::kHdWitchHutSkills : kRoeWitchHutSkills;
         } else {
             uint32_t v = 0;
             f.Read(&v, 4);  // not checked
@@ -799,8 +879,11 @@ int ReadMapObject(MapFile& file, MapObject& o, uint32_t index, MapObjects& s, co
     case Raw(O::PandorasBox): r = ReadPandora(f, o, s, ctx.version); break;
     case Raw(O::Event): r = ReadEvent(f, o, s, ctx.version); break;
     case Raw(O::CreatureGenerator1): case Raw(O::CreatureGenerator4): r = ReadDwelling(f, o, s, ctx); break;
+    // covers: CObject::findTrigger GOG 0x4fec30 via ReadBoat -> FindTrigger
     case Raw(O::Boat): r = ReadBoat(o, s, ctx); break;
     case Raw(O::RandomTown): case Raw(O::Town): r = ReadTown(f, o, s, ctx); break;
+    // Inlined here: TSeerHut::TSeerHut GOG 0x573580 (ReadSeerHutObject's SeerHut, its initializers)
+    // Inlined here: TQuestGuard::TQuestGuard GOG 0x572b50 (ReadQuestGuardObject's QuestGuard, its initializers)
     case Raw(O::SeerHut): r = ReadSeerHutObject(f, o, s, ctx); break;
     case Raw(O::QuestGuard): r = ReadQuestGuardObject(f, o, s, ctx); break;
     case Raw(O::Hero): case Raw(O::Prison): case Raw(O::RandomHero): r = ReadHeroObject(f, o, t, ctx); break;
@@ -809,6 +892,15 @@ int ReadMapObject(MapFile& file, MapObject& o, uint32_t index, MapObjects& s, co
     if (r == kNotReproduced || f.error) return kNotReproduced;
     return 1;  // the reader's own result is ignored
 }
+
+// GF-IO13-B6: readMapObjects resizes its vectors to the file's counts (VC6 vector::insert: n * 0x44 template bytes,
+// n * 0xC object bytes, no overflow or NULL check). A block the 32-bit image's heap gives is read (a short file then
+// fails at the first short read, the vector already resized); past kHostBlockLimit (map_ids.h) the allocation fails
+// or not with the heap and a count whose size wraps (0x80000000 x 0xC) writes past a small block: refused as
+// host-dependent.
+namespace {
+constexpr uint64_t kImageTemplateSize = 0x44, kImageObjectSize = 0xC;
+}  // namespace
 
 int ReadMapObjects(MapFile& f, MapObjects& s, MapObjectsReadContext& ctx) {
     auto progress = [&]() {
@@ -819,6 +911,7 @@ int ReadMapObjects(MapFile& f, MapObjects& s, MapObjectsReadContext& ctx) {
     int r = f.Read(&n, 4);
     if (Short(r, 4)) return -1;
     if (r < 0) return kNotReproduced;  // −1 passes the check; the count is then stack garbage
+    if (!HostAllocates(n, kImageTemplateSize)) return kNotReproduced;
     s.templates.resize(n, ObjectTemplate{});  // existing entries stay; new ones copy the prototype
     for (uint32_t i = 0; i < n; ++i) {
         r = ReadObjectTemplate(f, s.templates[i], ctx.templates);
@@ -827,7 +920,7 @@ int ReadMapObjects(MapFile& f, MapObjects& s, MapObjectsReadContext& ctx) {
         if (i == n / 2) progress();
         if (r == kTemplateNoMask) s.noMaskTemplates.push_back(int32_t(i));
     }
-    if (ctx.rebuildIndex) ctx.rebuildIndex();
+    if (ctx.rebuildIndex && !ctx.rebuildIndex()) return kNotReproduced;
     progress();
 
     // Template DEFs: the old pointers are released only after the new ones are loaded (shared DEFs stay cached).
@@ -848,6 +941,7 @@ int ReadMapObjects(MapFile& f, MapObjects& s, MapObjectsReadContext& ctx) {
     r = f.Read(&count, 4);
     if (Short(r, 4)) return -1;
     if (r < 0) return kNotReproduced;
+    if (!HostAllocates(count, kImageObjectSize)) return kNotReproduced;
     MapObject proto;
     proto.random = uint8_t(ctx.objects.rng->Range(0, 255));
     s.objects.resize(count, proto);
@@ -872,6 +966,13 @@ int ReadMapObjects(MapFile& f, MapObjects& s, MapObjectsReadContext& ctx) {
     }
     progress();
     return 1;
+}
+
+// SoD_SP's LoHook 0x4ffbdd (handler 0x1001a990): the marker test.
+bool SodSpBlobMarker(const MapObject& o, const ObjectTemplate& t, int32_t mapWidth) {
+    return mod::SodSpLoaded() && int32_t(o.x) == mapWidth && o.y == 0 && o.z == 0 && t.type == 0x4c &&
+           t.subtype == 13 && t.width == 2 && t.height == 2 && t.passability == 0x00007f3fffffffffull &&
+           t.defName.size() == 12 && _stricmp(t.defName.c_str(), "AVWdwrx0.def") == 0;
 }
 
 }  // namespace h3::map

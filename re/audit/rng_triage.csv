@@ -1,0 +1,8 @@
+key,verdict,note
+0x00466776,ok,one CALL for both arms: random(10 16) for a fortified Stronghold else random(5 12); the asm scan sees the last arm's registers
+0x004c1afa,ok,one CALL for both arms: random(5 10) for wood/ore/gold else random(3 6)
+0x004f09e5,ok,normalDialogHandler's rand() % 2 for a choice box's default answer: App::NormalDialogHandler draws state.game.rng.Next() % 2 (fixed RNG-F2; was std::rand)
+0x004f0a23,ok,the same as 0x4f09e5 (the optional-choice arm; one tagged call answers both copies of exitNormalDialog)
+0x004f7c40,ok,appWndProc's WM_CREATE srand(timeGetTime()): App::Run seeds state.game.rng after earlySetup for a game window (--seed N fixes it; headless stays at holdrand 1) (fixed RNG-F1)
+"src/h3/adv/puzzle.cpp|AiAttemptPuzzleGuess|seed,",ok,getPuzzleOrigin (0x4ceaef) written out again in the AI's guess; PuzzleOrigin answers the sites
+"src/h3/adv/puzzle.cpp|AiAttemptPuzzleGuess|-2,2",ok,getPuzzleOrigin's random(-2 2) (0x4ceafe 0x4ceb26) written out again

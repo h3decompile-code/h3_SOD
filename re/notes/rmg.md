@@ -77,8 +77,17 @@ compared step by step from the same `srand` seed.
 - `createRiverToJoin`/`createRiverToOutlet` test the last inspected cell, not the reached target; the outlet search
   marks that cell an outlet and paints from it.
 - The description is a 500-byte buffer: with many human seats and town choices sprintf/strcat overflow it into the
-  following locals, which are cleared afterwards (harmless in the game); the town choice text names the town of the
-  player's index (`g_rmgTownNames[player]`), not the chosen town.
+  following locals; the town choice text names the town of the player's index (`g_rmgTownNames[player]`), not the
+  chosen town. The frame (RMG-04a, from the asm): description at `[ebp-0x324]`, then mainTowns `[ebp-0x130]` (96
+  bytes, cleared after the write), the hero flags' bytes `[ebp-0xd0]` (31 bytes, cleared before use), legalAlignments
+  `[ebp-0xb0]` (cleared after), a bit vector `[ebp-0x90]` (constructed later), `[ebp-0x88..-0x78]` (zeroed before
+  use), mapName's std::string `[ebp-0x74]` (allocator byte, `_Ptr` at `-0x70`, `_Len`, `_Res`; live until the inlined
+  destructor at 0x54aa9a reads `_Ptr` and decrements `_Ptr[-1]`), then the strcat loop's counters (`-0x2c`, `-0x24`
+  this, `-0x10`), the SEH record and the return address. So a description of up to 691 characters is harmless; from
+  692 on (a template name of roughly 160 to 520 characters, by the seats and town choices: rmg.txt does not limit it)
+  the NUL or the text lands in `_Ptr` and the destructor writes through it - ours refuses
+  (`Generator::WriteMapHeader`), and Diff_RmgCustomTemplates covers 501, 600, 690 and 691 against the image and the
+  refusal at 692 and 800.
 - writeMap writes the prototypes in use (reference count > 0) after `objectPrototypes[71][0]` (random monster) and
   `[124][0]` (hole), then the decoration objects, then the rest; a prototype's reference count drops when an object is
   deleted (the port keeps deleted objects and releases their counts).

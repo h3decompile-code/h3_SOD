@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "app/data_folder.h"
 #include "app/win.h"
 #include "h3/content/text.h"
 
@@ -17,7 +18,10 @@ std::string ExeFolder() {
 
 std::string FindLangFolder() {
     std::error_code ec;
-    std::vector<std::string> candidates = {h3::content::Utf8FromPath(h3::content::PathFromUtf8(ExeFolder()) / "lang")};
+    // H3SOD_Data\lang next to the exe (app/data_folder.h), else release-1's loose lang\, else the source tree's.
+    const std::filesystem::path exe = h3::content::PathFromUtf8(ExeFolder());
+    std::vector<std::string> candidates = {h3::content::Utf8FromPath(exe / kDataFolderName / "lang"),
+                                           h3::content::Utf8FromPath(exe / "lang")};
 #if defined(H3_SOURCE_LANG_DIR)
     candidates.push_back(H3_SOURCE_LANG_DIR);
 #endif
@@ -29,7 +33,7 @@ std::string FindLangFolder() {
 std::string ReadIniLanguage(const std::string& iniPath) {
     if (iniPath.empty()) return "";
     std::error_code ec;
-    const std::filesystem::path full = std::filesystem::absolute(h3::content::PathFromUtf8(iniPath), ec);
+    const std::filesystem::path full = std::filesystem::absolute(std::filesystem::path(iniPath), ec);
     if (ec || !std::filesystem::exists(full, ec)) return "";
     constexpr size_t kValueChars = 64;  // a language code or "auto"
     wchar_t buf[kValueChars] = {};
@@ -51,7 +55,7 @@ void InitTexts(const std::string& gameDir, const std::string& iniPath,
     if (log) store.SetLog(log);
     const std::string folder = FindLangFolder();
     if (folder.empty()) {
-        if (log) log("texts: no lang folder next to h3_game.exe (texts show their ids)");
+        if (log) log("texts: no H3SOD_Data\\lang folder next to h3_game.exe (texts show their ids)");
     } else {
         std::vector<std::string> errors;
         store.LoadFolder(kCoreOwner, folder, &errors);

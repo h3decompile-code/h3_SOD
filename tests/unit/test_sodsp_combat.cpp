@@ -98,3 +98,38 @@ TEST(SodSp_AiMagicMirror_Roll) {
     }
     mod::SodSpRandState() = 1;
 }
+
+// Block A5, QCoverflow (h3/mod/options.h): negative army values and quick-battle totals and attacks become the
+// handlers' constants with the option; the count guard of aiValueOfCombat acts in single player only; the zero-speed
+// guard needs only the pack.
+TEST(SodSp_QcOverflow_Helpers) {
+    {
+        OptionState s(false);
+        CHECK_EQ(mod::QcOverflowArmyValue(-5), -5);
+        CHECK_EQ(mod::QcOverflowTotal(int32_t(0x80000000u)), int32_t(0x80000000u));
+        CHECK_EQ(mod::QcOverflowAttack(10, -1), -1);
+        CHECK(!mod::QcOverflowKeepCounts());
+        CHECK(mod::ZeroSpeedDivisorGuard());  // loaded, no option
+    }
+    {
+        OptionState s(false, false);
+        CHECK(!mod::ZeroSpeedDivisorGuard());
+    }
+    {
+        OptionState s(false);
+        mod::Current().sodsp.qcOverflow = true;
+        CHECK_EQ(mod::QcOverflowArmyValue(0), 0);
+        CHECK_EQ(mod::QcOverflowArmyValue(0x7fffffff), 0x7fffffff);
+        CHECK_EQ(mod::QcOverflowArmyValue(-1), 0x7ffffe0b);
+        CHECK_EQ(mod::QcOverflowArmyValue(int32_t(0x80000000u)), 0x7ffffe0b);
+        CHECK_EQ(mod::QcOverflowTotal(-1), 0x7fffffff);
+        CHECK_EQ(mod::QcOverflowTotal(7), 7);
+        CHECK_EQ(mod::QcOverflowAttack(1, int32_t(0x80000000u)), 0x7fffffff);
+        CHECK_EQ(mod::QcOverflowAttack(0, -3), -3);   // the side's total must be above 0
+        CHECK_EQ(mod::QcOverflowAttack(-9, -3), -3);
+        CHECK(mod::QcOverflowKeepCounts());
+        mod::Multiplayer() = true;
+        CHECK(!mod::QcOverflowKeepCounts());
+        CHECK_EQ(mod::QcOverflowArmyValue(-1), 0x7ffffe0b);  // the others act in multiplayer too
+    }
+}

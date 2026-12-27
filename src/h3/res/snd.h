@@ -44,10 +44,15 @@ public:
     static constexpr int kSlots = 3;
     // loadSoundHeaders GOG 0x5984a0: game directory + data\heroes3.snd and (modes 1, 3) data\h3ab_ahd.snd. false - no
     // heroes3.snd, or (modes 1, 3) no h3ab_ahd.snd (the original shows a message box and does not start).
+    // not ported: getDriveArchivePath GOG 0x597d00 - the CD drive's heroes3.snd (platform: the disc's drive from the
+    // registry); the caller opens a disc archive with OpenDisc (h3_game has none).
     bool Open(const std::string& gameDir, int mode);
     // Slot 0: loadSoundHeaders' third archive, getDriveArchivePath's name with ".snd" (opened when the file exists;
     // h3_game has no disc, the diff tests open a crafted one).
     bool OpenDisc(const std::string& path) { return slots_[0].Open(path); }
+    // HD's stand-in for the disc, as VideoSet::DiscFallbackPath: <game>\_HD3_Data\CD Data\heroes3.snd (its CreateFileA
+    // hook, HD_SOD 0x010141a0, when the drive's file does not open); empty - none.
+    static std::string DiscFallbackPath(const std::string& gameDir);
     const SndArchive& Slot(int i) const { return slots_[i]; }
     // GetSoundFile GOG 0x55c130.
     bool Find(int mode, const char* name, std::vector<uint8_t>& out) const;

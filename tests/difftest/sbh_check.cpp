@@ -5,6 +5,12 @@
 // failure prints the allocation's index, the broken entry and the image's callers (by the frame chain) of the last
 // good and the failing check, then the checks stop. H3_SBH_FROM=<k> starts checking at allocation k (with n = 1
 // the exact allocation after which the heap broke is found by two runs).
+// The heap is also validated after every test: "[sbh check] after <test>" names the test that left it broken.
+// A broken heap fails the current test (order_bisect.py can then find what breaks it).
+// H3_SBH_WATCH=<hex address> with H3_SBH_WATCH_FROM=<k> (debugging): from allocation k on, a hardware breakpoint
+// (DR0) on writes to the dword at that address; each write by code outside the heap's own prints "[sbh watch]" with
+// the writer (the instruction after it), the value and the image's callers (the first 40). With the broken entry's
+// address from a run with H3_SBH_CHECK, and k its last good check, a deterministic run names the writer.
 #include <windows.h>
 #include <intrin.h>
 
@@ -13,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "test.h"
 
@@ -27,6 +34,10 @@ uint8_t g_bytes[5], g_jump[5];
 uint8_t* g_entry = nullptr;
 uint64_t g_calls = 0, g_from = 0, g_every = 1;
 bool g_failed = false;
+uint32_t g_watch = 0;
+uint64_t g_watchFrom = 0;
+int g_watchHits = 0;
+constexpr DWORD kArmWatch = 0xE0005742;  // raised once to set DR0/DR7 through the context
 char g_lastGood[512] = "";
 
 uint32_t Rd(uint32_t a) { return *reinterpret_cast<const uint32_t*>(uintptr_t(a)); }
@@ -162,10 +173,12 @@ void* __cdecl CheckedAlloc(int size) {
             g_failed = true;
             std::printf("[sbh check] %s: allocation %llu (%d bytes): %s\n  callers now:%s\n  last good check: %s\n",
                         test::Current().name ? test::Current().name : "?", g_calls, size, why, callers, g_lastGood);
+            test::Fail(__FILE__, __LINE__, std::string("the image's small-block heap broken: ") + why);
         } else {
             std::snprintf(g_lastGood, sizeof g_lastGood, "allocation %llu, callers%s", g_calls, callers);
         }
     }
+    if (g_watch && g_calls == g_watchFrom) RaiseException(kArmWatch, 0, 0, nullptr);
     std::memcpy(g_entry, g_bytes, 5);
     void* r = reinterpret_cast<void*(__cdecl*)(int)>(g_entry)(size);
     std::memcpy(g_entry, g_jump, 5);
@@ -175,6 +188,29 @@ void* __cdecl CheckedAlloc(int size) {
 // A fault inside the heap's own code: the allocation count (for H3_SBH_FROM) and the last good check.
 LONG CALLBACK OnFault(EXCEPTION_POINTERS* e) {
     const uint32_t eip = e->ContextRecord->Eip;
+    if (e->ExceptionRecord->ExceptionCode == kArmWatch) {
+        CONTEXT& c = *e->ContextRecord;
+        c.ContextFlags |= CONTEXT_DEBUG_REGISTERS;
+        c.Dr0 = g_watch;
+        c.Dr7 = (c.Dr7 & ~0x000f0003u) | 0x1u | (0x1u << 16) | (0x3u << 18);  // L0, write, 4 bytes
+        std::printf("[sbh watch] armed on %08x at allocation %llu\n", g_watch, g_calls);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_SINGLE_STEP && (e->ContextRecord->Dr6 & 1)) {
+        CONTEXT& c = *e->ContextRecord;
+        c.ContextFlags |= CONTEXT_DEBUG_REGISTERS;
+        c.Dr6 = 0;
+        if ((eip < 0x619000 || eip >= 0x623000) && g_watchHits < 40) {
+            ++g_watchHits;
+            char callers[200];
+            Callers(c.Ebp, callers, sizeof callers);
+            std::printf("[sbh watch] write at %08x (after eip %08x) value %08x, allocation %llu, test %s\n  callers:%s\n"
+                        "  eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx\n", g_watch, eip, Rd(g_watch),
+                        g_calls, test::Current().name ? test::Current().name : "?", callers, c.Eax, c.Ebx, c.Ecx,
+                        c.Edx, c.Esi, c.Edi);
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if (e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && eip >= 0x619000 && eip < 0x623000)
     {
         const CONTEXT& c = *e->ContextRecord;
@@ -192,6 +228,8 @@ void Install() {
     AddVectoredExceptionHandler(1, &OnFault);
     if (const char* e = std::getenv("H3_SBH_CHECK")) g_every = uint64_t(std::max(1, std::atoi(e)));
     if (const char* f = std::getenv("H3_SBH_FROM")) g_from = std::strtoull(f, nullptr, 10);
+    if (const char* w = std::getenv("H3_SBH_WATCH")) g_watch = uint32_t(std::strtoul(w, nullptr, 16));
+    if (const char* w = std::getenv("H3_SBH_WATCH_FROM")) g_watchFrom = std::strtoull(w, nullptr, 10);
     g_entry = reinterpret_cast<uint8_t*>(uintptr_t(kAllocBlock));
     std::memcpy(g_bytes, g_entry, 5);
     const int32_t rel = int32_t(reinterpret_cast<uintptr_t>(&CheckedAlloc) - (uintptr_t(g_entry) + 5));
@@ -199,6 +237,19 @@ void Install() {
     std::memcpy(g_jump + 1, &rel, 4);
     std::memcpy(g_entry, g_jump, 5);
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    // The heap also validated after every test (after the stand blocks are given back): the test that leaves it
+    // broken, when the next allocation check comes only in a later test.
+    auto before = test::AfterTest();
+    test::AfterTest() = [before](const char* name) {
+        if (before) before(name);
+        if (g_failed) return;
+        char why[256];
+        if (Validate(why, sizeof why)) return;
+        g_failed = true;
+        std::printf("[sbh check] after %s (allocation %llu): %s\n  last good check: %s\n", name, g_calls, why,
+                    g_lastGood);
+        test::Fail(__FILE__, __LINE__, std::string("the image's small-block heap broken after the test: ") + why);
+    };
     std::printf("[sbh check] every %llu allocation(s) from %llu\n", g_every, g_from);
 }
 

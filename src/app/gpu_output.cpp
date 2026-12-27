@@ -1,5 +1,6 @@
 #include "app/gpu_output.h"
 
+#include "app/gpu_scale.h"
 #include "app/win.h"
 
 #include <d3d11.h>
@@ -7,8 +8,10 @@
 #include <dxgi1_5.h>
 #include <wrl/client.h>
 
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <utility>
 #include <iterator>
 #include <vector>
 
@@ -65,18 +68,24 @@ struct GpuOutput::Impl {
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11SamplerState> point, linear;
     ComPtr<ID3D11Buffer> params;
+    GpuScale hdScale;
+    bool hdFailed = false;  // a part of HD's filters could not be made: the sharp filter in their place
+    std::string filterError;
     ComPtr<ID3D11Texture2D> tex;
     ComPtr<ID3D11ShaderResourceView> srv;
     int texW = 0, texH = 0;
     int clientW = 0, clientH = 0;
+    bool resizeTold = false;
     UINT swapFlags = 0;
     bool flip = false, tearing = false, warp = false;
     HANDLE waitable = nullptr;
     bool pending = false;  // a frame uploaded but not presented yet
+    bool room = false;     // the latency object has said so, and no picture was given since
 
     ~Impl() {
         if (waitable) CloseHandle(waitable);
         if (ctx) ctx->ClearState();
+        hdScale.Reset();
         rtv.Reset(), srv.Reset(), tex.Reset(), params.Reset(), point.Reset(), linear.Reset(), ps.Reset(), vs.Reset();
         swap.Reset(), ctx.Reset(), device.Reset();
         if (compiler) FreeLibrary(compiler);
@@ -91,36 +100,75 @@ struct GpuOutput::Impl {
 
     bool CanPresent() {
         if (!waitable || !settings.vsync) return true;
-        return WaitForSingleObject(waitable, 0) == WAIT_OBJECT_0;
+        room = room || WaitForSingleObject(waitable, 0) == WAIT_OBJECT_0;
+        return room;
     }
 
     void Draw() {
+        Render();
+        if (!rtv) return;
+        UINT interval = settings.vsync ? 1 : 0;
+        // Borderless fullscreen is still a window: with vsync off the flip model may tear there too.
+        const UINT flags = (!settings.vsync && tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+        swap->Present(interval, flags);
+        pending = room = false;
+    }
+
+    // The buffer of the window's size: a change that did not work out is tried again with every picture.
+    void Follow() {
+        RECT rc{};
+        if (IsIconic(hwnd) || !GetClientRect(hwnd, &rc) || rc.right <= 0 || rc.bottom <= 0) return;
+        if (rtv && rc.right == clientW && rc.bottom == clientH) return;
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        rtv.Reset();
+        ctx->ClearState();
+        ctx->Flush();
+        const HRESULT hr = swap->ResizeBuffers(0, UINT(rc.right), UINT(rc.bottom), DXGI_FORMAT_UNKNOWN, swapFlags);
+        if (SUCCEEDED(hr)) clientW = rc.right, clientH = rc.bottom;
+        if (FAILED(hr) && !std::exchange(resizeTold, true)) {
+            constexpr size_t kCodeText = 16;  // "0x" and eight digits
+            char code[kCodeText];
+            std::snprintf(code, sizeof code, "0x%08lx", static_cast<unsigned long>(hr));
+            filterError = "output: the swap chain does not take the window's size " + SizeText({int(rc.right), int(rc.bottom)}) + " (" + code + ")";
+        }
+        MakeTargets();
+    }
+
+    void Render() {
+        Follow();
         if (!rtv) return;
         const float black[4] = {0, 0, 0, 1};
         ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
         ctx->ClearRenderTargetView(rtv.Get(), black);
         if (srv) {
-            const Viewport v = FitViewport(clientW, clientH, texW, texH, settings.keepAspect);
-            D3D11_VIEWPORT vp{float(v.x), float(v.y), float(v.w), float(v.h), 0, 1};
-            ctx->RSSetViewports(1, &vp);
-            Params p{float(texW), float(texH), float(v.w), float(v.h),
-                     settings.filter == OutputFilter::kSharp ? 1.0f : 0.0f, {0, 0, 0}};
-            ctx->UpdateSubresource(params.Get(), 0, nullptr, &p, 0, 0);
-            ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            ctx->IASetInputLayout(nullptr);
-            ctx->VSSetShader(vs.Get(), nullptr, 0);
-            ctx->PSSetShader(ps.Get(), nullptr, 0);
-            ctx->PSSetConstantBuffers(0, 1, params.GetAddressOf());
-            ctx->PSSetShaderResources(0, 1, srv.GetAddressOf());
-            ID3D11SamplerState* s = settings.filter == OutputFilter::kNearest ? point.Get() : linear.Get();
-            ctx->PSSetSamplers(0, 1, &s);
-            ctx->Draw(3, 0);
+            const Viewport v = FitViewport(clientW, clientH, texW, texH);
+            // HD copies a picture of the window's own size.
+            const bool hd = IsHdFilter(settings.filter) && (v.w != texW || v.h != texH);
+            if (hd && !hdFailed) {
+                hdFailed = !hdScale.Draw(HdFilterNumber(settings.filter), srv.Get(), {texW, texH}, rtv.Get(), v);
+                if (hdFailed) filterError = "HD's filter: " + hdScale.Error();
+            }
+            if (!hd || hdFailed) DrawOwn(v);
         }
-        UINT interval = settings.vsync ? 1 : 0;
-        // Borderless fullscreen is still a window: with vsync off the flip model may tear there too.
-        const UINT flags = (!settings.vsync && tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
-        swap->Present(interval, flags);
-        pending = false;
+    }
+
+    // Our own filters.
+    void DrawOwn(const Viewport& v) {
+        ctx->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+        D3D11_VIEWPORT vp{float(v.x), float(v.y), float(v.w), float(v.h), 0, 1};
+        ctx->RSSetViewports(1, &vp);
+        Params p{float(texW), float(texH), float(v.w), float(v.h),
+                 settings.filter >= OutputFilter::kSharp ? 1.0f : 0.0f, {0, 0, 0}};
+        ctx->UpdateSubresource(params.Get(), 0, nullptr, &p, 0, 0);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->IASetInputLayout(nullptr);
+        ctx->VSSetShader(vs.Get(), nullptr, 0);
+        ctx->PSSetShader(ps.Get(), nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 1, params.GetAddressOf());
+        ctx->PSSetShaderResources(0, 1, srv.GetAddressOf());
+        ID3D11SamplerState* s = settings.filter == OutputFilter::kNearest ? point.Get() : linear.Get();
+        ctx->PSSetSamplers(0, 1, &s);
+        ctx->Draw(3, 0);
     }
 
     bool Upload(const void* pixels, int width, int height, int pitch, SurfaceFormat format) {
@@ -165,8 +213,16 @@ OutputArgs ReadOutputIni(const std::string& path) {
     a.mode = get("Mode");
     a.filter = get("Filter");
     a.fullscreen = get("Fullscreen");
+    a.display = get("Display");
+    a.lastFullscreen = get("LastFullscreen");
+    a.resolution = get("Resolution");
+    a.windowSize = get("WindowSize");
+    a.windowScale = get("WindowScale");
+    a.fullScale = get("FullScale");
+    a.colorDepth = get("ColorDepth");
     a.vsync = get("VSync");
-    a.aspect = get("Aspect");
+    a.systemCursor = get("SystemCursor");
+    a.darkTransitions = get("DarkTransitions");
     a.fps = get("Fps");
     return a;
 }
@@ -277,8 +333,11 @@ bool GpuOutput::Create(void* hwnd, const OutputSettings& settings, std::string& 
     bd.Usage = D3D11_USAGE_DEFAULT;
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if (FAILED(d.device->CreateBuffer(&bd, nullptr, &d.params))) return error = "constant buffer", false;
+    d.hdScale.Use(d.device.Get(), d.ctx.Get(), d.vs.Get(), compile);
     return true;
 }
+
+std::string GpuOutput::TakeFilterError() { return std::exchange(d_->filterError, {}); }
 
 std::string GpuOutput::Info() const {
     const Impl& d = *d_;
@@ -302,11 +361,14 @@ void GpuOutput::Flush() {
     if (d.pending && d.CanPresent()) d.Draw();
 }
 
+bool GpuOutput::Waits() const { return d_->pending; }
+bool GpuOutput::HasRoom() { return d_->CanPresent(); }
+
 void GpuOutput::Redraw() {
     Impl& d = *d_;
     if (!d.device) return;
     // Out of the pacing: a short wait for room keeps the latency object's count in step.
-    if (d.waitable && d.settings.vsync) WaitForSingleObject(d.waitable, 100);
+    if (!d.CanPresent()) WaitForSingleObject(d.waitable, 100);
     d.Draw();
 }
 
@@ -314,12 +376,33 @@ void GpuOutput::Resize(int clientW, int clientH) {
     Impl& d = *d_;
     if (!d.swap || clientW <= 0 || clientH <= 0) return;
     if (clientW == d.clientW && clientH == d.clientH) return;
-    d.ctx->OMSetRenderTargets(0, nullptr, nullptr);
-    d.rtv.Reset();
-    d.ctx->Flush();
-    if (FAILED(d.swap->ResizeBuffers(0, UINT(clientW), UINT(clientH), DXGI_FORMAT_UNKNOWN, d.swapFlags))) return;
-    d.clientW = clientW, d.clientH = clientH;
-    if (d.MakeTargets()) Redraw();
+    Redraw();
+}
+
+bool GpuOutput::ReadBack(std::vector<uint32_t>& pixels, Size& size) {
+    Impl& d = *d_;
+    if (!d.device || !d.srv) return false;
+    d.Render();
+    ComPtr<ID3D11Texture2D> back, copy;
+    if (!d.rtv || FAILED(d.swap->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+    D3D11_TEXTURE2D_DESC td{};
+    back->GetDesc(&td);
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = td.MiscFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(d.device->CreateTexture2D(&td, nullptr, &copy))) return false;
+    d.ctx->CopyResource(copy.Get(), back.Get());
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(d.ctx->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    size = {int(td.Width), int(td.Height)};
+    pixels.resize(size_t(td.Width) * td.Height);
+    constexpr uint32_t kColour = 0xffffff;
+    for (UINT y = 0; y < td.Height; ++y) {
+        const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
+        for (UINT x = 0; x < td.Width; ++x) pixels[size_t(y) * td.Width + x] = row[x] & kColour;
+    }
+    d.ctx->Unmap(copy.Get(), 0);
+    return true;
 }
 
 void GpuOutput::SetFilter(OutputFilter f) {
@@ -330,7 +413,7 @@ void GpuOutput::SetVsync(bool on) { d_->settings.vsync = on; }
 
 Viewport GpuOutput::View() const {
     const Impl& d = *d_;
-    return FitViewport(d.clientW, d.clientH, d.texW, d.texH, d.settings.keepAspect);
+    return FitViewport(d.clientW, d.clientH, d.texW, d.texH);
 }
 int GpuOutput::SurfaceWidth() const { return d_->texW; }
 int GpuOutput::SurfaceHeight() const { return d_->texH; }

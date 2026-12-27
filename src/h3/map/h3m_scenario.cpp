@@ -1,5 +1,6 @@
 #include "h3/map/h3m_scenario.h"
 
+#include <algorithm>
 #include <bitset>
 #include <cstring>
 
@@ -49,18 +50,51 @@ private:
 
 }  // namespace
 
-bool ApplyMapHeaderAvailability(const MapHeader& h, ScenarioState& s) {
+uint8_t* GameTailByte(ScenarioState& s, const ScenarioTail& tail, int64_t offset, bool* discard) {
+    if (discard) *discard = false;
+    constexpr int64_t kHeroOwner = 0x4df18, kHeroPool = 0x4dfb4, kArtifactUsed = 0x4e224, kArtifactDisabled = 0x4e2b4,
+                      kInfoFlags = 0x4e344, kKeymasters = 0x4e364, kSignAllocator = 0x4e378, kEnd = 0x4e37c;
+    if (offset < kHeroOwner || offset >= kEnd) return nullptr;
+    if (offset < kHeroPool) return &s.heroOwner[size_t(offset - kHeroOwner)];
+    if (offset < kArtifactUsed) return reinterpret_cast<uint8_t*>(s.heroMayBeHiredBy.data()) + (offset - kHeroPool);
+    if (offset < kArtifactDisabled)
+        return tail.randomArtifacts ? &(*tail.randomArtifacts)[size_t(offset - kArtifactUsed)] : nullptr;
+    if (offset < kInfoFlags) return &s.artifactBanned[size_t(offset - kArtifactDisabled)];
+    if (!tail.visits) return nullptr;
+    if (offset < kKeymasters) return &tail.visits->infoFlags[size_t(offset - kInfoFlags)];
+    if (offset == kSignAllocator) {
+        if (discard) *discard = true;
+        return nullptr;
+    }
+    return adv::KeymasterBytePtr(*tail.visits, int32_t(offset - kKeymasters));
+}
+
+bool ApplyMapHeaderAvailability(const MapHeader& h, ScenarioState& s, const ScenarioTail& tail) {
+    constexpr int64_t kHeroPool = 0x4dfb4, kArtifactDisabled = 0x4e2b4;
+    constexpr int kPoolEntryBytes = int(sizeof(uint32_t)), kBitsPerByte = 8;  // a hero pool entry: a player-mask dword
+    constexpr size_t kConditionArtifact = 0x34;  // the artifact victory condition's id dword in the header
     for (int i = 0; i < kHeroCount; ++i) s.heroOwner[size_t(i)] = h.HeroAllowed(i) ? kHeroOwnerNone : kHeroOwnerUnavailable;
     for (const auto& kv : h.customHeroes) {
         if (kv.second.players == 0xFF) continue;
-        if (kv.first < 0 || kv.first >= kHeroCount) return false;
-        s.heroMayBeHiredBy[size_t(kv.first)] = kv.second.players;
+        // MOV [game + key*4 + 0x4dfb4], players (GOG 0x4c4ec4): the bitset<8>'s dword, players then three zeros.
+        const uint32_t players = kv.second.players;
+        for (int b = 0; b < kPoolEntryBytes; ++b) {
+            bool discard = false;
+            uint8_t* p = GameTailByte(s, tail, kHeroPool + kPoolEntryBytes * int64_t(kv.first) + b, &discard);
+            if (discard) continue;
+            if (!p) return false;
+            *p = uint8_t(players >> (kBitsPerByte * b));
+        }
     }
     const uint8_t type = h.VictoryType();
     if (type == kVictoryArtifact || type == kVictoryTransportArtifact) {
-        const int32_t art = h.I32(0x34);
-        if (art < 0 || art >= kArtifactCount) return false;
-        s.artifactBanned[size_t(art)] = 1;
+        // MOV byte [game + id + 0x4e2b4], 1 (GOG 0x4c4ef4): the id is the condition's dword, unchecked.
+        bool discard = false;
+        uint8_t* p = GameTailByte(s, tail, kArtifactDisabled + int64_t(h.I32(kConditionArtifact)), &discard);
+        if (!discard) {
+            if (!p) return false;
+            *p = 1;
+        }
     }
     return true;
 }
@@ -189,7 +223,7 @@ ScenarioResult ReadScenario(MapFile& f, MapHeader& h, ScenarioState& s, const Sc
     const int headerRead = ReadMapHeader(f, h, hc);
     if (headerRead == kHeaderRefused || headerRead == kHeaderRefusedUnsafe) return ScenarioResult::Unsupported;  // the original faults in the read
     if (headerRead < 0) return ScenarioResult::Failed;
-    if (!ApplyMapHeaderAvailability(h, s)) return ScenarioResult::Unsupported;
+    if (!ApplyMapHeaderAvailability(h, s, ctx.tail)) return ScenarioResult::Unsupported;
     s.mapWidth = s.mapHeight = h.Size();
     if (ctx.mapKind < 1)
         for (int i = kRoeHeroBits; i < kHeroCount; ++i) s.heroOwner[size_t(i)] = kHeroOwnerUnavailable;
@@ -244,20 +278,35 @@ ScenarioResult ReadScenario(MapFile& f, MapHeader& h, ScenarioState& s, const Sc
     const int r = f.Read(&count, 4);
     if (uint32_t(r) < 4) return ScenarioResult::Failed;
     if (r < 0) return ScenarioResult::Unsupported;  // -1 passes the check; the count is then stale stack
-    if (count > 0x100000) return ScenarioResult::Unsupported;  // n x 0x14 bytes allocated up front (bad_alloc)
-    s.rumors.resize(count);
-    for (Rumor& rumor : s.rumors) {
+    // The original resizes m_rumours to the count (0x14 bytes each) and reads on: it fails at a checked string read
+    // and faults only where the allocation fails. GF-IO-04b: past kHostBlockLimit (map_ids.h) refused as
+    // host-dependent; below it read entry by entry (the file must hold them: a short file fails as the original's
+    // string read does, without allocating the whole count first).
+    constexpr uint64_t kImageRumourSize = 0x14;
+    constexpr uint32_t kRumourReserve = 0x10000;  // reserved up front at most; a larger count grows while it reads
+    if (!HostAllocates(count, kImageRumourSize)) return ScenarioResult::Unsupported;
+    s.rumors.clear();
+    s.rumors.reserve(std::min<uint32_t>(count, kRumourReserve));
+    for (uint32_t k = 0; k < count; ++k) {
+        Rumor rumor;
         std::string name;  // read and dropped
         bool undefined = false;
         if (ReadString(f, name, &undefined) < 0) return undefined ? ScenarioResult::Unsupported : ScenarioResult::Failed;
         if (ReadString(f, rumor.text, &undefined) < 0)
             return undefined ? ScenarioResult::Unsupported : ScenarioResult::Failed;
         rumor.used = 0;
+        s.rumors.push_back(std::move(rumor));
     }
 
     // §3.5 Hero setups (SoD).
     if (version != kVersionRoE && version != kVersionAB) {
+        // The SoD loop GOG 0x4c2ac8..0x4c2b3b: the setup at game + 0xa4 + key * 0x334 with no bound, written only for a
+        // portrait other than -1 or a non-empty name (DI-Q8-1: an entry with neither loads whatever its key). A key past
+        // the 156 setups writes over the game's fields from +0x1f454 (difficultyRating, the campaign, numPlayers,
+        // playerDisabled, the date, the map header ...; see the setup-156 note in re/tasks/game-flow.md): refused.
         for (const auto& kv : h.customHeroes) {
+            const bool writes = kv.second.portrait != -1 || !kv.second.name.empty();
+            if (!writes) continue;
             if (kv.first < 0 || kv.first >= kHeroCount) return ScenarioResult::Unsupported;
             uint8_t* p = s.Setup(kv.first);
             if (kv.second.portrait != -1) {

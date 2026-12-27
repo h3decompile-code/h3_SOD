@@ -2,6 +2,11 @@
 // ours over the same battle. The UI stand gives both sides a screen and the window manager; the combat stand holds the
 // image's combat manager. The battle is visible (the quick combat option off); the combat window's chat text is not
 // drawn on either side (the image's TCombatWindow::drawChatText returns at once) and the info panels are off.
+// Case generators that outlive a call (function-level statics in the helpers below) are test::Stream / test::Tick:
+// they restart in every test and every item (map, case) from seed = f(base, test name, item index) (tests/test.h),
+// so a test's cases do not depend on the test order or on the suite runner's split, and a case reruns alone.
+#include <windows.h>
+
 #include <algorithm>
 #include <intrin.h>
 #include <cstdio>
@@ -12,16 +17,20 @@
 #include <numeric>
 #include <random>
 
+#include "difftest/blank_text.h"
 #include "difftest/cache_guard.h"
 #include "difftest/combat_input.h"
 #include "difftest/combat_ui2.h"
 #include "difftest/combat_stand.h"
+#include "difftest/coverage.h"
 #include "difftest/throw_catch.h"
 #include "difftest/ui_stand.h"
 #include "h3/combat/battle_start.h"
 #include "h3/combat/attack.h"
 #include "h3/combat/battle_loop.h"
 #include "h3/combat/movement.h"
+#include "h3/combat/turn.h"
+#include "h3/mod/options.h"
 #include "h3/ui/combat/combat_screen.h"
 #include "h3/ui/combat/combat_view.h"
 #include "h3/ui/combat/combat_window.h"
@@ -34,35 +43,54 @@ using namespace combat_stand;
 namespace {
 
 namespace cg {  // GOG addresses
-constexpr uint32_t kLoadIcons = 0x463370, kFreeIcons = 0x463500, kLoadResources = 0x43d9f0;
-constexpr uint32_t kInitArchers = 0x466c50, kBitmapCtor = 0x44df70, kBitmapDtor = 0x44e100, kGetSprite = 0x55c7b0, kGetBitmap816 = 0x55a800;
-constexpr uint32_t kDrawBackground = 0x493cf0, kUpdateGrid = 0x493930, kDrawFrame = 0x494440;
-constexpr uint32_t kUpdateMouseGrid = 0x494390, kComputeMaxExtent = 0x495bf0, kDrawToBuffer = 0x43e140;
-constexpr uint32_t kDrawChatText = 0x473290, kInitAnimations = 0x50c810, kGetSample = 0x55c720;
-constexpr uint32_t kTinyFont = 0x698a04, kConfig = 0x698758, kTimers = 0x698998;
-constexpr uint32_t kCombatArea = 0x694f18, kGridArea = 0x694ec8, kNullLimits = 0x6aace8;
-constexpr uint32_t kGridPosted = 0x6969d4, kProcessingAction = 0x6989ec, kWalkingYMod = 0x693858;
-constexpr uint32_t kLastMouseGrid = 0x6772d8, kOldHexes = 0x6969b8;
-constexpr uint32_t kLoadWalls = 0x462990, kDoAnimations = 0x474040;
-constexpr uint32_t kSetupAnimation = 0x446830, kPlayAnimation = 0x446940, kEffectOnStack = 0x496840,
+constexpr uistand::GogAddr kLoadIcons = 0x463370, kFreeIcons = 0x463500, kLoadResources = 0x43d9f0;
+constexpr uistand::GogAddr kInitArchers = 0x466c50, kBitmapCtor = 0x44df70, kBitmapDtor = 0x44e100, kGetSprite = 0x55c7b0, kGetBitmap816 = 0x55a800;
+constexpr uistand::GogAddr kDrawBackground = 0x493cf0, kUpdateGrid = 0x493930, kDrawFrame = 0x494440;
+constexpr uistand::GogAddr kUpdateMouseGrid = 0x494390, kComputeMaxExtent = 0x495bf0, kDrawToBuffer = 0x43e140;
+constexpr uistand::GogAddr kDrawChatText = 0x473290, kInitAnimations = 0x50c810, kGetSample = 0x55c720;
+constexpr uistand::GogAddr kTinyFont = 0x698a04, kConfig = 0x698758, kTimers = 0x698998;
+constexpr uistand::GogAddr kCombatArea = 0x694f18, kGridArea = 0x694ec8, kNullLimits = 0x6aace8;
+constexpr uistand::GogAddr kGridPosted = 0x6969d4, kProcessingAction = 0x6989ec, kWalkingYMod = 0x693858;
+constexpr uistand::GogAddr kLastMouseGrid = 0x6772d8, kOldHexes = 0x6969b8;
+constexpr uistand::GogAddr kLoadWalls = 0x462990, kDoAnimations = 0x474040;
+constexpr uistand::GogAddr kSetupAnimation = 0x446830, kPlayAnimation = 0x446940, kEffectOnStack = 0x496840,
                    kEffectOnHex = 0x496a10;
 // The sounds (the host's on our side): loadPlaySample, waitEndSample, launchSample, soundManager::memorySample,
 // stopSample, waitSample; TCombatWindow::combatMessage (recorded); s_drawbridgeLimits (a static initialiser's).
-constexpr uint32_t kLoadPlaySample = 0x59a470, kWaitEndSample = 0x59a4c0, kLaunchSample = 0x59a590,
+constexpr uistand::GogAddr kLoadPlaySample = 0x59a470, kWaitEndSample = 0x59a4c0, kLaunchSample = 0x59a590,
                    kMemorySample = 0x59a210, kStopSample = 0x599e80, kWaitSample = 0x599ec0;
-constexpr uint32_t kCombatMessage = 0x472e90, kDrawbridgeLimits = 0x694f30, kMoatMessages = 0x6a5d60;
-constexpr uint32_t kWalkTo = 0x441fa0, kSimpleMove = 0x445950, kFlyTo = 0x4b49c0, kTeleportTo = 0x4b4e90;
-constexpr uint32_t kDoAttack = 0x441cb0, kRangeAttack = 0x440160;
-constexpr uint32_t kShootBallistic = 0x467a00;  // thiscall (startX, startY, destX, destY, const CSprite*)
+constexpr uistand::GogAddr kCombatMessage = 0x472e90, kDrawbridgeLimits = 0x694f30, kMoatMessages = 0x6a5d60;
+constexpr uistand::GogAddr kWalkTo = 0x441fa0, kSimpleMove = 0x445950, kFlyTo = 0x4b49c0, kTeleportTo = 0x4b4e90;
+constexpr uistand::GogAddr kDoAttack = 0x441cb0, kRangeAttack = 0x440160;
+constexpr uistand::GogAddr kShootBallistic = 0x467a00;  // thiscall (startX, startY, destX, destY, const CSprite*)
 // thiscall shootMissile (startX, startY, destX, destY, const float* angles, const CSprite*), shootAnimatedMissile
 // (startX, startY, destX, destY, nsprites, angles, names); fastcall getMissileStartingPosition (type, x, y, facing, destX,
 // destY, missile, &startX, &startY, &armyDir, &missileFrame); g_monFrameInfo (0x54 a creature).
-constexpr uint32_t kShootMissile = 0x468220, kShootAnimated = 0x467db0, kMissileStart = 0x469880, kMonFrameInfo = 0x67ff24;
-constexpr uint32_t kMarkAreaHighlights = 0x59f8a0;  // fastcall markAreaHighlights(spell, mastery, hex)
+constexpr uistand::GogAddr kShootMissile = 0x468220, kShootAnimated = 0x467db0, kMissileStart = 0x469880, kMonFrameInfo = 0x67ff24;
+constexpr uistand::GogAddr kTransmit = 0x5545f0;       // fastcall transmitRemoteData(CNetMsg*, int dest, u8, u8) -> bool
+constexpr uistand::GogAddr kShutDown = 0x4f3690;       // ::shutDown(code)
+constexpr uistand::GogAddr kMarkAreaHighlights = 0x59f8a0;  // fastcall markAreaHighlights(spell, mastery, hex)
 }  // namespace cg
 
 // A sample record the stacks' walk sample points to (the sound calls are stubbed; army::fly reads it).
 uint8_t g_walkSample[0x400] = {};
+
+// L2A-G2-1: a network battle of two humans whose action send fails. The image's transmitRemoteData (GOG 0x5545f0,
+// fastcall) answers 0 and its shutDown(0) (GOG 0x4f3690, which exits the process) leaves processNextAction the way
+// throwcatch::ThrowStub leaves a throw: straight back to CallCatching (the frames dropped; nothing after it runs).
+int g_failedSends = 0, g_shutDowns = 0;
+int __fastcall FailedTransmit(const void*, int, int, int) {
+    ++g_failedSends;
+    return 0;
+}
+__declspec(naked) void ShutDownStub() {
+    __asm {
+        inc g_shutDowns
+        mov esp, throwcatch::g_savedEsp
+        mov eax, 0xFFFFFFFD
+        ret 16
+    }
+}
 
 // The image's combat log (TCombatWindow::combatMessage, thiscall (text, keep, priority)).
 std::vector<std::string> g_refLog;
@@ -299,6 +327,14 @@ const uint16_t* BitmapPixels(const uint8_t* bmp) { return reinterpret_cast<const
 int CountDiff(const uint8_t* ref, const h3::ui::Bitmap16& mine) {
     const uint16_t* p = BitmapPixels(ref);
     const int32_t pitch = int32_t(U32At(ref + 0x2c)) / 2;
+    if (mine.Deep()) {  // HD.True32: 32-bit pixels, their colour's 24 bits
+        int deepBad = 0;
+        const int32_t row = int32_t(U32At(ref + 0x2c));
+        for (int y = 0; y < mine.Height(); ++y)
+            for (int x = 0; x < mine.Width(); ++x)
+                if (std::memcmp(reinterpret_cast<const uint8_t*>(p) + y * row + x * 4, mine.Bytes(x, y), 3) != 0) ++deepBad;
+        return deepBad;
+    }
     int bad = 0;
     for (int y = 0; y < mine.Height(); ++y)
         for (int x = 0; x < mine.Width(); ++x)
@@ -341,6 +377,22 @@ int EdgeLayout(int it) {
     return int(e() % 3);
 }
 
+// COV-4 (a stream of its own): half of the right edge layouts shoot along the bottom row instead: a Master Gremlin
+// (straight missile offset 46 / -17; its ball is 50 high) at column 2 of row 10, its target at column 14 with an image
+// height (army +0x16c) of 0 - a DEF whose wait frame is cropped to nothing above the cell, as the top layout's 260 is
+// one drawn from its first row (the game's creatures give 75..125, with which the bottom is never passed: the
+// gremlin's ball ends at y 555 exactly). The target's middle is then 17 below the start: the ball sinks a pixel a
+// frame and its update area is clipped at the combat area's bottom (army::animateMissile GOG 0x43f7f4).
+bool BottomShot(int it) {
+    return EdgeLayout(it) == 0 && std::mt19937(uint32_t(it) * 0x43f7f4u + 4u)() % 2 == 0;
+}
+
+// COV-3 (a stream of its own): one attack battle in six outside the edge layouts, the two first stacks are lone Dread
+// Knights: the death blow's message in its singular form (army::computeAttackerDamageBonuses GOG 0x443a06).
+bool LoneKnights(int it) {
+    return EdgeLayout(it) < 0 && std::mt19937(uint32_t(it) * 0x443a06u + 5u)() % 6 == 0;
+}
+
 void ScreenTest(int mode) {
     const bool idle = mode == 1, anim = mode == 2, moves = mode == 3, attacks = mode == 4, spells = mode == 5,
                ballistic = mode == 6, walls = mode == 7, input = mode == 8, prims = mode == 9, actions = mode == 10,
@@ -355,12 +407,24 @@ void ScreenTest(int mode) {
     uistand::Session ses;
     uistand::Stand& st = ses.st;
     if (!st.Ok()) SKIP("no game data");
+    // ORD-1: the blits carry the checksums of their pixels on both sides (the blits whose pixels the original takes
+    // from uninitialized memory are left out, UiHost::UnsetPixels). H3_SUM_BLITS=0: rectangles only.
+    {
+        const char* sums = std::getenv("H3_SUM_BLITS");
+        st.SumBlits(!(sums && std::strcmp(sums, "0") == 0));
+    }
     cacheguard::Guard guard(st.cache);
     AttackStand s;
     if (!s.ok) SKIP("no game data");
     h3::ui::CombatScreenTables tables;
     trace("tables", 0);
     CHECK(h3::ui::LoadCombatScreenTables(s.exe, ref::ExeFor<h3::ui::CombatScreenExeData>(), tables));
+    // The rows without a name (water, rock): the original draws default.pcx, the ENG HD image on the HD stand nothing
+    // (with every option off too): a real background there, so the rest of the screen stays comparable.
+    if (ref::CurrentBuild() == ref::Build::Eng)
+        for (std::string* rows : {tables.terrainNames.data(), tables.magicNames.data()})
+            for (size_t i = 0; i < (rows == tables.terrainNames.data() ? tables.terrainNames.size() : tables.magicNames.size()); ++i)
+                if (rows[i].empty()) rows[i] = "CmBkLava.pcx";
     StartConstants k;
     CHECK(LoadStartConstants(s.exe, ref::ExeFor<StartExeData>(), k));
     CHECK(ref::CallFast<uint8_t>(cg::kLoadWalls) == 1);
@@ -397,7 +461,7 @@ void ScreenTest(int mode) {
         st.Patch(cg::kWaitSample, {0xc2, 0x08, 0x00});
         if (seq)  // the input test keeps the image's own combat window
             st.Patch(cg::kCombatMessage, JumpTo(cg::kCombatMessage, reinterpret_cast<const void*>(&RefCombatMessage)));
-        if (std::getenv("H3_RANDOM_TRACE")) st.Patch(0x50b230, JumpTo(0x50b230, reinterpret_cast<const void*>(&RefRandom)));
+        if (std::getenv("H3_RANDOM_TRACE")) st.Patch(uistand::ImageAddress(0x50b230), JumpTo(uistand::ImageAddress(0x50b230), reinterpret_cast<const void*>(&RefRandom)));
     }
     if (seq && tracing) AddVectoredExceptionHandler(1, &SeqVeh);
     // hero::useSpell reads g_advManager->m_status (+0x34): a zeroed stand-in while the spells run.
@@ -407,12 +471,20 @@ void ScreenTest(int mode) {
     if (spells || actions) *advSlot = uint32_t(uintptr_t(ImageNew(0x400)));
     // The action test: the image's doVictory (GOG 0x477470, thiscall (winner)) returns at once - a visible battle's end
     // shows the results window (another test's); the ends are counted, ours stops before FinishBattle.
-    if (actions) st.Patch(0x477470, {0xc2, 0x04, 0x00});
+    if (actions) st.Patch(uistand::ImageAddress(0x477470), {0xc2, 0x04, 0x00});
     int actionOps[13] = {}, actionRefused = 0, actionEnds = 0, actionSkipped = 0, actionWipes = 0, actionImageEnded = 0;
+    int actionShutDowns = 0;  // L2A-G2-1: network actions whose send failed (shutDown on both sides)
     int turnTypes[4] = {};  // the next stack's turn: wraiths draining, azure dragons' fear, enchanters, tents
     Counter moved, logs;
     int edgeShots = 0, edgeLayouts[3] = {};  // uitest18: the volleys of the edge layouts; the layouts made
-    int moveOps[4] = {}, moveRefused = 0, traps = 0, doors = 0, clobbered = 0, trapHits = 0, lucky = 0, kills = 0;
+    int moveOps[4] = {}, doorWalks = 0, moveRefused = 0, traps = 0, doors = 0, clobbered = 0, trapHits = 0, lucky = 0, kills = 0;
+    int lateRounds = 0;  // the action test past round 30 (parity P4)
+    int moatEnds = 0;           // COV-4: a last stack's step into the moat ending the battle
+    int bottomShots = 0;        // COV-4: the Titan's shots along the bottom row
+    int staleAttackFrames = 0;  // COV-4: stacks left showing attack frames in the attack battles
+    int enchanterPairs = 0;     // COV-4: enchanters made companions of an enchanter in the action battles
+    int crowdedClones = 0, crowdedClonesCast = 0, crowdedBoxes = 0;  // the spell test: Clone on a crowded field (parity P4)
+    int shortFlights = 0, shortFlightsRefused = 0;  // flyTo onto the next hex (no flap loop; 2026-11-30)
     int channels = 0, familiarSides = 0, singleFamiliar = 0, towerStacks = 0;
     std::array<int, 0x51> spellOps{}, spellRefused{};
     void* refTiny = uistand::Stand::RefGetFont("tiny.fnt");
@@ -422,6 +494,43 @@ void ScreenTest(int mode) {
     scr.data.tables = &tables;
     scr.data.db = &s.db;
     scr.data.heroTables = &s.tables;  // uitest22: the rows past the creature table
+    // QR1-T11a: the hero classes outside 0..17 whose picture record lies past the 9 x 2 (a fixed string of the exe that
+    // names a DEF the archives hold: another hero's picture, a spell animation, an obstacle), per sex; the stream below
+    // gives a hero such a class (loadIcons then loads that DEF on both sides).
+    std::array<std::vector<int32_t>, 2> oorPictureClasses;
+    if (ref::CurrentBuild() == ref::Build::Gog && LoadOorSiegeRows(s.exe, k)) {
+        scr.data.start = &k;
+        std::map<std::string, bool> isDef;
+        for (int32_t c = -46000; c < 4000; ++c) {
+            if (c >= 0 && c < 18) continue;
+            for (int32_t sex = 0; sex < 2; ++sex) {
+                const h3::combat::HeroSpriteRecord rec = h3::combat::HeroSpriteRecordRead(k, c, sex);
+                const h3::combat::HeroSpriteName town = h3::combat::HeroSpriteRead(k, c, sex);
+                if (!rec.known || (town.town >= 0 && town.town < 9)) continue;
+                auto it = isDef.find(rec.name);
+                if (it == isDef.end()) {
+                    // Only a DEF with every group a combat hero plays (idle, fidget, doh, yeah, cast): the image's
+                    // DrawCreature faults on a missing one (a spell animation or an obstacle drawn as the hero), which
+                    // ours refuses at DrawCombatHero - the stand cannot run that fault.
+                    h3::res::Def* d = st.ui.GetSprite(rec.name.c_str());
+                    bool full = d != nullptr;
+                    for (int g = h3::ui::kHeroIdle; full && g <= h3::ui::kHeroCast; ++g)
+                        full = h3::ui::SpriteFrames(*d, g) > 0;
+                    it = isDef.emplace(rec.name, full).first;
+                    if (d) st.ui.Dispose(d);
+                }
+                // ... and the cast words fixed with a cast frame inside the cast group (a frame past it: the image's
+                // DrawCreature reads past the group's frames, ours refuses; words in run-time memory: refused).
+                if (it->second && rec.castKnown && rec.castFrame >= 0) {
+                    h3::res::Def* d = st.ui.GetSprite(rec.name.c_str());
+                    const bool inside = d && rec.castFrame <= h3::ui::SpriteFrames(*d, h3::ui::kHeroCast);
+                    if (d) st.ui.Dispose(d);
+                    if (inside) oorPictureClasses[size_t(sex)].push_back(c);
+                }
+            }
+        }
+    }
+    int oorPictureHeroes = 0;
     scr.tinyFont = st.ui.GetFont("tiny.fnt");
     CHECK(refTiny && scr.tinyFont);
     if (!refTiny || !scr.tinyFont) return;
@@ -434,10 +543,23 @@ void ScreenTest(int mode) {
     std::mt19937 r(0xc0ba7);
     Counter screens, saved, state;
     std::map<int, int> refusedLines;  // the port's refusals by source line
+    std::map<std::string, int> firstSites;  // parity P4: the refused cases by their deepest refusal site
+    Counter refusalsRan;  // parity P4: refused cases where the image ran on
     int garbageShots = 0;
     int spellPastTable = 0, incantations = 0;  // cov23
+    int loneBreaths = 0;  // COV-4: Acid Breaths on a lone creature
     int oor596Stacks = 0, oor596Blows = 0;      // uitest22
+    int lowered596Set = 0, lowered596Cast = 0;  // BT-Q7-5
+    int regen596Set = 0, regen596Turns = 0;     // BT-Q7-2
+    int regenClassesKept = 0;                    // COV-4: classes put back in the 18 rows in those battles
+    int shackleBoxes = 0;                       // BT2-A1
     int cranimNoFrames = 0, cranimStraight = 0;  // oor-recheck-combat: the wall shooter's edited CRANIM.TXT row
+    int bigWallCases = 0;  // OU-2: sieges whose wall section and moat pictures are a full-screen picture
+    int blankCases = 0;    // OORD3-1: cases with genrltxt.txt's lines empty
+    int zeroWalks = 0;  // R-3 (q7-combat): walks played of a sprite whose walk group has no frames
+    int zeroWalkFaults = 0;  // BT-Q7-14: the image's divide fault drawing such a walk (ours refused)
+    int zeroDivideFaults = 0;  // COV-4: of them at drawToBuffer's idiv (GOG 0x43e1e6)
+    int deadOverrun = 0, deadOverrunCells = 0;  // CMB-F06: bodies listed past 14
     int cases = 0, sieges = 0, obstacles = 0, frames = 0, mouse = 0, refusedCases = 0, fidgets = 0, netCases = 0, areaCalls = 0,
         areaMarked = 0;
     // The spells and the attacks take three times the cases: their arms (the bolts, the kill lines, the channel, the
@@ -461,6 +583,8 @@ void ScreenTest(int mode) {
         const int32_t actionPick =
             actions ? kActionPicks[std::mt19937(uint32_t(it) * 0x85ebca6bu + 0x478d80u)() % 24] : 0;
         bool actionWiped = false;
+        bool shackled = false;  // BT2-A1
+        bool doorWalk = false;  // COV-3: side 1's first stack walks out through the gate
         World w;
         w.town.assign(0x200, 0);
         Battle& b = w.b;
@@ -479,6 +603,36 @@ void ScreenTest(int mode) {
             w.heroes[q] = RandomHero(r);
             w.heroes[q].heroClass = int32_t(r() % 18);
             w.hasHero[q] = r() % 5 != 0;
+            // QR1-T11a (a stream of its own): one hero in eight gets a class whose picture lies past the 9 x 2 records.
+            {
+                std::mt19937 rq(uint32_t(it) * 0x463370u + uint32_t(q) * 17u + 5u);
+                const HeroState& h = w.heroes[q];
+                const int32_t sex = h.id >= 0 && size_t(h.id) < s.db.heroes.size() ? s.db.heroes[size_t(h.id)].female : -1;
+                // (Not in the spell mode: a hero's cast with such a class reads the class rows in the logic too -
+                // castSpell's refusal at cast_spell.cpp's class check, and the spell effects' class reads.)
+                if (!spells && w.hasHero[q] && rq() % 8 == 0 && (sex == 0 || sex == 1) &&
+                    !oorPictureClasses[size_t(sex)].empty()) {
+                    const auto& list = oorPictureClasses[size_t(sex)];
+                    w.heroes[q].heroClass = list[rq() % list.size()];
+                    ++oorPictureHeroes;
+                    // A coverage run (H3_COVERAGE): the class row, its picture record and the record's name may lie
+                    // in the image's code, where a block's int3 would change what loadIcons reads (a town type of
+                    // 0xcc000004 faulted it in Diff_CombatInput, GOG 0x463497). Those bytes lose their int3s for good.
+                    if (cov::Active()) {
+                        const uint32_t row = 0x67d868u + uint32_t(w.heroes[q].heroClass) * 0x40u;  // akHeroClassTraits
+                        cov::Disarm(row, 0x40);
+                        uint32_t town = 0;
+                        cov::ReadCode(row, &town, 4);
+                        const uint32_t e = 0x63bd40u + town * 0x20u + uint32_t(sex) * 0x10u;  // g_combatHeroSprites
+                        if (e >= 0x400000u && e < 0x6b6000u) {  // inside the image (SizeOfImage 0x2b6000)
+                            uint32_t name = 0;
+                            cov::ReadCode(e, &name, 4);
+                            cov::Disarm(e, 0x10);
+                            cov::Disarm(name, 65);
+                        }
+                    }
+                }
+            }
             f.heroes[size_t(q)] = w.hasHero[q] ? &w.heroes[q] : nullptr;
             b.playerIds[size_t(q)] = int32_t(r() % 8);
             if (spells) {  // a spellbook, no Orb of Inhibition, the schools, the power and the mana
@@ -491,6 +645,10 @@ void ScreenTest(int mode) {
                 if (std::mt19937(uint32_t(it) * 1597334677u + 0x59fef8u)() % 8 == 0) h.bodyArtifacts[17] = {-1, -1};
                 h.name[sizeof h.name - 1] = 0;  // the messages read the name as a C string
                 for (int sk : {14, 15, 16, 17}) h.secSkill[sk] = combat_stand::SchoolLevel(r);
+                // COV-3 (a stream of its own): one case in four every school is expert, so the spells with a mass
+                // form at expert take castSpell's mass arms on the screen (mass Bloodlust's colour cycle, GOG 0x5a1320).
+                if (std::mt19937(uint32_t(it) * 0x5a1320u + 11u)() % 4 == 0)
+                    for (int sk : {14, 15, 16, 17}) h.secSkill[sk] = 3;
                 h.spellPoints = int16_t(r() % 60);
                 b.spellPower[size_t(q)] = int32_t(r() % 12);
             }
@@ -501,8 +659,25 @@ void ScreenTest(int mode) {
                 w.heroes[q].spellPoints = int16_t(rh() % 3 ? rh() % 40 : 0);
                 w.heroes[q].name[sizeof w.heroes[q].name - 1] = 0;
             }
+        // BT-Q7-2 (a stream of its own): in one action battle in eight side 1's hero wears the Elixir of Life and side
+        // 1's other stacks become type -596 with some health lost (below): when one of them takes the next turn,
+        // army::newTurn regenerates it (the row's alive flag and the Elixir) and its log line names it with the
+        // inlined getName's "" (GOG 0x446f85: the type is outside 0..150).
+        const bool regen596 = actions && std::mt19937(uint32_t(it) * 0x446f85u + 2u)() % 8 == 0;
+        if (regen596 && w.hasHero[1]) w.heroes[1].bodyArtifacts[9] = {h3::combat::kElixirOfLife, -1};
+        // COV-4 (a stream of its own): half of those battles keep the heroes' classes in the 18 rows (QR1-T11a's class
+        // past them can make the screen refuse the whole case, and the many-creature regeneration line, GOG 0x446ff3,
+        // was reached only there).
+        if (regen596) {
+            std::mt19937 rc(uint32_t(it) * 0x446ff3u + 4u);
+            if (rc() % 2)
+                for (int q = 0; q < 2; ++q)
+                    if (w.heroes[q].heroClass < 0 || w.heroes[q].heroClass >= 18)
+                        w.heroes[q].heroClass = int32_t(rc() % 18), ++regenClassesKept;
+        }
         int32_t spellPick = -1;
         Caster spellCaster = Caster::Hero;
+        bool lowered596 = false;  // BT-Q7-5 (below)
         if (spells) {
             static const int32_t kVisibleSpells[] = {0x0f, 0x10, 0x11, 0x12, 0x39, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20,
                                                      0x21, 0x22, 0x23, 0x24, 0x25, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e,
@@ -513,6 +688,13 @@ void ScreenTest(int mode) {
                                                      0x13, 0x13, 0x13, 0x0e, 0x0e, 0x0e, 0x0e};
             spellPick = kVisibleSpells[r() % (sizeof kVisibleSpells / sizeof kVisibleSpells[0])];
             spellCaster = r() % 5 == 0 ? Caster::Creature : r() % 6 == 0 ? Caster::Artifact : Caster::Hero;
+            // BT-Q7-5 (a stream of its own): one case in twenty a Lightning Bolt on a stack of type -596 under
+            // Protection from Air (set at the cast below): modifySpellDamage's lowered line names it with the inlined
+            // getName's "" (GOG 0x5a7a5b: the type is outside 0..150).
+            lowered596 = std::mt19937(uint32_t(it) * 0x5a7a5bu + 3u)() % 20 == 0;
+            if (lowered596) spellPick = 0x11;
+            // Parity P4 (a stream of its own): one case in twenty-five casts Clone (half of them on a crowded field).
+            if (std::mt19937(uint32_t(it) * 0x5a6c71u + 7u)() % 25 == 0) spellPick = 0x41;
         }
         f.townType = uint8_t(r() % 9);
         f.siege = r() % 3 == 0 ? int32_t(1 + r() % 3) : 0;
@@ -574,6 +756,22 @@ void ScreenTest(int mode) {
                         if (x.type == 0x93 && !w.hasHero[side]) x.type = 0x3d;
                     }
                 }
+                // COV-4 (a stream of its own): half of the time an enchanter's later companions (to the fourth stack)
+                // are enchanters too: their mass cast shows every one's shooting frames, the same count, and powEffect's
+                // longest attack is not raised by the second (GOG 0x468c11).
+                if (actions && i >= 1 && i < 4 && x.type != 0x88 &&
+                    std::any_of(b.stacks[size_t(side)].begin(), b.stacks[size_t(side)].begin() + i,
+                                [](const BattleStack& e) { return e.type == 0x88; }) &&
+                    std::mt19937(uint32_t(it) * 0x468c11u + uint32_t(side * 8 + i) * 7u + 9u)() % 2 == 0) {
+                    x.type = 0x88;
+                    ++enchanterPairs;
+                }
+                // R-3 (q7-combat; its own stream): in a third of the animation battles the first stack of side 0 is a
+                // war machine, whose sprite (SMBAL, SMCATA, SMCART, SMTENT) has no walk group.
+                if (anim && side == 0 && i == 0) {
+                    std::mt19937 rm(uint32_t(it) * 2654435761u + 0x5a17u);
+                    if (rm() % 3 == 0) x.type = int32_t(0x91 + rm() % 4);
+                }
                 if (input && i == 0 && r() % 3 == 0) {  // the casters' and the siege's commands and hints
                     static const int32_t kSpecial[] = {0x0d, 0x25, 0x33, 0x5b, 0x7b, 0x7d, 0x7f, 0x81, 0x86, 0x91, 0x5e, 0x93};
                     x.type = kSpecial[r() % (sizeof kSpecial / sizeof kSpecial[0])];
@@ -595,9 +793,10 @@ void ScreenTest(int mode) {
                 // Titan at column 15 of an odd row, its target at column 15 of the row above), on the left (0x43f7c7,
                 // mirrored at column 1) and at the top (0x43f7d6, both in row 0, the target a tall dragon right of
                 // the Titan: the shot goes up, the bolt starts at y -3). The stacks are placed below.
+                if (attacks && i == 0 && LoneKnights(it)) x.type = 0x43;
                 if (attacks && i == 0 && EdgeLayout(it) >= 0) {
                     const int layout = EdgeLayout(it);
-                    if (side == (layout == 1 ? 1 : 0)) x.type = 41;  // the shooter
+                    if (side == (layout == 1 ? 1 : 0)) x.type = BottomShot(it) ? 0x1d : 41;  // the shooter
                     else if (layout == 2) x.type = std::array<int32_t, 4>{26, 27, 82, 83}[size_t(it % 4)];
                 }
                 // The input test's sieges: the catapult acting now and then (its hint over the walls), own stream.
@@ -722,6 +921,31 @@ void ScreenTest(int mode) {
             ++obstacles;
         }
         for (int q = 0; q < 12; ++q) f.obstacleBits[r() % kHexCount] |= uint8_t(r() % 2 ? 2 : 0x20);
+        // CMB-F06 (its own stream): one plain case in four lists 15..19 bodies on a free cell (m_bodiesInHex past the
+        // 14 slots). drawFrame's corpse pass reads the rows on: side[14..] is the slot row, slot[14..] the second row,
+        // second[14..] the cell's +0x4a..+0x4d (availableLeft, availableRight, mouseShaded, backgroundOffset); body
+        // 18's second byte is +0x4e, which we do not hold (ours refuses the case). Body 18's slot is second[4]: 0 or 1
+        // (a slot the stand loads; -1 would be side 1's stack 20 or the bytes before side 0's stacks, whose sprite
+        // the stand never loaded: the image's drawToBuffer read through a null sprite, FULL-CRASH-14).
+        if (mode == 0) {
+            std::mt19937 rb(uint32_t(it) * 0x4948cbu + 6u);
+            const int32_t p = int32_t(18 + rb() % 150);
+            if (rb() % 4 == 0 && p % 17 != 0 && p % 17 != 16 && f.cellSide[size_t(p)] < 0) {
+                DeadList& d = b.dead[size_t(p)];
+                d.count = int32_t(15 + rb() % 5);
+                for (int k = 0; k < kDeadPerHex; ++k) {
+                    d.side[k] = int8_t(rb() % 2);
+                    d.index[k] = int8_t(rb() % 2);                          // also side[14..27]
+                    // also slot[14..18]: stack 0 for bodies 14..17, stack 0 or 1 for body 18
+                    d.second[k] = int8_t(k < 4 ? 0 : k == 4 ? int32_t(rb() % 3) % 2 : int32_t(rb() % 3) - 1);
+                }
+                b.availableLeft[size_t(p)] = uint8_t(rb() % 2);
+                b.availableRight[size_t(p)] = uint8_t(rb() % 2);
+                b.mouseShaded[size_t(p)] = uint8_t(rb() % 2);
+                deadOverrun += d.count;
+                ++deadOverrunCells;
+            }
+        }
         if (seq) {  // traps on some obstacles' anchors: quicksand, a land mine, a fire wall
             for (Battle::Obstacle& o : b.obstacles) {
                 if (r() % 2) continue;
@@ -743,6 +967,25 @@ void ScreenTest(int mode) {
             for (int q = 0; q < 6; ++q) {  // walls and blocked cells off the anchors
                 const int32_t p = int32_t(r() % kHexCount);
                 if (b.obstacleIndex[size_t(p)] < 0) f.obstacleBits[size_t(p)] &= 0xfc;
+            }
+        }
+        // COV-3 (a stream of its own): half the move test's sieges walk side 1's first stack out through the gate from
+        // two cells inside (98 -> 97 -> the gate 96): walkTo lowers the drawbridge after its first step (GOG 0x4421ad:
+        // the walk ended, then combatManager::lowerDoor's frames 0x467234 and searchArray::lowerDoor 0x4b3f10).
+        if (moves && f.siege > 0 && b.stackCount[1] > 0 && std::mt19937(uint32_t(it) * 0x4421adu + 9u)() % 2 == 0) {
+            BattleStack& d = b.stacks[1][0];
+            constexpr int32_t kFrom = 98, kStep = 97, kGate = 96;
+            auto freeCell = [&](int32_t n) { return f.cellSide[size_t(n)] < 0 && !(f.obstacleBits[size_t(n)] & 3); };
+            if (d.position >= 0 && !(d.info.flags & 1) && freeCell(kFrom) && freeCell(kStep) && freeCell(kGate)) {
+                f.cellSide[size_t(d.position)] = -1;
+                f.cellIndex[size_t(d.position)] = -1;
+                f.cellSecondHex[size_t(d.position)] = -1;
+                d.position = kFrom;
+                f.cellSide[size_t(kFrom)] = 1;
+                f.cellIndex[size_t(kFrom)] = 0;
+                f.cellSecondHex[size_t(kFrom)] = -1;
+                f.siegeKind = 3;  // the drawbridge up (shouldLowerDoor's DRAWBRIDGE_UP)
+                doorWalk = true;
             }
         }
         if (attacks) {  // side 1's first single-hex stack moved next to side 0's first stack
@@ -801,7 +1044,12 @@ void ScreenTest(int mode) {
             if (a.position >= 0 && d.position >= 0 && !shooterWide) {
                 // The shooter's cell and its target's (a dragon's two in the top layout: the second on the left).
                 std::vector<std::pair<int32_t, std::vector<int32_t>>> tries;  // shooter cell, target cells
-                if (layout == 0)
+                if (layout == 0 && BottomShot(it)) {
+                    tries.push_back({10 * 17 + 2, {10 * 17 + 14}});
+                    tries.push_back({10 * 17 + 2, {10 * 17 + 14, 10 * 17 + 15}});
+                    tries.push_back({10 * 17 + 2, {10 * 17 + 14, 10 * 17 + 13}});
+                }
+                else if (layout == 0)
                     for (int row = 1; row < 11; row += 2) tries.push_back({row * 17 + 15, {(row - 1) * 17 + 15}});
                 else if (layout == 1)
                     for (int row = 2; row < 11; row += 2) tries.push_back({row * 17 + 1, {(row - 1) * 17 + 1}});
@@ -842,6 +1090,9 @@ void ScreenTest(int mode) {
         // A spell's caster: castSpell dims a human hero's spell button unless m_debugNoSpellLimit (+0x13d74) - the
         // spell test builds the combat windows for it.
         b.debugFlags = {uint8_t(spells ? r() % 3 == 0 : 0), uint8_t(r() % 8 == 0), uint8_t(r() % 8 == 0)};
+        // CMB-F02 (a stream of its own): "show blocked hexes" on in a quarter of the input battles more (the moves onto
+        // the obstacles: diff_combat_input.cpp).
+        if (input && std::mt19937(uint32_t(it) * 0x4757edu + 9u)() % 4 == 0) b.debugFlags[2] = 1;
         if (spells) {  // the sides' human flags (game::isHuman of their players)
             b.notAi = {uint8_t(r() % 2), uint8_t(r() % 2)};
             if (b.playerIds[0] == b.playerIds[1]) b.notAi[1] = b.notAi[0];
@@ -873,7 +1124,7 @@ void ScreenTest(int mode) {
         for (size_t q = 0; q < 2; ++q)
             if (w.hasHero[q]) b.redraw[40 + q] = b.redraw[42 + q] = uint8_t(r() % 4 == 0);
         for (size_t q = 0; q < 3; ++q) b.redraw[44 + q] = uint8_t(r() % 4 == 0);
-        if (actions)  // a tower's stack is never marked (markCreatureEffect marks its turret): it has no sprite
+        if (actions || idle)  // a tower's stack is never marked (markCreatureEffect marks its turret): it has no sprite
             for (int32_t i = 0; i < b.stackCount[1]; ++i)
                 if (b.stacks[1][size_t(i)].type == kArrowTower) b.redraw[size_t(20 + i)] = 0;
         if (f.siege >= 2) InitializeArchers(b, k);
@@ -881,7 +1132,11 @@ void ScreenTest(int mode) {
         scr.prefs.showMouseHex = int32_t(r() % 2);
         scr.prefs.shadeLevel = int32_t(r() % 2);
         scr.prefs.armyInfoLevel = 0;
-        scr.prefs.speed = int32_t(r() % 3);
+        scr.prefs.speed = int32_t(r() % uint32_t(h3::mod::LastCombatSpeed() + 1));
+        // H3.CombatAnimation's times of the last steps, both sides' (the HD stand's option runs).
+        h3::ui::WaitingStackTimes().fill(0);
+        if (HMODULE animation = GetModuleHandleA("H3.CombatAnimation.dll"))
+            std::memset(reinterpret_cast<uint8_t*>(animation) + 0x13180, 0, 42 * 4);
         uint8_t* config = Raw<uint8_t>(cg::kConfig);
         Put32(config + 0x64, uint32_t(scr.prefs.showGrid));
         Put32(config + 0x68, uint32_t(scr.prefs.showMouseHex));
@@ -890,9 +1145,54 @@ void ScreenTest(int mode) {
         Put32(config + 0x94, uint32_t(scr.prefs.speed));
         scr.data.mapKind = mapKind;
 
+        // OU-2 (its own stream): one siege of Diff_CombatScreen in three with a wall section's pictures and the moat's
+        // replaced by a full-screen picture (CmBkBch.pcx, 800 x 556) on both sides: the image's s_wallTraits
+        // m_filenames (GOG 0x66d848 + 0x24 * (18 * type + section) + 8) and ours. walls.txt itself names no picture
+        // (loadWallTraitsTable writes only m_name and m_hitpoints), so this stands for a modded picture; drawWall's
+        // clips to the combat area (GOG 0x4957df / 0x4957eb / 0x4957f9) and drawMoatOverlay's to the moat picture
+        // (0x495a91..0x495af4) run. Put back after the case.
+        struct BigWalls {
+            std::vector<std::pair<uint32_t*, uint32_t>> image;
+            std::vector<std::pair<std::string*, std::string>> ours;
+            // Put back last first: the random section may be the moat itself, and its names are then saved twice
+            // (the second time as CmBkBch.pcx) - put back in order, the image's table kept the big picture for the
+            // rest of the process and the next combat test drew that town's moat with it (ORDER-DEP3).
+            ~BigWalls() {
+                for (auto e = image.rbegin(); e != image.rend(); ++e) *e->first = e->second;
+                for (auto e = ours.rbegin(); e != ours.rend(); ++e) *e->first = e->second;
+            }
+        } bigWalls;
+        if (mode == 0 && f.siege > 0 && int8_t(f.townType) >= 0 && int8_t(f.townType) < 9 &&
+            std::mt19937(uint32_t(it) * 0x4957dfu + 2u)() % 3 == 0) {
+            static const char kBig[] = "CmBkBch.pcx";
+            std::mt19937 rb(uint32_t(it) * 0x495a91u + 5u);
+            const int32_t sections[2] = {int32_t(rb() % 18), h3::ui::kWallMoat};
+            for (int32_t sec : sections) {
+                const size_t i = size_t(f.townType) * 18 + size_t(sec);
+                uint32_t* names = reinterpret_cast<uint32_t*>(uintptr_t(uistand::ImageAddress(0x66d848) + 0x24u * i + 8u));
+                for (int k = 0; k < 5; ++k) {
+                    if (s.db.walls[i].images[k].empty()) continue;
+                    bigWalls.image.push_back({&names[k], names[k]});
+                    names[k] = uint32_t(uintptr_t(kBig));
+                    bigWalls.ours.push_back({&s.db.walls[i].images[k], s.db.walls[i].images[k]});
+                    s.db.walls[i].images[k] = kBig;
+                }
+            }
+            bigWallCases += !bigWalls.image.empty();
+        }
+        // OORD3-1 (its own stream): one visible move, attack, spell or action case in six with genrltxt.txt's lines
+        // empty on both sides (an edited LOD text): the combat log's lines format to an empty string, VC6's COW
+        // string then has no buffer and the c_str / release arms run (doPostAttack's special attack line, the death
+        // blow, the regeneration line, setNextArmy's morale lines, first aid, the wait line).
+        const bool blankCase = (moves || attacks || spells || actions) &&
+                               std::mt19937(uint32_t(it) * 0x4410d8u + 9u)() % 6 == 0;
+        blanktext::BlankGeneralText blank(s.db.texts, blankCase);
+        blankCases += blank.On();
         // Ours: the pictures, then the frames and tints chosen on them.
         trace("ours", it);
         scr.refused = 0;
+        bool caseImageEnded = false;  // the action test: the image threw or faulted (ours must refuse)
+        h3::refusal::Clear();
         h3::ui::OpenCombatScreen(scr, b);
         scr.combatShowIt = 1;
         // The original draws the gate's and the back wall's pictures without a null test: a town without them
@@ -943,12 +1243,23 @@ void ScreenTest(int mode) {
                 // The attack's target alone in half of the battles, facing a lone attacker (the abilities' one-creature
                 // messages: the target must live through the blow).
                 if (attacks && i == 0 && std::mt19937(uint32_t(it) * 69069u + 3u)() % 2) x.count = 1;
+                if (attacks && i == 0 && LoneKnights(it)) x.count = 1;
                 if (seq || input) {  // no hit pending: powEffect plays the sequences these name
                     x.attackedAlready = 0;
                     x.unk01[0] = x.unk01[1] = x.unk01[2] = 0;
                     x.hasLosses = 0;
                     x.isDead = 0;
                     x.spellToApply = -1;
+                }
+                // COV-4 (a stream of its own): in the attack battles a living stack now and then still shows its attack
+                // frames (+0x00) of a random sequence (+0x02; one its DEF may lack: no frames): powEffect's longest
+                // attack is not raised by it (GOG 0x468c11).
+                if (attacks && i < b.stackCount[size_t(side)] &&
+                    std::mt19937(uint32_t(it) * 0x468c11u + uint32_t(side * 32 + i) * 7u + 4u)() % 12 == 0) {
+                    std::mt19937 rp(uint32_t(it) * 0x468c11u + uint32_t(side * 32 + i) * 7u + 5u);
+                    x.attackedAlready = 1;
+                    x.unk01[1] = uint8_t(rp() % 32);
+                    ++staleAttackFrames;
                 }
                 x.activeSpellCount = int32_t(r() % 3);
                 for (int q = 0; q < 3; ++q) x.spellDuration[r() % 81] = int32_t(r() % 3);
@@ -1040,6 +1351,9 @@ void ScreenTest(int mode) {
             // (checkWin before it). The ends now and then with a human side (resetMouse's human arm).
             std::mt19937 ra(uint32_t(it) * 0x9e3779b9u + 0x478d80u);
             int32_t action = actionPick;
+            bool moatEnd = false;
+            // COV-4 (a stream of its own): a quarter of the battles at a moat take the step (the moat's end below).
+            if (f.hasMoat && f.siege > 0 && std::mt19937(uint32_t(it) * 0x479135u + 5u)() % 4 == 0) action = 2;
             b.nextActionExtra = b.nextActionGridIndex = b.nextActionGridIndex2 = -1;
             b.thisNetHasControl = 1;
             auto onGrid = [&](int32_t sd, int32_t i) {
@@ -1125,6 +1439,62 @@ void ScreenTest(int mode) {
                     b.nextActionGridIndex = b.At(t).position;
                 }
             } else if (action == 2) {  // a step to a free cell of the row
+                // COV-4 (a stream of its own): one siege step in two with a moat, side 0's acting stack (alone on its
+                // side, one creature with one hit point left, walking) steps from the cell beside a moat cell onto it:
+                // the moat kills it, checkWin after the move ends the battle and the inlined resetMouse runs
+                // (processNextAction GOG 0x479135..0x47917f, its human arm with a human side 0).
+                std::mt19937 rme(uint32_t(it) * 0x479135u + 4u);
+                int32_t mover = -1;  // side 0's first single-hex walker on the field
+                for (int32_t i = 0; i < b.stackCount[0] && mover < 0; ++i) {
+                    const BattleStack& x = b.stacks[0][size_t(i)];
+                    if (onGrid(0, i) && !(x.info.flags & (kSiegeWeapon | 1u | 2u | 0x200040u)) && x.type != kArrowTower)
+                        mover = i;
+                }
+                if (f.hasMoat && f.siege > 0 && mover >= 0 && rme() % 2 == 0) {
+                    b.currentMonSide = 0;
+                    b.currentMonIndex = mover;
+                    BattleStack& mv = b.stacks[0][size_t(b.currentMonIndex)];
+                    const int32_t m = tables.moat[rme() % 11];
+                    const int32_t from = m - 1;
+                    const bool fits = mv.position >= 0 && mv.position < kHexCount && mv.count > 0 &&
+                                      !(mv.info.flags & (kStackGone | kSiegeWeapon | 1u | 2u | 0x200040u)) &&
+                                      from % 17 != 0 && f.cellSide[size_t(m)] < 0 && f.obstacleBits[size_t(m)] == 0 &&
+                                      f.obstacleBits[size_t(from)] == 0 &&
+                                      (f.cellSide[size_t(from)] < 0 || from == mv.position) && mv.info.hitPoints > 0;
+                    if (fits) {
+                        f.cellSide[size_t(mv.position)] = -1;
+                        f.cellIndex[size_t(mv.position)] = -1;
+                        f.cellSecondHex[size_t(mv.position)] = -1;
+                        mv.position = from;
+                        f.cellSide[size_t(from)] = 0;
+                        f.cellIndex[size_t(from)] = int8_t(b.currentMonIndex);
+                        f.cellSecondHex[size_t(from)] = -1;
+                        mv.count = 1;
+                        mv.healthLost = mv.info.hitPoints - 1;
+                        for (int32_t i = 0; i < kStacksPerSide; ++i) {  // the side's other stacks gone
+                            if (i == b.currentMonIndex) continue;
+                            BattleStack& o = b.stacks[0][size_t(i)];
+                            if (o.type == -1) continue;
+                            if (o.position >= 0 && o.position < kHexCount && f.cellSide[size_t(o.position)] == 0 &&
+                                f.cellIndex[size_t(o.position)] == i) {
+                                for (int32_t h = 0; h < kHexCount; ++h)
+                                    if (f.cellSide[size_t(h)] == 0 && f.cellIndex[size_t(h)] == i) {
+                                        f.cellSide[size_t(h)] = -1;
+                                        f.cellIndex[size_t(h)] = -1;
+                                        f.cellSecondHex[size_t(h)] = -1;
+                                    }
+                            }
+                            o.count = 0;
+                            o.info.flags |= kStackGone;
+                        }
+                        b.nextActionGridIndex = m;
+                        b.stacks[0][size_t(b.currentMonIndex)].spellDuration[kSpellBinding] = 0;
+                        moatEnd = true;
+                        ++moatEnds;
+                        b.nextAction = action;
+                        goto actionChosen;
+                    }
+                }
                 const StackRef c0{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
                 const BattleStack& st = b.At(c0);
                 const int32_t at = st.position, to = at + (ra() % 2 ? 1 : -1);
@@ -1164,8 +1534,26 @@ void ScreenTest(int mode) {
                 for (int k = 0; k < 2; ++k)
                     for (h3::game::HeroArtifact& a : w.heroes[k].bodyArtifacts)
                         if (a.id == 0x7d) a.id = -1;
+                // BT2-A1 (a stream of its own): one in three, the acting side's hero wears the Shackles of War: the
+                // order is refused with genrltxt 341 / 342 in an OK box shown inside the action switch (GOG
+                // 0x4795b6), before checkChangeSelector and resetMouse - compared with the blits before it.
+                const int32_t actor = b.currentActiveSide;
+                if ((actor == 0 || actor == 1) && w.hasHero[actor] &&
+                    std::mt19937(uint32_t(it) * 0x4795b6u + 1u)() % 3 == 0) {
+                    w.heroes[actor].bodyArtifacts[9] = {0x7d, -1};
+                    shackled = true;
+                }
+                // COV-3 (a stream of its own): the acting side without a hero, the shackles on the other side's: the
+                // box's sprintf gets the null hero's m_name address (0x23): a text without %s (the stand's emptied
+                // genrltxt lines) runs on, a %s faults the image (ours refuses).
+                if ((actor == 0 || actor == 1) && !w.hasHero[actor] && w.hasHero[1 - actor] &&
+                    std::mt19937(uint32_t(it) * 0x4795a7u + 3u)() % 2 == 0) {
+                    w.heroes[1 - actor].bodyArtifacts[9] = {0x7d, -1};
+                    shackled = true;
+                }
             }
             b.nextAction = action;
+        actionChosen:
             for (int32_t& t : b.turnSinceLastEnchanter) t = int32_t(ra() % 6);  // an enchanter's turn casts past 2
             // resetRound's expiring spells are taken off the queue (army::cancelSpell throws on a spell missing from
             // it): every stack's queue holds the spells with rounds left on it, as the game keeps them.
@@ -1203,12 +1591,24 @@ void ScreenTest(int mode) {
             if ((actionWiped || action == 4 || action == 5) && ra() % 2 && b.currentActiveSide >= 0 &&
                 b.currentActiveSide < 2 && b.playerIds[size_t(b.currentActiveSide)] >= 0)
                 b.notAi[size_t(b.currentActiveSide)] = 1;
+            // COV-4: the moat's end with a human side one time in two (its own stream).
+            if (moatEnd && std::mt19937(uint32_t(it) * 0x47917fu + 4u)() % 2 && b.currentActiveSide >= 0 &&
+                b.currentActiveSide < 2 && b.playerIds[size_t(b.currentActiveSide)] >= 0)
+                b.notAi[size_t(b.currentActiveSide)] = 1;
+            // Parity P4: one action in four past round 30. checkWin (GOG 0x4762f0) auto-resolves only a quick combat
+            // past round 30; a visible one is fought on (ours had resolved every visible battle from round 31).
+            std::mt19937 rl(uint32_t(it) * 0x2545f491u + 30u);
+            if (rl() % 4 == 0) {
+                b.turnNumber = int32_t(31 + rl() % 20);
+                ++lateRounds;
+            }
         }
         WriteWorld(s, w);
         uint8_t* cm = s.cm;
         for (int i = 0; i < kHexCount; ++i) {
             uint8_t* sq = cm + ca::kCmSquares + size_t(i) * ca::kSquareSize;
             for (int q = 0; q < 5; ++q) Put16(sq + 4 + 2 * q, uint16_t(b.squareRect[size_t(i)][size_t(q)]));
+            sq[0x4c] = b.mouseShaded[size_t(i)];
             sq[0x4d] = uint8_t(b.backgroundOffset[size_t(i)]);
         }
         Put32(cm + kCmLargeObstacle, uint32_t(b.largeObstacle));
@@ -1236,7 +1636,7 @@ void ScreenTest(int mode) {
         for (auto [ref, mine] : {std::pair<uint8_t*, h3::ui::Bitmap16*>{preGrid, scr.preGrid.get()},
                                  {postGrid, scr.postGrid.get()}, {mouseBg, scr.mouseBackground.get()}})
             std::memcpy(reinterpret_cast<void*>(uintptr_t(U32At(ref + 0x30))), mine->Map(0, 0),
-                        size_t(mine->Width()) * size_t(mine->Height()) * 2);
+                        size_t(mine->Width()) * size_t(mine->Height()) * size_t(mine->PixelBytes()));
         std::memcpy(cm + kCmExtent + 0xc, &scr.extent, 16);
         Put32(cm + kCmPreGrid, uint32_t(uintptr_t(preGrid)));
         Put32(cm + kCmPreGrid + 4, uint32_t(uintptr_t(postGrid)));
@@ -1344,7 +1744,7 @@ void ScreenTest(int mode) {
             const bool remote = r() % 3 == 0;
             netCases += remote;
             scr.remoteOn = remote;
-            int32_t& imageRemoteOn = *Raw<int32_t>(0x69954c);  // g_remoteOn
+            int32_t& imageRemoteOn = *Raw<int32_t>(uistand::ImageAddress(0x69954c));  // g_remoteOn
             const int32_t savedRemoteOn = imageRemoteOn;
             for (int step = 0; step < 24; ++step) {
                 uistand::g_clock += uint32_t(r() % 160);
@@ -1352,15 +1752,16 @@ void ScreenTest(int mode) {
                 const uint32_t c0 = uistand::g_clock;
                 imageRemoteOn = remote;
                 ref::CallThis<void>(cg::kDoAnimations, Vp(cm));
-                imageRemoteOn = savedRemoteOn;
                 const uint32_t c1 = uistand::g_clock;
                 uistand::g_clock = c0;
+                imageRemoteOn = remote;  // the HD stand's mod asks game::isMultiplayer of the image (mod::MultiplayerProbe)
                 const bool ok = h3::ui::DoAnimations(scr, b, rng);
+                imageRemoteOn = savedRemoteOn;
                 if (!ok) {
                     ++scr.refused;
                     break;
                 }
-                state.Check(c1 == uistand::g_clock && SameRng(rng), "clock or RNG step " + std::to_string(step) +
+                state.Check(c1 == uistand::g_clock && SameRng(rng), "clock " + std::to_string(c1 - c0) + "/" + std::to_string(uistand::g_clock - c0) + " or RNG step " + std::to_string(step) +
                                                                         " case " + std::to_string(it));
                 uistand::g_clock = c1;
             }
@@ -1389,7 +1790,11 @@ void ScreenTest(int mode) {
             if (std::memcmp(cm + ca::kCmRedraw, b.redraw.data(), b.redraw.size())) diff += " redraw";
             if (Raw<uint32_t>(cg::kTimers)[0] != st.ui.timers[0] || Raw<uint32_t>(cg::kTimers)[8] != st.ui.timers[8])
                 diff += " timers";
-            if (std::memcmp(st.refSystemPalette + 0x1c, st.systemPalette.data(), 0x200)) diff += " palette";
+            // (With 32 bits the pointer to the wide table stands in the last two entries of the 16-bit one.)
+            const bool deep = uistand::g_surface.deep;
+            if (std::memcmp(st.refSystemPalette + 0x1c, st.systemPalette.data(), deep ? 0x1fc : 0x200) ||
+                (deep && std::memcmp(st.refSystemWide, st.systemPalette.deep.data(), sizeof st.refSystemWide)))
+                diff += " palette";
             if (!scr.refused) state.Check(diff.empty(), "idle:" + diff + " case " + std::to_string(it));
             what = " idle";
         }
@@ -1401,7 +1806,7 @@ void ScreenTest(int mode) {
             static const char* const kMissiles[] = {"SMCatx.def", "SMBalx.def", "plcbowx.def", "pelfx.def", "PLICH.def"};
             // isQuickCombat's arms in a quarter of the shots: the network game with both sides human and the players'
             // quick combat flags (+0xe4), or the option.
-            int32_t& imageRemoteOn = *Raw<int32_t>(0x69954c);      // g_remoteOn
+            int32_t& imageRemoteOn = *Raw<int32_t>(uistand::ImageAddress(0x69954c));      // g_remoteOn
             int32_t& imageQuick = *At<int32_t>(ca::kQuickCombat);  // g_config.m_quickCombat
             const int32_t savedRemoteOn = imageRemoteOn, savedQuick = imageQuick;
             auto hideBegin = [&]() -> bool {
@@ -1460,7 +1865,7 @@ void ScreenTest(int mode) {
             // creature's SMonFrameInfo, a hidden battle by isQuickCombat's every arm (the network game with both sides
             // human reads the players' quick combat flags).
             const uint8_t* monFrameInfo = reinterpret_cast<const uint8_t*>(uintptr_t(*Raw<uint32_t>(cg::kMonFrameInfo)));
-            bool sameBefore = st.refScreen == st.myScreen;
+            bool sameBefore = uistand::DifferentPixels(st.refScreen, st.myScreen).count == 0;
             for (int shot = 0; shot < 4; ++shot) {
                 const int kind = int(r() % 3);
                 const int32_t type = types[r() % types.size()];
@@ -1538,7 +1943,7 @@ void ScreenTest(int mode) {
                     if (!f.hidden) ++garbageShots;
                     st.myScreen = st.refScreen;
                 }
-                if (st.refScreen != st.myScreen && !scr.refused && sameBefore) {
+                if (uistand::DifferentPixels(st.refScreen, st.myScreen).count && !scr.refused && sameBefore) {
                     sameBefore = false;
                     state.Check(false, "missile screen kind " + std::to_string(kind) + " shape " + std::to_string(shape) +
                                            " hidden " + std::to_string(f.hidden) + " (" + std::to_string(sx) + "," +
@@ -1554,7 +1959,16 @@ void ScreenTest(int mode) {
         if (anim) {
             ref::CallThis<void>(cg::kDrawBackground, Vp(cm));
             h3::ui::DrawBackground(scr, b);
-            for (int step = 0; step < 4 && !scr.refused; ++step) {
+            // BT-Q7-14: the image's calls run guarded. After an R-3 zero-frame walk the stack keeps its walk frame
+            // type, and the next drawing of it divides by its 0 walk frames (army::drawToBuffer GOG 0x43e1e6, an
+            // integer divide fault that ended the harness under H3_FULL): a crash case, which ours must refuse.
+            uint32_t imageFault = 0, imageFaultAt = 0;
+            auto image = [&imageFault, &imageFaultAt](auto call) {
+                if (imageFault) return;
+                const uint32_t f = throwcatch::CallGuarded(call);
+                if (f) imageFault = f, imageFaultAt = throwcatch::g_faultAt;
+            };
+            for (int step = 0; step < 4 && !scr.refused && !imageFault; ++step) {
                 const int op = int(r() % 4);
                 // A stack on the grid.
                 const int side = int(r() % 2);
@@ -1571,21 +1985,31 @@ void ScreenTest(int mode) {
                     std::fprintf(stderr, "    stack %d/%d type %d seq %d frame %d\n", side, index, b.At(sr).type,
                                  b.At(sr).animation, b.At(sr).animationFrame);
                 if (op == 0) {
-                    ref::CallThis<void>(cg::kSetupAnimation, Vp(s.Stack(side, index)));
+                    image([&] { ref::CallThis<void>(cg::kSetupAnimation, Vp(s.Stack(side, index))); });
                     uistand::g_clock = c0;
                     h3::ui::SetupAnimation(scr, b, sr);
                     what += " setup";
                 } else if (op == 1) {
                     const std::vector<int> seqs = Sequences(*icon);
-                    const int seq = seqs[r() % seqs.size()];
+                    int seq = seqs[r() % seqs.size()];
                     const int32_t total = h3::ui::SpriteFrames(*icon, seq);
-                    const int32_t start = int32_t(r() % uint32_t(total));
-                    const int32_t n = r() % 3 == 0 ? -1 : int32_t(r() % uint32_t(total - start + 1));
-                    ref::CallThis<void>(cg::kPlayAnimation, Vp(s.Stack(side, index)), seq, n, start);
+                    int32_t start = int32_t(r() % uint32_t(total));
+                    int32_t n = r() % 3 == 0 ? -1 : int32_t(r() % uint32_t(total - start + 1));
+                    // R-3 (q7-combat; a stream of its own): a stack whose walk group has no frames plays its walk
+                    // with 0 frames (n -1 or 0 from frame 0): the delay's float division by 0 frames gives an
+                    // infinity _ftol turns into the integer indefinite, and no frame runs.
+                    static test::Stream zeroWalkStream(0x5a17);
+                    if (h3::ui::SpriteFrames(*icon, 0) == 0 && zeroWalkStream() % 2 == 0) {
+                        seq = 0;
+                        start = 0;
+                        n = int32_t(zeroWalkStream() % 2) - 1;
+                        ++zeroWalks;
+                    }
+                    image([&] { ref::CallThis<void>(cg::kPlayAnimation, Vp(s.Stack(side, index)), seq, n, start); });
                     const uint32_t c1 = uistand::g_clock;
                     uistand::g_clock = c0;
                     ok = h3::ui::PlayAnimation(scr, b, sr, seq, n, start);
-                    state.Check(c1 == uistand::g_clock, "play clock case " + std::to_string(it));
+                    state.Check(imageFault != 0 || c1 == uistand::g_clock, "play clock case " + std::to_string(it));
                     what += " play";
                 } else if (op == 2) {
                     int32_t effect;
@@ -1593,11 +2017,16 @@ void ScreenTest(int mode) {
                     while ((tables.spellEffects[size_t(effect)].flags & 0xf) > 3 || tables.spellEffects[size_t(effect)].sprite.empty());
                     const int32_t delay = int32_t(r() % 120);
                     const bool wince = r() % 2 != 0;
-                    ref::CallThis<void>(cg::kEffectOnStack, Vp(cm), effect, Vp(s.Stack(side, index)), delay, uint32_t(wince));
+                    image([&] {
+                        ref::CallThis<void>(cg::kEffectOnStack, Vp(cm), effect, Vp(s.Stack(side, index)), delay, uint32_t(wince));
+                    });
                     const uint32_t c1 = uistand::g_clock;
                     uistand::g_clock = c0;
                     ok = h3::ui::SpellEffectOnStack(scr, b, effect, sr, delay, wince);
-                    state.Check(c1 == uistand::g_clock, "effect clock case " + std::to_string(it));
+                    state.Check(imageFault != 0 || c1 == uistand::g_clock, "effect clock case " + std::to_string(it) + ": speed " + std::to_string(scr.prefs.speed) +
+                                    " delay " + std::to_string(delay) + " effect " + std::to_string(effect) + " wince " +
+                                    std::to_string(wince) + ": " + std::to_string(int32_t(c1 - c0)) + "/" +
+                                    std::to_string(int32_t(uistand::g_clock - c0)));
                     what += " effect";
                 } else {
                     int32_t effect;
@@ -1609,7 +2038,7 @@ void ScreenTest(int mode) {
                     {  // uitest14, a stream of its own: one hex effect in four of a placement the switch has no arm
                        // for (Firestorm 12, Disruptive Ray 13, Death Cloud 72: 0xf; the bolts 1 / 37: 2; Magic
                        // Resistance 79: 3) - drawn at the leaveLastFrame argument's (x, y) (GOG 0x496b3d).
-                        static std::mt19937 oddPlace(0x496b3du);
+                        static test::Stream oddPlace(0x496b3du);
                         static const int32_t kOdd[] = {12, 13, 72, 1, 37, 79};
                         if (oddPlace() % 4 == 0) {
                             const int32_t e = kOdd[oddPlace() % 6];
@@ -1619,14 +2048,27 @@ void ScreenTest(int mode) {
                     const int32_t hex = int32_t(r() % kHexCount);
                     const int32_t delay = int32_t(r() % 120);
                     const bool leave = r() % 2 != 0;
-                    ref::CallThis<void>(cg::kEffectOnHex, Vp(cm), effect, hex, delay, uint32_t(leave));
+                    image([&] { ref::CallThis<void>(cg::kEffectOnHex, Vp(cm), effect, hex, delay, uint32_t(leave)); });
                     const uint32_t c1 = uistand::g_clock;
                     uistand::g_clock = c0;
                     ok = h3::ui::SpellEffectOnHex(scr, b, effect, hex, delay, leave);
-                    state.Check(c1 == uistand::g_clock, "hex effect clock case " + std::to_string(it));
+                    state.Check(imageFault != 0 || c1 == uistand::g_clock, "hex effect clock case " + std::to_string(it));
                     what += " hexEffect";
                 }
                 if (!ok) ++scr.refused;
+            }
+            if (imageFault) {
+                ++zeroWalkFaults;
+                state.Check(scr.refused != 0, "the image faulted (" + std::to_string(imageFault) +
+                                                  "), ours did not refuse; case " + std::to_string(it));
+                // COV-4: the crash point - army::drawToBuffer's first walk-step division by the walk group's 0
+                // frames (GOG 0x43e1d2 sets the divisor to 0, the idiv at 0x43e1e6 faults), where ours refuses
+                // (DrawStack's frames == 0).
+                const bool divide = imageFault == EXCEPTION_INT_DIVIDE_BY_ZERO && imageFaultAt == uistand::ImageAddress(0x43e1e6);
+                zeroDivideFaults += divide;
+                state.Check(divide, "the image faulted with " + std::to_string(imageFault) + " at " +
+                                        std::to_string(imageFaultAt) + ", not drawToBuffer's division; case " +
+                                        std::to_string(it));
             }
             std::string diff;
             for (int sd = 0; sd < 2; ++sd)
@@ -1704,11 +2146,19 @@ void ScreenTest(int mode) {
                         b.At(target).resources[2] = 260;
                         Put32(s.Stack(target) + 0x16c, 260);
                     }
+                    if (BottomShot(it) && b.At(target).position == 10 * 17 + 14) {  // COV-4 (above)
+                        b.At(target).resources[2] = 0;
+                        Put32(s.Stack(target) + 0x16c, 0);
+                        ++bottomShots;
+                    }
                 }
                 h3::ui::CombatView view(scr, b, s.db);
                 view.strict = true;
                 CombatSearch q;
                 view.search = &q;
+                const CombatContext viewContext = s.Context(b.field, mapKind);
+                view.path = &pk;  // checkChangeSelector's updateGrid (parity P4: without them ours refused)
+                view.context = &viewContext;
                 std::vector<std::string> ourLog;
                 view.message = [&](const std::string& text, bool, bool) { ourLog.push_back(text); };
                 b.view = &view;
@@ -1830,8 +2280,10 @@ void ScreenTest(int mode) {
                     const uint32_t pick = rcr() % 4;
                     uint8_t* info = reinterpret_cast<uint8_t*>(&sa.creatureAnimation[0]);
                     if (pick == 0) {
-                        std::memset(info + 0x40, 0, 4);
-                        Put32(s.Stack(self) + 0x110 + 0x40, 0);
+                        // OU-1: the climax column 0 or -1 (GOG 0x446232: `m_attackFrames <= 0`).
+                        const int32_t climax = it % 2 ? -1 : 0;
+                        std::memcpy(info + 0x40, &climax, 4);
+                        Put32(s.Stack(self) + 0x110 + 0x40, uint32_t(climax));
                         ++cranimNoFrames;
                     } else if (pick == 1) {
                         for (const auto& t : kWallTargets)
@@ -1849,6 +2301,9 @@ void ScreenTest(int mode) {
                 view.strict = true;
                 CombatSearch q;
                 view.search = &q;
+                const CombatContext viewContext = s.Context(b.field, mapKind);
+                view.path = &pk;  // checkChangeSelector's updateGrid (parity P4: without them ours refused)
+                view.context = &viewContext;
                 std::vector<std::string> ourLog;
                 view.message = [&](const std::string& text, bool, bool) { ourLog.push_back(text); };
                 b.view = &view;
@@ -1859,7 +2314,7 @@ void ScreenTest(int mode) {
                 const uint32_t c0 = uistand::g_clock;
                 ref::CallCdecl<void>(ca::kSrand, seed);
                 *At<uint8_t>(ca::kDelay) = s.savedDelay;  // GameTime::delay as it is (the stand stubs it)
-                s_guardTarget = 0x445d30;
+                s_guardTarget = uistand::ImageAddress(0x445d30);
                 GuardedThis1(Vp(s.Stack(self)), 0, uint32_t(hex));
                 *At<uint8_t>(ca::kDelay) = 0xc3;
                 clobbered += s_guardBad != 0;
@@ -1946,6 +2401,22 @@ void ScreenTest(int mode) {
                     Raw<uint32_t>(cg::kMoatMessages)[q] =
                         uint32_t(uintptr_t(arrayText.lines[arrayText.lines.size() - 9 + size_t(q)]));
             }
+            // BT-Q7-2: side 1's stacks other than the acting one become type -596 (a hacked army's slot) with 1..48
+            // hit points lost; their sprites and records stay the loaded ones (only the type and the loss change, on
+            // both sides), as the spells' cov23 stream does.
+            if (regen596 && w.hasHero[1]) {
+                std::mt19937 rg(uint32_t(it) * 0x446f85u + 3u);
+                for (int32_t i = 0; i < b.stackCount[1]; ++i) {
+                    if (b.currentMonSide == 1 && b.currentMonIndex == i) continue;
+                    BattleStack& x = b.stacks[1][size_t(i)];
+                    if (x.position < 0 || x.count <= 0 || (x.info.flags & kStackGone) || x.info.hitPoints < 2) continue;
+                    x.type = -596;
+                    Put32(s.Stack(1, i) + 0x34, uint32_t(x.type));
+                    x.healthLost = 1 + int32_t(rg() % uint32_t(std::min(48, x.info.hitPoints - 1)));
+                    Put32(s.Stack(1, i) + 0x58, uint32_t(x.healthLost));
+                    ++regen596Set;
+                }
+            }
             const StackRef cur{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
             const BattleStack& ca0 = b.At(cur);
             const int32_t curType = ca0.type;
@@ -1966,7 +2437,7 @@ void ScreenTest(int mode) {
                     gold[size_t(p)] = int32_t(U32At(s.Game() + ca::kPlayers + size_t(p) * ca::kPlayerSize + 0xb4));
                 for (int k = 0; k < 2; ++k) Put32(cm + 0x54c4 + 4 * k, 0);  // no army groups
                 uint8_t* refWindow = ImageNew(0x8c);
-                ref::CallThis<void*>(0x4721d0, Vp(refWindow), 0u);
+                uistand::MakeImageBattleWindow(st.refScreen, refWindow, 0u);
                 Put32(cm + 0x132fc, uint32_t(uintptr_t(refWindow)));
                 CombatContext c = s.Context(b.field, mapKind);
                 constexpr uint32_t kNow = 0x5eed0000;
@@ -1980,15 +2451,23 @@ void ScreenTest(int mode) {
                 std::vector<std::string> ourLog;
                 view.message = [&](const std::string& text, bool, bool) { ourLog.push_back(text); };
                 std::vector<std::string> ourBoxes;
-                view.noticeDialog = [&](const std::string& text) { ourBoxes.push_back(text); };
+                std::vector<size_t> ourBoxBlits;  // BT2-A1: the blits before each box
+                view.noticeDialog = [&](const std::string& text) {
+                    ourBoxes.push_back(text);
+                    ourBoxBlits.push_back(st.host.blits.size());
+                };
                 st.refHelp.clear();
+                st.refHelpBlits.clear();
+                const size_t refBlits0 = st.refBlits.size(), myBlits0 = st.host.blits.size();
                 // Ours: the window processNextAction's visible start clears (the log's passing lines, the info panels).
                 h3::ui::CombatWindowWorld windowWorld;
                 windowWorld.texts = &s.db.texts;
                 windowWorld.panelPlayer = b.playerIds[size_t(b.currentActiveSide & 1)];
-                windowWorld.localPlayer = *Raw<int32_t>(0x699554);
+                windowWorld.localPlayer = *Raw<int32_t>(uistand::ImageAddress(0x699554));
                 windowWorld.bothHuman = false;
+                const std::vector<uint16_t> screenBefore = st.myScreen;
                 auto myWindow = std::make_unique<h3::ui::CombatWindow>(st.ui, windowWorld, false);
+                if (uistand::g_surface.Large()) st.myScreen = screenBefore;  // as the image's (MakeImageBattleWindow)
                 view.actionStart = [&myWindow](bool) {
                     myWindow->ClearCombatMessages();
                     for (auto& p : myWindow->heroPanels)
@@ -2027,6 +2506,41 @@ void ScreenTest(int mode) {
                 in.gold = &gold;
                 for (int k = 0; k < 2; ++k)  // the Eagle Eye sets (std::set<SpellID>, the constructor's)
                     ref::CallThis<void*>(ref::Addr{0x462470, 0x462a20}, Vp(cm + 0x545c + 0x10 * k));
+                // L2A-G2-1: one action in seven (with two players) is a network battle of two humans on the machine
+                // in control whose send fails: the image's transmitRemoteData answers 0 and its shutDown(0) leaves;
+                // ours must call LoopNet::shutDown and stop there (LoopStep::ShutDown).
+                const bool netFail = it % 7 == 3 && b.playerIds[0] >= 0 && b.playerIds[0] < 8 && b.playerIds[1] >= 0 &&
+                                     b.playerIds[1] < 8;
+                LoopNet failNet;
+                int ourFailedSends = 0, ourShutDowns = 0;
+                int32_t* refRemoteOn = Raw<int32_t>(uistand::ImageAddress(0x69954c));  // g_remoteOn
+                int32_t* refNetPos = Raw<int32_t>(uistand::ImageAddress(0x69773c));    // g_combatControlNetPos[2]
+                const int32_t remoteOnWas = *refRemoteOn, netPosWas[2] = {refNetPos[0], refNetPos[1]};
+                std::vector<std::unique_ptr<uistand::BytePatch>> failPatches;
+                if (netFail) {
+                    b.notAi[0] = b.notAi[1] = 1;
+                    for (int k = 0; k < 2; ++k)
+                        s.Game()[ca::kPlayers + size_t(b.playerIds[size_t(k)]) * ca::kPlayerSize + 0xe2] = 1;
+                    cm[0x54a4] = cm[0x54a5] = 1;
+                    b.thisNetHasControl = 1;
+                    Put32(cm + 0x132b4, 1);
+                    b.options.network = 1;
+                    *refRemoteOn = 1;
+                    refNetPos[0] = 3;
+                    refNetPos[1] = 6;
+                    failNet.transmit = [&ourFailedSends](const std::vector<uint8_t>&, int32_t) {
+                        ++ourFailedSends;
+                        return false;
+                    };
+                    failNet.shutDown = [&ourShutDowns] { ++ourShutDowns; };
+                    failNet.time = [&view] { return view.Time(); };
+                    in.net = &failNet;
+                    failPatches.push_back(std::make_unique<uistand::BytePatch>(
+                        cg::kTransmit, uistand::Jump(cg::kTransmit, reinterpret_cast<const void*>(&FailedTransmit))));
+                    failPatches.push_back(std::make_unique<uistand::BytePatch>(
+                        cg::kShutDown, uistand::Jump(cg::kShutDown, reinterpret_cast<const void*>(&ShutDownStub))));
+                }
+                g_failedSends = g_shutDowns = 0;
                 const int32_t action = b.nextAction;
                 const std::vector<uint8_t> snapshot = Snapshot(s);
                 const uint32_t seed = r();
@@ -2060,10 +2574,18 @@ void ScreenTest(int mode) {
                 {
                     throwcatch::ThrowCatcher catcher;
                     refFault = throwcatch::CallGuarded(
-                        [&] { refResult = ref::CallThis<int32_t>(0x478d80u, Vp(cm), Vp(msg), 0u); });
+                        [&] { refResult = ref::CallThis<int32_t>(ref::Addr{0x4786b0, 0} /* GOG 0x478d80 */, Vp(cm), Vp(msg), 0u); });
                 }
                 const bool refThrew = throwcatch::g_throwFrom != 0;
-                if (refThrew || refFault) *Raw<int32_t>(cg::kProcessingAction) = 0;  // left set by the dropped frames
+                const bool refShutDown = g_shutDowns != 0;
+                failPatches.clear();
+                if (netFail) {
+                    *refRemoteOn = remoteOnWas;
+                    refNetPos[0] = netPosWas[0];
+                    refNetPos[1] = netPosWas[1];
+                }
+                if (refThrew || refFault || refShutDown)
+                    *Raw<int32_t>(cg::kProcessingAction) = 0;  // left set by the dropped frames
                 if ((refThrew || refFault) && std::getenv("H3_ACTION_TRACE"))
                     std::fprintf(stderr, "  [image] case %d threw at %08x / fault %08x at %08x\n", it,
                                  throwcatch::g_throwFrom, refFault, throwcatch::g_faultAt);
@@ -2089,11 +2611,13 @@ void ScreenTest(int mode) {
                     turnTypes[0] += nt == 0x3d;
                     turnTypes[1] += nt == 0x84;
                     turnTypes[2] += nt == 0x88;
+                    regen596Turns += regen596 && nt == -596;  // BT-Q7-2: a -596 stack's newTurn (regenerated)
                 }
                 turnTypes[3] += action == 11;
                 what += " processNextAction " + std::to_string(action) + " stack " + std::to_string(cur.side) + "/" +
                         std::to_string(cur.index) + " type " + std::to_string(curType);
                 if (refThrew || refFault) {
+                    caseImageEnded = true;
                     ++actionImageEnded;
                     moved.Check(!ro, "action:" + what + " case " + std::to_string(it) +
                                          ": the image threw or faulted, ours did not refuse");
@@ -2105,6 +2629,16 @@ void ScreenTest(int mode) {
                     scr.refusedAt = __LINE__;
                 } else {
                     actionEnds += *ro == LoopStep::Over;
+                    actionShutDowns += refShutDown && *ro == LoopStep::ShutDown;
+                    if (netFail || refShutDown || *ro == LoopStep::ShutDown) {
+                        std::string n;
+                        if (g_failedSends != ourFailedSends)
+                            n += "sends " + std::to_string(g_failedSends) + "/" + std::to_string(ourFailedSends) + " ";
+                        if (g_shutDowns != ourShutDowns || refShutDown != (*ro == LoopStep::ShutDown))
+                            n += "shutDown " + std::to_string(g_shutDowns) + "/" + std::to_string(ourShutDowns) + " step " +
+                                 std::to_string(int(*ro)) + " ";
+                        moved.Check(n.empty(), "action:" + what + " case " + std::to_string(it) + " network send: " + n);
+                    }
                     if (*ro == LoopStep::Over) {
                         // checkWin's head before doVictory (the image's returns at once here): FinishBattle's first
                         // lines - the battle over, the winner by isWinner of both sides.
@@ -2138,12 +2672,21 @@ void ScreenTest(int mode) {
                     };
                     auto shades = [&scr](uint8_t* e) { std::memcpy(e + 0x4c, scr.lastDrawGridShade.data(), kHexCount); };
                     std::string d = DiffWorld(s, w, snapshot, shades, screenField);
-                    const int32_t expected = *ro == LoopStep::Over ? (tr.action == 0 ? 1 : 2) : 1;
+                    // (shutDown left the image's call before its return: refResult stays 0)
+                    const int32_t expected =
+                        *ro == LoopStep::ShutDown ? 0 : *ro == LoopStep::Over ? (tr.action == 0 ? 1 : 2) : 1;
                     if (refResult != expected) d += "result " + std::to_string(refResult) + "/" + std::to_string(expected) + " ";
                     if (c1 != uistand::g_clock)
                         d += "clock " + std::to_string(c1 - c0) + "/" + std::to_string(uistand::g_clock - c0) + " ";
                     if (!SameRng(rng)) d += "rng ";
                     if (ourBoxes != st.refHelp) d += "boxes ";
+                    // BT2-A1: each box among the redraws at the same point (the blits before it, from the case's start).
+                    if (ourBoxes == st.refHelp)
+                        for (size_t k = 0; k < ourBoxBlits.size() && k < st.refHelpBlits.size(); ++k)
+                            if (ourBoxBlits[k] - myBlits0 != st.refHelpBlits[k] - refBlits0)
+                                d += "box " + std::to_string(k) + " after " + std::to_string(st.refHelpBlits[k] - refBlits0) +
+                                     "/" + std::to_string(ourBoxBlits[k] - myBlits0) + " blits ";
+                    shackleBoxes += shackled && !ourBoxes.empty();
                     for (int p = 0; p < 8; ++p)
                         if (int32_t(U32At(s.Game() + ca::kPlayers + size_t(p) * ca::kPlayerSize + 0xb4)) != gold[size_t(p)])
                             d += "gold" + std::to_string(p) + " ";
@@ -2158,7 +2701,7 @@ void ScreenTest(int mode) {
                 }
                 myWindow.reset();
                 Put32(cm + 0x132fc, 0);
-                ref::CallThis<void>(0x472900, Vp(refWindow));
+                ref::CallThis<void>(ref::Addr{0x472440, 0} /* GOG 0x472900 */, Vp(refWindow));
                 ref::CallCdecl<void>(ca::kFree, Vp(refWindow));
             }
         }
@@ -2214,6 +2757,19 @@ void ScreenTest(int mode) {
                 // effect over no stack - the original's null read - and the probe below runs hidden.)
                 int32_t castHex = hex;
                 if (spell == 0x40) castHex = b.obstacles.empty() ? -1 : b.obstacles[r() % b.obstacles.size()].anchor;
+                // Parity P4 (a stream of its own): one Clone in two on a crowded field, every free cell blocked.
+                // mirrorImage (GOG 0x5a6c70) finds no cell, shows "the mirror image failed" in an OK box and the cast
+                // goes on (ours had refused it).
+                bool cloneCrowded = false;
+                if (spell == 0x41 && !t.Null() && std::mt19937(uint32_t(it) * 0x5a6c70u + 1u)() % 2 == 0) {
+                    for (int32_t p = 0; p < kHexCount; ++p)
+                        if (f.cellSide[size_t(p)] < 0) {
+                            f.obstacleBits[size_t(p)] |= 2;
+                            cm[ca::kCmSquares + size_t(p) * ca::kSquareSize + 0x10] |= 2;
+                        }
+                    cloneCrowded = true;
+                    ++crowdedClones;
+                }
                 if ((spell == 0x26 || spell == 0x28) && !t.Null()) {  // a living target below its count
                     BattleStack& x = b.At(t);
                     x.startCount = x.count + 1 + int32_t(r() % 40);
@@ -2232,7 +2788,34 @@ void ScreenTest(int mode) {
                     Put32(s.Stack(t) + 0x34, uint32_t(x.type));
                     ++spellPastTable;
                 }
-                const int32_t level = int32_t(r() % 4), power = int32_t(r() % 10);
+                // COV-4: every Acid Breath (spell 80: the defense lowered by 3) on a lone creature: its line takes the
+                // singular name (castSpell GOG 0x5a1ef3).
+                if (spell == 0x50 && !t.Null()) {
+                    BattleStack& x = b.At(t);
+                    if (x.count > 0) {
+                        x.count = 1;
+                        Put32(s.Stack(t) + 0x4c, 1u);
+                        ++loneBreaths;
+                    }
+                }
+                // BT-Q7-5: the Lightning Bolt's target becomes a stack of type -596 (a hacked army's slot) under
+                // Protection from Air at half damage; its sprites and its record stay the loaded ones (only the type
+                // and the protection change, on both sides), as cov23 does above.
+                bool target596 = false;
+                if (lowered596 && spell == 0x11 && !t.Null()) {
+                    BattleStack& x = b.At(t);
+                    x.type = -596;
+                    Put32(s.Stack(t) + 0x34, uint32_t(x.type));
+                    x.spellDuration[kSpellProtectAir] = 2;
+                    Put32(s.Stack(t) + 0x198 + 4 * kSpellProtectAir, 2);
+                    x.protectAir = 0.5f;
+                    std::memcpy(s.Stack(t) + 0x4a8, &x.protectAir, 4);
+                    target596 = true;
+                    ++lowered596Set;
+                }
+                int32_t level = int32_t(r() % 4);
+                const int32_t power = int32_t(r() % 10);
+                if (std::mt19937(uint32_t(it) * 0x5a1320u + 11u)() % 4 == 0) level = 3;  // COV-3: the expert stream
                 bool ok = (caster == Caster::Creature || heroSprite) && castHex >= 0 && (spell != 0x28 || hex2 >= 0);
                 // The summons' and the mass damage spells' messages name the side's hero (no hero: a null read).
                 if ((spell >= 0x42 && spell <= 0x45) || spell == 0x18 || spell == 0x19) ok = ok && w.hasHero[side];
@@ -2257,12 +2840,16 @@ void ScreenTest(int mode) {
                     const std::optional<StackRef> pre =
                         spell == 0x40 ? std::optional<StackRef>(StackRef{0, 0})
                                       : FindSpellTarget(b, spell, side, castHex, true, int32_t(caster), pc);
+                    // (A crowded Clone's box has no host in the hidden probe: a refusal there that is the box alone.)
+                    h3::refusal::Clear();
                     ok = pre && !pre->Null() &&
-                         CastSpell(probe.b, spell, castHex, caster, hex2, level, power,
-                                   {probe.hasHero[0] ? &probe.heroes[0] : nullptr,
-                                    probe.hasHero[1] ? &probe.heroes[1] : nullptr},
-                                   pc, prng)
-                             .has_value();
+                         (CastSpell(probe.b, spell, castHex, caster, hex2, level, power,
+                                    {probe.hasHero[0] ? &probe.heroes[0] : nullptr,
+                                     probe.hasHero[1] ? &probe.heroes[1] : nullptr},
+                                    pc, prng)
+                              .has_value() ||
+                          (cloneCrowded && h3::refusal::FirstText().find("mirrorImage: no host") != std::string::npos));
+                    h3::refusal::Clear();  // the probe's notes are not the case's
                 }
                 // The combat windows (the image's at +0x132fc, its log trapped; ours behind the view's hooks): castSpell
                 // dims a human hero's spell button.
@@ -2273,13 +2860,15 @@ void ScreenTest(int mode) {
                     for (int k = 0; k < 2; ++k)
                         s.Game()[ca::kPlayers + size_t(b.playerIds[size_t(k)]) * ca::kPlayerSize + 0xe2] = b.notAi[size_t(k)];
                     refWindow = ImageNew(0x8c);
-                    ref::CallThis<void*>(0x4721d0, Vp(refWindow), 0u);
+                    uistand::MakeImageBattleWindow(st.refScreen, refWindow, 0u);
                     Put32(cm + 0x132fc, uint32_t(uintptr_t(refWindow)));
                     windowWorld.texts = &s.db.texts;
                     windowWorld.panelPlayer = b.playerIds[size_t(side)];
-                    windowWorld.localPlayer = *Raw<int32_t>(0x699554);
+                    windowWorld.localPlayer = *Raw<int32_t>(uistand::ImageAddress(0x699554));
                     windowWorld.bothHuman = b.notAi[0] && b.notAi[1];
+                    const std::vector<uint16_t> before = st.myScreen;
                     myWindow = std::make_unique<h3::ui::CombatWindow>(st.ui, windowWorld, false);
+                    if (uistand::g_surface.Large()) st.myScreen = before;  // as the image's (MakeImageBattleWindow)
                 }
                 if (ok) {
                     CombatContext c = s.Context(b.field, mapKind);
@@ -2384,6 +2973,12 @@ void ScreenTest(int mode) {
                     }
                     what += " castSpell " + std::to_string(spell) + " caster " + std::to_string(int(caster)) + " hex " +
                             std::to_string(castHex) + "/" + std::to_string(hex2) + " level " + std::to_string(level);
+                    if (cloneCrowded) {
+                        ++crowdedClonesCast;
+                        moved.Check(ro.has_value(), "castSpell: a crowded Clone refused" + what + " case " +
+                                                        std::to_string(it) + " (" + h3::refusal::FirstText() + ")");
+                    }
+                    lowered596Cast += target596 && ro.has_value();
                     if (!ro) {
                         ++moveRefused;
                         ++scr.refused;
@@ -2415,7 +3010,7 @@ void ScreenTest(int mode) {
                             return screenField(off) || (off >= 0x132fc && off < 0x13300);  // the window
                         });
                         {  // the spell button's status (widget +0x16)
-                            const uint8_t* rb = static_cast<const uint8_t*>(ref::CallThis<void*>(0x5feff0, Vp(refWindow), 0x7d8));
+                            const uint8_t* rb = static_cast<const uint8_t*>(ref::CallThis<void*>(ref::Addr{0x5ff5b0, 0} /* GOG 0x5feff0 */, Vp(refWindow), 0x7d8));
                             const h3::ui::Widget* mb = myWindow->GetWidget(h3::ui::kCombatSpell);
                             if (rb && mb && int16_t(rb[0x16] | (rb[0x17] << 8)) != mb->status)
                                 d += "spell button " + std::to_string(int16_t(rb[0x16] | (rb[0x17] << 8))) + "/" +
@@ -2425,11 +3020,13 @@ void ScreenTest(int mode) {
                         if (c1 != uistand::g_clock)
                             d += "clock " + std::to_string(c1 - c0) + "/" + std::to_string(uistand::g_clock - c0) + " ";
                         if (!SameRng(rng)) d += "rng ";
-                        if (incantation && (ourBoxes != st.refHelp || ourBoxes.empty()))
+                        if ((incantation && (ourBoxes != st.refHelp || ourBoxes.empty())) ||
+                            (cloneCrowded && ourBoxes != st.refHelp))  // a crowded Clone may still find a cell
                             d += "boxes " + std::to_string(st.refHelp.size()) + "/" + std::to_string(ourBoxes.size()) +
                                  (st.refHelp.empty() ? "" : " [" + st.refHelp[0] + "]") +
                                  (ourBoxes.empty() ? "" : " [" + ourBoxes[0] + "]") + " ";
                         incantations += incantation;
+                        crowdedBoxes += cloneCrowded && !ourBoxes.empty();
                         moved.Check(d.empty(), "spell:" + what + " case " + std::to_string(it) + ": " + d);
                         std::string first;
                         for (const std::string& tx : g_refLog) first += " [" + tx + "]";
@@ -2443,7 +3040,7 @@ void ScreenTest(int mode) {
                 if (refWindow) {  // the windows go
                     myWindow.reset();
                     Put32(cm + 0x132fc, 0);
-                    ref::CallThis<void>(0x472900, Vp(refWindow));
+                    ref::CallThis<void>(ref::Addr{0x472440, 0} /* GOG 0x472900 */, Vp(refWindow));
                     ref::CallCdecl<void>(ca::kFree, Vp(refWindow));
                 }
             }
@@ -2456,8 +3053,8 @@ void ScreenTest(int mode) {
             for (int side = 0; side < 2; ++side)  // a walk sample (army::fly stops it without a null test)
                 for (int32_t i = 0; i < kStacksPerSide; ++i)
                     Put32(s.Stack(side, i) + 0x170, uint32_t(uintptr_t(g_walkSample)));
-            const int op = int(r() % 4);
-            const StackRef self = PickStack(r, b);
+            int op = int(r() % 4);
+            StackRef self = PickStack(r, b);
             int32_t hex = int32_t(r() % kHexCount);
             if (!self.Null() && r() % 3 == 0) {
                 const int32_t p = b.At(self).position;
@@ -2470,6 +3067,28 @@ void ScreenTest(int mode) {
                 if (!trapCells.empty() && r() % 3) hex = trapCells[r() % trapCells.size()];
                 else if (f.hasMoat) hex = int32_t(r() % 11) * kHexColumns + 7 + int32_t(r() % 3);
                 else if (!trapCells.empty()) hex = trapCells[r() % trapCells.size()];
+            }
+            // Every third flight goes to the next hex of the row (44 pixels, under half CRANIM's 115-pixel span: the
+            // original's flap loop runs no time). From the case index, so the random stream stays as it was.
+            const bool shortFlight = op == 2 && !self.Null() && it % 3 == 0 && b.At(self).position >= 0;
+            if (shortFlight) {
+                const int32_t p = b.At(self).position;
+                hex = p % kHexColumns < kHexColumns - 2 ? p + 1 : p - 1;
+            }
+            // The grid's corner cells (0, 186; 1, 185 for a two-hex stack) take no creature in a game: a stack left
+            // there has its count box's neighbour cell (army::drawToBuffer, m_cells[gridIndex -+ step]) before or
+            // after the cell array - the image reads the combat manager's fields there, ours refuses (H3_FULL case
+            // 346: flyTo 186). The move goes to the next inner cell of the row instead (the case count stays).
+            if (!self.Null()) {
+                const bool wide = (b.At(self).info.flags & kDoubleWide) != 0;
+                if (hex == 0 || (wide && hex == 1)) hex = wide ? 2 : 1;
+                if (hex == kHexCount - 1 || (wide && hex == kHexCount - 2)) hex = wide ? kHexCount - 3 : kHexCount - 2;
+            }
+            if (doorWalk) {  // COV-3: out through the gate (the random draws above are kept)
+                op = 0;
+                self = StackRef{1, 0};
+                hex = 93;
+                ++doorWalks;
             }
             const h3::game::TextFileSlot& arrayText = s.db.texts.File(h3::game::TextFileId::ArrayText);
             for (int q = 0; q < 9 && arrayText.lines.size() >= 9; ++q)  // g_moatDamageMessages (the text loader's)
@@ -2492,6 +3111,9 @@ void ScreenTest(int mode) {
                 view.strict = true;
                 CombatSearch q;
                 view.search = &q;
+                const CombatContext viewContext = s.Context(b.field, mapKind);
+                view.path = &pk;  // checkChangeSelector's updateGrid (parity P4: without them ours refused)
+                view.context = &viewContext;
                 std::vector<std::string> ourLog;
                 view.message = [&](const std::string& text, bool, bool) { ourLog.push_back(text); };
                 b.view = &view;
@@ -2529,7 +3151,9 @@ void ScreenTest(int mode) {
                 doors += f.siegeKind != siegeBefore;
                 what += op == 0 ? " walkTo" : op == 1 ? " simpleMove" : op == 2 ? " flyTo" : " teleportTo";
                 what += " type " + std::to_string(b.At(self).type) + " hex " + std::to_string(hex);
+                shortFlights += shortFlight;
                 if (!ro) {
+                    shortFlightsRefused += shortFlight;
                     ++moveRefused;
                     ++scr.refused;
                 } else {
@@ -2677,19 +3301,49 @@ void ScreenTest(int mode) {
         if (scr.refused) {
             ++refusedCases;
             ++refusedLines[scr.refusedAt];
+            // Parity P4: where the case's first refusal came from (the screen's drawing or the logic under it).
+            const std::string site = h3::refusal::FirstText();
+            ++firstSites[(h3::refusal::FirstInUi() ? "ui " : "logic ") + site];
+            // A refusal is a failure where the image ran on: the sequences (real creatures, their DEFs, CRANIM rows;
+            // the image's faults would end the run) and the actions the image did not end by a throw or a fault.
+            // The input test plays random clicks on the random battles: its refusals are counted, not failed.
+            if (seq && !caseImageEnded)
+                refusalsRan.Check(false, "case " + std::to_string(it) + ": ours refused where the image ran on (" +
+                                             (site.empty() ? std::string("no site noted") : site) + "; the screen's " +
+                                             (scr.refusedFile ? scr.refusedFile : "-") + ":" +
+                                             std::to_string(scr.refusedAt) + ")");
         } else {
-            const int bad = int(std::inner_product(st.refScreen.begin(), st.refScreen.end(), st.myScreen.begin(), size_t(0),
-                                                   std::plus<size_t>(), [](uint16_t a, uint16_t c) { return a != c ? 1 : 0; }));
+            const uistand::Differing differing = uistand::DifferentPixels(st.refScreen, st.myScreen);
+            const int bad = differing.count;
             std::string where;
-            if (bad) {
-                int minX = 800, minY = 600, maxX = -1, maxY = -1;
-                for (int y = 0; y < 600; ++y)
-                    for (int x = 0; x < 800; ++x)
-                        if (st.refScreen[size_t(y * 800 + x)] != st.myScreen[size_t(y * 800 + x)]) {
-                            minX = std::min(minX, x), minY = std::min(minY, y), maxX = std::max(maxX, x), maxY = std::max(maxY, y);
+            // H3_SCREEN_SHOT_DIR (diagnostics): the first differing case's screens, the image's and ours, as PPM files
+            // (H3_SCREEN_SHOT_CASE=<n>: that case's, differing or not).
+            static bool shotTaken = false;
+            const char* shotCase = std::getenv("H3_SCREEN_SHOT_CASE");
+            if (shotCase ? std::atoi(shotCase) == it : bad && !shotTaken)
+                if (const char* dir = std::getenv("H3_SCREEN_SHOT_DIR")) {
+                    shotTaken = true;
+                    for (int side = 0; side < 2; ++side) {
+                        const std::vector<uint16_t>& v = side ? st.myScreen : st.refScreen;
+                        const std::string path = std::string(dir) + (side ? "/screen_my.ppm" : "/screen_ref.ppm");
+                        if (FILE* f = std::fopen(path.c_str(), "wb")) {
+                            std::fprintf(f, "P6\n%d %d\n255\n", uistand::g_surface.w, uistand::g_surface.h);
+                            for (size_t q = 0; uistand::g_surface.deep && q + 1 < v.size(); q += 2) {
+                                const uint8_t rgb[3] = {uint8_t(v[q + 1]), uint8_t(v[q] >> 8), uint8_t(v[q])};
+                                std::fwrite(rgb, 1, 3, f);
+                            }
+                            for (uint16_t px : uistand::g_surface.deep ? std::vector<uint16_t>() : v) {
+                                const uint8_t rgb[3] = {uint8_t((px >> 11) << 3), uint8_t(((px >> 5) & 63) << 2),
+                                                        uint8_t((px & 31) << 3)};
+                                std::fwrite(rgb, 1, 3, f);
+                            }
+                            std::fclose(f);
                         }
-                where = " in (" + std::to_string(minX) + "," + std::to_string(minY) + ")-(" + std::to_string(maxX) + "," +
-                        std::to_string(maxY) + ")";
+                    }
+                }
+            if (bad) {
+                where = " in (" + std::to_string(differing.l) + "," + std::to_string(differing.t) + ")-(" +
+                        std::to_string(differing.r) + "," + std::to_string(differing.b) + ")";
             }
             screens.Check(bad == 0, "screen pixels differ: " + std::to_string(bad) + where + " case " + std::to_string(it) + what);
             const int badPost = CountDiff(postGrid, *scr.postGrid), badPre = CountDiff(preGrid, *scr.preGrid),
@@ -2733,9 +3387,21 @@ void ScreenTest(int mode) {
                         break;
                     }
                 }
+            // ORD-1: the blits whose pixels the original takes from uninitialized heap memory (a missile's flight
+            // shorter than one step draws its saved-pixels bitmap back without a grab; ours zeros) keep their
+            // rectangles only - both sides, the same blit (the rectangles and their order are compared).
+            for (size_t q : st.host.unsetBlits)
+                if (q < st.host.blits.size() && q < st.refBlits.size()) st.host.blits[q].sum = st.refBlits[q].sum = 0;
             if (st.refBlits.size() != st.host.blits.size() ||
                 !std::equal(st.refBlits.begin(), st.refBlits.end(), st.host.blits.begin())) {
                 diff += " blits " + std::to_string(st.refBlits.size()) + "/" + std::to_string(st.host.blits.size());
+                if (std::getenv("H3_BLIT_LIST")) {  // debugging: both sides' updates in their order
+                    for (const auto* list : {&st.refBlits, &st.host.blits}) {
+                        std::printf("    [blits] %s:", list == &st.refBlits ? "image" : "ours");
+                        for (const auto& q : *list) std::printf(" %d,%d,%d,%d", int(q.l), int(q.t), int(q.r), int(q.b));
+                        std::printf("\n");
+                    }
+                }
                 for (size_t q = 0; q < st.refBlits.size() && q < st.host.blits.size(); ++q)
                     if (!(st.refBlits[q] == st.host.blits[q])) {
                         const auto& a = st.refBlits[q];
@@ -2743,6 +3409,29 @@ void ScreenTest(int mode) {
                         diff += " #" + std::to_string(q) + " " + std::to_string(a.l) + "," + std::to_string(a.t) + "," +
                                 std::to_string(a.r) + "," + std::to_string(a.b) + " vs " + std::to_string(c.l) + "," +
                                 std::to_string(c.t) + "," + std::to_string(c.r) + "," + std::to_string(c.b);
+                        if (a.sum != c.sum) diff += " sum";
+                        // ORD-1 diagnostic (H3_BLIT_SHOTS with H3_SUM_BLITS): the differing pixels at that blit.
+                        if (q < st.refShots.size() && q < st.myShots.size()) {
+                            const auto& rs = st.refShots[q];
+                            const auto& ms = st.myShots[q];
+                            int n = 0;
+                            for (int y = std::max(0, a.t); y < std::min(600, a.b); ++y)
+                                for (int x = std::max(0, a.l); x < std::min(800, a.r); ++x)
+                                    if (rs[size_t(y) * 800 + x] != ms[size_t(y) * 800 + x] && n++ < 12)
+                                        std::fprintf(stderr, "  [ord1] case %d blit %zu (%d,%d) ref %04x my %04x\n", it, q,
+                                                     x, y, rs[size_t(y) * 800 + x], ms[size_t(y) * 800 + x]);
+                            std::fprintf(stderr, "  [ord1] case %d blit %zu: %d pixels differ\n", it, q, n);
+                            // the earlier blits' screens: the first one where the whole screens differ
+                            for (size_t k = 0; k <= q; ++k)
+                                if (st.refShots[k] != st.myShots[k]) {
+                                    int m = 0, fx = -1, fy = -1;
+                                    for (size_t i = 0; i < rs.size(); ++i)
+                                        if (st.refShots[k][i] != st.myShots[k][i] && m++ == 0) fx = int(i % 800), fy = int(i / 800);
+                                    std::fprintf(stderr, "  [ord1] case %d first screen diff at blit %zu: %d px, first (%d,%d)\n",
+                                                 it, k, m, fx, fy);
+                                    break;
+                                }
+                        }
                         break;
                     }
             }
@@ -2772,6 +3461,7 @@ void ScreenTest(int mode) {
         }
         st.refBlits.clear();
         st.host.blits.clear();
+        st.host.unsetBlits.clear();
     }
     std::printf("  %s: %d battles (%d sieges, %d obstacles, %d stack frames, %d mouse moves), %d "
                 "refused; screens %d/%d, saved %d/%d, state %d/%d\n",
@@ -2779,13 +3469,31 @@ void ScreenTest(int mode) {
                 saved.runs - saved.bad, saved.runs, state.runs - state.bad, state.runs);
     RefRelease(uint32_t(uintptr_t(refTiny)));
     st.ui.Dispose(scr.tinyFont);
+    if (mode == 0) {
+        std::printf("    CMB-F06: %d cells with 15..19 bodies (%d bodies)\n", deadOverrunCells, deadOverrun);
+        CHECK(deadOverrunCells > 0);
+    }
     if (idle) std::printf("    fidget sequences ended: %d, %d cases with g_remoteOn\n", fidgets, netCases);
+    if (moves || attacks || spells || actions) {
+        std::printf("    OORD3-1: cases with genrltxt.txt's lines empty %d\n", blankCases);
+        CHECK(ref::CurrentBuild() != ref::Build::Gog || blankCases > 0);  // (the HD stand blanks no texts)
+    }
+    if (mode == 0) {
+        std::printf("    OU-2: sieges with a full-screen wall section and moat picture %d\n", bigWallCases);
+        CHECK(bigWallCases > 0);
+    }
     if (areaCalls) std::printf("    markAreaHighlights %d (stacks highlighted %d)\n", areaCalls, areaMarked);
     if (moves)
-        std::printf("    walkTo %d, simpleMove %d, flyTo %d, teleportTo %d (refused %d; traps %d, hit %d, doors %d); state %d/%d, "
+        std::printf("    walkTo %d, simpleMove %d, flyTo %d, teleportTo %d (refused %d; traps %d, hit %d, doors %d, gate walks %d); state %d/%d, "
                     "logs %d/%d\n",
-                    moveOps[0], moveOps[1], moveOps[2], moveOps[3], moveRefused, traps, trapHits, doors, moved.runs - moved.bad,
+                    moveOps[0], moveOps[1], moveOps[2], moveOps[3], moveRefused, traps, trapHits, doors, doorWalks,
+                    moved.runs - moved.bad,
                     moved.runs, logs.runs - logs.bad, logs.runs);
+    if (moves) {
+        std::printf("    flights to the next hex %d (refused %d)\n", shortFlights, shortFlightsRefused);
+        CHECK(shortFlights > 0);
+        CHECK_EQ(shortFlightsRefused, 0);
+    }
     if (seq) std::printf("    the image's calls that changed ebx/edi: %d\n", clobbered);
     if (input) {
         std::printf("    arrow tower stacks %d\n", towerStacks);
@@ -2801,6 +3509,8 @@ void ScreenTest(int mode) {
         std::printf("    doAttack %d, rangeAttack %d (refused %d; lucky %d, killed %d); state %d/%d, logs %d/%d\n", moveOps[0],
                     moveOps[1], moveRefused, lucky, kills, moved.runs - moved.bad, moved.runs, logs.runs - logs.bad,
                     logs.runs);
+    std::printf("    QR1-T11a: heroes with a class whose picture lies past the 9 x 2 records %d (classes: %zu / %zu)\n",
+                oorPictureHeroes, oorPictureClasses[0].size(), oorPictureClasses[1].size());
     if (attacks)
         std::printf("    uitest22: stacks of type -596 set up %d, hit by their striker (a Rust Dragon, a Vampire Lord, a Mighty Gorgon, a Thunderbird) %d\n", oor596Stacks, oor596Blows);
     if (attacks)
@@ -2810,11 +3520,30 @@ void ScreenTest(int mode) {
         std::printf("    processNextAction: defend %d, wait %d, none %d, first aid %d, spell %d, shot %d, move %d, "
                     "retreat %d, surrender %d, blow %d, other side gone %d; skipped %d, refused %d, "
                     "battle ends %d; next turns: wraith %d, azure dragon %d, enchanter %d; state %d/%d, logs %d/%d; the "
-                    "image threw or faulted %d (ours refused)\n",
+                    "image threw or faulted %d (ours refused); network sends failed, shut down on both sides %d\n",
                     actionOps[3], actionOps[8], actionOps[12], actionOps[11], actionOps[10], actionOps[7], actionOps[2],
                     actionOps[4], actionOps[5], actionOps[6], actionWipes, actionSkipped, actionRefused, actionEnds,
                     turnTypes[0], turnTypes[1], turnTypes[2], moved.runs - moved.bad, moved.runs, logs.runs - logs.bad,
-                    logs.runs, actionImageEnded);
+                    logs.runs, actionImageEnded, actionShutDowns);
+    if (anim)
+        std::printf("    walks of a sprite with no walk frames (R-3) %d, crash cases after them (BT-Q7-14) %d, at "
+                    "drawToBuffer's division (COV-4) %d\n", zeroWalks, zeroWalkFaults, zeroDivideFaults);
+    if (actions) std::printf("    actions past round 30 (no auto-resolve in a visible battle) %d\n", lateRounds);
+    if (actions)
+        std::printf("    COV-4: steps into the moat ending the battle %d, regeneration battles' classes kept %d, "
+                    "enchanters' companions made enchanters %d\n", moatEnds, regenClassesKept, enchanterPairs);
+    if (attacks)
+        std::printf("    COV-4: shots along the bottom row %d, stacks left showing attack "
+                    "frames %d\n", bottomShots, staleAttackFrames);
+    if (actions)
+        std::printf("    BT-Q7-2: stacks of type -596 with the Elixir of Life set up %d, taking the next turn %d\n",
+                    regen596Set, regen596Turns);
+    if (actions) std::printf("    BT2-A1: Shackles of War boxes in the action switch %d\n", shackleBoxes);
+    if (spells)
+        std::printf("    BT-Q7-5: Lightning Bolts on a -596 stack under Protection from Air set up %d, cast %d\n",
+                    lowered596Set, lowered596Cast);
+    if (spells) std::printf("    Clone on a crowded field %d, cast %d (the mirror image failed: %d)\n", crowdedClones, crowdedClonesCast, crowdedBoxes);
+    if (spells) std::printf("    COV-4: Acid Breaths on a lone creature %d\n", loneBreaths);
     if (walls)
         std::printf("    attackWall with an edited CRANIM.TXT row: no attack frames %d, launch above the impact %d\n",
                     cranimNoFrames, cranimStraight);
@@ -2840,6 +3569,7 @@ void ScreenTest(int mode) {
     *advSlot = savedAdv;
     *pfSlot = savedPf;
     for (const auto& [line, n] : refusedLines) std::printf("    refused at combat_screen.cpp:%d: %d\n", line, n);
+    for (const auto& [site, n] : firstSites) std::printf("    first refusal %s: %d\n", site.c_str(), n);
 }
 
 TEST(Diff_CombatScreen) { ScreenTest(0); }

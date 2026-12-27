@@ -1,4 +1,5 @@
 #include "h3/combat/siege.h"
+#include "h3/core/refusal.h"
 #include "h3/combat/battle_view.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/mod/options.h"
@@ -44,7 +45,7 @@ std::optional<int32_t> ChooseWallTarget(const Battle& b, int32_t wall, const std
     for (int32_t t : targets) {
         if (t == wall) continue;
         const std::optional<bool> valid = ValidWallTarget(b, t);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (!*valid) continue;
         const int32_t distance = std::abs(t - wall);
         if (distance > best) continue;
@@ -81,6 +82,7 @@ bool Shot(Battle& b, StackRef self, int32_t wall, const game::BallisticsLevel& l
     // army::attackWall(wall, levelsDestroyed) GOG 0x445fd0: a quick combat only damages the wall; a shown battle
     // animates the shot (the view's WallShot: damageWall on the explosion's frame 5 unless the shot missed) and then
     // cancels the shooter's Berserk. Inlined here: army::cancelSpellType(1) 0x4444d0 (cancelIndividualSpell(Berserk)).
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown(b))
     if (!Shown(b)) return DamageWall(b, wall, levels, columns);
     if (wall < 0 || wall >= kWallTargetCount) return false;  // s_wallTargets read out of range
     bool damaged = true;
@@ -98,7 +100,7 @@ int32_t TargetWallIndex(int32_t hex) {
 }
 
 std::optional<bool> ValidWallTarget(const Battle& b, int32_t wall) {
-    if (wall < 0 || wall >= kWallTargetCount) return std::nullopt;
+    if (wall < 0 || wall >= kWallTargetCount) return H3_REFUSED;
     if ((wall == kTargetUpperTower || wall == kTargetLowerTower) && b.field.siege < kSiegeCastle) return false;
     if (wall == kTargetKeep && b.field.siege < kSiegeCitadel) return false;
     return b.wallLevel[size_t(kWallTargets[size_t(wall)].wall)] > 0;
@@ -152,16 +154,16 @@ bool DamageWall(Battle& b, int32_t wall, int32_t damage, const uint8_t (&columns
 
 std::optional<bool> AttackWall(Battle& b, StackRef self, int32_t hex, const std::vector<game::BallisticsLevel>& ballistics,
                                const uint8_t (&columns)[kHexRows], Random& rng) {
-    if (!Runs(b) || self.Null() || self.Bad()) return std::nullopt;
+    if (!Runs(b) || self.Null() || self.Bad()) return H3_REFUSED;
     b.activeStack = StackRef{};
-    if (!TurnOffHighlighter(b)) return std::nullopt;
+    if (!TurnOffHighlighter(b)) return H3_REFUSED;
     int32_t wall = TargetWallIndex(hex);
     const BattleStack& s = b.At(self);
     int32_t level;
     switch (s.type) {
     case kCatapultType: {
         const game::HeroState* hero = Controller(s, b.field);
-        if (!hero) return std::nullopt;  // the controlling hero through NULL
+        if (!hero) return H3_REFUSED;  // the controlling hero through NULL
         level = hero->secSkill[kBallisticsSkill];
         break;
     }
@@ -174,21 +176,24 @@ std::optional<bool> AttackWall(Battle& b, StackRef self, int32_t hex, const std:
         level = wall;
         break;
     }
-    if (level < 0 || size_t(level) >= ballistics.size()) return std::nullopt;
-    if (wall < 0) return std::nullopt;  // the tables are read at -1
+    // The ballistics table (GOG 0x698a58 through the pointer 0x679c84, filled from BALLIST.TXT) lies in .bss (the .data
+    // file bytes end at 0x692000): a level past its rows (a hacked Ballistics skill, a wall index 4..7) or before it
+    // reads run-time memory: refused (OU-3).
+    if (level < 0 || size_t(level) >= ballistics.size()) return H3_REFUSED;
+    if (wall < 0) return H3_REFUSED;  // the tables are read at -1
     const game::BallisticsLevel& row = ballistics[size_t(level)];
     const int32_t shots = int8_t(row.shots);
     for (int32_t i = 0; i < shots; ++i) {
-        if (!Shot(b, self, wall, row, columns, rng)) return std::nullopt;
+        if (!Shot(b, self, wall, row, columns, rng)) return H3_REFUSED;
         if (i + 1 < shots) {
             const std::optional<bool> valid = ValidWallTarget(b, wall);
-            if (!valid) return std::nullopt;
+            if (!valid) return H3_REFUSED;
             if (!*valid) {
                 const std::optional<int32_t> t = ChooseWallTarget(b, wall, kAllWallTargets, rng);
-                if (!t) return std::nullopt;
+                if (!t) return H3_REFUSED;
                 wall = *t;
                 const std::optional<bool> again = ValidWallTarget(b, wall);
-                if (!again) return std::nullopt;
+                if (!again) return H3_REFUSED;
                 if (!*again) break;
             }
         }
@@ -215,10 +220,10 @@ std::string FormatTower(const char* format, ...) {
 
 std::optional<std::string> TowerString(const Battle& b, int32_t wall, int32_t archers, int32_t skill,
                                        const std::vector<game::WallSection>& walls, const GeneralText& general) {
-    if (!b.field.hasTown) return std::nullopt;  // m_defendingTown->m_type through a null town
-    if (wall < 0 || wall >= kWallSectionCount || b.field.townType > Raw(TownType::Conflux)) return std::nullopt;
+    if (!b.field.hasTown) return H3_REFUSED;  // m_defendingTown->m_type through a null town
+    if (wall < 0 || wall >= kWallSectionCount || b.field.townType > Raw(TownType::Conflux)) return H3_REFUSED;
     const size_t at = size_t(b.field.townType) * kWallSectionCount + size_t(wall);
-    if (at >= walls.size()) return std::nullopt;
+    if (at >= walls.size()) return H3_REFUSED;
     const std::string& name = walls[at].name;
     if (b.wallLevel[size_t(wall)] <= 0)
         return FormatTower((general ? general(kTextWallDestroyed) : std::string()).c_str(), name.c_str());
@@ -229,23 +234,23 @@ std::optional<std::string> TowerString(const Battle& b, int32_t wall, int32_t ar
 std::optional<bool> ViewCastleBallistaText(const Battle& b, const std::vector<game::WallSection>& walls,
                                            const GeneralText& general, std::string& text) {
     if (b.field.siege < kFortificationCitadel) return false;
-    if (!b.field.hasTown) return std::nullopt;  // calcNumLevelArchers on a null town
+    if (!b.field.hasTown) return H3_REFUSED;  // calcNumLevelArchers on a null town
     game::TownState town;  // town::calcNumLevelArchers over the battle's town masks
     town.buildable = b.field.townLegal;
     town.built = b.field.townBuilt;
     int32_t archers = 0, skill = 0;
     game::CalcNumLevelArchers(town, archers, skill);
     std::optional<std::string> keep = TowerString(b, kWallMainBuilding, archers, skill, walls, general);
-    if (!keep) return std::nullopt;
+    if (!keep) return H3_REFUSED;
     text = *keep;
     if (b.field.siege >= kFortificationCastle) {
         for (const int32_t wall : {kWallUpperTower, kWallLowerTower}) {
             const std::optional<std::string> tower = TowerString(b, wall, (archers + 1) / 2, skill, walls, general);
-            if (!tower) return std::nullopt;
+            if (!tower) return H3_REFUSED;
             text += *tower;
         }
     }
-    // The caller shows it: normalDialog GOG 0x4f6570 (CombatManager::ViewCastleBallista's world dialog).
+    // ui only: normalDialog GOG 0x4f6570 - the caller shows it (CombatManager::ViewCastleBallista's world dialog).
     return true;
 }
 

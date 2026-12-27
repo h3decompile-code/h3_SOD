@@ -14,8 +14,9 @@ import gzip
 import io
 import subprocess
 
-GENERATED = ['re/audit/ports.csv', 're/audit/missing_calls.csv', 're/audit/marked_calls.csv', 're/audit/summary.md',
-             're/audit/baseline.csv', 're/audit/branch_coverage.md']
+GENERATED = ['re/audit/ports.csv', 're/audit/missing_calls.csv', 're/audit/marked_calls.csv', 're/audit/covered_via.csv',
+             're/audit/summary.md', 're/audit/baseline.csv', 're/audit/branch_coverage.md', 're/audit/parity_map.csv',
+             're/audit/parity_rows.csv', 're/audit/parity_summary.md']
 
 
 def side(stage, path):

@@ -4,6 +4,9 @@
 #include <cstdio>
 #include <cstring>
 
+#include "h3/game/town_past.h"
+#include "h3/mod/hdplus.h"
+#include "h3/mod/options.h"
 #include "h3/res/loader.h"
 
 namespace h3::av {
@@ -12,7 +15,26 @@ const std::array<const char*, 9> kTerrainMusic = {"Water", "Grass", "Snow",  "Sw
                                                   "Sand",  "Dirt",  "Rough", "Underground"};
 const std::array<uint8_t, 12> kTerrainMusicIds = {8, 7, 3, 4, 5, 9, 10, 6, 2, 0, 0, 0};
 
+// HD.Option.AsyncSounds' battle music state (HD_SOD.dll 0x01116b30, process-wide).
+int32_t& HdBattleMusicState() {
+    static int32_t state = 0;
+    return state;
+}
+
 namespace {
+// HD.Option.AsyncSounds: HD's handlers in place of the sound waits.
+bool AsyncSounds() { return mod::Current().hd.asyncSounds; }
+// _strnicmp(name, "battle", 6) == 0: the battle-start samples battle%02d.wav.
+bool IsBattleSample(const char* name) {
+    static const char kBattle[] = "battle";
+    for (int i = 0; i < 6; ++i) {
+        const char c = name[i];
+        const char lower = c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+        if (lower != kBattle[i]) return false;
+    }
+    return true;
+}
+
 constexpr int32_t kVolumeMusic = 101;  // convertVolume's music type (any other value: the sound volume)
 constexpr int16_t kModifyVolume = 1, kModifyStart = 5, kModifyVolumeKeep = 100;
 constexpr int16_t kInfoVolume = 1, kInfoPlaying = 4;
@@ -99,7 +121,7 @@ int32_t SoundManager::Open(int32_t newPriority) {
         if (!s_.ds) {
             g_.soundVolume = 0;
         } else {
-            if (const uint32_t buffer = mss_.DriverBuffer(s_.ds)) mss_.SetBufferVolume(buffer, 0);
+            if (const uintptr_t buffer = mss_.DriverBuffer(s_.ds)) mss_.SetBufferVolume(buffer, 0);
             mss_.SmackSoundUseMss(s_.ds);
             mss_.BinkSoundUseMiles(s_.ds);
         }
@@ -184,6 +206,7 @@ void SoundManager::StopSample(MilesHandle sample) {
 // soundManager::waitSample GOG 0x599ec0: until the sample stops or the time (negative: 4 s) passes, the window
 // messages and the sound polled.
 void SoundManager::WaitSample(MilesHandle sample, int32_t time) {
+    if (AsyncSounds()) return;  // HD: HiHook 0x59a1c0 -> 0x010364f0 (return 0; the original never runs)
     if (time < 0) time = 4000;
     const uint32_t deadline = host_.Time() + uint32_t(time);
     while (GetSampleInfo(sample, kInfoPlaying)) {
@@ -257,13 +280,18 @@ bool SoundManager::SetMusicVolume() {
                 ResumeStream();
         } else if (g_.combatStatus) {
             char name[100];
-            std::snprintf(name, sizeof name, "combat%02d", host_.Random(1, 4));
+            constexpr int kCombatThemes = 4;
+            std::snprintf(name, sizeof name, "combat%02d",
+                          mod::HdPlusInPlaceOf(&mod::Options::SodSp::combatObstacles)
+                              ? mod::HdPlusStream().Range(1, kCombatThemes)
+                              : host_.Random(1, kCombatThemes));
             StartMp3(name, 0, 1);
         } else {
-            // g_terrainMusicIds[m_lastTerrain]: past the table (and its three zero bytes) the original reads the
-            // globals after it.
-            if (g_.lastTerrain < 0 || g_.lastTerrain >= int32_t(kTerrainMusicIds.size())) return false;
-            SwitchAmbientMusic(kTerrainMusicIds[size_t(g_.lastTerrain)]);
+            // g_terrainMusicIds[m_lastTerrain] unchecked: past the table (and its three zero bytes) the .data after
+            // it (TerrainMusicAt; ADV-F33).
+            const std::optional<uint8_t> id = TerrainMusicAt(g_.lastTerrain);
+            if (!id) return false;
+            SwitchAmbientMusic(*id);
         }
     } else {
         StopMp3();
@@ -286,6 +314,11 @@ int32_t SoundManager::ConvertVolume(int32_t value, int32_t type) const {
 }
 
 // soundManager::switchAmbientMusic GOG 0x59a1e0: ids 2..10, the terrain tracks.
+std::optional<uint8_t> TerrainMusicAt(int32_t terrain) {
+    if (terrain >= 0 && terrain < int32_t(kTerrainMusicIds.size())) return kTerrainMusicIds[size_t(terrain)];
+    return game::TerrainMusicPastByte(terrain);
+}
+
 void SoundManager::SwitchAmbientMusic(int32_t musicFileId) {
     if (musicFileId >= 2 && musicFileId <= 10) StartMp3(kTerrainMusic[size_t(musicFileId - 2)], 0, 0);
 }
@@ -463,7 +496,9 @@ void SoundManager::ProcessStopAndPlayMp3() {
     }
 }
 
-// waitEndSampleThread GOG 0x59a6b0: up to maxTime in 100 ms sleeps while the sample plays, then clearMemSample.
+// waitEndSampleThread GOG 0x59a6b0: up to maxTime in 100 ms sleeps while the sample plays, then clearMemSample - inlined
+// there (ENG 0x59aa9d calls the resource's vftable +4 itself), so HD's hook of clearMemSample does not see it: with
+// HD.Option.AsyncSounds the launched sample is released here all the same, which starts the battle's music.
 void SoundManager::WaitEndSampleThread(LaunchedSample* launched) {
     ++s_.sampleWorkerCount;
     int32_t elapsed = 0;
@@ -474,13 +509,18 @@ void SoundManager::WaitEndSampleThread(LaunchedSample* launched) {
             if (g_.shutDownDone) break;
         }
     }
-    ClearMemSample(launched->sample);
+    if (launched->sample.resource && !g_.shutDownDone) {
+        StopSample(launched->sample.playing);
+        host_.DisposeSample(launched->sample.resource);
+    }
     delete launched;
     --s_.sampleWorkerCount;
 }
 
 // clearMemSample GOG 0x59a410: the sample stopped (stopSample inlined) and disposed.
 void SoundManager::ClearMemSample(Sample2 s) {
+    // HD: HiHook 0x59a710 -> 0x010364f0: nothing stopped or disposed.
+    if (AsyncSounds()) return;
     if (!s.resource || g_.shutDownDone) return;
     StopSample(s.playing);
     host_.DisposeSample(s.resource);
@@ -488,6 +528,15 @@ void SoundManager::ClearMemSample(Sample2 s) {
 
 // loadPlaySample GOG 0x59a470: the sample on channel 2, played.
 Sample2 SoundManager::LoadPlaySample(const char* name) {
+    if (AsyncSounds()) {
+        // HD: HiHook 0x59a770 -> 0x010364a0 (the original never runs): a "battle*" name with the music volume's low
+        // byte set (ENG 0x6987b0: g_config.m_musicVolume) marks the battle music state 1; then launchSample(name, -1, 3).
+        // The caller gets no sample (eax is launchSample's leftover): it only passes it on to waitEndSample /
+        // clearMemSample, which return at once too.
+        if (name && IsBattleSample(name) && uint8_t(g_.musicVolume) != 0) HdBattleMusicState() = kBattleMusicLaunched;
+        LaunchSample(name, -1, 3);
+        return {};
+    }
     if (!name) return {};
     res::SampleResource* loaded = host_.GetSample(name);  // ResourceManager::GetSample GOG 0x55c720
     if (!loaded) return {};
@@ -500,6 +549,7 @@ Sample2 SoundManager::LoadPlaySample(const char* name) {
 
 // waitEndSample GOG 0x59a4c0: until the sample stops or the time (negative: 4 s) passes; then clearMemSample.
 void SoundManager::WaitEndSample(Sample2 s, int32_t milliWait) {
+    if (AsyncSounds()) return;  // HD: HiHook 0x59a7c0 -> 0x010364f0 (no wait, nothing cleared)
     if (milliWait < 0) milliWait = 4000;
     const uint32_t deadline = host_.Time() + uint32_t(milliWait);
     while (s.playing && GetSampleInfo(s.playing, kInfoPlaying)) {
@@ -530,5 +580,20 @@ void SoundManager::LaunchSample(const char* name, int32_t maxTime, int32_t chann
     else
         delete launched;  // the original leaks it
 }
+
+// H3WavFile's vftable +4 (vEraseFromResourceManager) as HD hooks it (0x6416e4 -> 0x01036540): before the release, a
+// "battle*" sample with the state set and the music volume's low byte set moves the state to 2.
+void SoundManager::NoteSampleRelease(const char* name) {
+    if (!AsyncSounds() || !name || HdBattleMusicState() == kBattleMusicNone || uint8_t(g_.musicVolume) == 0) return;
+    if (IsBattleSample(name)) HdBattleMusicState() = kBattleMusicReleased;
+}
+
+bool HdStartsCombatMusic(int32_t quickCombat) {
+    if (HdBattleMusicState() != kBattleMusicReleased) return false;
+    HdBattleMusicState() = kBattleMusicNone;
+    return quickCombat == 0;
+}
+
+bool HdSkipCombatMusic() { return mod::Current().hd.asyncSounds && HdBattleMusicState() == kBattleMusicLaunched; }
 
 }  // namespace h3::av

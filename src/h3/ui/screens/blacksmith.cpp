@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "h3/adv/ai_value.h"
+#include "h3/game/player_did.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/sprite.h"
 
@@ -56,29 +57,32 @@ void DimBuy(Window& win, int id) {
 
 // ---- TBlacksmithWindow ----
 
+// TBlacksmithWindow::TBlacksmithWindow GOG 0x5d1360.
 BlacksmithWindow::BlacksmithWindow(ScreenWorld& w, int heroId, int type)
     : AdvPopup(w, 235, 106, 329, 388, 0x12), townType(type) {
     (void)heroId;
     Ui& u = *w.ui;
     const game::CreatureInfo& machine = Machine(w, townType);
     const int cost = machine.cost[6];
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "TPSmith.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "TPSmith.pcx", kPictureBorder));
     const std::string title = Fmt(w.General(kTextBuildNew), machine.nameSingular.c_str());
     w.G(title);
-    Own(std::make_unique<TextWidget>(u, 0, 15, width, 30, title.c_str(), "bigfont.fnt", 7, kTitle, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 0, 210, width, 30, nullptr, "medfont.fnt", 1, 2, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 129, 284, 69, 17, std::to_string(cost).c_str(), "smalfont.fnt", 1, kCost, 5, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 0, 15, width, 30, title.c_str(), "bigfont.fnt", 7, kTitle, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 0, 210, width, 30, nullptr, "medfont.fnt", 1, 2, 1, 0, kTextKind));
+    // Inlined here: formatString GOG 0x50c600 ("%d" of the cost: std::to_string)
+    Own(std::make_unique<TextWidget>(u, 129, 284, 69, 17, std::to_string(cost).c_str(), "smalfont.fnt", 1, kCost, 5, 0, kTextKind));
     Own(std::make_unique<IconWidget>(u, 147, 244, 32, 32, 4, "resource.def", 6, 0, false, 0, IconWidget::kPlain));
-    Own(std::make_unique<BitmapBorder>(u, 64, 50, 200, 150, 5, "tpsmitbk.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 64, 50, 200, 150, 5, "tpsmitbk.pcx", kPictureBorder));
     machineIcon = Own(std::make_unique<IconWidget>(u, 64, 50, 200, 150, kMachine, machine.defName.c_str(), 0, 2, false, 0,
                                                    IconWidget::kCreature));
-    Own(std::make_unique<BitmapBorder>(u, 8, 363, 312, 17, kStatusBorder, "StatBar.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 8, 363, 312, 17, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, 8));
-    Own(std::make_unique<Button>(u, 42, 312, 64, 30, kBuy, "iBUY30.def", 0, 1, true, 28, 2));
-    Own(std::make_unique<Button>(u, 224, 312, 64, 30, kCancel, "iCancel.def", 0, 1, true, 1, 2));
+    Own(std::make_unique<BitmapBorder>(u, 8, 363, 312, 17, kStatusBorder, "StatBar.pcx", kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, 8, 363, 312, 17, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, kTextKind));
+    Own(std::make_unique<Button>(u, 42, 312, 64, 30, kBuy, "iBUY30.def", 0, 1, true, 28, kButtonStyle));
+    Own(std::make_unique<Button>(u, 224, 312, 64, 30, kCancel, "iCancel.def", 0, 1, true, 1, kButtonStyle));
     for (Widget* wd : widgets) AddWidget(wd, -1);
     if (!w.LocalHuman(w.currentPlayer)) GetWidget(kBuy)->Enable(false);
     SetWinText(w, *this, 25);
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (the screen world's localPlayer)
     BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, w.localPlayer);
     const game::TownState& viewed = w.Town();
     const map::PlayerState& local = w.game->players[size_t(w.localPlayer)];
@@ -91,6 +95,7 @@ BlacksmithWindow::BlacksmithWindow(ScreenWorld& w, int heroId, int type)
             dim = adv::HasArtifact(w.game->heroes[size_t(viewed.visitingHero)], kBlacksmithArtifacts[size_t(townType)]);
     }
     if (dim) DimBuy(*this, kBuy);
+    // host: Time - GameTime::get GOG 0x4f82e0 (Ui::Time: the app's clock)
     u.timers[0] = u.Time() + 100;
 }
 
@@ -113,6 +118,7 @@ void BlacksmithWindow::SetRolloverText(int id) {
 }
 
 int BlacksmithWindow::WindowHandler(Message& msg) {
+    // host: Time — GameTime::get GOG 0x4f82e0 (Ui::Time / ElapsedSince / IsPast: the app's clock)
     const int result = AdvPopup::WindowHandler(msg);
     if (result) return result;
     if (msg.id == kMsgWidget) {
@@ -143,12 +149,14 @@ void RunBlacksmith(ScreenWorld& world, int heroId, int townType, map::OwnedArtif
         world.host->NormalDialog(a);
         return;
     }
+    const ScreenWorld::OwnRefusals own(world);
     {
         BlacksmithWindow window(world, heroId, townType);
         if (world.refused) return;
         window.DoModal(false);
     }
     if (!world.LocalHuman(world.currentPlayer) || world.ui->wm->dialogReturn != BlacksmithWindow::kBuy) return;
+    const game::Doing doing(game::Did::kBuyMachine, heroId);
     game::HeroState& h = world.game->heroes[size_t(heroId)];
     if (!artifacts || map::GiveArtifactToHero(h, {kBlacksmithArtifacts[size_t(townType)], -1}, true, true, *artifacts) != 0) {
         world.Refuse(__LINE__);
@@ -165,23 +173,25 @@ void RunBlacksmith(ScreenWorld& world, int heroId, int townType, map::OwnedArtif
 
 // ---- TShipWindow ----
 
+// TShipWindow::TShipWindow GOG 0x5d1ef0
 ShipWindow::ShipWindow(ScreenWorld& w, int type) : AdvPopup(w, 235, 106, 329, 388, 0x12) {
     Ui& u = *w.ui;
-    BitmapBorder* back = Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "TPShip.pcx", 0x800));
+    BitmapBorder* back = Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, "TPShip.pcx", kPictureBorder));
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (w.localPlayer, host-supplied).
     back->SetPlayerColors(w.localPlayer);
-    Own(std::make_unique<TextWidget>(u, 0, 15, width, 30, nullptr, "bigfont.fnt", 7, 1, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 0, 210, width, 30, nullptr, "medfont.fnt", 1, 2, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 84, 285, 66, 20, "1000", "smalfont.fnt", 1, 3, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 179, 285, 66, 20, "10", "smalfont.fnt", 1, 4, 1, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 0, 15, width, 30, nullptr, "bigfont.fnt", 7, 1, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 0, 210, width, 30, nullptr, "medfont.fnt", 1, 2, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 84, 285, 66, 20, "1000", "smalfont.fnt", 1, 3, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 179, 285, 66, 20, "10", "smalfont.fnt", 1, 4, 1, 0, kTextKind));
     Own(std::make_unique<IconWidget>(u, 101, 245, 32, 32, -1, "resource.def", 6, 0, false, 0, IconWidget::kPlain));
     Own(std::make_unique<IconWidget>(u, 196, 245, 32, 32, -1, "resource.def", 0, 0, false, 0, IconWidget::kPlain));
-    Own(std::make_unique<BitmapBorder>(u, 100, 69, 128, 96, 5, "tpshipbk.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 100, 69, 128, 96, 5, "tpshipbk.pcx", kPictureBorder));
     boatIcon = Own(std::make_unique<IconWidget>(u, 116, 85, 96, 64, kBoat, kBoatDefNames[type], 0, 7, false, 0,
                                                 IconWidget::kPlain));
-    Own(std::make_unique<BitmapBorder>(u, 8, 363, 312, 17, kStatusBorder, "StatBar.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 8, 363, 312, 17, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, 8));
-    Own(std::make_unique<Button>(u, 42, 312, 64, 30, kBuy, "iBUY30.def", 0, 1, true, 28, 2));
-    Own(std::make_unique<Button>(u, 224, 312, 64, 30, kCancel, "iCancel.def", 0, 1, true, 1, 2));
+    Own(std::make_unique<BitmapBorder>(u, 8, 363, 312, 17, kStatusBorder, "StatBar.pcx", kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, 8, 363, 312, 17, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, kTextKind));
+    Own(std::make_unique<Button>(u, 42, 312, 64, 30, kBuy, "iBUY30.def", 0, 1, true, 28, kButtonStyle));
+    Own(std::make_unique<Button>(u, 224, 312, 64, 30, kCancel, "iCancel.def", 0, 1, true, 1, kButtonStyle));
     for (Widget* wd : widgets) AddWidget(wd, -1);
     if (!w.LocalHuman(w.currentPlayer)) GetWidget(kBuy)->Enable(false);
     SetWinText(w, *this, 12);
@@ -220,6 +230,7 @@ int ShipWindow::WindowHandler(Message& msg) {
 }
 
 void RunShipyard(ScreenWorld& world, int type) {
+    // not reproduced: memError GOG 0x4f42c0 (only when operator new returns NULL; an allocation failure throws here)
     ShipWindow window(world, type);
     window.DoModal(false);
 }

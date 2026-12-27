@@ -18,7 +18,6 @@ namespace h3::adv::visit {
 
 namespace {
 
-constexpr int kLastTextVariant = 2;  // rand() % 3
 constexpr int kQuestTextEmpty = 50;     // the column's row 1: the empty hut's format, the expired guard's text
 constexpr int kQuestTextDeadline = 51;  // the column's row 47: the time limit's format
 
@@ -35,8 +34,7 @@ bool Expired(const map::NewMapGame& g, const map::Quest& q) { return q.deadline 
 const game::SeerHutColumn* Visit::QuestColumn(const map::Quest& q) {
     if (!w.newMap || !w.newMap->questTexts || !w.newMap->questTexts->seerHut) return nullptr;
     const game::SeerHutTexts& t = *w.newMap->questTexts->seerHut;
-    if (q.textVariant < 0 || q.textVariant > kLastTextVariant) return nullptr;
-    return q.seerHut ? &t.seer[size_t(q.textVariant)] : &t.guard[size_t(q.textVariant)];
+    return t.Column(q.seerHut != 0, q.textVariant);
 }
 
 // getTimeLimitText GOG 0x56d040: " " and the column's time-limit format with the days left (the deadline less the
@@ -161,8 +159,13 @@ int Visit::ArtifactQuestDialog(const map::Quest& q, bool proposal) {
     // extendedDialog GOG 0x4f7690 through QuestPictures.
     std::vector<std::pair<int32_t, int32_t>> pictures;
     std::vector<std::string> items;
-    for (const int32_t a : q.artifacts)
-        if (proposal || !HasArtifact(h, a)) {
+    // The progress: what the hero lacks (SoD_SP's Development: each copy counts, QuestArtifactsMissing). SoD_SP's
+    // dialog (handler 0x100107e0) picks the column by the dword at type_quest +0x04, the seer-hut byte and three bytes
+    // of heap garbage after it (never saved): taken as zero, the byte's own column (QuestColumnText).
+    const std::vector<bool> missing = proposal ? std::vector<bool>() : QuestArtifactsMissing(q, h);
+    for (size_t i = 0; i < q.artifacts.size(); ++i)
+        if (proposal || missing[i]) {
+            const int32_t a = q.artifacts[i];
             pictures.push_back({8, a});
             items.push_back(ArtifactName(a));
         }
@@ -328,6 +331,8 @@ int Visit::QuestGuard() {
     if (!ok) return Refuse("quest: isSatisfied");
     if (!*ok) return 0;
     if (human) {
+        // Inlined here: TQuest::getCompletionText, GOG 0x45bad0 (folded with ScenarioStruct::getRegionDescription:
+        // a copy of the string at +0x28): q.completion.
         const std::optional<int32_t> r = Dialog(q.completion, 2);
         if (!r) return Refuse("quest guard: a dialog without an answer");
         if (*r != kDialogAccept && *r != kDialogChoice1) return 0;
@@ -338,10 +343,11 @@ int Visit::QuestGuard() {
     return 0;
 }
 
-// getRewardType: the reward's picture (1 experience 0x11, 2 mana 0x23, 3 morale 0xe, 4 luck 0xb, 5 the resource, 6
-// the primary skill's 0x1f + skill (−1 past the four), 7 0x14, 8 8, 9 9, 10 0x15; −1 otherwise) and getRewardExtra:
-// its qualifier (the experience times the hero's experience bonus factor; the mana; the signed morale or luck byte;
-// the amount; the signed byte of the skill's bonus; skill·3 + level + 2; the artifact or spell; count << 16 | type).
+// getRewardType: the reward's picture (1 experience 0x11, 2 mana 0x23, 3 morale 0xe, 4 luck 0xb, 5 the resource, 6 the
+// primary skill's 0x1f + skill (−1 past the four), 7 0x14, 8 8, 9 9, 10 0x15; −1 otherwise) and
+// TSeerReward::getRewardExtra GOG 0x573f10: its qualifier (the experience times the hero's experience bonus factor; the
+// mana; the signed morale or luck byte; the amount; the signed byte of the skill's bonus; skill·3 + level + 2; the
+// artifact or spell; count << 16 | type).
 std::optional<std::pair<int32_t, int32_t>> Visit::RewardPicture(const map::SeerHut& hut) {
     const int32_t a = hut.reward, b = hut.reward2;
     switch (hut.rewardType) {
@@ -362,6 +368,10 @@ std::optional<std::pair<int32_t, int32_t>> Visit::RewardPicture(const map::SeerH
     default: return std::pair<int32_t, int32_t>{-1, -1};
     }
 }
+
+// The hero record's offsets giveReward indexes unchecked, and akSpellTraits' m_level.
+constexpr int64_t kPrimaryOffset = 0x476, kSkillLevelOffset = 0xc9, kSpellsLearnedOffset = 0x3ea,
+                  kSpellsAvailableOffset = 0x430, kSpellLevelField = 0x18;
 
 // TSeerReward::giveReward GOG 0x573c80 (hero, human): 1 giveExperience(experience · the bonus factor, check, 1); 2 the
 // mana up to 999 (a sum below 0 adds the hero's own mana again: the original's); 3, 4 the morale or luck bonus; 5
@@ -389,12 +399,29 @@ int Visit::GiveSeerReward(const map::SeerHut& hut) {
     case kRewardResource:
         if (!GiveResource(g, h, a, b)) return Refuse("seer hut: the hero's owner");
         return 0;
-    case kRewardPrimarySkill:
-        if (uint32_t(a) > 3) return Refuse("seer hut: a primary skill past the four (the original writes past them)");
-        AdjustPrimary(a, int8_t(b));
+    case kRewardPrimarySkill: {
+        if (uint32_t(a) <= 3) {
+            AdjustPrimary(a, int8_t(b));
+            return 0;
+        }
+        // ADV-F07: the byte add at hero+0x476+skill unchecked (GOG 0x573d7a..0x573d87): the record's next fields.
+        const std::optional<uint8_t> v = game::HeroRecordByte(g.heroes, h, kPrimaryOffset + int64_t(a));
+        if (!v || !game::SetHeroRecordByte(g.heroes, h, kPrimaryOffset + int64_t(a), uint8_t(*v + uint8_t(b))))
+            return Refuse("seer hut: a primary skill byte outside the hero records");
         return 0;
+    }
     case kRewardSecondarySkill: {
-        if (a < 0 || a >= game::kSecondarySkillCount) return Refuse("seer hut: a skill past the skills");
+        if (a < 0 || a >= game::kSecondarySkillCount) {
+            // ADV-F07: getSecondarySkill reads hero+0xc9+skill unchecked (GOG 0x573d9e), then hero::giveSS.
+            const std::optional<uint8_t> raw = game::HeroRecordByte(g.heroes, h, kSkillLevelOffset + int64_t(a));
+            if (!raw) return Refuse("seer hut: a skill byte outside the hero records");
+            const int8_t level = int8_t(*raw);
+            bool ok = true;
+            if (level == 0 && h.secSkillCount < game::kMaxSecondarySkills) ok = game::GiveSecondarySkillRaw(g.heroes, h, a, b);
+            else if (level > 0 && int32_t(level) < b) ok = game::GiveSecondarySkillRaw(g.heroes, h, a, b - level);
+            if (!ok) return Refuse("seer hut: a skill byte outside the hero records");
+            return 0;
+        }
         const int8_t level = h.secSkill[a];
         if (level == 0) {
             if (h.secSkillCount < game::kMaxSecondarySkills) game::LearnSecondarySkill(h, a, b);
@@ -408,8 +435,23 @@ int Visit::GiveSeerReward(const map::SeerHut& hut) {
         if (GiveArtifact(a) != 0 || AiEquip() != 0) return kNotReproduced;
         return 0;
     case kRewardSpell: {
-        if (a < 0 || a >= game::kHeroSpellCount) return Refuse("seer hut: a spell past the spells");
         if (!game::WearsArtifact(h, kSpellbook, *w.own->tables)) return 0;
+        if (a < 0 || a >= game::kHeroSpellCount) {
+            // ADV-F07: akSpellTraits[spell].m_level (+0x18) and m_inSpellbook (+0x3ea) read unchecked (GOG
+            // 0x573e61, 0x573e67), hero::addSpell writes +0x3ea and +0x430 unchecked.
+            const std::vector<game::SpellInfo>& spells = *w.own->tables->spells;
+            const std::optional<int32_t> lvl = size_t(a) < spells.size() ? std::optional<int32_t>(spells[size_t(a)].level)
+                                                                          : game::SpellWord(spells, a, kSpellLevelField);
+            if (!lvl) return Refuse("seer hut: a spell's level outside the exe data");
+            if (*lvl > int32_t(h.secSkill[kWisdom]) + 2) return 0;
+            const std::optional<uint8_t> learned = game::HeroRecordByte(g.heroes, h, kSpellsLearnedOffset + int64_t(a));
+            if (!learned) return Refuse("seer hut: a spell byte outside the hero records");
+            if (*learned) return 0;
+            if (!game::SetHeroRecordByte(g.heroes, h, kSpellsLearnedOffset + int64_t(a), 1) ||
+                !game::SetHeroRecordByte(g.heroes, h, kSpellsAvailableOffset + int64_t(a), 1))
+                return Refuse("seer hut: a spell byte outside the hero records");
+            return 0;
+        }
         if (SpellLevel(a) > int32_t(h.secSkill[kWisdom]) + 2 || h.learnedSpells[a]) return 0;
         game::AddSpell(h, a);
         return 0;
@@ -443,7 +485,7 @@ int Visit::SeerHut() {
         if (name < 0 || size_t(name) >= t.names.size()) return Refuse("seer hut: a name past the list");
         const std::optional<std::string> text = map::FormatText(t.seer[size_t(column)][kQuestTextEmpty], {t.names[size_t(name)]});
         if (!text) return Refuse("seer hut: the empty hut's text");
-        return Message(*text);
+        return MapMessage(0x573dde, *text);
     }
     map::Quest& q = quests[size_t(hut.quest)];
     if (human) {
@@ -462,10 +504,13 @@ int Visit::SeerHut() {
     if (human) {
         const std::optional<std::pair<int32_t, int32_t>> picture = RewardPicture(hut);
         if (!picture) return Refuse("seer hut: getRewardExtra");
+        // Inlined here: TQuest::getCompletionText, GOG 0x45bad0 (folded with ScenarioStruct::getRegionDescription:
+        // a copy of the string at +0x28): q.completion.
         const std::optional<int32_t> r = Dialog(q.completion, 2, picture->first, picture->second);
         if (!r) return Refuse("seer hut: a dialog without an answer");
         if (*r != kDialogAccept && *r != kDialogChoice1) return 0;
     } else {
+        // host: seerHutValue — TSeerReward::getValue GOG 0x573a70 inside the inlined TSeerHut::getValue (AiSeerHutValue).
         if (!w.seerHutValue) return Refuse("seer hut: getValue");
         const std::optional<int32_t> v = w.seerHutValue(hero, point);
         if (!v) return Refuse("seer hut: getValue");

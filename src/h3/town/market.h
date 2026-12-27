@@ -16,8 +16,11 @@
 //    (0x5eec90) with computeTradeRatios 0x5ece80 (0x5ed280), sellCreatureSlider 0x5e9c60.
 // The rates are computed in floats as the original does (each value rounded to a float, the rounding to an integer in
 // double through _ftol).
+// ui only: normalDialog GOG 0x4f6570 - doArtifactMerchants' and doFreelancersGuild(town)'s "visiting hero only"
+// message is the caller's (OpenArtifactMerchants / OpenFreelancersGuild return false; the town screen shows it).
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -72,6 +75,14 @@ struct MarketWorld {
     int32_t localGamePos = 0;   // g_localGamePos (SoD_SP's FixResourcesOverflow in the sell window)
     const game::HeroTables* tables = nullptr;  // artifact costs, creature costs (hero::removeArtifact)
     map::OwnedArtifactContext* artifacts = nullptr;  // hero::giveArtifact of a bought artifact
+    // The give window's gift to a human recipient with g_remoteOn (TGiveResourceWindow::windowHandler GOG 0x5ed550):
+    // CGiftMsg (0x20 bytes: -1, 0, the type 1074, the size, 0, the giver game::getLocalPlayerGamePos, the resource,
+    // the amount) through transmitRemoteData(&msg, recipient, 0, 1), for any human recipient (the original does not
+    // ask whether that player plays here). remoteOn false or no transmit: nothing sent. mpProtocol: g_mpNetProtocol
+    // (3: the hot seat, where the giver is localPlayer when human, else the last human; otherwise localGamePos).
+    bool remoteOn = false;
+    int32_t mpProtocol = 0;
+    std::function<void(const std::vector<uint8_t>& msg, int32_t toWho)> transmit;
 };
 
 // countMarkets: the current player's towns with the marketplace (built or included), at most 10. nullopt: a town
@@ -137,6 +148,9 @@ int BuyExecute(Market& m, const MarketWorld& w);
 std::optional<bool> SellArtifactSelectSlot(Market& m, const MarketWorld& w, int32_t slot);
 int SellArtifactSelectResource(Market& m, const MarketWorld& w, int32_t resource);
 int SellArtifactArrow(Market& m, const MarketWorld& w, bool right);
+// SoD_SP's LoHooks 0x5ee601 / 0x5ee73e: an arrow of the backpack with no artifact chosen gives the least rate, 1 (the
+// original reads the slot -1).
+void SellArtifactNoSlot(Market& m);
 int SellArtifactExecute(Market& m, const MarketWorld& w);
 
 // Selling creatures (the Freelancer's Guild): SelectResource(r) / SelectStack(slot) with computeTradeRatios (the

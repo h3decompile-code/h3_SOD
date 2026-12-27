@@ -35,14 +35,22 @@ struct Call {
     uint32_t site = 0, callers = 0;  // the image's call site and caller chain (read_sites.h); 0 for ours
 };
 
+// The vectors start empty but with the capacity of an earlier recording's (a pool of given-back buffers): a save
+// makes ~10^5 write calls, and growing the vectors from nothing on every save was a quarter of the e2e tests' time.
 struct Recording {
     std::vector<uint8_t> data;
-    std::vector<uint8_t> undefined;  // per data byte: 1 — undefined in the original (reported by ours)
+    std::vector<uint8_t> undefined;  // per data byte: 1 - undefined in the original (reported by ours); past its end: 0
     std::vector<Call> calls;
     int64_t failAt = -1;  // this call returns failResult instead of its length
     int32_t failResult = 0;
     int32_t Record(const void* p, int32_t len);
     void MarkUndefined(int32_t from, int32_t count);
+    Recording();
+    Recording(const Recording&) = default;
+    Recording(Recording&&) = default;
+    Recording& operator=(const Recording&) = default;
+    Recording& operator=(Recording&&) = default;
+    ~Recording();
 };
 
 class OurFile : public h3::save::SaveFile {

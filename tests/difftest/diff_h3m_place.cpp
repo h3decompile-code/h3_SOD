@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "difftest/h3m_stand.h"
+#include "difftest/throw_catch.h"
 #include "h3/map/h3m_map.h"
 #include "h3/map/h3m_objects.h"
 #include "h3/map/h3m_place.h"
@@ -33,6 +34,7 @@ using namespace h3mtest;
 namespace {
 namespace p {
 constexpr ref::Addr kPlaceObject = {0x506170, 0x505e60};    // thiscall NewfullMap::placeObject(int index, int flag)
+constexpr ref::Addr kCalculateCellExtra = {0x506060, 0x505d50};  // thiscall NewfullMap::calculateCellExtra(cell, flag)
 constexpr ref::Addr kShipyardBoats = {0x501430, 0x501150};  // thiscall NewfullMap::initializeShipyardBoatPositions()
 constexpr ref::Addr kReadObject = {0x503450, 0x503140};     // thiscall NewfullMap::readObject(file, CObject*, version)
 constexpr ref::Addr kGameCtor = {0x4cdbe0, 0x4cdce0};       // thiscall game::game()
@@ -563,6 +565,7 @@ TEST(Diff_H3m_PlaceSynthetic) {
     for (int i = 0; i < 200; ++i) fakes.push_back(MakeFakeDef(rng));
     Stats stats;
     int bad = 0, runs = 0, compared = 0, bigStops = 0, townStops = 0, otherStops = 0;
+    int f08Cases = 0, f08Throws = 0, f08Bad = 0;
     long long placed = 0;
     for (int iter = 0; iter < test::Cases(20000); ++iter) {
         const int32_t size = int32_t(2 + rng() % 14);
@@ -695,13 +698,57 @@ TEST(Diff_H3m_PlaceSynthetic) {
         const std::string diff = CompareState(body, s, g, fm);
         if (!diff.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "iteration " + std::to_string(iter) + ": " + diff);
         stats.Add(body, s);
+
+        // ADV-F08 (its own stream): a save's draw record with a tile byte whose bit index 47 - (8 dy + dx) leaves 0..47
+        // (or a valid one), then calculateCellExtra on its cell. The image's bitset<48>::test throws out_of_range at the
+        // first record it tests with such an index (the game dies): ours must refuse exactly then, else equal state.
+        static std::mt19937 f08(0xadf08);
+        if (diff.empty() && f08() % 3 == 0) {
+            std::vector<size_t> drawn;
+            for (size_t i = 0; i < body.cells.size(); ++i)
+                if (!body.cells[i].draws.empty()) drawn.push_back(i);
+            if (!drawn.empty()) {
+                static const uint8_t kTiles[] = {0x08, 0x0f, 0x09, 0x70, 0x7f, 0x80, 0xf8, 0x60, 0x57, 0x00, 0x06, 0x37};
+                const size_t ci = drawn[f08() % drawn.size()];
+                MapCell& oc = body.cells[ci];
+                const size_t k = f08() % oc.draws.size();
+                const uint8_t tile = kTiles[f08() % (sizeof kTiles)];
+                const uint8_t flag = uint8_t(f08() % 2);
+                uint8_t* cell = const_cast<uint8_t*>(Ptr(fm + 0xD0)) + ci * kCellSize;
+                const_cast<uint8_t*>(Vec(cell + 0xE, 4).At(k, 4))[2] = tile;
+                oc.draws[k].tile = tile;
+                const int ours = CalculateCellExtra(oc, flag, s, pc);
+                throwcatch::ThrowCatcher tc;
+                throwcatch::g_throwFrom = 0;
+                const uint32_t fault = throwcatch::CallGuarded(
+                    [&] { ref::CallThis<void>(p::kCalculateCellExtra, static_cast<void*>(fm), static_cast<void*>(cell), uint32_t(flag)); });
+                const bool threw = throwcatch::g_throwFrom != 0;
+                ++f08Cases;
+                if (threw) ++f08Throws;
+                if (fault || threw != (ours == kNotReproduced)) {
+                    if (f08Bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, "iteration " + std::to_string(iter) + " ADV-F08 tile " +
+                                                           std::to_string(tile) + ": image " +
+                                                           (fault ? "faulted" : threw ? "threw" : "ran") + ", ours " +
+                                                           std::to_string(ours));
+                } else if (!threw) {
+                    const std::string d8 = CompareState(body, s, g, fm);
+                    if (!d8.empty() && f08Bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, "iteration " + std::to_string(iter) + " ADV-F08: " + d8);
+                }
+            }
+        }
     }
     std::memcpy(fm + 0x28, fm + 0x24, 4);
     MapStand::Use(st.gameObj.data());
     std::printf("  %d synthetic maps: %d compared (%lld objects placed); not reproduced: %d at a template larger than "
                 "8x6, %d at a boat over a town entrance\n",
                 runs, compared, placed, bigStops, townStops);
+    std::printf("  ADV-F08: %d recalculated cells with a crafted tile byte, %d of them thrown by the image (ours refused)\n",
+                f08Cases, f08Throws);
     stats.Print();
     CHECK_EQ(bad, 0);
     CHECK_EQ(otherStops, 0);
+    CHECK_EQ(f08Bad, 0);
+    CHECK(f08Throws > 0);
 }

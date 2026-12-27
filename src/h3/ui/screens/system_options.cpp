@@ -3,6 +3,10 @@
 #include <cstring>
 
 #include "h3/content/text.h"
+#include "h3/mod/hdplus.h"
+#include "h3/mod/options.h"
+#include "h3/ui/mods/button_art.h"
+#include "h3/ui/mods/mods_widgets.h"
 #include "h3/ui/normal_dialog.h"
 
 namespace h3::ui::screens {
@@ -10,8 +14,15 @@ namespace h3::ui::screens {
 namespace {
 constexpr int kHelpSystemOptions = 5;  // Help.txt's block (g_systemOptionsHelp, 48 entries)
 constexpr int kHeading = 7;            // font::HEADING
-// The mod version's Mods button (gspbut2.def) in the free space under the check boxes.
-constexpr int kModsX = 282, kModsY = 258, kModsW = 128, kModsH = 20, kModsStyle = 2;
+// The mod version's plates "Graphics" and "Mods" (mods::PlateButton): a row of their own before the original's last
+// (quit, return), for which the window is one row taller.
+constexpr int kOwnY = 416, kGraphicsX = 246, kModsX = 357;
+// The check boxes: the original's six, which stand in the sockets drawn on the background, and the mod version's own as the
+// seventh; our background (TallOptionsBack) has the line under them lower.
+constexpr int kCheckX = 246, kCheckLabelX = 282, kCheckY = 55, kCheckRow = 32, kCheckW = 32, kCheckLabelW = 182, kCheckH = 24, kChecksTheirs = 6;
+constexpr int kX = 159, kY = 56, kW = 481, kH = 487;
+bool Taller(const SystemOptionsWorld& o) { return o.openMods || o.openGraphics; }
+int More(const SystemOptionsWorld& o) { return Taller(o) ? mods::TallOptionsBack::kMore : 0; }
 // genrltxt.txt lines.
 constexpr int kTextAudioUnavailable = 151, kTextTitle = 569, kTextHeroSpeed = 570, kTextEnemySpeed = 571,
               kTextScrollSpeed = 572, kTextVideoQuality = 21, kTextMusicVolume = 395, kTextEffectsVolume = 396,
@@ -34,9 +45,38 @@ int HelpId(int id) {
 }
 }  // namespace
 
+const char* HdObjectMessagesLabel(bool russian) {
+    return russian ? "\xCF\xEE\xEA\xE0\xE7\x20\xF1\xEE\xEE\xE1\xF9\xE5\xED\xE8\xE9\x20\xEE\xE1\xFA\xE5\xEA\xF2\xEE\xE2"
+                   : "Show object messages";
+}
+const char* HdObjectMessagesPopup(bool russian) {
+    return russian ? "{\xCF\xEE\xEA\xE0\xE7\x20\xF1\xEE\xEE\xE1\xF9\xE5\xED\xE8\xE9\x20\xEE\xE1\xFA\xE5\xEA\xF2\xEE\xE2}\n\n"
+                   : "{Show object messages}\n\n";
+}
+
+Window::Whose SystemOptionsWindow::OriginalPlace(int& px, int& py) const {
+    if (theirs_.empty() || px < x || py < y || px >= x + width || py >= y + height) return Whose::kSame;
+    for (const Stand& s : theirs_) {
+        const int dx = px - x - s.widget->x, dy = py - y - s.widget->y;
+        if (dx < 0 || dy < 0 || dx >= s.widget->width || dy >= s.widget->height) continue;
+        px = kX + s.x + dx, py = kY + s.y + dy;
+        return Whose::kMoved;
+    }
+    return Whose::kOwn;  // our rows, and the bare leather, on which nothing happens
+}
+
+void SystemOptionsWindow::PlaceHere(int& px, int& py) const {
+    for (const Stand& s : theirs_) {
+        const int dx = px - kX - s.x, dy = py - kY - s.y;
+        if (dx < 0 || dy < 0 || dx >= s.widget->width || dy >= s.widget->height) continue;
+        px = x + s.widget->x + dx, py = y + s.widget->y + dy;
+        return;
+    }
+}
+
 // TSystemOptionsWindow::TSystemOptionsWindow GOG 0x5b1790 (CAdvPopup, bitmapBorder, button, iconWidget and textWidget
 // are ours; widget::sendMessage is Widget::SendMessage).
-SystemOptionsWindow::SystemOptionsWindow(ScreenWorld& w, SystemOptionsWorld& o) : AdvPopup(w, 159, 56, 481, 487, 0x12), options(o) {
+SystemOptionsWindow::SystemOptionsWindow(ScreenWorld& w, SystemOptionsWorld& o) : AdvPopup(w, kX, kY - More(o) / 2, kW, kH + More(o), 0x12), options(o) {
     // bitmapBorder 0x4502d0, button 0x455ef0, iconWidget 0x4ea720, textWidget 0x5bc280 and heroWindow::broadcastMessage
     // 0x5fede0 (Widget::SendMessage) are ours. CAdvPopup::CAdvPopup 0x41b040 is AdvPopup's; the vector's reserve / push_back 0x404140, 0x54d120 and
     // 0x48d940 ours; memError 0x4f42c0 cannot happen here; game::getLocalPlayerGamePos 0x4cea20 is the world's.
@@ -44,14 +84,16 @@ SystemOptionsWindow::SystemOptionsWindow(ScreenWorld& w, SystemOptionsWorld& o) 
     game::Config& c = *o.config;
     quickCombatSave = c.quickCombat;
     widgets.reserve(44);
-    BitmapBorder* background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 481, 487, kBackground, "SysOpBck.pcx", 0x800));
+    BitmapBorder* background = nullptr;
+    if (Taller(o) || o.recording.get) background = Own(std::make_unique<mods::TallOptionsBack>(u, kBackground, "SysOpBck.pcx", kPictureBorder, Taller(o)));
+    else background = Own(std::make_unique<BitmapBorder>(u, 0, 0, 481, 487, kBackground, "SysOpBck.pcx", kPictureBorder));
     background->SetPlayerColors(w.localPlayer);
-    Own(std::make_unique<Button>(u, 246, 298, 100, 48, kLoadGame, "soload.def", 1, 0, false, 38, 2));
-    Own(std::make_unique<Button>(u, 357, 298, 100, 48, kSaveGame, "sosave.def", 1, 0, false, 31, 2));
-    Own(std::make_unique<Button>(u, 246, 357, 100, 48, kRestart, "sorstrt.def", 1, 0, false, 19, 2));
-    Own(std::make_unique<Button>(u, 357, 357, 100, 48, kMainMenu, "somain.def", 1, 0, false, 50, 2));
-    Own(std::make_unique<Button>(u, 246, 415, 100, 48, kQuit, "soquit.def", 1, 0, false, 16, 2));
-    Own(std::make_unique<Button>(u, 357, 415, 100, 48, kReturn, "soretrn.def", 1, 0, false, 1, 2));
+    Own(std::make_unique<Button>(u, 246, 298, 100, 48, kLoadGame, "soload.def", 1, 0, false, 38, kButtonStyle));
+    Own(std::make_unique<Button>(u, 357, 298, 100, 48, kSaveGame, "sosave.def", 1, 0, false, 31, kButtonStyle));
+    Own(std::make_unique<Button>(u, 246, 357, 100, 48, kRestart, "sorstrt.def", 1, 0, false, 19, kButtonStyle));
+    Own(std::make_unique<Button>(u, 357, 357, 100, 48, kMainMenu, "somain.def", 1, 0, false, 50, kButtonStyle));
+    Own(std::make_unique<Button>(u, 246, 415, 100, 48, kQuit, "soquit.def", 1, 0, false, 16, kButtonStyle));
+    Own(std::make_unique<Button>(u, 357, 415, 100, 48, kReturn, "soretrn.def", 1, 0, false, 1, kButtonStyle));
     for (int slot = 0; slot < 10; ++slot)
         Own(std::make_unique<IconWidget>(u, 29 + slot * 19, 359, 18, 36, kMusic0 + slot, "syslb.def", 0, 0, false, 0, 0x10));
     for (int slot = 0; slot < 10; ++slot)
@@ -68,25 +110,42 @@ SystemOptionsWindow::SystemOptionsWindow(ScreenWorld& w, SystemOptionsWorld& o) 
         {28, 210, 62, kScrollSlow, "sysopb9.def"},   {92, 210, 62, kScrollSlow + 1, "sysob10.def"},
         {156, 210, 62, kScrollFast, "sysob11.def"},  {28, 276, 94, kVideoHigh, "sysob12.def"},
         {124, 276, 94, kVideoLow, "sysob13.def"}};
-    for (const Spec& b : kButtons) Own(std::make_unique<Button>(u, b.x, b.y, b.w, 32, b.id, b.def, 0, 1, false, 0, 2));
+    for (const Spec& b : kButtons) Own(std::make_unique<Button>(u, b.x, b.y, b.w, 32, b.id, b.def, 0, 1, false, 0, kButtonStyle));
     static const int kChecks[6] = {kShowPath, kMoveReminder, kQuickCombat, kVideoSubtitles, kTownOutlines, kAnimateSpellbook};
     for (int k = 0; k < 6; ++k)
-        Own(std::make_unique<IconWidget>(u, 246, 55 + 32 * k, 32, 24, kChecks[k], "sysopchk.def", 0, 0, false, 0, 0x10));
-    Own(std::make_unique<TextWidget>(u, 26, 19, 432, 28, w.General(kTextTitle), "bigfont.fnt", kHeading, -1, 5, 0, 8));
+        Own(std::make_unique<IconWidget>(u, kCheckX, kCheckY + kCheckRow * k, kCheckW, kCheckH, kChecks[k], "sysopchk.def", 0, 0, false, 0, 0x10));
+    Own(std::make_unique<TextWidget>(u, 26, 19, 432, 28, w.General(kTextTitle), "bigfont.fnt", kHeading, -1, 5, 0, kTextKind));
     static const int kHeadings[6][2] = {{56, kTextHeroSpeed},    {122, kTextEnemySpeed},  {188, kTextScrollSpeed},
                                         {254, kTextVideoQuality}, {339, kTextMusicVolume}, {406, kTextEffectsVolume}};
     for (const auto& h : kHeadings)
-        Own(std::make_unique<TextWidget>(u, 26, h[0], 193, 20, w.General(h[1]), "medfont.fnt", kHeading, -1, 5, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 26, h[0], 193, 20, w.General(h[1]), "medfont.fnt", kHeading, -1, 5, 0, kTextKind));
     static const int kLabels[6] = {kTextShowPath, kTextReminder, kTextQuickCombat, kTextSubtitles, kTextOutlines, kTextSpellbook};
+    // Block B0 part 3: HD.TE's code patch 0x5b2dd5 (`mov edx, text`) gives the last label HD's text.
+    const bool hd = mod::Current().hd.loaded;
     for (int k = 0; k < 6; ++k)
-        Own(std::make_unique<TextWidget>(u, 282, 55 + 32 * k, 182, 24, w.General(kLabels[k]), "medfont.fnt", kColorPrimary,
-                                         -1, 4, 0, 8));
-    if (o.openMods) {
-        const std::string label = content::CoreGameText("mods.button");
-        Own(std::make_unique<TextButton>(u, kModsX, kModsY, kModsW, kModsH, kMods, "gspbut2.def", label.c_str(),
-                                         "smalfont.fnt", 0, 1, false, 0, kModsStyle, kColorPrimary))
-            ->SetHelpText(content::CoreGameText("mods.button.hint").c_str(), nullptr, true);
+        Own(std::make_unique<TextWidget>(u, kCheckLabelX, kCheckY + kCheckRow * k, kCheckLabelW, kCheckH,
+                                         hd && k == 5 ? HdObjectMessagesLabel(o.russian) : w.General(kLabels[k]),
+                                         "medfont.fnt", kColorPrimary, -1, 4, 0, kTextKind));
+    if (o.recording.get) {
+        const int y = kCheckY + kCheckRow * kChecksTheirs;
+        Own(std::make_unique<IconWidget>(u, kCheckX, y, kCheckW, kCheckH, kRecording, "sysopchk.def", o.recording.get() ? 1 : 0, 0, false, 0, 0x10));
+        Own(std::make_unique<TextWidget>(u, kCheckLabelX, y, kCheckLabelW, kCheckH, o.recording.label().c_str(), "medfont.fnt",
+                                         o.recording.forbidden ? mods::GreyTextColor(u) : kColorPrimary,
+                                         kRecordingLabel, 4, 0, kTextKind));
     }
+    if (Taller(o) || o.recording.get)
+        for (const Widget* wd : widgets) {
+            if (wd->id == kBackground || wd->id == kRecording || wd->id == kRecordingLabel) continue;
+            theirs_.push_back({wd, wd->x, wd->y});
+        }
+    if (Taller(o))
+        for (Widget* wd : widgets) wd->y = int16_t(wd->y + mods::TallOptionsBack::Lower(wd->x, wd->y));
+    const auto ownButton = [&](int atX, int id, const char* label, const char* hint) {
+        Own(std::make_unique<mods::PlateButton>(u, atX, kOwnY, id, content::CoreText(label), o.letters))
+            ->SetHelpText(content::CoreGameText(hint).c_str(), nullptr, true);
+    };
+    if (o.openMods) ownButton(kModsX, kMods, "mods.button", "mods.button.hint");
+    if (o.openGraphics) ownButton(kGraphicsX, kGraphics, "graphics.button", "graphics.button.hint");
     for (Widget* wd : widgets) AddWidget(wd, -1);
 
     for (int id = kMusic0; id < kMusic0 + 10; ++id) GetWidget(id)->SendMessage(kCmdClearStatus, kStDrawn);
@@ -129,6 +188,25 @@ SystemOptionsWindow::SystemOptionsWindow(ScreenWorld& w, SystemOptionsWorld& o) 
     for (int id = kVideoLow; id <= kVideoHigh; ++id) GetWidget(id)->SendMessage(kCmdClearStatus, kStDimmedNoDraw);
     if (Widget* wd = widget(c.binkVideo + kVideoLow)) wd->SendMessage(kCmdSetStatus, kStDimmedNoDraw);
     UpdateSystemOptions(true);
+    if (!o.closed.empty()) GetWidget(kRestart)->Enable(false), GetWidget(kSaveGame)->Enable(false);
+    ShowHdBoxes();
+}
+
+// The two boxes whose state is HD's, not g_config's: at the window's opening and after the Mods window, where the same
+// options are.
+void SystemOptionsWindow::ShowHdBoxes() {
+    // Block B0 part 3: HD.TE's constructor HiHook 0x5b1aa0 -> HD_SOD 0x010b3200, after the original: the check box 0xf2
+    // shows SkipMapMsgs ^ 1 (checked: the messages are shown).
+    if (mod::Current().hd.loaded) {
+        mod::NoteChange("HD.UI.AdvMgr.SkipMapMsgs");
+        GetWidget(kAnimateSpellbook)->SendMessage(kCmdSetIconFrame, mod::Current().hd.skipMapMessages ? 0 : 1);
+    }
+    // HD.TE's constructor HiHook 0x5b1aa0 -> HD_SOD 0x01099ff0, after the original: the Quick Combat box
+    // shows HD.QuickCombat, not g_config's word (the tutorial's box is inactive and keeps its frame 0).
+    if (mod::HdPlus()) {
+        mod::NoteChange("HD.QuickCombat");
+        GetWidget(kQuickCombat)->SendMessage(kCmdSetIconFrame, mod::Current().hd.quickCombat ? 1 : 0);
+    }
 }
 
 // TSystemOptionsWindow::~TSystemOptionsWindow GOG 0x5b3040.
@@ -141,7 +219,8 @@ SystemOptionsWindow::~SystemOptionsWindow() {
 // not ported (the host's): game::getLocalPlayer 0x4ce9b0, transmitRemoteData 0x5545f0
 void SystemOptionsWindow::DoModal(bool) {
     prefsChanged = false;
-    AdvPopup::DoModal(false);  // heroWindow::doModal 0x5ff460
+    // covers: heroWindow::doModal GOG 0x5ff460 via Window::DoModal
+    AdvPopup::DoModal(false);
     if (prefsChanged) {
         if (options.remoteOn && options.config->quickCombat != quickCombatSave) {
             const int32_t quick = options.config->quickCombat;
@@ -166,12 +245,83 @@ void SystemOptionsWindow::Select(int first, int last, int chosen, int status) {
         world.Refuse(__LINE__);
 }
 
+// The mod version's own check box: a click turns the option, a right click tells what it is. True: the message was its.
+bool SystemOptionsWindow::OwnCheckMessage(const Message& msg) {
+    const SystemOptionsWorld::OwnCheck& own = options.recording;
+    if (!own.get || msg.id != kMsgWidget || msg.codeY != kRecording) return false;
+    if (msg.codeX == kEvSelect && !(msg.qualifier & kModRight) && options.clickSample) {
+        options.clickSample();
+    } else if (msg.codeX == kEvDeselect) {
+        if (own.set) own.set(!own.get());
+        GetWidget(kRecording)->SendMessage(kCmdSetIconFrame, own.get() ? 1 : 0);
+        if (auto* const label = dynamic_cast<TextWidget*>(GetWidget(kRecordingLabel))) label->SetText(own.label().c_str());
+        DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+    } else if (msg.codeX == kEvRightSelect) {
+        NormalDialogArgs a;
+        a.text = "{" + own.label() + "}\n\n" + own.about();
+        a.type = kMbPopup;
+        world.host->NormalDialog(a);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 // TSystemOptionsWindow::windowHandler GOG 0x5b3140 (soundManager::memorySample, adjustMusicVolumes and
 // adjustSoundVolumes are the options world's).
 int SystemOptionsWindow::WindowHandler(Message& msg) {
+    if (OwnCheckMessage(msg)) return kConsume;
+    // Block B0 part 3: HD.TE's HiHook 0x5b3450 -> HD_SOD 0x010b3260 before the original handler (which it skips for
+    // the check box 0xf2): the click (0x200, 13) flips SkipMapMsgs, writes the ini, shows the new frame and draws the
+    // window; the right click (0x200, 14) shows HD's popup (the window manager's dialog return -1 first).
+    if (mod::Current().hd.loaded && msg.id == kMsgWidget && msg.codeY == kAnimateSpellbook) {
+        if (msg.codeX == kEvDeselect) {
+            mod::NoteChange("HD.UI.AdvMgr.SkipMapMsgs");
+            const bool on = !mod::Current().hd.skipMapMessages;
+            if (options.setSkipMapMessages)
+                options.setSkipMapMessages(on);
+            else
+                mod::Current().hd.skipMapMessages = on;
+            GetWidget(kAnimateSpellbook)->SendMessage(kCmdSetIconFrame, mod::Current().hd.skipMapMessages ? 0 : 1);
+            DrawWindow(true, int(0xffff0001), 0xffff);
+            return kConsume;
+        }
+        if (msg.codeX == kEvRightSelect) {
+            mod::NoteChange("HD.UI.AdvMgr.SkipMapMsgs");
+            ui.wm->dialogReturn = -1;
+            NormalDialogArgs a;
+            a.text = HdObjectMessagesPopup(options.russian);
+            a.type = kMbPopup;
+            world.host->NormalDialog(a);
+            return kConsume;
+        }
+    }
+    // HD.TE's HiHook 0x5b3450 -> HD_SOD 0x0109a050 in place of the original handler for the Quick Combat box: the click
+    // flips HD.QuickCombat, writes the ini, shows the new frame and draws the window; g_config.quickCombat stays as it is
+    // (the next battle takes the setting).
+    if (mod::HdPlus() && msg.id == kMsgWidget && msg.codeX == kEvDeselect && msg.codeY == kQuickCombat) {
+        mod::NoteChange("HD.QuickCombat");
+        const bool on = !mod::Current().hd.quickCombat;
+        if (options.setQuickCombat)
+            options.setQuickCombat(on);
+        else
+            mod::Current().hd.quickCombat = on;
+        GetWidget(kQuickCombat)->SendMessage(kCmdSetIconFrame, mod::Current().hd.quickCombat ? 1 : 0);
+        DrawWindow(true, int(0xffff0001), 0xffff);
+        return kConsume;
+    }
+    // HD.Misc.Misc's HiHook 0x5b3450 -> HD_SOD 0x01038540: no restart of a scenario without its map.
+    if (mod::Current().hd.restartCheck && msg.id == kMsgWidget && msg.codeX == kEvDeselect && msg.codeY == kRestart &&
+        options.mapFileGone && options.mapFileGone()) {
+        mod::NoteChange("HD.Misc.Misc.Restart");
+        NormalDialogArgs a;
+        a.text = content::CoreGameText("hd.restart.noMap");
+        world.host->NormalDialog(a);
+        return 0;
+    }
     const int result = AdvPopup::WindowHandler(msg);  // CAdvPopup::windowHandler 0x41b1c0
-    // soundManager::adjustSoundVolumes 0x59a0c0, adjustMusicVolumes 0x59a1b0 and memorySample 0x59a210 (the click
-    // sample) are the options world's.
+    // soundManager::adjustSoundVolumes, adjustMusicVolumes and memorySample (the click sample) are the options world's
+    // callbacks (SystemOptions).
     if (result) return result;
     ui.host->PollSound();
     game::Config& c = *options.config;
@@ -182,6 +332,7 @@ int SystemOptionsWindow::WindowHandler(Message& msg) {
             if (help >= 0) {
                 NormalDialogArgs a;
                 a.text = HelpText(world.db->texts, kHelpSystemOptions, help, true);
+                if (!options.closed.empty() && (msg.codeY == kRestart || msg.codeY == kSaveGame)) a.text = options.closed;
                 a.type = kMbPopup;
                 world.host->NormalDialog(a);
             }
@@ -192,6 +343,7 @@ int SystemOptionsWindow::WindowHandler(Message& msg) {
             if (id >= kShowPath && id <= kAnimateSpellbook && options.clickSample) options.clickSample();
         } else if (msg.codeX == kEvDeselect) {
             const int id = msg.codeY;
+            if ((id == kLoadGame || id == kMainMenu || id == kQuit) && options.leaves && options.leaves(id)) return kConsume;
             if (id == kLoadGame || id == kMainMenu || id == kQuit) {
                 NormalDialogArgs a;
                 a.text = world.General(kTextUnsavedConfirm);
@@ -202,7 +354,12 @@ int SystemOptionsWindow::WindowHandler(Message& msg) {
                 exitFlag = true;
             } else if (id == kMods && options.openMods) {
                 options.openMods();
+                ShowHdBoxes();
                 DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+            } else if (id == kGraphics && options.openGraphics) {
+                exitFlag = options.openGraphics();
+                if (exitFlag) msg.codeY = kReturn;
+                else DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             } else {
                 bool changed = false;
                 if (id == kVideoLow || id == kVideoHigh) {

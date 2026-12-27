@@ -1,5 +1,6 @@
 #include "h3/ui/menu/campaign_brief.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +10,8 @@
 #include "h3/game/texts.h"
 #include "h3/map/game_setup.h"
 #include "h3/map/h3m_random.h"
+#include "h3/mod/options.h"
+#include "h3/ui/layout.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui::menu {
@@ -86,6 +89,26 @@ void ZBufferDraw(const BitmapBorder& b, std::vector<uint16_t>& z, int id) {
 }
 }  // namespace
 
+std::optional<const char*> RegionPicture(const std::vector<CampaignRegionTraits>& regions, size_t region, int64_t index) {
+    constexpr int64_t kNameDword = 0, kColours = 8, kRecordDwords = kRegionConqueredDword + kColours;  // 0x6c bytes
+    // The records lie one after another: a dword past this one is the next record's (floor division for negatives).
+    const int64_t shift = index >= 0 ? index / kRecordDwords : -((-index + kRecordDwords - 1) / kRecordDwords);
+    const int64_t at = int64_t(region) + shift;
+    if (at < 0 || at >= int64_t(regions.size())) return std::nullopt;  // past the campaign map's table
+    const CampaignRegionTraits& r = regions[size_t(at)];
+    index -= shift * kRecordDwords;
+    if (index == kNameDword) return r.name ? r.name->c_str() : nullptr;
+    if (index < kRegionEnabledDword) return std::nullopt;  // the record's x and y: no string (the original faults)
+    if (index < kRegionSelectedDword) return r.enabled[size_t(index - kRegionEnabledDword)].c_str();
+    if (index < kRegionConqueredDword) return r.selected[size_t(index - kRegionSelectedDword)].c_str();
+    return r.conquered[size_t(index - kRegionConqueredDword)].c_str();
+}
+
+void SetCampaignRegionNames(CampaignBriefTables& t, const std::array<std::vector<std::string>, kCampaignMapCount>& names) {
+    for (size_t m = 0; m < t.maps.size(); ++m)
+        for (size_t r = 0; r < t.maps[m].regions.size() && r < names[m].size(); ++r) t.maps[m].regions[r].name = names[m][r];
+}
+
 bool LoadCampaignBriefTables(const res::ExeImage& exe, const CampaignBriefExeData& d, CampaignBriefTables& out) {
     for (uint32_t m = 0; m < 21; ++m) {
         const uint32_t base = d.mapTraits + m * 0x10;
@@ -100,6 +123,8 @@ bool LoadCampaignBriefTables(const res::ExeImage& exe, const CampaignBriefExeDat
             const uint32_t rv = regions + uint32_t(r) * 0x6c;
             if (!exe.At(rv, 0x6c)) return false;
             CampaignRegionTraits rt;
+            const uint32_t nameAt = exe.U32(rv);
+            if (nameAt) rt.name = exe.CString(nameAt);
             rt.x = int32_t(exe.U32(rv + 4));
             rt.y = int32_t(exe.U32(rv + 8));
             for (uint32_t c = 0; c < 8; ++c) {
@@ -140,17 +165,28 @@ std::optional<std::string> CampaignName(CampaignBriefHost& host, const campaign:
     ctx.constants = &constants;
     ctx.unnamedText = unnamedText ? unnamedText : "";
     ctx.header.oldFormatText = oldFormatText ? oldFormatText : "";
+    // The map headers are read into a local: the read header keeps the file's byte. not ported: the original then
+    // validates g_game's header (GF-IO-15); this caller holds no game.
+    ctx.header.readsGameHeader = false;
+    // covers: TCampaignBrief::CampaignHeaderStruct::CampaignHeaderStruct GOG 0x4885d0 via LoadCampaign -> Campaign
     const std::optional<campaign::Campaign> c = campaign::LoadCampaign(bytes, ctx);
     if (!c || c->fileError != campaign::kFileOk) return std::nullopt;
     return c->name;
 }
 
 // CampaignHeaderStruct::loadScenario GOG 0x488810 (the file is loaded already) -> ScenarioStruct::loadMapHeader
-// GOG 0x487d30 (which): an inflater at the scenario's offset, NewSMapHeader::read(file, which).
+// GOG 0x487d30 (which): an inflater at the scenario's offset, NewSMapHeader::read(file, which). loadMapHeader and the
+// read give no result and every caller goes on (GF-CAMP-11): a header that fails to read stays as far as it was read
+// (the name and description cleared first; the rest the caller's header held). false only where the original does
+// not return normally (the inflater's TDataError - a seek past the file's end throws it, GOG 0x4d61db - or endless
+// loop, the header's unsafe reads): not reproduced.
 bool CampaignBrief::ReadScenarioHeader(int which, map::MapHeader& h) const {
+    // Inlined here: CampaignHeaderStruct::load GOG 0x488880 - the stream is set (the brief's constructor loaded the
+    // file into `file`; a failed load leaves the brief), so load() returns true at once.
     const campaign::Scenario& s = campaign->scenarios[size_t(which)];
-    if (s.offset < 0 || size_t(s.offset) > file.size()) return false;  // a seek past the end
+    if (s.offset < 0 || size_t(s.offset) > file.size()) return false;  // a seek past the end: TDataError
     campaign::GzInflateBuf m(file.data() + s.offset, file.size() - size_t(s.offset));
+    // Inlined here: TGzInflateBuf::~TGzInflateBuf GOG 0x4d6820 (m's scope end)
     LobbyWorld& lw = *world.lobby;
     map::NewMapGame& g = lw.Game();
     map::HeaderReadContext hc;
@@ -162,7 +198,10 @@ bool CampaignBrief::ReadScenarioHeader(int which, map::MapHeader& h) const {
     hc.contextFeatures = uint8_t(lw.lobby->videoGameState == 0 ? 1 : lw.lobby->videoGameState == 1 ? 3
                                  : lw.lobby->videoGameState == 2 ? 5 : 15);
     hc.oldFormatText = lw.Screens().General(kTextOldMapFormat);
-    return map::ReadMapHeader(m, h, hc) == 0 && !m.Refused();
+    hc.readsGameHeader = &h == &g.map.header;
+    hc.gameHeader = &g.map.header;
+    const int r = map::ReadMapHeader(m, h, hc);
+    return r != map::kHeaderRefused && r != map::kHeaderRefusedUnsafe && !m.Refused();
 }
 
 namespace {
@@ -184,8 +223,22 @@ const char* CreatureBonusIconName() { return "twcrport.def"; }
 int CreatureBonusIconIndex(const campaign::Bonus& b) { return b.value + 2; }
 // TCampaignBuildingBonus::getIconResourceName GOG 0x484630: g_campaignBuildingIconNames[town][building]. nullptr:
 // past the 9 x 44 table (not reproduced).
+constexpr int kCampaignBuildings = 44;
 const char* BuildingBonusIconName(const campaign::Bonus& b, const CampaignBriefTables& t) {
-    if (b.town < 0 || b.town >= 9 || b.value < 0 || b.value >= 44) return nullptr;
+    if (b.town < 0 || b.town >= game::kTownTypeCount || b.value < 0 || b.value >= kCampaignBuildings) return nullptr;
+    // SoD_SP loaded (its writes into the table 0x6755b8 at start-up): the Rampart's dwarf dwelling's upgrade horde and
+    // the Tower's building whose pictures the original misses, and the Castle's archers' two dwellings.
+    if (mod::SodSpLoaded()) {
+        // The entries' places in the table, in bytes.
+        constexpr int kRampartDwarves = 0x108, kTowerCastle = 0x1b4, kCastleArchers = 0x7c, kCastleArchersUp = 0x98;
+        switch ((b.town * kCampaignBuildings + b.value) * int(sizeof(uint32_t))) {
+        case kRampartDwarves: return "BoRDwf1T.pcx";
+        case kTowerCastle: return "BoTCastW.pcx";
+        case kCastleArchers: return "BoCsCrs1.pcx";
+        case kCastleArchersUp: return "BoCsCrs2.pcx";
+        default: break;
+        }
+    }
     return t.buildingIcons[size_t(b.town)][size_t(b.value)].c_str();
 }
 // TCampaignArtifactBonus::getIconResourceName GOG 0x484810 (the frame is the artifact).
@@ -282,6 +335,10 @@ std::optional<std::string> HeroOptionIconName(const campaign::StartOption& o, in
 
 // --- The bonuses' texts (TCampaign*Bonus::getText) ------------------------------------------------------------------
 
+}  // namespace
+
+namespace {
+
 struct BonusTextContext {
     const game::GameDatabase& db;
     const game::GameTexts& texts;
@@ -289,10 +346,14 @@ struct BonusTextContext {
     const char* General(int line) const { return sw.General(line); }
 };
 
-// TCampaignSpellBonus::getText GOG 0x484230: "start with" (716) and the spell's name. nullopt: a spell past the table.
+// TCampaignSpellBonus::getText GOG 0x484230: "start with" (716) and the spell's name. The h3c's u8 spell is not
+// checked: past the 81 rows the name pointer is the exe's static data (QR1-T2, game::SpellNameAt): a 0 prints
+// "(null)", a static string its text. nullopt: any other dword (the original faults).
 std::optional<std::string> SpellBonusText(const campaign::Bonus& b, const BonusTextContext& c) {
-    if (b.value < 0 || size_t(b.value) >= c.db.spells.size()) return std::nullopt;
-    return FormatString(c.General(kTextStartWithItem), c.db.spells[size_t(b.value)].name.c_str());
+    const game::PortraitRef name = game::SpellNameAt(c.db, b.value);
+    if (name.kind == game::PortraitKind::Fault) return std::nullopt;
+    return FormatString(c.General(kTextStartWithItem),
+                        name.kind == game::PortraitKind::Null ? nullptr : name.name.c_str());
 }
 
 // TCampaignSpellScrollBonus::getText GOG 0x484280: the scroll's line (717) and the spell's name.
@@ -346,14 +407,14 @@ std::optional<std::string> PrimarySkillBonusText(const campaign::Bonus& b, const
 }
 
 // TCampaignSecondarySkillBonus::getText GOG 0x484c50: the level's name (g_secondarySkillLevels[level - 1], 0x6a7570:
-// skilllev.txt's first three lines) and the skill's (719). Level 4 reads the dword after the array (0x6a757c, no
-// global: zero, so sprintf prints "(null)"). nullopt: a level of 0 or past 4 (other globals read as the name) or a
-// skill past the table.
+// skilllev.txt's first three lines) and the skill's (719). The h3c's u8 level and skill are not checked (QR1-T2):
+// both reach neighbouring .bss pointers set once at the start (SkillLevelNameCell, SkillNameCell). nullopt: a cell
+// of unknown content.
 std::optional<std::string> SecondarySkillBonusText(const campaign::Bonus& b, const BonusTextContext& c) {
-    if (b.amount < 1 || b.amount > 4 || b.value < 0 || size_t(b.value) >= c.db.secondarySkills.size())
-        return std::nullopt;
-    const char* level = b.amount == 4 ? nullptr : TextLine(c.texts, game::TextFileId::SkillLevelNames, b.amount - 1);
-    return FormatString(c.General(kTextStartWithSkill), level, c.db.secondarySkills[size_t(b.value)].name.c_str());
+    const std::optional<const char*> level = SkillLevelNameCell(c.texts, b.amount);
+    const std::optional<const char*> skill = SkillNameCell(c.db, b.value);
+    if (!level || !skill) return std::nullopt;
+    return FormatString(c.General(kTextStartWithSkill), *level, *skill);
 }
 
 // TCampaignResourceBonus::getText GOG 0x484d90: the amount (718) of a resource, of wood and ore (722) or of the rare
@@ -469,13 +530,13 @@ std::optional<std::string> CampaignBrief::CrossoverOptionText(int which) const {
             source = int(k);
     if (source < 0 || size_t(source) >= campaign->scenarios.size()) return std::nullopt;  // scenarios[-1]
     map::MapHeader h;  // Inlined here: CMapHeaderData::CMapHeaderData GOG 0x45a990 (the header's members)
-    // loadScenario: CampaignHeaderStruct::load GOG 0x488880 reads the file again; the briefing's loaded campaign and
-    // its bytes stand for it (Inlined here), then the scenario's map header.
+    // loadScenario reads the file again; Inlined here: CampaignHeaderStruct::load GOG 0x488880 (the briefing's loaded
+    // campaign and its bytes stand for it), then the scenario's map header.
     if (!ReadScenarioHeader(source, h)) return std::nullopt;
     return FormatString(world.lobby->Screens().General(kTextStartWithMapHeroes), h.name.c_str());
 }
 
-// The start option's getText (ScenarioStruct::getBonusText): TCampaignStartBonusOption::getText GOG 0x485470 (the
+// The start option's getText (ScenarioStruct::getBonusText GOG 0x458fe0): TCampaignStartBonusOption::getText GOG 0x485470 (the
 // chosen bonus's getText), the crossover option's and the hero option's.
 std::optional<std::string> CampaignBrief::ChoiceText(int which) const {
     const campaign::Scenario& sc = campaign->scenarios[size_t(selectedScenario)];
@@ -499,6 +560,19 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
     : Window(*w.lobby->menu->screens->ui, 0, 0, 800, 600, 0), world(w), viewFromGame(fromGame) {
     (void)newCampaign;
     g_campaignBrief = this;
+    hdLook = kHdMenu;
+    // HD's handler draws the original constructor's picture into a bitmap of its own (HD_SOD 0x010ca1e0): the screen
+    // keeps what was there until the window opens at its new place.
+    const bool hdPlace = ui.HdPictureAnySize("campbrf.pcx", kHdSide.name) == std::string(kHdSide.name);
+    // Over the adventure map the canvas is the whole screen: the drawing below would choose the centred one and point the
+    // replaced bitmap at the real screen again. It is chosen before the swap and left after it.
+    std::optional<WindowManager::CanvasScope> ownCanvas;
+    std::unique_ptr<Bitmap16> shown;
+    if (hdPlace) {
+        ownCanvas.emplace(ui.wm, OwnCanvas());
+        shown = std::move(ui.wm->screen);
+        ui.wm->screen = std::make_unique<Bitmap16>(width, height);
+    }
     LobbyWorld& lw = *w.lobby;
     screens::ScreenWorld& sw = lw.Screens();
     map::NewMapGame& g = lw.Game();
@@ -508,7 +582,9 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
     w.host->FlushSprites();
     if (viewFromGame) {
         // g_saveHeader = new game; backupGameHeaders(g_saveHeader, g_game) (g_saveCurPlayer = g_netLocalGamePos).
+        // Inlined here: game::game GOG 0x4cdf20 (g_saveHeader: GameBackup, holding only what backupGameHeaders copies).
         gameBackup = std::make_unique<GameBackup>();
+        // Inlined here: backupGameHeaders GOG 0x577530 (g_saveHeader, g_game)
         gameBackup->header = g.map.header;
         gameBackup->setup = l.setup;
         gameBackup->players = g.players;
@@ -534,8 +610,18 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
     ctx.constants = w.constants;
     ctx.unnamedText = general(kTextUnnamed);
     ctx.header.oldFormatText = general(kTextOldMapFormat);
+    {
+        // The campaign's map headers are read into a local; the game's header is validated with the game's state.
+        ctx.header.campaign = g.campaign;
+        ctx.header.bigCampaignIndex = g.bigCampaignIndex;
+        ctx.header.campaignMapIndex = g.campaignMapIndex;
+        ctx.header.isDead = g.isDead;
+        ctx.header.readsGameHeader = false;
+        ctx.header.gameHeader = &g.map.header;
+    }
     std::optional<campaign::Campaign> loaded;
     if (!file.empty()) {
+        // covers: TCampaignBrief::CampaignHeaderStruct::CampaignHeaderStruct GOG 0x4885d0 via LoadCampaign -> Campaign
         loaded = campaign::LoadCampaign(file, ctx);
         if (!loaded) {
             sw.Refuse(__LINE__);  // the campaign's file is not reproduced
@@ -546,6 +632,7 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
     if (error != campaign::kFileOk) {
         screens::NormalDialogArgs a;
         char text[1024];
+        // Inlined here: formatString GOG 0x50c600 (snprintf of the open or parse error format with the file name).
         std::snprintf(text, sizeof text, general(error == campaign::kFileOpenFailed ? kTextFileOpenError : kTextCampaignParseError),
                       fileName.c_str());
         a.text = text;
@@ -558,6 +645,7 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
     // The previews: each scenario with a map read and set up as initNewGame would (setupOrigData first); in the
     // in-game view every scenario shows the game's own header and setup.
     map::MapHeader mapHeader;
+    // Inlined here: SGameSetupOptions::SGameSetupOptions GOG 0x45ac20 (each preview's setup member, then assigned).
     for (int i = 0; viewFromGame && i < ScenarioCount(); ++i) {
         CampaignScenarioPreview preview;
         preview.header = g.map.header;
@@ -595,7 +683,7 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
         return;
     }
     const CampaignMapTraits& traits = w.tables->maps[size_t(campaign->regionMap)];
-    Own(std::make_unique<BitmapBorder16>(ui, 0, 0, 800, 600, kBackground, traits.image.c_str(), 0x800));
+    Own(std::make_unique<BitmapBorder16>(ui, 0, 0, 800, 600, kBackground, traits.image.c_str(), kPictureBorder));
     for (size_t r = 0; r < traits.regions.size(); ++r) {
         const CampaignRegionTraits& region = traits.regions[r];
         const campaign::Scenario& s = campaign->scenarios[r];
@@ -603,38 +691,49 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
             scenarios[r].available = false;
             continue;
         }
-        if (s.regionColor < 0 || s.regionColor > 7) {
-            sw.Refuse(__LINE__);  // the picture tables read past their 8 colours
-            return;
-        }
-        const size_t color = size_t(s.regionColor);
+        // The colour (ScenarioStruct +0x38, signed) indexes the record's picture arrays unchecked, and only where a
+        // widget is made (asm 0x459840..0x459950): 8..15 read the next arrays of the same record, a conquered one the
+        // next record's dwords (CV-F01).
+        const int64_t color = s.regionColor;
+        auto picture = [&](int64_t base) { return RegionPicture(traits.regions, r, base + color); };
         if (r < cs.results.size() && cs.results[r].completed) {
-            Own(std::make_unique<BitmapBorder>(ui, region.x, region.y, 20, 20, kConquered1 + int(r), region.conquered[color].c_str(), 0x800));
+            const std::optional<const char*> conquered = picture(kRegionConqueredDword);
+            if (!conquered) {
+                sw.Refuse(__LINE__);  // a dword outside the record or one of its offsets
+                return;
+            }
+            Own(std::make_unique<BitmapBorder>(ui, region.x, region.y, 20, 20, kConquered1 + int(r), *conquered, kPictureBorder));
             scenarios[r].available = false;
         } else if (r >= cs.results.size()) {
             sw.Refuse(__LINE__);  // m_mapScores read past the campaign's scores
             return;
         }
         if (scenarios[r].available) {
-            Own(std::make_unique<BitmapBorder>(ui, region.x, region.y, 20, 20, kEnabled1 + int(r), region.enabled[color].c_str(), 0x800));
-            Own(std::make_unique<BitmapBorder>(ui, region.x, region.y, 20, 20, kSelected1 + int(r), region.selected[color].c_str(), 0x800));
+            const std::optional<const char*> enabled = picture(kRegionEnabledDword), selected = picture(kRegionSelectedDword);
+            if (!enabled || !selected) {
+                sw.Refuse(__LINE__);  // a dword outside the record or one of its offsets
+                return;
+            }
+            Own(std::make_unique<BitmapBorder>(ui, region.x, region.y, 20, 20, kEnabled1 + int(r), *enabled, kPictureBorder));
+            Own(std::make_unique<BitmapBorder>(ui, region.x, region.y, 20, 20, kSelected1 + int(r), *selected, kPictureBorder));
         }
     }
-    Own(std::make_unique<BitmapBorder>(ui, 456, 6, 330, 585, kBackground, "campbrf.pcx", 0x800));
+    constexpr int kSideX = 456, kSideY = 6, kSideW = 330, kSideH = 585;
+    border = Own(std::make_unique<BitmapBorder>(ui, kSideX, kSideY, kSideW, kSideH, kBackground, "campbrf.pcx", kPictureBorder));
     if (viewFromGame) {
-        Own(std::make_unique<Button>(ui, 476, 536, 146, 40, kRestart, "CBRESTB.DEF", 0, 1, false, 19, 2));
-        Own(std::make_unique<Button>(ui, 705, 214, 64, 30, kVideo, "CBVIDEB.DEF", 0, 1, false, 47, 2));
+        Own(std::make_unique<Button>(ui, 476, 536, 146, 40, kRestart, "CBRESTB.DEF", 0, 1, false, 19, kButtonStyle));
+        Own(std::make_unique<Button>(ui, 705, 214, 64, 30, kVideo, "CBVIDEB.DEF", 0, 1, false, 47, kButtonStyle));
     } else {
-        Own(std::make_unique<Button>(ui, 476, 536, 146, 40, kBegin, "CBBEGIB.DEF", 0, 1, false, 28, 2))->Enable(false);
+        Own(std::make_unique<Button>(ui, 476, 536, 146, 40, kBegin, "CBBEGIB.DEF", 0, 1, false, 28, kButtonStyle))->Enable(false);
     }
-    Own(std::make_unique<Button>(ui, 624, 536, 146, 40, kCancel, "CBCANCB.DEF", 0, 1, false, 1, 2));
+    Own(std::make_unique<Button>(ui, 624, 536, 146, 40, kCancel, "CBCANCB.DEF", 0, 1, false, 1, kButtonStyle));
     if (!campaign->name.empty())
-        Own(std::make_unique<TextWidget>(ui, 481, 22, 246, 32, campaign->name.c_str(), "bigfont.fnt", kColorHeading, kCampaignName, 4, 0, 8));
+        Own(std::make_unique<TextWidget>(ui, 481, 22, 246, 32, campaign->name.c_str(), "bigfont.fnt", kColorHeading, kCampaignName, 4, 0, kTextKind));
     Own(std::make_unique<TextWidget>(ui, 481, 63, 270, 108, general(kTextCampaignDescription), "smalfont.fnt",
-                                     kColorPrimaryHighlight, kCampaignDescription, 0, 0, 8));
+                                     kColorPrimaryHighlight, kCampaignDescription, 0, 0, kTextKind));
     if (!campaign->description.empty())
         Own(std::make_unique<TextWidget>(ui, 481, 86, 277, 120, campaign->description.c_str(), "smalfont.fnt", kColorWhite,
-                                         kCampaignDescription, 0, 0, 8));
+                                         kCampaignDescription, 0, 0, kTextKind));
     // setupCurrentTerritory: the game's current map in the in-game view, else the first available scenario with its
     // setup into the game.
     for (int i = 0; !viewFromGame && i < ScenarioCount(); ++i)
@@ -650,21 +749,27 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
     }
     const CampaignScenarioPreview& current = scenarios[size_t(selectedScenario)];
     Own(std::make_unique<TextWidget>(ui, 481, 213, viewFromGame ? 217 : 281, 32, current.header.name.c_str(), "bigfont.fnt",
-                                     kColorHeading, kMapName, 4, 0, 8));
+                                     kColorHeading, kMapName, 4, 0, kTextKind));
     Own(std::make_unique<TextWidget>(ui, 481, 253, 270, 108, general(kTextScenarioDescription), "smalfont.fnt",
-                                     kColorPrimaryHighlight, kCampaignDescription, 0, 0, 8));
+                                     kColorPrimaryHighlight, kCampaignDescription, 0, 0, kTextKind));
     scroller = Own(std::make_unique<TextScroller>(ui, current.header.description.c_str(), 481, 278, 277, 108, "smalfont.fnt",
                                                   kColorWhite, Slider::kBlue));
     Own(std::make_unique<IconWidget>(ui, 735, 26, 29, 23, kWhichMap, "scnrmpsz.def", 0, 0, false, 0, IconWidget::kPlain));
     char text[256];
     std::snprintf(text, sizeof text, "%s:", general(kTextAllies));
-    Own(std::make_unique<TextWidget>(ui, 480, 404, 44, 23, text, "smalfont.fnt", kColorWhite, 100, 6, 0, 8));
+    const bool rus = mod::Current().russianPlaces;  // RUS 0x45a158, 0x45a236
+    constexpr int kAlliesY = 404, kAlliesH = 23, kAlliesW = 44, kRusAlliesW = 60, kAlliesId = 100;
+    constexpr uint32_t kAlliesAlign = 6;  // the right side, the middle of the height
+    constexpr int kAllyFlagX = 526, kRusAllyFlagX = 543, kFlagY = 406, kFlagW = 15, kFlagH = 20;
+    Own(std::make_unique<TextWidget>(ui, 480, kAlliesY, rus ? kRusAlliesW : kAlliesW, kAlliesH, text, "smalfont.fnt",
+                                     kColorWhite, kAlliesId, kAlliesAlign, 0, kTextKind));
     std::snprintf(text, sizeof text, "%s:", general(kTextEnemies));
-    Own(std::make_unique<TextWidget>(ui, 612, 404, 58, 23, text, "smalfont.fnt", kColorWhite, 100, 6, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 612, kAlliesY, 58, kAlliesH, text, "smalfont.fnt", kColorWhite, kAlliesId, kAlliesAlign, 0,
+                                     kTextKind));
     for (int f = 0; f < 8; ++f) {
-        Hide(Own(std::make_unique<IconWidget>(ui, 526 + f * 15, 406, 15, 20, kAllyFlag1 + f, "itgflags.def", 0, 0, false, 0,
+        Hide(Own(std::make_unique<IconWidget>(ui, (rus ? kRusAllyFlagX : kAllyFlagX) + f * kFlagW, kFlagY, kFlagW, kFlagH, kAllyFlag1 + f, "itgflags.def", 0, 0, false, 0,
                                               IconWidget::kPlain)));
-        Hide(Own(std::make_unique<IconWidget>(ui, 673 + f * 15, 406, 15, 20, kEnemyFlag1 + f, "itgflags.def", 0, 0, false, 0,
+        Hide(Own(std::make_unique<IconWidget>(ui, 673 + f * kFlagW, kFlagY, kFlagW, kFlagH, kEnemyFlag1 + f, "itgflags.def", 0, 0, false, 0,
                                               IconWidget::kPlain)));
     }
     AddBonusIcons();
@@ -696,17 +801,42 @@ CampaignBrief::CampaignBrief(CampaignBriefWorld& w, bool newCampaign, bool fromG
     }
     Select(selectedScenario);
     sw.host->SetPointer(0, 1);  // mouseManager::ADVENTURE_SET
+    if (hdPlace) {
+        ui.wm->screen = std::move(shown);
+        ownCanvas.reset();
+        TakeHdPlace();
+    }
     ready = true;
+    built = true;
     w.host->CampaignChanged();
 }
 
+// HD.UI.HiRezCore: the constructor's HiHook 0x458da0 (HD_SOD 0x01015820), after the original's: the window at
+// HD.CampInfo, narrower, with a shadow and without the menus' frame (type 0x94); the campaign's map cut at the text's
+// side; the border in four pictures.
+void CampaignBrief::TakeHdPlace() {
+    mod::NoteChange("HD.UI.HiRezCore: the campaign briefing");
+    fullScreen = true;
+    x = Layout().GuildX(), y = Layout().GuildY();
+    width = kHdWidth, height = kHdHeight;
+    hdLook = kHdShadow | kHdNoSave;
+    widgets.front()->width = kHdMapWidth;
+    border->SetImage(kHdSide.name);
+    border->y = int16_t(kHdSide.y), border->width = int16_t(kHdSide.w), border->height = int16_t(kHdSide.h);
+    for (const HdBand& b : kHdBands)
+        AddWidget(Own(std::make_unique<BitmapBorder>(ui, b.x, b.y, b.w, b.h, kBackground, b.name, kPictureBorder)), -1);
+}
+
+// TCampaignBrief::~TCampaignBrief GOG 0x45afb0
 CampaignBrief::~CampaignBrief() {
     if (gameBackup) {
         // The in-game view's end: the volume back, the terrain's music, the game's headers restored
         // (backupGameHeaders(g_game, g_saveHeader): g_netLocalGamePos = g_saveCurPlayer), the adventure screen redrawn.
         LobbyWorld& lw = *world.lobby;
         world.host->SetMusicVolume(oldVolume);
+        // host: SwitchAmbientMusic — soundManager::switchAmbientMusic GOG 0x59a1e0 (the last terrain's music)
         world.host->SwitchAmbientMusic();
+        // Inlined here: backupGameHeaders GOG 0x577530 (g_game, g_saveHeader)
         lw.Game().map.header = gameBackup->header;
         lw.lobby->setup = gameBackup->setup;
         lw.Game().players = gameBackup->players;
@@ -720,7 +850,8 @@ CampaignBrief::~CampaignBrief() {
 }
 
 void CampaignBrief::DoModal(bool) {
-    if (!campaign) {
+    // A constructor that refused part-way (the window without its buttons) is not run: the caller sees the refusal.
+    if (!campaign || !built) {
         ui.wm->dialogReturn = kCancel;
         return;
     }
@@ -774,12 +905,27 @@ void CampaignBrief::UpdateAllyEnemyFlags() {
     }
     world.playerSlot = *player;
     const map::MapHeader& h = world.lobby->Game().map.header;
+    // game::onSameTeam (inlined): a negative player is on no team; otherwise m_teamInfo[p] is read unchecked (no
+    // numTeams test: the reader writes teamInfo[i] = i for a map without teams). A bonus option's player byte (0..255)
+    // past the 8 entries reads the header's later bytes; ours has them in `raw` except the C++ containers' regions
+    // (the placeholder vector +0x20, each slot's hero vector +0x34), whose heap pointers we do not keep (GF-CAMP-10).
+    const auto teamByte = [&](int p) -> std::optional<uint8_t> {
+        const size_t off = hdr::kTeams + size_t(p);
+        const bool container = (off >= 0x20 && off < 0x30) ||
+                               (off >= map::kSlotOffset && off < map::kSlotOffset + 8 * map::kSlotSize &&
+                                (off - map::kSlotOffset) % map::kSlotSize >= 0x34) ||
+                               off >= 0x2c0;
+        if (container) return std::nullopt;
+        return h.U8(off);
+    };
     const auto sameTeam = [&](int a, int b) {
-        if (a < 0 || a >= 8 || b < 0 || b >= 8) {
+        if (a < 0 || b < 0) return false;
+        const std::optional<uint8_t> ta = teamByte(a), tb = teamByte(b);
+        if (!ta || !tb) {
             world.lobby->Screens().Refuse(__LINE__);
             return a == b;
         }
-        return h.U8(hdr::kNumTeams) ? h.U8(hdr::kTeams + size_t(a)) == h.U8(hdr::kTeams + size_t(b)) : a == b;
+        return *ta == *tb;
     };
     int enemy = 0, ally = 0;
     const SetupOptions& s = world.lobby->lobby->setup;
@@ -826,7 +972,7 @@ int IncreaseHandler(Message& msg) {
 
 void CampaignBrief::AddBonusIcons() {
     screens::ScreenWorld& sw = world.lobby->Screens();
-    Own(std::make_unique<TextWidget>(ui, 476, 425, 194, 30, sw.General(kTextChooseBonus), "medfont.fnt", kColorWhite, kChooseBonus, 5, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 476, 425, 194, 30, sw.General(kTextChooseBonus), "medfont.fnt", kColorWhite, kChooseBonus, 5, 0, kTextKind));
     const int frame = (*ui.systemPalette)[45];
     const int bx[3] = {475, 543, 611};
     for (int i = 0; i < 3; ++i)
@@ -836,7 +982,7 @@ void CampaignBrief::AddBonusIcons() {
     std::array<std::unique_ptr<IconWidget>, 3> sprites;
     for (int i = 0; i < 3; ++i) {
         borders[size_t(i)].reset(bonusBorders[size_t(i)]);
-        bitmaps[size_t(i)] = std::make_unique<BitmapBorder>(ui, bx[i] + 1, 455, 58, 64, kChoice1 + i, nullptr, 0x800);
+        bitmaps[size_t(i)] = std::make_unique<BitmapBorder>(ui, bx[i] + 1, 455, 58, 64, kChoice1 + i, nullptr, kPictureBorder);
         sprites[size_t(i)] = std::make_unique<IconWidget>(ui, bx[i] + 1, 455, 58, 64, kChoiceHighlight1 + i, nullptr, 0, 0, false, 0,
                                                           IconWidget::kPlain);
     }
@@ -860,7 +1006,7 @@ void CampaignBrief::AddBonusIcons() {
         Hide(b);
         Own(std::unique_ptr<Button>(b));
     }
-    Own(std::make_unique<TextWidget>(ui, 680, 425, 90, 30, sw.General(kTextDifficultyLevel), "medfont.fnt", kColorWhite, -1, 5, 0, 8));
+    Own(std::make_unique<TextWidget>(ui, 680, 425, 90, 30, sw.General(kTextDifficultyLevel), "medfont.fnt", kColorWhite, -1, 5, 0, kTextKind));
     if (viewFromGame) return;
     decrease = new FuncButton(ui, 704, 506, 16, 16, kDecrease, "SlideBuH.def", &DecreaseHandler, 0, 1);
     increase = new FuncButton(ui, 730, 506, 16, 16, kIncrease, "SlideBuH.def", &IncreaseHandler, 2, 3);
@@ -952,7 +1098,9 @@ int CampaignBrief::BriefHandler(Message& msg) {
     if (b->ready) {
         b->flashLeft = 6;
         b->ready = false;
-        b->flashTime = ui.Time() + 125;  // GameTime::nextFrameTime(now, 125)
+        constexpr long kFlashStepMs = 125;
+        const uint32_t now = ui.Time();  // GameTime::nextFrameTime(now, 125): the clock read twice
+        b->flashTime = now + uint32_t(std::max(kFlashStepMs, long(ui.Time() - now)));
     }
     if (b->flashLeft) {
         if (long(ui.Time() - b->flashTime) >= 0) {  // GameTime::isPast
@@ -989,11 +1137,15 @@ int CampaignBrief::BriefHandler(Message& msg) {
         if ((id >= kChoice1 && id < kChoice1 + 6) || (id >= kDifficulty1 && id <= kDifficulty1 + 4)) {
             if (Widget* wd = b->GetWidget(id)) dialog(wd->RclickText());
         } else {
-            if (msg.mouseX < 0 || msg.mouseY < 0 || msg.mouseX >= b->width || msg.mouseY >= b->height) {
+            // HD's LoHook 0x45b0c6 (HD_SOD 0x01015ab0) takes the window's place off the mouse; its click beside the
+            // window reads another row's cell or, before and past the map, the memory there (nothing here).
+            const int64_t cell = ZCell(msg.mouseX, msg.mouseY, b->x, b->y);
+            const bool outside = cell < 0 || cell >= int64_t(b->zBuffer.size());
+            if (outside && !b->fullScreen) {
                 sw.Refuse(__LINE__);  // the z-buffer read outside the window
                 return kConsume;
             }
-            id = b->zBuffer[size_t(msg.mouseY) * size_t(b->width) + size_t(msg.mouseX)];
+            id = outside ? 0 : b->zBuffer[size_t(cell)];
             if (id && id > kBackground && id < 243) {
                 // convertID2HelpID.
                 int help = id - kBackground;
@@ -1052,6 +1204,7 @@ int CampaignBrief::BriefHandler(Message& msg) {
         lw.host->ProgressBar(true);
         lw.host->ProgressBar(false);
         map::MapHeader header;
+        // Inlined here: LossConditionStruct::LossConditionStruct GOG 0x45bac0 (the local header's MapHeader constructor)
         if (!b->ReadScenarioHeader(selected, header) || !w.host->ResetGame(difficulty, selected, header)) {
             sw.Refuse(__LINE__);
             return kConsume;

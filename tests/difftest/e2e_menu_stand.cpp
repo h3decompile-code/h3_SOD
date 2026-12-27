@@ -8,10 +8,14 @@
 #include <intrin.h>
 
 #include <algorithm>
+#include <map>
 #include <cstdio>
 #include <cstring>
 
 #include "app/app.h"
+#include "app/host_effects.h"
+#include "app/recorder.h"
+#include "h3/adv/adv_step.h"
 #include "difftest/prefs_stand.h"
 #include "difftest/ref_image.h"
 #include "test.h"
@@ -37,6 +41,7 @@ constexpr uint32_t kPollSound = 0x4ed490, kRobAppBlit = 0x5ffe70, kKeyboardHandl
 constexpr uint32_t kMouseHandler = 0x4ec290, kNormalDialog = 0x4f6570, kExtendedDialog = 0x4f7690, kSetNoDialogMenus = 0x4f81e0;
 constexpr uint32_t kSetPointer = 0x50cca0, kHidePointer = 0x50d540, kShowPointer = 0x50d5b0, kMouseCoords = 0x50d500;
 constexpr uint32_t kXcBegin = 0x65e000, kXcEnd = 0x65f1e8;  // the C++ initializers (_cinit's second _initterm)
+constexpr uint32_t kAnimateMove = 0x480380, kCompleteDrawEnabled = 0x6989c0;
 // The loops that wait for input (their process1WindowsMessage is an idle poll): heroWindowManager::doDialog,
 // doDialogDraw, doQuickView, executive::mainLoop.
 struct Range {
@@ -183,7 +188,7 @@ HANDLE WINAPI HookFindFirstFile(LPCSTR name, LPWIN32_FIND_DATAA fd) {
 }
 // getAvailableDiskSpace (GOG 0x50c7a0) multiplies the free clusters by the cluster size in 32 bits: on a large drive
 // the product wraps, and the main menu's 5 MB check ("not enough disk space", case 0's step 2) came and went with the
-// machine's free space. A fixed drive: 0x7ffff000 bytes free, as ours' App answers about 0x7fffffff.
+// machine's free space. A fixed drive: 0x7ffff000 bytes free, on both sides (ours: App::getDiskFreeSpace).
 BOOL WINAPI HookGetDiskFreeSpace(LPCSTR, LPDWORD sectorsPerCluster, LPDWORD bytesPerSector, LPDWORD freeClusters,
                                  LPDWORD totalClusters) {
     if (sectorsPerCluster) *sectorsPerCluster = 8;
@@ -204,7 +209,23 @@ SHORT WINAPI HookGetKeyState(int vk) {
     const bool down = (vk == VK_CONTROL && (q & 4)) || (vk == VK_MENU && (q & 0x20)) || (vk == VK_SHIFT && (q & 1));
     return down ? SHORT(0x8000) : 0;
 }
-HANDLE WINAPI HookCreateEvent(LPSECURITY_ATTRIBUTES, BOOL, BOOL, LPCSTR) { return nullptr; }
+// startMouseThread GOG 0x577790 (out of line, and inlined in TSingleSelectionWindow's constructor) as on a machine
+// where the thread starts: its end event is a real one, and the thread (_beginthreadex's CreateThread right after) is
+// a handle that is already signalled - processMouse does not run (it would draw the pointer from another thread), but
+// g_mouseThread is set, so stopMouseThread sets the normal pointer back. Before, CreateEventA's null left the image
+// without a thread: the stop never set the pointer, and the lobby kept the busy frame (parity P2 finding F6).
+bool g_mouseThreadNext = false;
+HANDLE WINAPI HookCreateEvent(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL initial, LPCSTR name) {
+    g_mouseThreadNext = true;
+    return CreateEventA(sa, manual, initial, name);
+}
+HANDLE WINAPI HookCreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T stack, LPTHREAD_START_ROUTINE start, LPVOID arg,
+                               DWORD flags, LPDWORD id) {
+    if (!g_mouseThreadNext) return CreateThread(sa, stack, start, arg, flags, id);
+    g_mouseThreadNext = false;
+    if (id) *id = 0;
+    return CreateEventA(nullptr, TRUE, TRUE, nullptr);  // the "thread" has ended: its wait returns at once
+}
 int WINAPI HookMessageBox(HWND, LPCSTR text, LPCSTR caption, UINT) {
     ImageCall(std::string("MessageBoxA ") + (caption ? caption : "") + ": " + (text ? text : ""));
     return IDOK;
@@ -260,20 +281,162 @@ void __fastcall TrapShutDown(const char* text) {
     if (g_stand) Finish(g_stand->image, std::string("shutDown: ") + (text ? text : "(null)"));
 }
 void __fastcall TrapBlit(const int32_t*) {
-    if (g_stand) ++g_stand->image.blits;
+    if (!g_stand) return;
+    ++g_stand->image.blits;
+    if (g_stand->image.blitAfterRunGamePending) {
+        g_stand->image.blitAfterRunGamePending = false;
+        if (g_stand->onRunGame) g_stand->onRunGame(g_stand->image, true);
+    }
 }
+// The traps below run on a stack of their own (OnOwnStack): a C++ trap running on the image's stack leaves its own
+// values there - heap addresses among them, different from run to run - where the image's next frames read
+// uninitialized locals (MapTextStruct::play's end times: the custom campaign's prologue then waited for the stand's
+// time-out now and then). Through the stub the image's stack below its caller is not written at all, as by the `ret`
+// stubs these traps replaced.
+uint32_t g_trapSavedEsp = 0;
+uint32_t g_trapStackTop = 0;
+// A stub for `trap` (fastcall, popping its `stackArgs` stack arguments itself): it switches to the traps' stack,
+// pushes the caller's stack arguments again, calls the trap with ecx and edx as they came, switches back and returns
+// popping the arguments, with the trap's eax and edx.
+const void* OnOwnStack(const void* trap, int stackArgs) {
+    if (!g_trapStackTop) {
+        constexpr size_t kTrapStack = 1u << 20;
+        uint8_t* st = static_cast<uint8_t*>(VirtualAlloc(nullptr, kTrapStack, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        g_trapStackTop = uint32_t(uintptr_t(st + kTrapStack - 64));
+    }
+    uint8_t* t = static_cast<uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    size_t k = 0;
+    const uint32_t saved = uint32_t(uintptr_t(&g_trapSavedEsp)), top = uint32_t(uintptr_t(&g_trapStackTop));
+    t[k++] = 0x89, t[k++] = 0x25;  // mov [saved], esp
+    std::memcpy(t + k, &saved, 4), k += 4;
+    t[k++] = 0x8B, t[k++] = 0x25;  // mov esp, [top]
+    std::memcpy(t + k, &top, 4), k += 4;
+    t[k++] = 0xA1;  // mov eax, [saved]
+    std::memcpy(t + k, &saved, 4), k += 4;
+    for (int i = stackArgs; i >= 1; --i) t[k++] = 0xFF, t[k++] = 0x70, t[k++] = uint8_t(4 * i);  // push [eax + 4i]
+    t[k++] = 0xE8;  // call trap
+    const int32_t rel = int32_t(uintptr_t(trap)) - int32_t(uintptr_t(t + k + 4));
+    std::memcpy(t + k, &rel, 4), k += 4;
+    t[k++] = 0x8B, t[k++] = 0x25;  // mov esp, [saved]
+    std::memcpy(t + k, &saved, 4), k += 4;
+    if (stackArgs) {
+        const uint16_t n = uint16_t(4 * stackArgs);
+        t[k++] = 0xC2;  // ret n
+        std::memcpy(t + k, &n, 2), k += 2;
+    } else {
+        t[k++] = 0xC3;
+    }
+    return t;
+}
+
+// The host effects (parity P2): the sound manager's and the video player's entries record the request in
+// app/host_effects.h's terms and return as without a sound device (soundManager::open is trapped: m_ds 0).
+// A sample requested while g_soundManager->m_playSounds (+0x84) is 0 (the computers' turns) is marked "silent ",
+// as App::HostEffect marks ours.
+void ImageEffect(const std::string& e) {
+    if (!g_stand) return;
+    const uint8_t* sm = reinterpret_cast<const uint8_t*>(uintptr_t(U32(0x6993c4)));
+    int32_t playSounds = 1;
+    if (sm) std::memcpy(&playSounds, sm + 0x84, 4);
+    g_stand->image.effects.push_back(!playSounds && app::fx::Kind(e) == "sample" ? "silent " + e : e);
+}
+// soundManager::startMP3(name, loop, stopSamples) GOG 0x59acb0 (thiscall; stopSamples a byte).
 void __fastcall TrapStartMp3(void*, void*, const char* name, int loop, int stop) {
-    ImageCall(std::string("startMP3 ") + (name ? name : "") + " " + std::to_string(loop) + " " + std::to_string(stop));
+    ImageEffect(app::fx::StartMp3(name, loop, stop & 0xff));
 }
+// launchSample(name, maxTime, channel) GOG 0x59a590 (fastcall).
 void __fastcall TrapLaunchSample(const char* name, int maxTime, int channel) {
-    ImageCall(std::string("launchSample ") + (name ? name : "") + " " + std::to_string(maxTime) + " " +
-              std::to_string(channel));
+    ImageEffect(app::fx::LaunchSample(name, maxTime, channel));
 }
+// H-4: combatManager::open's two widgetSetStatus calls (GOG 0x462ed0..0x462efa: the wait and placement-done buttons
+// dimmed for a placing side that is not a local human) recorded, then the original called. The call sites go to
+// OpenWidgetStatusStub, which hands id and status in registers to this trap on the traps' stack and then jumps to
+// widgetSetStatus GOG 0x5feed0 with the caller's frame untouched.
+void __fastcall TrapOpenWidgetStatus(int id, int status) { ImageEffect(app::fx::CombatOpenWidgetStatus(id, status)); }
+// loadPlaySample(name) GOG 0x59a470: SAMPLE2 {0, 0} (edx:eax).
 uint64_t __fastcall TrapLoadPlaySample(const char* name) {
-    ImageCall(std::string("loadPlaySample ") + (name ? name : ""));
+    ImageEffect(app::fx::LoadPlaySample(name));
     return 0;
 }
-void __fastcall TrapSetPointer(void*, void*, int, int) {}
+// soundManager::memorySample(sample) GOG 0x59a210 (thiscall): the resource's name (+4, 13 bytes) and memSample's
+// channel (+0x28), volume (+0x2c) and loop count (+0x30); no handle.
+void* __fastcall TrapMemorySample(void*, void*, const uint8_t* sample) {
+    if (sample) {
+        char name[14] = {};
+        std::memcpy(name, sample + 4, 13);
+        int32_t ch, vol, loop;
+        std::memcpy(&ch, sample + 0x28, 4);
+        std::memcpy(&vol, sample + 0x2c, 4);
+        std::memcpy(&loop, sample + 0x30, 4);
+        ImageEffect(app::fx::MemorySample(name, ch, vol, loop));
+    }
+    return nullptr;
+}
+// soundManager::open(priority) GOG 0x5997d0 (thiscall): no driver opens (m_ds 0, every playback call returns), but
+// m_playSounds (+0x84) is 1 as open leaves it on a machine with sound - the requests the sound manager's callers gate
+// on it (the environment's looping sounds) are made, as in h3_game (App::playSounds).
+int __fastcall TrapSoundOpen(uint8_t* soundManager, void*, int) {
+    const int32_t on = 1;
+    std::memcpy(soundManager + 0x84, &on, 4);
+    return 0;
+}
+// soundManager::stopAllSamples(stopMusicToo) GOG 0x599d90, stopMP3() GOG 0x59b010 (thiscall).
+// (Each trap returns 0 in eax, as the ReturnAt stubs before them did.)
+constexpr uint32_t kRunGameStopSamples = 0x4efc80;  // oldmain's runGame: the return from its stopAllSamples(1)
+int __fastcall TrapStopAllSamples(void*, void*, int stopMusicToo) {
+    ImageEffect(app::fx::StopAllSamples(stopMusicToo));
+    // The caller's return address (OnOwnStack's stub saved the caller's esp at its entry).
+    if (g_stand && g_trapSavedEsp && *reinterpret_cast<const uint32_t*>(uintptr_t(g_trapSavedEsp)) == kRunGameStopSamples) {
+        Side& im = g_stand->image;
+        ++im.runGames;
+        im.blitAfterRunGamePending = true;
+        if (g_stand->onRunGame) g_stand->onRunGame(im, false);
+    }
+    return 0;
+}
+int __fastcall TrapStopMp3(void*, void*) {
+    ImageEffect(app::fx::StopMp3());
+    return 0;
+}
+// soundManager::resumeStream() GOG 0x59ac00 (thiscall; doEvent's when m_mp3Playing is 0, which no trapped startMP3
+// sets).
+int __fastcall TrapResumeStream(void*, void*) {
+    ImageEffect(app::fx::ResumeStream());
+    return 0;
+}
+// videoRestart() GOG 0x597900 (no arguments; DI-Q7-9): recorded, nothing plays. (videoResume is not recorded: the
+// adventure's and the screens' hosts have many callers of it that are no-ops without a pause.)
+int __fastcall TrapVideoRestart(void*, void*) {
+    ImageEffect(app::fx::VideoRestart());
+    return 0;
+}
+// videoPlay(id, x, y, w, h) GOG 0x5972d0 (fastcall, ret 0xc): 0, not played. videoOpen(id, x, y, w, h, loop,
+// autoDraw, advance) GOG 0x597570 (fastcall, ret 0x18): nothing opens.
+int __fastcall TrapVideoPlay(int id, int x, int y, int w, int h) {
+    ImageEffect(app::fx::VideoPlay(id, x, y, w, h));
+    return 0;
+}
+int __fastcall TrapVideoOpen(int id, int x, int y, int w, int h, int loop, int, int) {
+    ImageEffect(app::fx::VideoOpen(id, x, y, w, h, loop));
+    return 0;
+}
+// mouseManager::setPointer(frame, set) GOG 0x50cca0 (thiscall): nothing is drawn; the shape it would keep is recorded
+// (SAME_SET -1 keeps the set, a frame below 0 keeps the frame).
+// mouseManager::setPointer GOG 0x50cca0: recorded, and the manager's m_set (+0x4c) and m_frame (+0x50) kept as the
+// original keeps them (a new set: the frame -1; SPELL_SET loads frame 0) - the windows that restore the pointer
+// read them (extendedDialog's, normalDialog's saved frame and set). Left at the constructor's -1, a closed start
+// message set the pointer to (-1, -1) (parity P2 finding F6).
+void __fastcall TrapSetPointer(void* self, void*, int frame, int set) {
+    if (g_stand) g_stand->image.SetPointer(frame, set);
+    if (!self) return;
+    int32_t* const m = reinterpret_cast<int32_t*>(static_cast<uint8_t*>(self) + 0x4c);  // m_set, m_frame
+    if (set != -1 && set != m[0]) {
+        m[0] = set;
+        m[1] = -1;
+    }
+    if (frame < 0 || frame == m[1]) return;
+    m[1] = m[0] == 3 ? 0 : frame;  // loadFrame(SPELL_SET ? 0 : frame)
+}
 // The CRT's time(t) (GOG 0x6198e0, GetLocalTime and GetSystemTime): the stand's fixed date, as ours (App::timeSeconds).
 constexpr int32_t kStandTime = 1700000000;
 int32_t __cdecl TrapTime(int32_t* t) {
@@ -293,6 +456,14 @@ size_t PrologueLength(uint32_t at) {
     if (std::memcmp(b, "\x55\x8b\xec\x6a\xff", 5) == 0) return 5;
     if (std::memcmp(b, "\x55\x8b\xec\x83\xec", 5) == 0) return 6;
     if (std::memcmp(b, "\x55\x8b\xec\x81\xec", 5) == 0) return 9;
+    uint8_t b6[6];
+    cov::ReadCode(at, b6, 6);
+    if (std::memcmp(b6, "\x55\x8b\xec\x51\x8b\x45", 6) == 0) return 7;  // push ecx / mov eax, [ebp + imm8]
+    if (std::memcmp(b6, "\x55\x8b\xec\x8b\x45\x08", 6) == 0) return 6;  // mov eax, [ebp + 8]
+    if (std::memcmp(b6, "\x55\x8b\xec\x56\x8b\xf1", 6) == 0) return 6;  // push esi / mov esi, ecx
+    uint8_t b7[7];
+    cov::ReadCode(at, b7, 7);
+    if (std::memcmp(b7, "\x55\x8b\xec\x53\x56\x8b\xf1", 7) == 0) return 7;  // push ebx / push esi / mov esi, ecx
     return 0;
 }
 // A trampoline to the original body of a function whose entry is patched: its prologue, then a jump back. Null when
@@ -393,8 +564,29 @@ int __fastcall TrapNormalDialog(const char* text, int type, int x, int y, int re
         d.special = special, d.timeout = timeout, d.res3 = res3, d.extra3 = extra3;
         g_stand->image.dialogs.push_back(d);
     }
-    return ref::CallFast<int>(uint32_t(uintptr_t(g_normalDialogTrampoline)), text, type, x, y, res1, extra1, res2,
-                              extra2, special, timeout, res3, extra3);
+    const int r = ref::CallFast<int>(uint32_t(uintptr_t(g_normalDialogTrampoline)), text, type, x, y, res1, extra1,
+                                     res2, extra2, special, timeout, res3, extra3);
+    if (g_stand) ImageEffect("dialog answer " + std::to_string(g_stand->ImageDialogReturn()));
+    return r;
+}
+
+// advManager::animateMove(hero, direction, xInc, yInc) GOG 0x480380 (thiscall): the step recorded with the hero's
+// id (+0x1a), g_completeDrawEnabled and the manager's m_drawCursor (+0x1ec), then the original.
+std::string MoveRecord(int32_t hero, int32_t completeDrawEnabled, int32_t drawCursor) {
+    return "hero " + std::to_string(hero) + " shown " + std::to_string(completeDrawEnabled) + " cursor " +
+           std::to_string(drawCursor);
+}
+uint8_t* g_animateMoveTrampoline = nullptr;
+void __fastcall TrapAnimateMove(uint8_t* adv, void*, const uint8_t* hero, int direction, int xInc, int yInc) {
+    if (g_stand) {
+        int32_t id = -1;
+        if (hero) std::memcpy(&id, hero + 0x1a, 4);
+        g_stand->image.moves.push_back(MoveRecord(id, int32_t(U32(kCompleteDrawEnabled)), adv ? adv[0x1ec] : -1));
+    }
+    ref::CallThis<void>(uint32_t(uintptr_t(g_animateMoveTrampoline)), adv, hero, direction, xInc, yInc);
+}
+void OurAnimateMove(int32_t hero, int32_t completeDrawEnabled, int32_t drawCursor) {
+    if (g_stand) g_stand->ours.moves.push_back(MoveRecord(hero, completeDrawEnabled, drawCursor));
 }
 
 bool ImageQueueEmpty() {
@@ -469,6 +661,8 @@ void Poll(Side& s, bool idleLoop, uint32_t site) {
         s.emptyPolls = 0;
         return;
     }
+    // Recorded: an input goes on to the game at its next wait, so the step is not over while one is kept.
+    if (!isImage && g_stand->app->recorder && g_stand->app->recorder->Holds()) return;
     if (!idleLoop && ++s.emptyPolls < kExhaust) return;
     if (!idleLoop) s.calls.push_back("waiting outside an idle loop (site " + std::to_string(site) + ")");
     s.idleSite = site;
@@ -519,7 +713,7 @@ int RunImageGuarded(std::string* why) {
         std::memcpy(G(0x694d68), &masks[0], 4);
         std::memcpy(G(0x694d60), &masks[1], 4);
         std::memcpy(G(0x694d64), &masks[2], 4);
-        ref::CallFast<void>(ref::GogOf(0x55a8f0), masks[0], masks[1], masks[2]);
+        ref::CallFast<void>(ref::Addr{0x55a8f0, 0}, masks[0], masks[1], masks[2]);
         // H3_E2E_WATCH=<offset>: the writers of the game object's dword at that offset (with H3_WATCH_WRITE set).
         if (const char* w = std::getenv("H3_E2E_WATCH")) WatchWrite(U32(kGame) + uint32_t(std::strtoul(w, nullptr, 0)));
         Say("oldmain");
@@ -570,6 +764,80 @@ void CALLBACK OurFiber(void*) {
 }  // namespace
 
 Stand* Current() { return g_stand; }
+void FinishSide(Side& s, const std::string& why) { Finish(s, why); }
+
+namespace {
+
+// The open findings of parity P2 whose records are known to differ (re/notes/parity-p2.md, "Findings"): a record of
+// `side` ("image": only the image makes it, "ours": only ours) that starts with `prefix`.
+struct KnownEffect {
+    const char* finding;
+    const char* side;
+    const char* prefix;
+};
+const KnownEffect kKnownEffects[] = {
+    {nullptr, nullptr, nullptr},  // none open: every record is compared
+};
+
+bool Strict() {
+    static const bool on = std::getenv("H3_E2E_STRICT") != nullptr;
+    return on;
+}
+
+}  // namespace
+
+std::string CompareHostEffects(const Side& image, const Side& ours, std::string* known) {
+    std::string d;
+    // The records each side makes that the other does not, by the open findings: left out (and counted).
+    std::map<std::string, int> left;
+    auto filter = [&](const std::vector<std::string>& v, const char* side) {
+        std::vector<std::string> out;
+        for (const std::string& e : v) {
+            const KnownEffect* hit = nullptr;
+            if (!Strict())
+                for (const KnownEffect& k : kKnownEffects)
+                    if (k.finding && std::strcmp(k.side, side) == 0 && e.rfind(k.prefix, 0) == 0) hit = &k;
+            if (hit) {
+                ++left[std::string(hit->finding) + " (" + side + ": " + e + ")"];
+                continue;
+            }
+            out.push_back(e);
+        }
+        return out;
+    };
+    const std::vector<std::string> a = filter(image.effects, "image"), b = filter(ours.effects, "ours");
+    if (a != b) {
+        size_t i = 0;
+        while (i < a.size() && i < b.size() && a[i] == b[i]) ++i;
+        d = "host effects: image " + std::to_string(a.size()) + ", ours " + std::to_string(b.size()) +
+            "; first difference at " + std::to_string(i) + ": image " + (i < a.size() ? a[i] : std::string("-")) +
+            " / ours " + (i < b.size() ? b[i] : std::string("-"));
+    }
+    constexpr int kSpellSet = 3;  // its frames cycle with the clock: the set alone is compared
+    if (!image.finished && !ours.finished &&
+        (image.pointerSet != ours.pointerSet ||
+         (image.pointerSet != kSpellSet && image.pointerFrame != ours.pointerFrame))) {
+        const std::string p = "pointer: image set " + std::to_string(image.pointerSet) + " frame " +
+                              std::to_string(image.pointerFrame) + ", ours set " + std::to_string(ours.pointerSet) +
+                              " frame " + std::to_string(ours.pointerFrame);
+        // (F6, fixed: the pointer is compared strictly - re/notes/parity-p2.md.)
+        d += std::string(d.empty() ? "" : "; ") + p;
+    }
+    if (known) {
+        known->clear();
+        for (const auto& k : left) *known += (known->empty() ? "" : "; ") + k.first + (k.second > 1 ? " x" + std::to_string(k.second) : "");
+    }
+    return d;
+}
+
+std::string RefusalFailure(const Side& image, const Side& ours) {
+    if (ours.refusals.empty()) return {};
+    const bool imageFaulted = image.finished && (image.end.find("fault") != std::string::npos ||
+                                                 image.end.find("exception") != std::string::npos ||
+                                                 image.end.find("abort") != std::string::npos);
+    if (imageFaulted) return {};
+    return "refused (" + std::to_string(ours.refusals.size()) + "): " + ours.refusals.front();
+}
 
 std::vector<Input> Move(int x, int y) { return {{WM_MOUSEMOVE, long(MAKELPARAM(x, y)), x, y, 0}}; }
 std::vector<Input> Click(int x, int y, bool right) {
@@ -586,6 +854,22 @@ std::vector<Input> RightUp(int x, int y) { return {{WM_RBUTTONUP, long(MAKELPARA
 std::vector<Input> Key(int scanCode, int qualifiers) {
     const long lp = long(1 | (unsigned(scanCode) << 16));
     return {{WM_KEYDOWN, lp, -1, -1, qualifiers}, {WM_KEYUP, long(unsigned(lp) | 0xc0000000u), -1, -1, qualifiers}};
+}
+
+void Side::SetPointer(int frame, int set) {
+    constexpr int kSameSet = -1, kSpellSet = 3;
+    static const bool trace = std::getenv("H3_E2E_POINTER") != nullptr;  // each call into the side's calls
+    if (trace) {
+        char b[64];
+        std::snprintf(b, sizeof b, "setPointer frame %d set %d", frame, set);
+        calls.push_back(b);
+    }
+    if (set != kSameSet && set != pointerSet) {
+        pointerSet = set;
+        pointerFrame = -1;
+    }
+    if (frame < 0 || frame == pointerFrame) return;
+    pointerFrame = pointerSet == kSpellSet ? 0 : frame;
 }
 
 std::string Dialog::Describe() const {
@@ -627,6 +911,7 @@ Stand::Stand(const std::string& root) : root_(root) {
 
 Stand::~Stand() {
     if (convertedThread_) ConvertFiberToThread();
+    h3::adv::g_animateMoveObserver = nullptr;
     g_stand = nullptr;
 }
 
@@ -666,6 +951,10 @@ bool Stand::Start() {
         g_fake.keyExists = true;
         g_fake.values = first.values;
         g_fake.values["First Time"] = {REG_DWORD, {0, 0, 0, 0}};
+        for (const auto& v : registryDwords) {
+            const uint32_t d = v.second;
+            g_fake.values[v.first] = {REG_DWORD, {uint8_t(d), uint8_t(d >> 8), uint8_t(d >> 16), uint8_t(d >> 24)}};
+        }
     }
     prefstand::g_host = &g_fake;
     static prefstand::Hooks hooks;  // kept for the process
@@ -681,6 +970,7 @@ bool Stand::Start() {
         {"KERNEL32.dll", "DeleteFileA", reinterpret_cast<const void*>(&HookDeleteFile)},
         {"KERNEL32.dll", "GetDiskFreeSpaceA", reinterpret_cast<const void*>(&HookGetDiskFreeSpace)},
         {"KERNEL32.dll", "CreateEventA", reinterpret_cast<const void*>(&HookCreateEvent)},
+        {"KERNEL32.dll", "CreateThread", reinterpret_cast<const void*>(&HookCreateThread)},
         {"KERNEL32.dll", "ExitProcess", reinterpret_cast<const void*>(&HookExitProcess)},
         {"USER32.dll", "GetKeyState", reinterpret_cast<const void*>(&HookGetKeyState)},
         {"USER32.dll", "MessageBoxA", reinterpret_cast<const void*>(&HookMessageBox)},
@@ -714,15 +1004,16 @@ bool Stand::Start() {
     JumpTo(kRobAppBlit, reinterpret_cast<const void*>(&TrapBlit));
     Write(kPollSound, "\xC3", 1);
     Write(kSetNoDialogMenus, "\xC3", 1);
-    JumpTo(kSetPointer, reinterpret_cast<const void*>(&TrapSetPointer));
+    JumpTo(kSetPointer, OnOwnStack(reinterpret_cast<const void*>(&TrapSetPointer), 2));
     Write(kHidePointer, "\xC3", 1);
     ReturnAt(kShowPointer, 0, 4);
     JumpTo(kMouseCoords, reinterpret_cast<const void*>(&TrapMouseCoords));
-    // Video (smackmgr / binkmanager): nothing plays.
-    ReturnAt(0x597570, 0, 0x18);  // videoOpen
-    ReturnAt(0x5972d0, 0, 0x0c);  // videoPlay: 0 (not played)
-    for (uint32_t a : {0x5976e0u, 0x597740u, 0x5977a0u, 0x597850u, 0x5975f0u, 0x597900u, 0x5979d0u})
-        ReturnAt(a, 0, 0);       // videoNextFrame, DrawCurrentFrame, Pause, Resume, Close, Restart, DrawRects
+    // Video (smackmgr / binkmanager): nothing plays; videoOpen and videoPlay (0: not played) recorded.
+    JumpTo(0x597570, OnOwnStack(reinterpret_cast<const void*>(&TrapVideoOpen), 6));
+    JumpTo(0x5972d0, OnOwnStack(reinterpret_cast<const void*>(&TrapVideoPlay), 3));
+    for (uint32_t a : {0x5976e0u, 0x597740u, 0x5977a0u, 0x597850u, 0x5975f0u, 0x5979d0u})
+        ReturnAt(a, 0, 0);       // videoNextFrame, DrawCurrentFrame, Pause, Resume, Close, DrawRects
+    JumpTo(0x597900, OnOwnStack(reinterpret_cast<const void*>(&TrapVideoRestart), 0));
     ReturnAt(0x597990, 0, 0);     // videoPlaying
     ReturnAt(0x597930, 0, 0);     // videoNeedsUpdate
     // The campaign scenarios' prologues and epilogues (TCampaignBrief::MapTextStruct::play 0x488fb0: the video, the
@@ -740,12 +1031,42 @@ bool Stand::Start() {
         if (cov::Byte(at - 1) == 0x0f && cov::Byte(at) == 0xbe) Write(at, "\xB6", 1);
     }
     // Sound (soundmgr): the calls are recorded.
-    ReturnAt(0x5997d0, 0, 4);     // soundManager::open
-    JumpTo(0x59acb0, reinterpret_cast<const void*>(&TrapStartMp3));
-    ReturnAt(0x599d90, 0, 4);     // stopAllSamples
+    JumpTo(0x5997d0, OnOwnStack(reinterpret_cast<const void*>(&TrapSoundOpen), 1));  // soundManager::open
+    JumpTo(0x59acb0, OnOwnStack(reinterpret_cast<const void*>(&TrapStartMp3), 3));
+    JumpTo(0x599d90, OnOwnStack(reinterpret_cast<const void*>(&TrapStopAllSamples), 1));
+    JumpTo(0x59b010, OnOwnStack(reinterpret_cast<const void*>(&TrapStopMp3), 0));
+    JumpTo(0x59ac00, OnOwnStack(reinterpret_cast<const void*>(&TrapResumeStream), 0));
+    JumpTo(0x59a210, OnOwnStack(reinterpret_cast<const void*>(&TrapMemorySample), 1));
     ReturnAt(0x59a7d0, 0, 0);     // serviceSounds
-    JumpTo(0x59a590, reinterpret_cast<const void*>(&TrapLaunchSample));
-    JumpTo(0x59a470, reinterpret_cast<const void*>(&TrapLoadPlaySample));
+    JumpTo(0x59a590, OnOwnStack(reinterpret_cast<const void*>(&TrapLaunchSample), 1));
+    JumpTo(0x59a470, OnOwnStack(reinterpret_cast<const void*>(&TrapLoadPlaySample), 0));
+    {
+        // H-4 (see TrapOpenWidgetStatus): push ecx; mov ecx, [esp+8]; mov edx, [esp+0xc]; call the trap on its own
+        // stack; pop ecx; jmp widgetSetStatus.
+        constexpr uint32_t kWidgetSetStatus = 0x5feed0, kOpenFrom = 0x462ec0, kOpenTo = 0x462f00;
+        const void* rec = OnOwnStack(reinterpret_cast<const void*>(&TrapOpenWidgetStatus), 0);
+        uint8_t* t = static_cast<uint8_t*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        size_t k = 0;
+        for (uint8_t c : {0x51, 0x8B, 0x4C, 0x24, 0x08, 0x8B, 0x54, 0x24, 0x0C}) t[k++] = c;
+        t[k++] = 0xE8;
+        int32_t rel = int32_t(uintptr_t(rec)) - int32_t(uintptr_t(t + k + 4));
+        std::memcpy(t + k, &rel, 4), k += 4;
+        t[k++] = 0x59;
+        t[k++] = 0xE9;
+        rel = int32_t(kWidgetSetStatus) - int32_t(uintptr_t(t + k + 4));
+        std::memcpy(t + k, &rel, 4), k += 4;
+        int sites = 0;
+        for (uint32_t at = kOpenFrom; at + 5 <= kOpenTo; ++at) {
+            if (*G(at) != 0xE8 || at + 5 + U32(at + 1) != kWidgetSetStatus) continue;
+            const int32_t to = int32_t(uintptr_t(t)) - int32_t(at + 5);
+            Write(at + 1, &to, 4);
+            ++sites;
+        }
+        if (sites != 2) {
+            error_ = "combatManager::open's widgetSetStatus calls (" + std::to_string(sites) + " found)";
+            return false;
+        }
+    }
     JumpTo(0x6198e0, reinterpret_cast<const void*>(&TrapTime));
     // The DirectPlay lobby.
     ReturnAt(0x555920, 0, 0);     // testIfLobbyLaunched
@@ -758,6 +1079,13 @@ bool Stand::Start() {
     }
     JumpTo(kNormalDialog, reinterpret_cast<const void*>(&TrapNormalDialog));
     JumpTo(kExtendedDialog, reinterpret_cast<const void*>(&TrapExtendedDialog));
+    // The heroes' steps: recorded, then the original (ours: the port's observer, set below).
+    g_animateMoveTrampoline = Trampoline(kAnimateMove);
+    if (!g_animateMoveTrampoline) {
+        error_ = "animateMove's prologue";
+        return false;
+    }
+    JumpTo(kAnimateMove, reinterpret_cast<const void*>(&TrapAnimateMove));
     if (const char* calls = std::getenv("H3_E2E_CALLS")) TraceCalls(calls);
 
     // Our side: h3_game's App, headless, the same folder for the maps, saves and generated maps.
@@ -779,11 +1107,24 @@ bool Stand::Start() {
     app->startupHost.clock = app->platform.clock;
     app->startupHost.fixedDesktop = true;
     app->timeSeconds = [] { return kStandTime; };
+    app->getDiskFreeSpace = &HookGetDiskFreeSpace;  // the image's fixed drive (getAvailableDiskSpace GOG 0x50c7a0)
     // The image's pollSound is a bare `ret` here (the traps below): its colour cycling never runs, so ours is off too.
     app->colorCyclingEnabled = false;
     for (const auto& v : g_fake.values) app->startupHost.PresetValue(v.first.c_str(), v.second.type, v.second.data);
     app->platform.feeder = [this] { Poll(ours, app->ui.idlePoll, 0); };
-    app->platform.presented = [this](int, int, int, int) { ++ours.blits; };
+    app->platform.presented = [this](int, int, int, int) {
+        ++ours.blits;
+        if (ours.blitAfterRunGamePending) {
+            ours.blitAfterRunGamePending = false;
+            if (onRunGame) onRunGame(ours, true);
+        }
+    };
+    app->onRunGame = [this] {
+        ++ours.runGames;
+        ours.blitAfterRunGamePending = true;
+        if (onRunGame) onRunGame(ours, false);
+    };
+    h3::adv::g_animateMoveObserver = &OurAnimateMove;
     app->onExtendedDialog = [this](const std::string& text, const std::vector<std::pair<int32_t, int32_t>>& rewards) {
         Dialog d;
         d.extended = true;
@@ -792,6 +1133,13 @@ bool Stand::Start() {
         for (const auto& r : rewards) d.rewards.push_back({r.first, r.second});
         ours.dialogs.push_back(d);
     };
+    app->onHostEffect = [this](const std::string& e) { ours.effects.push_back(e); };
+    app->onSetPointer = [this](int frame, int set) { ours.SetPointer(frame, set); };
+    app->onNormalDialogAnswer = [this](int32_t) { ours.effects.push_back("dialog answer " + std::to_string(OursDialogReturn())); };
+    app->onLog = [this](const std::string& line) {
+        if (line.find("not reproduced") != std::string::npos || line.find("refused") != std::string::npos)
+            ours.refusals.push_back(line);
+    };
     app->onNormalDialog = [this](const h3::ui::screens::NormalDialogArgs& a) {
         Dialog d;
         d.text = a.text;
@@ -799,6 +1147,9 @@ bool Stand::Start() {
         d.extra2 = a.extra2, d.special = a.special, d.timeout = a.timeout, d.res3 = a.res3, d.extra3 = a.extra3;
         ours.dialogs.push_back(d);
     };
+
+    // H3_E2E_RECORD=1: our side records its game all the while (Diff_E2ERecorded).
+    if (const char* record = std::getenv("H3_E2E_RECORD"); record && *record == '1') app->StartRecorder(root_ + "\\ours\\recorded", false);
 
     controller_ = ConvertThreadToFiber(nullptr);
     if (!controller_) {
@@ -865,6 +1216,9 @@ void Stand::Step(const std::vector<Input>& in) {
     for (Side* s : {&image, &ours}) {
         s->dialogs.clear();
         s->calls.clear();
+        s->moves.clear();
+        s->effects.clear();
+        s->refusals.clear();
         s->blits = 0;
         s->pending.assign(in.begin(), in.end());
         Run(*s);

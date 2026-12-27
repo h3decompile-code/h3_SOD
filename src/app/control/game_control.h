@@ -7,6 +7,7 @@
 // game only as a player's input does (the platform's queued input, the window's menu commands). It runs on the game
 // thread at the platform's pump (Platform::onPump), between messages.
 #include <memory>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,8 @@ class App;
 }
 
 namespace app::control {
+
+class PlayControl;
 
 class GameControl {
 public:
@@ -59,10 +62,12 @@ private:
     Json ScreenJson() const;
     std::string ScreenName() const;
     void RequireGame() const;
+    std::unique_ptr<PlayControl> play_;  // the AI player's methods (play_control.h)
 
     App& app_;
     Dispatcher api_;
     EventLog events_;
+    unsigned recordedFrames_ = 0;  // ui.record
     PipeServer pipe_;
     bool serving_ = false;  // re-entry guard (a handler that pumps would come back here)
     // What TrackEvents saw last.

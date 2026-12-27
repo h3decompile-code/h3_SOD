@@ -24,8 +24,44 @@ struct PixelFormat {
     static PixelFormat Rgb565() { return FromMasks(0xF800, 0x07E0, 0x001F); }
 };
 
-using Palette888 = std::array<uint8_t, 256 * 3>;  // R,G,B
-using Palette16 = std::array<uint16_t, 256>;
+constexpr size_t kPaletteColours = 256;
+constexpr int kRgbBytes = 3;  // a colour of an 888 palette, a pixel of a 24-bit picture
+using Palette888 = std::array<uint8_t, kPaletteColours * kRgbBytes>;  // R,G,B
+// TPalette16: the 256 colours in the surface's 16-bit format, and beside them the same colours as 32-bit pixels
+// (h3/res/pixel.h) for a 32-bit surface - HD.True32 keeps such a table with every palette too. Both are made from the
+// same 888 colours and changed together; code that writes an entry by hand uses Set.
+struct PaletteColor {
+    uint16_t color = 0;
+    uint32_t deep = 0;
+    // The colour of a pixel type.
+    template <class P>
+    P As() const {
+        if constexpr (sizeof(P) == sizeof(uint32_t)) return deep;
+        else return color;
+    }
+};
+struct Palette16 : std::array<uint16_t, kPaletteColours> {
+    std::array<uint32_t, kPaletteColours> deep{};
+
+    // count entries copied from another palette.
+    void Set(size_t at, const Palette16& from, size_t fromAt, size_t count = 1) {
+        for (size_t i = 0; i < count; ++i) {
+            (*this)[at + i] = from[fromAt + i];
+            deep[at + i] = from.deep[fromAt + i];
+        }
+    }
+    PaletteColor At(size_t i) const { return {(*this)[i], deep[i]}; }
+    void Set(size_t at, PaletteColor c) {
+        (*this)[at] = c.color;
+        deep[at] = c.deep;
+    }
+    // The table of a pixel type.
+    template <class P>
+    const P* Colors() const {
+        if constexpr (sizeof(P) == sizeof(uint32_t)) return deep.data();
+        else return data();
+    }
+};
 
 // 0x522a00: c16 = (SHR8(R, 8-rBits) << rShift) | ... ; byte shift with cl & 31 (bits 0 or >= 9 give 0), low 16 bits.
 Palette16 PaletteFromBits(const Palette888& p, int rBits, int rShift, int gBits, int gShift, int bBits, int bShift);
@@ -71,6 +107,13 @@ bool ParsePcx8(const uint8_t* data, size_t len, const std::string& name, const P
 // Body of reading a 24-bit PCX in 0x55b250 (before conversion to 16 bits).
 bool ParsePcx24(const uint8_t* data, size_t len, const std::string& name, Pcx24& out);
 
+// Where a picture is drawn: the pixels (16-bit, or 32-bit with deep), their size and row step in bytes.
+struct PixelTarget {
+    uint8_t* pixels = nullptr;
+    int width = 0, height = 0, pitch = 0;
+    bool deep = false;
+};
+
 // 0x44fe10: copy of the rectangle src(sx, sy, w, h) into the 16-bit buffer dst (dW x dH, stride dstPitch bytes) at the
 // point (dx, dy) via pal16; clipping by the destination only; skip0 - index 0 is not drawn.
 void DrawPcx8To16(const Pcx8& p, int sx, int sy, int w, int h, uint16_t* dst, int dx, int dy, int dW, int dH,
@@ -78,5 +121,8 @@ void DrawPcx8To16(const Pcx8& p, int sx, int sy, int w, int h, uint16_t* dst, in
 // 0x44f410: the same for a 24-bit image, color by the format masks.
 void DrawPcx24To16(const Pcx24& p, int sx, int sy, int w, int h, uint16_t* dst, int dx, int dy, int dW, int dH,
                    int dstPitch, const PixelFormat& f);
+// The same two onto a target of either format.
+void DrawPcx8(const Pcx8& p, int sx, int sy, int w, int h, const PixelTarget& dst, int dx, int dy, bool skip0);
+void DrawPcx24(const Pcx24& p, int sx, int sy, int w, int h, const PixelTarget& dst, int dx, int dy, const PixelFormat& f);
 
 }  // namespace h3::res

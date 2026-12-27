@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <random>
 #include <string>
@@ -22,6 +23,7 @@
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 #include "h3/game/town_data.h"
 #include "h3/ui/screens/view_army.h"
 #include "test.h"
@@ -32,9 +34,10 @@ using namespace h3::ui::screens;
 namespace {
 
 namespace va {  // GOG addresses
-constexpr uint32_t kViewArmy = 0x4c6c50, kCtorType = 0x5f4210, kDtor = 0x5f45e0, kDoModal = 0x5f47f0;
-constexpr uint32_t kQuickWait = 0x530d30, kCenterWindow = 0x5ff240;  // TQuickTownWindow::quickWindowWait: TViewArmyWindow::quickView folded into it
-constexpr uint32_t kDoQuickView = 0x602a40, kWindowManager = 0x699280, kHoverLatch = 0x68c660;
+constexpr uistand::GogAddr kViewArmy = 0x4c6c50, kCtorType = 0x5f4210, kDtor = 0x5f45e0, kDoModal = 0x5f47f0;
+constexpr uistand::GogAddr kCenterWindow = 0x5ff240;
+constexpr uistand::GogAddr kQuickWait = 0x530d30;  // TQuickTownWindow::quickWindowWait: TViewArmyWindow::quickView folded into it
+constexpr uistand::GogAddr kDoQuickView = 0x602a40, kWindowManager = 0x699280, kHoverLatch = 0x68c660;
 }  // namespace va
 
 // Debugging (H3_BLIT_SHOTS + H3_VA_DUMP=dir): both screens at the first blit that differs.
@@ -100,6 +103,10 @@ const Rect kTargets[] = {{20, 21, 258, 19},  {21, 160, 100, 20}, {21, 48, 100, 1
                          {75, 237, 46, 32},  {216, 238, 64, 30}, {7, 285, 284, 19},  {20, 232, 192, 41},
                          {0, 0, 298, 311}};
 constexpr int kTargetCount = int(sizeof kTargets / sizeof kTargets[0]);
+// SoD_SP's numbers (a left click on them or on the morale and the luck explains the value; the HD stand's cases).
+const Rect kNumbers[] = {{23, 189, 42, 38}, {77, 189, 42, 38}, {48, 209, 17, 18}, {101, 209, 18, 18},
+                         {127, 202, 46, 20}, {179, 202, 46, 20}, {231, 202, 46, 20}, {75, 237, 48, 36}};
+constexpr int kNumberCount = int(sizeof kNumbers / sizeof kNumbers[0]);
 const Rect kDismiss{20, 237, 46, 32}, kUpgrade{75, 237, 46, 32}, kOk{216, 238, 64, 30};
 
 void Click(scrstand::Screens& s, int x, int y, bool right) {
@@ -116,7 +123,8 @@ void Click(scrstand::Screens& s, int x, int y, bool right) {
 
 // Hovers and right clicks over the window at (wx, wy), the upgrade or dismiss buttons now and then, the end (OK,
 // Escape) or the quick view's right button up.
-void PostGestures(std::mt19937& r, scrstand::Screens& s, int wx, int wy, bool quick, bool upgrade) {
+void PostGestures(std::mt19937& r, scrstand::Screens& s, int wx, int wy, bool quick, bool upgrade,
+                  std::mt19937* sodsp = nullptr) {
     Message lost;
     lost.id = kMsgMouseMove;
     s.Post(lost);
@@ -132,6 +140,17 @@ void PostGestures(std::mt19937& r, scrstand::Screens& s, int wx, int wy, bool qu
         } else {
             Click(s, px, py, true);
         }
+    }
+    for (int i = sodsp ? int((*sodsp)() % 6) : 0; i > 0; --i) {
+        const Rect& t = kNumbers[(*sodsp)() % (kNumberCount - 1)];
+        const int px = wx + t.x + Between(*sodsp, 0, t.w - 1), py = wy + t.y + Between(*sodsp, 0, t.h - 1);
+        const int how = quick ? 0 : int((*sodsp)() % 3);
+        Message m;
+        m.codeX = m.mouseX = px;
+        m.codeY = m.mouseY = py;
+        m.id = kMsgMouseMove;
+        if (how == 0) s.Post(m);
+        else Click(s, px, py, how == 1);
     }
     if (quick) {
         Message m;
@@ -170,7 +189,12 @@ void RandomHero(std::mt19937& r, h3::game::HeroState& h, int id, const scrstand:
 
 }  // namespace
 
-TEST(Diff_ViewArmyWindow) {
+// The cases, called by the test below and by the HD stand's (hd_diff_sodsp_windows.cpp) with SoD_SP's hooks kept:
+// `sodsp` then sets the case's options and the mode on both sides.
+void ViewArmyWindowCases(const std::function<void()>& sodsp);
+TEST(Diff_ViewArmyWindow) { ViewArmyWindowCases({}); }
+
+void ViewArmyWindowCases(const std::function<void()>& sodsp) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     std::mt19937 r(60606);
@@ -244,10 +268,12 @@ TEST(Diff_ViewArmyWindow) {
         const int hover = r() % 2 ? -1 : 200 + int(r() % 26);
         uistand::At<int32_t>(va::kHoverLatch) = hover;
         s.world.viewArmyHover = hover;
-        PostGestures(r, s, wx, wy, quickView, upgradeEnd);
+        std::mt19937 rs(uint32_t(c) * 2654435761u + 0x5f439bu);  // the SoD_SP cases' own stream
+        if (sodsp) sodsp();
+        PostGestures(r, s, wx, wy, quickView, upgradeEnd, sodsp ? &rs : nullptr);
         for (int k = 0; k < 8; ++k) s.Answer(r() % 2 ? 0x7805 : 0x7806);
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(0x61841f), seed);
+        ref::CallCdecl<void>(ref::Addr{0x61841f, 0}, seed);
         rng.Seed(seed);
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
@@ -306,7 +332,7 @@ TEST(Diff_ViewArmyWindow) {
         }
         if (d.empty() && uistand::At<int32_t>(va::kHoverLatch) != s.world.viewArmyHover) d = "the hover latch";
         if (d.empty() && uistand::At<uint32_t>(uistand::g::kTimers) != s.st.ui.timers[0]) d = "the animation timer";
-        if (d.empty() && !(ref::CallCdecl<int>(ref::GogOf(0x61842c)) == rng.Next())) d = "the rand state";
+        if (d.empty() && !(rngtrace::SameRng(ref::Addr{0x61842c, 0}, rng))) d = "the rand state";
         ++cases;
         if (s.Refused()) {
             ++refused;

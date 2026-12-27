@@ -6,10 +6,13 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "difftest/coverage.h"
 #include "difftest/ref_image.h"
+#include "test.h"
 
 namespace throwcatch {
 
@@ -78,11 +81,65 @@ inline long __stdcall FaultHandler(EXCEPTION_POINTERS* e) {
     if (!g_armed) return EXCEPTION_CONTINUE_SEARCH;
     // A C++ throw of ours (the image's are patched by ThrowCatcher) goes to its own catch.
     if (e->ExceptionRecord->ExceptionCode == 0xE06D7363) return EXCEPTION_CONTINUE_SEARCH;
+    // The SBH watch's hardware breakpoint and its arming exception (sbh_check.cpp, debugging) are not faults.
+    if (e->ExceptionRecord->ExceptionCode == EXCEPTION_SINGLE_STEP || e->ExceptionRecord->ExceptionCode == 0xE0005742)
+        return EXCEPTION_CONTINUE_SEARCH;
     // A coverage breakpoint (H3_COVERAGE) is no fault: its own handler resumes the image.
     if (cov::Owns(e)) return EXCEPTION_CONTINUE_SEARCH;
     g_armed = false;
     g_fault = e->ExceptionRecord->ExceptionCode;
     CONTEXT* c = e->ContextRecord;
+    // H3_GUARD_FAULT_LOG (diagnostics): every fault CallGuarded catches, with the access, its address and the state of
+    // the memory there (a write that faults on free memory alone may land in a mapped block in a long chain).
+    if (static const bool log = std::getenv("H3_GUARD_FAULT_LOG") != nullptr; log) {
+        const EXCEPTION_RECORD* x = e->ExceptionRecord;
+        if (x->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && x->NumberParameters >= 2) {
+            const uintptr_t at = uintptr_t(x->ExceptionInformation[1]);
+            MEMORY_BASIC_INFORMATION m{};
+            const bool known = VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof m) != 0;
+            HMODULE module = nullptr;  // the faulting code's: HD's DLLs load at other addresses each time
+            char path[MAX_PATH] = "";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   reinterpret_cast<LPCSTR>(uintptr_t(c->Eip)), &module))
+                GetModuleFileNameA(module, path, sizeof path);
+            std::fprintf(stderr, "[guard fault] %s +%lx\n", path, c->Eip - uint32_t(uintptr_t(module)));
+            std::fprintf(stderr, "[guard fault] eip %08lx %s %08x (%s) in %s\n", c->Eip,
+                         x->ExceptionInformation[0] == 1 ? "write" : x->ExceptionInformation[0] == 8 ? "execute" : "read",
+                         unsigned(at), !known ? "?" : m.State == MEM_FREE ? "free" : m.State == MEM_RESERVE ? "reserved" : "committed",
+                         test::Current().name ? test::Current().name : "?");
+            // The image's return addresses on the stack, the nearest first: which of its functions was drawing.
+            std::string returns;
+            constexpr uint32_t kCodeFrom = 0x401000, kCodeTo = 0x63a000, kCall = 0xe8;
+            for (int i = 0, n = 0; i < 400 && n < 12; ++i) {
+                const uint32_t v = reinterpret_cast<const uint32_t*>(uintptr_t(c->Esp))[i];
+                if (v < kCodeFrom + 6 || v >= kCodeTo) continue;
+                const uint8_t* p = reinterpret_cast<const uint8_t*>(uintptr_t(v));
+                if (p[-5] != kCall && p[-2] != 0xff && p[-3] != 0xff && p[-6] != 0xff) continue;
+                char one[16];
+                std::snprintf(one, sizeof one, " %06x", v);
+                returns += one, ++n;
+            }
+            std::fprintf(stderr, "[guard fault] returns%s\n", returns.c_str());
+            // Those into the mods' DLLs (a word after a call), with their offsets.
+            std::string mods;
+            for (int i = 0, n = 0; i < 200 && n < 12; ++i) {
+                const uint32_t v = reinterpret_cast<const uint32_t*>(uintptr_t(c->Esp))[i];
+                HMODULE at = nullptr;
+                if (v < 0x700000 || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                                        reinterpret_cast<LPCSTR>(uintptr_t(v)), &at))
+                    continue;
+                GetModuleFileNameA(at, path, sizeof path);
+                const char* base = std::strrchr(path, '\\');
+                char one[80];
+                std::snprintf(one, sizeof one, " %.40s+%x", base ? base + 1 : path, unsigned(v - uint32_t(uintptr_t(at))));
+                mods += one, ++n;
+            }
+            std::fprintf(stderr, "[guard fault] modules%s\n", mods.c_str());
+        } else {
+            std::fprintf(stderr, "[guard fault] eip %08lx code %08lx in %s\n", c->Eip, x->ExceptionCode,
+                         test::Current().name ? test::Current().name : "?");
+        }
+    }
     g_faultAt = c->Eip;
     uint32_t ret;
     std::memcpy(&ret, reinterpret_cast<const void*>(uintptr_t(g_savedEsp)), 4);
@@ -120,5 +177,20 @@ struct ThrowCatcher {
     }
     ~ThrowCatcher() { std::memcpy(reinterpret_cast<uint8_t*>(uintptr_t(va)), saved, 5); }
 };
+
+// GF-GAME-05: how the image ends a call whose arm ours refuses: it returns, throws (a C++ exception: the game would
+// abort) or faults. The call runs with the image's throws caught and its faults guarded.
+enum class Outcome { Returned, Threw, Faulted };
+inline const char* OutcomeName(Outcome o) {
+    return o == Outcome::Returned ? "returned" : o == Outcome::Threw ? "threw" : "faulted";
+}
+template <class F>
+Outcome Classify(F f) {
+    ThrowCatcher catcher;
+    g_thrown = 0;
+    const uint32_t fault = CallGuarded(f);
+    if (fault) return Outcome::Faulted;
+    return g_thrown ? Outcome::Threw : Outcome::Returned;
+}
 
 }  // namespace throwcatch

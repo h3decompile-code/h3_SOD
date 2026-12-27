@@ -1,12 +1,16 @@
 #include "h3/adv/ai_event.h"
+#include "h3/map/overlaid_player.h"
 #include "h3/map/player_record.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 
 #include "h3/adv/ai_creatures.h"
 #include "h3/adv/ai_ids.h"
 #include "h3/adv/economy.h"
+#include "h3/game/town_past.h"
 #include "h3/adv/new_week.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/adv/terrain_cost.h"
@@ -14,6 +18,7 @@
 #include "h3/combat/battle_end.h"
 #include "h3/mod/options.h"
 #include "h3/core/crt.h"
+#include "h3/core/refusal.h"
 #include "h3/game/hero_skills.h"
 #include "h3/game/victory.h"
 
@@ -67,6 +72,10 @@ constexpr int32_t kFireMagic = Raw(content::SecondarySkill::FireMagic), kAirMagi
 constexpr int32_t kAttack = Raw(content::PrimarySkill::Attack), kDefense = Raw(content::PrimarySkill::Defense),
                   kSpellPower = Raw(content::PrimarySkill::SpellPower), kKnowledge = Raw(content::PrimarySkill::Knowledge);
 constexpr uint32_t kUndeadFlag = 0x40000;
+constexpr int64_t kHeroSkillLevels = 0xc9, kHeroSpellsLearned = 0x3ea, kHeroSpellsAvailable = 0x430;  // hero record offsets read unchecked
+constexpr int64_t kSpellLevelField = 0x18;                               // akSpellTraits' m_level
+constexpr int64_t kHeaderTeams = 0x0d;  // mapInfo +0x0d: the players' team bytes (game +0x1f879)
+constexpr int64_t kHeaderPointers = 0x20, kHeaderPointersEnd = 0x30;  // the placeholder vector (VC6: heap pointers)
 constexpr int32_t kHopeless = -500000000;    // aiValueOfCombat's "lost" values are at most this
 constexpr int32_t kVictoryBonus = 5000000;
 constexpr int kBackpackCapacity = game::kBackpackSize;
@@ -173,7 +182,7 @@ struct Eval {
         if (type < 0 || size_t(type) >= c.creatures->size()) return nullptr;
         return &(*c.creatures)[size_t(type)];
     }
-    // armyGroup::getAIValue GOG 0x44ac80 (wrapping).
+    // armyGroup::getAIValue GOG 0x44ac80 (wrapping); every use is a real call of the exe (SoD_SP's QCoverflow).
     std::optional<int32_t> ArmyValue(const int32_t* types, const int32_t* counts) const {
         int32_t v = 0;
         for (int i = 0; i < kAiArmySlots; ++i) {
@@ -182,7 +191,7 @@ struct Eval {
             if (!cr) return std::nullopt;
             v = Add(v, Mul(cr->aiValue, counts[i]));
         }
-        return v;
+        return mod::QcOverflowArmyValue(v);
     }
     std::optional<int32_t> HeroArmy(const HeroState& x) const { return ArmyValue(x.armyTypes, x.armyCounts); }
     // armyGroup::hasAllUndead GOG 0x44ab20.
@@ -238,9 +247,10 @@ struct Eval {
     std::optional<int32_t> LuckIncrease(int32_t value) const {
         std::optional<int32_t> luck = Luck(h);
         if (!luck) return std::nullopt;
+        constexpr int32_t kMostLuck = 3;
         int32_t l = *luck;
-        if (l + value > 3) {
-            l = 3 - l;
+        if (l + value > kMostLuck && !mod::HdAiRules()) {  // HD+ (0x528277, 0x528288, 0x528a95, 0x528d93): no cut
+            l = kMostLuck - l;
             if (value <= 0) return 0;
         }
         const double v = combat::AiValueOfLuck(l, value);
@@ -256,11 +266,22 @@ struct Eval {
     const AiEventWorld::Player& Current() const { return w.players[size_t(w.currentPlayer)]; }
     // ExtraInfoUnion::playerKnowsCell GOG 0x529690 (player): a player 0..7 whose bit is in bits 5..12.
     bool Knows(int16_t player) const { return player >= 0 && player < kAiPlayerCount && (((setup >> kCellKnownShift) & Bit(player)) & kPlayerBits) != 0; }
-    // game::onSameTeam GOG 0x5296d0.
-    bool SameTeam(int32_t a, int32_t b) const {
+    // game+0x1f879+p, the map header's team bytes (header+0x0d) read with no upper bound (AI-F04): past the eight
+    // the header's next bytes; the placeholder vector at header+0x20 holds heap pointers (nullopt there).
+    std::optional<int8_t> Team(int32_t p) const {
+        if (p >= 0 && p < kAiPlayerCount) return w.teams[size_t(p)];
+        const int64_t off = kHeaderTeams + int64_t(p);
+        if (!w.header || off < 0 || off >= int64_t(map::kHeaderSize) || (off >= kHeaderPointers && off < kHeaderPointersEnd))
+            return std::nullopt;
+        return int8_t(w.header->U8(size_t(off)));
+    }
+    // game::onSameTeam GOG 0x5296d0: false for a player below 0, else the two team bytes compared (sete). nullopt: a
+    // byte the original reads from a heap pointer.
+    std::optional<bool> SameTeam(int32_t a, int32_t b) const {
         if (a < 0 || b < 0) return false;
-        if (a > 7 || b > 7) return false;  // teams past the array: callers refuse first
-        return w.teams[size_t(a)] == w.teams[size_t(b)];
+        const std::optional<int8_t> ta = Team(a), tb = Team(b);
+        if (!ta || !tb) return std::nullopt;
+        return *ta == *tb;
     }
     // hero::isWieldingArtifact GOG 0x4d91f0 (0): the spellbook slot holds artifact 0.
     static bool Spellbook(const HeroState& x) { return x.bodyArtifacts[kAiSpellbookSlot].id == 0; }
@@ -301,6 +322,7 @@ struct Eval {
             if (t != -1) return true;
         return false;
     }
+    // armyGroup::getNumArmies GOG 0x44acc0
     static int32_t NumArmies(const map::Army& a) {
         int32_t n = 0;
         for (const int32_t t : a.types) n += t != -1;
@@ -314,7 +336,20 @@ struct Eval {
 
     // valueOfLearning GOG 0x5298d0 (hero, spell).
     std::optional<int32_t> Learning(int32_t spell) const {
-        if (spell < 0 || size_t(spell) >= c.spells->size() || spell >= game::kHeroSpellCount) return std::nullopt;
+        if (spell < 0 || spell >= game::kHeroSpellCount) {
+            // AI-F04: a map spell id past the 70 (shrines, Pandora's boxes): akSpellTraits[spell].m_level and
+            // hero+0x3ea+spell read unchecked (GOG 0x5298d4..0x5298fa); aiGetSpellValue then decides.
+            const std::optional<int32_t> level = size_t(spell) < c.spells->size()
+                                                     ? std::optional<int32_t>((*c.spells)[size_t(spell)].level)
+                                                     : game::SpellWord(*c.spells, spell, kSpellLevelField);
+            if (!level || !w.heroes) return std::nullopt;
+            if (*level > h.secSkill[kWisdom] + 2) return 0;
+            const std::optional<uint8_t> learned = game::HeroRecordByte(*w.heroes, h, kHeroSpellsLearned + int64_t(spell));
+            if (!learned) return std::nullopt;
+            if (*learned != 0) return 0;
+            if (!Spellbook(h)) return 0;
+            return SpellValue(spell);
+        }
         if ((*c.spells)[size_t(spell)].level > h.secSkill[kWisdom] + 2) return 0;
         if (h.learnedSpells[spell] != 0) return 0;
         if (!Spellbook(h)) return 0;
@@ -327,20 +362,44 @@ struct Eval {
         return Learning(spell);
     }
 
+    // DI-Q8-11 (2): playerData::m_resources[r] (+0x9c) and AI::m_resourceValue[r] (+0x128, a double) read unchecked
+    // for a hacked resource 0..15 (a 4-bit setup field): past the seven the record's next fields (r 7..15: the visit
+    // flags and what follows; the values: +0x160 and the next player's record), from the record source; nullopt where
+    // it has none (or past the eight records).
+    std::optional<int32_t> ResourceOf(const AiEventWorld::Player& p, int32_t r) const {
+        if (r >= 0 && r <= kAiLastResource) return p.resources[size_t(r)];
+        return map::PlayerRecordDword(int(&p - w.players.data()), int64_t(map::kRecordResources) + int64_t(sizeof(int32_t)) * int64_t(r));
+    }
+    std::optional<double> ResourceValueOf(const AiEventWorld::Player& p, int32_t r) const {
+        if (r >= 0 && r <= kAiLastResource) return p.resourceValue[size_t(r)];
+        constexpr int64_t kRecordResourceValue = 0x128;
+        const int player = int(&p - w.players.data());
+        const int64_t off = kRecordResourceValue + 8 * int64_t(r);
+        const std::optional<int32_t> lo = map::PlayerRecordDword(player, off), hi = map::PlayerRecordDword(player, off + int64_t(sizeof(int32_t)));
+        if (!lo || !hi) return std::nullopt;
+        const uint64_t bits = uint64_t(uint32_t(*lo)) | (uint64_t(uint32_t(*hi)) << 32);
+        double v;
+        std::memcpy(&v, &bits, sizeof v);
+        return v;
+    }
+
     // netValueOfArtifact GOG 0x529810 (hero, value, goldCost, resourceCost, resource).
     std::optional<int32_t> NetArtifact(int32_t value, int32_t goldCost, int32_t resourceCost, int32_t resource) const {
         const AiEventWorld::Player* p = PlayerOf(h);
         if (!p) return std::nullopt;
         if (p->resources[kGold] < goldCost) return 0;
-        if (resource < 0 || resource > kAiLastResource) return std::nullopt;
-        if (p->resources[size_t(resource)] < resourceCost) return 0;
-        return Ftol(double(value) - double(goldCost) * p->resourceValue[kGold] -
-                    double(resourceCost) * p->resourceValue[size_t(resource)]);
+        const std::optional<int32_t> have = ResourceOf(*p, resource);
+        if (!have) return std::nullopt;
+        if (*have < resourceCost) return 0;
+        const std::optional<double> rv = ResourceValueOf(*p, resource);
+        if (!rv) return std::nullopt;
+        return Ftol(double(value) - double(goldCost) * p->resourceValue[kGold] - double(resourceCost) * *rv);
     }
 
     // The custom item's value, GOG 0x529890 (hero, cell, itemValue): a customized cell's guards (advManager::getTreasureData)
     // fought for the item when the map set custom guardians (homm3-decomp's valueOfCustomItem).
     std::optional<int32_t> CustomItem(int32_t itemValue) const {
+        // Inlined here: advManager::getTreasureData GOG 0x49f040 (TreasureOf)
         const map::Treasure* t = TreasureOf();
         if (!t) return std::nullopt;
         if (!t->hasGuards) return itemValue;
@@ -349,7 +408,7 @@ struct Eval {
         return Add(*fight, itemValue);
     }
 
-    // The treasure data of a customized cell: (setup >> 19) & 0xfff.
+    // The treasure data of a customized cell: (setup >> 19) & 0xfff (advManager::getTreasureData GOG 0x49f040).
     const map::Treasure* TreasureOf() const {
         const size_t i = (setup >> 19) & 0xfff;
         if (i >= w.objects->treasures.size()) return nullptr;
@@ -379,6 +438,20 @@ struct Eval {
         }
     }
 
+    // The resource values aiResourceCost(playerId, ...) reads: g_aiPlayers[player], unchecked (an owner outside 0..7:
+    // AiOverlaidResourceValues).
+    std::optional<AiPlayer> AiPlayerOf(int32_t player) const {
+        AiPlayer ap;
+        if (player >= 0 && player <= kAiLastPlayer) {
+            ap.resourceValue = w.players[size_t(player)].resourceValue;
+            return ap;
+        }
+        const std::optional<std::array<double, 7>> v = AiOverlaidResourceValues(player);
+        if (!v) return std::nullopt;
+        ap.resourceValue = *v;
+        return ap;
+    }
+
     std::optional<int32_t> BlackBox() const {
         const size_t i = setup & 0x3ff;
         if (i >= w.objects->blackBoxes.size()) return std::nullopt;
@@ -390,18 +463,25 @@ struct Eval {
             value = *fight;
         }
         if (b.experience > 0) value = Ftol(F(b.experience) * double(h.aiExperienceEffectiveness) + F(value));
-        if (h.owner < 0 || h.owner > kAiLastPlayer) return std::nullopt;
-        AiPlayer ap;
-        ap.resourceValue = w.players[size_t(h.owner)].resourceValue;
-        value = Add(value, AiResourceCost(ap, b.resources));
+        // aiResourceCost(hero->m_owner, ...): g_aiPlayers[owner] unchecked (OORR-Q7-10).
+        const std::optional<AiPlayer> ap = AiPlayerOf(h.owner);
+        if (!ap) return std::nullopt;
+        value = Add(value, AiResourceCost(*ap, b.resources));
         const std::optional<int32_t> inc = Increment(h.level);
         if (!inc) return std::nullopt;
         const int32_t primary = Ftol(F(*inc) * double(h.aiExperienceEffectiveness));
         for (int k = 0; k < 4; ++k)
             if (int8_t(b.primary[k]) > 0) value = Add(value, Mul(int8_t(b.primary[k]), primary));
         for (const auto& s : b.skills) {
-            if (s.first < 0 || s.first >= game::kSecondarySkillCount) return std::nullopt;
-            const int8_t now = h.secSkill[s.first];
+            int8_t now = 0;
+            if (s.first >= 0 && s.first < game::kSecondarySkillCount) {
+                now = h.secSkill[s.first];
+            } else {  // AI-F04: hero+0xc9+skill read unchecked (GOG 0x5282eb)
+                const std::optional<uint8_t> raw =
+                    w.heroes ? game::HeroRecordByte(*w.heroes, h, kHeroSkillLevels + int64_t(s.first)) : std::nullopt;
+                if (!raw) return std::nullopt;
+                now = int8_t(*raw);
+            }
             if (now == 0) {
                 if (h.secSkillCount < 8) value = Add(value, Mul(s.second, primary));
             } else if (now > 0 && now < s.second) {
@@ -453,17 +533,20 @@ struct Eval {
     // valueOfBank GOG 0x529920: the guards' fight, the resources (the hero's player), the creature reward, the
     // artifacts.
     std::optional<int32_t> Bank() const {
+        // Inlined here: ExtraInfoUnion::getCreatureBank GOG 0x405df0 (the bank index: setup bits 13..24)
         const size_t i = (setup >> 13) & 0xfff;
-        if (i >= w.lists->creatureBanks.size()) return std::nullopt;
+        // Past the vector the original reads the heap after it (a bank whose guards' types fault its combat value,
+        // AI-21): not held by the port.
+        if (i >= w.lists->creatureBanks.size()) return H3_REFUSED;
         const map::CreatureBank& b = w.lists->creatureBanks[i];
         if (setup & 0x2000000) return 0;
         const std::optional<int32_t> fight = Combat(b.guards);
         if (!fight) return std::nullopt;
         if (*fight <= kHopeless) return *fight;
-        if (h.owner < 0 || h.owner > kAiLastPlayer) return std::nullopt;
-        AiPlayer ap;
-        ap.resourceValue = w.players[size_t(h.owner)].resourceValue;
-        int32_t value = Add(*fight, AiResourceCost(ap, b.resources.data()));
+        // aiResourceCost(hero->m_owner, ...): g_aiPlayers[owner] unchecked (OORR-Q7-10).
+        const std::optional<AiPlayer> ap = AiPlayerOf(h.owner);
+        if (!ap) return std::nullopt;
+        int32_t value = Add(*fight, AiResourceCost(*ap, b.resources.data()));
         if (int8_t(b.rewardCount) > 0) {
             const combat::CreatureStats* cr = Creature(b.rewardType);
             if (!cr) return std::nullopt;
@@ -477,8 +560,9 @@ struct Eval {
         if (!p) return std::nullopt;
         const int32_t size = int16_t(setup >> 4);
         const int32_t resource = int32_t(setup & 0xf);
-        if (resource > kAiLastResource) return std::nullopt;
-        return Ftol(double(Mul(size, 100)) * p->resourceValue[kGold] + double(size) * p->resourceValue[size_t(resource)]);
+        const std::optional<double> rv = ResourceValueOf(*p, resource);  // DI-Q8-11 (2): 7..15 past the values
+        if (!rv) return std::nullopt;
+        return Ftol(double(Mul(size, 100)) * p->resourceValue[kGold] + double(size) * *rv);
     }
 
     // valueOfMoveSource GOG 0x52a1e0 (hero, flag, increase, moveCost).
@@ -508,7 +592,7 @@ struct Eval {
     // playerData::hasGivenArtifact GOG 0x4bacb0 (artifact): a hero of the player or a garrison hero of one of its towns wears it.
     // nullopt: a player outside 0..7, a hero -1 in the list (a NULL hero), a town -1 or past the towns.
     std::optional<bool> HasGiven(int32_t player, int32_t artifact) const {
-        if (player < 0 || player > kAiLastPlayer) return std::nullopt;
+        if (player < 0 || player > kAiLastPlayer) return HasGivenOverlaid(player, artifact);
         const AiEventWorld::Player& p = w.players[size_t(player)];
         for (int k = 0; k < p.heroCount; ++k) {
             // heroes[k] / townIds[k] unchecked: a hacked count reads the record's next fields (map::PlayerHeroAt).
@@ -526,6 +610,38 @@ struct Eval {
             const int32_t g = (*w.towns)[size_t(t)].garrisonHero;
             if (g < 0) continue;
             if (size_t(g) >= w.heroes->size()) return std::nullopt;
+            if (game::WearsArtifact((*w.heroes)[size_t(g)], artifact, *c.tables)) return true;
+        }
+        return false;
+    }
+    // OORR-Q7-10: hasGivenArtifact on &m_players[player] unchecked (an ownerless hero's owner): the record laid over
+    // the game object's other bytes (AiArtifactWorld::overlaidPlayerByte): m_numHeroes (+0x01) ids from +0x08, then
+    // m_numTowns (+0x3e) town ids (signed bytes) from +0x40. nullopt: a byte not held, a hero or town not in the game.
+    std::optional<bool> HasGivenOverlaid(int32_t player, int32_t artifact) const {
+        if (!w.artifacts->overlaidPlayerByte) return H3_REFUSED;
+        const auto byte = [&](uint32_t off) { return w.artifacts->overlaidPlayerByte(player, off); };
+        const std::optional<uint8_t> heroes = byte(map::player_field::kHeroCount);
+        if (!heroes) return H3_REFUSED;
+        for (int k = 0; k < int8_t(*heroes); ++k) {
+            uint32_t id = 0;
+            for (uint32_t b = 0; b < sizeof(int32_t); ++b) {
+                const std::optional<uint8_t> v = byte(map::player_field::kHeroes + uint32_t(sizeof(int32_t)) * uint32_t(k) + b);
+                if (!v) return H3_REFUSED;
+                id |= uint32_t(*v) << (8 * b);
+            }
+            if (int32_t(id) < 0 || size_t(id) >= w.heroes->size()) return H3_REFUSED;  // getHero unchecked
+            if (game::WearsArtifact((*w.heroes)[size_t(id)], artifact, *c.tables)) return true;
+        }
+        const std::optional<uint8_t> towns = byte(map::player_field::kTownCount);
+        if (!towns) return H3_REFUSED;
+        for (int k = 0; k < int8_t(*towns); ++k) {
+            const std::optional<uint8_t> slot = byte(map::player_field::kTowns + uint32_t(k));
+            if (!slot) return H3_REFUSED;
+            const int32_t t = int8_t(*slot);
+            if (t < 0 || size_t(t) >= w.towns->size()) return H3_REFUSED;  // getTown unchecked
+            const int32_t g = (*w.towns)[size_t(t)].garrisonHero;
+            if (g < 0) continue;
+            if (size_t(g) >= w.heroes->size()) return H3_REFUSED;
             if (game::WearsArtifact((*w.heroes)[size_t(g)], artifact, *c.tables)) return true;
         }
         return false;
@@ -576,8 +692,9 @@ struct Eval {
             if (w.inCampaign && w.bigCampaignIndex < 7) return 0;
             return SwapValue(h, ArmyOf(g.army), nullptr);
         }
-        if (owner > kAiLastPlayer || h.owner > kAiLastPlayer) return std::nullopt;
-        if (SameTeam(owner, h.owner)) return 0;
+        const std::optional<bool> same = SameTeam(owner, h.owner);
+        if (!same) return std::nullopt;
+        if (*same) return 0;
         return Combat(nullptr, ArmyOf(g.army), nullptr);
     }
 
@@ -586,8 +703,9 @@ struct Eval {
         if (setup >= w.heroes->size()) return std::nullopt;
         const HeroState& second = (*w.heroes)[setup];
         if (second.owner != h.owner) {
-            if (second.owner > kAiLastPlayer || h.owner > kAiLastPlayer) return std::nullopt;
-            if (SameTeam(second.owner, h.owner)) return 0;
+            const std::optional<bool> same = SameTeam(second.owner, h.owner);
+            if (!same) return std::nullopt;
+            if (*same) return 0;
             int32_t townId = -1;
             for (size_t t = 0; t < w.towns->size(); ++t) {
                 const TownState& town = (*w.towns)[t];
@@ -641,7 +759,11 @@ struct Eval {
         return false;
     }
 
+    // valueOfGenerator GOG 0x529a30 (hero, x, y, z, cell, moveCost).
     std::optional<int32_t> Generator(int32_t moveCost) const {
+        // Inlined here: generator::generator GOG 0x4b8550 (the original's local copy of the dwelling; `gen` here)
+        // Inlined here: VictoryConditionStruct::appliesToPlayer GOG 0x5f15a0 (VictoryAppliesTo)
+        // Inlined here: game::getGeneratorId GOG 0x4bb900 (the dwelling at the point: the loop below)
         const auto& dwellings = w.objects->dwellings;
         int32_t id = -1;
         for (size_t i = 0; i < dwellings.size(); ++i)
@@ -649,13 +771,14 @@ struct Eval {
                 id = int32_t(i);
                 break;
             }
-        if (int16_t(id) < 0) return std::nullopt;  // the original reads the generator before the vector
+        if (int16_t(id) < 0) return H3_REFUSED;  // the original reads the generator before the vector
         const map::Dwelling& gen = dwellings[size_t(id)];
         const int32_t owner = int8_t(gen.owner), local = w.localPlayer;
         int32_t value = 0;
         if (owner != local) {
-            if (owner > kAiLastPlayer || local > kAiLastPlayer) return std::nullopt;
-            if (SameTeam(owner, local)) return 0;
+            const std::optional<bool> same = SameTeam(owner, local);
+            if (!same) return std::nullopt;
+            if (*same) return 0;
             if (HasCreatures(gen.guards)) {
                 const std::optional<int32_t> fight = Combat(gen.guards);
                 if (!fight) return std::nullopt;
@@ -676,7 +799,10 @@ struct Eval {
             if (increase < *army / 3) purchase = 0;
         }
         value = Add(value, *purchase);
-        if (VictoryAppliesTo(local) && w.header->VictoryType() == game::kVictoryFlagDwellings && !SameTeam(owner, local)) {
+        const bool flagWin = VictoryAppliesTo(local) && w.header->VictoryType() == game::kVictoryFlagDwellings;
+        const std::optional<bool> sameForWin = flagWin ? SameTeam(owner, local) : std::optional<bool>(false);
+        if (!sameForWin) return std::nullopt;
+        if (flagWin && !*sameForWin) {
             const int32_t first = gen.creatures[0];
             const bool elemental = w.mapKind == 0 && first >= kAiFirstElemental && first <= kAiLastElemental;
             const combat::CreatureStats* cr = Creature(first);
@@ -695,6 +821,7 @@ struct Eval {
     static bool Included(const TownState& t, int b) { return (t.builtIncluded >> b) & 1; }
     // town::getArmy: the garrison hero's army, else the town's own.
     std::optional<AiArmy> TownArmy(const TownState& t) const {
+        // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the town's)
         if (t.garrisonHero < 0) {
             AiArmy a;
             for (int i = 0; i < kAiArmySlots; ++i) {
@@ -707,6 +834,7 @@ struct Eval {
         return ArmyOf((*w.heroes)[size_t(t.garrisonHero)]);
     }
     std::optional<int32_t> TownIdAt(int32_t x, int32_t y, int32_t z) const {
+        // Inlined here: game::getTownId GOG 0x4bb870 (a copy over the AI's towns: the town at the point, else -1).
         for (size_t t = 0; t < w.towns->size(); ++t) {
             const TownState& town = (*w.towns)[t];
             if (town.x == x && town.y == y && town.z == z) return int32_t(t);
@@ -741,13 +869,19 @@ struct Eval {
             if (p->townCount > 0) return combatValue;
             combatValue = -2500000;
         }
-        if (town.type > kAiLastTownType) return std::nullopt;
-        const int16_t gold = int16_t(GoldIncome(town, false));
+        // AI-F04: the type is read only by getSiloIncome (a built silo) and the dwelling table (a population above 0),
+        // so a type past 8 refuses there (the tables' next rows are not modelled), not up front.
+        const std::optional<int32_t> income = GoldIncome(town, false);
+        if (!income) return std::nullopt;
+        const int16_t gold = int16_t(*income);
         int32_t townValue = Ftol(double(gold) * p->resourceValue[kGold] * kTreeDivisor);
         AiPlayer ap;
         ap.resourceValue = p->resourceValue;
         if (Built(town, kResourceSilo)) {
-            const int32_t silo = AiResourceCost(ap, kSiloIncome[town.type].data());
+            // getSiloIncome of the signed type byte: 9..127 the .data after the rows (TH-Q1).
+            const std::optional<std::array<int32_t, 7>> row = SiloIncomeRow(int8_t(town.type));
+            if (!row) return std::nullopt;
+            const int32_t silo = AiResourceCost(ap, row->data());
             townValue = Add(Add(silo, townValue), Mul(silo, 2));
         }
         if (h.maxMovement == 0) return std::nullopt;
@@ -761,7 +895,17 @@ struct Eval {
                 population = Add(population, *g);
             }
             if (population <= 0) continue;
-            const int32_t creature = c.tables->constants->creatureUpgrades[town.type * kAiTownCreatureLevels + d];
+            // g_dwellingType[type][d] of the signed type byte: 9..127 the .data after the rows (TH-Q1).
+            // Inlined here: getMonsterCost GOG 0x54e7c0 (the creature's cost row, cr->cost)
+            const int32_t type = int8_t(town.type);
+            int32_t creature;
+            if (type >= 0 && type <= kAiLastTownType) {
+                creature = c.tables->constants->creatureUpgrades[type * kAiTownCreatureLevels + d];
+            } else {
+                const std::optional<int32_t> word = game::TownCreatureAt(type, d);
+                if (!word) return std::nullopt;
+                creature = *word;
+            }
             const combat::CreatureStats* cr = Creature(creature);
             if (!cr) return std::nullopt;
             const int32_t profit = Sub(cr->aiValue, AiResourceCost(ap, cr->cost));
@@ -835,6 +979,7 @@ struct Eval {
 
     // valueOfTownVisitBonuses GOG 0x52b1e0 (hero, town).
     std::optional<int32_t> VisitBonuses(const TownState& town) const {
+        // Inlined here: valueOfUniversity GOG 0x525bf0 (UniversityValue, the Conflux magic university's four skills)
         int32_t value = 0;
         if (town.type == kConflux && Included(town, kMagicUniversity)) {
             const std::optional<int32_t> u = UniversityValue({kFireMagic, kAirMagic, kWaterMagic, kEarthMagic}, true);
@@ -890,13 +1035,15 @@ struct Eval {
 
     // valueOfTown GOG 0x52ab80 (hero, x, y, z, moveCost).
     std::optional<int32_t> Town(int16_t moveCost) const {
+        // Inlined here: VictoryConditionStruct::appliesToPlayer GOG 0x5f15a0 (VictoryAppliesTo)
         const std::optional<int32_t> id = TownIdAt(PointX(point), PointY(point), PointZ(point));
         if (int16_t(*id) < 0) return 0;
         const TownState& town = (*w.towns)[size_t(*id)];
         if (town.owner != h.owner) {
             if (town.owner >= 0) {
-                if (town.owner > kAiLastPlayer || w.localPlayer > kAiLastPlayer) return std::nullopt;
-                if (w.localPlayer >= 0 && w.teams[size_t(town.owner)] == w.teams[size_t(w.localPlayer)])
+                const std::optional<bool> same = SameTeam(town.owner, w.localPlayer);
+                if (!same) return std::nullopt;
+                if (*same)
                     return VisitBonuses(town);
             }
             if (town.visitingHero >= 0) {  // the estimate is made and dropped
@@ -973,9 +1120,19 @@ struct Eval {
 
     // hero::getSeerSkillRewardValue(skill, level) 0x524630.
     std::optional<int32_t> SeerSkill(int32_t skill, int32_t level) const {
-        if (skill < 0 || skill >= game::kSecondarySkillCount || !w.level) return std::nullopt;
-        if (h.secSkill[skill] >= level) return 0;
-        if (h.secSkill[skill] == 0) {
+        if (!w.level) return std::nullopt;
+        // AI-F04: a map skill id past the 28 reads hero+0xc9+skill unchecked (GOG 0x52463d).
+        int8_t now = 0;
+        if (skill >= 0 && skill < game::kSecondarySkillCount) {
+            now = h.secSkill[skill];
+        } else {
+            const std::optional<uint8_t> b = w.heroes ? game::HeroRecordByte(*w.heroes, h, kHeroSkillLevels + int64_t(skill))
+                                                      : std::nullopt;
+            if (!b) return std::nullopt;
+            now = int8_t(*b);
+        }
+        if (now >= level) return 0;
+        if (now == 0) {
             if (h.secSkillCount >= kMaxSecondarySkills) return 0;
             const std::optional<bool> wants = game::WantsSkill(h, skill, *w.level, true);
             if (!wants) return std::nullopt;
@@ -1103,16 +1260,23 @@ struct Eval {
         for (int i = 0; i < kAiArmySlots; ++i)
             if (army.types[size_t(i)] != -1)
                 newValue = Add(newValue, Mul(Creature(army.types[size_t(i)])->aiValue, army.counts[size_t(i)]));
+        // The new army's getAIValue: two real calls of the exe (the loss here, valueOfExperience's below; SoD_SP's
+        // QCoverflow), one value.
+        newValue = mod::QcOverflowArmyValue(newValue);
         const int32_t lost = Div(Mul(int32_t(PrimaryTotal(h)) + 40, Sub(*oldValue, newValue)), 40);
         if (h.aiExperienceEffectiveness == 0.0f) return -lost;
         const std::optional<int32_t> inc = Increment(h.level);
         if (!inc) return std::nullopt;
-        if (Mul(*inc, 40) == 0) return std::nullopt;
+        // AI-F04: a zero divisor (inc * 40 wraps or the increment is 0): the x87 divide is masked, the quotient and
+        // the rest are +-inf or NaN, and _ftol of that gives 0 (the indefinite's low dword).
+        if (Mul(*inc, 40) == 0) return Ftol(std::numeric_limits<double>::infinity());
         const double perExperience = (F(w.combat->heroGoldCost) + F(newValue)) / F(Mul(*inc, 40));
         return Ftol(perExperience * F(experience) - F(lost));
     }
     static constexpr double kSirensKept = 0.7;  // 0x63e688
 
+    // valueOfRefugeeCamp GOG 0x52a700 (hero, cell) with its valueOfRecruiting GOG 0x52a710 (the cell's creature and
+    // amount).
     std::optional<int32_t> RefugeeCamp() const {
         AiCreatureSwapper p;
         AiPurchaserForCreature(p, h.owner, cell.objectSubtype, int16_t(setup & 0xffff), false);
@@ -1131,9 +1295,11 @@ struct Eval {
             const combat::CreatureStats* from = Creature(type);
             const combat::CreatureStats* to = Creature(*up);
             if (!from || !to) return std::nullopt;
-            // getUpgradeCost(type, upgrade, count, cost): (upgrade's cost - type's cost) * count each.
+            // Inlined here: getUpgradeCost GOG 0x54e750 (type, upgrade, count, cost): (upgrade's cost - type's cost) *
+            // count where the upgrade costs more, else 0 (L1-01: a cheaper resource gave a negative cost before).
             std::array<int32_t, kAiResourceCount> cost{};
-            for (int r = 0; r < kAiResourceCount; ++r) cost[size_t(r)] = Mul(Sub(to->cost[r], from->cost[r]), h.armyCounts[k]);
+            for (int r = 0; r < kAiResourceCount; ++r)
+                cost[size_t(r)] = to->cost[r] > from->cost[r] ? Mul(Sub(to->cost[r], from->cost[r]), h.armyCounts[k]) : 0;
             if (from->level < 0 || from->level >= int32_t(kUpgradeCostFactor.size())) return std::nullopt;
             cost[kGold] = Ftol(F(cost[kGold]) * double(kUpgradeCostFactor[size_t(from->level)]));
             bool afford = true;
@@ -1162,6 +1328,7 @@ struct Eval {
                    Mul(Add(int32_t(h.aiKnowledgeEffectiveness), int32_t(h.aiSpellPowerEffectiveness)), 2));
     }
 
+    // valueOfMagicSchool GOG 0x529f90 (hero, cell).
     std::optional<int32_t> MagicSchool() const {
         if (h.visitedObjects[kVisitedSchoolOfMagic] & Bit(int32_t(setup))) return 0;
         const AiEventWorld::Player* p = PlayerOf(h);
@@ -1174,6 +1341,7 @@ struct Eval {
 
     // getValueOfWell GOG 0x52a510 / getValueOfSpring: the hero's target is checked when the way is long.
     std::optional<bool> TargetElsewhere(uint16_t moveCost) const {
+        // Inlined here: type_point::isValid GOG 0x4b1330 (x and y inside the map)
         const int32_t x = Field(uint32_t(h.destX), 0, 10), y = Field(uint32_t(h.destY), 0, 10);
         const int32_t z = Field(uint32_t(uint16_t(h.destZ)), 0, 4);
         if (x < 0 || x >= w.mapWidth || y < 0 || y >= w.mapHeight || moveCost <= 300) return false;
@@ -1184,13 +1352,15 @@ struct Eval {
         return type != kMagicWell && type != kMagicSpring;
     }
 
+    // valueOfMine GOG 0x52a010 (hero, cell).
     std::optional<int32_t> Mine() const {
         if (setup >= w.objects->mines.size()) return std::nullopt;
         const map::Mine& m = w.objects->mines[setup];
         const int32_t owner = int8_t(m.owner), type = int8_t(m.type);
         if (owner >= 0) {
-            if (owner > kAiLastPlayer || w.localPlayer > kAiLastPlayer) return std::nullopt;
-            if (w.localPlayer >= 0 && w.teams[size_t(owner)] == w.teams[size_t(w.localPlayer)]) return 0;
+            const std::optional<bool> same = SameTeam(owner, w.localPlayer);
+            if (!same) return std::nullopt;
+            if (*same) return 0;
         }
         int32_t value = 0;
         if (HasCreatures(m.guards)) {
@@ -1200,8 +1370,13 @@ struct Eval {
             if (value <= kHopeless) return value;
         }
         const AiEventWorld::Player* p = PlayerOf(h);
-        if (!p || type < 0 || type > kAiLastResource) return std::nullopt;
-        const int32_t income = Ftol(double(kMineProduction[size_t(type)]) * p->resourceValue[size_t(type)] * 2.0);
+        if (!p) return std::nullopt;
+        // g_mineCharacteristics[type] and rv[type] read unchecked (AI-F04): type 7 reads the exe word after the table
+        // and the player record's next 8 bytes (ResourceValueAt); other types read data not modelled.
+        const std::optional<double> rv = ResourceValueAt(*p, type);
+        if (!rv) return std::nullopt;
+        const int32_t production = type == kAiLastResource + 1 ? kMineCharacteristicsNextWord : kMineProduction[size_t(type)];
+        const int32_t income = Ftol(double(production) * *rv * 2.0);
         const float bonus = combat::AttackBonus(int16_t(owner), *w.combat);
         value = Add(value, Ftol((double(bonus) + double(kOne)) * F(income)));
         if (w.header->VictoryType() == game::kVictoryFlagMines) {
@@ -1212,8 +1387,12 @@ struct Eval {
         return value;
     }
     static constexpr std::array<int32_t, kAiResourceCount> kMineProduction = {2, 1, 2, 1, 1, 1, 1000};  // g_mineCharacteristics 0x678288
+    // The word after g_mineCharacteristics (GOG 0x6782a4): g_mageGuildBaseSpellCounts' bytes {5, 4, 3, 2}.
+    static constexpr int32_t kMineCharacteristicsNextWord = 0x02030405;
 
+    // valueOfMonsters GOG 0x52a140 (hero, cell, point).
     std::optional<int32_t> Monsters() const {
+        // Inlined here: armyGroup::armyGroup GOG 0x44aaa0 (type, amount: Split)
         const std::optional<int32_t> fight = Combat(nullptr, Split(cell.objectSubtype, int32_t(setup & 0xfff)), nullptr);
         if (!fight) return std::nullopt;
         int32_t value = *fight;
@@ -1223,6 +1402,7 @@ struct Eval {
         return value;
     }
 
+    // valueOfObelisk GOG 0x52a2b0 (cell, the hero's owner).
     std::optional<int32_t> Obelisk() const {
         const int32_t player = h.owner;
         if (setup >= w.obeliskVisits.size()) return std::nullopt;
@@ -1239,6 +1419,7 @@ struct Eval {
         return int32_t(int64_t(*v) / w.obeliskCount);
     }
 
+    // valueOfPrison GOG 0x52a3a0 (cell, the hero's player).
     std::optional<int32_t> Prison() const {
         if (Current().heroCount >= kMaxHeroesPerPlayer) return 0;
         if (setup >= w.heroes->size()) return std::nullopt;
@@ -1249,8 +1430,10 @@ struct Eval {
         return Ftol(p->resourceValue[kGold] * kPrisonGold + double(*army));
     }
 
+    // valueOfPyramid GOG 0x52a410 (hero, cell).
     std::optional<int32_t> Pyramid() const {
         if (h.owner >= 0 && h.owner < kAiPlayerCount && Knows(h.owner) && !(setup & 1)) return 0;
+        // Inlined here: armyGroup::add GOG 0x44ace0 (the gold and diamond golems into the empty group's first slots)
         AiArmy guards;
         guards.types[0] = kGoldGolem;
         guards.counts[0] = 0x28;
@@ -1281,6 +1464,7 @@ struct Eval {
     }
 
     std::optional<int32_t> RallyFlag(int32_t& moveCost) const {
+        // Inlined here: valueOfRallyFlag GOG 0x52a5f0
         if (h.flags & kHeroFlagRallyFlag) return 0;
         int32_t part;
         if (moveCost >= 200) {
@@ -1305,7 +1489,10 @@ struct Eval {
         return Ftol(combat::AiValueOfLuck(*luck, 1) + m + double(part));
     }
 
+    // valueOfResource GOG 0x52a7c0 (hero, cell, the hero's player).
     std::optional<int32_t> Resource() const {
+        // Inlined here: advManager::getTreasureData GOG 0x49f040 (TreasureOf)
+        // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (NumArmies)
         int32_t amount, fight = 0;
         const int32_t type = cell.objectSubtype;
         if (int32_t(setup) >= 0) {
@@ -1322,10 +1509,27 @@ struct Eval {
         }
         if (type == kGold) amount = Mul(amount, 100);
         const AiEventWorld::Player* p = PlayerOf(h);
-        if (!p || type < 0 || type > kAiLastResource) return std::nullopt;
-        return Ftol(double(amount) * p->resourceValue[size_t(type)] + double(fight));
+        if (!p) return std::nullopt;
+        const std::optional<double> rv = ResourceValueAt(*p, type);
+        if (!rv) return std::nullopt;
+        return Ftol(double(amount) * *rv + double(fight));
     }
 
+    // playerData+0x128 rv[type] read unchecked (AI-F04): type 7 is the next 8 bytes, averageResourceValue (+0x160)
+    // and turnValueOfAvgArtifact (+0x164) read as one double; further on the next player's record (not modelled).
+    static std::optional<double> ResourceValueAt(const AiEventWorld::Player& p, int32_t type) {
+        if (type >= 0 && type <= kAiLastResource) return p.resourceValue[size_t(type)];
+        if (type != kAiLastResource + 1) return std::nullopt;
+        uint32_t lo = 0, hi = 0;
+        std::memcpy(&lo, &p.averageResourceValue, sizeof lo);
+        std::memcpy(&hi, &p.turnValueOfAvgArtifact, sizeof hi);
+        const uint64_t bits = uint64_t(hi) << 32 | lo;
+        double v = 0;
+        std::memcpy(&v, &bits, sizeof v);
+        return v;
+    }
+
+    // valueOfSeaChest GOG 0x52a870 (hero, cell).
     std::optional<int32_t> SeaChest() const {
         const AiEventWorld::Player* p = PlayerOf(h);
         if (!p) return std::nullopt;
@@ -1335,6 +1539,7 @@ struct Eval {
         return Ftol(p->resourceValue[kGold] * kSeaChestGold);
     }
 
+    // valueOfScroll GOG 0x52a8c0
     std::optional<int32_t> Scroll() const {
         if (Backpack(h) >= kBackpackCapacity) return 0;
         int32_t value = 10;
@@ -1349,8 +1554,15 @@ struct Eval {
                 value = Add(*f, 10);
             }
         }
-        if (spell >= uint32_t(game::kHeroSpellCount)) return std::nullopt;
-        if (h.availableSpells[spell] == 0) {
+        // spellIsAvailable: hero+0x430+spell read unchecked (AI-F04): a spell past the 70 reads the record's next
+        // bytes (HeroRecordByte); aiGetValueOfArtifact then reads hero+0x3ea+spell the same way.
+        std::optional<uint8_t> available;
+        if (spell < uint32_t(game::kHeroSpellCount))
+            available = h.availableSpells[spell];
+        else if (w.heroes)
+            available = game::HeroRecordByte(*w.heroes, h, kHeroSpellsAvailable + int64_t(spell));
+        if (!available) return std::nullopt;
+        if (*available == 0) {
             const std::optional<int32_t> v = AiValueOfArtifact({1, int32_t(spell)}, h, false, false, *w.artifacts);
             if (!v) return std::nullopt;
             value = Add(value, *v);
@@ -1358,6 +1570,7 @@ struct Eval {
         return value;
     }
 
+    // valueOfStables GOG 0x52aac0 (hero, moveCost).
     std::optional<int32_t> Stables(int32_t& moveCost) const {
         int32_t value = 0;
         if (!(h.flags & kHeroFlagStables)) {
@@ -1380,6 +1593,7 @@ struct Eval {
         return Add(up, value);
     }
 
+    // valueOfTreasure GOG 0x52b4e0 (hero).
     std::optional<int32_t> Treasure() const {
         const AiEventWorld::Player* p = PlayerOf(h);
         if (!p) return std::nullopt;
@@ -1392,6 +1606,7 @@ struct Eval {
         return Ftol(double(p->turnValueOfAvgArtifact) / double(kTreasureDivisor) + F(value));
     }
 
+    // valueOfTree GOG 0x52b5a0 (hero, cell).
     std::optional<int32_t> Tree() const {
         if (h.visitedObjects[kVisitedTreeOfKnowledge] & Bit(int32_t(setup & 0x1f))) return 0;
         const std::optional<int32_t> lv = LevelValue();
@@ -1416,6 +1631,7 @@ struct Eval {
         return Sub(*lv, expected);
     }
 
+    // valueOfWagon GOG 0x52b710 (cell, the hero's owner).
     std::optional<int32_t> Wagon() const {
         const int16_t player = h.owner;
         if (player >= 0 && player < kAiPlayerCount && Knows(player)) return 0;
@@ -1424,6 +1640,7 @@ struct Eval {
         return Ftol(double(Current().turnValueOfAvgArtifact) * 2.0 / double(kFifth) + F(part));
     }
 
+    // valueOfWarSchool GOG 0x52b790 (hero, cell).
     std::optional<int32_t> WarSchool() const {
         if (h.visitedObjects[kVisitedSchoolOfWar] & Bit(int32_t(setup))) return 0;
         const AiEventWorld::Player* p = PlayerOf(h);
@@ -1434,6 +1651,7 @@ struct Eval {
         return Ftol(F(*inc) * double(h.aiExperienceEffectiveness) - p->resourceValue[kGold] * kThousand);
     }
 
+    // valueOfWitchHut GOG 0x52b900 (hero, cell).
     std::optional<int32_t> WitchHut() const {
         if (h.owner >= 0 && h.owner < kAiPlayerCount && Knows(h.owner)) {
             if (h.secSkillCount >= kMaxSecondarySkills) return 0;
@@ -1454,6 +1672,7 @@ struct Eval {
     // difficulty); else the engine's value less its price (only counted on a way above 500 points), 0 when the
     // current player cannot pay or the price is higher.
     std::optional<int32_t> WarFactoryEngine(int32_t engine, int32_t moveCost) const {
+        // Inlined here: siegeArtifactToCreature GOG 0x550360 (kSiegeCreature)
         if (HasArtifact(h, engine)) return 0;
         if (w.difficulty == 0) return 0;
         const std::optional<int32_t> value = AiValueOfArtifact({engine, -1}, h, false, true, *w.artifacts);
@@ -1470,6 +1689,7 @@ struct Eval {
         if (price > *value) return 0;
         return Sub(*value, price);
     }
+    // valueOfWarFactory(hero, moveCost) GOG 0x5297d0: the first aid tent, the ammo cart and the ballista.
     std::optional<int32_t> WarFactory(int32_t moveCost) const {
         int32_t value = 0;
         for (const int32_t engine : {6, 5, 4}) {
@@ -1518,8 +1738,36 @@ const std::array<int32_t, kAiObjectTypeCount> Eval::kVisibilityValues = {
 
 }  // namespace
 
+std::optional<std::array<double, 7>> AiOverlaidResourceValues(int32_t player) {
+    // GOG addresses of the exe's .bss: g_aiEventVisibilityValues, the padding after it, g_aiPlayers' m_resourceValue.
+    constexpr int64_t kVisibility = 0x6925ac;
+    constexpr int64_t kVisibilityEnd = kVisibility + int64_t(sizeof(int32_t)) * kAiObjectTypeCount;  // 0x69294c
+    constexpr int64_t kAiPlayers = 0x692950;
+    constexpr int64_t kAiPlayerSize = 0x98;
+    constexpr int64_t kResourceValue = 0x60;
+    std::array<double, 7> values{};
+    const int64_t base = kAiPlayers + kAiPlayerSize * int64_t(player) + kResourceValue;
+    for (size_t r = 0; r < values.size(); ++r) {
+        uint64_t bits = 0;
+        for (int64_t b = 0; b < int64_t(sizeof(double)); ++b) {
+            const int64_t at = base + int64_t(sizeof(double)) * int64_t(r) + b;
+            uint64_t byte = 0;
+            if (at >= kVisibility && at < kVisibilityEnd) {
+                const int64_t k = (at - kVisibility) / int64_t(sizeof(int32_t));
+                byte = (uint32_t(Eval::kVisibilityValues[size_t(k)]) >> (8 * ((at - kVisibility) % 4))) & 0xff;
+            } else if (at < kVisibilityEnd || at >= kAiPlayers) {
+                return H3_REFUSED;  // other run-time globals (or a player 0..7's own record: not overlaid)
+            }
+            bits |= byte << (8 * b);
+        }
+        std::memcpy(&values[r], &bits, sizeof(double));
+    }
+    return values;
+}
+
 std::optional<int32_t> AiValueOfObservatory(uint32_t point, int32_t player, int32_t range, const map::MapBody& body,
                                         int32_t mapWidth, int32_t mapHeight) {
+    // Inlined here: getMapExtra GOG 0x4f79b0 (the vision bits of a cell)
     const uint32_t bit = Bit(player) & 0xffff;
     const double distance = double(range) + 0.5;
     const int32_t ox = PointX(point), oy = PointY(point), z = PointZ(point);
@@ -1552,6 +1800,7 @@ namespace {
 const std::array<float, kUpgradeCostLevels> Eval::kUpgradeCostFactor = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f, 0.0f};
 
 std::optional<int32_t> Eval::Upgraded(int32_t type) const {
+    // Inlined here: game::upgradedCreatureType GOG 0x529710
     if (w.mapKind == 0 && type >= kAiFirstElemental && type <= kAiLastElemental) return -1;
     if (type < 0 || type >= kAiCreatureCount) return std::nullopt;
     return game::CreatureUpgrade(type, *c.tables);
@@ -1600,6 +1849,16 @@ std::optional<int32_t> AiWarFactoryValue(const HeroState& hero, int32_t engine, 
 }
 
 std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int32_t& moveCost, const AiEventWorld& w) {
+    // Inlined here: game::getTown GOG 0x42ba30, game::getHero GOG 0x4317d0 and game::getTownId GOG 0x4bb870 (the
+    // inlined valueOfHeroEvent: Eval::HeroEvent)
+    // Inlined here: armyGroup::canJoin GOG 0x44ac50 (Eval::BlackBox's join test)
+    // Inlined here: advManager::getCell GOG 0x412bd0 (the cell index below)
+    // Inlined here: ExtraInfoUnion::getBlackBox GOG 0x405de0 (Eval::BlackBox: the setup's low 10 bits)
+    // Inlined here: ExtraInfoUnion::getCreatureBank GOG 0x405df0 (Eval::Bank: the setup's bits 13..24)
+    // Inlined here: ExtraInfoUnion::getUniversity GOG 0x405e10 (Eval::University: the setup's bits 13..24)
+    // Inlined here: valueOfUniversity GOG 0x525bf0 (Eval::University, mustPay 1)
+    // Inlined here: getArtifactPurchaseValue GOG 0x529750 (Eval::BlackMarket's per-artifact value)
+    // Inlined here: armyGroup::armyGroup GOG 0x44aaa0 (type, amount: Eval::Split, the defended artifact's guards)
     if (!w.body || !w.objects || !w.lists || !w.header || !w.heroes || !w.towns || !w.artifacts || !w.combat ||
         !w.levels)
         return std::nullopt;
@@ -1620,6 +1879,7 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     const uint32_t setup = cell.setup;
     switch (cell.objectType) {
     case kArena:
+        // Inlined here: hero::visitedArena GOG 0x4e53c0
         if (h.visitedObjects[kVisitedArena] & Bit(int32_t(setup))) return 0;
         return e.LevelValue(2);
     case kArtifact:
@@ -1629,11 +1889,12 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kBlackMarket:
         return e.BlackMarket();
     case kBorderTent: {
-        const size_t colour = size_t(uint16_t(cell.objectSubtype));
-        // game->borderTentVisitFlags[subtype] unchecked: a colour past 7 (hacked maps) reads the next fields.
+        // game->borderTentVisitFlags[subtype] unchecked (movsx word, GOG 0x528459): a colour past 7 (hacked maps)
+        // reads the next fields; a negative one the bytes before them (not modelled: KeymasterByte refuses).
+        const int32_t colour = int16_t(cell.objectSubtype);
         std::optional<uint8_t> visited;
-        if (colour < w.keymasters.size()) visited = w.keymasters[colour];
-        else if (w.visits) visited = KeymasterByte(*w.visits, int32_t(colour));
+        if (colour >= 0 && size_t(colour) < w.keymasters.size()) visited = w.keymasters[size_t(colour)];
+        else if (w.visits) visited = KeymasterByte(*w.visits, colour);
         if (!visited) return std::nullopt;
         return (*visited & w.playerBit) ? 0 : 5000;
     }
@@ -1643,8 +1904,12 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kCampfire:
         return e.Campfire();
     case kSwanPond: {
-        if ((h.flags & kHeroFlagSwanPond) || moveCost > h.movement || moveCost + 200 < h.movement) return 0;
-        moveCost = std::max(moveCost, h.movement);
+        // GOG 0x52856c: signed compares; moveCost + 200 by LEA (wraps for a hacked save's movement near INT_MAX);
+        // then the larger of the two (jl, signed).
+        if ((h.flags & kHeroFlagSwanPond) || moveCost > h.movement ||
+            int32_t(uint32_t(moveCost) + 200u) < int32_t(h.movement))
+            return 0;
+        moveCost = std::max(moveCost, int32_t(h.movement));
         return e.LuckIncrease(2);
     }
     case kCreatureBank:
@@ -1715,12 +1980,14 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kLighthouse: {
         if (setup >= w.objects->mines.size()) return std::nullopt;
         const int32_t owner = int8_t(w.objects->mines[setup].owner);
-        if (owner > kAiLastPlayer || w.localPlayer > kAiLastPlayer) return std::nullopt;
-        return e.SameTeam(owner, w.localPlayer) ? 0 : 1000;
+        const std::optional<bool> same = e.SameTeam(owner, w.localPlayer);
+        if (!same) return std::nullopt;
+        return *same ? 0 : 1000;
     }
     case kSchoolOfMagic:
         return e.MagicSchool();
     case kMagicSpring: {
+        // Inlined here: getValueOfSpring GOG 0x52b810 (Eval::TargetElsewhere checks the hero's target)
         if (!(setup & 0x40)) return 0;
         const std::optional<bool> elsewhere = e.TargetElsewhere(uint16_t(moveCost));
         if (!elsewhere) return std::nullopt;
@@ -1756,6 +2023,7 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kPillarOfFire:
         return e.Observatory(h.owner, 20);
     case kStarAxis:
+        // Inlined here: valueOfPowerSchool GOG 0x52a380
         if (h.visitedObjects[kVisitedStarAxis] & Bit(int32_t(setup))) return 0;
         return int32_t(h.aiSpellPowerEffectiveness);
     case kPrison:
@@ -1776,8 +2044,11 @@ std::optional<int32_t> AiValueOfEvent(const HeroState& hero, uint32_t point, int
     case kSeerHut:
         return e.SeerHut();
     case kShipyard:
-        if (w.localPlayer > kAiLastPlayer) return std::nullopt;
-        return e.SameTeam(int8_t(setup & 0xff), w.localPlayer) ? 0 : 1000;
+    {
+        const std::optional<bool> same = e.SameTeam(int8_t(setup & 0xff), w.localPlayer);
+        if (!same) return std::nullopt;
+        return *same ? 0 : 1000;
+    }
     case kShrine1:
     case kShrine2:
     case kShrine3:

@@ -75,6 +75,18 @@ struct SeerHutTexts {
     std::array<SeerHutColumn, 3> seer;   // columns 1..3 (0x69f148 + 0x340k)
     std::array<SeerHutColumn, 3> guard;  // columns 4..6 (0x69e788 + 0x340k)
     std::vector<std::string> names;      // rows 50.., cell 0 non-empty and not starting with ' '; not cleared on repeat
+
+    // type_quest::getTextColumn GOG 0x52e6b0 (and its inlined copies): g_questTextA[textVariant] (0x68320c ->
+    // g_seerHutTextB, the seer columns) for a seer hut's quest (m_seerHut non-zero), else g_questTextB[textVariant]
+    // (0x683210 -> g_seerHutTextA, the guard columns), unchecked. The two arrays of three 0x340-byte columns lie back
+    // to back (A at GOG 0x69e728, B at 0x69f0e8 = A + 3 columns), so a textVariant outside 0..2 (a hacked save or
+    // map) reads the other array: the guard's 3..5 are the seer's 0..2, the seer's -3..-1 the guard's 0..2. Past both
+    // (g_seerHutNames' vector at 0x69faa8, or before A): nullptr, not reproduced.
+    const SeerHutColumn* Column(bool seerHut, int32_t textVariant) const {
+        const int64_t flat = (seerHut ? 3 : 0) + int64_t(textVariant);
+        if (flat < 0 || flat > 5) return nullptr;
+        return flat < 3 ? &guard[size_t(flat)] : &seer[size_t(flat - 3)];
+    }
 };
 
 struct CampaignTexts {

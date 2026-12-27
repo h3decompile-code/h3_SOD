@@ -51,7 +51,7 @@ struct AiSpellcaster {
     ~AiSpellcaster() {}
 };
 
-// The constructor (side, creatureSpell): the parameters, the heroes, findMoveOrder, simulateCombat(side), whether
+// type_AI_spellcaster::type_AI_spellcaster GOG 0x4369c0 (side, creatureSpell): the parameters, the heroes, findMoveOrder, simulateCombat(side), whether
 // every enemy is expected dead (winLikely), both sides' AI targets, findEnemyAttacks, then the enemy's caster built
 // with this one as its enemy (estimate, heroes, checkSimulation, findEnemyAttacks). nullopt: not reproduced.
 std::optional<std::unique_ptr<AiSpellcaster>> MakeAiSpellcaster(Battle& b, CombatSearch& s, int32_t side,
@@ -183,5 +183,7 @@ bool IsLastAction(const Battle& b, const AiSpellcaster& a);
 std::optional<bool> ShouldAttackNow(const Battle& b, const AiSpellcaster& a, StackRef enemy, const CombatContext& c);
 // spellsNotRequired: the win is likely and none of our stacks is expected to lose a creature.
 bool SpellsNotRequired(const Battle& b, const AiSpellcaster& a);
+// getDefenseBoostValue's last step: (sqrt(increase) - 1) * total * scale, in that order, truncated.
+int32_t DefenseBoostGain(double scale, int32_t total, double increase);
 
 }  // namespace h3::combat

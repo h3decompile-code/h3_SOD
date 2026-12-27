@@ -1,5 +1,9 @@
 // Diff tests of the start of a battle (h3/combat/battle_start) on the shared stand (combat_stand.h).
+// Case generators that outlive a call (function-level statics in the helpers below) are test::Stream / test::Tick:
+// they restart in every test and every item (map, case) from seed = f(base, test name, item index) (tests/test.h),
+// so a test's cases do not depend on the test order or on the suite runner's split, and a case reruns alone.
 #include "difftest/ai_artifact_stand.h"
+#include "difftest/cache_guard.h"
 #include "difftest/combat_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/human_stand.h"
@@ -10,6 +14,9 @@
 #include "h3/ui/screens/screen.h"
 
 #include <windows.h>
+
+#include <algorithm>
+#include <map>
 
 using namespace combat_stand;
 
@@ -50,6 +57,69 @@ void __fastcall MenuDrawFrame(void*, void*, int a, int b, int c, int d, int e, i
                           std::to_string(d) + " " + std::to_string(e) + " " + std::to_string(f));
 }
 bool Gog() { return ref::CurrentBuild() == ref::Build::Gog; }
+
+// G-4: the morale and luck events of the image's battles, counted at the call sites of checkApplyGoodMorale,
+// checkApplyBadMorale and army::computeAttackerBonus (each E8 call in the image's code goes through a trap that calls
+// the function itself; the functions stay as they are).
+constexpr ref::Addr kGoodMoraleFn = {0x464500, 0x464ab0};    // thiscall cm::(group, index)
+constexpr ref::Addr kBadMoraleFn = {0x464720, 0x464cd0};     // thiscall cm::(group, index) -> int
+constexpr ref::Addr kAttackerBonus = {0x443040, 0x4438c0};  // thiscall army::(base, shooting, defender, announce, hexes)
+constexpr uint32_t kArmyFlags = 0x84, kArmyLuckStatus = 0x70, kMoraleFlag = 0x01000000u;
+int g_goodMorale = 0, g_badMorale = 0, g_lucky = 0;
+bool g_countEvents = false;  // only the morale/luck cases' battles count
+uint32_t StackFlags(const uint8_t* cm, int32_t group, int32_t index) {
+    if (group < 0 || group > 1 || index < 0 || index > 20) return 0;
+    return U32At(cm + kStacksOffset + uint32_t(group * 21 + index) * kBattleStackSize + kArmyFlags);
+}
+void __fastcall GoodMoraleTrap(uint8_t* cm, void*, int32_t group, int32_t index) {
+    const bool before = (StackFlags(cm, group, index) & kMoraleFlag) != 0;
+    ref::CallThis<void>(kGoodMoraleFn, Vp(cm), group, index);
+    g_goodMorale += g_countEvents && !before && (StackFlags(cm, group, index) & kMoraleFlag) != 0;
+}
+int32_t __fastcall BadMoraleTrap(uint8_t* cm, void*, int32_t group, int32_t index) {
+    const int32_t r = ref::CallThis<int32_t>(kBadMoraleFn, Vp(cm), group, index);
+    g_badMorale += g_countEvents && r != 0;
+    return r;
+}
+int32_t __fastcall AttackerBonusTrap(uint8_t* a, void*, int32_t base, int32_t shooting, void* defender, int32_t announce,
+                                     int32_t hexes) {
+    g_lucky += g_countEvents && int32_t(U32At(a + kArmyLuckStatus)) > 0;
+    return ref::CallThis<int32_t>(kAttackerBonus, Vp(a), base, shooting, defender, announce, hexes);
+}
+// Every E8 call of the image's .text to `target` sent to `trap` while it lives.
+class CallSiteTraps {
+public:
+    CallSiteTraps(ref::Addr target, const void* trap) {
+        const uint32_t to = uint32_t(uintptr_t(At<uint8_t>(target)));
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(uintptr_t(0x400000));
+        const uint8_t* nt = base + U32At(base + 0x3c);
+        const uint8_t* sec = nt + 0x18 + *reinterpret_cast<const uint16_t*>(nt + 0x14);
+        const uint32_t start = 0x400000 + U32At(sec + 12), size = U32At(sec + 8);  // the first section: .text
+        for (uint32_t a = start; a + 5 <= start + size; ++a) {
+            uint8_t* p = reinterpret_cast<uint8_t*>(uintptr_t(a));
+            if (p[0] != 0xE8 || a + 5 + U32At(p + 1) != to) continue;
+            sites_.push_back(p);
+            const uint32_t rel = uint32_t(uintptr_t(trap)) - (a + 5);
+            std::memcpy(p + 1, &rel, 4);
+        }
+        to_ = to;
+        FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    }
+    ~CallSiteTraps() {
+        for (uint8_t* p : sites_) {
+            const uint32_t rel = to_ - (uint32_t(uintptr_t(p)) + 5);
+            std::memcpy(p + 1, &rel, 4);
+        }
+        FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    }
+    CallSiteTraps(const CallSiteTraps&) = delete;
+    CallSiteTraps& operator=(const CallSiteTraps&) = delete;
+    size_t Sites() const { return sites_.size(); }
+
+private:
+    std::vector<uint8_t*> sites_;
+    uint32_t to_ = 0;
+};
 constexpr int kMapSize = 12;
 
 // The objects the battle cells may hold (raw types): nothing, trees, dead vegetation, mountains, a mine, a shipwreck,
@@ -109,6 +179,9 @@ void ReleaseSprites(uint8_t* cm) {
 // the input queue, the chat manager's timeouts).
 void __fastcall OpenStub0(void*, void*) {}
 void __fastcall OpenStub1(void*, void*, int) {}
+// L2A-G2-3: inputManager::flush counted (open flushes the input in a quick combat too, GOG 0x462f61 area).
+int g_openFlushes = 0;
+void __fastcall OpenFlush(void*, void*) { ++g_openFlushes; }
 
 // Coverage round 28: a visible network open (a network game, both sides human, the attacker's player with the quick
 // combat word on and the defender's off: isQuickCombat false, open's inlined copies GOG 0x462ad6 / 0x462ce6 /
@@ -156,6 +229,8 @@ void __fastcall VisibleMusic(void*, void*, const char* name, int, int) {  // sou
 class OpenView : public h3::combat::BattleView {
 public:
     std::vector<std::string>* trace = &g_visibleTrace;
+    int flushes = 0;  // L2A-G2-3: inputManager::flush through the view (the host's), in a quick combat too
+    void InputFlush() override { ++flushes; }
     const char* sampleFormat = "";
     const char* musicFormat = "";
     bool SetupAnimation(h3::combat::StackRef) override { return true; }
@@ -244,6 +319,198 @@ std::string BackgroundName(int32_t code) {
     return "?";
 }
 
+// Parity P4, stage 3 (mode 3, Diff_CombatTargeted): battles aimed at one feature each, in range, run to their end.
+// A duel of one creature type against another, a hero casting each combat spell (the only one it knows) at each
+// mastery, each secondary skill at each level, each artifact, each hero's specialty, each terrain with each drawn
+// special ground (and the beach), each town type's fort / citadel / castle, the extremes of morale and luck and the
+// Tactics levels of both sides. The combat AI as a target of its own (2026-11-30): every duel is fought by
+// the computer on both sides, and every other one against a scripted human's quick combat (checkGetAIMove's
+// questions answered by the script); the creature spellcasters with allies to raise and enemies to curse; the war
+// machines (First Aid Tent, Ballista, Ammo Cart, Catapult in a siege) with Artillery, First Aid and Ballistics; an
+// overwhelmed hero (aiCheckRetreat: retreat or surrender, with and without the gold). The state and the RNG are
+// compared after every action (combatManager::main).
+enum TargetKind { kDuel, kSpell, kSkill, kArtifact, kSpecialty, kGround, kSiege, kMoraleLuck, kTactics, kCaster,
+                  kMachines, kRetreat, kShooterDuel, kSiegeAi, kTargetKinds };
+const char* const kTargetNames[kTargetKinds] = {"duels", "spells", "skills", "artifacts", "specialties",
+                                                "grounds", "sieges", "morale and luck", "tactics",
+                                                "creature spellcasters", "war machines", "retreat and surrender",
+                                                "shooters against melee", "siege AI"};
+// AI-3: the hero's spell against a situation (Target::b of a kSpell case): the plain random armies; undead enemies
+// (Death Ripple, Destroy Undead, Animate Dead); enemies with immunities or resistance (the Black Dragon, the golems,
+// the dwarves); own stacks that fall early (Cure, Resurrection, Animate Dead, Sacrifice); a siege (Earthquake, Fire
+// Wall, Force Field, Land Mine, Quicksand); a crowded field with elementals already on it (Clone, Summon Elemental);
+// a special ground (combatManager::m_magicTerrain's spell rules and the anti-magic ground).
+enum SpellSituation { kSitPlain, kSitUndead, kSitImmune, kSitFallen, kSitSiege, kSitCrowded, kSitGround, kSituations };
+const char* const kSituationNames[kSituations] = {"plain", "undead", "immunities", "fallen", "siege", "crowded",
+                                                  "special ground"};
+constexpr int32_t kUndeadTypes[] = {56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69};
+constexpr int32_t kImmuneTypes[] = {83, 32, 33, 116, 117, 16, 17};  // black dragon, golems, dwarves
+constexpr int32_t kElementals[] = {112, 113, 114, 115};
+constexpr int32_t kBallistaType = 146, kTentType = 147, kTowerType = 149;
+constexpr uint32_t kShooterFlag = 1u << 2;
+// AI-4: a caster case whose b is at least this has its weak ally facing a stronger enemy shooter that acts first.
+constexpr int32_t kDeadAllyCase = 100;
+// The creatures that choose a spell (army::castSpell's casters): the Archangel, the Master Genie, the Pit Lord, the
+// Ogre Mage (0x5b), the Faerie Dragon, the Enchanter. The Enchanter's casts are its own at the round's start
+// (army::castSpell without a chosen action 10): it is set up and run, its casts are not counted.
+constexpr int32_t kCasters[] = {13, 37, 51, 91, 134, 136};
+constexpr int32_t kEnchanter = 136;
+constexpr int32_t kArtillery = 20, kFirstAid = 27, kBallistics = 10;
+// The war machines' artifacts by body slot 13..16: the ballista 4, the ammo cart 5, the first aid tent 6, the
+// catapult 3.
+constexpr int32_t MachineArtifact(int slot) { return slot == 16 ? 3 : 4 + slot - 13; }
+struct Target {
+    TargetKind kind = kDuel;
+    int32_t a = -1, b = -1, level = 0;
+};
+constexpr int32_t kSpellBook = 0, kFirstPlainArtifact = 7;  // 1..6: the scroll, the grail, the war machines
+constexpr int32_t kAirMagic = 15, kWaterMagic = 16, kFireMagic = 14, kEarthMagic = 17, kTacticsSkill = 19;
+constexpr uint32_t kCombatSpellFlag = 1;  // SpellInfo::flags: a battlefield spell
+constexpr int32_t kCreatureSpecialty = 1, kSpellSpecialty = 3, kStaticCreatureSpecialty = 4;
+// G-4's extras, one per morale/luck case in turn: none, an undead (no morale), an elemental (no morale), the Angel
+// (+1 morale to its side), the Halfling (+1 luck), the enemy's Spirit of Oppression (no positive morale), the
+// enemy's Hourglass of the Evil Hour (no positive luck), a ballista in the army's place (a war machine).
+enum MoraleExtra { kExtraNone, kExtraUndead, kExtraElemental, kExtraAngel, kExtraHalfling, kExtraOppression,
+                   kExtraHourglass, kExtraMachine, kMoraleExtras };
+constexpr int32_t kSkeleton = 56, kAirElemental = 112, kAngel = 12, kHalfling = 138;
+constexpr int32_t kSpiritOfOppression = 84, kHourglass = 85;
+MoraleExtra MoraleExtraOf(int32_t morale, int32_t luck) { return MoraleExtra(((morale + 3) * 7 + luck + 3) % kMoraleExtras); }
+
+// The creatures an ordinary game's armies hold (0..144 without the four unused rows).
+std::vector<int32_t> RealCreatures() {
+    std::vector<int32_t> v;
+    for (int32_t t = 0; t < 145; ++t)
+        if (t != 122 && t != 124 && t != 126 && t != 128) v.push_back(t);
+    return v;
+}
+
+// The targeted cases, in a fixed order (H3_FULL: every creature pair, more masteries, levels and repeats).
+std::vector<Target> TargetedCases(const AttackStand& s) {
+    const bool full = test::Full();
+    std::vector<Target> v;
+    const std::vector<int32_t> real = RealCreatures();
+    const int32_t n = int32_t(real.size());
+    for (int32_t a = 0; a < n; ++a) {
+        if (full) {
+            for (int32_t b = 0; b < n; ++b) v.push_back({kDuel, real[size_t(a)], real[size_t(b)]});
+        } else {
+            v.push_back({kDuel, real[size_t(a)], real[size_t((a * 37 + 11) % n)]});
+            v.push_back({kDuel, real[size_t((a * 91 + 5) % n)], real[size_t(a)]});
+        }
+    }
+    for (int32_t sp = 0; sp < h3::game::kHeroSpellCount && size_t(sp) < s.db.spells.size(); ++sp) {
+        if (!(s.db.spells[size_t(sp)].flags & kCombatSpellFlag)) continue;
+        for (int32_t m = 0; m < 4; ++m)
+            if (full || m % 2 == sp % 2) v.push_back({kSpell, sp, -1, m});
+    }
+    for (int32_t k = 0; k < h3::game::kSecondarySkillCount; ++k)
+        for (int32_t l = 1; l <= 3; ++l)
+            for (int rep = 0; rep < (full ? 3 : 1); ++rep) v.push_back({kSkill, k, rep, l});
+    for (int32_t art = kFirstPlainArtifact; art < int32_t(s.db.artifacts.size()); ++art)
+        if (!s.db.artifacts[size_t(art)].disabled)
+            for (int rep = 0; rep < (full ? 2 : 1); ++rep) v.push_back({kArtifact, art, rep});
+    for (int32_t id = 0; id < h3::game::kHeroCount; ++id)
+        if (full || id % 2 == 0) v.push_back({kSpecialty, id});
+    for (int32_t t = 0; t < 9; ++t)
+        for (int32_t gr = 0; gr <= int32_t(kGroundCount); ++gr)
+            for (int32_t beach = 0; beach < 2; ++beach)
+                if (full || (t + gr + beach) % 2 == 0) v.push_back({kGround, t, gr, beach});
+    // G-2: every terrain's plain backgrounds (no special ground, no beach, not on a boat, above ground), once per
+    // column of its row: the map around full of dead vegetation, mountains or trees (moreTreesNear's 0, 1, 2), in
+    // `level` 2..4.
+    for (int32_t t = 0; t < 9; ++t)
+        for (int32_t col = 0; col < 3; ++col) v.push_back({kGround, t, int32_t(kGroundCount), 2 + col});
+    for (int32_t t = 0; t < 9; ++t)
+        for (int32_t fort = 1; fort <= 3; ++fort)
+            for (int rep = 0; rep < (full ? 3 : 1); ++rep) v.push_back({kSiege, t, rep, fort});
+    for (int32_t m = -3; m <= 3; ++m)
+        for (int32_t l = -3; l <= 3; ++l) v.push_back({kMoraleLuck, m, l});
+    for (int32_t t0 = 0; t0 <= 3; ++t0)
+        for (int32_t t1 = 0; t1 <= 3; ++t1)
+            for (int rep = 0; rep < (full ? 3 : 1); ++rep) v.push_back({kTactics, t0, t1});
+    for (int32_t c : kCasters)
+        for (int rep = 0; rep < (full ? 24 : 6); ++rep) v.push_back({kCaster, c, rep});
+    for (int32_t siege = 0; siege < 2; ++siege)
+        for (int32_t l = 0; l <= 3; ++l)
+            for (int rep = 0; rep < (full ? 6 : 2); ++rep) v.push_back({kMachines, siege, rep, l});
+    for (int32_t gold = 0; gold < 2; ++gold)
+        for (int rep = 0; rep < (full ? 30 : 8); ++rep) v.push_back({kRetreat, gold, rep});
+    // The cases below were added by tests-combat-ai (AI-3..AI-7) after the ones above, which stay as they were.
+    // AI-3: each battle spell in a situation of its own (H3_FULL: every mastery in every situation but the plain one).
+    for (int32_t sp = 0; sp < h3::game::kHeroSpellCount && size_t(sp) < s.db.spells.size(); ++sp) {
+        if (!(s.db.spells[size_t(sp)].flags & kCombatSpellFlag)) continue;
+        if (full) {
+            for (int32_t sit = 1; sit < kSituations; ++sit)
+                for (int32_t m = 0; m < 4; ++m) v.push_back({kSpell, sp, sit, m});
+        } else {
+            v.push_back({kSpell, sp, 1 + sp % (kSituations - 1), (sp / 2) % 4});
+        }
+    }
+    // AI-4: each caster with its weak ally against a stronger enemy shooter (the ally dead before the caster acts).
+    for (int32_t c : kCasters)
+        for (int rep = 0; rep < (full ? 8 : 2); ++rep) v.push_back({kCaster, c, kDeadAllyCase + rep});
+    // AI-5: level 1 - the overwhelmed side is the defender in a town under siege (no retreat into the besieged
+    // town); level 2 - the overwhelmed attacker's player has no town (the hero still retreats, to the tavern pool).
+    for (int32_t level = 1; level <= 2; ++level)
+        for (int32_t gold = 0; gold < 2; ++gold)
+            for (int rep = 0; rep < (full ? 15 : 4); ++rep) v.push_back({kRetreat, gold, rep, level});
+    // AI-7: a shooter against a melee stack, in both orders (level 0: the shooter on the left).
+    {
+        std::vector<int32_t> shooters, melee;
+        for (int32_t t : RealCreatures()) (s.db.creatures[size_t(t)].flags & kShooterFlag ? shooters : melee).push_back(t);
+        for (size_t q = 0; q < shooters.size(); ++q)
+            for (int32_t k = 0; k < (full ? 6 : 1); ++k) {
+                const int32_t m = melee[(q * 17 + size_t(k) * 31 + 3) % melee.size()];
+                if (full || q % 2 == 0) v.push_back({kShooterDuel, shooters[q], m, 0});
+                if (full || q % 2 == 1) v.push_back({kShooterDuel, m, shooters[q], 1});
+            }
+    }
+    // AI-7: a siege of each town type at fort / citadel / castle by a computer attacker with or without a catapult
+    // and Ballistics 0..3 (b = catapult * 4 + Ballistics), the defending hero with Artillery (the arrow towers).
+    for (int32_t t = 0; t < 9; ++t)
+        for (int32_t fort = 1; fort <= 3; ++fort) {
+            if (full) {
+                for (int32_t b = 0; b < 8; ++b) v.push_back({kSiegeAi, t, b, fort});
+            } else {
+                v.push_back({kSiegeAi, t, ((t + fort) % 2) * 4 + (t + 2 * fort) % 4, fort});
+            }
+        }
+    return v;
+}
+
+// A secondary skill at a level, kept in the hero's display order.
+void SetSkill(HeroState& h, int32_t k, int32_t level) {
+    if (!h.secSkill[k] && level) h.secSkillPosition[k] = int8_t(++h.secSkillCount);
+    h.secSkill[k] = int8_t(level);
+}
+
+// A hero who knows only `spell`, with a book and the mana to cast it more than once, at `mastery` in its schools.
+void TeachOnly(const AttackStand& s, HeroState& h, int32_t spell, int32_t mastery) {
+    for (int k = 0; k < h3::game::kHeroSpellCount; ++k) h.learnedSpells[k] = h.availableSpells[k] = 0;
+    h.learnedSpells[spell] = h.availableSpells[spell] = 1;
+    h.bodyArtifacts[17] = {kSpellBook, -1};
+    h.spellPoints = 250;
+    const uint32_t school = s.db.spells[size_t(spell)].school;
+    if (school & 1) SetSkill(h, kAirMagic, mastery);
+    if (school & 2) SetSkill(h, kFireMagic, mastery);
+    if (school & 4) SetSkill(h, kWaterMagic, mastery);
+    if (school & 8) SetSkill(h, kEarthMagic, mastery);
+}
+
+// The body slot an artifact is worn in: the first slot of its position.
+int32_t BodySlotFor(const AttackStand& s, int32_t art) {
+    const int32_t pos = s.db.artifacts[size_t(art)].position;
+    for (size_t q = 0; q < s.db.artifactSlots.size() && q < 19; ++q)
+        if (s.db.artifactSlots[q].position == pos) return int32_t(q);
+    return -1;
+}
+
+// A stack's count worth about the same army value for every creature.
+int32_t BalancedCount(const AttackStand& s, int32_t type) {
+    const int32_t value = std::max<int32_t>(1, s.db.creatures[size_t(type)].aiValue);
+    return std::clamp<int32_t>(40000 / value, 1, 999);
+}
+
 }  // namespace
 
 // The start of a battle (h3/combat/battle_start), ours against the image's: combatManager::setupCombat on a random
@@ -255,11 +522,19 @@ std::string BackgroundName(int32_t code) {
 // (combatManager::main, up to 300 steps, auto-resolved after round 30, and doVictory). The combat manager, the
 // obstacles, the heroes, the globals and the RNG must match.
 // mode: 0 the random battles (Diff_CombatStart), 1 oor-battle's stream (Diff_OorBattle_HiddenBattles), 2 oor-close-siege's
-// stream (Diff_OorSiege_HiddenBattles).
+// stream (Diff_OorSiege_HiddenBattles), 3 the targeted battles of parity P4's stage 3 (Diff_CombatTargeted: TargetedCases,
+// in range, every one run to its end).
 void CombatStartRun(int mode) {
-    const bool oorOnly = mode != 0;
+    const bool oorOnly = mode == 1 || mode == 2;
+    const bool targeted = mode == 3;
     AttackStand s;
     if (!s.ok) SKIP("no game data");
+    // ORDER-DEP3b: what the battles leave in the image's resource cache is released when the run ends. The spell
+    // effects' DEFs (C10spF0.def, C10spW.def, sp08_.def and their frames) stayed there with the 16-bit palettes they
+    // got at load - this stand sets no pixel format, so all zero - and Diff_CombatSequence_Move after it drew those
+    // effects in black where a fresh process (and ours) draws the grey dots (8 cases, CombatScreen 16 after it).
+    h3::res::ResourceCache noPortCache;  // the guard's port side: this stand uses no port cache
+    cacheguard::Guard cacheGuard(noPortCache);
     aitest::ArtifactValueStand av(s.exe, s.tables);
     CHECK(av.ok);
     StartConstants k;
@@ -288,6 +563,16 @@ void CombatStartRun(int mode) {
     int32_t* mapSize = At<int32_t>(h3mtest::a::kMapSize);
     const uint32_t saved[8] = {*goSoloG,  *soundSlot,  *mouseSlot, *advSlot, *pfSlot, uint32_t(mapSize[0]),
                                uint32_t(mapSize[1]), *At<uint32_t>(kCombatSeed)};
+    // The battle results' globals (doVictory writes them): a later test whose stand does not set them (the object
+    // visits' battle stub when ours did not fight) would read this run's last retreat or surrender.
+    const uint8_t savedRetreated = *retreatedG, savedSurrendered = *surrenderedG;
+    // HD-T1: g_config's combat options (+0x3c auto creatures, auto spells, catapult, ballista, first aid tent) off, as
+    // a fresh process has them and ours assume: with g_goSolo on, auto spells hand a human side's first action to the
+    // AI's spell choice. Diff_CombatLoop's commanded battles set them (and now put them back).
+    uint8_t* combatOptions = At<uint8_t>(human_stand::hc::kConfig) + 0x3c;
+    uint8_t savedOptions[0x14];
+    std::memcpy(savedOptions, combatOptions, sizeof savedOptions);
+    std::memset(combatOptions, 0, sizeof savedOptions);
     *goSoloG = 1;
     *soundSlot = uint32_t(uintptr_t(ImageNew(0x200)));
     uint8_t* mouse = ImageNew(0x100);
@@ -340,7 +625,7 @@ void CombatStartRun(int mode) {
     for (const std::pair<ref::Addr, const void*>& st : {
              std::pair<ref::Addr, const void*>{{0x59a090, 0}, reinterpret_cast<const void*>(&OpenStub1)},  // stopAllSamples
              {{0x462f50, 0}, reinterpret_cast<const void*>(&OpenStub0)},                                   // loadIcons
-             {{0x4ec640, 0}, reinterpret_cast<const void*>(&OpenStub0)},                                   // inputManager::flush
+             {{0x4ec640, 0}, reinterpret_cast<const void*>(&OpenFlush)},                                   // inputManager::flush
              {{0x554450, 0}, reinterpret_cast<const void*>(&OpenStub0)},                                   // pauseTimeOuts
              {{0x554460, 0}, reinterpret_cast<const void*>(&OpenStub0)}})                                  // resumeTimeOuts
         if (Eng()) openPatches.push_back(std::make_unique<human_stand::EntryPatch>(st.first, st.second));
@@ -355,6 +640,8 @@ void CombatStartRun(int mode) {
     int menuRefused = 0;
     std::array<int, 7> menuRan{};
     Counter start, startRng, globals, loopWorld, loopRng;
+    int inRangeRefused = 0, inRangeRan = 0;  // parity P4: the in-range battles (a refusal is a failure)
+    int humanRuns = 0;  // parity P4: in-range quick combats of a human side run to their end
     int refused = 0, loopRefused = 0, sieges[4] = {}, towerMines = 0, boats = 0, large = 0, obstacles = 0;
     int tactics = 0, surroundedN = 0, grouped = 0, onBoatsN = 0, underground = 0, mineGround = 0, beach = 0;
     int magic = 0, garrison = 0, machines = 0, deployed = 0, ran = 0, ranTactics = 0, ended = 0, autoResolved = 0, steps = 0;
@@ -365,7 +652,37 @@ void CombatStartRun(int mode) {
     // oor-close-siege (mode 2): a town whose type byte is outside 0..8 (a hacked map or save): a fort with static wall
     // rows (OorRead::Runs; their battles run to the end), any such type without a fort (town::getNativeTerrain's words
     // around the table), and the other rows (ours refuses: where the original faults or reads run-time memory).
-    const int baseCases = oorOnly ? 0 : test::Cases(2400), oorCases = oorOnly ? test::Cases(mode == 2 ? 480 : 960) : 0;
+    const std::vector<Target> targets = targeted ? TargetedCases(s) : std::vector<Target>{};
+    const int baseCases = oorOnly ? 0 : targeted ? int(targets.size()) : test::Cases(2400);
+    const int oorCases = oorOnly ? test::Cases(mode == 2 ? 480 : 960) : 0;
+    // mode 3: per kind the battles set up, run and ended; the creatures, the spells tried and cast.
+    std::array<int, kTargetKinds> targetRan{}, targetEnded{}, targetSetups{};
+    std::array<int, kMoraleExtras> moraleExtras{};
+    // G-4: the image's morale and luck events (the targeted run only).
+    std::vector<std::unique_ptr<CallSiteTraps>> eventTraps;
+    g_goodMorale = g_badMorale = g_lucky = 0;
+    if (targeted) {
+        eventTraps.push_back(std::make_unique<CallSiteTraps>(kGoodMoraleFn, reinterpret_cast<const void*>(&GoodMoraleTrap)));
+        eventTraps.push_back(std::make_unique<CallSiteTraps>(kBadMoraleFn, reinterpret_cast<const void*>(&BadMoraleTrap)));
+        eventTraps.push_back(
+            std::make_unique<CallSiteTraps>(kAttackerBonus, reinterpret_cast<const void*>(&AttackerBonusTrap)));
+        std::printf("  morale and luck traps: call sites %zu / %zu / %zu\n", eventTraps[0]->Sites(),
+                    eventTraps[1]->Sites(), eventTraps[2]->Sites());
+    }
+    std::set<int32_t> duelTypes, spellsCast, spellsTried;
+    int targetCasts = 0;
+    // AI-3..AI-7 (tests-combat-ai): the AI's actions counted per step of the targeted battles.
+    std::array<int, kSituations> situationCasts{}, situationRan{};
+    std::map<int32_t, int> casterCasts;
+    int deadAllyFirstTurns = 0, aiWaits = 0, aiRetreats = 0, aiSurrenders = 0, catapultShots = 0, catapultHits = 0;
+    int tentHeals = 0, ballistaShots = 0, shooterMelee = 0, shooterShots = 0;
+    std::set<int32_t> towersShot;  // the arrow towers' stack indexes that shot
+    int retreatLevels[3] = {};      // AI-5: battles ended per variant
+    int comboEnded = 0, partEnded = 0, skillBoth = 0;                       // G-1
+    int groundUnder = 0, groundBoat = 0;                                    // G-2
+    std::set<std::string> groundBackgrounds;
+    std::set<std::pair<int32_t, int32_t>> siegeTypeFort;                    // G-3
+    int siegeHero[2] = {}, siegeCatapult[2] = {};
     std::vector<int8_t> runsTypes;
     for (int t = -128; t < 128; ++t) {
         const OorSiegeRow& row = k.oorSiege[size_t(t + 128)];
@@ -394,7 +711,8 @@ void CombatStartRun(int mode) {
         // The map around the battle.
         h3::map::MapBody m;
         m.size = kMapSize;
-        m.underground = uint8_t(r() % 3 == 0);
+        const bool groundCase = targeted && targets[size_t(it)].kind == kGround;  // G-2: a map with two levels
+        m.underground = uint8_t(r() % 3 == 0 || groundCase);
         const int levels = m.underground ? 2 : 1;
         m.cells.resize(size_t(levels * kMapSize * kMapSize));
         std::vector<MineInfo> mines(4);
@@ -424,7 +742,10 @@ void CombatStartRun(int mode) {
         Put32(g + kMines + 4, uint32_t(uintptr_t(imageMines.data())));
         Put32(g + kMines + 8, uint32_t(uintptr_t(imageMines.data() + mines.size() * 0x40)));
         Put32(g + kMines + 12, uint32_t(uintptr_t(imageMines.data() + mines.size() * 0x40)));
-        const int32_t px = int32_t(r() % kMapSize), py = int32_t(r() % kMapSize), pz = int32_t(r() % levels);
+        const int32_t px = int32_t(r() % kMapSize), py = int32_t(r() % kMapSize), drawnZ = int32_t(r() % levels);
+        const int32_t pz = groundCase ? int32_t(targets[size_t(it)].level < 2 &&
+                                                (targets[size_t(it)].a + targets[size_t(it)].b + 1) % 3 == 0)
+                                      : drawnZ;
         if (oor && mode == 1) {  // the battle's cell: cursed ground (its drawn template 0x15), no beach, not a mine
             const size_t q = (size_t(pz) * kMapSize + size_t(py)) * kMapSize + size_t(px);
             h3::map::MapCell& cell = m.cells[q];
@@ -436,6 +757,35 @@ void CombatStartRun(int mode) {
                       uint8_t(0));
             draws[q].clear();
             ToImageCell(cell, imageCells.data() + q * 0x26, draws[q]);
+        }
+        const Target tg = targeted ? targets[size_t(it)] : Target{};
+        // AI-3: a spell's special-ground situation takes G-2's cell: a terrain 0..7, one of the special grounds 0..8,
+        // no beach.
+        const bool spellGround = targeted && tg.kind == kSpell && tg.b == kSitGround;
+        const Target gt = spellGround ? Target{kGround, tg.a % 8, (tg.a + tg.level) % 9, 0} : tg;
+        if (targeted && (tg.kind == kGround || spellGround)) {  // the battle's cell: the terrain, one drawn ground (or none), the beach
+            const size_t q = (size_t(pz) * kMapSize + size_t(py)) * kMapSize + size_t(px);
+            h3::map::MapCell& cell = m.cells[q];
+            cell.objectType = 0;
+            cell.terrain = uint8_t(gt.a);
+            cell.flags = uint16_t((cell.flags & ~0x1200) | (gt.level == 1 ? 0x200 : 0));  // 2..4: G-2's plain cases
+            cell.draws.clear();
+            if (gt.b < int32_t(kGroundCount)) cell.draws.push_back({uint16_t(gt.b), 0, 0});
+            std::fill(imageCells.begin() + std::ptrdiff_t(q * 0x26), imageCells.begin() + std::ptrdiff_t(q * 0x26 + 0x26),
+                      uint8_t(0));
+            draws[q].clear();
+            ToImageCell(cell, imageCells.data() + q * 0x26, draws[q]);
+            if (gt.level >= 2) {  // G-2's plain cases: the cells around of one kind
+                constexpr int32_t kAround[3] = {0x77, 0x86, 0x87};  // dead vegetation, a mountain, an oak tree
+                for (size_t o = 0; o < m.cells.size(); ++o) {
+                    if (o == q) continue;
+                    m.cells[o].objectType = kAround[gt.level - 2];
+                    std::fill(imageCells.begin() + std::ptrdiff_t(o * 0x26),
+                              imageCells.begin() + std::ptrdiff_t(o * 0x26 + 0x26), uint8_t(0));
+                    draws[o].clear();
+                    ToImageCell(m.cells[o], imageCells.data() + o * 0x26, draws[o]);
+                }
+            }
         }
         const std::vector<HeroState> noHeroes;
         const std::optional<BattleSite> site = SiteAt(m, objects, noHeroes, &mines, kMapSize, kMapSize, px, py, pz);
@@ -456,8 +806,13 @@ void CombatStartRun(int mode) {
         b.field.hidden = true;
         // The heroes, their owner and the players.
         const int8_t owner = int8_t(r() % 8);
+        // Parity P4: one battle in two of the random ones is in range - heroes and armies as an ordinary game holds
+        // them (its own stream: the others' sequences stay). A refusal of ours in such a battle is a failure.
+        std::mt19937 inR(uint32_t(it) * 0x9e3779b9u + 0x4e4u);
+        const bool inRange = targeted || (!oor && mode == 0 && inR() % 2 == 0);
         for (int q = 0; q < 2; ++q) {
             HeroState& h = w.heroes[q];
+            if (inRange) MakeHeroInRange(inR, s, h);
             h.owner = owner;
             h.flags = r() % 6 == 0 ? 0x40000u : 0u;
             h.unk48 = uint8_t(r() % 4);  // the formation (bit 0 tight, bit 1 tactics placement)
@@ -482,10 +837,100 @@ void CombatStartRun(int mode) {
         }
         w.hasHero[0] = true;
         w.hasHero[1] = r() % 3 != 0;
-        const int32_t pickedRight = r() % 4 ? int32_t(owner) : -1;
+        // Parity P4: the stack slots' Faerie Dragon spell (army +0x4e0) as a game leaves it. army::init does not set it;
+        // only setNextArmy's chooseFaerieDragonSpell writes it on a dragon's turn, so a slot holds 0 or a spell of the
+        // dragons' table from an earlier battle. considerTeleport's chooseMeleeAction reads it for a dragon that has
+        // not acted yet (getFaerieDragonSpellValue: akSpellTraits[spell] on the elemental grounds); RandomWorld's raw
+        // bytes there are the out-of-range battles' (its own stream: the others' sequences stay).
+        if (inRange) {
+            static const int32_t kLeftDragonSpells[] = {0, 22, 23, 21, 15, 16, 19, 24, 25};
+            std::mt19937 fr(uint32_t(it) * 0x3c6ef372u + 0x4e0u);
+            for (int sd = 0; sd < 2; ++sd)
+                for (BattleStack& st : b.stacks[size_t(sd)]) st.faerieDragonSpell = kLeftDragonSpells[fr() % 9];
+        }
+        if (targeted) {
+            HeroState& h0 = w.heroes[0];
+            HeroState& h1 = w.heroes[1];
+            std::mt19937 tr(uint32_t(it) * 0x2545f491u + 77u);  // the target's own stream
+            if (tg.kind == kSpell) {
+                TeachOnly(s, h0, tg.a, tg.level);
+                if (tg.b == kSitSiege) w.hasHero[1] = true;
+                if (w.hasHero[1] && tr() % 2) {  // the other hero casts one random combat spell
+                    int32_t other = int32_t(tr() % h3::game::kHeroSpellCount);
+                    while (!(s.db.spells[size_t(other)].flags & kCombatSpellFlag))
+                        other = (other + 1) % h3::game::kHeroSpellCount;
+                    TeachOnly(s, h1, other, int32_t(tr() % 4));
+                }
+            } else if (tg.kind == kSkill) {
+                SetSkill(h0, tg.a, tg.level);
+                if ((tg.a + tg.level + tg.b) % 2) SetSkill(h1, tg.a, 1 + int32_t(tr() % 3));
+            } else if (tg.kind == kArtifact) {
+                const int32_t slot = BodySlotFor(s, tg.a);
+                if (slot >= 0) h0.bodyArtifacts[size_t(slot)] = {tg.a, -1};
+                h0.bodyArtifacts[17] = {kSpellBook, -1};  // the spell-granting ones need a book
+            } else if (tg.kind == kSpecialty) {
+                h0.id = tg.a;
+                h0.heroClass = s.db.heroes[size_t(tg.a)].heroClass;
+                const h3::game::HeroSpecialty& sp = s.db.heroSpecialties[size_t(tg.a)];
+                if (sp.type == kSpellSpecialty && sp.bonusId >= 0 && sp.bonusId < h3::game::kHeroSpellCount &&
+                    (s.db.spells[size_t(sp.bonusId)].flags & kCombatSpellFlag))
+                    TeachOnly(s, h0, sp.bonusId, int32_t(1 + tr() % 3));
+            } else if (tg.kind == kMoraleLuck) {
+                h0.moraleBonus = int8_t(tg.a);
+                h0.luckBonus = int8_t(tg.b);
+                h1.moraleBonus = int8_t(-tg.a);
+                h1.luckBonus = int8_t(-tg.b);
+                const MoraleExtra extra = MoraleExtraOf(tg.a, tg.b);
+                const int32_t art = extra == kExtraOppression ? kSpiritOfOppression : extra == kExtraHourglass ? kHourglass : -1;
+                if (art >= 0) {
+                    const int32_t slot = BodySlotFor(s, art);
+                    if (slot >= 0) h1.bodyArtifacts[size_t(slot)] = {art, -1};
+                    w.hasHero[1] = true;
+                }
+                if (extra == kExtraMachine) h0.bodyArtifacts[13] = {4, -1};  // the ballista (slot 13: artifact 4)
+            }
+            if (tg.kind == kMachines) {
+                for (int slot = 13; slot <= 16; ++slot) h0.bodyArtifacts[size_t(slot)] = {MachineArtifact(slot), -1};
+                for (int32_t k : {kArtillery, kFirstAid, kBallistics}) SetSkill(h0, k, tg.level);
+            }
+            if (tg.kind == kRetreat) w.hasHero[1] = tr() % 2 != 0;
+            if (tg.kind == kRetreat && tg.level == 1) w.hasHero[1] = true;  // AI-5: the besieged defender's hero
+            if (tg.kind == kSiegeAi) {  // AI-7: the attacker's catapult and Ballistics, the defender's Artillery
+                for (int slot = 13; slot <= 16; ++slot) h0.bodyArtifacts[size_t(slot)] = {-1, -1};
+                if (tg.b / 4) h0.bodyArtifacts[16] = {MachineArtifact(16), -1};
+                SetSkill(h0, kBallistics, tg.b % 4);
+                w.hasHero[1] = true;
+                SetSkill(h1, kArtillery, 1 + int32_t(tr() % 3));
+            }
+            if (tg.kind == kSiege) {  // G-3: the four pairs over the town types and fort levels
+                w.hasHero[1] = (tg.a + tg.level) % 2 != 0;
+                h0.bodyArtifacts[16] = {(tg.a / 2 + tg.level) % 2 ? MachineArtifact(16) : -1, -1};
+            }
+            if (tg.kind == kGround && tg.level < 2 && (tg.a + tg.b) % 3 == 0) {
+                h0.flags |= 0x40000u;  // G-2: on a boat
+                // G-2: with no drawn ground the defender is a hero on a boat too (getBackgroundName's CmBkBoat: both
+                // heroes in boats). It came from h1's random flags only: the H3_FULL case set drew none that ended.
+                if (tg.b == int32_t(kGroundCount)) {
+                    w.hasHero[1] = true;
+                    h1.flags |= 0x40000u;
+                }
+            }
+            if (tg.kind == kGround && tg.level >= 2) h0.flags = h1.flags = 0;  // G-2's plain cases: no boat
+            if (tg.kind != kTactics && tg.kind != kSkill) h0.secSkill[kTacticsSkill] = h1.secSkill[kTacticsSkill] = 0;
+            if (tg.kind == kTactics) {
+                SetSkill(h0, kTacticsSkill, tg.a);
+                SetSkill(h1, kTacticsSkill, tg.b);
+                w.hasHero[1] = true;
+            }
+        }
+        int32_t pickedRight = r() % 4 ? int32_t(owner) : -1;
+        // Parity P4: the right player of an in-range battle with a defending hero is the hero's owner (setupCombat's
+        // caller passes it; only monsters fight for no player). With -1 a surrender paid game->players[-1]'s gold
+        // (Diff_CombatTargeted under H3_FULL: ours refused the write before the players' array).
+        if (inRange && w.hasHero[1]) pickedRight = int32_t(w.heroes[1].owner);
         // Coverage round 28: one network open in two (it % 12 == 10) is a visible one - the defender's hero belongs to
         // the next player, both players human, the attacker's quick-combat word on and the defender's off.
-        const bool visibleNet = Eng() && it % 12 == 10 && pickedRight >= 0 && !oor;
+        const bool visibleNet = Eng() && it % 12 == 10 && pickedRight >= 0 && !oor && !targeted;
         const int32_t rightPlayer = visibleNet ? int32_t((owner + 1) % 8) : pickedRight;
         StartInputs in;
         in.start = &k;
@@ -502,10 +947,122 @@ void CombatStartRun(int mode) {
                 in.groupTypes[size_t(sd)][size_t(q)] = r() % 3 ? int32_t(r() % 145) : -1;
                 in.groupCounts[size_t(sd)][size_t(q)] = int32_t(1 + r() % (r() % 4 ? 30 : 500));
             }
+        if (inRange)  // the four unused rows (122, 124, 126, 128) are no army's
+            for (int sd = 0; sd < 2; ++sd)
+                for (int q = 0; q < 7; ++q)
+                    if (in.groupTypes[size_t(sd)][size_t(q)] >= 0)
+                        in.groupTypes[size_t(sd)][size_t(q)] = RealCreature(uint32_t(in.groupTypes[size_t(sd)][size_t(q)]) * 2654435761u);
+        if (targeted) {
+            std::mt19937 ta(uint32_t(it) * 0x6a09e667u + 5u);
+            if (tg.kind == kDuel) {  // one stack against one stack, of about the same value
+                for (int sd = 0; sd < 2; ++sd)
+                    for (int q = 0; q < 7; ++q) in.groupTypes[size_t(sd)][size_t(q)] = -1;
+                const int32_t types[2] = {tg.a, tg.b};
+                for (int sd = 0; sd < 2; ++sd) {
+                    const size_t q = ta() % 7;
+                    in.groupTypes[size_t(sd)][q] = types[sd];
+                    in.groupCounts[size_t(sd)][q] = BalancedCount(s, types[sd]);
+                }
+            }
+            if (tg.kind == kCaster) {  // the caster, a weak ally to fall (to raise), two more; the enemy's three stacks
+                for (int sd = 0; sd < 2; ++sd)
+                    for (int q = 0; q < 7; ++q) in.groupTypes[size_t(sd)][size_t(q)] = -1;
+                in.groupTypes[0][0] = tg.a;
+                in.groupCounts[0][0] = BalancedCount(s, tg.a) / 2 + 1;
+                in.groupTypes[0][1] = RealCreature(ta());
+                in.groupCounts[0][1] = 1 + int32_t(ta() % 3);
+                in.groupTypes[0][2] = RealCreature(ta());
+                in.groupCounts[0][2] = BalancedCount(s, in.groupTypes[0][2]) / 3 + 1;
+                for (int q = 0; q < 3; ++q) {
+                    in.groupTypes[1][size_t(q * 2)] = RealCreature(ta());
+                    in.groupCounts[1][size_t(q * 2)] = BalancedCount(s, in.groupTypes[1][size_t(q * 2)]) / 2 + 1;
+                }
+            }
+            if (tg.kind == kRetreat) {  // an overwhelmed hero: a small army against ten times its value
+                const int weak = tg.level == 1 ? 1 : 0;  // AI-5 level 1: the besieged defender is the weak side
+                for (int sd = 0; sd < 2; ++sd)
+                    for (int q = 0; q < 7; ++q) {
+                        int32_t& t = in.groupTypes[size_t(sd)][size_t(q)];
+                        if (t < 0) continue;
+                        in.groupCounts[size_t(sd)][size_t(q)] =
+                            std::max<int32_t>(1, BalancedCount(s, t) * (sd == weak ? 1 : 10) / 8);
+                    }
+            }
+            if (tg.kind == kCaster && tg.b >= kDeadAllyCase) {  // AI-4: a strong, fast enemy shooter
+                static const int32_t kFastShooters[] = {137, 41, 35, 19, 89, 3};
+                const int32_t t = kFastShooters[ta() % (sizeof kFastShooters / sizeof kFastShooters[0])];
+                in.groupTypes[1][0] = t;
+                in.groupCounts[1][0] = BalancedCount(s, t) * 2;
+                in.groupCounts[0][1] = 1;
+            }
+            if (tg.kind == kShooterDuel) {  // AI-7: one stack each, the shooter's side by `level`
+                for (int sd = 0; sd < 2; ++sd)
+                    for (int q = 0; q < 7; ++q) in.groupTypes[size_t(sd)][size_t(q)] = -1;
+                const int32_t types[2] = {tg.a, tg.b};
+                for (int sd = 0; sd < 2; ++sd) {
+                    const size_t q = ta() % 7;
+                    in.groupTypes[size_t(sd)][q] = types[sd];
+                    in.groupCounts[size_t(sd)][q] = BalancedCount(s, types[sd]);
+                }
+            }
+            if (tg.kind == kSpell && tg.b > kSitPlain) {  // AI-3: the spell's situation
+                if (tg.b == kSitUndead || tg.b == kSitImmune) {
+                    const int32_t* list = tg.b == kSitUndead ? kUndeadTypes : kImmuneTypes;
+                    const size_t n = tg.b == kSitUndead ? sizeof kUndeadTypes / 4 : sizeof kImmuneTypes / 4;
+                    for (int q = 0; q < 7; ++q)
+                        if (q % 2 == 0 || in.groupTypes[1][size_t(q)] >= 0) {
+                            in.groupTypes[1][size_t(q)] = list[ta() % n];
+                            in.groupCounts[1][size_t(q)] = BalancedCount(s, in.groupTypes[1][size_t(q)]) / 3 + 1;
+                        }
+                } else if (tg.b == kSitFallen) {  // own stacks of one creature, a strong enemy shooter
+                    for (int q = 0; q < 7; ++q) {
+                        in.groupTypes[0][size_t(q)] = RealCreature(ta());
+                        in.groupCounts[0][size_t(q)] = q < 4 ? 1 : BalancedCount(s, in.groupTypes[0][size_t(q)]) / 4 + 1;
+                    }
+                    in.groupTypes[1][0] = 137;  // the Sharpshooter
+                    in.groupCounts[1][0] = BalancedCount(s, 137);
+                } else if (tg.b == kSitCrowded) {  // every slot full, an elemental of each school on the hero's side
+                    for (int sd = 0; sd < 2; ++sd)
+                        for (int q = 0; q < 7; ++q) {
+                            in.groupTypes[size_t(sd)][size_t(q)] =
+                                sd == 0 && q < 2 ? kElementals[ta() % 4] : RealCreature(ta());
+                            in.groupCounts[size_t(sd)][size_t(q)] =
+                                BalancedCount(s, in.groupTypes[size_t(sd)][size_t(q)]) / 4 + 1;
+                        }
+                }
+            }
+            if (tg.kind == kMoraleLuck) {  // G-4: the extra's creature in slot 1 of the hero's army
+                const MoraleExtra extra = MoraleExtraOf(tg.a, tg.b);
+                const int32_t t = extra == kExtraUndead ? kSkeleton : extra == kExtraElemental ? kAirElemental :
+                                  extra == kExtraAngel ? kAngel : extra == kExtraHalfling ? kHalfling : -1;
+                if (t >= 0) {
+                    in.groupTypes[0][1] = t;
+                    in.groupCounts[0][1] = BalancedCount(s, t);
+                }
+                ++moraleExtras[size_t(extra)];
+            }
+            if (tg.kind == kSpecialty) {  // the specialty's creature in the hero's army
+                const h3::game::HeroSpecialty& sp = s.db.heroSpecialties[size_t(tg.a)];
+                if ((sp.type == kCreatureSpecialty || sp.type == kStaticCreatureSpecialty) && sp.bonusId >= 0 &&
+                    sp.bonusId < 145) {
+                    in.groupTypes[0][0] = sp.bonusId;
+                    in.groupCounts[0][0] = BalancedCount(s, sp.bonusId);
+                }
+            }
+            bool any[2] = {};
+            for (int sd = 0; sd < 2; ++sd)
+                for (int q = 0; q < 7; ++q) any[sd] = any[sd] || in.groupTypes[size_t(sd)][size_t(q)] >= 0;
+            for (int sd = 0; sd < 2; ++sd)
+                if (!any[sd]) {
+                    in.groupTypes[size_t(sd)][3] = RealCreature(ta());
+                    in.groupCounts[size_t(sd)][3] = BalancedCount(s, in.groupTypes[size_t(sd)][3]);
+                }
+            ++targetSetups[tg.kind];
+        }
         // oor-hero-names (a stream of its own): one visible network open in two has wraiths in every slot and heroes
         // with mana, so the first turn drains the other hero's mana and the log names it. RandomHero's names are
         // random bytes: most have no NUL in their 13 bytes and the image's sprintf runs on into the class field.
-        static std::mt19937 drainR(0xd4a1u);
+        static test::Stream drainR(0xd4a1u);
         if (visibleNet && drainR() % 2 == 0) {
             for (int sd = 0; sd < 2; ++sd)
                 for (int q = 0; q < 7; ++q)
@@ -538,7 +1095,10 @@ void CombatStartRun(int mode) {
         }
         const int defending = int(r() % kTownCount);
         StartTown town;
-        const bool hasTown = r() % 3 == 0 || mode == 2;
+        const bool hasTown = targeted ? (tg.kind == kSiege || (tg.kind == kMachines && tg.a) || tg.kind == kSiegeAi ||
+                                         (tg.kind == kSpell && tg.b == kSitSiege) ||
+                                         (tg.kind == kRetreat && tg.level == 1))
+                                      : (r() % 3 == 0 || mode == 2);
         uint8_t* imageTown = towns + defending * ca::kPlayerSize;
         uint32_t townFortPick = 4;  // mode 2: the fort its type is drawn with
         if (mode == 2) {
@@ -554,6 +1114,17 @@ void CombatStartRun(int mode) {
             }
             towns[defending * ca::kPlayerSize + 4] = uint8_t(int8_t(type));
         }
+        if (targeted && tg.kind == kSiege) {
+            towns[defending * ca::kPlayerSize + 4] = uint8_t(tg.a);
+            townFortPick = uint32_t(tg.level);
+        }
+        if (targeted && tg.kind == kMachines && tg.a) townFortPick = uint32_t(1 + tg.b % 3);
+        if (targeted && tg.kind == kSiegeAi) {
+            towns[defending * ca::kPlayerSize + 4] = uint8_t(tg.a);
+            townFortPick = uint32_t(tg.level);
+        }
+        if (targeted && ((tg.kind == kSpell && tg.b == kSitSiege) || (tg.kind == kRetreat && tg.level == 1)))
+            townFortPick = uint32_t(1 + (tg.a + tg.level) % 3);
         if (hasTown) {
             town.type = int8_t(towns[defending * ca::kPlayerSize + 4]);
             uint32_t fort = r() % 4;  // none, fort, citadel, castle
@@ -573,21 +1144,32 @@ void CombatStartRun(int mode) {
         rw.playerId = 0;
         rw.defendingBuilt = full[defending];
         // human players (the tight formation; their stacks fight automatically)
-        const bool humans = (r() % 4 == 0 || visibleNet) && !oor;
+        const bool humanDraw = r() % 4 == 0;
+        const bool humans = targeted ? ((tg.kind == kDuel || tg.kind == kRetreat || tg.kind == kCaster) && it % 2 == 1)
+                                     : (humanDraw || visibleNet) && !oor;
         for (int p = 0; p < 8; ++p) {
             uint8_t* pe = g + ca::kPlayers + p * ca::kPlayerSize;
             pe[1] = 0;
             pe[0xe2] = uint8_t(humans && (p == owner || (visibleNet && p == rightPlayer)));
             pe[0xe1] = uint8_t(r() % 2);
             in.players[size_t(p)].human = pe[0xe2];
+            // Parity P4: an in-range battle of a human side runs to its end; its human is not the local one
+            // (doVictory's results window is another test's).
+            if (humans && inRange && !visibleNet) pe[0xe1] = 0;
             in.players[size_t(p)].localHuman = uint8_t(pe[0xe2] && pe[0xe1]);
-            const int n = p == owner ? int(1 + r() % 3) : int(r() % 4);
-            pe[0x3e] = uint8_t(n);
+            const int drawn = p == owner ? int(1 + r() % 3) : int(r() % 4);
             // The battle's player has no empty town entry: player::hasGivenArtifact (Angelic Alliance) would read a
             // null town.
-            for (int t = 0; t < n; ++t)
+            for (int t = 0; t < drawn; ++t)
                 pe[0x40 + t] = uint8_t(r() % 40 == 0 && p != owner ? -1 : int(r() % kTownCount));
+            // AI-5 level 2: the overwhelmed attacker's player has no town (the entries drawn as before).
+            const int n = targeted && tg.kind == kRetreat && tg.level == 2 && p == owner ? 0 : drawn;
+            pe[0x3e] = uint8_t(n);
             Put32(pe + 0xb4, uint32_t(r() % 3 ? r() % 200000 : r() % 20000));
+            if (targeted && tg.kind == kRetreat && tg.level != 1 && p == owner) Put32(pe + 0xb4, tg.a ? 1000000u : 0u);
+            // AI-5 level 1: the besieged defender's player pays a surrender.
+            if (targeted && tg.kind == kRetreat && tg.level == 1 && p == rightPlayer)
+                Put32(pe + 0xb4, tg.a ? 1000000u : 0u);
             if (p == owner) {
                 rw.gold = int32_t(U32At(pe + 0xb4));
                 for (int t = 0; t < n; ++t) {
@@ -708,6 +1290,18 @@ void CombatStartRun(int mode) {
         // our open it holds what the image's network open below gets.
         *At<uint32_t>(ca::kNetwork) = Eng() && it % 6 == 4 && rightPlayer >= 0 ? 1u : 0u;
 #endif
+        // L2A-G2-3: the battles the image's whole open runs (realOpen below) get the view in a quick combat too, as
+        // the game's host gives it one: open's inputManager::flush is counted on both sides.
+        const bool countFlushes = Eng() && it % 3 == 1;
+        if (set && countFlushes && !ours.b.view) {
+            openView.db = &s.db;
+            openView.battle = &ours.b;
+            ours.b.view = &openView;
+        }
+        // SoD_SP's CombatObstacles: numbers drawn between the setup and the open (both sides alike) count only without it.
+        const int strayDraws = Eng() ? it % 5 : 0;
+        for (int k = 0; k < strayDraws; ++k) rng.Range(1, 100);
+        h3::refusal::Clear();
         if (set) opened = OpenBattle(ours.b, ourIn, loop, c, rng, globalsOurs, &trace);
 #ifdef H3_HD_STAND
         *At<uint32_t>(ca::kNetwork) = 0;
@@ -733,6 +1327,11 @@ void CombatStartRun(int mode) {
                 townFaults += read == OorRead::Faults;
                 townUnknown += read == OorRead::Unknown;
             }
+        }
+        if (!opened && inRange && set) {
+            ++inRangeRefused;
+            start.Check(false, "in-range battle it " + Str(it) + ": ours refused the open at stage " + Str(trace.stage) +
+                                   " (" + h3::refusal::FirstText() + ")");
         }
         if (!opened) {
             ++refused;
@@ -762,6 +1361,7 @@ void CombatStartRun(int mode) {
             pl[0x3e] = savedCounts[p][1];
         }
         const bool realOpen = Eng() && it % 3 == 1;
+        for (int k = 0; k < strayDraws; ++k) ref::CallFast<int32_t>(ref::Addr{0x50c7c0, 0}, 1, 100);
         if (realOpen) {
             const bool net = it % 6 == 4 && rightPlayer >= 0;
             const std::vector<uint8_t> preOpen = Snapshot(s);
@@ -812,7 +1412,11 @@ void CombatStartRun(int mode) {
                     visibleStubs.push_back(std::make_unique<human_stand::EntryPatch>(st.first, st.second));
                 g_visibleTrace.clear();
             }
+            g_openFlushes = 0;
             const int32_t result = ref::CallThis<int32_t>(kOpen, Vp(s.cm), int32_t(0x77));
+            // (the visible network open: human_stand::Patches stubs the input manager itself, not counted)
+            if (!visibleNet && g_openFlushes != openView.flushes)
+                od0 += "inputFlush " + Str(g_openFlushes) + "/" + Str(openView.flushes) + " ";
             visibleStubs.clear();
             visiblePatches.reset();
             Put32(rightWord, savedRightWord);
@@ -897,7 +1501,9 @@ void CombatStartRun(int mode) {
                         break;
                     }
             // A visible open restores the option before its fade in and clears the pointer's no-change flag.
-            if (*mouseHexOption != (oursShown ? 1u : 0u) || globalsOurs.mouseHexCleared == oursShown)
+            // HD.UI.CombatMgr.CursorShadowAlwaysOn: a hidden open leaves it alone too.
+            const bool hexKept = oursShown || h3::mod::Current().hd.cursorShadowAlwaysOn;
+            if (*mouseHexOption != (hexKept ? 1u : 0u) || globalsOurs.mouseHexCleared == hexKept)
                 od += "mouseHexOption ";
             if (U32At(mouse + 0x38) != (oursShown ? 0u : 1u)) od += "noChangePointer ";
             if (*At<int32_t>(ref::Addr{0x698a68, 0}) != globalsOurs.combatActive) od += "combatActive ";
@@ -1054,7 +1660,7 @@ void CombatStartRun(int mode) {
         // of either side, placeAllObstacles GOG 0x466a70 (combat::PlaceAllObstacles), the empty arm - on a part of the
         // battles that do not run to their end; then the whole battle and the obstacles compared again. Its own random
         // stream (the main one stays as it was).
-        if (Gog() && d.empty() && SameRng(rng) && (it % 3 != 0 || humans) && menuR() % 2 == 0) {
+        if (Gog() && !targeted && d.empty() && SameRng(rng) && (it % 3 != 0 || humans) && menuR() % 2 == 0) {
             static const int32_t kCombatIds[] = {0xb798, 0xb799, 0xb79a, 0xb79b, 0xb79c, 0xb79d, 0xb79d, 0xb79d, 0xb79e};
             const int32_t id = kCombatIds[menuR() % (sizeof kCombatIds / sizeof kCombatIds[0])];
             uint8_t* cheater = s.Game() + 0x1f69c;
@@ -1112,7 +1718,7 @@ void CombatStartRun(int mode) {
                 int imgResult = -1;
                 {
                     human_stand::EntryPatch draw(ref::Addr{0x493fc0, 0}, reinterpret_cast<const void*>(&MenuDrawFrame));
-                    imgResult = ref::CallFast<int>(0x4f4350u, id);
+                    imgResult = ref::CallFast<int>(ref::Addr{0x4f49e0, 0} /* GOG 0x4f4350 */, id);
                 }
                 ref::HookImport("USER32.dll", "CheckMenuItem",
                                 reinterpret_cast<const void*>(GetProcAddress(GetModuleHandleA("user32.dll"), "CheckMenuItem")));
@@ -1159,13 +1765,24 @@ void CombatStartRun(int mode) {
         for (int sd = 0; sd < 2; ++sd)
             for (int32_t q = 0; q < ours.b.stackCount[size_t(sd)]; ++q)
                 machines += (ours.b.stacks[size_t(sd)][size_t(q)].info.flags & kSiegeWeapon) != 0;
-        // A part of the battles runs to its end.
-        if (!d.empty() || (it % 3 != 0 && !oor) || humans) {
+        // A part of the battles runs to its end. Parity P4: the in-range ones with a human side too - a quick combat
+        // of a human (the computer plays every stack: isComputerAction of a quick combat).
+        if (!d.empty() || (it % 3 != 0 && !oor && !targeted) || (humans && (visibleNet || !inRange))) {
             ReleaseSprites(s.cm);
             continue;
         }
         ++ran;
         oorRan += oor;
+        if (targeted) {
+            ++targetRan[tg.kind];
+            if (tg.kind == kDuel) {
+                duelTypes.insert(tg.a);
+                duelTypes.insert(tg.b);
+            }
+            if (tg.kind == kSpell) spellsTried.insert(tg.a);
+        }
+        const int32_t manaBefore = ours.heroes[0].spellPoints;
+        inRangeRan += inRange;
         if (mode == 2) {
             ++townRan;
             townTypesRun.insert(town.type);
@@ -1187,10 +1804,68 @@ void CombatStartRun(int mode) {
         end.level = &lev;
         end.heroWorld = &hw;
         end.world = &lw;
-        for (int step = 0; step < 300; ++step) {
+        // lootDeadHero's giveArtifact(art, 1, 0) with the owner's branches (as h3_game passes them: CombatHostData::owned):
+        // the players' combination bits (+0xE8) and g_netLocalGamePos as the image holds them (parity P4: without
+        // them ours refused every won battle whose loser wore an artifact).
+        h3::map::NewMapPlayers owners;
+        for (int p = 0; p < 8; ++p) {
+            const uint8_t* pe = g + ca::kPlayers + p * ca::kPlayerSize;
+            owners[size_t(p)].human = pe[0xe2];
+            owners[size_t(p)].combinations = U32At(pe + 0xe8);
+        }
+        h3::map::OwnedArtifactContext owned;
+        owned.tables = &s.tables;
+        owned.world = &hw;
+        owned.players = &owners;
+        owned.localPlayer = *At<int32_t>(ref::Addr{0x69cca8, 0});  // g_netLocalGamePos
+        end.owned = &owned;
+        // Parity P4: a human side's quick combat asks the human (checkGetAIMove: the overwhelmed hero's retreat, the offer
+        // to buy the army free): the image's normalDialog answers from a script, ours the same script.
+        DialogAnswers humanAnswers;
+        std::unique_ptr<human_stand::Patches> humanPatches;
+        if (humans) {
+            std::mt19937 ra(uint32_t(it) * 0x477f10u + 3u);
+            for (int k = 0; k < 8; ++k) humanAnswers.answers.push_back(uint8_t(ra() % 2));
+            humanPatches = std::make_unique<human_stand::Patches>();
+            human_stand::Patches::Script(humanAnswers.answers);
+            loop.answers = &humanAnswers;
+            ++humanRuns;
+        }
+        constexpr int kMaxSteps = 300;
+        int stepsRun = 0;
+        bool deadAllySeen = false;  // AI-4: the caster's first turn seen
+        g_countEvents = targeted && tg.kind == kMoraleLuck;
+        for (int step = 0; step < kMaxSteps; ++step) {
+            stepsRun = step + 1;
             const std::vector<uint8_t> before = Snapshot(s);
             const uint32_t state = rng.State();
+            // AI-3..AI-7: the acting stack and the walls and wounds before the step.
+            int32_t actType = -1, actIndex = -1;
+            bool actShooter = false;
+            if (targeted && ours.b.currentMonSide >= 0 && ours.b.currentMonSide <= 1 && ours.b.currentMonIndex >= 0 &&
+                ours.b.currentMonIndex < kStacksPerSide) {
+                const BattleStack& as = ours.b.stacks[size_t(ours.b.currentMonSide)][size_t(ours.b.currentMonIndex)];
+                actType = as.type;
+                actIndex = ours.b.currentMonIndex;
+                actShooter = (as.info.flags & kShooterFlag) != 0;
+                if (tg.kind == kCaster && tg.b >= kDeadAllyCase && actType == tg.a && ours.b.currentMonSide == 0 &&
+                    !ours.b.tacticsPhase) {
+                    bool allyDead = false;
+                    for (int32_t q = 0; q < ours.b.stackCount[0] && q < kStacksPerSide; ++q) {
+                        const BattleStack& o = ours.b.stacks[0][size_t(q)];
+                        allyDead = allyDead || (q != ours.b.currentMonIndex && o.type != tg.a && o.count <= 0);
+                    }
+                    deadAllyFirstTurns += allyDead && !deadAllySeen;
+                    deadAllySeen = true;
+                }
+            }
+            int64_t wallsBefore = 0, lostBefore = 0;
+            for (int32_t wl : ours.b.wallLevel) wallsBefore += wl;
+            for (int sd = 0; sd < 2; ++sd)
+                for (int32_t q = 0; q < ours.b.stackCount[size_t(sd)] && q < kStacksPerSide; ++q)
+                    lostBefore += ours.b.stacks[size_t(sd)][size_t(q)].healthLost;
             LoopTrace tr;
+            h3::refusal::Clear();
             std::optional<LoopStep> o = CombatMain(ours.b, loop, c, rng, &tr);
             std::optional<BattleResult> finished;
             if (o && *o == LoopStep::Over) {
@@ -1200,6 +1875,11 @@ void CombatStartRun(int mode) {
             if (!o) {
                 ++loopRefused;
                 ++refusedAt[std::min(step, 2)];
+                if (inRange) {
+                    ++inRangeRefused;
+                    loopWorld.Check(false, where + " step " + Str(step) + ": ours refused an in-range battle (" +
+                                               h3::refusal::FirstText() + ")");
+                }
                 break;
             }
             ++steps;
@@ -1215,13 +1895,66 @@ void CombatStartRun(int mode) {
                             where + " step " + Str(step) + " action " + Str(tr.action) + ": " + ld);
             loopRng.Check(SameRng(rng), where + " step " + Str(step) + " rng");
             if (!ld.empty() || !SameRng(rng)) break;
+            if (targeted) {  // AI-3..AI-7: the step's action, equal on both sides
+                int64_t wallsAfter = 0, lostAfter = 0;
+                for (int32_t wl : ours.b.wallLevel) wallsAfter += wl;
+                for (int sd = 0; sd < 2; ++sd)
+                    for (int32_t q = 0; q < ours.b.stackCount[size_t(sd)] && q < kStacksPerSide; ++q)
+                        lostAfter += ours.b.stacks[size_t(sd)][size_t(q)].healthLost;
+                aiWaits += tr.action == 8;
+                aiRetreats += tr.action == 4;
+                aiSurrenders += tr.action == 5;
+                if (tr.action == 9) {
+                    ++catapultShots;
+                    catapultHits += wallsAfter < wallsBefore;
+                }
+                if (actType == kTowerType && tr.action == 7) towersShot.insert(actIndex);
+                tentHeals += actType == kTentType && tr.action == 11 && lostAfter < lostBefore;
+                ballistaShots += actType == kBallistaType && tr.action == 7;
+                if (tg.kind == kShooterDuel && actShooter) {
+                    shooterShots += tr.action == 7;
+                    shooterMelee += tr.action == 6;
+                }
+                if (tr.action == 10 && std::find(std::begin(kCasters), std::end(kCasters), actType) != std::end(kCasters))
+                    ++casterCasts[actType];
+            }
             if (finished) {
                 ++ended;
                 oorEnded += oor;
+                if (targeted) {
+                    ++targetEnded[tg.kind];
+                    if (tg.kind == kArtifact) {
+                        comboEnded += s.db.artifacts[size_t(tg.a)].comboIndex >= 0;
+                        partEnded += s.db.artifacts[size_t(tg.a)].partOfCombo >= 0;
+                    }
+                    if (tg.kind == kSkill) skillBoth += ours.heroes[1].secSkill[size_t(tg.a)] > 0 && w.hasHero[1];
+                    if (tg.kind == kGround) {
+                        groundUnder += pz > 0;
+                        groundBoat += (w.heroes[0].flags & 0x40000u) != 0;
+                        groundBackgrounds.insert(BackgroundName(ours.b.background));
+                    }
+                    if (tg.kind == kSiege) {
+                        siegeTypeFort.insert({tg.a, tg.level});
+                        ++siegeHero[w.hasHero[1] ? 1 : 0];
+                        ++siegeCatapult[w.heroes[0].bodyArtifacts[16].id == MachineArtifact(16) ? 1 : 0];
+                    }
+                    if (tg.kind == kSpell && ours.heroes[0].spellPoints < manaBefore) {
+                        ++targetCasts;
+                        spellsCast.insert(tg.a);
+                        if (tg.b >= 0 && tg.b < kSituations) ++situationCasts[size_t(tg.b)];
+                    }
+                    if (tg.kind == kSpell && tg.b >= 0 && tg.b < kSituations) ++situationRan[size_t(tg.b)];
+                    if (tg.kind == kRetreat && tg.level >= 0 && tg.level <= 2) ++retreatLevels[tg.level];
+                }
                 townEnded += mode == 2;
                 break;
             }
         }
+        // A targeted battle still going after the step limit, equal to the image all the way (AI-2: printed, not a
+        // failure: two stacks that cannot reach each other, or a regenerating pair, can go on for ever).
+        if (targeted && stepsRun == kMaxSteps && loopWorld.bad == 0 && loopRng.bad == 0)
+            std::printf("  note: %s target %d (a %d, b %d) still runs after %d steps, equal to the image\n",
+                        kTargetNames[tg.kind], it, tg.a, tg.b, kMaxSteps);
         autoResolved += counters.autoResolved;
         ReleaseSprites(s.cm);
     }
@@ -1240,6 +1973,9 @@ void CombatStartRun(int mode) {
     mapSize[0] = int32_t(saved[5]);
     mapSize[1] = int32_t(saved[6]);
     *At<uint32_t>(kCombatSeed) = saved[7];
+    *retreatedG = savedRetreated;
+    *surrenderedG = savedSurrendered;
+    std::memcpy(combatOptions, savedOptions, sizeof savedOptions);
     h3mtest::PurgeRefCache("walls.txt");
     std::printf("  starts %d, refused %d; sieges none %d, fort %d, citadel %d, castle %d; moat mines %d, two boats %d, "
                 "large obstacles %d, obstacles %d; tactics %d, surrounded %d, tight formation %d, on boats %d, "
@@ -1250,6 +1986,8 @@ void CombatStartRun(int mode) {
                 machines, backgrounds.size());
     std::printf("  battles run %d (%d with a tactics phase): steps %d, ended %d, auto-resolved %d, refused %d (at the first step %d, the "
                 "second %d, later %d)\n", ran, ranTactics, steps, ended, autoResolved, loopRefused, refusedAt[0], refusedAt[1], refusedAt[2]);
+    std::printf("  in range (parity P4): battles run %d (a human side's quick combat %d), refused %d\n", inRangeRan,
+                humanRuns, inRangeRefused);
     std::printf("  starts refused by stage: setup %d, the armies %d, the obstacles %d, luck and morale %d, "
                 "nextArmy %d\n",
                 refusedStage[0], refusedStage[1], refusedStage[2], refusedStage[3], refusedStage[4]);
@@ -1258,12 +1996,84 @@ void CombatStartRun(int mode) {
     std::printf("  opened by the image's whole combatManager::open %d (network games %d; visible %d, with tactics %d, "
                 "mana drains %d, their heroes' names without a NUL in 13 bytes %d)\n",
                 opened3, openedNet, visibleOpens, visibleTactics, visibleDrains, drainLongNames);
-    if (Gog() && !oorOnly) CHECK(visibleOpens > 0 && visibleTactics > 0 && visibleDrains > 0 && drainLongNames > 0);
+    if (Gog() && !oorOnly && !targeted) CHECK(visibleOpens > 0 && visibleTactics > 0 && visibleDrains > 0 && drainLongNames > 0);
     std::printf("  menu commands (GOG): no spell limit %d, kill opposing %d, kill acting %d, show hidden %d, "
                 "show blocked %d, rebuild obstacles %d, nothing %d; refused %d\n",
                 menuRan[0], menuRan[1], menuRan[2], menuRan[3], menuRan[4], menuRan[5], menuRan[6], menuRefused);
     for (const Counter* q : {&start, &startRng, &globals, &loopWorld, &loopRng, &openFields, &menuCheck})
         CHECK_EQ(q->bad, 0);
+    if (targeted) {
+        for (int k = 0; k < kTargetKinds; ++k)
+            std::printf("  targeted %s: %d set up, run %d, ended %d\n", kTargetNames[k], targetSetups[size_t(k)],
+                        targetRan[size_t(k)], targetEnded[size_t(k)]);
+        std::printf("  targeted: creatures in duels %zu, combat spells tried %zu, cast by the hero (mana spent) %zu "
+                    "(%d battles); in-range refusals %d\n", duelTypes.size(), spellsTried.size(), spellsCast.size(),
+                    targetCasts, inRangeRefused);
+        for (int k = 0; k < kTargetKinds; ++k) CHECK(targetEnded[size_t(k)] > 0);
+        CHECK(duelTypes.size() >= 141 && spellsCast.size() > 20);
+        std::printf("  targeted morale and luck (G-4): good morale %d, bad morale %d, lucky strikes %d; extras none %d, "
+                    "undead %d, elemental %d, angel %d, halfling %d, spirit of oppression %d, hourglass %d, ballista %d\n",
+                    g_goodMorale, g_badMorale, g_lucky, moraleExtras[0], moraleExtras[1], moraleExtras[2],
+                    moraleExtras[3], moraleExtras[4], moraleExtras[5], moraleExtras[6], moraleExtras[7]);
+        CHECK(g_goodMorale > 0 && g_badMorale > 0 && g_lucky > 0);
+        for (int e = 0; e < kMoraleExtras; ++e) CHECK(moraleExtras[size_t(e)] > 0);
+        std::printf("  targeted: battles against a scripted human's quick combat %d\n", humanRuns);
+        std::string sit;
+        for (int q = 0; q < kSituations; ++q)
+            sit += std::string(" ") + kSituationNames[q] + " " + Str(situationRan[size_t(q)]) + "/" +
+                   Str(situationCasts[size_t(q)]);
+        std::printf("  AI-3: spell battles ended / cast per situation:%s; battle spells %zu, cast %zu\n", sit.c_str(),
+                    spellsTried.size(), spellsCast.size());
+        std::string casts;
+        for (int32_t cst : kCasters) casts += " " + Str(cst) + ":" + Str(casterCasts[cst]);
+        std::printf("  AI-4: casts per caster:%s; the weak ally dead at the caster's first turn %d\n", casts.c_str(),
+                    deadAllyFirstTurns);
+        std::printf("  AI-5: retreats %d, surrenders %d, waits %d; retreat battles ended: attacker %d, besieged "
+                    "defender %d, townless attacker %d\n", aiRetreats, aiSurrenders, aiWaits, retreatLevels[0],
+                    retreatLevels[1], retreatLevels[2]);
+        std::printf("  AI-6: battles with a tactics phase %d\n", ranTactics);
+        std::printf("  AI-7: shooter shots %d, shooters in melee %d; catapult shots %d (hit a wall %d), arrow towers "
+                    "that shot %zu, first aid heals %d, ballista shots %d\n", shooterShots, shooterMelee, catapultShots,
+                    catapultHits, towersShot.size(), tentHeals, ballistaShots);
+        for (int32_t cst : kCasters) CHECK(cst == kEnchanter || casterCasts[cst] > 0);
+        CHECK(aiRetreats > 0 && aiSurrenders > 0 && aiWaits > 0);
+        CHECK(retreatLevels[1] > 0 && retreatLevels[2] > 0);
+        CHECK(ranTactics >= 20);
+        CHECK(shooterShots > 0 && shooterMelee > 0 && catapultHits > 0 && towersShot.size() >= 3 && tentHeals > 0 &&
+              ballistaShots > 0);
+        // Not every battle spell gets cast: the AI's own choice (41 of 60 in the first sampled run).
+        CHECK(spellsCast.size() * 3 >= spellsTried.size() * 2);
+        {
+            std::string never;
+            for (int32_t sp : spellsTried)
+                if (!spellsCast.count(sp)) never += " " + Str(sp);
+            std::printf("  AI-3: battle spells tried but never cast by the hero:%s\n", never.c_str());
+        }
+        std::printf("  G-1: ended with a combination artifact %d, with a part of one %d; a skill on both heroes %d\n",
+                    comboEnded, partEnded, skillBoth);
+        std::string names;
+        for (const std::string& n : groundBackgrounds) names += " " + n;
+        std::printf("  G-2: ended underground %d, on a boat %d; backgrounds %zu:%s\n", groundUnder, groundBoat,
+                    groundBackgrounds.size(), names.c_str());
+        std::printf("  G-3: town type and fort pairs ended %zu; defender without / with a hero %d / %d, attacker without / "
+                    "with a catapult %d / %d\n", siegeTypeFort.size(), siegeHero[0], siegeHero[1], siegeCatapult[0],
+                    siegeCatapult[1]);
+        CHECK(comboEnded > 0 && partEnded > 0 && skillBoth > 0);
+        CHECK(groundUnder > 0 && groundBoat > 0);
+        // The names getBackgroundName can choose outside a siege: the magic grounds 1..9, the terrains 0..7 (each row's
+        // three columns; water's row is empty), the boat, the deck and the beach.
+        std::set<std::string> expected = {"CmBkBoat.pcx", "CmBkDeck.pcx", "CmBkBch.pcx"};
+        for (int q = 1; q < 10; ++q) expected.insert(CString(At<uint32_t>(kMagicNames)[q]));
+        for (int q = 0; q < 8 * 3; ++q) expected.insert(CString(At<uint32_t>(kTerrainNames)[q]));
+        std::string missing;
+        for (const std::string& n : expected)
+            if (!groundBackgrounds.count(n)) missing += " " + n;
+        std::printf("  G-2: backgrounds expected %zu, missing:%s\n", expected.size(), missing.empty() ? " none" : missing.c_str());
+        CHECK(missing.empty());
+        CHECK(siegeTypeFort.size() == 27 && siegeHero[0] > 0 && siegeHero[1] > 0 && siegeCatapult[0] > 0 &&
+              siegeCatapult[1] > 0);
+        return;
+    }
     if (mode == 2) {
         std::printf("  oor-close-siege: towns of a type outside 0..8 %d (a fort %d, none %d); refused at the open where the "
                     "original faults %d, on run-time memory %d; run %d (%zu types), ended %d\n", townStarts, townFort,
@@ -1284,3 +2094,5 @@ void CombatStartRun(int mode) {
 }
 
 TEST(Diff_CombatStart) { CombatStartRun(0); }
+// The targeted combat generators (re/tasks/combat.md AI-2..AI-7, G-1..G-4); sampled again since AI-9 and AI-10.
+TEST(Diff_CombatTargeted) { CombatStartRun(3); }

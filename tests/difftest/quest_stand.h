@@ -17,7 +17,7 @@
 namespace queststand {
 
 // GOG addresses.
-constexpr uint32_t kCreateQuest = 0x573240, kOperatorNew = 0x616ed2;
+constexpr uistand::GogAddr kCreateQuest = 0x573240, kOperatorNew = 0x616ed2;
 // NewfullMap (game+0x1fb70)'s VC6 vectors (allocator, begin, end, capacity): the seer huts (0x13 each) at +0x60, the
 // quest guards (5 each) at +0x70.
 constexpr uint32_t kHuts = 0x1fbd0, kGuards = 0x1fbe0;
@@ -168,7 +168,7 @@ struct ImageSeerNames {
         Put32(vec.data() + 4, uint32_t(uintptr_t(strings.data())));
         Put32(vec.data() + 8, uint32_t(uintptr_t(strings.data() + strings.size())));
         Put32(vec.data() + 12, uint32_t(uintptr_t(strings.data() + strings.size())));
-        s.st.SetGlobal(0x69fab8, uint32_t(uintptr_t(vec.data())));
+        s.st.SetGlobal(uistand::GogAddr(0x69fab8), uint32_t(uintptr_t(vec.data())));
     }
 };
 

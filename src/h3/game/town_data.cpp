@@ -6,6 +6,7 @@ namespace h3::game {
 
 bool LoadBuildingCosts(const res::TextTable& building, BuildingCosts& out) {
     if (building.Rows() < 267) return false;
+    // Inlined here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 (building.txt is loaded by the caller, LoadTextTable, and passed in)
     BuildingCosts c;
     auto read = [&](size_t row, ResourceCost& r) {
         if (building.Columns(row) < kResourceCount) return false;

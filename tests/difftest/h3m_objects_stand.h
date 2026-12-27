@@ -2,6 +2,7 @@
 // Shared stand pieces of the .h3m object tests (diff_h3m_objects.cpp and the tests of what follows readMapObjects):
 // image addresses, image-side lists and their comparison with ours, the image state the object readers use, a game
 // object made by the game constructor, the library templates on both sides.
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "h3/mod/options.h"
 #include "difftest/h3m_stand.h"
 #include "h3/map/h3m_events.h"
 #include "h3/map/h3m_header.h"
@@ -174,6 +176,9 @@ std::string CompareLibraryIndex(const ObjectLibrary& ours, const uint8_t* fm);
 
 // Compares our header with the image's NewSMapHeader at hdr; returns an empty string or the first difference.
 std::string CompareHeader(const MapHeader& h, const uint8_t* hdr);
+// A byte of the image's NewSMapHeader that CompareHeader does not compare as a byte: the vectors, the map and the
+// strings (compared by their contents).
+bool HeaderPointerByte(size_t off);
 
 // Compares our scenario state with the image's game object g; returns an empty string or the first difference.
 std::string CompareScenario(const ScenarioState& s, const uint8_t* g, bool heroes = true);
@@ -184,5 +189,18 @@ std::string CompareEvents(const std::vector<TimedEvent>& ours, const uint8_t* fm
 // Our cells after placement against the image's NewfullMap fm: size, terrain, flags, the drawing lists in order, the
 // cell's object type, subtype and drawn object, its data, and the visibility array (pH3TileVision).
 std::string ComparePlacedCells(const MapBody& m, const uint8_t* fm);
+
+// The image's event records (a vector of pointers at `vec`), newMap's shroud records before its show-hero records: ours
+// keeps the two in lists of their own, and with HD+.MapRules a hero put into a town looks around at once, so the
+// image has them in turns (HD clears both when newMap ends: ClearNewMapRecords). The records of play keep their place.
+inline std::vector<const uint8_t*> RecordsByKind(const uint8_t* vec, uint32_t shroudVtable, size_t ofNewMap) {
+    const ImageVec v = Vec(vec, 4);
+    std::vector<const uint8_t*> out;
+    for (size_t i = 0; i < v.count; ++i) out.push_back(Ptr(v.At(i, 4)));
+    if (h3::mod::HdMapRules())
+        std::stable_partition(out.begin(), out.begin() + ptrdiff_t(std::min(ofNewMap, out.size())),
+                              [shroudVtable](const uint8_t* r) { return r && U32At(r) == shroudVtable; });
+    return out;
+}
 
 }  // namespace h3mtest

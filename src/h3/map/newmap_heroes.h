@@ -12,6 +12,7 @@
 // (mod::MarkHeroHired); the others are not.
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,8 @@ struct HeroPlacement {
                                                // statistics, the campaign (level.world), the RNG and sRand's seed
     const game::HeroWorld* world = nullptr;    // equipArtifact (map kind, build), getMobility (mines, towns, players,
                                                // difficulty), isHuman (createTownHeroes), the campaign
+    game::HeroWorld* liveWorld = nullptr;      // *world when it is writable: its players' AI type follows a hero
+                                               // list appended past the 8 slots (newMap; null: a snapshot)
     TownWorld* towns = nullptr;                // cells (body), visibility, teams (header), map size, the town vector,
                                                // the spell table, the current player
     ScenarioState* scenario = nullptr;         // hero setups (+0x301 written), biographies, heroOwner, heroMayBeHiredBy
@@ -44,6 +47,9 @@ struct HeroPlacement {
     std::array<PlayerState, kPlayerCount>* players = nullptr;  // heroCount (+0x01), heroes (+0x08)
     const std::array<int32_t, 8>* chosenHeroes = nullptr;  // createTownHeroes' argument (newMap's heroes; may be null)
     std::vector<ShowHeroRecord>* records = nullptr;
+    // newMap's list of all records in order (game+0x4e7ac's order; null: none). With the heroes' look (game::HeroLook)
+    // the shroud records come between the heroes': the looks go here, and the heroes after the first look too.
+    PlayRecordList* playRecords = nullptr;
     bool rus = false;                          // town::giveSpells' Conflux-grail branch
 };
 
@@ -53,7 +59,8 @@ struct HeroPlacement {
 // backpack emptied and refilled), gender, biography, experience (set to 0 and given with checkLevel, then checkLevel;
 // campaign 8 map 3: the experience of hero 151's level + 5) — then spell points and movement. 0 or kNotReproduced: a
 // hero id outside 0..155 or past the tables, a listed skill outside 0..27, a skill list reaching a biography string, an
-// equipped artifact id outside 0..143, or what the called functions do not reproduce (the hero is partly updated).
+// equipped artifact id outside 0..143, a scroll spell past 0..69 whose byte is not in the records (SP-24), or what
+// the called functions do not reproduce (the hero is partly updated).
 int InitializeHeroFromSetup(game::HeroState& h, int setup, HeroPlacement& c);
 
 // type_obscuring_object::obscureCell(type, id) for a hero: nothing if it is visible; otherwise it becomes visible,
@@ -82,6 +89,12 @@ int GiveTownSpells(const game::TownState& t, int hero, HeroPlacement& c);
 // row of level 0: the original reads the cell before the array), a setup hero outside 0..155 (NULL), an owner outside
 // 0..7, a ninth hero in a player's list, or what the called functions do not reproduce.
 int ProcessOnMapHeroes(HeroPlacement& c);
+
+// The heroes' look while the map is made (game::HeroLook): setVisibility around the hero for its owner, recorded into
+// `records` (null: with the towns' records). `towns` must outlive it.
+std::function<void(const game::HeroState&)> NewMapLook(const game::HeroTables* tables,
+                                                       const game::HeroLevelConstants* constants, TownWorld& towns,
+                                                       PlayRecordList* records);
 
 // game::createTownHeroes(heroes): for each player whose slot generates a hero: the town at the slot's main town
 // position, the hero (the chosen one of a human player, else getStartingHeroId of the player's town type), heroMaybe if

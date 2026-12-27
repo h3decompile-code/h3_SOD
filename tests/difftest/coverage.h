@@ -37,6 +37,11 @@ void Visit(uint32_t at);
 // writes the exe's own bytes over its earlier patch (diff_view_army's Restore through BytePatch) would otherwise run
 // those blocks unrecorded. A byte that differs from the original (a jump written there) is left alone.
 void Rearm(uint32_t at, size_t n);
+// Ends a segment of the run (h3::refusal::Clear's hook, and the end of each test): the blocks reached since the last
+// segment were compared when `refused` is false (ours noted no refusal there) - final; otherwise they are written as
+// reached but not compared, and those not compared before are armed again, so a later segment that compares them
+// counts them (the output's `compared` column; its test is then the one that compared it).
+void Segment(bool refused);
 // Writes the H3_COVERAGE file (safe to call more than once; the last call wins); quiet: no summary line.
 void Flush(bool quiet = false);
 

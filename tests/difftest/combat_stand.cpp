@@ -1,9 +1,13 @@
 // The shared stand of the hidden-battle diff tests (see combat_stand.h).
+// Case generators that outlive a call (function-level statics in the helpers below) are test::Stream / test::Tick:
+// they restart in every test and every item (map, case) from seed = f(base, test name, item index) (tests/test.h),
+// so a test's cases do not depend on the test order or on the suite runner's split, and a case reruns alone.
 #include "difftest/combat_stand.h"
 
 #include <cstdlib>
 
 #include "difftest/leak_trace.h"
+#include "difftest/rng_trace.h"
 
 namespace combat_stand {
 
@@ -25,8 +29,16 @@ uint8_t* SearchMoat() { return ImageNew(256 + 32) + 16; }
 void Seed(h3::Random& rng, uint32_t seed) {
     ref::CallCdecl<void>(ca::kSrand, seed);
     rng.Seed(seed);
+    if (TheSecondStream().seed) TheSecondStream().seed(seed);
 }
-bool SameRng(h3::Random& rng) { return ref::CallCdecl<int>(ca::kRand) == rng.Next(); }
+SecondStream& TheSecondStream() {
+    static SecondStream s;
+    return s;
+}
+bool SameRng(h3::Random& rng) {
+    const bool second = !TheSecondStream().same || TheSecondStream().same();
+    return rngtrace::SameRng(ca::kRand, rng) && second;
+}
 
 std::vector<int32_t> ReadQueue(const uint8_t* e) {
     std::vector<int32_t> v;
@@ -77,6 +89,52 @@ HeroState RandomHero(std::mt19937& r) {
     }
     std::memset(h.blockedSlots, 0, sizeof h.blockedSlots);
     return h;
+}
+
+int32_t RealCreature(uint32_t v) {
+    static const int32_t kUnused[] = {122, 124, 126, 128};
+    int32_t t = int32_t(v % 141);  // 145 rows less the four unused
+    for (int32_t u : kUnused)
+        if (t >= u) ++t;
+    return t;
+}
+
+void MakeHeroInRange(std::mt19937& rh, const AttackStand& s, HeroState& h) {
+    h.id = int32_t(uint32_t(h.id) % h3::game::kHeroCount);
+    if (size_t(h.id) < s.db.heroes.size()) h.heroClass = s.db.heroes[size_t(h.id)].heroClass;
+    h.name[sizeof h.name - 1] = 0;  // a name ends within its 13 bytes
+    h.level = int16_t(1 + rh() % 40);
+    h.secSkillCount = 0;
+    for (int k = 0; k < h3::game::kSecondarySkillCount; ++k) {
+        h.secSkill[k] = 0;
+        h.secSkillPosition[k] = 0;
+    }
+    for (int n = int(rh() % 9); n > 0; --n) {
+        const int k = int(rh() % h3::game::kSecondarySkillCount);
+        if (h.secSkill[k]) continue;
+        h.secSkill[k] = int8_t(1 + rh() % 3);
+        h.secSkillPosition[k] = int8_t(++h.secSkillCount);
+    }
+    for (int k = 0; k < 4; ++k) h.primarySkill[k] = int8_t((k >= 2 ? 1 : 0) + rh() % 30);
+    h.spellPoints = int16_t(rh() % 151);
+    for (int k = 0; k < h3::game::kHeroSpellCount; ++k) {
+        h.learnedSpells[k] = uint8_t(rh() % 3 == 0);
+        h.availableSpells[k] = h.learnedSpells[k];
+    }
+    for (int k = h3::game::kHeroSpellCount; k < int(sizeof h.learnedSpells); ++k) h.learnedSpells[k] = h.availableSpells[k] = 0;
+    for (h3::game::HeroArtifact& a : h.bodyArtifacts) {
+        if (a.id >= int32_t(s.db.artifacts.size()) || a.id < -1 || (a.id >= 0 && s.db.artifacts[size_t(a.id)].disabled))
+            a.id = -1;
+        a.extra = -1;
+    }
+    h.luckBonus = int8_t(int(rh() % 7) - 3);
+    h.moraleBonus = int8_t(int(rh() % 7) - 3);
+    h.flags &= 0x40002u;  // the boat (bit 18) and the stables (bit 1)
+    for (int k = 0; k < h3::game::kArmySlotCount; ++k) {
+        const bool filled = rh() % 3 != 0;
+        h.armyTypes[k] = filled ? RealCreature(rh()) : -1;
+        h.armyCounts[k] = filled ? int32_t(1 + rh() % 50) : 0;
+    }
 }
 
 void PutHero(uint8_t* e, const HeroState& h) {
@@ -184,7 +242,7 @@ int g_bias = 0;
 namespace {
 // The bias (combat_stand.h g_bias) over a drawn battle; its own stream, restarted with every bias value.
 void BiasWorld(World& w) {
-    static std::mt19937 rb(0xb1a5);
+    static test::Stream rb(0xb1a5);
     static int last = 0;
     if (last != g_bias) rb.seed(0xb1a5u + uint32_t(g_bias)), last = g_bias;
     Battle& b = w.b;
@@ -393,6 +451,67 @@ void RandomWorld(std::mt19937& r, const AttackStand& s, World& w) {
     if (g_bias) BiasWorld(w);
 }
 
+bool MakeWorldInRange(std::mt19937& ri, const AttackStand& s, World& w) {
+    Battle& b = w.b;
+    BattleField& f = b.field;
+    for (int k = 0; k < 2; ++k) MakeHeroInRange(ri, s, w.heroes[k]);
+    if (f.siege) f.hasTown = true;
+    if (!f.hasTown) f.hasMoat = 0;
+    for (uint8_t& o : f.obstacleBits) o &= 0x02;
+    for (DeadList& d : b.dead) d.count = 0;
+    for (int side = 0; side < 2; ++side)
+        for (int32_t i = 0; i < kStacksPerSide; ++i) {
+            b.links[size_t(side)][size_t(i)] = StackLinks{};
+            BattleStack& st = b.stacks[size_t(side)][size_t(i)];
+            st.cloneId = -1;
+            st.unk24 = -1;
+            if (i >= b.stackCount[size_t(side)]) continue;
+            const bool gone = (st.info.flags & kStackGone) != 0;
+            const bool wide = (st.info.flags & kDoubleWide) != 0;
+            // A real creature of the same width (the grid cells RandomWorld gave it stay right).
+            int32_t t = st.type;
+            for (int tries = 0; tries < 400; ++tries) {
+                const bool real = t >= 0 && t < 145 && t != 122 && t != 124 && t != 126 && t != 128;
+                if (real && ((s.stats[size_t(t)].flags & kDoubleWide) != 0) == wide) break;
+                t = RealCreature(ri());
+            }
+            st.type = t;
+            const uint32_t keep = st.info.flags & kStackGone;
+            st.info = s.stats[size_t(t)];
+            st.info.flags = (st.info.flags & ~kStackGone) | keep;
+            st.info.attack += int32_t(ri() % 21);
+            st.info.defence += int32_t(ri() % 21);
+            st.info.shots = s.stats[size_t(t)].shots ? int32_t(ri() % uint32_t(s.stats[size_t(t)].shots + 1)) : 0;
+            st.baseHitPoints = st.info.hitPoints;
+            st.hitPointsFactor = 1.0f;
+            if (st.count < 1) st.count = int32_t(1 + ri() % 30);
+            if (st.startCount < st.count) st.startCount = st.count;
+            st.healthLost = st.info.hitPoints > 1 ? int32_t(ri() % uint32_t(st.info.hitPoints)) : 0;
+            st.spellQueue.clear();
+            for (int k = 0; k < kSpellSlots; ++k)
+                if (st.spellDuration[k] > 0) st.spellQueue.push_back(k);
+                else st.spellDuration[k] = 0;
+            st.activeSpellCount = int32_t(st.spellQueue.size());
+            st.side = side;
+            st.sideIndex = i;
+            (void)gone;
+        }
+    // The current stack: a living one on the grid (of the current side when it has one).
+    std::vector<StackRef> alive;
+    for (int side = 0; side < 2; ++side)
+        for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
+            const BattleStack& st = b.stacks[size_t(side)][size_t(i)];
+            if (!(st.info.flags & kStackGone) && OnGrid(st.position) && f.cellSide[size_t(st.position)] == side &&
+                f.cellIndex[size_t(st.position)] == i)
+                alive.push_back({int8_t(side), int8_t(i)});
+        }
+    if (alive.empty()) return false;
+    const StackRef cur = alive[ri() % alive.size()];
+    b.currentMonSide = cur.side;
+    b.currentMonIndex = cur.index;
+    return true;
+}
+
 void WriteLinks(uint8_t* v, const std::vector<StackRef>& refs, AttackStand& s) {
     std::memset(v, 0, 16);
     if (refs.empty()) return;
@@ -563,7 +682,7 @@ void WriteWorld(AttackStand& s, World& w) {
     // sides' +0x54a4 set: the players' quick-combat words, +0xe4, are read) or the option (the stand's 1). The two
     // players' words are set to 1 for the battle and put back at the next one. The count does not draw from the
     // tests' random sequences.
-    static uint32_t battles = 0;
+    static test::Tick<uint32_t> battles{"battles"};
     for (int k = 0; k < 2; ++k)
         if (s.quickWordPlayer[k] >= 0) {
             Put32(s.Game() + ca::kPlayers + size_t(s.quickWordPlayer[k]) * ca::kPlayerSize + 0xe4, s.quickWordSaved[k]);

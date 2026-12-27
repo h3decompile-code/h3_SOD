@@ -126,7 +126,10 @@ std::string MsgBytes(const void* m) {
     if (!m) return "null";
     uint32_t size;
     std::memcpy(&size, static_cast<const uint8_t*>(m) + 12, 4);
-    return Hex(m, size < 64 ? size : 64) + "/" + N(size);
+    // The first 64 bytes and a checksum of the rest (an uncompressed message may be 64 KB).
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < size; ++i) sum = sum * 31 + static_cast<const uint8_t*>(m)[i];
+    return Hex(m, size < 64 ? size : 64) + "/" + N(size) + "#" + N(sum);
 }
 
 // pollRemote's bursts (op 13): this many plain game messages arrive before the next "no messages" (set per side).
@@ -182,12 +185,14 @@ bool MakeNetMessage(Side& s, uint32_t& from, uint32_t& to, std::vector<uint8_t>&
     h.from = s.Draw(8);
     h.dpidFrom = from;
     uint32_t payload = h.subType == kRsDestroyPlayer ? (s.Draw(3) == 0 ? 77u : 300 + uint32_t(s.Draw(3))) : uint32_t(s.Draw(4000));
-    std::vector<uint8_t> body(4 + size_t(s.Draw(3)) * 40, 0);
+    // GF-NET-08: one message in four is large (up to 64 KB, repetitive: compressed below now and then).
+    static const size_t large[] = {0x40, 0x100, 0x1000, 0x4000, 0xffe8};
+    std::vector<uint8_t> body(s.Draw(4) == 0 ? large[s.Draw(5)] : 4 + size_t(s.Draw(3)) * 40, 0);
     std::memcpy(body.data(), &payload, 4);
     for (size_t i = 4; i < body.size(); ++i) body[i] = uint8_t(i % 7);
     h.size = uint32_t(sizeof(NetMsg) + body.size());
     if (body.size() > 40 && s.Draw(2)) {
-        std::vector<uint8_t> z(body.size() * 2 + 64);
+        std::vector<uint8_t> z(body.size() * 2 + 64);  // (deflate's bound for any size)
         uint32_t zs = uint32_t(z.size());
         h3::res::zlib::Compress2(z.data(), &zs, body.data(), uint32_t(body.size()), 6);
         h.uncompressedSize = h.size;
@@ -288,7 +293,7 @@ TEST(Diff_RemoteSession) {
     std::mt19937 rng(5522);
     auto r = [&](int n) { return int(rng() % uint32_t(n)); };
     std::map<std::string, int> opCount;
-    int runs = 0, steps = 0;
+    int runs = 0, steps = 0, compressMatrix = 0;
     for (int run = 0; run < 150 && bad < 10; ++run) {
         ++runs;
         Side image, ours;
@@ -379,8 +384,24 @@ TEST(Diff_RemoteSession) {
                 const uint32_t dpidTo = uint32_t(r(400));
                 const bool compress = r(2), guaranteed = r(2);
                 what = dpidForm ? "transmitRemoteDataDPID" : "transmitRemoteData";
-                std::vector<uint8_t> body(sizeof(NetMsg) + size_t(r(4)) * 60, 0);
-                for (size_t i = sizeof(NetMsg); i < body.size(); ++i) body[i] = uint8_t(i % 5);
+                // GF-NET-08: half the messages take a payload size of the compression matrix (the header alone, 1 byte,
+                // 0x2c .. 0xffec: messages of 0x14 .. 0x10000 bytes) and a content kind (zeros, random bytes that do not
+                // shrink - compressMsg's null, sent plain -, repeated text, the exe's .data as a structured binary).
+                std::vector<uint8_t> body;
+                if (r(2)) {
+                    static const size_t payloads[] = {0, 1, 0x2c, 0xec, 0xfec, 0x3fec, 0xffec};
+                    body.assign(sizeof(NetMsg) + payloads[r(7)], 0);
+                    const int kind = r(4);
+                    for (size_t i = sizeof(NetMsg); i < body.size(); ++i)
+                        body[i] = kind == 0 ? 0
+                                  : kind == 1 ? uint8_t(rng())
+                                  : kind == 2 ? uint8_t("The quick brown fox jumps over the lazy dog. "[i % 45])
+                                              : At<uint8_t>(0x65e000 + uint32_t(i % 0x30000));
+                    ++compressMatrix;
+                } else {
+                    body.assign(sizeof(NetMsg) + size_t(r(4)) * 60, 0);
+                    for (size_t i = sizeof(NetMsg); i < body.size(); ++i) body[i] = uint8_t(i % 5);
+                }
                 NetMsg h(1020, uint32_t(body.size()));
                 std::memcpy(body.data(), &h, sizeof h);
                 std::vector<uint8_t> copy = body;
@@ -646,7 +667,8 @@ TEST(Diff_RemoteSession) {
     (void)kNew;
     std::string ops;
     for (const auto& [k, v] : opCount) ops += " " + k + "=" + N(v);
-    std::printf("    Diff_RemoteSession: %d runs, %d steps;%s\n", runs, steps, ops.c_str());
+    std::printf("    Diff_RemoteSession: %d runs, %d steps (%d sends of the compression matrix);%s\n", runs, steps,
+                compressMatrix, ops.c_str());
 }
 
 // The image's own CDPlayHeroes and ours in one session over our DirectPlay transport (h3/net/transport, the

@@ -1,5 +1,6 @@
 #include "h3/ui/advmap/adv_cells.h"
 
+#include "h3/mod/hd_sod.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui::advmap {
@@ -7,18 +8,7 @@ namespace h3::ui::advmap {
 namespace {
 
 res::DefBlit Blit(const AdvMapWorld& w, int sx, int sy, int sw, int sh, int dx, int dy) {
-    res::DefBlit b;
-    b.sx = sx;
-    b.sy = sy;
-    b.sw = sw;
-    b.sh = sh;
-    b.dst = reinterpret_cast<uint8_t*>(w.screen->Map(0, 0));
-    b.dx = dx;
-    b.dy = dy;
-    b.dW = w.screen->Width();
-    b.dH = w.screen->Height();
-    b.pitch = w.screen->Pitch();
-    return b;
+    return BlitTo(*w.screen, sx, sy, sw, sh, dx, dy);
 }
 
 const res::DefFrame* Frame(AdvMapView& v, const res::Def& d, int seq, int frame) {
@@ -36,16 +26,25 @@ const map::MapCell* CellOf(const AdvMapWorld& w, int x, int y, int z) {
     return &b.cells[size_t(i)];
 }
 
+// advManager::getCell GOG 0x412bd0 (point).
 const map::MapCell* CellOfPoint(const AdvMapWorld& w, Point p) {
+    // Inlined here: type_point::isValid GOG 0x4b1330 (the x, y test against g_mapWidth, g_mapHeight).
     if (!(p.x >= 0 && p.x < w.mapWidth && p.y >= 0 && p.y < w.mapHeight)) return CellOf(w, 0, 0, 0);
     return CellOf(w, p.x, p.y, p.z);
 }
 
-uint16_t MapExtra(const AdvMapWorld& w, int x, int y, int z) {
+// getMapExtra GOG 0x4f79b0.
+std::optional<uint16_t> MapExtraAt(const AdvMapWorld& w, int x, int y, int z) {
     const std::vector<uint8_t>& t = w.game->map.map.body.tileVision;
     const int64_t i = (int64_t(w.mapHeight) * z + y) * w.mapWidth + x;
-    if (i < 0 || size_t(i) * 2 + 1 >= t.size()) return 0;
+    if (i < 0 || size_t(i) * 2 + 1 >= t.size()) return std::nullopt;
     return uint16_t(t[size_t(i) * 2] | t[size_t(i) * 2 + 1] << 8);
+}
+
+uint16_t MapExtra(AdvMapView& v, const AdvMapWorld& w, int x, int y, int z) {
+    const std::optional<uint16_t> e = MapExtraAt(w, x, y, z);
+    if (!e) return ++v.undefined, uint16_t(0);
+    return *e;
 }
 
 const game::HeroState* HeroById(const AdvMapWorld& w, int32_t id) {
@@ -59,10 +58,17 @@ const map::Boat* BoatById(const AdvMapWorld& w, int32_t id) {
     return &boats[size_t(id)];
 }
 
+// game::getHeroBoat GOG 0x4ce900.
 const map::Boat* HeroBoat(const AdvMapWorld& w, int32_t hero, bool occupied) {
     for (const map::Boat& b : w.game->map.map.objects.boats)
         if (b.active && b.hero == hero && b.unknown24 == (occupied ? 1 : 0)) return &b;
-    return nullptr;
+    return mod::HeroBoatOrDummy(nullptr, occupied);  // HD.SoD: its dummy boat instead of NULL
+}
+
+bool HeroDrawnInBoat(const AdvMapWorld& w, const game::HeroState& h, const map::Boat*& boat) {
+    if (!(h.flags & kHeroInBoat)) return false;
+    boat = HeroBoat(w, h.id, true);
+    return boat || !mod::Current().hd.loaded;
 }
 
 Point BoatLocation(const map::Boat& b) { return Point::Make(int16_t(b.x), int16_t(b.y), int16_t(b.z)); }
@@ -84,6 +90,7 @@ int StandSequence(int facing) {
     }
 }
 
+// getFlaggedObjectOwner GOG 0x40fd20.
 bool FlaggedObjectOwner(const AdvMapWorld& w, const map::MapCell& cell, int& owner) {
     int32_t type = cell.objectType;
     int32_t extra = int32_t(cell.setup);
@@ -195,29 +202,23 @@ const map::MapCell* TriggerCell(const AdvMapWorld& w, const map::MapCell& cell) 
 
 int SpriteFrameCount(const res::Def& d, int seq) { return SpriteFrames(d, seq); }
 
-void CycleAdvMapColors(const AdvMapSprites& s) {
+const res::Def* AdvMapCycleSprite(const AdvMapSprites& s, av::CycleSprite which) {
+    constexpr size_t kWater = size_t(content::Raw(content::Terrain::Water));  // m_groundTileset[8]
+    constexpr size_t kLava = size_t(content::Raw(content::Terrain::Lava));    // m_groundTileset[7]
+    // The river sets: [1..4] clrrvr, icyrvr, mudrvr, lavrvr (m_riverTileset[1], [3], [4]).
+    switch (which) {
+    case av::CycleSprite::Ground8: return s.ground.size() > kWater ? s.ground[kWater] : nullptr;
+    case av::CycleSprite::Ground7: return s.ground.size() > kLava ? s.ground[kLava] : nullptr;
+    case av::CycleSprite::River1: return s.river[1];
+    case av::CycleSprite::River3: return s.river[3];
+    case av::CycleSprite::River4: return s.river[4];
+    }
+    return nullptr;
+}
+
+void CycleAdvMapSprite(const AdvMapSprites& s, av::CycleSprite which, int32_t first, int32_t last) {
     // The sprites are the resource cache's objects; the view keeps them const, the cycling writes their palettes.
-    auto cycle = [](const res::Def* d, int begin, int end) {
-        if (d) SpriteColorCycle(*const_cast<res::Def*>(d), begin, end, -1);
-    };
-    constexpr size_t kWater = size_t(content::Raw(content::Terrain::Water));
-    constexpr size_t kLava = size_t(content::Raw(content::Terrain::Lava));
-    constexpr size_t kClearRiver = 1, kMudRiver = 3;  // the river sets: [1..4] clrrvr, icyrvr, mudrvr, lavrvr
-    if (s.ground.size() > kWater && s.ground[kWater]) {
-        cycle(s.ground[kWater], 0xe5, 0xf0);
-        cycle(s.ground[kWater], 0xf2, 0xfd);
-    }
-    if (s.ground.size() > kLava) cycle(s.ground[kLava], 0xf6, 0xfe);
-    if (s.river[kClearRiver]) {
-        cycle(s.river[kClearRiver], 0xb7, 0xc2);
-        cycle(s.river[kClearRiver], 0xc3, 0xc8);
-    }
-    if (s.river[kMudRiver]) {
-        cycle(s.river[kMudRiver], 0xe4, 0xef);
-        cycle(s.river[kMudRiver], 0xb7, 0xbc);
-        cycle(s.river[kMudRiver], 0xf0, 0xf5);
-    }
-    cycle(s.river[4], 0xf0, 0xf8);
+    if (const res::Def* d = AdvMapCycleSprite(s, which)) SpriteColorCycle(*const_cast<res::Def*>(d), first, last, -1);
 }
 
 // CSprite::DrawTile GOG 0x47bf50, or CSprite::DrawTileShadow GOG 0x47bfa0 when shadow.
@@ -241,6 +242,7 @@ void DrawShroudFrame(AdvMapView& v, const AdvMapWorld& w, const res::Def& d, int
 }
 
 // CSprite::DrawAdvObjWithFlag GOG 0x47be10 (hflip false at every caller).
+// CSprite::DrawAdvObj GOG 0x47bdc0 too: flagColor 0 is the same DrawAdvObjImpl with no flag colour.
 void DrawAdvObjFrame(AdvMapView& v, const AdvMapWorld& w, const res::Def& d, int frame, int sx, int sy, int sw, int sh,
                      int dx, int dy, uint16_t flagColor) {
     const res::DefFrame* f = Frame(v, d, 0, frame);

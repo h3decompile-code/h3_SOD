@@ -186,11 +186,13 @@ int32_t CreatureTotal(const HeroState& h, int32_t type) {
 
 int32_t IdentifyLevel(const HeroState& h) {
     if (h.visionPower < 3 && CreatureTotal(h, kRogue) != 0) return 3;
+    // Inlined here: armyGroup::getCreatureTotal GOG 0x44adc0 (CreatureTotal)
     return h.visionPower;
 }
 
 std::optional<bool> InIdentifyRange(const HeroState& h, uint32_t point, const std::vector<SpellInfo>& spells) {
     const int32_t level = IdentifyLevel(h);
+    // Inlined here: armyGroup::getCreatureTotal GOG 0x44adc0 (getIdentifyLevel's, through IdentifyLevel)
     // m_effect[level] unchecked: a vision power past 0..3 reads the record's next fields (SpellEffectAt).
     const std::optional<int32_t> effect = SpellEffectAt(spells, kVisions, level);
     if (!effect) return std::nullopt;

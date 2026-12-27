@@ -29,6 +29,8 @@
 #include "difftest/e2e_stand.h"
 #include "difftest/whole_compare.h"
 #include "difftest/newmap_stand.h"
+#include "difftest/reload_both.h"
+#include "difftest/save_legacy.h"
 #include "h3/adv/new_day.h"
 #include "h3/adv/new_week.h"
 #include "h3/play/game_calls.h"
@@ -36,6 +38,9 @@
 #include "h3/res/gzip.h"
 #include "h3/save/load_game.h"
 #include "h3/save/save_read.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_options.h"
+#endif
 #include "test.h"
 
 using namespace h3::map;
@@ -182,13 +187,7 @@ void Print(const char* what, int runs, int days, const Tally& t) {
     for (const auto& e : t.firstDiff) std::printf("  first difference: %s: %d\n", e.first.c_str(), e.second);
 }
 
-// The week and month globals are not saved: both sides start from ours.
-void PutWeekGlobals(const NewMapGame& g) {
-    *At<int32_t>(ee::kWeekType) = g.weekType;
-    *At<int32_t>(ee::kWeekCreature) = g.weekCreature;
-    *At<int32_t>(ee::kMonthType) = g.monthType;
-    *At<int32_t>(ee::kMonthCreature) = g.monthCreature;
-}
+using e2etest::PutWeekGlobals;
 
 std::vector<std::filesystem::path> UserSaves(const std::string& game) {
     std::vector<std::filesystem::path> out;
@@ -203,7 +202,7 @@ std::vector<std::filesystem::path> UserSaves(const std::string& game) {
     return test::Sample(out);
 }
 
-// A user save in the plain format the image reads (no HD/SoD_SP hooks run in the stand), as diff_load_game.cpp.
+// A user save in the plain format the image reads, as diff_load_game.cpp (with SoD_SP loaded: header 0x1c).
 bool PlainSave(const std::filesystem::path& file, std::vector<uint8_t>& plain) {
     std::ifstream f(file, std::ios::binary);
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -214,10 +213,11 @@ bool PlainSave(const std::filesystem::path& file, std::vector<uint8_t>& plain) {
                                 nullptr) != 0)
         return false;
     s.sodSpCounts = false;
+    if (h3::mod::SodSpLoaded() && s.mapInfo.Version() == h3::save::kSodSpHeaderVersion) s.mapInfo.SetI32(0, 0x1c);
     s.hdTail.clear();
     savetest::Recording r;
     savetest::OurFile out(r);
-    if (h3::save::SaveGame(s, out) != 0) return false;
+    if (h3::save::SaveGameData(s, out) != 0) return false;
     plain = std::move(r.data);
     return true;
 }
@@ -251,6 +251,12 @@ void LoadedContext(nmtest::Stand& s, NewMapContext& ctx, int32_t currentPlayer) 
     ctx.replaying = false;
 }
 
+// GF-IO-05: the game newMap started, saved by ours and loaded back by both sides (reload_both.h); both rand() seeded
+// alike afterwards (the C runtime's state is not saved).
+std::string ReloadBoth(nmtest::Stand& s, uint8_t* g, h3::play::GameState& st, size_t mi, std::string& skip) {
+    return e2etest::ReloadBoth(s, g, st, uint32_t(mi * 7717 + 29), skip);
+}
+
 }  // namespace
 
 TEST(Diff_E2E_NewMapDays) {
@@ -267,15 +273,19 @@ TEST(Diff_E2E_NewMapDays) {
         return;
     }
     nmtest::Saved<int32_t> hold(ee::kHoldWeekMonth), weekType(ee::kWeekType), weekCreature(ee::kWeekCreature),
-        monthType(ee::kMonthType), monthCreature(ee::kMonthCreature);
+        monthType(ee::kMonthType), monthCreature(ee::kMonthCreature), viewPlayer(ee::kViewPlayer),
+        follow(ee::kFollowView);  // (game::load of the reload step writes these, as in Diff_E2E_SaveDays)
+    nmtest::Saved<uint8_t> currentMask(ee::kCurrentMask), viewMask(ee::kViewMask);
+    nmtest::Saved<uint32_t> localHuman(ee::kLocalHuman);
     *hold.p = 0;
     uint8_t* g = s.ls->g;
     const int days = Days();
 
     h3::play::GameState st;
-    int bad = 0, mapsRun = 0;
+    int bad = 0, mapsRun = 0, reloaded = 0;
     Tally t;
     for (size_t mi = 0; mi < maps.size(); ++mi) {
+        if (!test::InPart(mi)) continue;  // a split test (test::PartSpec): this part's maps only
         h3::res::GzReader gz;
         if (!gz.Open(maps[mi].string())) continue;
         const std::string name = maps[mi].filename().string();
@@ -296,8 +306,9 @@ TEST(Diff_E2E_NewMapDays) {
             std::printf("  %s: %s\n", name.c_str(), why.c_str());
             continue;
         }
-        if (!run.Compare(true).empty()) {
-            ++t.skipped["newMap differs (Diff_NewMap_UserMaps)"];
+        if (const std::string nd = run.Compare(true); !nd.empty()) {
+            if (t.skipped["newMap differs (Diff_NewMap_UserMaps)"]++ == 0)
+                std::printf("  %s: newMap differs: %.300s\n", name.c_str(), nd.c_str());
             continue;
         }
         ++mapsRun;
@@ -308,13 +319,38 @@ TEST(Diff_E2E_NewMapDays) {
         st.g69955c = *At<uint8_t>(ee::kG69955c);
         PutWeekGlobals(st.game);
         t.current = name;
+        // GF-IO-05: the started game saved and loaded back by both sides (every map; RunDays compares the save of
+        // the started game first, then the days run from the reloaded game).
+        {
+            const e2etest::SaveDiff d0 = e2etest::CompareSaves(g, st);
+            if (!d0.bytes.empty()) {
+                if (bad++ < 10) test::Fail(__FILE__, __LINE__, name + ": the started game's save: " + d0.field + " [" + d0.bytes + "]");
+                continue;
+            }
+            std::string skip;
+            const std::string rd = ReloadBoth(s, g, st, mi, skip);
+            if (!rd.empty()) {
+                if (bad++ < 10) test::Fail(__FILE__, __LINE__, name + ": " + rd);
+                continue;
+            }
+            if (!skip.empty()) {
+                ++t.skipped[skip];
+                std::printf("  %s: %s\n", name.c_str(), skip.c_str());
+            } else {
+                ++reloaded;
+            }
+        }
         const std::string where = RunDays(s, g, st, run.ctx, days, t, frame);
         if (!where.empty() && bad++ < 10) test::Fail(__FILE__, __LINE__, name + ": " + where);
     }
     Print("maps after newMap", mapsRun, days, t);
-    CHECK(mapsRun > 0);
+    std::printf("  GF-IO-05: %d of %zu maps on disk started, saved alike and loaded back alike by both sides\n", reloaded,
+                maps.size());
+    NEED_AT_LEAST("maps_run", mapsRun, 1);
+    NEED_AT_LEAST("maps_reloaded", reloaded, 1);
     CHECK_EQ(bad, 0);
 }
+TEST_PARTS(Diff_E2E_NewMapDays);  // split by map across the suite runner's workers
 
 TEST(Diff_E2E_SaveDays) {
     const std::vector<std::filesystem::path> files = UserSaves(test::OriginalDir());
@@ -343,6 +379,11 @@ TEST(Diff_E2E_SaveDays) {
     int bad = 0, loaded = 0, notReproduced = 0, imageFailed = 0;
     Tally t;
     for (size_t fi = 0; fi < files.size(); ++fi) {
+#ifdef H3_HD_STAND
+        // Each save as loaded from the menu: SoD_SP's session from the run's start on both sides (an earlier save's
+        // extended format would otherwise stay set: its load hook never clears it).
+        hdopt::BeginSodSpCase();
+#endif
         const std::string name = files[fi].filename().string();
         std::vector<uint8_t> plain;
         if (!PlainSave(files[fi], plain)) {
@@ -409,5 +450,218 @@ TEST(Diff_E2E_SaveDays) {
     Print("saves loaded", loaded, days, t);
     std::printf("  %d not reproduced by our load, %d failed on both sides\n", notReproduced, imageFailed);
     CHECK(loaded > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// GF-IO-27: game::loadGame ignores game::load's result, so after a load that fails the game goes on with the partial
+// game object. Each sampled save is loaded whole on both sides, then the same save again cut (or refused) at a point
+// past which the original plays on (the records, the rumours: the lists the cells index are all there) or before
+// anything applies (a header version the game does not take): the image's game::load fails (-1) into its game
+// object, ours LoadSaveData (-1, the partial state) then play::GoOnAfterFailedLoad; then the days run on both sides
+// and both games are saved and compared after the load and after every day, as Diff_E2E_SaveDays.
+TEST(Diff_E2E_FailedLoadDays) {
+    const std::vector<std::filesystem::path> files = UserSaves(test::OriginalDir());
+    if (files.empty()) SKIP("no saved games");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    nmtest::Session session(s);
+    nmtest::CallPatch drawPatch(ee::kPerMonth, ee::kCompleteDraw, 0x300, 0x378, reinterpret_cast<const void*>(&NoDraw));
+    e2etest::RumourFrame frame;
+    if (!session.Ok() || !drawPatch.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    nmtest::Saved<int32_t> hold(ee::kHoldWeekMonth), weekType(ee::kWeekType), weekCreature(ee::kWeekCreature),
+        monthType(ee::kMonthType), monthCreature(ee::kMonthCreature), viewPlayer(ee::kViewPlayer),
+        follow(ee::kFollowView);
+    nmtest::Saved<uint8_t> currentMask(ee::kCurrentMask), viewMask(ee::kViewMask);
+    nmtest::Saved<uint32_t> localHuman(ee::kLocalHuman);
+    *hold.p = 0;
+    *follow.p = 0;
+    uint8_t* g = s.ls->g;
+    const int days = std::min(Days(), 3);
+    const bool forcedBinkLow =
+        *reinterpret_cast<const int32_t*>(h3mtest::Ptr(h3mtest::At<const uint8_t>(ref::addr::kModePtr))) == 2;
+    const auto context = [&](h3::save::LoadContext& lc) {
+        for (size_t p = 0; p < 8; ++p) lc.previousHuman[p] = g[0x20ad0 + 0x168 * p + 0xe2];
+        lc.g69959c = 0;
+        lc.viewPlayer = *viewPlayer.p;
+        lc.objectTypes = &s.db.objectTypes;
+        lc.forcedBinkLow = forcedBinkLow;
+        lc.tables = &s.tables;
+        lc.rus = !nmtest::Eng();
+    };
+    h3::play::MapResources mr;
+    mr.library = &s.ls->library;
+    mr.sprites = &s.st.rc;
+
+    int bad = 0, played = 0, refused = 0, skipped = 0, zonePlayed = 0, zoneRefused = 0;
+    Tally t;
+    const size_t step = test::Full() ? 1 : 3;
+    for (size_t fi = 0; fi < files.size(); fi += step) {
+        const std::string name = files[fi].filename().string();
+        std::vector<uint8_t> plain;
+        if (!PlainSave(files[fi], plain)) continue;
+        size_t headerEnd = 0;
+        {
+            h3::save::SaveGameState o;
+            h3::save::LoadReadContext c;
+            if (h3::save::LoadSavedGameHeaderAt(plain.data(), plain.size(), headerEnd, o, c) != 0) continue;
+        }
+        // The cuts: inside the last record or the record count (the data's last bytes), inside the current rumour's
+        // word (version 42: the grail owner, the two artifact tables and the disabled skills come before it), and a
+        // header version the game does not take (19).
+        struct Cut {
+            const char* what;
+            std::vector<uint8_t> data;
+        };
+        std::vector<Cut> cuts;
+        cuts.push_back({"records", std::vector<uint8_t>(plain.begin(), plain.end() - 2)});
+        const size_t rumour = headerEnd + 1 + 2 * h3::game::kArtifactCount + h3::game::kSecondarySkillCount;
+        if (rumour + 1 < plain.size()) cuts.push_back({"rumours", std::vector<uint8_t>(plain.begin(), plain.begin() + std::ptrdiff_t(rumour + 1))});
+        {
+            std::vector<uint8_t> v = plain;
+            v[8] = 19;  // the header's version dword (after the 8-byte magic)
+            cuts.push_back({"header version 19", std::move(v)});
+        }
+        // Another save cut inside its tables (its header, artifact tables and disabled skills applied over this
+        // game; another map size is refused: the cells are this game's).
+        {
+            std::vector<uint8_t> other;
+            size_t otherEnd = 0;
+            h3::save::SaveGameState o;
+            h3::save::LoadReadContext c;
+            if (PlainSave(files[(fi + 1) % files.size()], other) &&
+                h3::save::LoadSavedGameHeaderAt(other.data(), other.size(), otherEnd, o, c) == 0) {
+                const size_t at = otherEnd + 1 + h3::game::kArtifactCount + 7;  // inside the random artifacts' table
+                if (at < other.size()) cuts.push_back({"another save's tables", std::vector<uint8_t>(other.begin(), other.begin() + std::ptrdiff_t(at))});
+            }
+        }
+        // GF-IO-28: cuts in the lists' zone past the towns (the lists before them read whole): inside hero 0's y (a
+        // partial word of type_obscuring_object::load), inside the vision, inside the universities' and the creature
+        // banks' counts. The lists after the cut stay cleared (the universities, the banks): the original plays on
+        // unless something reaches them, ours refuses those (ListsZoneGarbage). The same cuts of the save with its
+        // universities and creature banks taken out (their cells made empty: a hacked save both sides load alike),
+        // where nothing reaches the lists left empty and both games play on.
+        {
+            h3::save::SaveGameState o;
+            h3::save::LoadReadContext c;
+            if (h3::save::LoadSavedGameData(plain.data(), plain.size(), o, c, nullptr) == 0) {
+                const auto zone = [&](const std::vector<uint8_t>& data, const h3::save::LoadReadContext& at,
+                                      const char* const (&what)[4]) {
+                    const size_t pos[4] = {at.heroPoolAt ? at.heroPoolAt + 3 : 0, at.visionAt ? at.visionAt + 5 : 0,
+                                           at.universitiesAt ? at.universitiesAt + 1 : 0,
+                                           at.banksAt ? at.banksAt + 1 : 0};
+                    for (size_t k = 0; k < 4; ++k)
+                        if (pos[k] && pos[k] < data.size())
+                            cuts.push_back({what[k], std::vector<uint8_t>(data.begin(), data.begin() + std::ptrdiff_t(pos[k]))});
+                };
+                static const char* const kWhole[4] = {"zone: hero pool", "zone: vision", "zone: universities",
+                                                      "zone: creature banks"};
+                zone(plain, c, kWhole);
+                const auto bankOrUniversity = [](int32_t t) {
+                    return t == 104 || t == 16 || t == 24 || t == 25 || t == 84 || t == 85;
+                };
+                h3::save::SaveGameState v = o;
+                for (h3::map::MapCell& cell : v.map.body.cells)
+                    if (bankOrUniversity(cell.objectType)) cell.objectType = 0, cell.setup = 0;
+                for (h3::game::HeroState& h : v.heroes)
+                    if (bankOrUniversity(h.objectTypeUnder)) h.objectTypeUnder = 0, h.objectBelowSetup = 0;
+                v.universities.clear();
+                v.creatureBanks.clear();
+                const std::vector<uint8_t> stripped = savetest::WriteLegacySave(v, 42);
+                h3::save::SaveGameState so;
+                h3::save::LoadReadContext sc;
+                static const char* const kStripped[4] = {"zone: hero pool (no banks)", "zone: vision (no banks)",
+                                                         "zone: universities (no banks)", "zone: creature banks (no banks)"};
+                if (h3::save::LoadSavedGameData(stripped.data(), stripped.size(), so, sc, nullptr) == 0)
+                    zone(stripped, sc, kStripped);
+            }
+        }
+        for (const Cut& cut : cuts) {
+#ifdef H3_HD_STAND
+            hdopt::BeginSodSpCase();  // each case as loaded from the menu (see Diff_E2E_SaveDays)
+#endif
+            const std::string what = name + " (" + cut.what + ")";
+            // The save whole on both sides from the same state.
+            h3::save::SaveGameState before;
+            savetest::ReadImageGame(g, before);
+            h3::play::GameState st;
+            if (!h3::play::FromSaveState(before, nullptr, st)) {
+                ++skipped;
+                continue;
+            }
+            e2etest::AdoptUnsaved(g, st.game);
+            h3::save::LoadContext lc;
+            context(lc);
+            int ours = h3::play::LoadSaveData(plain.data(), plain.size(), st, lc, mr);
+            h3::map::MemoryMapFile whole(plain);
+            int image = ref::CallThis<int>(ee::kGameLoad, static_cast<void*>(g), static_cast<h3::map::MapFile*>(&whole));
+            if (ours != 0 || image != 0) {
+                ++skipped;
+                for (h3::res::Def* d : st.game.map.map.objects.templateDefs)
+                    if (d) s.st.rc.cache->Release(d);
+                continue;
+            }
+            {
+                h3::save::SaveGameState img;
+                savetest::ReadImageGame(g, img);
+                AdoptHeroBits(img, st);
+                st.rest.extras.boatPositionBits = img.extras.boatPositionBits;
+                e2etest::AdoptLoadGarbage(g, st.game);
+            }
+            // The failed load on both sides, ours going on with the partial state.
+            h3::save::LoadContext fc;
+            context(fc);
+            h3::save::SaveGameState partial;
+            ours = h3::play::LoadSaveData(cut.data.data(), cut.data.size(), st, fc, mr, &partial);
+            h3::map::MemoryMapFile mf(cut.data);
+            image = ref::CallThis<int>(ee::kGameLoad, static_cast<void*>(g), static_cast<h3::map::MapFile*>(&mf));
+            if (ours == -1) ours = h3::play::GoOnAfterFailedLoad(partial, fc, st, mr);
+            const auto release = [&] {
+                for (h3::res::Def* d : st.game.map.map.objects.templateDefs)
+                    if (d) s.st.rc.cache->Release(d);
+            };
+            const bool zoneCut = std::strncmp(cut.what, "zone: ", 6) == 0;
+            if (ours == h3::save::kNotReproduced) {
+                if (zoneCut) ++zoneRefused;
+                if (refused++ < 3 || (zoneCut && zoneRefused <= 6))
+                    std::printf("  %s: refused: %s\n", what.c_str(), fc.error.c_str());
+                release();
+                continue;
+            }
+            if (image != -1 || ours != 0) {
+                if (bad++ < 10)
+                    test::Fail(__FILE__, __LINE__, what + ": results " + std::to_string(image) + " / " + std::to_string(ours));
+                release();
+                continue;
+            }
+            {
+                h3::save::SaveGameState img;
+                savetest::ReadImageGame(g, img);
+                AdoptHeroBits(img, st);
+                st.rest.extras.boatPositionBits = img.extras.boatPositionBits;
+                // The header's stack bytes the applied header brought, the objects' draws (the image's rand() in
+                // loadMapObjects; the app makes ours) and the quests' garbage words, as after a whole load.
+                e2etest::AdoptLoadGarbage(g, st.game);
+            }
+            ++played;
+            if (zoneCut) ++zonePlayed;
+            PutWeekGlobals(st.game);
+            const uint32_t seed = uint32_t(fi * 7717 + 31);
+            ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
+            st.game.rng.Seed(seed);
+            NewMapContext ctx;
+            LoadedContext(s, ctx, st.currentPlayer);
+            t.current = what;
+            const std::string where = RunDays(s, g, st, ctx, days, t, frame);
+            release();
+            if (!where.empty() && bad++ < 10) test::Fail(__FILE__, __LINE__, what + ": " + where);
+        }
+    }
+    Print("games after a failed load", played, days, t);
+    std::printf("  %d refused as not reproduced, %d skipped (the whole load not alike)\n", refused, skipped);
+    std::printf("  the lists' zone: %d played on, %d refused\n", zonePlayed, zoneRefused);
+    CHECK(played > 0);
     CHECK_EQ(bad, 0);
 }

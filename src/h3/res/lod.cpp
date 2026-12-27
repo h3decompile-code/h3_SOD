@@ -77,7 +77,7 @@ int LodArchive::FindIndex(const LodEntry* entries, uint32_t lo, uint32_t hi, con
 // LODFile::pointAt GOG 0x4faa70 (the entry, seek to its offset) and the uncompressed path of LODFile::read
 // GOG 0x4fab20 (fread of the whole entry).
 bool LodArchive::ReadRaw(int index, std::vector<uint8_t>& out) const {
-    // pointAt's lookup (LODFile::Find GOG 0x4fa660) is the caller's FindIndex: index is its result.
+    // Inlined here: LODFile::Find GOG 0x4fa660 (pointAt's lookup, by another split: the caller's FindIndex; index)
     if (!file_ || index < 0 || static_cast<size_t>(index) >= entries_.size()) return false;
     const LodEntry& e = entries_[index];
     size_t n = e.packedSize ? e.packedSize : e.size;
@@ -97,6 +97,19 @@ bool LodArchive::Read(int index, std::vector<uint8_t>& out) const {
     uint32_t len = uint32_t(out.size());
     const int st = zlib::Uncompress(out.data(), &len, raw.data(), uint32_t(raw.size()));
     return st == zlib::kOk && len == e.size;
+}
+
+bool LodArchive::ReadStream(int index, size_t count, std::vector<uint8_t>& out) const {
+    if (!file_ || index < 0 || static_cast<size_t>(index) >= entries_.size()) return false;
+    const LodEntry& e = entries_[index];
+    if (e.packedSize) {
+        if (!Read(index, out) || out.size() < count) return false;
+        out.resize(count);
+        return true;
+    }
+    out.resize(count);
+    if (std::fseek(file_, static_cast<long>(e.offset), SEEK_SET) != 0) return false;
+    return count == 0 || std::fread(out.data(), 1, count, file_) == count;
 }
 
 }  // namespace h3::res

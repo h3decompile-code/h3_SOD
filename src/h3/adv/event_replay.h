@@ -34,6 +34,7 @@ enum ReplayMessage : int32_t {
     kMessageNone = 0, kMessageKeyDown = 1, kMessageLeftButtonDown = 8, kMessageRightButtonDown = 0x20,
     kMessageWidget = 0x200
 };
+constexpr int32_t kKeyEscape = 1;  // the Esc key's code in a KEY_DOWN message
 
 // What the replay reads besides the records.
 struct ReplayWorld {
@@ -51,8 +52,17 @@ struct ReplayWorld {
     std::function<void(int32_t player, const std::string& text)> playerDefeated;
     // inputManager::getEvent after each record: the message's id (kMessageNone: none). Unset: none.
     std::function<int32_t()> getEvent;
-    // process1WindowsMessage for any other message. Unset: nothing.
+    // Set by PlayRecordedEvents: an input stopped the replay's drawing.
+    bool interrupted = false;
+    // The key code (message::m_subtype) of the message getEvent returned last; read only by HD.SoD's replay
+    // (mod::SodReplay), which stops on Esc alone. Unset: 0.
+    std::function<int32_t()> eventKey;
+    // process1WindowsMessage for any other message (HD.SoD's replay: after every poll while not interrupted). Unset:
+    // nothing.
     std::function<void()> processMessage;
+    // HD's replay of the player's own turn (HD_SOD 0x01049f80, Options::Hd::replayOwnTurn): HD.SoD's body, but the records
+    // of the local player are the drawn ones.
+    bool ownTurn = false;
     const char* failed = nullptr;      // what refused
 };
 

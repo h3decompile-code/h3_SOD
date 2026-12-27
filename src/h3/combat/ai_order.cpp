@@ -1,4 +1,5 @@
 #include "h3/combat/ai_order.h"
+#include "h3/core/refusal.h"
 
 #include "h3/combat/turn.h"
 
@@ -26,7 +27,7 @@ int32_t MoveOrderKey(const Battle& b, const BattleStack& s) {
 std::optional<std::vector<StackRef>> FindMoveOrder(Battle& b) {
     std::vector<StackRef> order;
     for (int side = 0; side < kSides; ++side) {
-        if (b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
+        if (b.stackCount[size_t(side)] > kStacksPerSide) return H3_REFUSED;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             if (s.type == kArrowTowerType || (s.info.flags & kStackGone)) continue;

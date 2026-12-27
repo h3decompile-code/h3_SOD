@@ -28,10 +28,10 @@ using namespace h3::ui::screens;
 namespace {
 
 namespace mp {  // GOG addresses
-constexpr uint32_t kDoorCtor = 0x4916f0, kDoorDtor = 0x491890, kBoatCtor = 0x491af0, kBoatDtor = 0x491c90;
-constexpr uint32_t kGateCtor = 0x5c1ab0, kGateDtor = 0x5c2370, kGateAddTown = 0x5c2400, kGateModal = 0x5c2770;
-constexpr uint32_t kAdvManager = 0x699268, kCompleteDraw = 0x40f870, kAdvUpdateScreen = 0x40f270;
-constexpr uint32_t kTimers = 0x698998;
+constexpr uistand::GogAddr kDoorCtor = 0x4916f0, kDoorDtor = 0x491890, kBoatCtor = 0x491af0, kBoatDtor = 0x491c90;
+constexpr uistand::GogAddr kGateCtor = 0x5c1ab0, kGateDtor = 0x5c2370, kGateAddTown = 0x5c2400, kGateModal = 0x5c2770;
+constexpr uistand::GogAddr kAdvManager = 0x699268, kCompleteDraw = 0x40f870, kAdvUpdateScreen = 0x40f270;
+constexpr uistand::GogAddr kTimers = 0x698998;
 }  // namespace mp
 
 int ReportFault(const EXCEPTION_POINTERS* e) {
@@ -333,7 +333,7 @@ TEST(Diff_MapTownGateWindow) {
                 ref::CallThis<void*>(mp::kGateCtor, w, int(spell));
                 for (int t : list) ref::CallThis<void>(mp::kGateAddTown, w, t);
                 ref::CallThis<void>(mp::kGateModal, w);
-                refReturn = uistand::At<int32_t>(0x699280) ? Get32(reinterpret_cast<const uint8_t*>(uintptr_t(uistand::At<uint32_t>(0x699280))) + 0x38) : 0;
+                refReturn = uistand::At<int32_t>(uistand::GogAddr(0x699280)) ? Get32(reinterpret_cast<const uint8_t*>(uintptr_t(uistand::At<uint32_t>(uistand::GogAddr(0x699280)))) + 0x38) : 0;
                 refTop = Get32(window.data() + 0x70);
                 refSelected = Get32(window.data() + 0x74);
                 ref::CallThis<void>(mp::kGateDtor, w);

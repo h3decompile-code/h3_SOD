@@ -6,6 +6,7 @@
 #include "h3/adv/adv_ids.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/game/town_data.h"
+#include "h3/game/town_past.h"
 #include "h3/map/h3m_place.h"
 #include "h3/map/h3m_random.h"
 #include "h3/map/h3m_resolve.h"
@@ -248,11 +249,22 @@ std::optional<int16_t> GrowthRate(model::Town t, int32_t level, const GrowthWorl
     if (level < 0 || level > 14) return std::nullopt;
     if (!t.BuiltIncludedBit(kFirstDwelling + level)) return int16_t(0);
     if (level < 7 && t.BuiltIncludedBit(kFirstUpgradedDwelling + level)) return int16_t(0);
-    if (level == 14 || !ValidTownType(t)) return std::nullopt;
-    const int32_t type = t.Type();
-    const game::CreatureInfo* cr = Creature(*w.creatures, game::kTownCreatures[type][level]);
-    if (!cr) return std::nullopt;
-    const int32_t grow = cr->grow;
+    if (level == 14) return std::nullopt;
+    // The type is the signed byte (movsx, GOG 0x5bfbc9): 9..127 read g_dwellingType's and s_constHordeEffects' .data
+    // past their rows (QR-F-5, TH-Q1: game::TownCreatureAt, PastHordeEffect); a negative type is refused there.
+    const int32_t type = int8_t(t.Type());
+    const std::optional<int32_t> creature = game::TownCreatureAt(type, level);
+    if (!creature) return std::nullopt;
+    int32_t grow;
+    if (const game::CreatureInfo* cr = Creature(*w.creatures, *creature)) {
+        grow = cr->grow;
+    } else {
+        // akCreatureTypeTraits[creature].growthRate (+0x44) past the table: the row the original reads.
+        constexpr size_t kGrowthRate = 0x44;
+        const std::optional<int32_t> g = w.tables ? game::CreatureRowI32(*w.tables, *creature, kGrowthRate) : std::nullopt;
+        if (!g) return std::nullopt;
+        grow = *g;
+    }
     const int32_t extra = t.BuiltBit(kCastle) ? grow : t.BuiltBit(kCitadel) ? grow / 2 : 0;
     uint32_t g = uint32_t(grow) + uint32_t(extra);
     if (t.Owner() >= 0) {
@@ -270,7 +282,14 @@ std::optional<int16_t> GrowthRate(model::Town t, int32_t level, const GrowthWorl
     const game::TownConstants& c = *w.townConstants;
     for (int k = 0; k < 4; ++k) {
         int16_t bonus, hordeLevel;
-        HordeEntry(c, type, k, bonus, hordeLevel);
+        if (ValidTownType(t)) {
+            HordeEntry(c, type, k, bonus, hordeLevel);
+        } else {
+            const std::optional<game::HordeEffectWords> e = game::PastHordeEffect(type, k);
+            if (!e) return std::nullopt;
+            bonus = e->bonus;
+            hordeLevel = e->dwelling;
+        }
         if (t.BuiltIncludedBit(c.hordeBuildings[k]) && hordeLevel == int16_t(level)) {
             g += uint32_t(uint16_t(bonus));
             break;
@@ -291,8 +310,10 @@ int IncreasePopulation(model::Town t, int32_t creature1, int32_t creature2, int3
         if (!rate) return kNotReproduced;
         if (*rate <= 0) continue;
         uint32_t g = uint32_t(int32_t(*rate));
-        const int32_t c = game::kTownCreatures[t.Type()][level];  // the type is valid: GrowthRate checked it
-        if (c == creature1 || c == creature2) g += uint32_t(bonus);
+        // g_dwellingType[type][level]: GrowthRate read the same word (a wild type's .data past the rows, TH-Q1).
+        const std::optional<int32_t> c = game::TownCreatureAt(int8_t(t.Type()), level);
+        if (!c) return kNotReproduced;
+        if (*c == creature1 || *c == creature2) g += uint32_t(bonus);
         if (t.Owner() == -1) g = uint32_t(int32_t(int16_t(uint16_t(g))) / 2);
         recruits[size_t(level)] = int16_t(uint16_t(uint32_t(uint16_t(recruits[size_t(level)])) + g));
     }
@@ -324,6 +345,7 @@ bool SetSummoningGenerator(game::TownState& t, const std::vector<map::Dwelling>&
         t.portalCreature = -1;
         return true;
     }
+    // Inlined here: generator::generator GOG 0x4b8550 (the local copy's defaults, all overwritten: a reference here).
     const map::Dwelling& d = dwellings[size_t(owned[size_t(rng.Range(0, int(owned.size()) - 1))])];
     int count = 0;
     for (int k = 0; k < 4; ++k) count += d.creatures[k] != -1;
@@ -356,7 +378,7 @@ int GiveTroopsToNeutralTown(game::TownState& t, const NeutralTroopsWorld& w) {
         s -= kNeutralTroopLevelWeights[size_t(level)];
     }
     if (!ValidTownType(t)) return kNotReproduced;
-    // town::getArmy: the garrison hero's army, else the town's.
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the town's).
     int32_t* types = t.garrisonTypes;
     int32_t* counts = t.garrisonCounts;
     if (t.garrisonHero >= 0) {
@@ -367,14 +389,14 @@ int GiveTroopsToNeutralTown(game::TownState& t, const NeutralTroopsWorld& w) {
     }
     const int32_t base = game::kTownCreatures[t.type][level];
     const int32_t upgrade = game::kTownCreatures[t.type][level + 7];
-    int32_t total = 0;  // armyGroup::getCreatureTotal
+    int32_t total = 0;  // Inlined here: armyGroup::getCreatureTotal GOG 0x44adc0
     for (int k = 0; k < game::kArmySlotCount; ++k)
         if (types[k] == upgrade) total = int32_t(uint32_t(total) + uint32_t(counts[k]));
     const int32_t creature = total != 0 ? upgrade : base;
     const game::CreatureInfo* cr = Creature(*w.creatures, creature);
     if (!cr) return kNotReproduced;
     const int32_t grow = cr->grow;
-    bool canJoin = false;  // armyGroup::canJoin
+    bool canJoin = false;  // Inlined here: armyGroup::canJoin GOG 0x44ac50
     for (int k = 0; k < game::kArmySlotCount && !canJoin; ++k) canJoin = types[k] == creature || types[k] == -1;
     if (!canJoin) {
         int32_t weakest = -1;
@@ -389,9 +411,10 @@ int GiveTroopsToNeutralTown(game::TownState& t, const NeutralTroopsWorld& w) {
             }
         }
         if (weakest < 0) return 0;
-        types[weakest] = -1;  // [H3Army::Clear]
+        types[weakest] = -1;  // Inlined here: armyGroup::dismiss GOG 0x44ab60
         counts[weakest] = 0;
     }
+    // Inlined here: armyGroup::add GOG 0x44ace0 (game::AddStack is its copy)
     game::AddStack(types, counts, creature, grow, -1);
     for (int at : {level, level + 7}) {
         int16_t& r = t.recruits[at];
@@ -644,6 +667,7 @@ int PerWeek(map::NewMapGame& g, WeekContext& ctx) {
         for (game::TownState& t : g.towns) {
             if (t.owner >= 0) continue;
             const bool fortified = Has(t.built, kFort) || Has(t.built, kCitadel) || Has(t.built, kCastle);
+            // rng: GOG 0x4c8e09 0x4c8e1c (the fortified and the open arm)
             if (rng.Range(0, 100) >= (fortified ? 80 : 40)) continue;
             if (GiveTroopsToNeutralTown(t, nw) != 0) return Stop(ctx, "giveTroopsToNeutralTown");
         }

@@ -2,6 +2,7 @@
 // battle. Ported from homm3-decomp's source (src/ai_tactical.cpp), confirmed by Diff_CombatAi_ConsiderSpell; the
 // ENG and RUS addresses are in re/notes/combat.md.
 #include <algorithm>
+#include "h3/core/refusal.h"
 #include <cmath>
 
 #include "h3/combat/ai_melee.h"
@@ -61,12 +62,12 @@ std::optional<int32_t> OwnTargetHex(const Battle& b, const AiSpellcaster& a, int
                                     const CombatContext& c) {
     int32_t hex = b.At(r).position;
     std::optional<StackRef> t = ResurrectionTarget(b, spell, a.side, hex, 0, c);
-    if (!t) return std::nullopt;
+    if (!t) return H3_REFUSED;
     if (*t == r) return hex;
     if (!(b.At(r).info.flags & kDoubleWide)) return -1;
     hex = SecondHex(b.At(r));
     t = ResurrectionTarget(b, spell, a.side, hex, 0, c);
-    if (!t) return std::nullopt;
+    if (!t) return H3_REFUSED;
     return *t == r ? hex : -1;
 }
 
@@ -99,22 +100,22 @@ SpellChoice CreatureChoice(int32_t spell, int32_t power, const Battle& b, const 
 std::optional<bool> ConsiderTeleport(Battle& b, CombatSearch& s, const AiSpellcaster& a, SpellChoice& choice,
                                      const PathConstants& k, const CombatContext& c, Random& rng) {
     bool moved = false;
-    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return std::nullopt;
+    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return H3_REFUSED;
     for (int32_t i = 0; i < b.stackCount[size_t(a.side)]; ++i) {
         const StackRef us{int8_t(a.side), int8_t(i)};
         const BattleStack& o = b.At(us);
         if (o.info.flags & (kStackGone | kDoneFlag)) continue;
         const std::optional<bool> valid = Valid(b, a, kTeleport, us, true, c);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (!*valid) continue;
         const std::optional<bool> shoots = CanShoot(b, us, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         if (*shoots) continue;
         moved = true;
         const std::optional<int32_t> before = ChooseMeleeAction(b, s, us, false, false, a.side, a.difficulty, k, c, rng);
-        if (!before) return std::nullopt;
+        if (!before) return H3_REFUSED;
         const std::optional<int32_t> after = ChooseMeleeAction(b, s, us, true, false, a.side, a.difficulty, k, c, rng);
-        if (!after) return std::nullopt;
+        if (!after) return H3_REFUSED;
         const int32_t gain = *after - *before;
         if (b.nextAction != kMoveAndAttack) continue;
         if (b.nextActionGridIndex == b.At(us).position) continue;
@@ -126,27 +127,27 @@ std::optional<bool> ConsiderTeleport(Battle& b, CombatSearch& s, const AiSpellca
     }
     if (moved)
         for (int32_t group = 0; group < kSides; ++group)
-            if (!FindAiTargets(b, s, group, StackRef{}, false, a.estimate, a.difficulty, k, c)) return std::nullopt;
+            if (!FindAiTargets(b, s, group, StackRef{}, false, a.estimate, a.difficulty, k, c)) return H3_REFUSED;
     return true;
 }
 
 std::optional<bool> ConsiderResurrect(const Battle& b, const AiSpellcaster& a, SpellChoice& choice,
                                       const CombatContext& c) {
-    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return std::nullopt;
+    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return H3_REFUSED;
     const game::SpellInfo& sp = (*c.spells)[size_t(choice.spell)];
     const AiParams& p = a.estimate;
     for (int32_t i = 0; i < b.stackCount[size_t(a.side)]; ++i) {
         const StackRef us{int8_t(a.side), int8_t(i)};
         const std::optional<bool> valid = Valid(b, a, choice.spell, us, true, c);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (!*valid) continue;
         const std::optional<int32_t> hex = OwnTargetHex(b, a, choice.spell, us, c);
-        if (!hex) return std::nullopt;
+        if (!hex) return H3_REFUSED;
         if (*hex < 0) continue;
         const BattleStack& o = b.At(us);
-        if (o.info.hitPoints == 0) return std::nullopt;  // a division by zero
+        if (o.info.hitPoints == 0) return H3_REFUSED;  // a division by zero
         const std::optional<int32_t> effect = MasteryValue(choice, c);
-        if (!effect) return std::nullopt;
+        if (!effect) return H3_REFUSED;
         int32_t healable = (sp.power * choice.power + *effect) / o.info.hitPoints;
         const int32_t dead = o.startCount - o.count;
         if (healable > dead && dead < o.startCount * 3 / 4 && !a.winLikely) continue;
@@ -155,9 +156,9 @@ std::optional<bool> ConsiderResurrect(const Battle& b, const AiSpellcaster& a, S
         if (choice.spell == kResurrection && choice.mastery < Raw(SecondarySkillLevel::Advanced) && a.winLikely)
             continue;
         const std::optional<bool> shoots = CanShoot(b, us, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         const std::optional<double> unit = UnitCombatValue(b, us, p.lowestAttack, p.lowestDefense, *shoots, c);
-        if (!unit) return std::nullopt;
+        if (!unit) return H3_REFUSED;
         int32_t value = Ftol(*unit * healable);
         if (p.awakeFriendlyValue > p.awakeEnemyValue && p.roundsLeft <= 1) value += value;
         if (value <= choice.value) continue;
@@ -170,9 +171,13 @@ std::optional<bool> ConsiderResurrect(const Battle& b, const AiSpellcaster& a, S
 
 std::optional<bool> ConsiderSacrificeFor(const Battle& b, const AiSpellcaster& a, SpellChoice& choice,
                                          StackRef healed, int32_t targetHex, const CombatContext& c) {
-    // combatManager::findResurrectionTarget GOG 0x5a3cc0 (the healed stack's hex) is the caller's: ConsiderSacrifice's
-    // OwnTargetHex.
-    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return std::nullopt;
+    // not called here: combatManager::findResurrectionTarget GOG 0x5a3cc0 - by design: the healed stack's hex
+    // comes from ConsiderSacrifice (the 0x43b1e0 loop), which calls it through OwnTargetHex / ResurrectionTarget.
+    // not called here: combatManager::findAnimateDeadTarget GOG 0x5a3f50 - the same: findResurrectionTarget's Animate
+    // Dead arm (ResurrectionTarget's), through OwnTargetHex.
+    // Inlined here: army::getSecondGridIndex GOG 0x4466a0 (by the split: targetHex, ConsiderSacrifice's OwnTargetHex ->
+    // SecondHex)
+    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return H3_REFUSED;
     const AiParams& p = a.estimate;
     const BattleStack& h = b.At(healed);
     for (int32_t i = 0; i < b.stackCount[size_t(a.side)]; ++i) {
@@ -181,12 +186,12 @@ std::optional<bool> ConsiderSacrificeFor(const Battle& b, const AiSpellcaster& a
         if (victim.info.flags & kStackGone) continue;
         if (v == healed) continue;
         const std::optional<bool> valid = Valid(b, a, choice.spell, v, false, c);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (!*valid) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, victim.type);  // the exe's row past the table (UI round 22)
-        if (!row || h.info.hitPoints == 0) return std::nullopt;
+        if (!row || h.info.hitPoints == 0) return H3_REFUSED;
         const std::optional<int32_t> effect = MasteryValue(choice, c);
-        if (!effect) return std::nullopt;
+        if (!effect) return H3_REFUSED;
         const int32_t resurrected =
             (*effect + row->hitPoints + choice.power) * victim.count / h.info.hitPoints;
         const int32_t missing = h.startCount - h.count;
@@ -194,10 +199,10 @@ std::optional<bool> ConsiderSacrificeFor(const Battle& b, const AiSpellcaster& a
         const int32_t healedCount = std::min(resurrected, missing);
         if (healedCount < 1) continue;
         const std::optional<bool> shoots = CanShoot(b, v, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         const std::optional<double> unit = UnitCombatValue(b, healed, p.lowestAttack, p.lowestDefense, *shoots, c);
         const std::optional<int32_t> lost = StackCombatValue(b, v, p.lowestAttack, p.lowestDefense, c);
-        if (!unit || !lost) return std::nullopt;
+        if (!unit || !lost) return H3_REFUSED;
         int32_t value = Ftol(*unit * healedCount);
         value -= *lost;
         if (value <= 0) continue;
@@ -213,16 +218,16 @@ std::optional<bool> ConsiderSacrificeFor(const Battle& b, const AiSpellcaster& a
 
 std::optional<bool> ConsiderSacrifice(const Battle& b, const AiSpellcaster& a, SpellChoice& choice,
                                       const CombatContext& c) {
-    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return std::nullopt;
+    if (b.stackCount[size_t(a.side)] > kStacksPerSide) return H3_REFUSED;
     for (int32_t i = 0; i < b.stackCount[size_t(a.side)]; ++i) {
         const StackRef h{int8_t(a.side), int8_t(i)};
         const std::optional<bool> valid = Valid(b, a, choice.spell, h, true, c);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (!*valid) continue;
         const std::optional<int32_t> hex = OwnTargetHex(b, a, choice.spell, h, c);
-        if (!hex) return std::nullopt;
+        if (!hex) return H3_REFUSED;
         if (*hex < 0) continue;
-        if (!ConsiderSacrificeFor(b, a, choice, h, *hex, c)) return std::nullopt;
+        if (!ConsiderSacrificeFor(b, a, choice, h, *hex, c)) return H3_REFUSED;
     }
     return true;
 }
@@ -240,7 +245,7 @@ std::optional<bool> ConsiderEarthquake(const Battle& b, const AiSpellcaster& a, 
     }
     if (total == 0) return true;
     const int32_t enemyCount = b.stackCount[size_t(a.enemySide)];
-    if (enemyCount > kStacksPerSide || b.stackCount[size_t(a.side)] > kStacksPerSide) return std::nullopt;
+    if (enemyCount > kStacksPerSide || b.stackCount[size_t(a.side)] > kStacksPerSide) return H3_REFUSED;
     int32_t count = enemyCount;
     for (int32_t j = 0; count-- > 0; ++j) {
         const BattleStack& e = b.stacks[size_t(a.enemySide)][size_t(j)];
@@ -252,7 +257,7 @@ std::optional<bool> ConsiderEarthquake(const Battle& b, const AiSpellcaster& a, 
     const AiParams& p = a.estimate;
     int32_t value = 0;
     const std::optional<int32_t> effect = MasteryValue(choice, c);
-    if (!effect) return std::nullopt;
+    if (!effect) return H3_REFUSED;
     const int32_t damage = std::min(*effect, total);
     for (int32_t i = 0; i < b.stackCount[size_t(a.side)]; ++i) {
         const StackRef us{int8_t(a.side), int8_t(i)};
@@ -261,18 +266,18 @@ std::optional<bool> ConsiderEarthquake(const Battle& b, const AiSpellcaster& a, 
         const std::optional<int32_t> totalValue = StackCombatValue(b, us, p.lowestAttack, p.lowestDefense, c);
         if (o.aiTarget == 0) {
             if (lowest > 0) {
-                if (!totalValue) return std::nullopt;
+                if (!totalValue) return H3_REFUSED;
                 value += *totalValue;
             }
             continue;
         }
         const std::optional<bool> shoots = CanShoot(b, us, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         if (!*shoots) continue;
         const StackRef target = DecodeAiTarget(o.aiTarget);
-        if (target.Null()) return std::nullopt;
+        if (target.Null()) return H3_REFUSED;
         if (!ShotThroughWall(o, o.position, b.At(target).position, c)) continue;
-        if (!totalValue) return std::nullopt;
+        if (!totalValue) return H3_REFUSED;
         value += *totalValue * damage / (total * 3);
     }
     choice.value = value;
@@ -292,7 +297,7 @@ std::optional<bool> ConsiderSummon(const Battle& b, const AiSpellcaster& a, Spel
     const int32_t summoned = b.summonedElemental[size_t(a.side)];
     if (summoned != -1 && summoned != type) return true;
     const std::optional<int32_t> effect = MasteryValue(choice, c);
-    if (!effect) return std::nullopt;
+    if (!effect) return H3_REFUSED;
     const int32_t power = *effect * choice.power;
     if (a.estimate.killsOnly)
         choice.value = power * kKillsOnlyCreatureValue;
@@ -305,7 +310,7 @@ std::optional<bool> ConsiderSummon(const Battle& b, const AiSpellcaster& a, Spel
 std::optional<bool> ConsiderSpell(Battle& b, CombatSearch& s, const AiSpellcaster& a, SpellChoice& choice,
                                   const PathConstants& k, const CombatContext& c, Random& rng) {
     // A mastery past expert indexes effect[] and the tables on (MasteryValue, MasteryAt).
-    if (choice.spell < 0 || size_t(choice.spell) >= c.spells->size()) return std::nullopt;
+    if (choice.spell < 0 || size_t(choice.spell) >= c.spells->size()) return H3_REFUSED;
     switch (choice.spell) {
     case kResurrection:
     case kAnimateDead: return ConsiderResurrect(b, a, choice, c);
@@ -314,12 +319,12 @@ std::optional<bool> ConsiderSpell(Battle& b, CombatSearch& s, const AiSpellcaste
     case kDestroyUndead:
     case kArmageddon: return ConsiderMassDamage(b, a, choice, c);
     case kDispel:
-        if (!ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return std::nullopt;
+        if (!ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return H3_REFUSED;
         if (choice.mastery == Raw(SecondarySkillLevel::Advanced) &&
-            !ConsiderEnchantment(b, s, a, choice, a.enemySide, k, c)) return std::nullopt;
+            !ConsiderEnchantment(b, s, a, choice, a.enemySide, k, c)) return H3_REFUSED;
         if (choice.mastery == Raw(SecondarySkillLevel::Expert)) {
             SpellChoice mirror = choice;
-            if (!ConsiderEnchantment(b, s, a, mirror, a.enemySide, k, c)) return std::nullopt;
+            if (!ConsiderEnchantment(b, s, a, mirror, a.enemySide, k, c)) return H3_REFUSED;
             choice.value += mirror.value;
         }
         break;  // and on to the generic part, as the original
@@ -332,25 +337,33 @@ std::optional<bool> ConsiderSpell(Battle& b, CombatSearch& s, const AiSpellcaste
     case kSummonFire:
     case kSummonEarth:
     case kSummonWater:
+    // Inlined here: getElementalType GOG 0x5a9360 (ConsiderSummon's kElementals)
     case kSummonAir: return ConsiderSummon(b, a, choice, c);
     case kTeleport: return ConsiderTeleport(b, s, a, choice, k, c, rng);
     default: break;
     }
     const game::SpellInfo& sp = (*c.spells)[size_t(choice.spell)];
     if (!(sp.flags & kSpellTargetsStacks)) return true;
-    if (sp.target >= 0 && !ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return std::nullopt;
-    if (sp.target <= 0 && !ConsiderEnchantment(b, s, a, choice, a.enemySide, k, c)) return std::nullopt;
+    if (sp.target >= 0 && !ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return H3_REFUSED;
+    if (sp.target <= 0 && !ConsiderEnchantment(b, s, a, choice, a.enemySide, k, c)) return H3_REFUSED;
     return true;
 }
 
 std::optional<int32_t> OgreMageValue(Battle& b, CombatSearch& s, const AiSpellcaster& a, StackRef target,
                                      const PathConstants& k, const CombatContext& c) {
+    // getBloodLustValue GOG 0x438100 is inlined in the original; ours calls AiEnchantValue -> Valuer::Bloodlust.
+    // Inlined here: army::getAITargetTime GOG 0x448bd0 (AiTargetTime in Bloodlust)
+    // Inlined here: army::getSpeed GOG 0x448cd0 (StackSpeed in AiTargetTime)
+    // Inlined here: army::canShoot GOG 0x4428f0 (Shoots in Bloodlust)
+    // Inlined here: army::getAttackSkillValue GOG 0x437800 (Bloodlust's attack value)
     constexpr int32_t kBloodlust = Raw(SpellId::Bloodlust);
     if (b.At(target).spellDuration[kBloodlust]) return 0;
     SpellChoice choice = CreatureChoice(kBloodlust, kCreatureSpellPower, b, c);
+    // Inlined here: type_AI_spellcaster::getAttackSkillValue GOG 0x437800 (GOG inlines getBloodLustValue here;
+    // ours: AiEnchantValue -> Valuer::Bloodlust -> Valuer::AttackSkill).
     if (SingleTarget((*c.spells)[size_t(kBloodlust)], choice.mastery))
         return AiEnchantValue(b, s, a, target, choice, k, c);
-    if (!ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return std::nullopt;
+    if (!ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return H3_REFUSED;
     return choice.value;
 }
 
@@ -359,16 +372,16 @@ std::optional<int32_t> CaliphValue(Battle& b, CombatSearch& s, const AiSpellcast
     int32_t total = 0, count = 0;
     for (int32_t spell = Raw(SpellId::QuickSand); spell < Raw(SpellId::Stone); ++spell) {  // combat spells
         const std::optional<bool> useful = ValidCaliphSpell(b, spell, target, c);
-        if (!useful) return std::nullopt;
+        if (!useful) return H3_REFUSED;
         if (!*useful) continue;
         SpellChoice choice = CreatureChoice(spell, kCreatureSpellPower, b, c);
         ++count;
         if (SingleTarget((*c.spells)[size_t(spell)], choice.mastery)) {
             const std::optional<int32_t> v = AiEnchantValue(b, s, a, target, choice, k, c);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             total += *v;
         } else {
-            if (!ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return std::nullopt;
+            if (!ConsiderEnchantment(b, s, a, choice, a.side, k, c)) return H3_REFUSED;
             total += choice.value;
         }
     }
@@ -378,11 +391,24 @@ std::optional<int32_t> CaliphValue(Battle& b, CombatSearch& s, const AiSpellcast
 
 std::optional<int32_t> FaerieDragonSpellValue(Battle& b, const AiSpellcaster& a, int32_t hex, int32_t power,
                                               int32_t spell, const CombatContext& c) {
-    if (spell < 0 || size_t(spell) >= c.spells->size()) return std::nullopt;
+    if (spell < 0 || size_t(spell) >= c.spells->size()) {
+        // A dragon whose spell was never rolled (chooseFaerieDragonSpell returns at once with m_hasSpell 0, so
+        // m_faerieDragonSpell keeps the memory's value; AI-9). spellIsExpertOnMagicTerrain reads
+        // akSpellTraits[spell].m_schoolBits on the four elemental grounds only, type_spell_choice reads nothing, and
+        // the switch's default returns 0 for every spell outside its cases.
+        switch (b.field.specialTerrain) {
+        case kSpecialLucidPools: case kSpecialFieryFields: case kSpecialRocklands: case kSpecialMagicClouds:
+            if (!game::SpellWord(*c.spells, spell, 0x1c)) return H3_REFUSED;  // past the exe's data around the table
+            break;
+        default: break;
+        }
+        if (hex < 0 || hex >= kHexCount) return H3_REFUSED;
+        return 0;
+    }
     const SpellChoice choice = CreatureChoice(spell, power, b, c);
-    if (hex < 0 || hex >= kHexCount) return std::nullopt;
+    if (hex < 0 || hex >= kHexCount) return H3_REFUSED;
     const StackRef target = CellStack(b, hex);
-    if (target.Bad()) return std::nullopt;
+    if (target.Bad()) return H3_REFUSED;
     switch (spell) {
     case Raw(SpellId::MagicArrow): case Raw(SpellId::IceBolt): case Raw(SpellId::LightningBolt):
     case Raw(SpellId::Implosion):
@@ -392,7 +418,7 @@ std::optional<int32_t> FaerieDragonSpellValue(Battle& b, const AiSpellcaster& a,
         if (target.Null()) return 0;
         if (b.At(target).info.flags & kStackGone) return 0;
         const std::optional<bool> valid = Valid(b, a, kChainLightning, target, true, c);
-        if (!valid) return std::nullopt;
+        if (!valid) return H3_REFUSED;
         if (!*valid) return 0;
         return AiChainLightningValue(b, a, power, choice.mastery, target, c);
     }
@@ -401,7 +427,7 @@ std::optional<int32_t> FaerieDragonSpellValue(Battle& b, const AiSpellcaster& a,
     case kInferno:
     case kMeteorShower: {
         const std::optional<int32_t> effect = MasteryValue(choice, c);
-        if (!effect) return std::nullopt;
+        if (!effect) return H3_REFUSED;
         const int32_t base = *effect + (*c.spells)[size_t(spell)].power * power;
         return AiAreaEffectValue(b, a, spell, base, choice.mastery, hex, c);
     }
@@ -413,7 +439,7 @@ std::optional<bool> CastSpellChoice(Battle& b, CombatSearch& s, AiSpellcaster& a
                                     const PathConstants& k, const CombatContext& c, Random& rng) {
     constexpr int kRecantersCloak = Raw(ArtifactId::RecantersCloak);
     const game::HeroState* hero = a.ourHero;
-    if (!hero) return std::nullopt;  // the original reads through the null hero
+    if (!hero) return H3_REFUSED;  // the original reads through the null hero
     SpellChoice best;
     const int32_t power = b.spellPower[size_t(a.side)];
     const int32_t* enemyGroup =
@@ -433,11 +459,11 @@ std::optional<bool> CastSpellChoice(Battle& b, CombatSearch& s, AiSpellcaster& a
         if (inhibited && sp.level > kRecantersCloakMaxLevel) continue;
         const std::optional<int32_t> mastery = adv::SpellExpertise(*hero, spell, terrain, *c.tables);
         const std::optional<int32_t> cost = adv::SpellCost(*hero, spell, enemyGroup, terrain, *c.tables);
-        if (!mastery || !cost) return std::nullopt;
+        if (!mastery || !cost) return H3_REFUSED;
         if (*cost > hero->spellPoints) continue;
         if (healingOnly && spell != kResurrection && spell != kAnimateDead) continue;
         SpellChoice choice(spell, *mastery, power, duration);
-        if (!ConsiderSpell(b, s, a, choice, k, c, rng)) return std::nullopt;
+        if (!ConsiderSpell(b, s, a, choice, k, c, rng)) return H3_REFUSED;
         if (choice.value <= 0) continue;
         if (hero->spellPoints >= *cost * 7)
             choice.value = choice.value * 5 / 2;

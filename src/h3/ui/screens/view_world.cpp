@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "h3/mod/options.h"
+
 namespace h3::ui::screens {
 
 namespace {
@@ -30,15 +32,22 @@ void Show(Widget* w) { w->SendMessage(kCmdSetStatus, kStActive | kStDrawn); }
 // TViewWorldWindow::TViewWorldWindow GOG 0x5fa600 (CAdvPopup 0x41b040, bitmapBorder, border, textWidget, iconWidget,
 // button and type_func_button are ours; ResourceManager::del_Spr_from_Cache only empties the sprite cache).
 ViewWorldWindow::ViewWorldWindow(ScreenWorld& w, ViewWorldHost& h, int z) : AdvPopup(w, 0, 0, 800, 600, 0), host(h), originZ(z) {
+    if (w.ui->hd) {
+        growX = Layout().dx, growY = Layout().dy;
+        fullScreen = true;
+        width += growX, height += growY;
+    }
     // bitmapBorder 0x4502d0, border 0x44ff10, textWidget 0x5bc280, iconWidget 0x4ea720, button 0x455ef0,
     // type_func_button 0x456d30 and the vector's 0x404140 / 0x48d940 / 0x54d120 are ours; memError 0x4f42c0 cannot
     // happen; game::getLocalPlayerGamePos 0x4cea20 is the world's.
     Ui& u = *w.ui;
     g_viewWorld = this;
     widgets.reserve(40);
-    Own(std::make_unique<BitmapBorder>(u, 607, 195, 190, 381, 14, "VWorld.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 607, 195, 190, w.ui->hd && Lists().Long() ? 0x1bd : 381, 14,
+                                       w.ui->hd && res::HasPcx8(*u.res, "hd_vwrld.pcx") ? "hd_vwrld.pcx" : "VWorld.pcx", kPictureBorder));
     Own(std::make_unique<Border>(u, 630, 26, 144, 144, kRadar, 1));
-    Own(std::make_unique<TextWidget>(u, 608, 194, 188, 49, w.General(kTextViewWorld), "bigfont.fnt", kHeading, 15, 1, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 608, 194, 188, 49, w.General(kTextViewWorld), "bigfont.fnt", kHeading, 15, 1, 0, kTextKind));
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (w.localPlayer, host-supplied: here and the buttons' colours).
     const int firstFrame = w.localPlayer * 19;
     static const int kSymbols[19][2] = {{612, 254}, {612, 274}, {612, 294}, {612, 314}, {612, 334}, {612, 378}, {612, 398},
                                         {612, 418}, {612, 438}, {612, 458}, {612, 478}, {612, 498}, {761, 378}, {761, 398},
@@ -55,17 +64,18 @@ ViewWorldWindow::ViewWorldWindow(ScreenWorld& w, ViewWorldHost& h, int z) : AdvP
         {648, 484, 120, 20, 625, 11, 5}, {648, 504, 120, 20, 626, 5, 5}};
     for (const auto& l : kLegend)
         Own(std::make_unique<TextWidget>(u, l[0], l[1], l[2], l[3], w.General(l[4]), "Calli10R.fnt", kColorPrimary, l[5],
-                                         uint32_t(l[6]), 0, 8));
-    Own(std::make_unique<Button>(u, 608, 218, 60, 32, kMagnifyFar, "VWMag1.def", 0, 1, false, 2, 2));
-    Own(std::make_unique<Button>(u, 671, 218, 60, 32, kMagnifyMid, "VWMag2.def", 0, 1, false, 3, 2));
-    Own(std::make_unique<Button>(u, 735, 218, 60, 32, kMagnifyFull, "VWMag4.def", 0, 1, false, 5, 2));
-    Own(std::make_unique<BitmapBorder>(u, 611, 537, 68, 34, -1, "box66x32.pcx", 0x800));
-    Own(std::make_unique<Button>(u, 612, 538, 66, 32, kPuzzle, "VWPuz.def", 0, 1, false, 25, 2));
+                                         uint32_t(l[6]), 0, kTextKind));
+    Own(std::make_unique<Button>(u, 608, 218, 60, 32, kMagnifyFar, "VWMag1.def", 0, 1, false, 2, kButtonStyle));
+    Own(std::make_unique<Button>(u, 671, 218, 60, 32, kMagnifyMid, "VWMag2.def", 0, 1, false, 3, kButtonStyle));
+    Own(std::make_unique<Button>(u, 735, 218, 60, 32, kMagnifyFull, "VWMag4.def", 0, 1, false, 5, kButtonStyle));
+    Own(std::make_unique<BitmapBorder>(u, 611, 537, 68, 34, -1, "box66x32.pcx", kPictureBorder));
+    Own(std::make_unique<Button>(u, 612, 538, 66, 32, kPuzzle, "VWPuz.def", 0, 1, false, 25, kButtonStyle));
     undergroundButton = Own(std::make_unique<FuncButton>(u, 686, 538, 32, 32, -1, "iam010.def", &UndergroundHandler, 0, 1));
     surfaceButton = Own(std::make_unique<FuncButton>(u, 686, 538, 32, 32, -1, "iam003.def", &SurfaceHandler, 0, 1));
-    Own(std::make_unique<BitmapBorder>(u, 725, 537, 68, 34, -1, "box66x32.pcx", 0x800));
-    Button* ok = Own(std::make_unique<Button>(u, 726, 538, 66, 32, kAccept, "iOkay32.def", 0, 1, false, 1, 2));
+    Own(std::make_unique<BitmapBorder>(u, 725, 537, 68, 34, -1, "box66x32.pcx", kPictureBorder));
+    Button* ok = Own(std::make_unique<Button>(u, 726, 538, 66, 32, kAccept, "iOkay32.def", 0, 1, false, 1, kButtonStyle));
     ok->SetHotkey(28);
+    for (Widget* wd : widgets) wd->x += int16_t(growX);
     for (Widget* wd : widgets) AddWidget(wd, -1);
     BroadcastMessage(kMsgWidget, kCmdSetStatus, kMagnifyMid, kStHighlighted);  // the middle scale's button
     undergroundButton->SendMessage(kCmdSetPlayerColors, w.localPlayer);
@@ -93,7 +103,7 @@ void ViewWorldWindow::SetLevel(int z) {
     }
     DrawMap();
     host.updateRadar(originX, originY, originZ, true);
-    ui.wm->UpdateScreen(0, 0, 800, 600);
+    ui.wm->UpdateScreen(0, 0, width, height);
 }
 
 // TViewWorldWindow::init GOG 0x5fc240 (the layout is the host's advmap::ViewWorldInit).
@@ -101,6 +111,7 @@ void ViewWorldWindow::Init(int x, int y, int z, bool updateFlag) {
     host.layout(x, y, z, viewableWidth, viewableHeight, originX, originY);
     originZ = z;
     world.host->SetPointer(0, 1);  // mouseManager::setPointer(0, ADVENTURE_SET)
+    // host: updateRadar - advManager::updateRadar GOG 0x412c40 (the origin, updateFlag, 1, the view flags)
     host.updateRadar(originX, originY, originZ, updateFlag);
     if (host.levels > 1) {
         if (originZ == 1) {
@@ -125,35 +136,43 @@ void ViewWorldWindow::UpdateViewWorld(const Message& msg) {
     Init(originX + host.halfWidth, originY + host.halfHeight, originZ, true);
     DrawMap();
     DrawWindow(true, int(0xffff0001), 0xffff);
-    ui.wm->UpdateScreen(0, 0, 800, 600);
+    ui.wm->UpdateScreen(0, 0, width, height);
 }
 
 // TViewWorldWindow::updateRadar GOG 0x5fc8f0 (the radar widget's rectangle is the adventure window's).
 void ViewWorldWindow::RadarMove(int mrx, int mry, float radarDivisor) {
-    // advManager::updateRadar 0x412c40 and vwCompleteDraw 0x5fc4c0 through the host.
-    const int rx = 630, ry = 26, rw = 144, rh = 144;
+    // host: updateRadar - advManager::updateRadar 0x412c40; vwCompleteDraw 0x5fc4c0 is DrawMap's.
+    const int rx = 630 + growX, ry = 26, rw = 144, rh = 144;
     if (mrx < rx) mrx = rx;
-    if (mrx >= rx + rw) mrx = rx + host.mapWidth * 2 - 1;
+    // HD.SoD's LoHooks 0x5fccd6, 0x5fccee -> HD_SOD 0x01016250, 0x01016270: the radar's size in the place of the map's.
+    const bool hd = mod::Current().hd.loaded;
+    const int beyondX = hd ? rw : host.mapWidth, beyondY = hd ? rh : host.mapHeight;
+    if (mrx >= rx + rw) mrx = rx + beyondX * 2 - 1;
     if (mry < ry) mry = ry;
-    if (mry >= ry + rh) mry = ry + host.mapHeight * 2 - 1;
-    originX = int(float(mrx - rx) / radarDivisor) - host.halfWidth;
-    originY = int(float(mry - ry) / radarDivisor) - host.halfHeight;
+    if (mry >= ry + rh) mry = ry + beyondY * 2 - 1;
+    // the quotient in the FPU's double precision, then cut
+    originX = int(double(float(mrx - rx)) / double(radarDivisor)) - host.halfWidth;
+    originY = int(double(float(mry - ry)) / double(radarDivisor)) - host.halfHeight;
     originX = std::max(originX, 0);
     originY = std::max(originY, 0);
     originX = std::min(originX, host.mapWidth - viewableWidth);
     originY = std::min(originY, host.mapHeight - viewableHeight);
     host.updateRadar(originX, originY, originZ, true);
     DrawMap();
-    ui.wm->UpdateScreen(8, 8, 592, 544);
+    ui.wm->UpdateScreen(8, 8, 592 + growX, 544 + growY);
 }
 
-// TViewWorldWindow::windowHandler GOG 0x5fcb10 (the ambient music's switch is not modelled).
+// TViewWorldWindow::windowHandler GOG 0x5fcb10.
 int ViewWorldWindow::WindowHandler(Message& msg) {
-    // not ported: soundManager::musicPlaying 0x59a3f0 and switchAmbientMusic 0x59a1e0 — the music. The puzzle's
-    // advManager::viewPuzzle 0x41a7f0 and heroWindowManager::fadeScreen 0x602c50 are the host's; vwCompleteDraw
-    // 0x5fc4c0 is DrawMap's.
+    // The puzzle's advManager::viewPuzzle GOG 0x41a7f0 is the host's;
+    // ui only: heroWindowManager::fadeScreen GOG 0x602c50 - the puzzle arm's fades (the host's)
+    // vwCompleteDraw 0x5fc4c0 is DrawMap's.
     const int handled = AdvPopup::WindowHandler(msg);  // CAdvPopup::windowHandler 0x41b1c0
     if (handled) return handled;
+    // The terrain's music again whenever no music plays (every message the window handles):
+    // host: musicPlaying — soundManager::musicPlaying 0x59a3f0
+    // host: ambientMusic — soundManager::switchAmbientMusic 0x59a1e0
+    if (!(host.musicPlaying && host.musicPlaying()) && host.ambientMusic) host.ambientMusic();
     if (msg.id == kMsgKeyDown) {
         if (msg.codeX == kKeyEscape || msg.codeX == 28) {
             ui.wm->dialogReturn = msg.codeY;
@@ -171,6 +190,8 @@ int ViewWorldWindow::WindowHandler(Message& msg) {
             case 108: divisor = 1.3333f; break;
             default: divisor = 1.0f; break;
             }
+            constexpr float kRadarSize = 144.0f;  // LoHook 0x5fd156 -> HD_SOD 0x010162d0
+            if (mod::Current().hd.loaded) divisor = kRadarSize / float(host.mapHeight);
             RadarMove(msg.mouseX, msg.mouseY, divisor);
             Message r, save;
             do {
@@ -205,7 +226,7 @@ int ViewWorldWindow::WindowHandler(Message& msg) {
                 DrawWindow(false, int(0xffff0001), 0xffff);
                 Init(originX + host.halfWidth, originY + host.halfHeight, originZ, false);
                 DrawMap();
-                ui.wm->UpdateScreen(0, 0, 800, 600);
+                ui.wm->UpdateScreen(0, 0, width, height);
                 return kConsume;
             case kAccept:
                 ui.wm->dialogReturn = msg.codeY;
@@ -227,6 +248,18 @@ void RunViewWorld(ScreenWorld& w, ViewWorldHost& host, int cx, int cy, int cz, i
         window.DrawMap();
         window.DoModal(false);
     }
+}
+
+// HD's window is as large as the screen: its buttons at the right edge, the view larger.
+Window::Whose ViewWorldWindow::OriginalPlace(int& px, int& py) const {
+    constexpr int kPanelX = 607, kLastY = 599;
+    px = px >= kPanelX + growX ? px - growX : std::min(px, kPanelX - 1);
+    py = std::min(py, kLastY);
+    return Whose::kMoved;
+}
+void ViewWorldWindow::PlaceHere(int& px, int&) const {
+    constexpr int kPanelX = 607;
+    if (px >= kPanelX) px += growX;
 }
 
 }  // namespace h3::ui::screens

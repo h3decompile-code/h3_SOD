@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "h3/combat/auto_combat.h"
+#include "h3/combat/combat_ids.h"
 #include "h3/combat/morale_luck.h"
 #include "h3/game/combat_data.h"
 #include "h3/game/hero_state.h"
@@ -83,13 +84,16 @@ std::optional<int32_t> AiSwapValue(AiCreatureSwapper& swapper, const game::HeroS
 
 // The purchaser's constructors: a generator's creatures (the four types with their counts; level-0 creatures are free),
 // a town's recruits (14 dwellings, the town type's creatures from the exe's table), one creature.
+// type_AI_creature_purchaser::type_AI_creature_purchaser(player, generator) GOG 0x42cb70.
 void AiPurchaserForDwelling(AiCreatureSwapper& p, int32_t player, const int32_t types[4], const int16_t counts[4],
                             const AiCreatureWorld& w);
+// type_AI_creature_purchaser::type_AI_creature_purchaser(player, town) GOG 0x42ce30.
 std::optional<bool> AiPurchaserForTown(AiCreatureSwapper& p, int32_t player, int32_t townType, const int16_t recruits[14],
                                        const game::HeroConstants& constants);
 // The town constructor with the recruits a purchase may write back (doPurchase).
 std::optional<bool> AiPurchaserForTown(AiCreatureSwapper& p, int32_t player, int32_t townType, int16_t recruits[14],
                                        const game::HeroConstants& constants);
+// type_AI_creature_purchaser::type_AI_creature_purchaser(player, type, amount, isFree) GOG 0x42cf50.
 void AiPurchaserForCreature(AiCreatureSwapper& p, int32_t player, int32_t type, int16_t amount, bool isFree);
 
 // type_AI_creature_purchaser::getPurchaseValue GOG 0x42d780 (army, morale, adjacent, funds, angelicAlliance): on
@@ -153,6 +157,14 @@ int EndlessSwapCount();
 // Ours (diagnostics): how many times the swapper refused where the original throws std::out_of_range (the Angelic
 // Alliance's bitset::test of a creature of no town; uncaught, the plain game ends there; Diff_AiDoSwapSteps).
 int SwapThrowCount();
+// Ours (diagnostics): the last loop EndlessSwapCount counted: the state after each gaining doBestSwap (both armies'
+// types then counts, the hero's army first: 4 x 7 values) up to and including the repeated one, and each step's value.
+// Diff tests compare it with the image's own steps of the same loop (the image's loop never returns).
+struct AiEndlessSwap {
+    std::vector<std::array<int32_t, 4 * combat::kHeroArmySlots>> states;
+    std::vector<int32_t> values;
+};
+const AiEndlessSwap& LastEndlessSwap();
 std::optional<int32_t> AiSwapperDoBestSwap(AiCreatureSwapper& swapper, bool canTakeAll, const AiCreatureWorld& w);
 
 }  // namespace h3::adv

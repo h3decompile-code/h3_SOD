@@ -357,7 +357,9 @@ int ChatEdit::OnKeyPress(Message& msg) {
 }
 
 void ChatEdit::UpdateScreen() {
+    const WindowManager::CanvasScope canvas(ui.wm, parent->fullScreen);
     Draw();
+    // covers: heroWindowManager::updateScreen GOG 0x602bd0 via WindowManager::UpdateScreen
     ui.wm->UpdateScreen(x + parent->x, y + parent->y, width, height);
 }
 
@@ -386,6 +388,7 @@ void ChatEdit::SendChatCleanup() {
     parent->SetFocus(-1);
     SetFocus(false);
     activated = 0;
+    const WindowManager::CanvasScope canvas(ui.wm, parent->fullScreen);
     Draw();
 }
 
@@ -393,6 +396,7 @@ void ChatEdit::Activate() {
     activated = 1;
     SetFocus(true);
     parent->SetFocus(id);
+    const WindowManager::CanvasScope canvas(ui.wm, parent->fullScreen);
     Draw();
     UpdateScreen();
 }
@@ -423,7 +427,37 @@ void SendChat(const ChatWorld& w, const char* chatString, int toWho) {
     if (w.transmitChat) w.transmitChat(outgoing, toWho);
 }
 
+namespace {
+// CNetMsg's 0x14 bytes: from (-1 until stamped), dpidFrom, the subtype, the size, the uncompressed size.
+struct WireHeader {
+    int32_t from = -1;
+    uint32_t dpidFrom = 0;
+    int32_t subType = 0;
+    uint32_t size = 0;
+    uint32_t uncompressedSize = 0;
+};
+std::vector<uint8_t> Message(int32_t type, size_t bytes, uint32_t size, const void* payload, size_t payloadBytes) {
+    std::vector<uint8_t> m(bytes, 0);
+    WireHeader h;
+    h.subType = type;
+    h.size = size;
+    std::memcpy(m.data(), &h, sizeof h);
+    std::memcpy(m.data() + sizeof h, payload, payloadBytes);
+    return m;
+}
+}  // namespace
+
+std::vector<uint8_t> ChatMsgBytes(const std::string& text) {
+    const size_t n = strnlen(text.c_str(), kChatMsgTextSize - 1);  // strncpy(m_text, text, 127)
+    return Message(kRsChatMsg, sizeof(WireHeader) + kChatMsgTextSize, uint32_t(sizeof(WireHeader) + n + 1), text.data(), n);
+}
+
+std::vector<uint8_t> PingMsgBytes(uint32_t time) {
+    return Message(kRsPingMsg, kPingMsgSize, kPingMsgSize, &time, sizeof time);
+}
+
 void ReceiveChat(const ChatWorld& w, const char* chatString, int fromPlayer) {
+    // host: playerName - game::getPlayerName GOG 0x4ceb60 (the host's game::GetPlayerName).
     w.chat->AddChat(w.playerName(fromPlayer) + ": " + chatString, *w.host);
 }
 

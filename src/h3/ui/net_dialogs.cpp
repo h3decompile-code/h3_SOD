@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "h3/mod/hdplus.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui {
@@ -22,7 +23,9 @@ void SRand(NetDialogWorld& w, uint32_t seed) {
 }
 // A random creature for the wait's animation: 0..111, never a devil or an arch devil.
 int WaitCreature(NetDialogWorld& w, bool skipDevils) {
+    // rng: GOG 0x55504b 0x556bbf 0x5570a3
     int creature = w.rng->Range(0, 111);
+    // rng: GOG 0x55504b (the same CALL, looped)
     while (skipDevils && (creature == kArchDevil || creature == kDevil)) creature = w.rng->Range(0, 111);
     return creature;
 }
@@ -89,14 +92,14 @@ void AnimatedDialog::CalcDims(const char* text, res::Font& font, int& wx, int& w
     CalcSpriteDimensions(*sprite, spriteW, spriteH, minY);
     if (spriteW > ww) {
         ww = spriteW + 40;
-        wx = (kScreenWidth - ww) / 2;
+        wx = Layout().CentredX(ww);
     }
     wh += 20;
     spriteX = (ww - spriteW) / 2;
     spriteY = wh - minY;
     wh = spriteY + spriteH + 20;
-    wx = (kScreenWidth - ww) / 2;
-    wy = (kScreenHeight - wh) / 2;
+    wx = Layout().CentredX(ww);
+    wy = Layout().CentredY(wh);
 }
 
 // CAnimatedDlg::drawSprite GOG 0x554cf0.
@@ -109,27 +112,33 @@ void AnimatedDialog::DrawSprite() {
                        false, 0);
 }
 
-// CAnimatedDlg::handleMessage GOG 0x554d90.
+// CAnimatedDlg::handleMessage GOG 0x554d90: tickAnimation inlined. HD+ patches tickAnimation alone (0x55521b), not this
+// copy of its test (0x55519b): the lobby's wait for the host (HostWaitDialog) keeps the comparison with a sign.
 int AnimatedDialog::HandleMessage(Message& msg) {
     (void)msg;
-    TickAnimation();
+    const uint32_t now = ui.Time();
+    if (!(ui.ElapsedSince(lastTick) < kFrameMs)) NextFrame(now);
     return 0;
 }
 
 // CAnimatedDlg::tickAnimation GOG 0x554e10: every 200 ms the next frame, the window redrawn and shown.
 void AnimatedDialog::TickAnimation() {
+    // host: Time — GameTime::get GOG 0x4f82e0 (Ui::Time: the app's clock)
     const uint32_t now = ui.Time();
-    if (ui.ElapsedSince(lastTick) >= 200) {
-        spriteFrame = (spriteFrame + 1) % SpriteFrames(*sprite, seq);
-        lastTick = now;
-        DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
-        ui.wm->UpdateScreen(x, y, width, height);
-    }
+    if (!mod::WaitsStill(uint32_t(ui.ElapsedSince(lastTick)), kFrameMs)) NextFrame(now);
+}
+void AnimatedDialog::NextFrame(uint32_t now) {
+    spriteFrame = (spriteFrame + 1) % SpriteFrames(*sprite, seq);
+    lastTick = now;
+    DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
+    ui.wm->UpdateScreen(x, y, width, height);
 }
 
 // CAnimatedDlg::drawWindow GOG 0x554e90: the frame pieces get the local player's colours once (game::getLocalPlayer is
 // never null: getLocalPlayerGamePos falls back to 0); heroWindow::drawWindow twice, then the animation.
 void AnimatedDialog::DrawWindow(bool update, int lowId, int highId) {
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (&m_players[pos], never null).
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, which the host fills from it).
     if (!palUpdated) {
         for (int id = beginId; id <= endId; ++id)
             BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, id, world.localPlayer);
@@ -152,6 +161,7 @@ WaitForReadyPlayersDialog::WaitForReadyPlayersDialog(Ui& u, NetDialogWorld& w) :
 // Transmit)
 void WaitForReadyPlayersDialog::Wait() {
     state.startTime = ui.Time();
+    // rng: GOG 0x55503f (CWaitForReadyPlayersDlg::wait inlined in waitForReadyToPlayMsg)
     SRand(world, state.startTime);
     const int creature = WaitCreature(world, true);
     SetupAnimated(world.general(kTextWaitForReadyPlayers), world.mediumFont, CreatureSprite(world, creature), 0);
@@ -168,7 +178,7 @@ int WaitForReadyPlayersDialog::NetStep() {
 
 // CWaitForReadyPlayersDlg::handleMessage GOG 0x555190: the tick, pollSound, the network part (h3/net), exitDialog.
 int WaitForReadyPlayersDialog::HandleMessage(Message& msg) {
-    AnimatedDialog::HandleMessage(msg);
+    TickAnimation();
     if (world.pollSound) world.pollSound();
     return NetStep() ? ExitDialog(msg) : 0;
 }
@@ -182,7 +192,10 @@ void WaitForReadyToPlayMsg(WaitForReadyPlayersDialog& dialog) {
 // not ported (the session's): the dialog's CNetMsgHandlerPause member (CNetMsgHandler::CNetMsgHandler GOG 0x5577f0,
 // ~CNetMsgHandler GOG 0x5578d0) that parks the session's handler while the dialog runs: the dialogs call h3/net's
 // loops directly
+// not ported (the session's): CNetMsgHandler::copy GOG 0x555150 - the same pause handler's copy of m_inPopup and
+// m_abortPopupMsg in and back
 void WaitForReadyToPlayMsg(Ui& ui, NetDialogWorld& world) {
+    // Inlined here: CTextDialog::CTextDialog GOG 0x4907e0 (the dialog's base: AnimatedDialog's TextDialog)
     WaitForReadyPlayersDialog dialog(ui, world);
     WaitForReadyToPlayMsg(dialog);
 }
@@ -196,6 +209,7 @@ LevelPickWaitDialog::LevelPickWaitDialog(Ui& u, NetDialogWorld& w) : AnimatedDia
 
 // CLevelPickWaitDlg::waitForLevels GOG 0x556ba0.
 void LevelPickWaitDialog::WaitForLevels(int fromWho) {
+    // host: Time - GameTime::get GOG 0x4f82e0 (the sRand seed)
     state.fromWho = fromWho;
     SRand(world, ui.Time());
     const int creature = WaitCreature(world, true);
@@ -208,7 +222,7 @@ int LevelPickWaitDialog::NetStep() {
 }
 
 int LevelPickWaitDialog::HandleMessage(Message& msg) {
-    AnimatedDialog::HandleMessage(msg);
+    TickAnimation();
     if (world.pollSound) world.pollSound();
     return NetStep() ? ExitDialog(msg) : 0;
 }
@@ -235,7 +249,7 @@ int RemoteBattleWaitDialog::NetStep() {
 }
 
 int RemoteBattleWaitDialog::HandleMessage(Message& msg) {
-    AnimatedDialog::HandleMessage(msg);
+    TickAnimation();
     if (world.pollSound) world.pollSound();
     return NetStep() ? ExitDialog(msg) : 0;
 }
@@ -245,6 +259,7 @@ int RemoteBattleWaitDialog::HandleMessage(Message& msg) {
 GameTransferSmack::GameTransferSmack(Ui& u, NetDialogWorld& w, TransferVideo& v) : ui(u), world(w), video(v) {}
 
 GameTransferSmack::~GameTransferSmack() {
+    // host: Close — closeSmacker GOG 0x599050 (Stop's, inlined by GOG: the host's player)
     if (started) Stop();
 }
 
@@ -274,7 +289,7 @@ void GameTransferSmack::SetPercentage(float pct) {
     std::strcat(text, percentage);
     if (drawText) {
         Bitmap16& screen = ui.Screen();
-        res::TextSurface surface{reinterpret_cast<uint8_t*>(screen.Map(0, 0)), screen.Pitch()};
+        const res::TextSurface surface = screen.Text();
         bool hung = false, notReproduced = false;
         world.mediumFont->DrawBoundedString(text, surface, x, y, 160, 160, 1, 5, -1, &hung, &notReproduced);
         if (hung || notReproduced) ++ui.textNotReproduced;
@@ -284,6 +299,7 @@ void GameTransferSmack::SetPercentage(float pct) {
 
 void GameTransferSmack::Stop() {
     if (started) {
+        // host: Close — closeSmacker GOG 0x599050 (the host's player: VideoPlayer::CloseSmacker)
         video.Close();
         started = 0;
     }
@@ -291,6 +307,7 @@ void GameTransferSmack::Stop() {
 
 // CGameTransferSmack::saveScreen GOG 0x557600 (CSaveScreen::save GOG 0x557350 inlined).
 void GameTransferSmack::SaveScreen() {
+    // Inlined here: Bitmap16Bit::Bitmap16Bit GOG 0x44df70 (Saved's bitmap member)
     if (!saveScreen) saveScreen = std::make_unique<Saved>();
     saveScreen->x = x;
     saveScreen->y = y;
@@ -317,7 +334,7 @@ void GameTransferDialog::CalcDims(const char*, res::Font&, int& wx, int& wy, int
     wh = 160;
     ww = 160;
     wx = 320;
-    wy = (kScreenHeight - wh) / 2;
+    wy = Layout().CentredY(wh);
     smack.Setup(wx + 15, wy + 15, sending, 1);
 }
 

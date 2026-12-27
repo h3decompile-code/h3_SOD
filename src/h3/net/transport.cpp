@@ -178,7 +178,12 @@ public:
         const BOOL one = TRUE;
         setsockopt(sock_, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
     }
-    ~TcpPipe() override { Close(); }
+    // The socket is freed only here: the reading thread holds the pipe, and a socket freed under it could be a new
+    // connection's by its next recv, whose data it would take.
+    ~TcpPipe() override {
+        Close();
+        ::closesocket(sock_);
+    }
     void Start() override {
         std::shared_ptr<TcpPipe> self = shared_from_this();
         std::thread([self] { self->ReadLoop(); }).detach();
@@ -203,8 +208,7 @@ public:
             std::lock_guard<std::mutex> lock(sendMu_);
             closed_ = true;
         }
-        ::shutdown(sock_, SD_BOTH);
-        ::closesocket(sock_);
+        ::shutdown(sock_, SD_BOTH);  // both ends' reads return
     }
     std::string PeerAddress() const override { return peer_; }
 
@@ -696,7 +700,13 @@ std::shared_ptr<Pipe> TcpNetwork::Host(SessionInfo& info) {
             sockaddr_in peer{};
             int len = sizeof peer;
             SOCKET c = ::accept(l->sock, reinterpret_cast<sockaddr*>(&peer), &len);
-            if (c == INVALID_SOCKET) break;
+            if (c == INVALID_SOCKET) {
+                if (l->stop) break;
+                // A guest that gave up before it was taken, or the system short of buffers: the session goes on.
+                constexpr DWORD kRetryMs = 10;
+                ::Sleep(kRetryMs);
+                continue;
+            }
             if (!l->server->Alive()) {
                 ::closesocket(c);
                 break;
@@ -782,6 +792,18 @@ uint32_t BlobSize(const void* blob) {
     if (!blob) return 0;
     R r(static_cast<const uint8_t*>(blob), 12);
     return r.U32() == kMagic ? r.U32() : 0;
+}
+// Whether the compound address names the service provider sp.
+bool ServiceProviderIs(const void* blob, const GUID& sp) {
+    bool is = false;
+    ForEachElement(blob, BlobSize(blob), [&](const GUID& g, const uint8_t* d, uint32_t n) {
+        if (!GuidEq(g, kDpaidServiceProvider)) return true;
+        GUID got{};
+        if (n == sizeof got) std::memcpy(&got, d, sizeof got);
+        is = n == sizeof got && GuidEq(got, sp);
+        return false;
+    });
+    return is;
 }
 }  // namespace
 
@@ -1134,6 +1156,10 @@ public:
     HResult __stdcall GetGroupConnectionSettings(uint32_t, uint32_t, void*, uint32_t*) override { return kErrNotLobbied; }
     HResult __stdcall InitializeConnection(void* connection, uint32_t) override {
         if (connected_) return kErrAlreadyInitialized;
+        // The modem and serial service providers are not part of this transport (nor of a current Windows):
+        // DPERR_UNAVAILABLE, the answer DirectPlay gives without them (initConnection then returns 0).
+        if (ServiceProviderIs(connection, kDpspGuidModem) || ServiceProviderIs(connection, kDpspGuidSerial))
+            return kErrUnavailable;
         address_ = AddressHost(connection, BlobSize(connection));
         connected_ = true;
         return kDpOk;
@@ -1181,6 +1207,11 @@ private:
     void Wire(const std::shared_ptr<Pipe>& p) {
         std::weak_ptr<Core> core = core_;
         const Pipe* raw = p.get();
+        {
+            // A closed connection stays in `closed` by its address, which this new one may have got.
+            std::lock_guard<std::mutex> lock(core_->mu);
+            core_->closed.erase(raw);
+        }
         p->onFrame = [core, raw](Bytes&& f) {
             if (auto c = core.lock()) c->OnFrame(raw, std::move(f));
         };

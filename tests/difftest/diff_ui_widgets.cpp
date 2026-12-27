@@ -8,6 +8,7 @@
 // saves) and the input queues must be equal. A second test runs whole dialogs through doDialog; a third builds the
 // dialog frames (TDialogBox, CTextDialog).
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <map>
 #include <set>
@@ -18,6 +19,7 @@
 
 #include "difftest/ref_image.h"
 #include "difftest/ui_stand.h"
+#include "h3/mod/options.h"
 #include "h3/ui/dialog.h"
 #include "h3/ui/sprite.h"
 #include "h3/ui/widgets.h"
@@ -29,20 +31,20 @@ using uistand::RefMessage;
 
 namespace {
 namespace g {  // GOG addresses
-constexpr uint32_t kBorder = 0x44ff10, kFrame = 0x450130, kBitmap = 0x4502d0, kBitmap16 = 0x450690;
-constexpr uint32_t kText = 0x5bc280, kBackedText = 0x5bc760, kIcon = 0x4ea720, kButton = 0x455ef0;
-constexpr uint32_t kTextButton = 0x456a50, kSlider = 0x5960d0, kEntry = 0x5ba920, kEntryAutoDraw = 0x5bbac0;
-constexpr uint32_t kScroller = 0x5b9fb0, kScrollerSetText = 0x5ba6e0;
-constexpr uint32_t kWindow = 0x5fe9f0, kWindowEx = 0x5ff640, kAddWidget = 0x5fecb0, kRemoveWidget = 0x5fed60;
-constexpr uint32_t kBroadcast = 0x5fede0, kDrawWindow = 0x5ff020, kFindWidget = 0x5ff3b0, kSetFocus = 0x5ff490;
-constexpr uint32_t kWindowHandler = 0x5ff500;
-constexpr uint32_t kWmMain = 0x602320, kAddWindow = 0x6023b0, kRemoveWindow = 0x6024a0, kDoDialog = 0x602520;
-constexpr uint32_t kDoDialogDraw = 0x6027a0, kCenterWindow = 0x5ff240, kDoQuickView = 0x602a40, kDPlay = 0x69d808;
-constexpr uint32_t kDialogBox = 0x48fdc0, kTextDialog = 0x4907e0, kTextDialogSetup = 0x490820;
+constexpr uistand::GogAddr kBorder = 0x44ff10, kFrame = 0x450130, kBitmap = 0x4502d0, kBitmap16 = 0x450690;
+constexpr uistand::GogAddr kText = 0x5bc280, kBackedText = 0x5bc760, kIcon = 0x4ea720, kButton = 0x455ef0;
+constexpr uistand::GogAddr kTextButton = 0x456a50, kSlider = 0x5960d0, kEntry = 0x5ba920, kEntryAutoDraw = 0x5bbac0;
+constexpr uistand::GogAddr kScroller = 0x5b9fb0, kScrollerSetText = 0x5ba6e0;
+constexpr uistand::GogAddr kWindow = 0x5fe9f0, kWindowEx = 0x5ff640, kAddWidget = 0x5fecb0, kRemoveWidget = 0x5fed60;
+constexpr uistand::GogAddr kBroadcast = 0x5fede0, kDrawWindow = 0x5ff020, kFindWidget = 0x5ff3b0, kSetFocus = 0x5ff490;
+constexpr uistand::GogAddr kWindowHandler = 0x5ff500;
+constexpr uistand::GogAddr kWmMain = 0x602320, kAddWindow = 0x6023b0, kRemoveWindow = 0x6024a0, kDoDialog = 0x602520;
+constexpr uistand::GogAddr kDoDialogDraw = 0x6027a0, kCenterWindow = 0x5ff240, kDoQuickView = 0x602a40, kDPlay = 0x69d808;
+constexpr uistand::GogAddr kDialogBox = 0x48fdc0, kTextDialog = 0x4907e0, kTextDialogSetup = 0x490820;
 // heroWindow::broadcastMessage(id, codeX, codeY, extra), widgetSetStatus(id, status), widgetClearStatus(id, status)
-constexpr uint32_t kBroadcast4 = 0x5fee40, kSetStatus = 0x5feed0, kClearStatus = 0x5fef60;
-constexpr uint32_t kSleepAllWidgets = 0x5ff5b0;  // heroWindow::sleepAllWidgets (uitest11)
-constexpr uint32_t kSliderDraw = 0x596c40;       // slider::draw (the scroller's slider, scroller-flake)
+constexpr uistand::GogAddr kBroadcast4 = 0x5fee40, kSetStatus = 0x5feed0, kClearStatus = 0x5fef60;
+constexpr uistand::GogAddr kSleepAllWidgets = 0x5ff5b0;  // heroWindow::sleepAllWidgets (uitest11)
+constexpr uistand::GogAddr kSliderDraw = 0x596c40;       // slider::draw (the scroller's slider, scroller-flake)
 }  // namespace g
 
 template <class T>
@@ -86,14 +88,54 @@ bool AllFramesValid(const res::Def& d) {
     return true;
 }
 
+// The names both caches hold now, in lower case.
+std::set<std::string> CachedNames(uistand::Stand& s) {
+    std::set<std::string> names;
+    auto add = [&names](std::string low) {
+        for (char& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+        names.insert(low);
+    };
+    for (const ref::RefCacheEntry& e : ref::RefCacheItems()) add(e.key);
+    for (const auto& kv : s.cache.Items()) add(kv.first);
+    return names;
+}
+
+// Whether a frame of the DEF has a name of the set. A DEF's frames are cache items of their own, keyed by the frame's
+// name, and 125 names are shared by DEFs with different pictures (ScnrVL.def's with ScnrVict.def's and
+// ScnrLoss.def's): a DEF loaded while such a name is cached gets the other DEF's picture (both sides do so, each from
+// its own cache).
+bool SharesFrameName(const res::Def& d, const std::set<std::string>& names) {
+    for (const auto& g : d.groups)
+        for (const res::DefFrame* f : g.frames) {
+            std::string low = f ? f->Name() : "";
+            for (char& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+            if (names.count(low)) return true;
+        }
+    return false;
+}
+
 Pools MakePools(uistand::Stand& s, std::mt19937& rng) {
     Pools p;
+    // The pictures the image's cache already holds as the test begins stay out of the pools: an earlier test in the
+    // process left them there, used (Diff_TownScreen leaves its town outlines TO*.pcx referenced with another palette
+    // in them), and the image would draw that copy against our fresh load. A fresh process holds none of the pools'.
+    // The same for ours: the stand's cache lives as long as the process, and a picture an earlier test drew into (a
+    // text's background) stays changed there while the image loads it afresh.
+    // And for the DEFs one of whose frames has a cached name (SharesFrameName): one side would draw the frame of the
+    // DEF an earlier test left, the other its own (Diff_UiDialogLoop's ScnrVL.def button).
+    const std::set<std::string> cached = CachedNames(s);
+    auto taken = [&cached](const std::string& n) {
+        std::string low = n;
+        for (char& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+        return cached.count(low) != 0;
+    };
     const res::LodArchive& spr = s.lods.Lod(1);
     std::vector<std::string> defs;
     for (const auto& e : spr.Entries()) {
         std::string n(e.name, strnlen(e.name, 16));
         std::string low = n;
         for (char& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (taken(n)) continue;
         if (low.size() > 4 && low.compare(low.size() - 4, 4, ".def") == 0) defs.push_back(n);
     }
     std::shuffle(defs.begin(), defs.end(), rng);
@@ -101,7 +143,8 @@ Pools MakePools(uistand::Stand& s, std::mt19937& rng) {
         if (p.sprites.size() >= 120 && p.interfaces.size() >= 60 && p.creatures.size() >= 20) break;
         res::Def* d = res::LoadDef(s.ctx, n.c_str());
         if (!d) continue;
-        if (d->width > 0 && d->width < 1000 && d->height > 0 && d->height < 700 && AllFramesValid(*d)) {
+        if (d->width > 0 && d->width < 1000 && d->height > 0 && d->height < 700 && AllFramesValid(*d) &&
+            !SharesFrameName(*d, cached)) {
             const int t = int(d->Type());
             if ((t == 0x47 || t == 0x40) && SpriteFrames(*d, 0) > 0 && p.interfaces.size() < 60) p.interfaces.push_back(n);
             if (t == 0x42 && SpriteFrames(*d, 2) > 0 && p.creatures.size() < 20) p.creatures.push_back(n);
@@ -117,11 +160,11 @@ Pools MakePools(uistand::Stand& s, std::mt19937& rng) {
             if (t != 0x44 && t != 0x45 && t != 0x46 && t != 0x49) continue;
             if (perType[t - 0x40] >= 6) continue;
             std::string n(e.name, strnlen(e.name, 16));
-            if (std::find(p.special.begin(), p.special.end(), n) != p.special.end()) continue;
+            if (taken(n) || std::find(p.special.begin(), p.special.end(), n) != p.special.end()) continue;
             res::Def* d = res::LoadDef(s.ctx, n.c_str());
             if (!d) continue;
             if (int(d->Type()) == t && d->width > 0 && d->width < 1000 && d->height > 0 && d->height < 700 &&
-                AllFramesValid(*d)) {
+                AllFramesValid(*d) && !SharesFrameName(*d, cached)) {
                 p.special.push_back(n);
                 ++perType[t - 0x40];
             }
@@ -131,6 +174,7 @@ Pools MakePools(uistand::Stand& s, std::mt19937& rng) {
     const res::LodArchive& bmp = s.lods.Lod(0);
     for (const auto& e : bmp.Entries()) {
         std::string n(e.name, strnlen(e.name, 16));
+        if (taken(n) && e.type != 0x50) continue;
         if (e.type == 0x10) p.pcx.push_back(n);
         if (e.type == 0x11) p.pcx24.push_back(n);
         if (e.type == 0x50) p.fonts.push_back(n);
@@ -211,6 +255,11 @@ const char* const kKindNames[kKinds] = {"border", "frame", "bitmap", "bitmap16",
 // Diff_UiTextEntryKeys: most widgets are entries (narrow, with texts up to and past their maximum length) and the keys
 // typed are letters, digits, the editing keys and the shift.
 bool g_entryMode = false;
+int g_scrolledEntries = 0;
+// The entry mode's runs of left presses ending in Backspaces (RandomMessage): presses still to send; while it runs the scene
+// sends only messages and goes on past its steps.
+int g_leftRun = 0;
+int g_leftRuns = 0, g_leftRunPresses = 0;  // TH-F18: entries whose m_type was set to 3 on both sides
 // The scroller mode (Diff_UiScrollerTexts, UI round 7): most widgets are text scrollers, some lower than one line of
 // their font with an empty text (no line widgets, no lines), and the scenes call setText on them.
 bool g_scrollerMode = false;
@@ -218,6 +267,8 @@ bool g_scrollerMode = false;
 // callback (slider::keyAccel GOG 0x596230's callback arms: a state set by a message, then a keypad key); the commands
 // favour the slider's state. The callbacks of both sides are logged and compared after every operation.
 bool g_sliderMode = false;
+bool g_slidersOnly = false;  // HD's wheel: no widget with a text (HD's hooks change how those are laid out)
+int g_wheels = 0;
 // The streams of their own (uitest10 / uitest11) and the slider mode's pending key: restarted by every
 // RunWidgetScenes, so a test draws the same operations alone and after the others (they once carried over from the
 // test before it, and a test then ran other scenes in the suite than alone: re/notes/scroller-flake.md).
@@ -247,6 +298,7 @@ struct Spec {
     std::string image, font, text, back;
     int color = 0, justify = 0, backColor = 0, frame = 0, seq = 0, a = 0, b = 0, c = 0, d = 0;
     bool flag = false;
+    bool scrolled = false;  // TH-F18: an entry given m_type 3 (its texts are kept without '\n')
 };
 
 struct Item {
@@ -261,7 +313,7 @@ struct Item {
 Spec RandomSpec(std::mt19937& rng, const Pools& pools, int id, int ox, int oy) {
     Spec s;
     s.kind = g_entryMode && rng() % 3 ? kEntry : g_scrollerMode && rng() % 2 ? kScroller : Kind(rng() % kKinds);
-    if (g_sliderMode && rng() % 3) s.kind = kSlider;
+    if (g_sliderMode && (g_slidersOnly || rng() % 3)) s.kind = kSlider;
     s.id = id;
     s.style = rng() % 4 == 0 ? int(rng() % 0x2000) : 0;
     s.w = Between(rng, 8, 300);
@@ -343,7 +395,9 @@ Spec RandomSpec(std::mt19937& rng, const Pools& pools, int id, int ox, int oy) {
         if (g_sliderMode ? rng() % 5 == 0 : rng() % 2 != 0) {  // horizontal (the slider mode: mostly vertical)
             s.w = Between(rng, 3 * pools.knobMaxH + 2, std::min(400, hz.first + 2 * pools.knobH));
             s.h = Between(rng, 8, std::min(30, hz.second));
-            s.flag = false;
+            // SoD_SP draws a horizontal slider's keys along it (0x596520 .. 0x596655): on the stand they get hot keys
+            // (the original draws them down out of the slider: not made without the pack, nor a random number drawn).
+            s.flag = g_sliderMode && h3::mod::SodSpLoaded() && rng() % 6 != 0;
         } else {
             s.h = Between(rng, 3 * pools.knobMaxV + 2, std::min(400, vt.second + 2 * pools.knobV));
             s.w = Between(rng, 8, std::min(30, vt.first));
@@ -540,7 +594,7 @@ void CompareWidget(Checker& ck, Item& it) {
     // The reference counts of the widget's resources (leaks of the original included).
     auto refs = [&](int off, const res::ResourceItem* mine, const char* what) {
         const uint32_t p = Rd<uint32_t>(r, off);
-        eq(p ? RdA<int32_t>(p, 0x18) : -99, mine ? mine->Refs() : -99, what);
+        eq(p ? RdA<int32_t>(p, 0x18) - uistand::BaseRefs(p) : -99, mine ? mine->Refs() - uistand::OurBaseRefs(mine) : -99, what);
     };
     switch (it.spec.kind) {
     case kBitmap: refs(0x30, static_cast<const BitmapBorder&>(m).image, "image refs"); break;
@@ -580,6 +634,7 @@ void CompareWidget(Checker& ck, Item& it) {
             eq(Rd<int16_t>(r, 0x5e), e.boxHeight, "boxHeight");
             eq(Rd<int16_t>(r, 0x60), e.boxX, "boxX");
             eq(Rd<int16_t>(r, 0x62), e.boxY, "boxY");
+            eq(Rd<int16_t>(r, 0x68), e.type, "type");
             eq(Rd<int16_t>(r, 0x6a), e.displayStart, "displayStart");
             eq(int(r[0x6c]), int(e.cursorFlashOn), "cursorFlashOn");
             eq(int(r[0x6d]), int(e.hasFocus), "hasFocus");
@@ -674,6 +729,9 @@ void Describe(const Scene& sc) {
                         std::memcmp(Rd<const uint8_t*>(rb, 0x30), mp.pixels.data(), mp.pixels.size()) == 0 ? "equal"
                                                                                                      : "differ",
                         Rd<int32_t>(rb, 0x18), static_cast<const BitmapBorder&>(w).image->Refs());
+            for (int k = 0; k < 256; ++k)  // the palette entries that differ
+                if (Rd<uint16_t>(rb, 0x50 + 2 * k) != mp.pal16[size_t(k)])
+                    std::printf("      pal16[%d] %04x vs %04x\n", k, Rd<uint16_t>(rb, 0x50 + 2 * k), mp.pal16[size_t(k)]);
         }
     }
 }
@@ -689,10 +747,12 @@ void CompareAll(Checker& ck, uistand::Stand& st, Scene& sc) {
         for (const std::string& l : ck.log) std::printf("    %s\n", l.c_str());
     }
     if (st.refScreen != st.myScreen) {
-        size_t k = 0;
+        size_t k = 0, differ = 0;
         while (st.refScreen[k] == st.myScreen[k]) ++k;
+        for (size_t i = k; i < st.refScreen.size(); ++i) differ += st.refScreen[i] != st.myScreen[i];
         ck.Fail("screen pixel (" + std::to_string(k % 800) + "," + std::to_string(k / 800) + ") " +
-                std::to_string(st.refScreen[k]) + " vs " + std::to_string(st.myScreen[k]));
+                std::to_string(st.refScreen[k]) + " vs " + std::to_string(st.myScreen[k]) + ", the first of " +
+                std::to_string(differ));
     }
     if (st.refBlits != st.host.blits) {
         std::string s = "blits " + std::to_string(st.refBlits.size()) + " vs " + std::to_string(st.host.blits.size());
@@ -783,6 +843,35 @@ void Build(Scene& sc, uistand::Stand& st, const Pools& pools, std::mt19937& rng,
         }
         RefCreate(*it, st);
         it->mine = MyCreate(s, st.ui);
+        // TH-F18: textEntryWidget's m_type (+0x68) is never written by the exe: an entry made with operator new holds
+        // whatever the heap block held before (3 seen once in Diff_MapRecruitWindow). The game's entries take the
+        // port's fixed stand-in 0 (policy, 2026-12-05); here, in the entry mode, a third of the entries
+        // get 3 on both sides, so the scrolled arms (onKeyPress without the rollback, setupDisplayString's
+        // displayStart, draw's substring, Home / left / backspace moving displayStart back) are compared too.
+        // Only boxes at least twice as wide as the font's widest glyph: with a glyph wider than the box (25 pixels and
+        // CREDITS.FNT) the original's draw never ends (font::DrawBoundedString's wrap goes back to the line's start).
+        auto roomy = [&] {
+            res::Font* f = st.ui.GetFont(s.font.c_str());  // a reference of ours: given back below
+            if (!f) return false;
+            int widest = 0;
+            for (int ch = 32; ch < 256; ++ch) {
+                const char one[2] = {char(ch), 0};
+                widest = std::max(widest, f->LineWidth(one));
+            }
+            st.ui.Dispose(f);
+            const int box = s.b == TextEntry::kReadInset ? s.w - 2 * s.c : s.w;
+            return box >= 2 * widest;
+        };
+        // And no '\n' in the text: the scrolled arms measure it with font::LineWidth, which never ends on a '\n' in the
+        // original (ours notes it, Font::LineWidth's hung). setText's texts for these entries are kept without one too.
+        if (g_entryMode && s.kind == kEntry && std::mt19937(uint32_t(s.id * 7919 + s.x * 31 + s.y + 0x5bb861))() % 3 == 0 &&
+            s.text.find('\n') == std::string::npos && roomy()) {
+            s.scrolled = true;
+            const int16_t scrolled = TextEntry::kScrolled;
+            std::memcpy(it->ref() + 0x68, &scrolled, 2);
+            static_cast<TextEntry&>(*it->mine).type = scrolled;
+            ++g_scrolledEntries;
+        }
         sc.items.push_back(std::move(it));
     }
     if (ex) {
@@ -897,6 +986,59 @@ Message RandomMessage(std::mt19937& rng, Scene& sc, const Pools& pools, bool* te
         m.codeX = kPad[rng() % (sizeof kPad / sizeof kPad[0])];
         return m;
     }
+    // The entry mode, a stream of its own (0x5bade4 / 0x5baeb5): now and then a click on a scrolled entry, End, then a
+    // run of 25..90 left presses in a row (two runs in three turn to 1..12 Backspaces once the cursor stands on the
+    // start), so the cursor goes back past
+    // the entry's display start (onKeyPress moves the start back to the cursor).
+    if (g_entryMode) {
+        static std::mt19937 run(0x5bade4u);
+        int& left = g_leftRun;
+        static int tail = 0;  // Backspaces once the cursor stands on the display start (0: lefts only)
+        static bool end = false, back = false;
+        static int atStart = 0;
+        static const TextEntry* entry = nullptr;  // ours (the image's is equal: the same input)
+        if (left == 0 && run() % 12 == 0) {
+            // A left press on a scrolled entry first (textEntryWidget::main gives it the focus), then End.
+            const Item* target = nullptr;
+            for (const auto& it : sc.items)
+                if (it->spec.scrolled && it->mine && (!target || run() % 2)) target = it.get();
+            if (target) {
+                left = Between(run, 25, 90);
+                ++g_leftRuns;
+                // Backspace at the end of the text moves the start back with it: the backspace arm needs the cursor
+                // on the start first (lefts), then Backspace.
+                tail = run() % 3 ? Between(run, 1, 12) : 0;
+                back = false;
+                atStart = 0;
+                entry = dynamic_cast<const TextEntry*>(target->mine.get());
+                end = true;
+                const Widget& w = *target->mine;
+                m.id = kMsgLeftDown;
+                m.codeX = m.mouseX = sc.mine->x + w.x + Between(run, 0, std::max(0, int(w.width) - 1));
+                m.codeY = m.mouseY = sc.mine->y + w.y + Between(run, 0, std::max(0, int(w.height) - 1));
+                return m;
+            }
+        }
+        if (end) {
+            end = false;
+            m.id = kMsgKeyDown;
+            m.codeX = kKeyKp1;
+            return m;
+        }
+        if (left > 0) {
+            --left;
+            ++g_leftRunPresses;
+            // (one more left on the start first: the left arm's move of the start)
+            if (tail && !back && entry && entry->cursorIndex > 0 && entry->cursorIndex <= entry->displayStart &&
+                ++atStart >= 2) {
+                back = true;
+                left = std::min(left, tail);
+            }
+            m.id = kMsgKeyDown;
+            m.codeX = back ? 0x0e : kKeyKp4;
+            return m;
+        }
+    }
     auto pointInside = [&](int& px, int& py) {
         if (!sc.items.empty() && rng() % 4 != 0) {
             const Widget& w = *sc.items[rng() % sc.items.size()]->mine;
@@ -907,6 +1049,22 @@ Message RandomMessage(std::mt19937& rng, Scene& sc, const Pools& pools, bool* te
             py = Between(rng, -10, 610);
         }
     };
+    // HD.Misc.Misc's slider::main HiHook (0x5967d0 -> HD_SOD 0x01023270), a stream of its own: HD's wheel message on a
+    // slider of two states or more, near it and off it.
+    if (h3::mod::Current().hd.sliderWheel) {
+        static std::mt19937 wheel(0x5967d0u);
+        if (wheel() % (g_slidersOnly ? 2 : 6) == 0)
+            for (const auto& it : sc.items)
+                if (it->spec.kind == kSlider && it->spec.a > 1 && wheel() % 2) {
+                    const Widget& w = *it->mine;
+                    m.id = h3::ui::kMsgHdWheel;
+                    m.codeX = Between(wheel, -4, 4);
+                    m.mouseX = sc.mine->x + w.x + Between(wheel, -20, w.width + 20);
+                    m.mouseY = sc.mine->y + w.y + Between(wheel, -20, w.height + 20);
+                    ++g_wheels;
+                    return m;
+                }
+    }
     const int kind = int(rng() % 10);
     if (kind < 3) {
         static const int kIds[] = {kMsgMouseMove, kMsgLeftDown, kMsgLeftUp, kMsgRightDown, kMsgRightUp};
@@ -962,6 +1120,16 @@ Message RandomMessage(std::mt19937& rng, Scene& sc, const Pools& pools, bool* te
                     ascii |= pools.signedFonts.count(other->spec.font) != 0;
             pool.push_back(RandomText(rng, ascii));
             if (pool.size() > 4096) pool.erase(pool.begin(), pool.begin() + 2048);
+            for (const auto& other : sc.items)
+                if (other->spec.id == m.codeY && other->spec.scrolled) {
+                    std::replace(pool.back().begin(), pool.back().end(), '\n', ' ');
+                    // FULL-CRASH-14: no shorter than the entry's display start. textEntryWidget::setText (GOG 0x5bb950)
+                    // keeps m_displayStart, and the next draw (0x5bb400) takes m_text.substr(m_displayStart) past the
+                    // end: the image's string throws out_of_range, which nothing catches (the game ends; ours' substr
+                    // throws alike). The pools follow the caches earlier tests leave, so only some orders got there.
+                    const int16_t start = static_cast<const TextEntry&>(*other->mine).displayStart;
+                    if (start > 0 && pool.back().size() < size_t(start)) pool.back().resize(size_t(start), ' ');
+                }
             m.codeX = kCmdSetText;
             m.text = pool.back().c_str();
             break;
@@ -1145,13 +1313,73 @@ namespace {
 void RunWidgetScenes(uint32_t seed, int cases);
 }  // namespace
 
+// Two DEFs whose frames share names with different pictures (125 names in the sprite archive): the DEF loaded second
+// takes the first one's frames from the cache, in the image and in ours - so a DEF an earlier test left in one of the
+// caches changes what a later test draws. MakePools leaves such DEFs out (SharesFrameName): Diff_UiDialogLoop's
+// ScnrVL.def button after a test that left ScnrVict.def's frames was drawn with another picture.
+TEST(Diff_UiSharedFrameNames) {
+    uistand::Session session;
+    uistand::Stand& st = session.st;
+    if (!st.Ok()) SKIP("GOG with game data only");
+    constexpr ref::Addr kLoadDef = {0x55c9c0, 0};  // fastcall ResourceManager::GetSprite(name)
+    auto load = [&](const char* n) { return ref::CallFast<uint8_t*>(uint32_t(kLoadDef), n); };
+    auto release = [](uint8_t* d) {  // resource::dispose, the second virtual function
+        if (d) ref::CallThis<void>(RdA<uint32_t>(Rd<uint32_t>(d, 0) + 4), static_cast<void*>(d));
+    };
+    auto frame = [](const uint8_t* d, size_t i) {  // group 0's frame
+        const uint32_t group = RdA<uint32_t>(Rd<uint32_t>(d, 0x1c));
+        return RdA<uint32_t>(RdA<uint32_t>(group + 8) + uint32_t(4 * i));
+    };
+    static const char* const kPairs[][2] = {{"ScnrVict.def", "ScnrVL.def"}, {"ScnrLoss.def", "ScnrVL.def"}};
+    for (const auto& pair : kPairs) {
+        // The names of the first DEF's frames, as our cache holds them.
+        res::Def* a = res::LoadDef(st.ctx, pair[0]);
+        CHECK(a != nullptr);
+        if (!a) return;
+        std::set<std::string> names;
+        for (const res::DefFrame* f : a->groups[0].frames) {
+            std::string low = f->Name();
+            for (char& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+            names.insert(low);
+        }
+        res::Def* b = res::LoadDef(st.ctx, pair[1]);
+        uint8_t* ra = load(pair[0]);
+        uint8_t* rb = load(pair[1]);
+        CHECK(b != nullptr && ra != nullptr && rb != nullptr);
+        if (!b || !ra || !rb) return;
+        CHECK(SharesFrameName(*b, names));
+        // The same frames of the second DEF are the first one's on both sides.
+        int shared = 0;
+        const auto& fa = a->groups[0].frames;
+        const auto& fb = b->groups[0].frames;
+        for (size_t i = 0; i < fb.size(); ++i)
+            for (size_t j = 0; j < fa.size(); ++j) {
+                const bool ours = fb[i] == fa[j], theirs = frame(rb, i) == frame(ra, j);
+                CHECK(ours == theirs);
+                shared += theirs;
+            }
+        std::printf("  %s after %s: %d shared frames of %zu\n", pair[1], pair[0], shared, fb.size());
+        CHECK(shared > 0);
+        release(rb);
+        release(ra);
+        st.cache.Release(b);
+        st.cache.Release(a);
+    }
+}
+
 TEST(Diff_UiWidgets) { RunWidgetScenes(7301, test::Cases(2000)); }
 
 // The entry mode (g_entryMode): long texts scrolled in narrow entries, typed into, edited and moved through.
 TEST(Diff_UiTextEntryKeys) {
     g_entryMode = true;
+    g_scrolledEntries = 0;
+    g_leftRun = g_leftRuns = g_leftRunPresses = 0;
     RunWidgetScenes(7331, test::Cases(600));
+    g_leftRun = 0;
     g_entryMode = false;
+    std::printf("  TH-F18: %d entries with m_type 3 (the scrolled arms); %d runs of left / Backspace presses (%d presses)\n",
+                g_scrolledEntries, g_leftRuns, g_leftRunPresses);
+    CHECK(g_scrolledEntries > 0);
 }
 
 // The slider mode (g_sliderMode, UI round 10): vertical sliders with hot keys and callbacks, their states set by
@@ -1160,6 +1388,16 @@ TEST(Diff_Uitest10_SliderKeys) {
     g_sliderMode = true;
     RunWidgetScenes(7391, test::Cases(300));
     g_sliderMode = false;
+}
+
+// HD's wheel over the sliders (HD.Misc.Misc's HiHook on slider::main, ENG 0x5967d0): the stand's run with the setting on.
+TEST(Diff_UiSliderWheel) {
+    if (!h3::mod::Current().hd.sliderWheel) SKIP("HD's stand with HD.Misc.Misc only");
+    g_sliderMode = g_slidersOnly = true;
+    g_wheels = 0;
+    RunWidgetScenes(7411, test::Cases(300));
+    g_sliderMode = g_slidersOnly = false;
+    CHECK(g_wheels > 0);
 }
 
 // The scroller mode (g_scrollerMode): scrollers with empty texts and below one line, setText on them (type_text_scroller
@@ -1339,6 +1577,56 @@ void RunWidgetScenes(uint32_t seed, int n) {
     uistand::Session session;
     uistand::Stand& st = session.st;
     if (!st.Ok()) SKIP("GOG with game data only");
+    // The scenes build the image's widgets in this test's buffers and never run their destructors: every picture and
+    // sprite the image loaded for them stays in its cache with the references they took (ours keep the references our
+    // widgets leave as the original's do, in the stand's cache that lives as long as the process). Left there, a later
+    // test's DEF takes such a picture as one of its frames - the original looks a DEF's frames up in the cache by name,
+    // and the bitmap archive holds pictures named as frames (UNIVGOLD.PCX is Univcolr.def's frame 0:
+    // Diff_TownUniversity drew the picture after Diff_UiScrollerTexts left it, or died), and a picture a scene drew into
+    // stays changed. At the end the DEFs and pictures this test added are released on both sides (the fonts and texts
+    // stay: the image's globals use them).
+    struct ReleaseScenePictures {
+        res::ResourceCache& cache;
+        std::set<std::string> before, oursBefore;
+        explicit ReleaseScenePictures(res::ResourceCache& c) : cache(c) {
+            for (const ref::RefCacheEntry& e : ref::RefCacheItems()) before.insert(Lower(e.key));
+            for (const auto& kv : cache.Items()) oursBefore.insert(Lower(kv.first));
+        }
+        static bool Added(const std::set<std::string>& was, const std::string& k, const char* ext) {
+            return !was.count(k) && k.size() >= 4 && k.compare(k.size() - 4, 4, ext) == 0;
+        }
+        static std::string Lower(std::string k) {
+            for (char& c : k) c = char(std::tolower(static_cast<unsigned char>(c)));
+            return k;
+        }
+        bool Release(const char* ext) {  // one added entry of that extension released; false when none is left
+            for (const ref::RefCacheEntry& e : ref::RefCacheItems()) {
+                const std::string k = Lower(e.key);
+                if (!Added(before, k, ext) || !e.item) continue;
+                ref::CallThis<void>((*reinterpret_cast<uint32_t* const*>(e.item))[1], e.item);  // its release (slot 1)
+                return true;
+            }
+            return false;
+        }
+        bool ReleaseOurs(const char* ext) {
+            for (res::ResourceItem* it : cache.MutableItems())
+                if (Added(oursBefore, Lower(it->Name()), ext)) {
+                    cache.Release(it);
+                    return true;
+                }
+            return false;
+        }
+        ~ReleaseScenePictures() {
+            for (int guard = 0; guard < 100000 && Release(".def"); ++guard) {
+            }
+            for (int guard = 0; guard < 100000 && Release(".pcx"); ++guard) {
+            }
+            for (int guard = 0; guard < 100000 && ReleaseOurs(".def"); ++guard) {
+            }
+            for (int guard = 0; guard < 100000 && ReleaseOurs(".pcx"); ++guard) {
+            }
+        }
+    } releaseScenePictures(st.cache);
     std::mt19937 rng(seed);
     g_specialRng.seed(8807);
     g_more.seed(0x11a7u);
@@ -1371,8 +1659,9 @@ void RunWidgetScenes(uint32_t seed, int n) {
         if (g_scrollerMode) ScrollerClicks(ck, sc, clicks, clickCounts);
         CompareAll(ck, st, sc);
         const int steps = Between(rng, 1, 25);
-        for (int step = 0; step < steps && ck.bad < 12; ++step) {
-            const int op = int(rng() % 13);
+        for (int step = 0; (step < steps || g_leftRun > 0) && ck.bad < 12; ++step) {
+            int op = int(rng() % 13);
+            if (g_leftRun > 0) op = 1;  // a run of left / Backspace presses goes on (RandomMessage)
             ck.where = "scene " + std::to_string(sceneNo) + " step " + std::to_string(step) + " op " + std::to_string(op);
             if (std::getenv("H3_TRACE")) std::fprintf(stderr, "%s\n", ck.where.c_str());
             const uint32_t clock0 = uint32_t(rng());
@@ -1631,6 +1920,7 @@ void RunWidgetScenes(uint32_t seed, int n) {
     std::printf("  %d scenes, %d operations (pools: %zu pcx, %zu pcx24, %zu palettes)\n", scenes, ops, pools.pcx.size(),
                 pools.pcx24.size(), pools.palettes.size());
     if (g_sliderMode) std::printf("  %d slider callbacks compared\n", sliderCalls);
+    if (g_wheels) std::printf("  %d turns of the wheel (HD's message 0x20a)\n", g_wheels);
     std::printf("  extra: %d status calls, %d focus on a missing id, %d windows added, %d removed, %d widgets below "
                 "the head\n", extraCounts[0], extraCounts[1], extraCounts[4], extraCounts[2], extraCounts[3]);
     std::printf("  uitest11: %d messages to a sleeping window or WIDGET_SET_WIDTH\n", extraCounts[5]);

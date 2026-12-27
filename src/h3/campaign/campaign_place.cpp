@@ -8,6 +8,8 @@
 #include "h3/core/crt.h"
 #include "h3/game/hero_skills.h"
 #include "h3/map/map_ids.h"
+#include "h3/map/overlaid_player.h"  // player_field
+#include "h3/map/player_record.h"
 
 namespace h3::campaign {
 
@@ -77,11 +79,15 @@ int PlaceTail(HeroState& h, map::HeroPlacement& hp) {
     }
     if (h.owner < 0 || h.owner > kLastPlayer) return kNotReproduced;  // playersInfo outside; bitset<8> throws past 7
     map::PlayerState& p = (*hp.players)[size_t(h.owner)];
-    // the original writes the record's next fields (m_heroes[count] past +0x28 or before the list for a hacked count):
-    // not reproduced
-    if (p.heroCount < 0 || size_t(p.heroCount) >= p.heroes.size()) return kNotReproduced;
-    p.heroes[size_t(p.heroCount)] = h.id;
-    ++p.heroCount;
+    if (p.heroCount < 0 || size_t(p.heroCount) >= p.heroes.size()) {
+        // ADV-F10a: a ninth hero of the colour writes m_heroes[count] over the record's next fields (the tavern heroes,
+        // +0x30, the AI type, the puzzle, ...) through the registered record sink; the shipyards' vector refused.
+        if (!map::RecordAppend(h.owner, map::kRecordHeroList, 4, p.heroCount, map::player_field::kHeroCount, h.id))
+            return kNotReproduced;
+    } else {
+        p.heroes[size_t(p.heroCount)] = h.id;
+        ++p.heroCount;
+    }
     if (map::ObscureHeroCell(h, map::kHeroObject, h.id, hp) != 0) return kNotReproduced;
     if (h.id < 0 || h.id >= game::kHeroCount) return kNotReproduced;
     hp.scenario->heroOwner[size_t(h.id)] = uint8_t(h.owner);
@@ -204,6 +210,7 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
         if (uint32_t(type) > kLastCrossoverCreature) return kNotReproduced;  // the bitset's range check throws
         if (sc.crossoverCreatures[size_t(type)]) HeroArmyAdd(h, type, src.armyCounts[i]);
     }
+    // Inlined here: armyGroup::getCreatureTotal GOG 0x44ada0 (the hero's army)
     int32_t total = 0;
     for (int i = 0; i < game::kArmySlotCount; ++i)
         if (h.armyTypes[i] != -1) total += h.armyCounts[i];
@@ -251,6 +258,7 @@ int InitializeCrossoverHero(map::NewMapGame& g, Scenario& sc, CampaignState& s, 
     }
     h.isFemale = src.isFemale;
     if (src.customBio) {  // getBiography's C string assigned: the text up to its first NUL
+        // Inlined here: hero::getBiography GOG 0x4d8fb0 (its first arm: the flag is set, so the custom text)
         h.customBio = 1;
         h.biography = source.biography.c_str();
     }
@@ -343,6 +351,7 @@ int PlaceCrossoverHeroes(map::NewMapGame& g, Scenario& sc, CampaignState& s, map
         const int32_t lx = int32_t(int16_t(uint16_t(header.U16(0x8c) << 6))) >> 6;
         const int32_t ly = int32_t(int16_t(uint16_t(header.U16(0x90) << 6))) >> 6;
         const int32_t lz = int32_t(int16_t(uint16_t(header.U16(0x94) << 12))) >> 12;
+        // Inlined here: NewfullMap::zCell GOG 0x408770 (game::getCell's level offset: CellAt)
         const map::MapCell* cell = CellAt(*hp.towns->body, lx, ly, lz);
         if (!cell) return kNotReproduced;
         if (!(cell->flags & kEntranceFlag) || cell->objectType != map::kHeroObject)

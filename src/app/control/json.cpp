@@ -7,6 +7,9 @@
 namespace app::control {
 
 namespace {
+// UTF-16's halves of a character beyond 16 bits.
+constexpr uint32_t kHighHalf = 0xd800, kLowHalf = 0xdc00, kHalvesEnd = 0xe000, kBeyond16 = 0x10000;
+constexpr int kHalfBits = 10;
 const Json kNullValue;
 const std::string kEmptyString;
 
@@ -114,7 +117,7 @@ private:
         } else if (cp < 0x800) {
             s += char(0xc0 | (cp >> 6));
             s += char(0x80 | (cp & 0x3f));
-        } else if (cp < 0x10000) {
+        } else if (cp < kBeyond16) {
             s += char(0xe0 | (cp >> 12));
             s += char(0x80 | ((cp >> 6) & 0x3f));
             s += char(0x80 | (cp & 0x3f));
@@ -163,14 +166,14 @@ private:
             case 'u': {
                 uint32_t cp = 0;
                 if (!Hex4(cp)) return false;
-                if (cp >= 0xd800 && cp < 0xdc00) {  // a high surrogate: its low half must follow
+                if (cp >= kHighHalf && cp < kLowHalf) {  // a high surrogate: its low half must follow
                     uint32_t lo = 0;
                     if (at_ + 2 > t_.size() || t_[at_] != '\\' || t_[at_ + 1] != 'u') return Fail("lone surrogate");
                     at_ += 2;
                     if (!Hex4(lo)) return false;
-                    if (lo < 0xdc00 || lo >= 0xe000) return Fail("bad surrogate pair");
-                    cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
-                } else if (cp >= 0xdc00 && cp < 0xe000) {
+                    if (lo < kLowHalf || lo >= kHalvesEnd) return Fail("bad surrogate pair");
+                    cp = kBeyond16 + ((cp - kHighHalf) << kHalfBits) + (lo - kLowHalf);
+                } else if (cp >= kLowHalf && cp < kHalvesEnd) {
                     return Fail("lone surrogate");
                 }
                 PutUtf8(s, cp);

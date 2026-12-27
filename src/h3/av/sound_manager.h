@@ -14,6 +14,7 @@
 // MP3 name change) only order the threads; they are the host's when it runs the entries concurrently.
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace h3::res {
@@ -22,7 +23,9 @@ class SampleResource;
 
 namespace h3::av {
 
-using MilesHandle = uint32_t;  // HDIGDRIVER / HSAMPLE / HSTREAM as mss32 returns them (0 = none)
+// HDIGDRIVER / HSAMPLE / HSTREAM as mss32 returns them, or the x64 backend's own objects (0 = none): opaque and
+// pointer-sized (x64 blocker N6); the same 32-bit type on x86, where the diff tests compare it with the original's.
+using MilesHandle = uintptr_t;
 
 constexpr int kSampleHandles = 14;   // soundManager::m_sampleHandles
 constexpr int kSoundChannels = 4;    // g_soundChannels rows
@@ -71,8 +74,8 @@ public:
     virtual void SetStreamPosition(MilesHandle s, int32_t offset) = 0;  // AIL_set_stream_position
     virtual void ServiceStream(MilesHandle s, int32_t fillup) = 0;  // AIL_service_stream
     // The driver's DirectSound buffer (DIG_DRIVER +0xa8, lppdsb; 0 = none) and its IDirectSoundBuffer::SetVolume.
-    virtual uint32_t DriverBuffer(MilesHandle driver) = 0;
-    virtual void SetBufferVolume(uint32_t buffer, int32_t volume) = 0;
+    virtual uintptr_t DriverBuffer(MilesHandle driver) = 0;
+    virtual void SetBufferVolume(uintptr_t buffer, int32_t volume) = 0;
     virtual void SmackSoundUseMss(MilesHandle driver) = 0;         // SmackSoundUseMSS (smackw32)
     virtual void BinkSoundUseMiles(MilesHandle driver) = 0;        // BinkSetSoundSystem(BinkOpenMiles, driver)
 };
@@ -206,6 +209,10 @@ public:
     void TurnOnAiMusic();
     void TurnOffAiMusic();
 
+    // HD.Option.AsyncSounds: a sample resource about to be released (the host's DisposeSample; H3WavFile's vftable +4
+    // as HD hooks it): a "battle*" one moves the battle music state from 1 to 2.
+    void NoteSampleRelease(const char* name);
+
     SoundState& State() { return s_; }
 
 private:
@@ -218,9 +225,24 @@ private:
     SoundHost& host_;
 };
 
+// HD.Option.AsyncSounds' battle music state (HD_SOD.dll 0x01116b30, process-wide): 0 none, 1 a "battle*" sample was
+// launched by loadPlaySample, 2 one was released since (its waiter thread's end). Set to 0 again only by HD's
+// combatManager::main hook (HdStartsCombatMusic).
+enum : int32_t { kBattleMusicNone = 0, kBattleMusicLaunched = 1, kBattleMusicReleased = 2 };
+int32_t& HdBattleMusicState();
+// HD's combatManager::main hook (HD.UI.HiRezCore, 0x01021590) on every message: the opening sample was released (2):
+// the state 0 and, with the quick combat setting off, startMP3("combat%02d" with HD's own rand 1..4, 0, 1). true: start.
+bool HdStartsCombatMusic(int32_t quickCombat);
+// combatManager::open's call 0x462c65 (startMP3 of the combat music) as HD hooks it (0x01036500): skipped while the
+// option is on and the state is 1.
+bool HdSkipCombatMusic();
+
 // The terrain music names (g_terrainMusic 0x684ae8, by music id - 2) and the terrain's music id (g_terrainMusicIds
 // 0x678330 with the three zero bytes after it: rock and the two ids past it play nothing).
 extern const std::array<const char*, 9> kTerrainMusic;
 extern const std::array<uint8_t, 12> kTerrainMusicIds;
+// g_terrainMusicIds[terrain] as the original reads it unchecked: the table for 0..11, else the .data around it
+// (game::TerrainMusicPastByte). nullopt: a run-time global there, or past the modelled span.
+std::optional<uint8_t> TerrainMusicAt(int32_t terrain);
 
 }  // namespace h3::av

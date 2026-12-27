@@ -148,6 +148,54 @@ TEST(Diff_CrashProbe_Cov16) {
             image("restoreCell of a town cell -1", kAccessViolation,
                   [&] { ref::CallThis<void>(c16::kRestoreCell, static_cast<void*>(obj)); });
         }
+        // BT-Q8-12: a boat (type 8, index 5) obscuring and restoring a valid town's entrance cell: the original writes
+        // the town's visiting hero (+0x10) through getTown(cell data): the boat's index, then -1. Ours as map::ObscureCell
+        // / RestoreCell with the towns. The cell (0,0,0) is made the entrance of the player's first town on both sides.
+        {
+            uint8_t obj[0x20] = {};
+            nmtest::Put32(cell0, uint32_t(town));
+            nmtest::Put32(cell0 + 0x1e, 0x62);
+            cell0[0x0d] |= 0x10;
+            MapCell& oc = game.map.map.body.cells[0];
+            const MapCell ocSaved = oc;
+            h3::game::TownState& tw = game.towns[size_t(town)];
+            const int32_t twSaved = tw.visitingHero;
+            oc.objectType = 0x62;
+            oc.setup = uint32_t(town);
+            oc.flags |= 0x1000;
+            Boat b{};
+            b.x = b.y = b.z = 0;
+            std::string d;
+            const uint32_t f1 = throwcatch::CallGuarded(
+                [&] { ref::CallThis<void>(c16::kObscureCell, static_cast<void*>(obj), 8, 5); });
+            const int32_t img1 = int32_t(h3mtest::U32At(townRec + 0x10));
+            const uint32_t imgType = h3mtest::U32At(cell0 + 0x1e), imgSetup = h3mtest::U32At(cell0);
+            const bool o1 = ObscureCell(b, 8, 5, game.map.map.body, &game.towns);
+            const int32_t our1 = tw.visitingHero;
+            if (f1 || !o1 || img1 != our1 || imgType != uint32_t(oc.objectType) || imgSetup != oc.setup)
+                d = "obscure: fault " + std::to_string(f1) + ", ours " + std::to_string(o1) + ", visiting " +
+                    std::to_string(img1) + "/" + std::to_string(our1);
+            const uint32_t f2 =
+                throwcatch::CallGuarded([&] { ref::CallThis<void>(c16::kRestoreCell, static_cast<void*>(obj)); });
+            const int32_t img2 = int32_t(h3mtest::U32At(townRec + 0x10));
+            const bool o2 = RestoreCell(b, game.map.map.body, &game.towns);
+            const int32_t our2 = tw.visitingHero;
+            if (d.empty() && (f2 || !o2 || img2 != our2 || h3mtest::U32At(cell0 + 0x1e) != uint32_t(oc.objectType) ||
+                              h3mtest::U32At(cell0) != oc.setup))
+                d = "restore: fault " + std::to_string(f2) + ", ours " + std::to_string(o2) + ", visiting " +
+                    std::to_string(img2) + "/" + std::to_string(our2);
+            // A town id past the vector: the original writes the heap after it, ours refuses (the image not run).
+            Boat past{};
+            past.x = past.y = past.z = 0;
+            oc.setup = uint32_t(game.towns.size());
+            if (d.empty() && ObscureCell(past, 8, 5, game.map.map.body, &game.towns)) d = "a town past the vector ran";
+            std::printf("  BT-Q8-12 boat over town %d's entrance: visiting %d then %d%s\n", town, img1, img2,
+                        d.empty() ? "" : (": " + d).c_str());
+            if (!d.empty()) test::Fail(__FILE__, __LINE__, "BT-Q8-12 " + d);
+            oc = ocSaved;
+            tw.visitingHero = twSaved;
+            restore();
+        }
         // getGeneratorId at a place without a generator record (0x4bb97b) returns -1; every caller indexes
         // m_generators[-1] with it (the heap before the vector).
         {

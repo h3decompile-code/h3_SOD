@@ -12,8 +12,9 @@
 // checkLevel: in game::newMap ([0x698450] (0x697470) set) the AI chooses between the two offered skills without its
 // army (getSkillValue's third argument 0), afterwards an owned hero's choice weighs its army (HeroLevelWorld::inSetup
 // 0), and a local human's level-up opens TLevelUpWindow (HeroLevelWorld::levelUpWindow). Not modelled: the texts it
-// formats into the global buffer 0x697428 (0x696448), the level-up sound, and the 15-second dialog deadline
-// ([0x697784] GOG) a multiplayer game with an expired turn timer sets. HD Mod / SoD_SP hook checkLevel
+// formats into the global buffer 0x697428 (0x696448) and the level-up sound. The 15-second dialog deadline
+// ([0x697784] GOG) of a multiplayer game with an expired turn timer is the levelUpWindow callback's
+// (src/app/adventure.cpp, CheckLevelDeadline). HD Mod / SoD_SP hook checkLevel
 // (0x4dab67, 0x4dac20), RemoveArtifact (0x4e2f67) and giveExperience (0x4e3620, 0x4e37b5); the hooks are not ported.
 #include <array>
 #include <cstdint>
@@ -35,11 +36,17 @@ struct HeroLevelExeData {
     uint32_t mysticism = 0x63e9c8;           // i32 by Mysticism level: the spell points restored (1, 2, 3, 4)
     uint32_t estates = 0x63ea18;             // i32 by Estates level: the gold per day (0, 125, 250, 500)
     uint32_t archeryValue = 0x640390;        // i32 by level: getSkillValue of Archery
-    uint32_t firstAidValue = 0x64039c;       // i32 by level: getSkillValue of First Aid
+    uint32_t estatesAiValue = 0x64039c;      // i32 by level: getSkillValue of Estates (GOG 0x64038c: 725, 725, 1550)
     uint32_t pathfindingDivisor = 0x640580;  // double 4.0
     uint32_t navigationDivisor = 0x63ac40;   // double 2.0
     uint32_t schools = 0x679cbc;             // i32[4]: the magic school skills getSkillAward offers first (14..17)
     uint32_t campaignBanned = 0x679ca0;      // u8[28]: the banned skills of campaign 14's hero 45
+    // double[3] g_productionHandicap (0, 0.15, 0.3): calculateProduction's loss by the setup's signed-char handicap
+    // (read as a 256-entry window: a hacked handicap reads the doubles around it in .data).
+    uint32_t productionHandicap = 0x677998;
+    // int32[7] g_mineProduction (2, 1, 2, 1, 1, 1, 1000): calculateProduction's per-mine amount by the mine's signed-char
+    // type (GF-GAME-10: a hacked type -128..-1 reads the .data before the table).
+    uint32_t mineProduction = 0x677978;
     static HeroLevelExeData Rus();
 };
 
@@ -54,12 +61,14 @@ struct HeroLevelConstants {
     double experienceGrowth = 0;
     int32_t scouting[kSignedByteWindow] = {};       // [level + 128]
     int32_t archeryValue[kSignedByteWindow] = {};   // [level + 128]
-    int32_t firstAidValue[kSignedByteWindow] = {};  // [level + 128]
+    int32_t estatesAiValue[kSignedByteWindow] = {};  // [level + 128]
     int32_t mysticism[kSignedByteWindow] = {};      // [level + 128]
     int32_t estates[kSignedByteWindow] = {};        // [level + 128]
     double pathfindingDivisor = 0, navigationDivisor = 0;
     int32_t schools[kMagicSchoolCount] = {};
     uint8_t campaignBanned[kSecondarySkillCount] = {};
+    double productionHandicap[kSignedByteWindow] = {};  // [handicap + 128]
+    int32_t mineProduction[kSignedByteWindow] = {};     // [type + 128]
 };
 // false: an address is outside the exe's data.
 bool LoadHeroLevelConstants(const res::ExeImage& exe, const HeroLevelExeData& data, HeroLevelConstants& out);
@@ -89,7 +98,15 @@ struct HeroLevelWorld {
     // (icons: skill · 3 + 3 + its level, -1 for none); returns the window manager's dialog return (+0x38): 2010 the
     // first skill, 2011 the second, 9999 a timeout (the AI's choice, weighing the army). Unset: CheckLevel refuses.
     std::function<int32_t(const HeroState&, int32_t primary, int32_t icon1, int32_t icon2)> levelUpWindow;
+    // giveExperience's level-limit window for a local human (showCapWindow): normalDialog(formatString(genrltxt.txt
+    // line 2, the hero's name), 1, -1, -1, 0x11, 0, ...) (ExperienceLimitText). Unset when it is due: GiveExperience
+    // refuses.
+    std::function<void(const HeroState&)> limitWindow;
 };
+// Not the original's: told of each level's offer: the primary skill that grew and the two skills (-1 none), and whether a window
+// asks the player (else the computer chooses). tests/replay compares them with the original's; null: nobody listens.
+using LevelObserver = void (*)(const HeroState& h, int32_t primary, int32_t first, int32_t second, bool window);
+extern LevelObserver g_levelObserver;
 constexpr int32_t kLevelUpFirstSkill = 2010, kLevelUpSecondSkill = 2011, kDialogTimeout = 9999;
 
 // hero::getExperience GOG 0x4da3a0 (level): the experience a level needs. Levels 1..12 read the exe's word table, past
@@ -135,14 +152,23 @@ std::optional<int32_t> SkillAward(const HeroState& h, int minLevel, int maxLevel
 // past 32767, or what the called functions do not reproduce (the hero is partly updated).
 bool CheckLevel(HeroState& h, HeroLevelWorld& w);
 
-// hero::giveExperience(amount, check, false): with a level limit, experience beyond its threshold is capped (checkLevel
-// if it rose to the cap) and 0 is returned; otherwise experience += amount and the level change is returned, after
-// checkLevel when `check`. nullopt: as CheckLevel or LevelForExperience.
-std::optional<int32_t> GiveExperience(HeroState& h, int32_t amount, bool check, HeroLevelWorld& w);
+// hero::giveExperience GOG 0x4e33b0 (amount, check, showCapWindow): with a level limit, experience beyond its threshold
+// is capped (checkLevel if it rose to the cap), the limit's window shown for a local human owner when showCapWindow
+// (w.limitWindow), and 0 is returned; otherwise experience += amount and the level change is returned, after
+// checkLevel when `check`. capped (when given) is set when the limit's branch is taken (a caller that shows the window
+// itself passes showCapWindow false). nullopt: as CheckLevel or LevelForExperience, or the window due with no
+// limitWindow.
+std::optional<int32_t> GiveExperience(HeroState& h, int32_t amount, bool check, HeroLevelWorld& w,
+                                      bool showCapWindow = false, bool* capped = nullptr);
 
-// [H3Hero::GetScoutingRadius]: the exe's radius for the Scouting level (the Scouting specialty: × (1 + 0.05 · level),
-// truncated), +1 for the Speculum (52) and +1 for the Spyglass (53) worn (or their combination). nullopt: a hero id
-// outside the specialties for a positive Scouting level.
+// The level limit's text: formatString(genrltxt.txt line 2 (GENERAL_TEXT_HERO_EXPERIENCE_LIMIT_FORMAT), hero name).
+constexpr int kTextExperienceLimitLine = 2;
+constexpr int32_t kExperienceLimitPicture = 0x11;  // the window's picture type (experience)
+std::string ExperienceLimitText(const HeroState& h, const std::vector<std::string>& general);
+
+// hero::getVisibility GOG 0x4e4070 [H3Hero::GetScoutingRadius]: the exe's radius for the Scouting level (the Scouting
+// specialty: × (1 + 0.05 · level), truncated), +1 for the Speculum (52) and +1 for the Spyglass (53) worn (or their
+// combination). nullopt: a hero id outside the specialties for a positive Scouting level.
 std::optional<int32_t> ScoutingRadius(const HeroState& h, const HeroTables& t, const HeroLevelConstants& c);
 
 // [H3Hero::RemoveArtifact](slot): the artifact's (and a combination's parts') primary skills taken back, the parts'
@@ -155,6 +181,9 @@ bool RemoveArtifact(HeroState& h, int slot, const HeroTables& t);
 // one. The entry gets the artifact and the count + 1. 1 added, 0 not, -1 not reproduced (no free entry below a count
 // of 64, or the last entry moved past the backpack: the original writes the record's next fields).
 int AddToBackpack(HeroState& h, const HeroArtifact& art, int slot = -1);
+
+// g_creatureGenerator1Types (ENG = GOG 0x63d570, RUS 0x63c550; ADV-F33).
+constexpr uint32_t kGenerator1TypesEng = 0x63d570, kGenerator1TypesRus = 0x63c550;
 
 // akCreatureTypeTraits' storage (150 rows of 0x74) in the exe: the window after it (HeroTables::creatureWindow).
 struct CreatureWindowExeData {
@@ -170,7 +199,20 @@ struct CreatureWindowExeData {
     // row -596 (0x65e5c8) is inside too, four words earlier in the tables - town the river table's terminator, sample
     // prefix "gravrd.def", DEF "cobbrd.def", flags the "ah00_.def" pointer. Not diff-tested (ctest runs GOG only).
     uint32_t advNameTables = 0x65f55c;
-    static CreatureWindowExeData Rus() { return CreatureWindowExeData{0x66f3d8, 0x6402e4, 0x67ef90, 0x65e58c}; }
+    // QR-F-2: akHeroClassTraits' storage (g_heroClassTraits, ENG and GOG 0x67d868, RUS 0x67c888; HeroClassTownAt).
+    static constexpr uint32_t kEngHeroClassTraits = 0x67d868;
+    uint32_t heroClassTraits = kEngHeroClassTraits;
+    // QR-F-10: g_difficultyRatingPercent[5] (GOG 0x683440, RUS 0x682498): the scenario info reads it unchecked.
+    static constexpr uint32_t kEngDifficultyRating = 0x683490;
+    uint32_t difficultyRating = kEngDifficultyRating;
+    uint32_t generator1Types = kGenerator1TypesEng;
+    static CreatureWindowExeData Rus() {
+        constexpr uint32_t kTraits = 0x66f3d8, kDeathCreature = 0x6402e4, kPointerSprites = 0x67ef90,
+                           kAdvNameTables = 0x65e58c, kHeroClassTraits = 0x67c888, kDifficultyRating = 0x682498;
+        return CreatureWindowExeData{kTraits,          kDeathCreature,    kPointerSprites,
+                                     kAdvNameTables,   kHeroClassTraits,  kDifficultyRating,
+                                     kGenerator1TypesRus};
+    }
 };
 // UI round 22: advmgr.obj's static DEF name pointer tables in .data, read only (advManager's loaders pass them to
 // ResourceManager::GetSprite; no code writes there): g_groundTilesetNames[10], g_riverTilesetNames[5],
@@ -179,7 +221,10 @@ struct CreatureWindowExeData {
 // akCreatureTypeTraits (GOG 0x65f5a8) is the one row inside: town "ah00_.def", sample prefix "ah02_.def", DEF
 // "ah03_.def", flags 0x65ff58 (siege weapon, fire immunity), defense 6684288. CreatureRowAt serves it from the file
 // (HeroTables::creatureAdvNames; the image's memory there is checked equal by Diff_Uitest22_BattleTypes).
-constexpr uint32_t kAdvNameTablesSize = 0x12c;
+// BT-Q8-1: the tables run on through 8 bytes no code references (GOG 0x65f688: -1, 1; no relocation points there)
+// up to g_completeDrawFpsFrame (0x65f690): row -595 (GOG 0x65f61c..0x65f690, a shooter whose missile DEF name
+// "abf01p.def" is no DEF) ends there, its last two words (the adventure-map counts) in them.
+constexpr uint32_t kAdvNameTablesSize = 0x12c + 8;
 // UI round 21: the .data block around g_pointerSetSprites that no code writes: monframeinfo.obj's "cranim.txt" literal
 // and padding (0x10 bytes before), the five cursor DEF name pointers, g_mouseHotSpots[5][144] and the five names
 // (0x16e0 bytes from the pointers; GOG 0x67ff28..0x681618). Rows 555..603 of akCreatureTypeTraits lie in it; row 555
@@ -203,12 +248,26 @@ const uint8_t* CreatureRowAt(const HeroTables& t, int32_t type);
 // akCreatureTypeTraits[type].level (+4) as the original reads it: the table's for 0..size-1, else CreatureRowAt's;
 // nullopt for unknown memory.
 std::optional<int32_t> CreatureLevelAt(const HeroTables& t, int32_t type);
+// Offsets in akCreatureTypeTraits' 0x74-byte row (TCreatureTypeTraits) for CreatureRowI32.
+constexpr size_t kCreatureRowCost = 0x20;     // cost[7], an int32 per resource
+constexpr size_t kCreatureRowAiValue = 0x40;  // AI_value
 // The row's int32 at `offset` for a type past the table (CreatureRowAt); nullopt for unknown memory.
 std::optional<int32_t> CreatureRowI32(const HeroTables& t, int32_t type, size_t offset);
 // akCreatureTypeTraits[type] as a CreatureInfo, as the original reads it unchecked: the table's record for 0..size-1,
 // else CreatureRowAt's bytes with the string pointers (sample prefix, DEF, names, ability) read from the exe file
 // (empty for a pointer outside its data). nullopt: unknown memory. UI round 21.
 std::optional<CreatureInfo> CreatureInfoAt(const HeroTables& t, int32_t type);
+// g_creatureGenerator1Types[subtype] (GOG 0x63d570) read unchecked as generator::initialize 0x4b8860 (movsx byte) and
+// advManager::getSoundId 0x418620 (movsx word) do: kDwellingCreatures for 0..79, else the int32 at table + subtype * 4
+// in the exe's read-only sections (code or .rdata: the image never writes there). nullopt: no exe / address (ADV-F33).
+std::optional<int32_t> Generator1CreatureAt(const HeroTables* t, int32_t subtype);
+// QR-F-2: akHeroClassTraits[heroClass].m_townType (+0) as the original reads it unchecked (a hero class is a save int32):
+// the table's for 0..size-1. Past the 18 rows (0x40 bytes each) lie herodefs.obj's static .data, which no code writes
+// (the same bytes in the ENG, RUS and GOG files): row 18 is the akHeroTraits reference cell (the storage's address),
+// rows 19..99 the akHeroTraits portrait-name literals ("HPL136Wi.PCX" ...). Read from the exe file there
+// (HeroTables::exe, heroClassTraits); nullopt for every other class (the rows before the table are akHeroTraits
+// records the HOTRAITS parser fills; past row 99 other objects' strings).
+std::optional<int32_t> HeroClassTownAt(const HeroTables& t, int32_t heroClass);
 
 // hero::addSpell(spell): learned and available. spell: 0..69.
 inline void AddSpell(HeroState& h, int spell) {

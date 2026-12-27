@@ -14,8 +14,11 @@
 //  - BinkDDSurfaceType gets no DirectDraw surface (we have none): the screen is RGB565, BINKSURFACE565.
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
+#include <vector>
 
+#include "app/bink_summary.h"
 #include "h3/av/sound_manager.h"
 #include "h3/av/video.h"
 
@@ -34,6 +37,11 @@ struct AvLibraries {
     bool HasMiles() const { return mss != nullptr; }
     bool HasSmacker() const { return smack != nullptr; }
     bool HasBink() const { return bink != nullptr; }
+    // The driver's master volume (ours: the H3_AV_MUTE switch, not the game's): AIL_set_digital_master_volume.
+    void SetMasterVolume(h3::av::MilesHandle driver, int32_t volume) {
+        if (mss && driver) AIL_set_digital_master_volume(driver, volume);
+    }
+    int32_t MasterVolume(h3::av::MilesHandle driver) { return mss && driver ? AIL_digital_master_volume(driver) : 0; }
 
     void* mss = nullptr;
     void* smack = nullptr;
@@ -102,15 +110,6 @@ struct AvLibraries {
     void* BinkOpenMiles = nullptr;  // passed to BinkSetSoundSystem (BinkSoundUseMiles), never called by us
 };
 
-// BINKSUMMARY (bink.h; the fields oldmain's Bink speed test reads).
-struct BinkSummary {
-    uint32_t width, height, totalTime, fileFrameRate, fileFrameRateDiv, frameRate, frameRateDiv, totalOpenTime,
-        totalFrames, totalPlayedFrames, skippedFrames, soundSkips, totalBlitTime, totalReadTime, totalDecompTime,
-        totalBackReadTime, totalReadSpeed, slowestFrameTime, slowest2FrameTime, slowestFrameNum, slowest2FrameNum,
-        averageDataRate, averageFrameSize, highestMemAmount, totalIOMemory, highestIOUsed, highest1SecRate,
-        highest1SecFrame;
-};
-
 // MilesApi over mss32.dll (and Smacker's / Bink's Miles binding). Every call is a no-op without the library.
 class MssApi : public h3::av::MilesApi {
 public:
@@ -146,8 +145,8 @@ public:
     int32_t StreamPosition(h3::av::MilesHandle s) override;
     void SetStreamPosition(h3::av::MilesHandle s, int32_t offset) override;
     void ServiceStream(h3::av::MilesHandle s, int32_t fillup) override;
-    uint32_t DriverBuffer(h3::av::MilesHandle driver) override;
-    void SetBufferVolume(uint32_t buffer, int32_t volume) override;
+    uintptr_t DriverBuffer(h3::av::MilesHandle driver) override;
+    void SetBufferVolume(uintptr_t buffer, int32_t volume) override;
     void SmackSoundUseMss(h3::av::MilesHandle driver) override;
     void BinkSoundUseMiles(h3::av::MilesHandle driver) override;
 
@@ -170,7 +169,8 @@ public:
     h3::av::BinkView Bink(h3::av::VideoHandle h) override;
     void SmackUseMmx(uint32_t flag) override;
     void SmackVolumePan(h3::av::VideoHandle h, uint32_t track, uint32_t volume, uint32_t pan) override;
-    void SmackToBuffer(h3::av::VideoHandle h, uint32_t x, uint32_t y, uint32_t pitch, uint32_t height, uint32_t buffer,
+    void SmackToBuffer(h3::av::VideoHandle h, uint32_t x, uint32_t y, uint32_t pitch, uint32_t height,
+                       h3::av::ScreenAddress buffer,
                        uint32_t flags) override;
     uint32_t SmackToBufferRect(h3::av::VideoHandle h, uint32_t flags) override;
     void SmackDoFrame(h3::av::VideoHandle h) override;
@@ -181,7 +181,7 @@ public:
     int32_t BinkDDSurfaceType(uint32_t surface) override;
     void BinkPause(h3::av::VideoHandle h, int32_t pause) override;
     void BinkClose(h3::av::VideoHandle h) override;
-    void BinkCopyToBuffer(h3::av::VideoHandle h, uint32_t dest, int32_t pitch, uint32_t height, uint32_t x, uint32_t y,
+    void BinkCopyToBuffer(h3::av::VideoHandle h, h3::av::ScreenAddress dest, int32_t pitch, uint32_t height, uint32_t x, uint32_t y,
                           uint32_t flags) override;
     void BinkDoFrame(h3::av::VideoHandle h) override;
     void BinkGoto(h3::av::VideoHandle h, uint32_t frame, int32_t flags) override;
@@ -193,12 +193,23 @@ public:
     void CloseArchives();          // videoShutDown's CloseHandle of the archive files
     // The height in the header of a Smacker track of the archives (0: none). Ours: the menu video's layout.
     uint32_t SmackerHeight(const char* stem);
+    // The screen has 32-bit pixels. The game's smackw32 draws 16-bit ones only: it gets a 565 copy of the screen's part
+    // under the video, and what it changed there goes to the screen widened (HD.True32's way).
+    bool deep = false;
     std::function<void()> serviceSounds;  // soundManager::serviceSounds GOG 0x59a7d0 (the track lookups call it)
     BinkSummary summary{};         // g_binkSummary 0x694ce8 (BinkGetSummary's target; oldmain's speed test reads it)
     uint8_t summaryPad_[256] = {};  // room for a longer BINKSUMMARY of another binkw32 version
     std::string lastTrack;         // the last track opened (the log)
+    std::string missingTrack;      // the last track in none of the archives (the log)
 
 private:
+    // A Smacker track's 565 copy of the screen (deep only).
+    struct SmackCopy {
+        uint8_t* screen = nullptr;
+        uint32_t x = 0, y = 0, pitch = 0, height = 0;  // the video's place; the screen's pitch and height
+        std::vector<uint16_t> pixels, before;          // pitch / 4 x height
+    };
+    std::map<h3::av::VideoHandle, SmackCopy> copies_;
     // The archive's handle at the entry's offset (opened on first use), or null.
     void* Seek(const char* name, const char* ext);
     AvLibraries& l_;

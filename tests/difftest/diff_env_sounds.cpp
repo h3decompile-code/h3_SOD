@@ -190,7 +190,7 @@ TEST(Diff_EnvSounds) {
 
         // Every cell.
         auto compareCell = [&](int x, int y, int z, const std::string& what) {
-            const std::optional<int32_t> mine = GetSoundId(game, x, y, z);
+            const std::optional<int32_t> mine = GetSoundId(game, x, y, z, &s.tables);
             if (!mine) return false;
             const int32_t theirs = ref::CallThis<int32_t>(kGetSoundId, static_cast<void*>(adv), x, y, z);
             if (theirs != *mine)
@@ -260,6 +260,15 @@ TEST(Diff_EnvSounds) {
                 ++synthetic;
                 compareCell(0, 0, 0, "dwelling subtype " + std::to_string(sub));
             }
+            // ADV-F33: every int16 subtype of a first dwelling (g_creatureGenerator1Types read past its 80 entries, the
+            // exe's code and .rdata around it); none may be refused.
+            if (mapsRun == 1)
+                for (int32_t sub = -32768; sub <= 32767; ++sub) {
+                    set(0, 0, 0, 0x1000, 17, int16_t(sub));
+                    ++synthetic;
+                    if (!compareCell(0, 0, 0, "dwelling subtype " + std::to_string(sub)))
+                        fail("dwelling subtype " + std::to_string(sub) + " refused");
+                }
             if (mines) {
                 uint8_t* refMine = reinterpret_cast<uint8_t*>(uintptr_t(U32(s.ls->g + 0x4e38c)));
                 h3::map::Mine& m0 = game.map.map.objects.mines[0];

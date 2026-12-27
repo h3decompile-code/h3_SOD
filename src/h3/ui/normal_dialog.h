@@ -94,10 +94,14 @@ struct DialogIcon {
     int frame = 0;
     int spriteX = 0, spriteY = 0, spriteHeight = 0, spriteWidth = 0;
     int textX = 0, textY = 0, textHeight = 0, textWidth = 0;
+    // BT2-B4: the caption reads a name table past its rows, where the image holds the game's other globals (heap
+    // pointers and runtime values, never modelled) or row 150 of the creature traits (name pointers 8 / 10: strlen
+    // faults). Set reports it here instead of an empty caption; the caller refuses the box.
+    bool captionUndefined = false;
 
     // type_dialog_icon::set: the sprite (its size + 2 on each axis) and the caption measured in the small font,
     // at most 110 pixels wide. A null source is enough for the kinds without table texts (resources with a count,
-    // luck, morale, experience, empty captions).
+    // luck, morale, experience, empty captions). A read past a name table sets captionUndefined (nothing else).
     void Set(Ui& ui, int resource, int qualifier, const res::Font& smallFont, DialogTextSource* texts);
 };
 
@@ -107,9 +111,14 @@ struct NormalDialogInfo {
     int textX = 0, textY = 0, textWidth = 0, textHeight = 0;
     bool textExpansion = false;
     DialogIcon icons[8];
+    // A larger screen only: the box has the caller's place or is larger than the 800x600 canvas. x and y are then the
+    // surface's, else the canvas's.
+    bool wholeScreen = false;
     int type = kMbOk;
     int special = 0;
     int timeout = 0;
+    // While a recording made at another size is watched: the box as it was there (Window::Played).
+    std::shared_ptr<const NormalDialogInfo> played;
     // Set when the original's layout reads or writes past what is modelled (its frame); the rest is not computed.
     bool layoutUndefined = false;
 };
@@ -127,6 +136,7 @@ NormalDialogInfo ExtendedDialogPage(Ui& ui, const std::string& text, const std::
                                     const res::Font& mediumFont, DialogTextSource* texts);
 // calculateNormalDialogSize: the text in the medium font, the icons in up to two rows of four.
 void CalculateNormalDialogSize(NormalDialogInfo& info, const res::Font& mediumFont);
+void CalculateNormalDialogSize(NormalDialogInfo& info, const res::Font& mediumFont, const ScreenLayout& screen);  // for a given size
 // getQuickviewSize GOG 0x4f62a0: a popup with no icons.
 void QuickviewSize(Ui& ui, const char* text, const res::Font& mediumFont, int& width, int& height);
 

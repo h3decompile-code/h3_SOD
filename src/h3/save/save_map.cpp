@@ -122,7 +122,7 @@ int SaveBlackBox(SaveFile& f, const map::BlackBox& b) {
     if (Short(Byte(f, uint8_t(b.spells.size())), 1)) return -1;
     for (int32_t s : b.spells)
         if (Short(Byte(f, uint8_t(s)), 1)) return -1;
-    // H3Army::GetStackCount 0x44a990 (0x44b220): the slots with a type other than −1; then the first n slots.
+    // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (H3Army::GetStackCount): the slots with a type other than −1; then the first n slots.
     int32_t n = 0;
     for (int32_t t : b.creatures.types) n += t != -1;
     if (Short(Byte(f, uint8_t(n)), 1)) return -1;

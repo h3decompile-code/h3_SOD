@@ -590,7 +590,7 @@ TEST(Diff_SoundManager) {
     static const int32_t kVolumes[] = {0, 1, 2, 5, 9, 10, 11, -1, 3};
     const char* const kTracks[] = {"Grass", "Water", "combat01", "MainMenu", "AITheme0", "Lava"};
 
-    int runs = 0, steps = 0, threadsRun = 0, refused = 0;
+    int runs = 0, steps = 0, threadsRun = 0, refused = 0, pastTerrain = 0;
     std::map<std::string, int> opCount;
     for (int run = 0; run < 320 && bad < 10; ++run) {
         ++runs;
@@ -713,6 +713,9 @@ TEST(Diff_SoundManager) {
             if (r(8) == 0) game.foregroundApp = !game.foregroundApp;
             if (r(5) == 0) game.combatStatus = r(3);
             if (r(4) == 0) game.lastTerrain = r(13) - (r(10) == 0 ? 3 : 0);
+            // ADV-F33: a terrain past the table and before it, over the span TerrainMusicPastByte models and a little
+            // past it.
+            if (r(6) == 0) game.lastTerrain = r(0x100 + 0x50) - 0x48;
             if (r(focus ? 3 : 10) == 0) {
                 const int32_t ps = r(3) ? 1 : 0;
                 ours.playSounds = ps;
@@ -787,8 +790,11 @@ TEST(Diff_SoundManager) {
                 const bool adjust = op == 9;
                 what = adjust ? "adjustMusicVolumes" : "setMusicVolume";
                 if (game.lastTerrain < 0 || game.lastTerrain >= 12) {
-                    // A terrain past the table and its padding: the original reads other globals (the port
-                    // refuses); the step runs with a terrain in range instead.
+                    if (h3::av::TerrainMusicAt(game.lastTerrain)) ++pastTerrain;  // the .data around it (ADV-F33)
+                }
+                if (!h3::av::TerrainMusicAt(game.lastTerrain)) {
+                    // A run-time global around the table (or past the modelled span): the port refuses; the step
+                    // runs with a terrain in range instead.
                     ++refused;
                     game.lastTerrain = r(12);
                     setGame();
@@ -971,6 +977,8 @@ TEST(Diff_SoundManager) {
     for (int i = 0; i < kSamples; ++i) g_ours[i].reset();
     std::string ops;
     for (const auto& [k, v] : opCount) ops += " " + k + "=" + N(v);
-    std::printf("    Diff_SoundManager: %d runs, %d steps, %d threads run, %d terrains past the table remapped;%s\n",
-                runs, steps, threadsRun, refused, ops.c_str());
+    std::printf("    Diff_SoundManager: %d runs, %d steps, %d threads run, %d terrains past the table remapped, %d read "
+                "around it (ADV-F33);%s\n",
+                runs, steps, threadsRun, refused, pastTerrain, ops.c_str());
+    CHECK(pastTerrain > 0);
 }

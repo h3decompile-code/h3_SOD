@@ -22,20 +22,30 @@ using namespace h3::ui::screens;
 namespace {
 
 namespace sk {  // GOG addresses
-constexpr uint32_t kCtor = 0x5654f0, kDtor = 0x565f60;
+constexpr uistand::GogAddr kCtor = 0x5654f0, kDtor = 0x565f60;
 constexpr size_t kOwnGroup = 0x74;  // m_selectedCreatures (armyGroup: types, then counts)
 // sacrifice's death samples: ResourceManager::GetSample (fastcall name), soundManager::memorySample (thiscall sample),
 // the destructor's soundManager::stopSample (thiscall handle).
-constexpr uint32_t kGetSample = 0x55c720, kMemorySample = 0x59a210, kStopSample = 0x599e80;
+constexpr uistand::GogAddr kGetSample = 0x55c720, kMemorySample = 0x59a210, kStopSample = 0x599e80;
 }  // namespace sk
 
 // A stand-in sample: the destructor releases it through its vtable's slot 1 (resource::dispose), a no-op here.
 void __fastcall NoDispose(void*, void*) {}
-const void* g_sampleVtable[4] = {reinterpret_cast<const void*>(&NoDispose), reinterpret_cast<const void*>(&NoDispose),
+void __fastcall RecDispose(void*, void*);
+const void* g_sampleVtable[4] = {reinterpret_cast<const void*>(&NoDispose), reinterpret_cast<const void*>(&RecDispose),
                                  reinterpret_cast<const void*>(&NoDispose), reinterpret_cast<const void*>(&NoDispose)};
 alignas(4) uint8_t g_fakeSample[0x100];
 int g_samples = 0;
-void* __fastcall FakeGetSample(const char*) {
+// TH-F7: the image's sample calls in order (as our TestHost records them).
+std::vector<std::string> g_refSamples, g_mySamples;
+void __fastcall RecDispose(void*, void*) { g_refSamples.push_back("dispose"); }
+uint32_t __fastcall RecMemorySample(void*, void*, void*) {
+    g_refSamples.push_back("memory");
+    return 0;
+}
+void __fastcall RecStopSample(void*, void*, uint32_t) { g_refSamples.push_back("stop"); }
+void* __fastcall FakeGetSample(const char* name) {
+    g_refSamples.push_back(std::string("get ") + (name ? name : ""));
     ++g_samples;
     std::memset(g_fakeSample, 0, sizeof g_fakeSample);
     const uint32_t vt = uint32_t(uintptr_t(g_sampleVtable));
@@ -80,8 +90,14 @@ TEST(Diff_SkeletonTransformerWindow) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     s.st.Patch(sk::kGetSample, uistand::Jump(sk::kGetSample, reinterpret_cast<const void*>(&FakeGetSample)));
-    s.st.Patch(sk::kMemorySample, {0x31, 0xc0, 0xc2, 0x04, 0x00});
-    s.st.Patch(sk::kStopSample, {0xc2, 0x04, 0x00});
+    s.st.Patch(sk::kMemorySample, uistand::Jump(sk::kMemorySample, reinterpret_cast<const void*>(&RecMemorySample)));
+    s.st.Patch(sk::kStopSample, uistand::Jump(sk::kStopSample, reinterpret_cast<const void*>(&RecStopSample)));
+    s.host.effects = &g_mySamples;
+    struct SamplesOff {
+        scrstand::Screens& s;
+        ~SamplesOff() { s.host.effects = nullptr; }
+    } samplesOff{s};
+    int sampleCalls = 0, sampledWindows = 0;
     std::mt19937 r(0x566030);
     int bad = 0, cases = 0, refused = 0, dialogs = 0, calls = 0, changed = 0, transformed = 0, hackedCases = 0;
     const int n = test::Cases(400);
@@ -149,6 +165,8 @@ TEST(Diff_SkeletonTransformerWindow) {
         for (int k = 0; k < 6; ++k) s.Answer(0x7801);
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
+        g_refSamples.clear();
+        g_mySamples.clear();
         std::vector<uint8_t> window(0x200, 0);
         ref::CallThis<void*>(sk::kCtor, static_cast<void*>(window.data()), static_cast<void*>(refGroup.data()));
         const int refCalls = s.RunRef(window.data(), 300);
@@ -177,6 +195,16 @@ TEST(Diff_SkeletonTransformerWindow) {
         if (d.empty() && (std::memcmp(refGroup.data(), myTypes, 28) != 0 || std::memcmp(refGroup.data() + 0x1c, myCounts, 28) != 0))
             d = "the army";
         if (d.empty() && std::memcmp(refOwn, myOwn, 0x38) != 0) d = "the transformer's group";
+        if (d.empty() && g_refSamples != g_mySamples) {
+            d = "the death samples: " + std::to_string(g_refSamples.size()) + " vs " + std::to_string(g_mySamples.size());
+            for (size_t k = 0; k < g_refSamples.size() && k < g_mySamples.size(); ++k)
+                if (g_refSamples[k] != g_mySamples[k]) {
+                    d += ", " + g_refSamples[k] + " / " + g_mySamples[k];
+                    break;
+                }
+        }
+        sampleCalls += int(g_mySamples.size());
+        sampledWindows += !g_mySamples.empty();
         if (d.empty() && refReturn != s.st.wm->dialogReturn)
             d = "the dialog return " + std::to_string(refReturn) + " vs " + std::to_string(s.st.wm->dialogReturn);
         if (s.Refused()) {
@@ -193,6 +221,8 @@ TEST(Diff_SkeletonTransformerWindow) {
                 "transformed or kept\n",
                 cases, refused, dialogs, calls, changed, transformed);
     std::printf("  %d hacked armies (war machines or type -2, uitest14)\n", hackedCases);
+    std::printf("  TH-F7: %d windows with death samples, %d sample calls compared\n", sampledWindows, sampleCalls);
+    CHECK(sampledWindows > 3);
     CHECK(cases > 0 && calls > 0 && changed > 0);
     CHECK_EQ(bad, 0);
 }

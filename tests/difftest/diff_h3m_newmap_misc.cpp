@@ -19,6 +19,7 @@
 #include "difftest/h3m_load_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/rng_trace.h"
 #include "h3/map/newmap_gates_grail.h"
 #include "h3/map/newmap_victory.h"
 #include "h3/res/gzip.h"
@@ -297,7 +298,7 @@ std::string RunGrail(uint8_t* g, const GrailState& start, int8_t obelisks, const
     ref::CallThis<void>(n::kRandomizeGrail, static_cast<void*>(g));
     if (out) *out = ours;
     std::string d = CompareGrail(g, ours);
-    if (d.empty() && ref::CallCdecl<int>(o::kRand) != rng.Next()) d = "RNG state";
+    if (d.empty() && !rngtrace::SameRng(o::kRand, rng)) d = "RNG state";
     return d;
 }
 

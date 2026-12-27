@@ -1,4 +1,5 @@
 #include "h3/combat/ai_values.h"
+#include "h3/core/refusal.h"
 
 #include <cmath>
 
@@ -65,7 +66,7 @@ std::optional<int32_t> AiTargetTime(const Battle& b, StackRef self, const Combat
 
 std::optional<int32_t> AiTargetTimeAt(const Battle& b, StackRef self, int32_t speed, const CombatContext& c) {
     const std::optional<bool> shoots = CanShoot(b, self, StackRef{}, c);
-    if (!shoots) return std::nullopt;
+    if (!shoots) return H3_REFUSED;
     if (*shoots) return 1;
     if (!speed) return 1;
     const int32_t turns = (b.At(self).aiTargetTime + speed - 1) / speed;
@@ -106,18 +107,20 @@ int32_t StackHitPoints(const BattleStack& s, bool simulated) {
 
 std::optional<double> UnitCombatValue(const Battle& b, StackRef self, int32_t lowestAttack, int32_t lowestDefense,
                                       bool ranged, const CombatContext& c) {
+    // Inlined here: army::enemyIsAdjacent GOG 0x4429f0 (CanShoot's EnemyAdjacentToHex on each hex of the stack)
+    // covers: army::getControllingSide GOG 0x440140 via CanShoot -> EnemyAdjacentToHex -> IsEnemy -> ControllingSide
     const BattleStack& s = b.At(self);
     const std::optional<int32_t> attackModifier = AttackModifier(s, nullptr, ranged, c);
-    if (!attackModifier) return std::nullopt;
+    if (!attackModifier) return H3_REFUSED;
     const int32_t attackDiff = *attackModifier - lowestAttack;
     const std::optional<int32_t> defenseModifier = DefenseModifier(s, c);
-    if (!defenseModifier) return std::nullopt;
+    if (!defenseModifier) return H3_REFUSED;
     const int32_t defenseDiff = *defenseModifier - lowestDefense;
     double defense = DefenderDamageReduction(s, ranged, c);
     defense = (double(defenseDiff) * kAiStatStep + 1.0) * defense;
     if (ranged) {
         const std::optional<bool> shoots = CanShoot(b, self, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         if (!*shoots) ranged = false;
     }
     double attack = double(attackDiff) * kAiStatStep + 1.0;
@@ -137,12 +140,12 @@ std::optional<double> UnitCombatValue(const Battle& b, StackRef self, int32_t lo
     }
     if (ranged && (s.info.flags & kTwoAttacks)) attack = attack + attack;
     const std::optional<CreatureStats> row = CreatureStatsAt(c, s.type);  // the exe's row past the table (UI round 22)
-    if (!row) return std::nullopt;
+    if (!row) return H3_REFUSED;
     double result = std::sqrt(attack * defense) * double(row->fightValue);
     if (s.info.flags & (kSiegeWeapon | kSummonedFlag)) {
         const int32_t total = StackHitPoints(s, false);
         const int32_t side = s.side;
-        if (side < 0 || side > 1 || b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
+        if (side < 0 || side > 1 || b.stackCount[size_t(side)] > kStacksPerSide) return H3_REFUSED;
         int32_t sum = 0;
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
             const BattleStack& g = b.stacks[size_t(side)][size_t(i)];
@@ -162,9 +165,9 @@ std::optional<int32_t> StackCombatValue(const Battle& b, StackRef self, int32_t 
     const BattleStack& s = b.At(self);
     if (s.count <= 0) return 0;
     const std::optional<bool> ranged = CanShoot(b, self, StackRef{}, c);
-    if (!ranged) return std::nullopt;
+    if (!ranged) return H3_REFUSED;
     const std::optional<double> value = UnitCombatValue(b, self, lowestAttack, lowestDefense, *ranged, c);
-    if (!value) return std::nullopt;
+    if (!value) return H3_REFUSED;
     if (s.info.flags & kClone) return Ftol(double(s.count) * *value / kCloneValueDivisor);
     // A creature of 0 hit points divides by zero: masked on the x87, an infinity or NaN that _ftol makes 0.
     return Ftol(double(StackHitPoints(s, false)) * *value / double(s.info.hitPoints));
@@ -174,10 +177,10 @@ std::optional<int32_t> LossCombatValue(const Battle& b, StackRef self, int32_t l
                                        bool ranged, int32_t damage, bool killsOnly, const CombatContext& c) {
     const BattleStack& s = b.At(self);
     std::optional<double> value = UnitCombatValue(b, self, lowestAttack, lowestDefense, ranged, c);
-    if (!value) return std::nullopt;
+    if (!value) return H3_REFUSED;
     if (s.info.flags & kClone) return Ftol(double(s.count) * *value / kCloneValueDivisor);
     if (killsOnly) value = double(kKillsOnlyValue);  // a prvalue, as the literal was
-    if (s.info.hitPoints == 0) return std::nullopt;
+    if (s.info.hitPoints == 0) return H3_REFUSED;
     int32_t lost = 0;
     if (damage % s.info.hitPoints + s.healthLost >= s.info.hitPoints) lost = s.healthLost;
     return Ftol(double(lost + damage) * *value / double(s.info.hitPoints));
@@ -185,7 +188,7 @@ std::optional<int32_t> LossCombatValue(const Battle& b, StackRef self, int32_t l
 
 std::optional<int32_t> SideCombatValue(const Battle& b, int32_t side, int32_t lowestAttack, int32_t lowestDefense,
                                        bool includeCripples, const CombatContext& c) {
-    if (side < 0 || side > 1 || b.stackCount[size_t(side)] > kStacksPerSide) return std::nullopt;
+    if (side < 0 || side > 1 || b.stackCount[size_t(side)] > kStacksPerSide) return H3_REFUSED;
     int32_t total = 0;
     for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
         const StackRef r{int8_t(side), int8_t(i)};
@@ -193,30 +196,30 @@ std::optional<int32_t> SideCombatValue(const Battle& b, int32_t side, int32_t lo
         if ((s.info.flags & kStackGone) || s.type == kArrowTowerType) continue;
         if (!includeCripples && CannotAttack(s)) continue;
         const std::optional<int32_t> v = StackCombatValue(b, r, lowestAttack, lowestDefense, c);
-        if (!v) return std::nullopt;
+        if (!v) return H3_REFUSED;
         total += *v;
     }
     return total;
 }
 
 std::optional<AiParams> MakeAiParams(const Battle& b, int32_t side, int32_t difficulty, const CombatContext& c) {
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     AiParams p;
     p.ourGroup = side;
     p.enemyGroup = 1 - side;
     bool first = true;
     for (int g = 0; g < kSides; ++g) {
-        if (b.stackCount[size_t(g)] > kStacksPerSide) return std::nullopt;
+        if (b.stackCount[size_t(g)] > kStacksPerSide) return H3_REFUSED;
         for (int32_t i = 0; i < b.stackCount[size_t(g)]; ++i) {
             const StackRef r{int8_t(g), int8_t(i)};
             const BattleStack& s = b.At(r);
             if (s.count <= 0 || s.type == kArrowTowerType) continue;
             const std::optional<bool> ranged = CanShoot(b, r, StackRef{}, c);
-            if (!ranged) return std::nullopt;
+            if (!ranged) return H3_REFUSED;
             const std::optional<int32_t> attack = AttackModifier(s, nullptr, *ranged, c);
-            if (!attack) return std::nullopt;
+            if (!attack) return H3_REFUSED;
             const std::optional<int32_t> defenseModifier = DefenseModifier(s, c);
-            if (!defenseModifier) return std::nullopt;
+            if (!defenseModifier) return H3_REFUSED;
             const int32_t defense = *defenseModifier;
             if (first || p.lowestAttack > *attack) p.lowestAttack = *attack;
             if (first || p.lowestDefense > defense) p.lowestDefense = defense;
@@ -227,7 +230,7 @@ std::optional<AiParams> MakeAiParams(const Battle& b, int32_t side, int32_t diff
     const std::optional<int32_t> afv = SideCombatValue(b, side, p.lowestAttack, p.lowestDefense, false, c);
     const std::optional<int32_t> ev = SideCombatValue(b, 1 - side, p.lowestAttack, p.lowestDefense, true, c);
     const std::optional<int32_t> aev = SideCombatValue(b, 1 - side, p.lowestAttack, p.lowestDefense, false, c);
-    if (!fv || !afv || !ev || !aev) return std::nullopt;
+    if (!fv || !afv || !ev || !aev) return H3_REFUSED;
     p.friendlyValue = *fv;
     p.awakeFriendlyValue = *afv;
     p.enemyValue = *ev;
@@ -275,7 +278,7 @@ std::optional<int32_t> SimpleAttackEffect(const Battle& b, const AiParams& p, St
                                           int32_t difficulty, const CombatContext& c) {
     if (ranged) {
         const std::optional<bool> shoots = CanShoot(b, us, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         ranged = *shoots;
     }
     if (p.simulated) {
@@ -285,14 +288,14 @@ std::optional<int32_t> SimpleAttackEffect(const Battle& b, const AiParams& p, St
         if (enemyTotal <= 0) return 0;
     }
     int32_t ourHits = ourTotal, enemyHits = enemyTotal;
-    if (!SimulateAttack(b, p, us, ourHits, enemy, enemyHits, ranged, distance, difficulty, c)) return std::nullopt;
+    if (!SimulateAttack(b, p, us, ourHits, enemy, enemyHits, ranged, distance, difficulty, c)) return H3_REFUSED;
     std::optional<int32_t> value = LossCombatValue(b, enemy, p.lowestAttack, p.lowestDefense, ranged,
                                                    enemyTotal - enemyHits, p.killsOnly != 0, c);
-    if (!value) return std::nullopt;
+    if (!value) return H3_REFUSED;
     if (ourTotal > ourHits) {
         const std::optional<int32_t> loss =
             LossCombatValue(b, us, p.lowestAttack, p.lowestDefense, ranged, ourTotal - ourHits, false, c);
-        if (!loss) return std::nullopt;
+        if (!loss) return H3_REFUSED;
         *value -= *loss;
     }
     return value;
@@ -306,14 +309,15 @@ std::optional<int32_t> SimpleAttackEffect(const Battle& b, const AiParams& p, St
 
 std::optional<int32_t> RangedAttackValue(const Battle& b, const AiParams& p, StackRef us, StackRef enemy,
                                          int32_t difficulty, const CombatContext& c) {
+    // covers: army::getTotalHitPoints GOG 0x443080 via SimpleAttackEffect -> StackHitPoints
     const std::optional<int32_t> value = SimpleAttackEffect(b, p, us, enemy, true, 0, difficulty, c);
-    if (!value) return std::nullopt;
+    if (!value) return H3_REFUSED;
     if (!difficulty && !b.notAi[size_t(p.ourGroup)]) return value;
     const BattleStack& t = b.At(enemy);
     if (Incapacitated(t)) return *value / kIncapacitatedDivisor;
     if (!CannotAttack(t) && t.aiTarget != 0) {
         const std::optional<int32_t> time = AiTargetTime(b, enemy, c);
-        if (!time) return std::nullopt;
+        if (!time) return H3_REFUSED;
         if (*time <= kTargetTimeCap) return *value / *time;
     }
     return *value / kTargetTimeCap;
@@ -322,21 +326,21 @@ std::optional<int32_t> RangedAttackValue(const Battle& b, const AiParams& p, Sta
 std::optional<int32_t> ExchangeEffect(const Battle& b, const AiParams& p, StackRef us, StackRef enemy, int32_t distance,
                                       int32_t difficulty, const CombatContext& c) {
     const std::optional<bool> ranged = CanShoot(b, us, StackRef{}, c);
-    if (!ranged) return std::nullopt;
+    if (!ranged) return H3_REFUSED;
     const int32_t ourHits = StackHitPoints(b.At(us), p.simulated != 0);
     const int32_t enemyHits = StackHitPoints(b.At(enemy), p.simulated != 0);
     int32_t ourLeft = ourHits, enemyLeft = enemyHits;
-    if (!SimulateAttack(b, p, us, ourLeft, enemy, enemyLeft, *ranged, distance, difficulty, c)) return std::nullopt;
+    if (!SimulateAttack(b, p, us, ourLeft, enemy, enemyLeft, *ranged, distance, difficulty, c)) return H3_REFUSED;
     if (enemyLeft > 0 && !SimulateAttack(b, p, enemy, enemyLeft, us, ourLeft, *ranged, 0, difficulty, c))
-        return std::nullopt;
+        return H3_REFUSED;
     const bool kills = p.killsOnly && !p.simulated;
     std::optional<int32_t> value =
         LossCombatValue(b, enemy, p.lowestAttack, p.lowestDefense, *ranged, enemyHits - enemyLeft, kills, c);
-    if (!value) return std::nullopt;
+    if (!value) return H3_REFUSED;
     if (ourHits > ourLeft) {
         const std::optional<int32_t> loss =
             LossCombatValue(b, us, p.lowestAttack, p.lowestDefense, *ranged, ourHits - ourLeft, kills, c);
-        if (!loss) return std::nullopt;
+        if (!loss) return H3_REFUSED;
         *value -= *loss;
     }
     return value;

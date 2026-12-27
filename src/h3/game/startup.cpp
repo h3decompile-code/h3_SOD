@@ -30,8 +30,19 @@ PreludeResult EarlySetupPrelude(StartupState& s, StartupHost& host, Random& rng,
 EarlySetupResult EarlySetup(EarlySetupState& s, EarlySetupHost& host, Random& rng, EarlySetupContext& c,
                             const char** message) {
     *message = nullptr;
+    // Inlined here: shutDown GOG 0x4f3690 (EarlySetupResult::ShutDown with *message: the caller shows it and exits)
     if (s.startup.earlySetupDone) return EarlySetupResult::AlreadyDone;
-    host.InitMainClasses();  // after initLogFile, which does nothing
+    // host: InitMainClasses — initMainClasses GOG 0x4edb40 (after initLogFile, which does nothing).
+    host.InitMainClasses();
+    // not ported: executive::executive GOG 0x4b0900 (initMainClasses: the app builds its objects itself)
+    // not ported: game::game GOG 0x4cdf20 (initMainClasses: the app builds its objects itself)
+    // not ported: advManager::advManager GOG 0x406df0 (initMainClasses: the app builds its objects itself)
+    // not ported: inputManager::inputManager GOG 0x4ec460 (initMainClasses: the app builds its objects itself)
+    // not ported: townManager::townManager GOG 0x5c3310 (initMainClasses: the app builds its objects itself)
+    // not ported: combatManager::combatManager GOG 0x462760 (initMainClasses: its fields are set again by the
+    // combat setup before use)
+    // not ported: highScoreManager::highScoreManager GOG 0x4e9070 (initMainClasses: m_highScoreType 1 is
+    // HighScoreState::type's default, ui/menu/high_scores.h)
     if (EarlySetupPrelude(s.startup, host, rng, s.lods, c.mode, message) == PreludeResult::ShutDown)
         return EarlySetupResult::ShutDown;
     res::ResourceContext& rc = *c.resources;
@@ -43,13 +54,15 @@ EarlySetupResult EarlySetup(EarlySetupState& s, EarlySetupHost& host, Random& rn
     // initializeAdventureEventText GOG 0x49e0e0, initializeArtifactEventText GOG 0x49e100, initializeRandomSignText GOG
     // 0x49e140 and initializeRandomTavernText GOG 0x4b8410 (EarlySetupStep); initializeCampaignMapTraitsTable GOG
     // 0x45dee0 runs at the end (RunTextInit).
-    if (!LoadEarlySetupData(rc, *c.exe, c.layout, s.db, false)) {
+    bool threw = false;
+    if (!LoadEarlySetupData(rc, *c.exe, c.layout, s.db, false, nullptr, &threw)) {
+        if (threw) return EarlySetupResult::NotReproduced;  // objnames.txt missing: the original throws TRuntimeError
         *message = kInitializationFailedMessage;
         return EarlySetupResult::ShutDown;
     }
     // g_game->worldMap.loadObjectTypeTemplates() into the new game's (empty) lists.
     if (map::LoadObjectTypeTemplates(rc, s.images, s.library) != 0) return EarlySetupResult::NotReproduced;
-    // aiInitialize.
+    // Inlined here: aiInitialize GOG 0x4340e0 (the team words; then initializeArtifactEffects)
     for (int16_t i = 0; i < kPlayerCount; ++i) s.aiTeams[size_t(i)] = i;
     if (!adv::LoadArtifactEffects(*c.exe, c.artifactEffectsVa, s.artifactEffects)) return EarlySetupResult::NotReproduced;
     // interpretCommandLine (it always returns 1; the usage text goes to shutDown).

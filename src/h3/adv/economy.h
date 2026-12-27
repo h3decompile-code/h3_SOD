@@ -25,9 +25,6 @@ namespace h3::adv {
 extern const std::array<int32_t, 7> kMineProduction;
 // The resource silo's daily income by town type (0x688f04 (0x687f24), 9 × 7 resources).
 extern const std::array<std::array<int32_t, 7>, 9> kSiloIncome;
-// town::getSiloIncome GOG 0x5c1280: the silo's row of the town's type (g_siloIncome[type], unchecked: a type outside
-// 0..8 points past the table; nullptr here, the callers refuse).
-const std::array<int32_t, 7>* TownSiloIncome(const game::TownState& t);
 // Estates' gold by skill level 0..3 (0x63ea18 (0x63d9f8)).
 extern const std::array<int32_t, 4> kEstatesGold;
 // The handicap's share of the resources lost: none, 15%, 30% (doubles 0x677998 (0x6769b8)).
@@ -52,6 +49,9 @@ struct EconomyContext {
     model::Game game;
     const std::vector<game::HeroSpecialty>* specialties = nullptr;  // [0x679c80] (0x678ca0)
     const game::HeroLevelConstants* levels = nullptr;  // the Estates window (a level past 0..3; null: refused)
+    // The classic game's bytes for a player index outside the game's players (m_players[p] unchecked: the overlaid
+    // record, map::GameMemory; OORR-Q7-5). Null: such a player is refused.
+    map::NewMapGame* raw = nullptr;
 };
 // The context over a game's classic records.
 EconomyContext EconomyOf(map::NewMapGame& g, const std::vector<game::HeroSpecialty>* specialties,
@@ -62,14 +62,24 @@ EconomyContext EconomyOf(map::NewMapGame& g, const std::vector<game::HeroSpecial
 // or past the lists (the original dereferences NULL or reads past the vector), a list count past its slots.
 std::optional<int32_t> NumOfGivenArtifact(int32_t player, int32_t artifact, const EconomyContext& ctx);
 
-// H3Town::GoldIncome(withSilo): 500, 1000 (town hall), 2000 (city hall), 4000 (capitol); with withSilo and a resource
-// silo the silo's gold; with the grail (built or included) +5000. town type 0..8 (the silo table).
-int32_t GoldIncome(model::Town t, bool withSilo);
-inline int32_t GoldIncome(const game::TownState& t, bool withSilo) { return GoldIncome(model::Town::Of(t), withSilo); }
+// town::getGoldIncome GOG 0x5bf600 (withSilo): 500, 1000 (town hall), 2000 (city hall), 4000 (capitol); with withSilo
+// and a resource silo the silo's gold word (unsigned 16 bits; the signed type byte reads g_siloIncome past its rows
+// for 9..127: SiloIncomeRow); with the grail (built or included) +5000. The callers take the result as a short.
+// nullopt: a silo of a negative type, or past the exe's data.
+std::optional<int32_t> GoldIncome(model::Town t, bool withSilo);
+inline std::optional<int32_t> GoldIncome(const game::TownState& t, bool withSilo) {
+    return GoldIncome(model::Town::Of(t), withSilo);
+}
 
-// H3Hero::GetGeneratedGold: Estates' gold by skill level (the signed level indexes the exe's table unchecked: a level
-// outside 0..3 reads ctx.levels->estates), with the Estates specialty × (1 + 0.05·level) (floats, truncated), plus 350
-// with the gold specialty. nullopt: a hero id past the specialties, or a level outside 0..3 without ctx.levels.
+// town::getSiloIncome GOG 0x5c1280 for the signed type byte: the table's row for 0..8, the .data after the 9 rows for
+// 9..127 (game::PastSiloIncome; QR-F-5, TH-Q1). nullopt: a negative type (run-time globals before the table), or no
+// exe registered.
+std::optional<std::array<int32_t, 7>> SiloIncomeRow(int32_t type);
+
+// hero::getEstatesBonus GOG 0x4e4390 [H3Hero::GetGeneratedGold]: Estates' gold by skill level (the signed level
+// indexes the exe's table unchecked: a level outside 0..3 reads ctx.levels->estates), with the Estates specialty
+// × (1 + 0.05·level) (floats, truncated), plus 350 with the gold specialty. nullopt: a hero id past the specialties, or
+// a level outside 0..3 without ctx.levels.
 std::optional<int32_t> GeneratedGold(model::Hero h, const EconomyContext& ctx);
 
 // game::computeDailyGold(player, withSilo): 1000 per gold mine, each town's GoldIncome (as a short) plus its garrison

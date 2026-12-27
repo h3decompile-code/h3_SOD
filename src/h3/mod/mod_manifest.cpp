@@ -12,6 +12,7 @@
 
 #include "h3/content/text.h"
 #include "h3/mod/mod_keys.h"
+#include "h3/res/text_color.h"
 
 namespace h3::mod {
 
@@ -26,7 +27,8 @@ constexpr int kVersionParts = 3;
 constexpr int kAllowedScales[] = {1, 10, 100, 1000};
 
 const char* const kReservedIds[] = {"graphics", "interface", "adventure", "combat", "town", "sound", "network", "rules",
-                                    "advanced", "game",      "mods",      "system", "h3",   "hd",    "sodsp"};
+                                    "advanced", "game",      "mods",      "system", "h3",   "hd",    "sodsp",
+                                    "ours"};
 const char* const kBuiltinPrefixes[] = {"graphics.", "interface.", "adventure.", "combat.",   "town.",
                                         "sound.",    "network.",   "rules.",     "advanced.", "game."};
 const char* const kKnownManifestFields[] = {"schema",  "id",    "version",      "author",   "defaultLanguage", "game",
@@ -37,7 +39,7 @@ const char* const kKnownSettingsFields[] = {"version",       "options",     "lay
 const char* const kPanelButtonPlaces[] = {"adventure", "systemOptions", "battleOptions"};
 const char* const kKnownOptionFields[] = {
     "key",     "type",      "control",   "default",       "scope",        "apply",       "visibility", "lockable",
-    "midGame", "enabledIf", "visibleIf", "disabledValue", "sinceVersion", "absentValue", "labels",     "min",
+    "midGame", "inDevelopment", "enabledIf", "visibleIf", "disabledValue", "sinceVersion", "absentValue", "labels",     "min",
     "max",     "step",      "scale",     "unit",          "zeroLabel",    "values",      "minCount",   "maxCount",
     "pattern", "rows",      "columns",   "check",         "maxLength"};
 
@@ -176,6 +178,14 @@ private:
                 d_.clientOnly = true;
             else if (!n->IsString() || n->AsString() != "all")
                 Err(n->line, "network", "must be \"all\" or \"client-only\"");
+        }
+        if (const json::Value* r = m.Find("recordings")) {
+            if (r->IsString() && r->AsString() == "none")
+                d_.recordings = ModDecl::Recordings::kNone;
+            else if (r->IsString() && r->AsString() == "supported")
+                d_.recordings = ModDecl::Recordings::kSupported;
+            else
+                Err(r->line, "recordings", "must be \"none\" or \"supported\"");
         }
         if (const json::Value* r = m.Find("needsRestart")) {
             if (!r->IsBool())
@@ -526,6 +536,7 @@ private:
         } else {
             o.lockable = o.scope == Scope::kRule;
         }
+        if (const json::Value* dev = e.Find("inDevelopment")) o.inDevelopment = dev->AsBool();
         if (const json::Value* m = e.Find("midGame")) {
             o.midGame = m->AsBool();
             if (o.midGame && o.scope != Scope::kRule) {
@@ -1014,7 +1025,7 @@ private:
             rows += it.kind == LayoutItem::Kind::kGroup ? int(it.items.size()) + 1 : 1;
             if (it.kind == LayoutItem::Kind::kPage) CountRows(it.items, it.id);
         }
-        if (rows > kWarnPageRows)
+        if (rows > kWarnPageRows && !d_.builtin)
             Warn(0, SPath("layout"),
                  "the page \"" + name + "\" has more than " + std::to_string(kWarnPageRows) + " rows");
     }
@@ -1556,11 +1567,12 @@ std::string ValueToIni(const OptionDecl& o, const OptValue& v) {
 }
 
 const std::vector<std::pair<std::string, uint32_t>>& GameTextColors() {
-    // The H3.TextColor names SoD_SP uses with the game's text colours.
+    // Names H3.TextColor draws, with its colours (res/text_color.cpp kNamedTextColours): any other name would not be
+    // recognized in a {~colour} tag. The order is the shown names' (ui/mods/mods_window.cpp kColorNameKeys).
     static const std::vector<std::pair<std::string, uint32_t>> kColors = {
-        {"H3White", 0xFFFFFF},  {"H3Gold", 0xE7C66B},  {"H3Yellow", 0xF8F07C}, {"H3Orange", 0xF0A030},
-        {"H3Red", 0xE03028},    {"H3Green", 0x40C040}, {"H3Cyan", 0x5AD2E6},   {"H3Blue", 0x3C64DC},
-        {"H3Purple", 0xA050C8}, {"H3Grey", 0xA0A0A0},  {"H3Brown", 0x9C6B3C},  {"H3Black", 0x000000}};
+        {"White", 0xFFFFFF},    {"Gold", 0xFFD700},    {"H3Yellow", 0xF8FC00}, {"H3Orange", 0xF88000},
+        {"H3Red", 0xF80000},    {"H3Green", 0x00FC00}, {"H3Cyan", 0x00FCF8},   {"H3Blue", 0x0000F8},
+        {"H3Purple", 0xF800F8}, {"Grey", 0x808080},    {"Brown", 0xA52A2A},    {"Black", 0x000000}};
     return kColors;
 }
 
@@ -1568,6 +1580,12 @@ bool ColorRgb(const std::string& colour, uint32_t& rgb) {
     for (const auto& [name, value] : GameTextColors())
         if (name == colour) {
             rgb = value;
+            return true;
+        }
+    // The other names of H3.TextColor: SoD_SP's colour window offers them all.
+    for (int i = 0; i < res::kNamedTextColourCount; ++i)
+        if (colour == res::kNamedTextColours[i].name) {
+            rgb = uint32_t(res::kNamedTextColours[i].rgb);
             return true;
         }
     if (colour.size() != size_t(kColorHexDigits) + 1 || colour[0] != '#') return false;

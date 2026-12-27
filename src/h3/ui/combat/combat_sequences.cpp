@@ -2,6 +2,7 @@
 // Ported from homm3-decomp (cmbtmgr.cpp powEffect, lowerDoor, raiseDoor; fly.cpp army::fly; spells.cpp
 // combatManager::resurrect), then the asm and the Diff_CombatSequence_* tests.
 #include <algorithm>
+#include "h3/core/refusal.h"
 #include <cmath>
 #include <cstring>
 
@@ -23,7 +24,8 @@ constexpr int32_t kArrowTowerType = combat::kArrowTower;
 constexpr CombatLimits kDrawbridgeLimits{365, 211, 542, 380};  // combatManager::s_drawbridgeLimits (GOG 0x694f30)
 
 void RefuseAt(CombatScreen& s, int line) {
-    if (!s.refused++) s.refusedAt = line;
+    ::h3::refusal::Note("ui/combat/combat_sequences.cpp", line);
+    if (!s.refused++) s.refusedAt = line, s.refusedFile = "combat_sequences.cpp";
 }
 #define Refuse(s) RefuseAt(s, __LINE__)
 
@@ -265,24 +267,30 @@ bool FlyFrames(CombatScreen& s, Battle& b, StackRef r, int32_t dest) {
         loops = (loops + pixelSpan / 2) / pixelSpan;
     else
         loops = 1;
-    if (loops == 0) {  // a float division by zero: the steps are infinite
-        Refuse(s);
-        return false;
-    }
-    const float stepX = float(spanX) / float(loops), stepY = float(spanY) / float(loops);
+    // CRANIM's flight distance is 1.00 for every flier: a span of 115 pixels, so a flight shorter than 58 pixels (one
+    // hex: 44 or 47) has no loop. The original's steps are then a float division by zero (x87, masked: infinities)
+    // that nothing reads: the loop does not run, nothing is drawn and the stack lands (2026-11-30: ours refused here,
+    // which stopped every visible battle in which a flier moved one hex).
+    const float stepX = loops ? float(spanX) / float(loops) : 0.0f, stepY = loops ? float(spanY) / float(loops) : 0.0f;
     stackfield::FrameType(st) = combat::kSeqWalk;
     const int32_t flaps = SpriteFrames(*icon, combat::kSeqWalk);
-    const int32_t speed = s.prefs.speed;
-    if (speed < 0 || speed >= 3 || flaps == 0) {
+    const std::optional<float> speedFactor = CombatSpeedFactor(s);
+    if (!speedFactor) {  // s_combatSpeedMod indexed unchecked
         Refuse(s);
         return false;
     }
+    // No flap frames: the period's float division by zero is never used (the inner loop only resets the frame index).
+    if (loops == 0) return true;
+    if (flaps == 0) return stackfield::FrameIndex(st) = 0, true;
+    if (ui.battleFrameMissed) DrawFrame(s, b, false, false, false, 0, true, false);
     float x = float(startX), y = float(startY);
     const int32_t period = combat::Ftol(double(float(stackfield::FrameInfo(st, 0x48))) *
-                                        double(s.data.tables->speedMod[size_t(speed)]) / double(float(flaps)));
+                                        double(*speedFactor) / double(float(flaps)));
     for (int32_t loop = 0; loop < loops; ++loop)
         for (stackfield::FrameIndex(st) = 0; stackfield::FrameIndex(st) < flaps; ++stackfield::FrameIndex(st)) {
             CombatLimits total = s.extent;
+            // The steps per flap are float (GOG 0x4b4c7b stores each quotient once, before the loop), so the
+            // sums in float are the original's (parity P4 checked the asm).
             x += stepX / float(flaps);
             y += stepY / float(flaps);
             s.postGrid->Draw(s.extent.minX, s.extent.minY, s.extent.Width(), s.extent.Height(), ui.Screen(),

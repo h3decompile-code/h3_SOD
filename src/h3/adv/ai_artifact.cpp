@@ -11,8 +11,11 @@
 #include "h3/combat/battle_end.h"
 #include "h3/combat/battle_loop.h"
 #include "h3/core/crt.h"
+#include "h3/core/refusal.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_skills.h"
+#include "h3/game/town_past.h"
+#include "h3/mod/options.h"
 
 namespace h3::adv {
 
@@ -34,6 +37,7 @@ constexpr int kBasic = Raw(content::SecondarySkillLevel::Basic), kAdvanced = Raw
 constexpr int32_t kSkeleton = Raw(C::Skeleton), kWalkingDead = Raw(C::WalkingDead), kWight = Raw(C::Wight),
                   kLich = Raw(C::Lich);
 constexpr uint32_t kShooter = 0x4, kAlive = 0x10;
+constexpr int64_t kHeroSpellsLearned = 0x3ea, kHeroSpellsAvailable = 0x430;  // hero record offsets read unchecked
 constexpr int kDwelling0 = Raw(content::BuildingId::Dwelling1), kDwelling0Upgraded = Raw(content::BuildingId::Dwelling1Upgraded),
               kCitadel = Raw(content::BuildingId::Citadel), kCastle = Raw(content::BuildingId::Castle);
 constexpr int kAttack = Raw(content::PrimarySkill::Attack);
@@ -58,6 +62,14 @@ int32_t PrimarySkill(const HeroState& h, int skill) {
 const combat::CreatureStats* Creature(int32_t type, const CombatContext& c) {
     if (type < 0 || size_t(type) >= c.creatures->size()) return nullptr;
     return &(*c.creatures)[size_t(type)];
+}
+
+// A dwelling's creature: a hacked town type's row (TH-Q1) can name a creature past the creature table, which the
+// original reads from the heap past its traits array (a fault or garbage): noted as kAiCreaturePastTable.
+const combat::CreatureStats* DwellingStats(int32_t type, const CombatContext& c) {
+    const combat::CreatureStats* cr = Creature(type, c);
+    if (!cr) refusal::NoteWhat(kAiCreaturePastTable);
+    return cr;
 }
 
 std::optional<int32_t> MagicTerrain(const HeroState& h, const AiArtifactWorld& w) {
@@ -95,7 +107,9 @@ std::optional<int32_t> DwellingCreature(const combat::TownBuildings& t, int leve
     int dwelling = level;
     if (HasBuilding(t, t.built2, kDwelling0Upgraded + level, m)) dwelling += kAiDwellingLevels;
     const int8_t type = int8_t(t.type);
-    if (type < 0 || type > kAiLastTownType) return std::nullopt;
+    // A hacked type past 8 reads the .data after the 9 rows (TH-Q1, game::TownCreatureAt; AI-22: aiSwapArtifacts'
+    // values of a hacked town); a negative type the run-time globals before them (refused there).
+    if (type < 0 || type > kAiLastTownType) return game::TownCreatureAt(type, dwelling);
     return w.c.tables->constants->creatureUpgrades[size_t(type) * kAiTownCreatureLevels + size_t(dwelling)];
 }
 
@@ -122,8 +136,16 @@ std::optional<int32_t> SlotValues(const int32_t* types, const int32_t* counts, c
     int32_t total = 0;
     for (int i = 0; i < kAiArmySlots; ++i) {
         if (types[i] == -1) continue;
+        // BT-Q8-7: a type past the table reads akCreatureTypeTraits' row unchecked: the exe's static rows (town +0,
+        // flags +0x10, AI_value +0x40); unknown memory is refused.
+        combat::CreatureStats row;
         const combat::CreatureStats* cr = Creature(types[i], c);
-        if (!cr) return std::nullopt;
+        if (!cr) {
+            const uint8_t* bytes = c.tables ? game::CreatureRowAt(*c.tables, types[i]) : nullptr;
+            if (!bytes) return std::nullopt;
+            combat::StatsFromBytes(bytes, row);
+            cr = &row;
+        }
         const std::optional<bool> k = keep(types[i], *cr);
         if (!k) return std::nullopt;
         if (*k) total = Add(total, Mul(cr->aiValue, counts[i]));
@@ -184,7 +206,7 @@ std::optional<int32_t> GrowthValue(const ArtifactEffect& e, const HeroState& h, 
     auto value = [&](const combat::TownBuildings& t) -> std::optional<int32_t> {
         const std::optional<int32_t> creature = DwellingCreature(t, e.a, w);
         if (!creature) return std::nullopt;
-        const combat::CreatureStats* cr = Creature(*creature, w.c);
+        const combat::CreatureStats* cr = DwellingStats(*creature, w.c);
         if (!cr) return std::nullopt;
         return Mul(cr->aiValue, e.b);
     };
@@ -220,7 +242,11 @@ std::optional<int32_t> GrowthValue(const ArtifactEffect& e, const HeroState& h, 
     return best;
 }
 
+// type_angelic_alliance_artifact::getValue GOG 0x433130 (owner, equipped, exact).
 std::optional<int32_t> AllianceValue(const HeroState& h, bool exact, const AiArtifactWorld& w) {
+    // Inlined here: getAngelicAllianceAlignments GOG 0x44a460 (kAlliedAlignments, in Allied)
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the town's: below)
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (HeroArmyAiValue: type_might_artifact::getValue's part)
     if (h.owner < 0 || h.owner >= kAiPlayerCount) return std::nullopt;
     const AiArtifactWorld::Player& hp = w.players[size_t(h.owner)];
     const combat::LuckMoraleWorld::Player& tp = w.towns->players[size_t(h.owner)];
@@ -272,11 +298,18 @@ std::optional<int32_t> CloakValue(const HeroState& h, bool equipped, const AiArt
     case kBasic: creature = kWalkingDead; break;
     case kAdvanced: creature = kWight; break;
     case kExpert: creature = kLich; break;
-    default: return std::nullopt;  // the creature is the caller's `equipped` word
+    default:
+        // `mov eax,[ebp+0Ch]` (0x433455): the creature is the caller's whole `equipped` dword (BT-Q8-6): known only
+        // where AiEquipValue derived it (a row of the table); else the caller's stale EDX: refused.
+        if (!w.equippedDword) return std::nullopt;
+        creature = *w.equippedDword;
+        break;
     }
     const combat::CreatureStats* cr = Creature(creature, w.c);
     const combat::CreatureStats* sk = Creature(kSkeleton, w.c);
-    if (!cr || !sk || sk->aiValue == 0) return std::nullopt;
+    if (!cr || !sk) return std::nullopt;
+    // QR-Q8-2 (a): fild / fsub / fdiv on the x87 (0x433469..0x433484): a skeleton AI value of 0 gives +-inf or NaN,
+    // and _ftol of those is the integer indefinite's low dword, 0 (Ftol does the same).
     const float skeleton = float(sk->aiValue);
     const float multiplier = float((double(float(cr->aiValue)) - double(skeleton)) / double(skeleton));
     const std::optional<int32_t> base = BaseNecromancy(30, h, equipped, w);
@@ -299,7 +332,7 @@ std::optional<int32_t> StatueValue(const HeroState& h, const AiArtifactWorld& w)
             if (!HasBuilding(t, t.built2, kDwelling0 + level, m)) continue;
             const std::optional<int32_t> creature = DwellingCreature(t, level, w);
             if (!creature) return std::nullopt;
-            const combat::CreatureStats* cr = Creature(*creature, w.c);
+            const combat::CreatureStats* cr = DwellingStats(*creature, w.c);
             if (!cr) return std::nullopt;
             // town::getCastleGrowthBonus: the castle the growth, the citadel half of it (the town's built mask).
             int32_t bonus = 0;
@@ -403,8 +436,10 @@ bool LoadArtifactEffects(const res::ExeImage& exe, uint32_t va, ArtifactEffects&
 }
 
 std::optional<int32_t> HeroArmyAiValue(const HeroState& h, const CombatContext& c) {
-    return SlotValues(h.armyTypes, h.armyCounts, c,
+    const std::optional<int32_t> v = SlotValues(h.armyTypes, h.armyCounts, c,
                       [](int32_t, const combat::CreatureStats&) -> std::optional<bool> { return true; });
+    if (!v) return std::nullopt;
+    return mod::QcOverflowArmyValue(*v);  // a real call of the exe at every use (SoD_SP's QCoverflow)
 }
 
 std::optional<int32_t> AiSpellValue(const HeroState& h, int32_t spell, const AiArtifactWorld& w) {
@@ -565,7 +600,21 @@ std::optional<int32_t> AiValueOfArtifact(const HeroArtifact& a, const HeroState&
     int32_t value = 0;
     switch (a.id) {
     case kSpellScroll:
-        if (a.extra < 0 || a.extra >= game::kHeroSpellCount) return std::nullopt;
+        if (a.extra < 0 || a.extra >= game::kHeroSpellCount) {
+            // AI-F04: isInSpellbook / spellIsAvailable read hero+0x3ea+spell and hero+0x430+spell unchecked: a spell
+            // past the 70 reads the record's next bytes; aiGetSpellValue then decides.
+            if (!w.heroes) return std::nullopt;
+            const std::optional<uint8_t> learned = game::HeroRecordByte(*w.heroes, h, kHeroSpellsLearned + int64_t(a.extra));
+            if (!learned) return std::nullopt;
+            if (*learned) return 0;
+            if (!equipped) {
+                const std::optional<uint8_t> available =
+                    game::HeroRecordByte(*w.heroes, h, kHeroSpellsAvailable + int64_t(a.extra));
+                if (!available) return std::nullopt;
+                if (*available) return 0;
+            }
+            return AiSpellValue(h, a.extra, w);
+        }
         if (h.learnedSpells[a.extra]) return 0;
         if (!equipped && h.availableSpells[a.extra]) return 0;
         return AiSpellValue(h, a.extra, w);
@@ -659,7 +708,23 @@ std::optional<int32_t> AiEquipValue(const HeroArtifact& a, HeroState& h, bool ex
     int slot = 0;
     for (; slot < game::kArtifactSlotCount; ++slot)
         if (game::CanPlaceArtifact(h, a.id, slot, t, *w.heroWorld)) break;
+    // The first aiGetValueOfArtifact gets EDX as canEquipArtifactInEmptySlot 0x4e2550 left it with DL cleared
+    // (0x433a09). With no slot taking the artifact the last call was for slot 0x12: an ENG pre-SoD map returns at
+    // 0x4e2570 with EDX = the map kind (0..2), an occupied slot at 0x4e25b0 with EDX = 0x12: either way creature 0.
+    // Its other exits leave 1 << slot, a table pointer or a stack address (a slot that took it too): unknown.
+    w.equippedDword.reset();
+    if (slot == game::kArtifactSlotCount) {
+        constexpr int kLastSlot = game::kArtifactSlotCount - 1;
+        constexpr int32_t kSoDMap = 2;  // HeroWorld::mapKind: 0 RoE, 1 AB, 2 SoD
+        const int32_t kind = w.heroWorld->mapKind;
+        if (!w.heroWorld->rus && kind < kSoDMap) {
+            if (kind >= 0) w.equippedDword = 0;  // a negative (hacked) kind leaves 0xffffff00-like dwords: unknown
+        } else if (h.bodyArtifacts[kLastSlot].id != -1) {
+            w.equippedDword = 0;
+        }
+    }
     const std::optional<int32_t> v = AiValueOfArtifact(a, h, false, exact, w);
+    w.equippedDword.reset();
     if (!v) return std::nullopt;
     int32_t value = *v < 0 ? 0 : *v;
     if (slot < game::kArtifactSlotCount) return value;
@@ -678,7 +743,29 @@ std::optional<int32_t> AiEquipValue(const HeroArtifact& a, HeroState& h, bool ex
 
 std::optional<int32_t> AiValueOfArtifactForPlayer(const HeroArtifact& a, int32_t player, AiArtifactWorld& w) {
     if (a.id == -1) return 0;
-    if (player < 0 || player >= kAiPlayerCount) return std::nullopt;
+    if (player < 0 || player >= kAiPlayerCount) {
+        // OORR-Q7-10: &g_game->m_players[playerId] unchecked (GOG 0x433ab4): an ownerless hero's owner puts the record
+        // over other fields of the game object; its m_numHeroes (+0x01, signed) and m_heroes (+0x08) are read there.
+        if (!w.overlaidPlayerByte) return std::nullopt;
+        constexpr uint32_t kCount = 0x01, kList = 0x08;
+        const std::optional<uint8_t> count = w.overlaidPlayerByte(player, kCount);
+        if (!count) return std::nullopt;
+        int32_t best = 10;
+        for (int i = 0; i < int8_t(*count); ++i) {
+            uint32_t id = 0;
+            for (uint32_t b = 0; b < 4; ++b) {
+                const std::optional<uint8_t> v = w.overlaidPlayerByte(player, kList + 4 * uint32_t(i) + b);
+                if (!v) return std::nullopt;
+                id |= uint32_t(*v) << (8 * b);
+            }
+            // g_game->getHero(id) unchecked: an id past the heroes is refused.
+            if (int32_t(id) < 0 || size_t(id) >= w.heroes->size()) return std::nullopt;
+            const std::optional<int32_t> v = AiEquipValue(a, (*w.heroes)[size_t(id)], false, w);
+            if (!v) return std::nullopt;
+            if (*v > best) best = *v;
+        }
+        return best;
+    }
     const AiArtifactWorld::Player& p = w.players[size_t(player)];
     int32_t best = 10;
     for (int i = 0; i < p.heroCount; ++i) {

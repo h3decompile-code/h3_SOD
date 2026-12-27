@@ -275,6 +275,13 @@ void __fastcall RecordFontMissing(const char* func, int type, const char* name) 
 }
 }  // namespace
 
+// A cached resource's reference count (+0x18).
+static int32_t Refs(const void* item) {
+    int32_t r = 0;
+    std::memcpy(&r, static_cast<const uint8_t*>(item) + 0x18, 4);
+    return r;
+}
+
 TEST(Diff_Font_Load) {
     LodSet set;
     const std::string dataDir = test::OriginalDir() + "/Data";
@@ -312,7 +319,18 @@ TEST(Diff_Font_Load) {
         if (e.type == 0x50) names.push_back(e.name);
     names.push_back("nosuch.fnt");
     names.push_back("SMALFONT.FNT");  // different case: a cache hit
-    const size_t refBase = ref::RefCacheItems().size();
+    // What the image's cache held before (an earlier test's fonts, with its references; none in a fresh process):
+    // the counts compared are what this test added - entries it holds more references to than before.
+    std::map<void*, int32_t> before;
+    for (const ref::RefCacheEntry& e : ref::RefCacheItems()) before[e.item] = Refs(e.item);
+    auto touched = [&] {
+        size_t n = 0;
+        for (const ref::RefCacheEntry& e : ref::RefCacheItems()) {
+            const auto it = before.find(e.item);
+            n += Refs(e.item) > (it == before.end() ? 0 : it->second);
+        }
+        return n;
+    };
     std::vector<std::pair<uint8_t*, Font*>> held;
     int bad = 0;
     for (const std::string& n : names) {
@@ -324,18 +342,26 @@ TEST(Diff_Font_Load) {
         int32_t refc;
         std::memcpy(&refc, r + 0x18, 4);
         const bool same = std::memcmp(r + 0x1c, &m->Spec(), 0x1020) == 0 && std::memcmp(r + 0x1058, m->palette.data(), 0x200) == 0 &&
-                          refc == m->Refs() && std::string(reinterpret_cast<char*>(r + 4)) == m->Name();
-        if (!same && bad++ < 5) test::Fail(__FILE__, __LINE__, "GetFont " + n);
-        std::vector<ref::RefCacheEntry> rc = ref::RefCacheItems();
-        if (rc.size() - refBase != cache.Size() && bad++ < 5)
-            test::Fail(__FILE__, __LINE__, "cache after " + n + ": " + std::to_string(rc.size() - refBase) + " vs " + std::to_string(cache.Size()));
+                          refc - (before.count(r) ? before[r] : 0) == m->Refs() &&
+                          // A font the cache held before keeps the spelling of the earlier test that loaded it (the
+                          // key is case-insensitive); one this test loaded has the name it asked for.
+                          (before.count(r) ? _stricmp(reinterpret_cast<char*>(r + 4), m->Name()) == 0
+                                           : std::string(reinterpret_cast<char*>(r + 4)) == m->Name());
+        if (!same && bad++ < 5)
+            test::Fail(__FILE__, __LINE__,
+                       "GetFont " + n + ": spec " + std::to_string(std::memcmp(r + 0x1c, &m->Spec(), 0x1020) == 0) +
+                           " palette " + std::to_string(std::memcmp(r + 0x1058, m->palette.data(), 0x200) == 0) +
+                           " refs " + std::to_string(refc) + "-" + std::to_string(before.count(r) ? before[r] : 0) +
+                           " vs " + std::to_string(m->Refs()) + " name " + reinterpret_cast<char*>(r + 4));
+        if (touched() != cache.Size() && bad++ < 5)
+            test::Fail(__FILE__, __LINE__, "cache after " + n + ": " + std::to_string(touched()) + " vs " + std::to_string(cache.Size()));
     }
     if (g_fontMissing != myMissing && bad++ < 5) test::Fail(__FILE__, __LINE__, "\"not found\" message boxes");
     for (auto& h : held) {
         ref::CallThis<void>(*reinterpret_cast<uint32_t*>(*reinterpret_cast<uint32_t*>(h.first) + 4), static_cast<void*>(h.first));
         cache.Release(h.second);
     }
-    CHECK_EQ(ref::RefCacheItems().size() - refBase, cache.Size());
+    CHECK_EQ(touched(), cache.Size());
     std::printf("  GetFont: %zu names, \"not found\" message boxes %zu\n", names.size(), myMissing.size());
     CHECK_EQ(bad, 0);
 }

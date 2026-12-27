@@ -1,10 +1,12 @@
 #include "h3/combat/combat_path.h"
+#include "h3/core/refusal.h"
 
 #include <cstring>
 
 #include "h3/combat/human.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
+#include "h3/mod/hdplus.h"
 
 namespace h3::combat {
 
@@ -29,10 +31,21 @@ StackRef CellCreature(const Battle& b, int32_t hex) {
     return StackRef{side, index};
 }
 
+// SoD_SP's gate over HD+'s LoHook 0x4b352f (0x1000c6d0): with BerserkAI on in single player the original's test for a
+// berserk acting stack and while a side other than the local human's acts.
+bool HdPlusGroundAttacks(const Battle& b) {
+    if (mod::HdPlusInPlaceOf(&mod::Options::SodSp::berserkAi)) return true;
+    if (b.activeStack.Null() || b.activeStack.Bad()) return true;
+    if (b.At(b.activeStack).spellDuration[kSpellBerserk] != 0) return false;
+    const int32_t side = b.currentActiveSide;
+    return side >= 0 && side < kSides && b.localHuman[size_t(side)] != 0;
+}
+
 class Search {
 public:
     Search(Battle& b, CombatSearch& s, StackRef self, const PathConstants& k, bool computer)
-        : b_(b), s_(s), self_(self), a_(b.At(self)), k_(k), computer_(computer) {}
+        : b_(b), s_(s), self_(self), a_(b.At(self)), k_(k), computer_(computer), hdPlus_(mod::HdPlusBehind()),
+          groundAttacks_(hdPlus_ && HdPlusGroundAttacks(b)) {}
 
     std::optional<bool> Run(int32_t side, int32_t dest, bool tactics, int32_t maxCost, int32_t speed) {
         bool avoidMoat = false;
@@ -54,7 +67,7 @@ public:
             if (speed == 0 || a_.spellDuration[kSpellBinding] != 0) maxCost = 0;
         }
         const int32_t start = a_.position;
-        if (!SetMoat(b_, s_, self_, k_)) return std::nullopt;
+        if (!SetMoat(b_, s_, self_, k_)) return H3_REFUSED;
         const bool wide = (a_.info.flags & kDoubleWide) != 0;
         const int32_t off = a_.orientation != 0 ? 1 : -1;
         int32_t best = 800, bestHex = -1;
@@ -87,7 +100,7 @@ public:
             }
             for (int32_t dir = 0; dir < kHexDirections && s_.path.empty(); ++dir) {
                 const std::optional<int32_t> next = RelativeHex(a_, b_, curHex, dir);
-                if (!next) return std::nullopt;
+                if (!next) return H3_REFUSED;
                 const int32_t nh = *next;
                 if (!OnField(nh)) continue;
                 bool moatHere = false;
@@ -95,14 +108,14 @@ public:
                     moatHere = s_.moat[size_t(nh)] != 0;
                 } else {
                     const int32_t tail = nh + off;
-                    if (!OnField(tail)) return std::nullopt;  // the moat array is read outside its 187 bytes
+                    if (!OnField(tail)) return H3_REFUSED;  // the moat array is read outside its 187 bytes
                     if (s_.moat[size_t(nh)] && nh != curHex + off) moatHere = true;
                     if (s_.moat[size_t(tail)] && tail != curHex) moatHere = true;
                 }
                 int32_t step = 1;
                 if (moatHere && speed > 0) step = speed - curCost % speed;
                 const std::optional<bool> fits = CanFit(b_, self_, nh);
-                if (!fits) return std::nullopt;
+                if (!fits) return H3_REFUSED;
                 if (*fits && !(avoidMoat && moatHere)) {
                     Push(nh, dir, curCost + step, 0, maxCost);
                     continue;
@@ -115,14 +128,16 @@ public:
                     if (moatCur) stops = true;
                     if (wide) {
                         const int32_t t = curHex + off;
-                        if (!OnField(t)) return std::nullopt;
+                        if (!OnField(t)) return H3_REFUSED;
                         if (s_.moat[size_t(t)]) stops = true;
                     }
                 }
                 uint32_t steps = 0;
+                // HD+'s LoHook 0x4b352f (0x01097b30): no attack from a cell the stack only flies over.
+                if (groundAttacks_ && (cur.flags & kCombatCellStepsBits) != 0) stops = true;
                 if (attackCost <= maxCost && !stops) {
                     const std::optional<bool> hit = MarkEnemyAt(nh, side, attackCost);
-                    if (!hit) return std::nullopt;
+                    if (!hit) return H3_REFUSED;
                     if (*hit && nh == dest) {
                         Found(nh, dir, cur);
                         break;
@@ -131,7 +146,7 @@ public:
                         const int32_t t = nh + off;
                         if (OnField(t)) {
                             const std::optional<bool> hit2 = MarkEnemyAt(t, side, attackCost);
-                            if (!hit2) return std::nullopt;
+                            if (!hit2) return H3_REFUSED;
                             if (*hit2 && t == dest) {
                                 Found(nh, dir, cur);
                                 break;
@@ -157,11 +172,11 @@ public:
         }
         int32_t h = bestHex;
         for (int guard = 0; h != start; ++guard) {
-            if (!OnField(h) || guard > kHexCount) return std::nullopt;
+            if (!OnField(h) || guard > kHexCount) return H3_REFUSED;
             s_.path.push_back(h);
             const int32_t dir = int32_t((s_.cells[size_t(h)].flags >> kCombatCellDirShift) & kCombatCellDirMask);
             const std::optional<int32_t> prev = RelativeHex(a_, b_, h, OppositeDirection(dir));
-            if (!prev) return std::nullopt;
+            if (!prev) return H3_REFUSED;
             h = *prev;
         }
         return !s_.path.empty();
@@ -201,12 +216,12 @@ private:
     // The square's +0x4a mark and the cell's cost for the cheapest attack on the stack there (both halves).
     std::optional<bool> MarkEnemyAt(int32_t hex, int32_t side, int32_t cost) {
         const StackRef e = CellCreature(b_, hex);
-        if (e.Bad()) return std::nullopt;
+        if (e.Bad()) return H3_REFUSED;
         if (e.Null()) return false;
         const BattleStack& en = b_.At(e);
         if (en.side == side) return false;
-        if (!Mark(en.position, cost)) return std::nullopt;
-        if ((en.info.flags & kDoubleWide) && !Mark(SecondHex(en), cost)) return std::nullopt;
+        if (!Mark(en.position, cost)) return H3_REFUSED;
+        if ((en.info.flags & kDoubleWide) && !Mark(SecondHex(en), cost)) return H3_REFUSED;
         return true;
     }
     bool Mark(int32_t hex, int32_t cost) {
@@ -222,8 +237,12 @@ private:
     void Found(int32_t hex, int32_t dir, const CombatPathCell& cur) {
         CombatPathCell& cell = s_.cells[size_t(hex)];
         cell.pos = (cell.pos & ~kCombatCellHexMask) | (uint32_t(hex) & kCombatCellHexMask);
-        cell.flags = (cell.flags & ~(kCombatCellDirMask << kCombatCellDirShift)) |
-                     (uint32_t(dir) & kCombatCellDirMask) << kCombatCellDirShift;
+        // HD+ takes the direction's store out (NOPs at 0x4b37a5 and 0x4b37bc): the way back through a cell flown over
+        // before keeps its own direction. SoD_SP's stub for BerserkAI (0x1000c790) puts the store back at +0xe, not at
+        // +4: a field no combat search reads.
+        if (!hdPlus_)
+            cell.flags = (cell.flags & ~(kCombatCellDirMask << kCombatCellDirShift)) |
+                         (uint32_t(dir) & kCombatCellDirMask) << kCombatCellDirShift;
         cell.parent = cur.pos;
         s_.path.push_back(hex);
         found_ = hex;
@@ -235,6 +254,7 @@ private:
     BattleStack& a_;
     const PathConstants& k_;
     bool computer_;
+    bool hdPlus_, groundAttacks_;
 };
 
 }  // namespace
@@ -278,7 +298,7 @@ int32_t TotalHitPoints(const BattleStack& s) {
 }
 
 std::optional<bool> HexBlocked(const Battle& b, int32_t hex) {
-    if (!OnField(hex)) return std::nullopt;
+    if (!OnField(hex)) return H3_REFUSED;
     if (b.field.siege < kSiegeFort || (hex != kDrawbridgeHex && hex != kGateHex))
         return (b.field.obstacleBits[size_t(hex)] & kCellBlocked) != 0;
     if (b.field.siegeKind != kDrawbridgeUp) return false;
@@ -293,7 +313,7 @@ std::optional<bool> CanFit(const Battle& b, StackRef self, int32_t hex) {
     auto free = [&](int32_t h) -> std::optional<bool> {
         if (!OnField(h) || h % kHexColumns == 0 || h % kHexColumns == kHexColumns - 1) return false;
         const std::optional<bool> blocked = HexBlocked(b, h);
-        if (!blocked) return std::nullopt;
+        if (!blocked) return H3_REFUSED;
         if (*blocked) return false;
         const int8_t side = b.field.cellSide[size_t(h)];
         return side < 0 || (side == s.side && b.field.cellIndex[size_t(h)] == s.sideIndex);
@@ -302,7 +322,7 @@ std::optional<bool> CanFit(const Battle& b, StackRef self, int32_t hex) {
     if (!head || !*head) return head;
     if (!(s.info.flags & kDoubleWide)) return true;
     const std::optional<int32_t> tail = RelativeHex(s, b, hex, s.orientation != 0 ? 1 : 4);
-    if (!tail) return std::nullopt;
+    if (!tail) return H3_REFUSED;
     return free(*tail);
 }
 
@@ -314,26 +334,26 @@ std::optional<bool> CanFitShifting(const Battle& b, StackRef self, int32_t hex, 
     };
     if (!usable(hex)) return false;
     std::optional<bool> blocked = HexBlocked(b, hex);
-    if (!blocked) return std::nullopt;
+    if (!blocked) return H3_REFUSED;
     if (*blocked) return false;
     if (b.field.cellSide[size_t(hex)] >= 0 &&
         (b.field.cellSide[size_t(hex)] != s.side || b.field.cellIndex[size_t(hex)] != s.sideIndex))
         return false;
     if (!(s.info.flags & kDoubleWide)) return true;
     const std::optional<int32_t> tail = RelativeHex(s, b, hex, s.orientation != 0 ? 1 : 4);
-    if (!tail) return std::nullopt;
+    if (!tail) return H3_REFUSED;
     if (!usable(*tail)) return false;
     blocked = HexBlocked(b, *tail);
-    if (!blocked) return std::nullopt;
+    if (!blocked) return H3_REFUSED;
     if (!*blocked) {
         const int8_t side = b.field.cellSide[size_t(*tail)];
         if (side < 0 || (side == s.side && b.field.cellIndex[size_t(*tail)] == s.sideIndex)) return true;
     }
     const std::optional<int32_t> shifted = RelativeHex(s, b, hex, s.orientation != 0 ? 4 : 1);
-    if (!shifted) return std::nullopt;
+    if (!shifted) return H3_REFUSED;
     if (!usable(*shifted)) return false;
     blocked = HexBlocked(b, *shifted);
-    if (!blocked) return std::nullopt;
+    if (!blocked) return H3_REFUSED;
     if (*blocked) return false;
     if (b.field.cellSide[size_t(*shifted)] >= 0 && (b.field.cellSide[size_t(*shifted)] != b.currentMonSide ||
                                                      b.field.cellIndex[size_t(*shifted)] != b.currentMonIndex))
@@ -366,6 +386,9 @@ bool SetMoat(const Battle& b, CombatSearch& s, StackRef self, const PathConstant
         if (o < 0 || size_t(o) >= b.obstacles.size()) return false;
         if (a.side == b.obstacles[size_t(o)].ownerSide || b.obstacles[size_t(o)].triggered) s.moat[size_t(i)] = 1;
     }
+    // A tower a human shoots with (Ballistics, Artillery) stands off the field, at 251, 254 or 255: the original's zero
+    // lands past the 187 bytes of its array, and the tower, which has no speed, reaches nothing.
+    if (a.type == kArrowTower && a.position >= kHexCount) return true;
     if (!OnField(a.position)) return false;
     s.moat[size_t(a.position)] = 0;
     if (a.info.flags & kDoubleWide) {
@@ -378,10 +401,12 @@ bool SetMoat(const Battle& b, CombatSearch& s, StackRef self, const PathConstant
 
 std::optional<bool> FindCombatPath(Battle& b, CombatSearch& s, StackRef self, int32_t side, int32_t dest, bool tactics,
                                    int32_t maxCost, int32_t speed, const PathConstants& k) {
-    if (self.Bad()) return std::nullopt;
+    if (self.Bad()) return H3_REFUSED;
     if (self.Null()) return false;
     const std::optional<bool> computer = IsComputerAction(b, self);
-    if (!computer) return std::nullopt;
+    if (!computer) return H3_REFUSED;
+    // Inlined here: searchArray::getHex GOG 0x4b3b90 (Search indexes CombatSearch::cells; the array always exists)
+    // Inlined here: hexcell::getArmy GOG 0x4e7170 (CellCreature in Search::MarkEnemyAt)
     Search q(b, s, self, k, *computer);
     return q.Run(side, dest, tactics, maxCost, speed);
 }
@@ -389,7 +414,7 @@ std::optional<bool> FindCombatPath(Battle& b, CombatSearch& s, StackRef self, in
 std::optional<bool> FindPath(Battle& b, CombatSearch& s, StackRef self, int32_t dest, bool anySpeed,
                              const PathConstants& k) {
     if (!OnField(dest)) return false;
-    if (self.Null() || self.Bad()) return std::nullopt;
+    if (self.Null() || self.Bad()) return H3_REFUSED;
     const BattleStack& a = b.At(self);
     int32_t speed = !b.tacticsPhase && !anySpeed ? StackSpeed(a) : 99;
     if (a.spellDuration[kSpellBinding] != 0) speed = 0;
@@ -398,7 +423,7 @@ std::optional<bool> FindPath(Battle& b, CombatSearch& s, StackRef self, int32_t 
 
 std::optional<bool> ValidPath(Battle& b, CombatSearch& s, StackRef self, int32_t dest, const PathConstants& k) {
     if (!OnField(dest)) return false;
-    if (self.Null() || self.Bad()) return std::nullopt;
+    if (self.Null() || self.Bad()) return H3_REFUSED;
     BattleStack& a = b.At(self);
     int32_t speed = !b.tacticsPhase ? StackSpeed(a) : 99;
     if (a.spellDuration[kSpellBinding] != 0) speed = 0;
@@ -408,9 +433,9 @@ std::optional<bool> ValidPath(Battle& b, CombatSearch& s, StackRef self, int32_t
 }
 
 std::optional<int32_t> TravelTime(const CombatSearch& s, const BattleStack& st, int32_t hex) {
-    if (!OnField(hex)) return std::nullopt;
+    if (!OnField(hex)) return H3_REFUSED;
     const int32_t speed = StackSpeed(st);
-    if (speed == 0) return std::nullopt;
+    if (speed == 0) return H3_REFUSED;
     const int32_t v = (int32_t(s.cells[size_t(hex)].cost) - 1 + speed) / speed;
     return v < 1 ? 1 : v;
 }

@@ -70,7 +70,7 @@ TEST(Diff_UiSprites) {
             cache.Release(d);
             continue;
         }
-        void* rd = ref::CallFast<void*>(ref::GogOf(0x55c9c0), name.c_str());
+        void* rd = ref::CallFast<void*>(ref::Addr{0x55c9c0, 0}, name.c_str());
         ++defs;
         for (int k = 0; k < 6 && bad < 8; ++k) {
             std::vector<int> seqs;

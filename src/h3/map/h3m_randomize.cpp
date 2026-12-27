@@ -5,8 +5,10 @@
 #include <cmath>
 #include <cstdio>
 
+#include "h3/game/hero_level.h"
 #include "h3/game/town_data.h"
 #include "h3/map/map_ids.h"
+#include "h3/mod/sodsp_map.h"
 
 namespace h3::map {
 
@@ -237,6 +239,16 @@ int RandomizeUniversity(MapCell& c, const RandomizeState& st, const RandomizeCon
     return 0;
 }
 
+// Wrapper: HasUpgrade without the level found.
+std::optional<bool> CreatureHasUpgrade(int32_t creature, const std::vector<game::CreatureInfo>& creatures) {
+    return HasUpgrade(creature, creatures, nullptr);
+}
+
+// Wrapper: GetUpgrade.
+std::optional<int32_t> CreatureUpgrade(int32_t creature, const std::vector<game::CreatureInfo>& creatures) {
+    return GetUpgrade(creature, creatures);
+}
+
 int InitializeCreatureBank(CreatureBank& b, int32_t type, const RandomizeContext& ctx) {
     const std::vector<game::CreatureBankSetup>& banks = *ctx.banks;
     if (type < 0 || size_t(type) >= banks.size()) return kNotReproduced;
@@ -265,8 +277,10 @@ int InitializeCreatureBank(CreatureBank& b, int32_t type, const RandomizeContext
             b.artifacts.push_back(*art);
         }
     // H3Army::GetStackCount 0x44a990 (0x44b220); the split stacks go into the free slots from `slot` on
+    // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (the stack count below)
     // (H3Army::AddStack 0x44a9b0 (0x44b240) with a slot: type, count := max(count, 0) + amount).
     Army& g = b.guards;
+    // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (the stacks with a type).
     int stacks = 0;
     for (int k = 0; k < game::kArmySlotCount; ++k)
         if (g.types[k] != -1) ++stacks;
@@ -275,6 +289,7 @@ int InitializeCreatureBank(CreatureBank& b, int32_t type, const RandomizeContext
         for (int div = divisor; div > 1; --div) {
             while (slot < game::kArmySlotCount && g.types[slot] != -1) ++slot;
             if (slot == game::kArmySlotCount) break;
+            // Inlined here: armyGroup::add GOG 0x44ace0 (with a slot: type, count := max(count, 0) + part).
             const int32_t part = g.counts[stack] / div;
             g.counts[stack] -= part;
             g.types[slot] = g.types[stack];
@@ -507,6 +522,10 @@ int RandomizeEvents(MapObjects& s, const RandomizeState& st, const RandomizeCont
                     d = garden++;
                     break;
                 case Raw(O::Garrison): {  // claimed by its owner again (CMCClaimGarrison + sendMapChange)
+                    // Inlined here: CMCClaimGarrison::CMCClaimGarrison GOG 0x4c23e0 (only the local message for
+                    // sendMapChange: no state).
+                    // by design: sendMapChange GOG 0x482390 sends nothing here - game::resetGame GOG 0x4cecb0 cleared
+                    // g_thisNetGotAdventureControl before newMap, and it sends only with that flag (and g_remoteOn).
                     if (d >= s.garrisons.size()) return stop(x, y, z);
                     Garrison& gar = s.garrisons[d];
                     const int32_t owner = int8_t(gar.owner);
@@ -527,9 +546,16 @@ int RandomizeEvents(MapObjects& s, const RandomizeState& st, const RandomizeCont
                 case Raw(O::Lighthouse):  // the index of its mine record
                     d = uint32_t(mineAt(x, y, z));
                     break;
+                case Raw(O::MonolithOneWayEntrance):  // wzx_HW (0x4c1f8b): an entrance joins its group's exits too
+                    if (!mod::HdMapRules()) break;
+                    [[fallthrough]];
                 case Raw(O::MonolithOneWayExit):
                 case Raw(O::MonolithTwoWay): {  // one-way exits, two-way (a subtype past 7 is another pool, PushTeleport)
-                    const int32_t slot = (c.objectType == kMonolithOneWayExit ? 8 : 0) + c.objectSubtype;
+                    // SoD_SP's LoHooks 0x4c1313 / 0x4c140c: single player, a WoG subtype (8+) joins no pool and keeps its
+                    // setup word (the loop goes on at 0x4c1e2f).
+                    if (mod::SodSpLoaded() && mod::SodSpSkipWogMonolith(int16_t(c.objectSubtype), mod::Multiplayer()))
+                        break;
+                    const int32_t slot = (c.objectType == Raw(O::MonolithTwoWay) ? 0 : 8) + c.objectSubtype;
                     const std::optional<uint32_t> at = PushTeleport(lists, slot, PackPoint(x, y, z));
                     if (!at) return stop(x, y, z);  // a field of the game object that is no 4-byte vector
                     d = *at;
@@ -565,10 +591,24 @@ int RandomizeEvents(MapObjects& s, const RandomizeState& st, const RandomizeCont
                 }
                 case Raw(O::Monster): {  // without a count: Range(advMapLow, advMapHigh)
                     if (d & 0xFFF) break;
+                    // MOVSX [cell+0x22], then advMapLow (+0x6c) / advMapHigh (+0x70) of [0x6747b0] + sub * 0x74 with no
+                    // bound (GOG 0x4c1923..0x4c195e, DI-Q8-2): a subtype past the table (or below it) reads the exe's
+                    // data around it as game::CreatureRowAt gives it; unknown memory is refused.
                     const int32_t sub = c.objectSubtype;
-                    if (sub < 0 || size_t(sub) >= creatures.size()) return stop(x, y, z);
-                    const game::CreatureInfo& cr = creatures[size_t(sub)];
-                    const uint32_t n = uint32_t(rng.Range(cr.advMapLow, cr.advMapHigh));
+                    int32_t low, high;
+                    if (sub >= 0 && size_t(sub) < creatures.size()) {
+                        low = creatures[size_t(sub)].advMapLow;
+                        high = creatures[size_t(sub)].advMapHigh;
+                    } else {
+                        constexpr size_t kAdvMapLow = 0x6c, kAdvMapHigh = 0x70;
+                        if (!ctx.heroTables) return stop(x, y, z);
+                        const std::optional<int32_t> l = game::CreatureRowI32(*ctx.heroTables, sub, kAdvMapLow);
+                        const std::optional<int32_t> h = game::CreatureRowI32(*ctx.heroTables, sub, kAdvMapHigh);
+                        if (!l || !h) return stop(x, y, z);
+                        low = *l;
+                        high = *h;
+                    }
+                    const uint32_t n = uint32_t(rng.Range(low, high));
                     d = ((n ^ d) & 0xFFF) ^ d;
                     break;
                 }
@@ -594,7 +634,7 @@ int RandomizeEvents(MapObjects& s, const RandomizeState& st, const RandomizeCont
                             pool.push_back(i);
                     const int32_t pick = rng.Range(0, int32_t(pool.size()) - 1);
                     if (pool.empty()) return stop(x, y, z);  // reads an empty vector
-                    // ExtraInfoUnion::setPyramid 0x4c1ff0 (0x4c20f0)(true, spell), then bits 5..12 cleared.
+                    // Inlined here: ExtraInfoUnion::setPyramid GOG 0x4c2330 (true, spell), then bits 5..12 cleared.
                     d = 1 | (uint32_t(pool[size_t(pick)]) & 0xFF) << 13 | (d & 0xFFE01FFEu);
                     d &= 0xFFFFE01Fu;
                     break;
@@ -610,6 +650,7 @@ int RandomizeEvents(MapObjects& s, const RandomizeState& st, const RandomizeCont
                     if (d & 0x7FFFF) break;
                     const int32_t sub = c.objectSubtype;
                     const bool common = sub == kWood || sub == kOre || sub == kGold;
+                    // rng: GOG 0x4c1afa (one CALL for both arms)
                     const uint32_t n = uint32_t(common ? rng.Range(5, 10) : rng.Range(3, 6));
                     d = ((n ^ d) & 0x7FFFF) ^ d;
                     break;
@@ -706,14 +747,14 @@ int RandomizeEvents(MapObjects& s, const RandomizeState& st, const RandomizeCont
                 case Raw(O::Wagon): {  // a resource and an amount, then nothing (< 10) or an artifact (< 50)
                     const int32_t r = rng.Range(0, 99);
                     const uint32_t amount = uint32_t(rng.Range(2, 5)), res = uint32_t(rng.Range(0, 5));
-                    // ExtraInfoUnion::setWagon 0x4c2020 (0x4c2120)(resource, amount)
+                    // Inlined here: ExtraInfoUnion::setWagon GOG 0x4c2360 (resource, amount)
                     d = (amount & 0x1F) | 0x2000 | (res & kSetupResourceMask) << 25 | (d & 0xE1FFA000u);
                     if (r < 10) {
                         d &= ~0x2000u;
                     } else if (r < 50) {
                         const std::optional<int32_t> a = art(kArtClassTreasure | kArtClassMinor);
                         if (!a) return stop(x, y, z);
-                        // ExtraInfoUnion::setWagon 0x4c2050 (0x4c2150)(artifact)
+                        // Inlined here: ExtraInfoUnion::setWagon GOG 0x4c2390 (artifact)
                         d = (uint32_t(*a) & kSetupArtifactMask) << 15 | (d & 0xFE00601Fu) | 0x6000;
                     }
                     break;
@@ -769,7 +810,7 @@ int RandomizeEvents(MapObjects& s, const RandomizeState& st, const RandomizeCont
                             if (((skills >> i) & 1) && --pick < 1) break;
                         skill = i;
                     }
-                    // ExtraInfoUnion::setWitchSkill 0x4c2080 (0x4c2180)
+                    // Inlined here: ExtraInfoUnion::setWitchSkill GOG 0x4c23c0 (the skill, visited bits 5..12 cleared)
                     d = (uint32_t(skill) & 0x7F) << 13 | (d & 0xFFF0001Fu);
                     break;
                 }

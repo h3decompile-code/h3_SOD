@@ -18,30 +18,43 @@
 
 #include "difftest/call_trap.h"
 #include "difftest/screen_stand.h"
+#include "h3/mod/hdplus.h"
+#include "h3/mod/options.h"
+#include "h3/ui/menu/menu_system_options.h"
 #include "h3/ui/screens/adventure_options.h"
 #include "h3/ui/screens/quest_log.h"
 #include "h3/ui/screens/system_options.h"
 #include "h3/ui/screens/view_world.h"
+#include "h3/ui/normal_dialog.h"
+#include "h3/ui/widgets.h"
+#include "smoke_widgets.h"
 #include "test.h"
 
 using namespace h3::ui;
 using namespace h3::ui::screens;
 
+// The smokes press these buttons by the ids of smoke_widgets.h.
+using SmokeId = test::SystemOptionsId;
+static_assert(int(SmokeId::kLoadGame) == SystemOptionsWindow::kLoadGame && int(SmokeId::kQuit) == SystemOptionsWindow::kQuit &&
+              int(SmokeId::kMainMenu) == SystemOptionsWindow::kMainMenu && int(SmokeId::kReturn) == SystemOptionsWindow::kReturn &&
+              int(SmokeId::kMods) == SystemOptionsWindow::kMods && int(SmokeId::kGraphics) == SystemOptionsWindow::kGraphics);
+
 namespace {
 
 namespace ow {  // GOG addresses
-constexpr uint32_t kAdvOptionsCtor = 0x4051d0, kAdvOptionsDelete = 0x405690, kLastImHover = 0x65f46c;
-constexpr uint32_t kSysOptionsCtor = 0x5b1790, kSysOptionsDelete = 0x5b3010, kSysOptionsModal = 0x5b30b0;
-constexpr uint32_t kWritePrefs = 0x50c1b0, kAdjustSound = 0x59a0c0, kAdjustMusic = 0x59a1b0;
-constexpr uint32_t kConfig = 0x698758, kSoundManager = 0x6993c4, kGameTutorial = 0x1f69d;
-constexpr uint32_t kRemoteOn = 0x69954c, kGetLocalPlayer = 0x4ce9b0, kTransmitRemoteData = 0x5545f0;
+constexpr uistand::GogAddr kAdvOptionsCtor = 0x4051d0, kAdvOptionsDelete = 0x405690, kLastImHover = 0x65f46c;
+constexpr uistand::GogAddr kSysOptionsCtor = 0x5b1790, kSysOptionsDelete = 0x5b3010, kSysOptionsModal = 0x5b30b0;
+constexpr uistand::GogAddr kWritePrefs = 0x50c1b0, kAdjustSound = 0x59a0c0, kAdjustMusic = 0x59a1b0;
+constexpr uistand::GogAddr kConfig = 0x698758, kSoundManager = 0x6993c4;
+constexpr uint32_t kGameTutorial = 0x1f69d;
+constexpr uistand::GogAddr kRemoteOn = 0x69954c, kGetLocalPlayer = 0x4ce9b0, kTransmitRemoteData = 0x5545f0;
 // button::s_clickSample and soundManager::memorySample(sample*) (thiscall, ret 4): the switches' click (uitest7).
-constexpr uint32_t kClickSample = 0x694da4, kMemorySample = 0x59a210;
+constexpr uistand::GogAddr kClickSample = 0x694da4, kMemorySample = 0x59a210;
 }  // namespace ow
 
 // CAdvPopup's popup latch in a network game: the image's session is a stand-in whose message handler is the image's
 // own CNetMsgHandlerPause (vtable 0x640f04); ours is the same behaviour.
-constexpr uint32_t kDPlayPtr = 0x69d808, kPauseHandlerVtable = 0x640f04;
+constexpr uistand::GogAddr kDPlayPtr = 0x69d808, kPauseHandlerVtable = 0x640f04;
 class PausePump : public h3::ui::screens::NetPopupPump {
 public:
     uint8_t& InPopup() override { return inPopup; }
@@ -209,6 +222,14 @@ TEST(Diff_MapAdventureOptions) {
     CHECK_EQ(bad, 0);
 }
 
+namespace menuoptions {
+// Set by the HD stand's picture test: HD's way to open the window over the main menu, run in place of the image's plain
+// constructor, modal loop and destructor (hd_picture_windows.cpp).
+void (*openInImage)() = nullptr;
+// HD speaks Russian: its label of the window's last switch (set by the same file).
+bool russian = false;
+}  // namespace menuoptions
+
 TEST(Diff_MapSystemOptions) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
@@ -291,12 +312,12 @@ TEST(Diff_MapSystemOptions) {
         std::memcpy(&uistand::At<uint8_t>(ow::kConfig), &config, sizeof config);
         const bool tutorial = r() % 6 == 0;
         s.refGame[ow::kGameTutorial] = uint8_t(tutorial);
-        const bool remote = r() % 3 == 0;
+        const bool remote = r() % 3 == 0 && !menuoptions::openInImage;  // (no network game under the menu)
         remotes += remote;
         uistand::At<uint32_t>(ow::kRemoteOn) = remote ? 1u : 0u;
         const uint8_t pumpLatch = uint8_t(r() % 2);
         std::memset(refHandler, 0, sizeof refHandler);
-        std::memcpy(refHandler, &kPauseHandlerVtable, 4);
+        scrstand::Put32(refHandler, kPauseHandlerVtable);
         refHandler[4] = pumpLatch;
         std::memset(refDPlay, 0, sizeof refDPlay);
         const uint32_t handler = uint32_t(uintptr_t(refHandler));
@@ -325,6 +346,7 @@ TEST(Diff_MapSystemOptions) {
         uistand::g_clock = clock0;
         std::vector<uint8_t> window(0x200, 0);
         if (!Guarded([&] {
+                if (menuoptions::openInImage) return menuoptions::openInImage();
                 void* w = window.data();
                 ref::CallThis<void*>(ow::kSysOptionsCtor, w);
                 ref::CallThis<void>(ow::kSysOptionsModal, w);
@@ -343,6 +365,7 @@ TEST(Diff_MapSystemOptions) {
         int myClicks = 0;
         if (clickLoaded) ow2.clickSample = [&myClicks] { ++myClicks; };
         ow2.remoteOn = remote;
+        ow2.russian = menuoptions::russian;
         int32_t myLocalQuick = 0;
         ow2.setLocalQuickCombat = [&myLocalQuick](int32_t q) { myLocalQuick = q; };
         ow2.transmit = [&](const uint8_t* m, uint32_t, int32_t toWho, bool compress, bool guaranteed) {
@@ -353,7 +376,11 @@ TEST(Diff_MapSystemOptions) {
         s.world.remoteOn = remote;
         s.world.netPump = remote ? &myPump : nullptr;
         myPump.inPopup = pumpLatch;
-        {
+        if (menuoptions::openInImage) {  // menu::SystemOptionsHook and App::OpenSystemOptions
+            s.host.VideoPause();
+            h3::ui::menu::RunMenuSystemOptions(s.world, ow2);
+            s.host.VideoResume();
+        } else {
             SystemOptionsWindow w(s.world, ow2);
             w.DoModal(false);
         }
@@ -388,9 +415,91 @@ TEST(Diff_MapSystemOptions) {
     std::printf("  %d windows (%d not reproduced, %d network, %d with a volume 0), %d preference writes, %d commands, "
                 "%d messages, %d click samples\n", cases, refused, remotes, mutes, writes, exits, sends, clicks);
     CHECK(writes > 0);
-    CHECK(sends > 0);
-    CHECK(exits > 0);
+    CHECK(sends > 0 || menuoptions::openInImage || h3::mod::HdPlus());  // (HD+ answers the switch itself: nothing sent)
+    CHECK(exits > 0 || menuoptions::openInImage);
     CHECK_EQ(bad, 0);
+}
+
+// Not the original's: the mod version's own check box of the system options (SystemOptionsWorld::recording). Not there
+// unless asked for; under the original's six, over the row of plates; a click turns the option, a setter that leaves the
+// option as it was leaves the box too, the original's settings stay, the right click tells what it is.
+TEST(MapSystemOptions_OwnCheck) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    g_s = &s;
+    using W = SystemOptionsWindow;
+    for (const bool tall : {false, true}) {
+        s.Reset(1);
+        h3::game::Config config{};
+        config.walkSpeed[1] = 2, config.walkSpeed[0] = 3, config.musicVolume = config.soundVolume = 5;
+        const h3::game::Config before = config;
+        SystemOptionsWorld o;
+        o.config = &config;
+        if (tall) o.openMods = [] {};
+        {
+            W without(s.world, o);
+            CHECK(!without.GetWidget(W::kRecording) && !without.GetWidget(W::kRecordingLabel));
+        }
+        bool on = true, refuse = false;
+        int asked = 0;
+        o.recording.get = [&] { return on; };
+        o.recording.set = [&](bool v) { ++asked, on = refuse ? on : v; };
+        o.recording.label = [] { return std::string("Record the replay"); }, o.recording.about = [] { return std::string("What it does"); };
+        W w(s.world, o);
+        {  // a recording keeps the original's places: each point of its widgets is found there and back
+            using Whose = h3::ui::Window::Whose;
+            SystemOptionsWorld theirs;
+            theirs.config = &config;
+            W plain(s.world, theirs);
+            for (const h3::ui::Widget* mine : w.widgets) {
+                if (mine->id < 0 || mine->id == W::kBackground) continue;
+                const h3::ui::Widget* v = plain.GetWidget(mine->id);
+                for (const int at : {0, 1}) {
+                    int x = w.x + mine->x + at * (mine->width - 1), y = w.y + mine->y + at * (mine->height - 1);
+                    const int x0 = x, y0 = y;
+                    const Whose whose = w.OriginalPlace(x, y);
+                    CHECK(whose == (v ? Whose::kMoved : Whose::kOwn));
+                    if (!v) continue;
+                    CHECK(x == plain.x + v->x + at * (v->width - 1) && y == plain.y + v->y + at * (v->height - 1));
+                    w.PlaceHere(x, y);
+                    CHECK(x == x0 && y == y0);
+                    CHECK(plain.OriginalPlace(x, y) == Whose::kSame);
+                }
+            }
+            if (tall) CHECK(w.GetWidget(W::kMods)->y < w.GetWidget(W::kQuit)->y);  // the way out is the last row
+        }
+        const auto* box = dynamic_cast<const h3::ui::IconWidget*>(w.GetWidget(W::kRecording));
+        const h3::ui::Widget *label = w.GetWidget(W::kRecordingLabel), *last = w.GetWidget(W::kAnimateSpellbook), *first = w.GetWidget(W::kShowPath);
+        CHECK(box && label && last && first);
+        if (!box || !label || !last || !first) return;
+        CHECK_EQ(int(box->x), int(first->x));
+        CHECK_EQ((box->y - last->y) * 5, last->y - first->y);  // the six boxes' distance
+        CHECK_EQ(int(last->y), 55 + 5 * 32);                    // in the sockets the background has for them
+        CHECK(box->y + box->height <= 273);                     // the background's line under them, lowered for the seventh
+        for (const h3::ui::Widget* v : w.widgets)
+            for (const h3::ui::Widget* mine : {static_cast<const h3::ui::Widget*>(box), label})
+                if (v != mine && v->id != W::kBackground)
+                    CHECK(v->x >= mine->x + mine->width || mine->x >= v->x + v->width || v->y >= mine->y + mine->height || mine->y >= v->y + v->height);
+        CHECK_EQ(int(box->frame), 1);
+        const auto send = [&](int event) {
+            h3::ui::Message m;
+            m.id = h3::ui::kMsgWidget, m.codeX = event, m.codeY = W::kRecording;
+            return w.WindowHandler(m);
+        };
+        CHECK_EQ(send(h3::ui::kEvDeselect), int(h3::ui::kConsume));
+        CHECK(!on && box->frame == 0 && asked == 1);
+        refuse = true;
+        send(h3::ui::kEvDeselect);
+        CHECK(!on && box->frame == 0 && asked == 2);
+        refuse = false;
+        send(h3::ui::kEvDeselect);
+        CHECK(on && box->frame == 1);
+        const size_t dialogs = s.host.dialogs.size();
+        send(h3::ui::kEvRightSelect);
+        CHECK_EQ(s.host.dialogs.size(), dialogs + 1);
+        if (s.host.dialogs.size() > dialogs) CHECK(s.host.dialogs.back().text == "{Record the replay}\n\nWhat it does");
+        CHECK(on && !w.prefsChanged && std::memcmp(&before, &config, sizeof config) == 0);
+    }
 }
 
 // The quest log window: doQuestLog 0x52e430 of the image against ours over the stand's game (no seer huts or quest
@@ -399,14 +508,15 @@ TEST(Diff_MapQuestLog) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     g_s = &s;
+    const uint32_t kDoQuestLog = uistand::ImageAddress(0x52e430);
     std::mt19937 r(7733);
     // The stand records doQuestLog for the other screens: its first bytes back from the exe for this test.
-    const uint8_t* original = s.port.exe.At(0x52e430, 5);
+    const uint8_t* original = s.port.exe.At(kDoQuestLog, 5);
     if (!original) {
         test::Fail(__FILE__, __LINE__, "doQuestLog's bytes");
         return;
     }
-    uistand::BytePatch restore(0x52e430, std::vector<uint8_t>(original, original + 5));
+    uistand::BytePatch restore(kDoQuestLog, std::vector<uint8_t>(original, original + 5));
     h3::map::QuestTextContext quests;
     QuestLogWorld log;
     log.quests = &quests;
@@ -429,7 +539,7 @@ TEST(Diff_MapQuestLog) {
         s.escapeKey = 28;
         const uint32_t clock0 = uint32_t(r());
         uistand::g_clock = clock0;
-        if (!Guarded([&] { ref::CallFast<void>(0x52e430, local); })) {
+        if (!Guarded([&] { ref::CallFast<void>(kDoQuestLog, local); })) {
             test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": the image faulted");
             break;
         }
@@ -456,8 +566,8 @@ TEST(Diff_MapViewWorldPanel) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     g_s = &s;
-    constexpr uint32_t kCtor = 0x5fa600, kDelete = 0x5fbd30, kDrawWindow = 0x5ff020;
-    constexpr uint32_t kMemoryBuffer = 0x6aac28, kIcons = 0x6aac20;
+    constexpr uistand::GogAddr kCtor = 0x5fa600, kDelete = 0x5fbd30, kDrawWindow = 0x5ff020;
+    constexpr uistand::GogAddr kMemoryBuffer = 0x6aac28, kIcons = 0x6aac20;
     ViewWorldHost host;
     host.levels = 1;
     int bad = 0, cases = 0;
@@ -474,11 +584,11 @@ TEST(Diff_MapViewWorldPanel) {
         // uitest13: on odd players the scratch bitmap doViewWorld makes (new Bitmap16Bit(64, 64), 0x44df70) is held,
         // as in the game: the destructor's delete (0x5fbd97). The window's drawing does not read it.
         if (local % 2) {
-            void* b = ref::CallCdecl<void*>(0x616ed2, 0x40u);
-            ref::CallThis<void*>(0x44df70, b, 64, 64);
+            void* b = ref::CallCdecl<void*>(uistand::GogAddr(0x616ed2), 0x40u);
+            ref::CallThis<void*>(uistand::GogAddr(0x44df70), b, 64, 64);
             uistand::At<uint32_t>(kMemoryBuffer) = uint32_t(uintptr_t(b));
         }
-        uistand::At<uint32_t>(kIcons) = uint32_t(uintptr_t(ref::CallFast<void*>(ref::GogOf(0x55c9c0), "VWsymbol.def")));
+        uistand::At<uint32_t>(kIcons) = uint32_t(uintptr_t(ref::CallFast<void*>(ref::Addr{0x55c9c0, 0}, "VWsymbol.def")));
         std::vector<uint8_t> window(0x200, 0);
         if (!Guarded([&] {
                 void* w = window.data();
@@ -499,5 +609,78 @@ TEST(Diff_MapViewWorldPanel) {
     }
     uistand::At<uint32_t>(kMemoryBuffer) = 0;  // the last one was deleted
     std::printf("  %d panels\n", cases);
+    CHECK_EQ(bad, 0);
+}
+
+// Block B0 part 3: HD.TE's "Show object messages" check box in ours (Options::Hd::loaded; HD's handlers themselves
+// are compared with these rules on the HD stand: HdUi_ObjectMessagesBox). The last label is HD's text, the check box
+// 242 shows skipMapMessages ^ 1, a click (0x200, 13, 242) flips the option through setSkipMapMessages and shows the
+// new frame without the original's handling (no preference write), a right click (0x200, 14, 242) shows HD's popup;
+// with the group off the window is the original's (the spell book's switch).
+TEST(Diff_MapSystemOptionsHdBox) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    h3::mod::Options savedOptions = h3::mod::Current();
+    int bad = 0;
+    for (int hd = 0; hd <= 1; ++hd)
+        for (int skip = 0; skip <= 1; ++skip)
+            for (int russian = 0; russian <= 1; ++russian) {
+                h3::mod::Current().hd.loaded = hd != 0;
+                h3::mod::Current().hd.skipMapMessages = skip != 0;
+                s.Reset(uint32_t(17 + hd * 4 + skip * 2 + russian));
+                h3::game::Config config;
+                std::memcpy(&config, &uistand::At<uint8_t>(ow::kConfig), sizeof config);
+                config.animateSpellBook = 1 - skip;  // distinct from the HD frame where they could be confused
+                SystemOptionsWorld o;
+                o.config = &config;
+                o.russian = russian != 0;
+                int sets = 0;
+                bool setTo = false;
+                o.setSkipMapMessages = [&](bool on) {
+                    ++sets, setTo = on;
+                    h3::mod::Current().hd.skipMapMessages = on;
+                };
+                int writes = 0;
+                o.writePrefs = [&writes] { ++writes; };
+                SystemOptionsWindow w(s.world, o);
+                auto fail = [&](const std::string& what) {
+                    ++bad;
+                    test::Fail(__FILE__, __LINE__,
+                               "hd " + std::to_string(hd) + " skip " + std::to_string(skip) + " ru " +
+                                   std::to_string(russian) + ": " + what);
+                };
+                // the label beside the box (the sixth label, at 282, 55 + 32 * 5 in the window)
+                const TextWidget* label = nullptr;
+                for (Widget* wd : w.widgets)
+                    if (wd->x == 282 && wd->y == 55 + 32 * 5)
+                        if (const auto* t = dynamic_cast<const TextWidget*>(wd)) label = t;
+                const std::string want = hd ? HdObjectMessagesLabel(russian != 0) : s.world.General(578);
+                if (!label || label->text != want) fail("label '" + (label ? label->text : std::string("?")) + "'");
+                auto frame = [&] {
+                    const auto* box = dynamic_cast<const IconWidget*>(w.GetWidget(SystemOptionsWindow::kAnimateSpellbook));
+                    return box ? box->frame : -100;
+                };
+                const int wantFrame = hd ? (skip ? 0 : 1) : config.animateSpellBook;
+                if (frame() != wantFrame) fail("frame " + std::to_string(frame()));
+                if (!hd) continue;
+                Message click;
+                click.id = kMsgWidget;
+                click.codeX = kEvDeselect;
+                click.codeY = SystemOptionsWindow::kAnimateSpellbook;
+                const int r1 = w.WindowHandler(click);
+                if (r1 != kConsume || sets != 1 || setTo == (skip != 0) || frame() != (setTo ? 0 : 1) ||
+                    config.animateSpellBook != 1 - skip || w.prefsChanged)
+                    fail("click: return " + std::to_string(r1) + " sets " + std::to_string(sets));
+                const size_t dialogs = s.host.dialogs.size();
+                Message right = click;
+                right.codeX = kEvRightSelect;
+                const int r2 = w.WindowHandler(right);
+                if (r2 != kConsume || s.host.dialogs.size() != dialogs + 1 ||
+                    s.host.dialogs.back().text != HdObjectMessagesPopup(russian != 0) ||
+                    s.host.dialogs.back().type != h3::ui::kMbPopup)
+                    fail("right click");
+                (void)writes;
+            }
+    h3::mod::Current() = savedOptions;
     CHECK_EQ(bad, 0);
 }

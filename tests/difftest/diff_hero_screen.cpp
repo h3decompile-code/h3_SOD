@@ -4,12 +4,16 @@
 // backpack, artifacts dragged between the body and the backpack with combination prompts, army selection, merges and
 // swaps, hero locators, dismissal) and the screens, pointers, message boxes, other windows' calls, the heroes and the
 // screen's globals are compared; the destructors (which give a dragged artifact back) are compared too.
+// Case generators that outlive a call (function-level statics in the helpers below) are test::Stream / test::Tick:
+// they restart in every test and every item (map, case) from seed = f(base, test name, item index) (tests/test.h),
+// so a test's cases do not depend on the test order or on the suite runner's split, and a case reruns alone.
 #include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <random>
@@ -18,15 +22,23 @@
 
 #include "difftest/blank_text.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/hd_picture.h"
 #include "difftest/net_stub_host.h"
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
+#include "difftest/superrus_rows.h"
+#include "difftest/scroll_dress.h"
+#include "difftest/town_stand.h"
+#include "h3/mod/options.h"
+#include "h3/adv/object_visit.h"
 #include "h3/game/hero_artifacts.h"
 #include "h3/game/hero_level.h"
+#include "h3/ui/screens/hd_backpack.h"
 #include "h3/ui/screens/hero_meeting.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/screens/market_window.h"
 #include "h3/ui/screens/spellbook.h"
+#include "h3/ui/screens/visit_windows.h"
 #include "test.h"
 
 using namespace h3::ui;
@@ -36,12 +48,13 @@ using h3::game::HeroState;
 
 namespace {
 
+
 int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
 
 namespace hv {  // GOG addresses
-constexpr uint32_t kCtor = 0x4de710, kDtor = 0x4e1550, kSetup = 0x4e1a50;
-constexpr uint32_t kNoDismiss = 0x698a90, kHeroId = 0x698a50, kDragged = 0x698a88, kStripLive = 0x698a44;
-constexpr uint32_t kCurrentHero = 0x698b20, kWindow = 0x698a78, kPosition = 0x698a84, kArmySlot = 0x697738;
+constexpr uistand::GogAddr kCtor = 0x4de710, kDtor = 0x4e1550, kSetup = 0x4e1a50;
+constexpr uistand::GogAddr kNoDismiss = 0x698a90, kHeroId = 0x698a50, kDragged = 0x698a88, kStripLive = 0x698a44;
+constexpr uistand::GogAddr kCurrentHero = 0x698b20, kWindow = 0x698a78, kPosition = 0x698a84, kArmySlot = 0x697738;
 }  // namespace hv
 
 HeroState ScreenHero(std::mt19937& r, int id, const scrstand::PortData& d, const h3::game::HeroWorld& hw) {
@@ -89,7 +102,7 @@ HeroState ScreenHero(std::mt19937& r, int id, const scrstand::PortData& d, const
     // Bonuses that sum below -3 (uitest10, a stream of its own): map events and visits add their morale and luck to
     // these bytes without a limit, so a hero can carry -4..-12 (the screens' min(-3) arms of the shown values).
     {
-        static std::mt19937 low(0x10b0a);
+        static test::Stream low(0x10b0a);
         if (low() % 5 == 0) h.moraleBonus = int8_t(Between(low, -12, -4));
         if (low() % 5 == 0) h.luckBonus = int8_t(Between(low, -12, -4));
     }
@@ -117,6 +130,7 @@ HeroState ScreenHero(std::mt19937& r, int id, const scrstand::PortData& d, const
         if (r() % 10 == 0) a.id = 1, a.extra = int32_t(r() % 70);
         h3::game::AddToBackpack(h, a);
     }
+    scrolldress::Dress(h, d.heroTables, hw);
     return h;
 }
 
@@ -125,7 +139,54 @@ struct Rect {
     bool In(int px, int py) const { return px >= x && py >= y && px < x + w && py < y + h; }
 };
 
+// The whole-picture runs: HD's windows over a hero's backpack, on a stream of their own. The button (its place given)
+// opens the backpack at the box's corner; the pointer over some cells, a right click, then a cell taken, or a click
+// beside; then the artifacts that fit a body slot, by the middle button. All places on the centred 800x600.
+void PostHdBackpack(scrstand::Screens& s, std::mt19937& r, Rect button, int boxX, int boxY, const std::vector<Rect>& slots) {
+    constexpr int kGridX = 0x12, kGridY = 0x32, kStep = 0x2e, kColumns = 8, kRows = 8, kUsedRows = 2, kSlotCellX = 0x14;
+    auto post = [&s](int id, int x, int y, int codeX) {
+        Message m;
+        m.id = id;
+        m.codeX = codeX, m.mouseX = x;
+        m.codeY = m.mouseY = y;
+        s.Post(m);
+    };
+    auto click = [&](int x, int y, bool right) {
+        post(kMsgMouseMove, x, y, x);
+        post(right ? kMsgRightDown : kMsgLeftDown, x, y, x);
+        post(right ? kMsgRightUp : kMsgLeftUp, x, y, x);
+    };
+    auto cell = [&](int& x, int& y) {  // mostly the first rows, where the artifacts are
+        x = boxX + kGridX + int(r() % kColumns) * kStep + kStep / 2;
+        y = boxY + kGridY + int(r() % (r() % 4 ? kUsedRows : kRows)) * kStep + kStep / 2;
+    };
+    int x, y;
+    for (int opened = 0; opened < 2; ++opened) {
+        click(button.x + button.w / 2, button.y + button.h / 2, false);
+        for (int k = 0; k < 4; ++k) cell(x, y), post(kMsgMouseMove, x, y, x);
+        if (r() % 2) cell(x, y), click(x, y, true);
+        if (r() % 4) cell(x, y), click(x, y, false);  // taken; the second time put back
+        else click(1, 1, false);
+    }
+    for (int k = 0; k < 3 && !slots.empty(); ++k) {
+        const Rect& slot = slots[r() % slots.size()];
+        x = slot.x + slot.w / 2, y = slot.y + slot.h / 2;
+        post(kMsgMouseMove, x, y, x);
+        post(kMsgHdMouse, x, y, kHdMiddleUp);
+        x = slot.x + kSlotCellX, y = slot.y + slot.h + kSlotCellX;  // the first artifact of the window under the slot
+        post(kMsgMouseMove, x, y, x);
+        click(x, y, r() % 2 == 0);
+        click(1, 1, false);
+    }
+}
+
 }  // namespace
+
+namespace townstand {
+HeroState MeetingHero(std::mt19937& r, int id, const scrstand::PortData& d, const h3::game::HeroWorld& hw) {
+    return ScreenHero(r, id, d, hw);
+}
+}  // namespace townstand
 
 // The hero screen on random heroes of the local player (every map kind: the SoD screen has the fifth misc slot),
 // heroes not in the local list, the castle open or not, the current player local and human or not.
@@ -136,7 +197,7 @@ namespace {
 // image's records (GOG pointer 0x67dcf0: 16 bytes each, the name then the three descriptions), in the loader's static
 // secondarySkillLevelNames[28][3] (GOG 0x698b9c: record -1, a hacked hero's skill -1, reads its tail) and ours.
 struct EditedSkillTexts {
-    static constexpr uint32_t kSkillsPtr = 0x67dcf0, kLevelNames = 0x698b9c;
+    static constexpr uistand::GogAddr kSkillsPtr = 0x67dcf0, kLevelNames = 0x698b9c;
     h3::game::GameDatabase& db;
     std::vector<std::string> saved;
     std::vector<uint32_t> savedPtrs, savedNames, written;  // restored only where our pointer is still there
@@ -171,16 +232,20 @@ struct EditedSkillTexts {
 };
 }  // namespace
 
-TEST(Diff_HeroScreen) {
+// viewOnly: called when the current player of a case is set; the image runs under SoD_SP's changes for its look at a
+// hero, ours with HeroScreenState::viewOnly (hd_diff_sodsp_windows.cpp). Empty: the hero screen itself.
+void HeroScreenCases(const std::function<void()>& viewOnly) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     uistand::Stand& st = s.st;
-    for (uint32_t a : {hv::kNoDismiss, hv::kHeroId, hv::kDragged, hv::kDragged + 4, hv::kStripLive, hv::kCurrentHero,
+    for (uint32_t a : std::initializer_list<uint32_t>{hv::kNoDismiss, hv::kHeroId, hv::kDragged, hv::kDragged + 4, hv::kStripLive, hv::kCurrentHero,
                        hv::kWindow, hv::kPosition, hv::kArmySlot})
         st.SetGlobal(a, uistand::At<uint32_t>(a));
     std::mt19937 r(4242);
     int bad = 0, cases = 0, dialogs = 0, calls = 0, refused = 0, drags = 0, lossHeroes = 0;
     int artifactEditCases = 0, generalEditCases = 0;
+    int hackedOwnerCompared = 0;  // the hacked owner's offer compared (not refused)
+    std::array<int, 2> thA5Compared{};  // TH-A5: Tactics' position without a level, a placed skill's level 0 / -1 / -3
     std::map<int, int> refusedAt;  // hero_screen.cpp / screen.cpp line -> cases
     // The loss condition's type (+0x7c) and hero (+0x98) of ours and the image's header, put back after the test.
     uint8_t lossSaved[5], lossSavedRef[5];
@@ -297,6 +362,44 @@ TEST(Diff_HeroScreen) {
                 g.mapKind = 2;  // the assembly is SoD's
             }
         }
+        // Wave 5 (hero_screen.cpp's offer, a stream of its own): one case in five the shown hero's owner byte is hacked
+        // (8, 9, 40, 127: the playerData hero::offerCombinationArtifactAssembly GOG 0x4dc100 takes as
+        // &m_players[(int8)m_owner] with no check lies over the hero records) with a combination's parts worn, or the
+        // combination itself (its comboType arm); a worn part, or the combination, is picked and put back: the
+        // combination bits at the overlaid record's +0xe8 are tested and set in the hero bytes there.
+        int hackedOwnerSlot = -1;
+        {
+            static std::mt19937 ownerRng(0x4dc100u);
+            if (ownerRng() % 5 == 0) {
+                static const int8_t kOwners[] = {8, 9, 40, 127};
+                HeroState& h = g.heroes[size_t(shown)];
+                h.owner = kOwners[ownerRng() % 4];
+                const int combo = int(ownerRng() % h3::game::kCombinationArtifactCount);
+                const h3::game::CombinationArtifact& parts = s.port.heroTables.combinations[combo];
+                for (int k = 0; k < h3::game::kArtifactSlotCount; ++k)
+                    if (h.bodyArtifacts[k].id != -1) h3::game::RemoveArtifact(h, k, s.port.heroTables);
+                for (int a = 0; a < 160; ++a)
+                    if (parts.parts[a / 32] >> (a % 32) & 1) {
+                        HeroArtifact part;
+                        part.id = a;
+                        h3::game::EquipArtifact(h, part, -1, s.port.heroTables, hw);
+                    }
+                std::vector<int> worn;
+                for (int k = 0; k < h3::game::kArtifactSlotCount; ++k)
+                    if (h.bodyArtifacts[k].id >= 0 && k != 16 && k != 17) worn.push_back(k);  // not the war machine 4 / spellbook
+                if (!worn.empty()) {
+                    hackedOwnerSlot = worn[ownerRng() % worn.size()];
+                    if (ownerRng() % 3 == 0 &&
+                        h3::game::AssembleCombination(h, combo, hackedOwnerSlot, s.port.heroTables, hw).value_or(false))
+                        hackedOwnerSlot = -1;  // the combination's slot is found below
+                    if (hackedOwnerSlot < 0)
+                        for (int k = 0; k < h3::game::kArtifactSlotCount; ++k)
+                            if (h.bodyArtifacts[k].id == parts.id) hackedOwnerSlot = k;
+                }
+                comboWorn = true;
+                g.mapKind = 2;  // the assembly is SoD's
+            }
+        }
         // uitest12 (a stream of its own): a hacked hero whose skill count is one above the skills it places
         // (hero::getNthSS's -1 for the last place: record -1 of the skill traits table, setupHeroView, the status bar
         // 0x4dbc0a and the skill popup 0x4de566), its level the high byte of army slot 6's count: 1 or 2 (0 draws the
@@ -311,6 +414,36 @@ TEST(Diff_HeroScreen) {
                     ++h.secSkillCount;
                     const uint32_t level = 1 + minus1Rng() % 2;
                     h.armyCounts[6] = int32_t(level << 24 | (minus1Rng() & 0xffff));
+                }
+            }
+        }
+        // TH-A5 (a stream of its own): one case in eight the shown hero without Tactics gets Tactics' position byte
+        // 0x80..0xff (never a place: the list is unchanged); setupHeroView's formation button tests the position
+        // byte, not the level (GOG 0x4e1daa). One in eight a placed skill (not one the stats or mana read) gets level
+        // 0, -1 or -3: g_secondarySkillLevels[level - 1] reads Help.txt's Recruit pointers before the array (0x4e1fea,
+        // the status bar 0x4dbc2a).
+        int thA5 = 0;
+        {
+            static std::mt19937 thRng(0x4e1daau);
+            const uint32_t pick = thRng() % 8;
+            HeroState& h = g.heroes[size_t(shown)];
+            if (pick == 0 && h.secSkill[19] == 0) {
+                h.secSkillPosition[19] = int8_t(0x80 + thRng() % 0x80);
+                thA5 = 1;
+            } else if (pick == 1) {
+                static const int8_t kLevels[] = {0, -1, -3};
+                const int8_t level = kLevels[thRng() % 3];
+                for (int k = 0; k < h3::game::kSecondarySkillCount; ++k) {
+                    const int place = uint8_t(h.secSkillPosition[k]);
+                    if (place < 1 || place > h.secSkillCount || k == 2 || k == 6 || k == 9 || k == 19 || k == 24)
+                        continue;
+                    // Skill 0 below level 0: its popup (0x4de566) reads record -1's unknown last dword (level -1: a
+                    // null string, the image faults in the strcpy at 0x4de58c under H3_FULL) or draws frame -1 (level
+                    // -3); ours refuses both. Level 0 reads its own name.
+                    if (k == 0 && level < 0) continue;
+                    h.secSkill[k] = level;
+                    thA5 = 2;
+                    break;
                 }
             }
         }
@@ -356,8 +489,10 @@ TEST(Diff_HeroScreen) {
                 g.bigCampaignIndex = 15;
             }
         }
-        const int current = r() % 3 == 0 ? int(r() % 8) : local;
+        int current = r() % 3 == 0 ? int(r() % 8) : local;
+        if (hackedOwnerSlot >= 0) current = local, g.players[size_t(local)].human = 1;  // a local human picks it
         s.SetPlayers(local, local, current);
+        if (viewOnly) viewOnly();
         const int castle = int(r() % 3 == 0);
         s.SetCastleOpen(castle);
         const int noDismiss = int(r() % 4 == 0);
@@ -431,6 +566,7 @@ TEST(Diff_HeroScreen) {
         state.noDismiss = noDismiss;
         state.heroId = shown;
         state.currentHero = shown;
+        state.viewOnly = bool(viewOnly);
         auto mine = std::make_unique<HeroScreenWindow>(s.world, state);
         SetWinText(s.world, *mine, 6);
         state.heroPosition = position;
@@ -533,6 +669,11 @@ TEST(Diff_HeroScreen) {
                 } else if (aimed == 5) {
                     for (int k = 0; k < 7; ++k) post(0x44 + k, kMsgMouseMove, 0);
                 }
+                if (hackedOwnerSlot >= 0) {  // the hacked owner's offer: picked and put back, the prompt answered
+                    post(0x02 + hackedOwnerSlot, kMsgLeftDown, 0);
+                    post(0x02 + hackedOwnerSlot, kMsgLeftDown, 0);
+                    if (ra() % 4) s.Answer(0x7805);
+                }
                 // uitest12: the hacked hero's skill place -1 hovered (the status bar) and right-clicked (the popup).
                 // oor-close-hero: the edited-text cases' aimed clicks: the backpack's places right-clicked (the
                 // descriptions), a worn artifact picked and put on the full backpack (getBackpackError's text).
@@ -551,6 +692,15 @@ TEST(Diff_HeroScreen) {
                     post(0x57 + minus1Place, kMsgRightDown, 0);
                     post(0x5f + minus1Place, kMsgMouseMove, 0);
                 }
+            }
+            if (hdpicture::Asked()) {
+                std::mt19937 bag(uint32_t(c) * 2654435761u + 11u);
+                std::vector<Rect> slots;
+                for (int k = 0; k < h3::game::kArtifactSlotCount; ++k)
+                    if (const Widget* wd = mine->GetWidget(0x02 + k)) slots.push_back({mine->x + wd->x, mine->y + wd->y, wd->width, wd->height});
+                const Widget* b = mine->GetWidget(HeroScreenWindow::kHdOpenBackpack);
+                constexpr int kBoxX = 0xf5, kBoxY = 10;
+                if (b && bag() % 2) PostHdBackpack(s, bag, {mine->x + b->x, mine->y + b->y, b->width, b->height}, mine->x + kBoxX, mine->y + kBoxY, slots);
             }
             const int gestures = Between(r, 0, 30);
             for (int i = 0; i < gestures; ++i) {
@@ -614,6 +764,14 @@ TEST(Diff_HeroScreen) {
             for (int k = 0; k < 12; ++k) s.Answer(kAnswers[r() % 4]);
             const uint32_t clock0 = uint32_t(r());
             uistand::g_clock = clock0;
+            if (std::getenv("H3_TRACE")) {
+                const HeroState& th = g.heroes[size_t(shown)];
+                std::fprintf(stderr, "case %d: hero %d skills %d minus1 %d thA5 %d slot6 %d/%08x levels", c, shown,
+                             int(th.secSkillCount), minus1Place, thA5, th.armyTypes[6], uint32_t(th.armyCounts[6]));
+                for (int k = 0; k < h3::game::kSecondarySkillCount; ++k)
+                    if (th.secSkillPosition[k]) std::fprintf(stderr, " %d:%d@%d", k, th.secSkill[k], th.secSkillPosition[k]);
+                std::fprintf(stderr, "\n");
+            }
             const int refCalls = s.RunRef(rw.data(), 600);
             uistand::g_clock = clock0;
             const int myCalls = s.RunMine(*mine, 600);
@@ -648,14 +806,21 @@ TEST(Diff_HeroScreen) {
             ++refusedAt[s.world.refused ? s.world.refusedAt : 0];
             continue;
         }
+        if (thA5) ++thA5Compared[size_t(thA5 - 1)];
+        if (hackedOwnerSlot >= 0 && !s.Refused()) ++hackedOwnerCompared;
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
+    std::printf("  TH-A5: %d with Tactics' position byte and no level, %d with a skill level of 0 / -1 / -3\n",
+                thA5Compared[0], thA5Compared[1]);
+    CHECK(thA5Compared[0] > 0 && thA5Compared[1] > 0);
     std::printf("  %d windows (%d not reproduced), %d message boxes, %d other windows, %d left dragging\n", cases,
                 refused, dialogs, calls, drags);
     std::printf("  %d shown heroes named by the loss condition (uitest14)\n", lossHeroes);
     std::printf("  oor-close-hero: %d cases with artifact descriptions emptied, %d with genrltxt.txt empty\n",
                 artifactEditCases, generalEditCases);
     CHECK(artifactEditCases > 0 && generalEditCases > 0);
+    std::printf("  wave 5: %d hacked-owner offers compared\n", hackedOwnerCompared);
+    CHECK(hackedOwnerCompared > 0 || viewOnly);
     s.game.map.header.raw[0x7c] = lossSaved[0];
     std::memcpy(s.game.map.header.raw.data() + 0x98, lossSaved + 1, 4);
     s.refGame[h3mtest::a::kMapInfo + 0x7c] = lossSavedRef[0];
@@ -663,10 +828,18 @@ TEST(Diff_HeroScreen) {
     for (const auto& [line, k] : refusedAt) std::printf("  refused at line %d: %d\n", line, k);
     CHECK_EQ(bad, 0);
 }
+TEST(Diff_HeroScreen) { HeroScreenCases({}); }
+// With the Russian MegaPack's numbers (SUPER_RUS.DLL): the specialty's two lines.
+TEST(Diff_MegaPackHeroScreen) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    superrus::SuperRusScope pack;
+    CHECK(pack.Ok());
+    HeroScreenCases({});
+}
 
 namespace {
 namespace sb {  // GOG addresses
-constexpr uint32_t kCtor = 0x59bdf0, kDtor = 0x59c8f0;
+constexpr uistand::GogAddr kCtor = 0x59bdf0, kDtor = 0x59c8f0;
 }  // namespace sb
 
 // oor-recheck hero-ui: an edited SPTRAITS.TXT (a LOD text) may give a spell's description no line break or no text at
@@ -674,7 +847,7 @@ constexpr uint32_t kCtor = 0x59bdf0, kDtor = 0x59c8f0;
 // game's texts never reach. For one book the 70 book spells' four descriptions are each kept, stripped of their line
 // breaks or emptied, alike in the image's records (+0x78, GOG pointer 0x687f58) and ours; restored after the book.
 struct EditedSpellTexts {
-    static constexpr uint32_t kSpellsPtr = 0x687f58;
+    static constexpr uistand::GogAddr kSpellsPtr = 0x687f58;
     h3::game::GameDatabase& db;
     std::vector<std::string> saved;
     std::vector<uint32_t> savedPtrs, written;  // restored only where our pointer is still there
@@ -709,6 +882,39 @@ struct EditedSpellTexts {
     EditedSpellTexts(const EditedSpellTexts&) = delete;
     EditedSpellTexts& operator=(const EditedSpellTexts&) = delete;
 };
+
+// SP-F67: an edited HELP.TXT whose spell book rows (block 10, 11 {hint, right click} pairs) have an empty hint: the
+// hover over such a button assigns "" to the rollover (the n = 0 assign arm, TSpellbookWindow::windowHandler GOG
+// 0x59d8f8 / 0x59d902). Each hint is kept or emptied alike in the image's g_spellbookHelp (GOG 0x6a52d0, 8 bytes a
+// pair) and our Help table's a column; put back after the book.
+struct EditedSpellbookHelp {
+    static constexpr uistand::GogAddr kSpellbookHelp = 0x6a52d0;
+    static constexpr int kBlock = 10, kCount = 11;
+    std::vector<const char*>& ours;
+    size_t first = 0;
+    std::vector<const char*> savedOurs;
+    std::vector<uint32_t> savedImage;
+    EditedSpellbookHelp(h3::game::GameTexts& t, std::mt19937& r) : ours(t.Table(h3::game::TextTableId::Help).a) {
+        for (int b = 0; b < kBlock; ++b) first += size_t(h3::game::kHelpBlocks[b].count);
+        uint32_t* image = &uistand::At<uint32_t>(kSpellbookHelp);
+        for (int k = 0; k < kCount; ++k) {
+            savedImage.push_back(image[2 * k]);
+            savedOurs.push_back(first + size_t(k) < ours.size() ? ours[first + size_t(k)] : nullptr);
+            if (r() % 2 == 0) continue;
+            image[2 * k] = uint32_t(uintptr_t(""));
+            if (first + size_t(k) < ours.size()) ours[first + size_t(k)] = "";
+        }
+    }
+    ~EditedSpellbookHelp() {
+        uint32_t* image = &uistand::At<uint32_t>(kSpellbookHelp);
+        for (int k = 0; k < kCount; ++k) {
+            image[2 * k] = savedImage[size_t(k)];
+            if (first + size_t(k) < ours.size()) ours[first + size_t(k)] = savedOurs[size_t(k)];
+        }
+    }
+    EditedSpellbookHelp(const EditedSpellbookHelp&) = delete;
+    EditedSpellbookHelp& operator=(const EditedSpellbookHelp&) = delete;
+};
 }  // namespace
 
 // The spellbook on random heroes (learned and artifact spells, school skills, the Armageddon's Blade), opened for
@@ -718,11 +924,12 @@ struct EditedSpellTexts {
 TEST(Diff_HeroSpellbook) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
-    constexpr uint32_t kConfigAnimateSpellBook = 0x698758 + 0x30;  // g_config.m_animateSpellBook
-    constexpr uint32_t kLevelStringsGuard = 0x6a34dc;  // the static guard of the five level labels (0x6a34f8)
+    constexpr uistand::GogAddr kConfigAnimateSpellBook = 0x698758 + 0x30;  // g_config.m_animateSpellBook
+    constexpr uistand::GogAddr kLevelStringsGuard = 0x6a34dc;  // the static guard of the five level labels (0x6a34f8)
     const int32_t savedAnimate = uistand::At<int32_t>(kConfigAnimateSpellBook);
     std::mt19937 r(9090);
-    int bad = 0, cases = 0, dialogs = 0, refused = 0, casts = 0;
+    int bad = 0, cases = 0, dialogs = 0, refused = 0, casts = 0, pastMasteryCases = 0, pastMasteryRefused = 0;
+    int helpEditCases = 0;  // SP-F67
     const int n = test::Cases(400);
     int heroId = 0;
     for (int c = 0; c < n && bad < 8; ++c) {
@@ -753,6 +960,19 @@ TEST(Diff_HeroSpellbook) {
         std::unique_ptr<EditedSpellTexts> editedTexts;  // made after the stand's reset (which loads the texts again)
         const bool editTexts = edits() % 2 == 0;
         h.spellPoints = int16_t(r() % 60);
+        // QR-F-9, a stream of its own: on a fifth of the books every school at a level past expert (the masteries whose
+        // description would land on a text field of a later record). The page draws SPLEV?.def's frame of that level
+        // (4 frames) first: ours refuses every such book that shows a spell.
+        static std::mt19937 pastMastery(0x5b009);
+        bool pastMasteryCase = false;
+        if (pastMastery() % 5 == 0 && !scrstand::Screens::pictures) {  // (with HD the book of such a level faults on what lies there)
+            // (SP-F62: 4 and 127 too - gotoPage's g_abbSecondarySkillLevels[mastery - 1] comes after the frame.)
+            static const int8_t kPast[] = {5, 8, 9, 34, 35, 36, 37, 39, 42, 43, 68, 71, 73, 77, 102, 105, 107, 111, 4, 127};
+            const int8_t m = kPast[pastMastery() % (sizeof kPast)];
+            for (int k : {14, 15, 16, 17}) h.secSkill[k] = m;
+            pastMasteryCase = true;
+            ++pastMasteryCases;
+        }
         g.heroes[size_t(heroId)] = h;
         int32_t enemy[14] = {};
         const bool withEnemy = r() % 2;
@@ -770,6 +990,12 @@ TEST(Diff_HeroSpellbook) {
         s.SyncGame();
         s.Reset(uint32_t(r()));
         if (editTexts) editedTexts = std::make_unique<EditedSpellTexts>(s.port.db, edits);
+        static std::mt19937 helpEdits(0x59d8f8);  // SP-F67: an edited HELP.TXT on a quarter of the books
+        std::unique_ptr<EditedSpellbookHelp> editedHelp;
+        if (helpEdits() % 4 == 0) {
+            editedHelp = std::make_unique<EditedSpellbookHelp>(s.port.db.texts, helpEdits);
+            ++helpEditCases;
+        }
         s.world.refused = false;
 
         std::vector<uint8_t> rw(0x200, 0);
@@ -857,6 +1083,7 @@ TEST(Diff_HeroSpellbook) {
         ++cases;
         if (s.Refused()) {
             ++refused;
+            pastMasteryRefused += pastMasteryCase;
             continue;
         }
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
@@ -870,18 +1097,115 @@ TEST(Diff_HeroSpellbook) {
         std::printf("  %d book descriptions without a line break\n", noBreak);
     }
     std::printf("  %d books (%d not reproduced), %d message boxes, %d spells cast\n", cases, refused, dialogs, casts);
+    std::printf("  QR-F-9: %d books with school levels past expert (%d refused)\n", pastMasteryCases, pastMasteryRefused);
+    std::printf("  SP-F67: %d books with spell book hints emptied (HELP.TXT)\n", helpEditCases);
+    CHECK(pastMasteryRefused > 0 || scrstand::Screens::pictures);  // a book without a spell on its pages draws no level icon
+    CHECK_EQ(bad, 0);
+}
+
+// TH-F2: TSpellbookWindow::reset (game::resetGame: a new game, the next scenario). A hero's book left on the Water
+// tab, page 1, adventure context; then the reset (image 0x59ba80, ours ResetSpellbookMemory, what App::ResetGame calls)
+// or not (a loaded save keeps the memory); the same hero's book opened again (for the adventure map or neither): the
+// statics and the screen equal the image's.
+TEST(Diff_SpellbookReset) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    constexpr uistand::GogAddr kReset = 0x59ba80;
+    constexpr uistand::GogAddr kLastPage = 0x684b40, kLastContext = 0x684b44, kLastHero = 0x684b48, kLastSchool = 0x6a34f4;
+    std::mt19937 r(0x59ba80);
+    int bad = 0, cases = 0;
+    for (int c = 0; c < 4 && bad < 8; ++c) {
+        const bool reset = c % 2 == 0;
+        const int context = c < 2 ? 2 : 1;
+        h3::map::NewMapGame& g = s.game;
+        const int local = 0;
+        s.world.playerIsLocal = {};
+        s.world.playerIsLocal[0] = 1;
+        s.SetPlayers(local, local, local);
+        const h3::game::HeroWorld hw = h3::map::HeroWorldOf(g, false);
+        const int heroId = int(r() % h3::game::kHeroCount);
+        HeroState h = ScreenHero(r, heroId, s.port, hw);
+        h.owner = 0;
+        for (int sp = 0; sp < 70; ++sp) h.availableSpells[sp] = 1;
+        for (int k : {14, 15, 16, 17}) h.secSkill[k] = 1;
+        h.spellPoints = 30;
+        g.heroes[size_t(heroId)] = h;
+        s.SyncGame();
+        s.Reset(uint32_t(r()));
+        // The book left before: the Water tab (mask 4), page 1, the adventure context, this hero.
+        uistand::At<uint32_t>(kLastSchool) = 4;
+        uistand::At<int32_t>(kLastPage) = 1;
+        uistand::At<int32_t>(kLastContext) = 1;
+        uistand::At<int32_t>(kLastHero) = h.id;
+        s.world.spellbook.lastSchool = 4;
+        s.world.spellbook.lastPage = 1;
+        s.world.spellbook.lastContext = 1;
+        s.world.spellbook.lastHeroId = h.id;
+        if (reset) {
+            ref::CallCdecl<void>(kReset);
+            ResetSpellbookMemory(s.world.spellbook);
+        }
+        std::string d;
+        if (uistand::At<uint32_t>(kLastSchool) != s.world.spellbook.lastSchool ||
+            uistand::At<int32_t>(kLastPage) != s.world.spellbook.lastPage ||
+            uistand::At<int32_t>(kLastContext) != s.world.spellbook.lastContext ||
+            uistand::At<int32_t>(kLastHero) != s.world.spellbook.lastHeroId)
+            d = "the memory after the reset";
+        std::vector<uint8_t> rw(0x200, 0);
+        std::unique_ptr<SpellbookWindow> mine;
+        if (d.empty()) {
+            ref::CallThis<void*>(sb::kCtor, static_cast<void*>(rw.data()), static_cast<void*>(s.RefHero(heroId)), nullptr,
+                                 context, -1);
+            ref::CallThis<void>(scrstand::g::kDrawWindow, static_cast<void*>(rw.data()), 1, kAllWidgetsLow, kAllWidgetsHigh);
+            mine = std::make_unique<SpellbookWindow>(s.world, heroId, nullptr, context, -1);
+            mine->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+            d = s.Compare();
+            if (d.empty() && (uistand::At<uint32_t>(kLastSchool) != s.world.spellbook.lastSchool ||
+                              uistand::At<int32_t>(kLastPage) != s.world.spellbook.lastPage ||
+                              uistand::At<int32_t>(kLastContext) != s.world.spellbook.lastContext))
+                d = "the memory after the book opened";
+            const bool expectAll = reset;
+            if (d.empty() && (s.world.spellbook.lastSchool == 15) != expectAll) d = "the school shown";
+            mine.reset();
+            ref::CallThis<void>(sb::kDtor, static_cast<void*>(rw.data()));
+        }
+        ++cases;
+        if (s.Refused()) d = "not reproduced";
+        if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
+    }
+    std::printf("  %d books after a reset or a loaded save\n", cases);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
 namespace hm {  // GOG addresses
-constexpr uint32_t kCtor = 0x5ae500, kDoDialog = 0x4b0a10;
-constexpr uint32_t kSplitArmyMode = 0x6a3d08, kSwapManager = 0x6a3d30, kDragged = 0x698a88;
+constexpr uistand::GogAddr kCtor = 0x5ae500, kDoDialog = 0x4b0a10;
+constexpr uistand::GogAddr kSplitArmyMode = 0x6a3d08, kSwapManager = 0x6a3d30, kDragged = 0x698a88;
 // advManager::heroSwap(left, right) (thiscall): new swapManager, the network trade message (g_remoteOn), doDialog on
 // g_executive, delete, redrawAdvScreen(1, 0) (recorded).
-constexpr uint32_t kHeroSwap = 0x4aadf0, kRedrawAdvScreen = 0x417420, kExecutive = 0x699500;
+constexpr uistand::GogAddr kHeroSwap = 0x4aadf0, kRedrawAdvScreen = 0x417420, kExecutive = 0x699500;
 int g_redraws = 0;
 void __fastcall RecRedrawAdvScreen(void*, void*, int, int) { ++g_redraws; }
+// TH-T1: ::sendChat (fastcall text, toWho) recorded; g_chatMan (0x48 bytes) and its calls.
+constexpr uistand::GogAddr kSendChat = 0x5547c0, kChatMan = 0x69d7b0, kSetMaxLines = 0x5540d0, kAddChat = 0x553840;
+std::vector<std::string>* g_refChat = nullptr;
+void __fastcall RecSendChat(const char* text, int toWho) {
+    if (g_refChat) g_refChat->push_back("chat " + std::string(text ? text : "") + " " + std::to_string(toWho));
+}
+// A key of the chat line's: Tab now and then, letters, digits, the editing keys, Enter / Escape / F1..F8.
+int ChatKey(std::mt19937& r) {
+    switch (r() % 12) {
+    case 0:
+    case 1: return kKeyTab;
+    case 2: return kKeyEnter;
+    case 3: return kKeyEscape;
+    case 4: return kKeyF1 + int(r() % 8);
+    case 5: return kKeyAsciiBackspace;
+    case 6: return '0' + int(r() % 10);
+    case 7: return " .,!?-"[r() % 6];
+    default: return 'a' + int(r() % 26);
+    }
+}
 }  // namespace hm
 }  // namespace
 
@@ -896,7 +1220,7 @@ TEST(Diff_HeroMeeting) {
     uistand::Stand& st = s.st;
     std::vector<uint8_t> adv(0x1000, 0), exec(0x100, 0);
     st.SetGlobal(uistand::g::kAdvManager, uint32_t(uintptr_t(adv.data())));
-    for (uint32_t a : {hm::kSplitArmyMode, hm::kSwapManager, hm::kDragged, hm::kDragged + 4})
+    for (uint32_t a : std::initializer_list<uint32_t>{hm::kSplitArmyMode, hm::kSwapManager, hm::kDragged, hm::kDragged + 4})
         st.SetGlobal(a, uistand::At<uint32_t>(a));
     st.SetGlobal(hm::kExecutive, uint32_t(uintptr_t(exec.data())));
     st.Patch(hm::kRedrawAdvScreen, uistand::Jump(hm::kRedrawAdvScreen, reinterpret_cast<const void*>(&hm::RecRedrawAdvScreen)));
@@ -905,6 +1229,24 @@ TEST(Diff_HeroMeeting) {
     std::mt19937 r(7171);
     int bad = 0, cases = 0, dialogs = 0, calls = 0, refused = 0;
     int splitMode = 0, hotseats = 0;
+    int minus2Cases = 0, minus2Refused = 0;  // BT-Q7-6
+    // TH-T1: the trade's chat line - ::sendChat recorded on both sides (ours world.sendChat) - and the chat manager's
+    // lines (g_chatMan / world.chat) shown by swapManager::main's refresh.
+    std::vector<std::string> refChat, myChat;
+    hm::g_refChat = &refChat;
+    st.Patch(hm::kSendChat, uistand::Jump(hm::kSendChat, reinterpret_cast<const void*>(&hm::RecSendChat)));
+    s.world.sendChat = [&myChat](const char* text, int toWho) {
+        myChat.push_back("chat " + std::string(text ? text : "") + " " + std::to_string(toWho));
+    };
+    h3::ui::advmap::ChatHost chatHost;
+    chatHost.time = [] { return uistand::ClockTime(); };
+    chatHost.samplePlaying = [](uint32_t) { return false; };
+    chatHost.memorySample = [](int) { return 0u; };
+    chatHost.turnClose = [](uint32_t) { return false; };
+    chatHost.displayBlocked = [] { return false; };
+    uint8_t savedChatMan[0x48];
+    std::memcpy(savedChatMan, reinterpret_cast<void*>(uintptr_t(hm::kChatMan)), sizeof savedChatMan);
+    int chatCases = 0, chatKeys = 0, chatSent = 0, chatLineCases = 0;
     std::map<int, int> refusedAt;  // hero_meeting.cpp / screen.cpp line (0: a text drawing) -> cases
     uint8_t savedCampaign[8];  // the blade cases' campaign fields (game+0x1f458..), restored after the loop
     std::memcpy(savedCampaign, s.refGame + 0x1f458, 8);
@@ -971,6 +1313,17 @@ TEST(Diff_HeroMeeting) {
             b.armyCounts[6] = 0;
             if (lastStack() % 2) b.owner = int8_t((local + 1 + int(lastStack() % 7)) % 8);
         }
+        // BT-Q7-6, a stream of its own: on a sixth of the cases a crafted save's army slot of type -2 with creatures on
+        // the left hero, hovered first: the portrait frame 0, morale over akCreatureTypeTraits[-2] (the static row
+        // before the table) and the rollover's getArmyName "" arm (swapManager::setRolloverText 0x5b0b19).
+        static std::mt19937 minus2(0xb7a6);
+        const bool minus2Case = minus2() % 6 == 0;
+        const int minus2Slot = int(minus2() % 7);
+        if (minus2Case) {
+            a.armyTypes[minus2Slot] = -2;
+            a.armyCounts[minus2Slot] = Between(minus2, 1, 60);
+            ++minus2Cases;
+        }
         g.campaign = campaignCase || savedOurs.campaign;
         g.bigCampaignIndex = campaignCase ? (blade() % 4 ? 7 : 6) : savedOurs.bigCampaignIndex;
         g.campaignMapIndex = int8_t(campaignCase ? (blade() % 4 ? 7 : 3) : savedOurs.campaignMapIndex);
@@ -999,13 +1352,21 @@ TEST(Diff_HeroMeeting) {
         uistand::At<int32_t>(hm::kSplitArmyMode) = splitMode;
 
         std::vector<Rect> targets, armySlots;
-        Rect weaponSlots[2] = {}, stackSlots[2] = {};
+        Rect weaponSlots[2] = {}, stackSlots[2] = {}, leftSlots[7] = {}, bagButtons[2] = {};
+        std::vector<Rect> dollSlots[2];
         {
             // The widgets' rectangles from our window (built on the side, not drawn).
             SwapWindow probe(s.world, std::array<int, 2>{left, right}.data());
             for (Widget* wd : probe.widgets) {
                 if (wd->id != 0x12c) targets.push_back({wd->x, wd->y, wd->width, wd->height});
                 if (wd->id >= 13 && wd->id < 27) armySlots.push_back({wd->x, wd->y, wd->width, wd->height});  // the stacks
+                if (wd->id >= 13 && wd->id < 20) leftSlots[wd->id - 13] = {wd->x, wd->y, wd->width, wd->height};
+                for (int side = 0; side < 2; ++side) {
+                    const int doll0 = side ? 0x2e : 0x1b;  // hd_hero_meeting.cpp's kDollRight0, kDoll0
+                    if (wd->id >= doll0 && wd->id < doll0 + h3::game::kArtifactSlotCount)
+                        dollSlots[side].push_back({wd->x, wd->y, wd->width, wd->height});
+                    if (wd->id == HeroScreenWindow::kHdOpenBackpack + side) bagButtons[side] = {wd->x, wd->y, wd->width, wd->height};
+                }
                 if (wd->id == 30) weaponSlots[0] = {wd->x, wd->y, wd->width, wd->height};  // the weapon slots
                 if (wd->id == 49) weaponSlots[1] = {wd->x, wd->y, wd->width, wd->height};
                 if (wd->id == 13) stackSlots[0] = {wd->x, wd->y, wd->width, wd->height};  // left slot 0, right slot 6
@@ -1017,6 +1378,14 @@ TEST(Diff_HeroMeeting) {
         Message lost;
         lost.id = kMsgMouseMove;
         s.Post(lost);
+        if (minus2Case) {  // BT-Q7-6: the -2 slot hovered (its rollover on the status line)
+            const Rect& t = leftSlots[minus2Slot];
+            Message m;
+            m.codeX = m.mouseX = t.x + Between(minus2, 0, t.w - 1);
+            m.codeY = m.mouseY = t.y + Between(minus2, 0, t.h - 1);
+            m.id = kMsgMouseMove;
+            s.Post(m);
+        }
         // uitest9, a stream of its own: in the hot-seat cases, pairs of clicks on the two heroes' stacks first (a
         // stack picked, then another with Shift half the time: handleMonster's split arm and its inlined canModHero
         // with the hot-seat team check of the destination).
@@ -1034,6 +1403,12 @@ TEST(Diff_HeroMeeting) {
                 m.id = kMsgLeftUp;
                 s.Post(m);
             }
+        if (hdpicture::Asked()) {
+            std::mt19937 bag(uint32_t(c) * 2654435761u + 13u);
+            constexpr int kBoxX = 8, kBoxStep = 0x17b, kBoxY = kScreenHeight - 0x1d3;
+            const int side = int(bag() % 2);
+            if (bag() % 2) PostHdBackpack(s, bag, bagButtons[side], kBoxX + side * kBoxStep, kBoxY, dollSlots[side]);
+        }
         if (bladeCase)  // the left weapon taken and dropped on the right hero's Blade
             for (const Rect& t : weaponSlots) {
                 Message m;
@@ -1097,6 +1472,56 @@ TEST(Diff_HeroMeeting) {
                 s.Post(m);
             }
         }
+        // TH-T1, a stream of its own: on a third of the cases keys for the chat line (Tab first), on half of those
+        // chat lines in both chat managers before the meeting opens.
+        static std::mt19937 chat(0x5ae370u);
+        const bool chatCase = chat() % 3 == 0;
+        const bool chatLines = chatCase && chat() % 2 == 0;
+        std::unique_ptr<h3::ui::advmap::ChatManager> myChatMan;
+        refChat.clear();
+        myChat.clear();
+        if (chatCase) {
+            ++chatCases;
+            for (int k = 0, n = Between(chat, 3, 24); k < n; ++k) {
+                Message m;
+                m.id = kMsgKeyDown;
+                m.codeX = k == 0 ? kKeyTab : hm::ChatKey(chat);
+                if (chat() % 8 == 0) m.qualifier = 1;  // shift
+                s.Post(m);
+                ++chatKeys;
+            }
+            // Escape last: an active line with no text keeps every Enter (the stand's closing key) without sending -
+            // the meeting would never end, in the original as in ours. (On an inactive line it ends the meeting.)
+            Message m;
+            m.id = kMsgKeyDown;
+            m.codeX = kKeyEscape;
+            s.Post(m);
+        }
+        if (chatLines) {
+            ++chatLineCases;
+            uint8_t* man = reinterpret_cast<uint8_t*>(uintptr_t(hm::kChatMan));
+            std::memset(man, 0, 0x48);
+            const int lines = 20, minus1 = -1;
+            std::memcpy(man + 0x1c, &lines, 4);
+            std::memcpy(man + 0x20, &minus1, 4);
+            man[0x14] = 1;
+            ref::CallThis<void>(hm::kSetMaxLines, static_cast<void*>(man), lines);
+            void* records;
+            void* buffer;
+            std::memcpy(&records, man, 4);
+            std::memcpy(&buffer, man + 0xc, 4);
+            std::memset(records, 0, 20 * 0x88);
+            std::memset(buffer, 0, 20 * 127);
+            myChatMan = std::make_unique<h3::ui::advmap::ChatManager>(lines);
+            for (int k = Between(chat, 1, 26); k > 0; --k) {
+                std::string t;
+                for (int i = Between(chat, 1, 90); i > 0; --i) t += char(chat() % 7 == 0 ? ' ' : 'a' + chat() % 26);
+                ref::CallCdecl<void>(hm::kAddChat, static_cast<void*>(man), "%s", t.c_str());
+                myChatMan->AddChat(t, chatHost);
+            }
+            s.world.chat = myChatMan.get();
+            s.world.chatHost = &chatHost;
+        }
         static const int kAnswers[] = {0x7805, 0x7806};
         for (int k = 0; k < 8; ++k) s.Answer(kAnswers[r() % 2]);
         // (not in the campaign cases: the turn timer does not run in a campaign; the stand clears g_inCampaign)
@@ -1124,7 +1549,21 @@ TEST(Diff_HeroMeeting) {
         }
         uistand::g_clock = clock0;
         HeroScreenState state;
-        RunHeroSwap(s.world, state, left, right, splitMode);
+        if (c % 2 == 0) {
+            // Ours through the visit windows' HeroSwap: the meeting, then redrawAdvScreen(1, 0) once (L1-09).
+            ScreenVisitWindows windows(s.world, h3::town::RecruitWorld{}, h3::town::MarketWorld{});
+            windows.SplitArmyMode() = splitMode;
+            int ourRedraws = 0;
+            windows.redrawAdvScreen = [&ourRedraws] { ++ourRedraws; };
+            windows.HeroSwap(left, right);
+            state.dragged = windows.HeroState().dragged;
+            splitMode = windows.SplitArmyMode();
+            if (ourRedraws != hm::g_redraws)
+                test::Fail(__FILE__, __LINE__, "heroSwap: our redrawAdvScreen " + std::to_string(ourRedraws) + ", image " +
+                                                   std::to_string(hm::g_redraws));
+        } else {
+            RunHeroSwap(s.world, state, left, right, splitMode);
+        }
         if (std::getenv("H3_TRACE"))
             std::fprintf(stderr, "case %d: blade %d campaign %d ours %d image %d heroSwap %d\n", c, bladeCase, campaignCase,
                          int(g.campaign), int(uistand::At<uint8_t>(scrstand::g::kInCampaign)), c % 2 == 0);
@@ -1133,12 +1572,24 @@ TEST(Diff_HeroMeeting) {
         dialogs += int(s.refDialogs.size());
         calls += int(s.refCalls.size());
         std::string d = s.Compare();
+        if (!d.empty())
+            if (const std::string heroes = s.CompareHeroes(); !heroes.empty()) d += "; " + heroes;
         if (d.empty()) d = s.CompareHeroes();
+        if (d.empty() && refChat != myChat)
+            d = "chat lines sent " + std::to_string(refChat.size()) + " vs " + std::to_string(myChat.size()) +
+                (refChat.empty() ? "" : " first " + refChat.front()) + (myChat.empty() ? "" : " / " + myChat.front());
+        chatSent += int(refChat.size());
+        if (chatLines) {
+            std::memcpy(reinterpret_cast<void*>(uintptr_t(hm::kChatMan)), savedChatMan, sizeof savedChatMan);
+            s.world.chat = nullptr;
+            s.world.chatHost = nullptr;
+        }
         if (d.empty() && uistand::At<int32_t>(hm::kDragged) != state.dragged.id) d = "dragged artifact";
         if (d.empty() && uistand::At<int32_t>(hm::kSplitArmyMode) != splitMode) d = "split mode";
         ++cases;
         if (s.Refused()) {
             ++refused;
+            minus2Refused += minus2Case;
             ++refusedAt[s.world.refused ? s.world.refusedAt : 0];
             splitMode = uistand::At<int32_t>(hm::kSplitArmyMode);
             continue;
@@ -1146,6 +1597,11 @@ TEST(Diff_HeroMeeting) {
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
         splitMode = uistand::At<int32_t>(hm::kSplitArmyMode);
     }
+    hm::g_refChat = nullptr;
+    s.world.sendChat = nullptr;
+    std::printf("  TH-T1: %d meetings with chat keys (%d keys, %d lines sent), %d with chat lines shown\n", chatCases,
+                chatKeys, chatSent, chatLineCases);
+    CHECK(chatSent > 0 && chatLineCases > 0);
     uistand::At<uint8_t>(scrstand::g::kInCampaign) = 0;
     std::memcpy(s.refGame + 0x1f458, savedCampaign, 8);
     s.game.campaign = savedOurs.campaign;
@@ -1154,13 +1610,19 @@ TEST(Diff_HeroMeeting) {
     std::printf("  %d meetings (%d not reproduced, %d hot-seat), %d message boxes, %d other windows\n", cases, refused,
                 hotseats, dialogs, calls);
     for (const auto& [line, k] : refusedAt) std::printf("  refused at line %d: %d\n", line, k);
+    std::printf("  %d meetings with a -2 army slot hovered (%d not reproduced)\n", minus2Cases, minus2Refused);
+    CHECK(minus2Cases > 0);
+    // With HD Mod's meeting its arrows sort the army by HD's own table of the upgrades, which stands on the heap: the
+    // words before it (creature -2) are whatever lies there, and ours refuses the move.
+    if (h3::mod::Current().hd.heroMeeting) CHECK(minus2Refused <= 1 + minus2Cases / 8);
+    else CHECK_EQ(minus2Refused, 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
 namespace hn {  // GOG addresses
-constexpr uint32_t kRemoteOn = 0x69954c, kDPlay = 0x69d808, kDPlayVtable = 0x640d04;
-constexpr uint32_t kGetRemoteData = 0x553040, kTransmit = 0x5545f0, kReceiveChat = 0x554a20;
+constexpr uistand::GogAddr kRemoteOn = 0x69954c, kDPlay = 0x69d808, kDPlayVtable = 0x640d04;
+constexpr uistand::GogAddr kGetRemoteData = 0x553040, kTransmit = 0x5545f0, kReceiveChat = 0x554a20;
 constexpr ref::Addr kNew = {0x617492, 0x616532};
 }  // namespace hn
 
@@ -1213,6 +1675,23 @@ public:
     void ReceiveChat(const char* text, int32_t from) override {
         g_netMy.push_back(std::string("chat ") + text + " " + std::to_string(from));
     }
+    void** SessionHandlerSlot() override { return &handler; }
+    void* handler = nullptr;
+};
+
+// g_dPlay->getNetMsgHandler() for the popups opened in the meeting: its own handler, as the image's.
+class MeetingPump : public h3::ui::screens::NetPopupPump {
+public:
+    MeetingPump(h3::net::NetGameState& s, MeetingHost& h) : state(s), host(h) {}
+    uint8_t& InPopup() override { return Handler() ? Handler()->inPopup : none; }
+    void CheckHandleNet(uint8_t popup, uint8_t* received) override {
+        if (Handler()) Handler()->CheckHandleNet(state, host, popup, received);
+    }
+    bool AbortPopupMsg() override { return Handler() && Handler()->GetAbortPopupMsg() != nullptr; }
+    h3::net::NetMsgHandlerBase* Handler() { return static_cast<h3::net::NetMsgHandlerBase*>(*host.SessionHandlerSlot()); }
+    h3::net::NetGameState& state;
+    MeetingHost& host;
+    uint8_t none = 0;
 };
 
 // Two sent messages with the heroes' biography objects masked (the sender's std::string: allocator, _Ptr, _Res).
@@ -1241,7 +1720,7 @@ TEST(Diff_HeroMeetingNet) {
     uistand::Stand& st = s.st;
     std::vector<uint8_t> adv(0x1000, 0), exec(0x100, 0);
     st.SetGlobal(uistand::g::kAdvManager, uint32_t(uintptr_t(adv.data())));
-    for (uint32_t a : {hm::kSplitArmyMode, hm::kSwapManager, hm::kDragged, hm::kDragged + 4})
+    for (uint32_t a : std::initializer_list<uint32_t>{hm::kSplitArmyMode, hm::kSwapManager, hm::kDragged, hm::kDragged + 4})
         st.SetGlobal(a, uistand::At<uint32_t>(a));
     uistand::At<int32_t>(hm::kSplitArmyMode) = 0;
     st.Patch(hn::kGetRemoteData, uistand::Jump(hn::kGetRemoteData, reinterpret_cast<const void*>(&RefGetRemoteData)));
@@ -1254,11 +1733,14 @@ TEST(Diff_HeroMeetingNet) {
     st.SetGlobal(hn::kRemoteOn, 1);
     h3::net::NetGameState net;
     MeetingHost host;
+    MeetingPump pump(net, host);
     s.world.remoteOn = true;
     s.world.net = &net;
     s.world.netHost = &host;
+    s.world.netPump = &pump;
     std::mt19937 r(0x5aeb00);
     int bad = 0, cases = 0, trades = 0, sent = 0, updates = 0, refused = 0, aimedSplits = 0;
+    int otherSeats = 0;  // TH-T2
     for (int c = 0; c < test::Cases(240) && bad < 8; ++c) {
         h3::map::NewMapGame& g = s.game;
         g.mapKind = int32_t(r() % 3);
@@ -1283,6 +1765,15 @@ TEST(Diff_HeroMeetingNet) {
         g.heroes[size_t(left)] = a;
         g.heroes[size_t(right)] = b;
         s.SetPlayers(local, local, local);
+        // TH-T2 (a stream of its own): on a third of the trades g_netLocalGamePos is another seat than the local
+        // game position (the machine that does not act): swapManager's owner compares (GOG 0x5af3c0, 0x5af470) and
+        // doQuestLog read g_netLocalGamePos, not getLocalPlayerGamePos.
+        static std::mt19937 netSeat(0x5af3c0);
+        const bool otherSeat = netSeat() % 3 == 0;
+        const int netLocal = otherSeat ? int(netSeat() % 2 ? a.owner : b.owner) : local;
+        s.world.netLocalPlayer = otherSeat ? netLocal : -1;
+        uistand::At<int32_t>(scrstand::g::kNetLocalGamePos) = netLocal;
+        otherSeats += otherSeat && netLocal != local;
         s.SyncGame();
         for (int p = 0; p < 8; ++p)
             std::memcpy(net.Player(p), s.refGame + scrstand::g::kGamePlayers + scrstand::g::kPlayerSize * p,
@@ -1446,16 +1937,160 @@ TEST(Diff_HeroMeetingNet) {
     s.world.remoteOn = false;
     s.world.net = nullptr;
     s.world.netHost = nullptr;
+    s.world.netPump = nullptr;
+    s.world.netLocalPlayer = -1;
     std::printf("  %d meetings (%d trades, %d not reproduced), %d messages sent (%d hero updates)\n", cases, trades,
                 refused, sent, updates);
     std::printf("  %d aimed split clicks of a trade (uitest14)\n", aimedSplits);
+    std::printf("  TH-T2: %d trades with g_netLocalGamePos another seat\n", otherSeats);
+    CHECK(otherSeats > 3);
     CHECK(updates > 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
+namespace ht {  // GOG: advManager::heroSwap's call sites of transmitRemoteData and executive::doDialog
+constexpr uistand::GogAddr kTransmitCall = 0x4aaf13, kDoDialogCall = 0x4aaf9d;
+uint32_t Get32(const uint8_t* p) {
+    uint32_t v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+std::vector<std::string> g_ref;
+std::vector<std::vector<uint8_t>> g_refSent;
+int __fastcall RefTransmit(const uint8_t* m, int toWho, int compress, int guaranteed) {
+    const uint32_t size = Get32(m + 0xc);
+    g_refSent.emplace_back(m, m + size);
+    g_ref.push_back("transmit " + std::to_string(Get32(m + 8)) + " size " + std::to_string(size) + " to " +
+                    std::to_string(toWho) + " " + std::to_string(compress & 0xff) + std::to_string(guaranteed & 0xff));
+    return 1;
+}
+int __fastcall RefNoDoDialog(void*, void*, void*) {
+    g_ref.push_back("dialog");
+    return 0;
+}
+std::vector<uint8_t> Call(uint32_t at, const void* to) {
+    const uint32_t rel = uint32_t(uintptr_t(to)) - (at + 5);
+    std::vector<uint8_t> b(5, 0xe8);
+    std::memcpy(b.data() + 1, &rel, 4);
+    return b;
+}
+}  // namespace ht
+}  // namespace
+
+// ADV-F02: advManager::heroSwap's CTradeRequestMsg (g_remoteOn, g_currentPlayer->isLocalHuman(), game::isHuman of the
+// right hero's owner, the owners different) through the image's real heroSwap, its swap window skipped (doDialog's
+// call recorded) and its transmitRemoteData recorded; ours: adv::TradeRequest. Five kinds of case in turn: all four
+// conditions met, then each one failing alone (g_remoteOn 0; the current player not the local human; the right owner
+// a computer, or outside 0..7 - game::isHuman reads player 0 -; the same owner). Compared: the record (subtype, size,
+// target, compress, guaranteed) and the bytes with the heroes' biography objects masked.
+TEST(Diff_HeroSwapTrade) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    uistand::Stand& st = s.st;
+    std::vector<uint8_t> adv(0x1000, 0), exec(0x100, 0);
+    st.SetGlobal(uistand::g::kAdvManager, uint32_t(uintptr_t(adv.data())));
+    for (uint32_t a : std::initializer_list<uint32_t>{hm::kSplitArmyMode, hm::kSwapManager, hm::kDragged, hm::kDragged + 4})
+        st.SetGlobal(a, uistand::At<uint32_t>(a));
+    st.SetGlobal(hm::kExecutive, uint32_t(uintptr_t(exec.data())));
+    st.SetGlobal(hn::kRemoteOn, 0);
+    st.Patch(hm::kRedrawAdvScreen, uistand::Jump(hm::kRedrawAdvScreen, reinterpret_cast<const void*>(&hm::RecRedrawAdvScreen)));
+    st.Patch(ht::kTransmitCall, ht::Call(ht::kTransmitCall, reinterpret_cast<const void*>(&ht::RefTransmit)));
+    st.Patch(ht::kDoDialogCall, ht::Call(ht::kDoDialogCall, reinterpret_cast<const void*>(&ht::RefNoDoDialog)));
+    std::mt19937 r(0x4aadf0);
+    int bad = 0, cases = 0, sent = 0;
+    int kinds[5] = {};
+    const int n = test::Cases(125);
+    for (int c = 0; c < n && bad < 8; ++c) {
+        const int kind = c % 5;
+        h3::map::NewMapGame& g = s.game;
+        const int local = int(r() % 8);
+        g.players = {};
+        for (auto& p : g.players) p.human = uint8_t(r() % 2);
+        g.players[size_t(local)].human = 1;
+        s.world.playerIsLocal = {};
+        s.world.playerIsLocal[size_t(local)] = 1;
+        const h3::game::HeroWorld hw = h3::map::HeroWorldOf(g, false);
+        const int left = int(r() % h3::game::kHeroCount);
+        int right;
+        do right = int(r() % h3::game::kHeroCount);
+        while (right == left);
+        HeroState a = ScreenHero(r, left, s.port, hw), b = ScreenHero(r, right, s.port, hw);
+        a.owner = int8_t(local);
+        b.owner = int8_t((local + 1 + int(r() % 7)) % 8);
+        g.players[size_t(b.owner)].human = 1;
+        bool remoteOn = true;
+        int current = local;
+        if (kind == 1) remoteOn = false;
+        if (kind == 2) {  // the current player another seat, or the local one not human / not local
+            current = (local + 1 + int(r() % 7)) % 8;
+            if (r() % 2) g.players[size_t(current)].human = 0;
+        }
+        if (kind == 3) {
+            if (r() % 3 == 0) {  // an owner outside 0..7: player 0's flag decides
+                b.owner = int8_t(r() % 2 ? -1 : 8 + int(r() % 100));
+                g.players[0].human = uint8_t(r() % 2);
+            } else {
+                g.players[size_t(b.owner)].human = 0;
+            }
+        }
+        if (kind == 4) b.owner = a.owner;
+        g.heroes[size_t(left)] = a;
+        g.heroes[size_t(right)] = b;
+        s.SetPlayers(local, local, current);
+        s.SyncGame();
+        s.Reset(uint32_t(r()));
+        uistand::At<int32_t>(hn::kRemoteOn) = remoteOn ? 1 : 0;
+        std::memset(exec.data(), 0, exec.size());
+        ht::g_ref.clear();
+        ht::g_refSent.clear();
+        hm::g_redraws = 0;
+        ref::CallThis<void>(hm::kHeroSwap, static_cast<void*>(adv.data()), static_cast<void*>(s.RefHero(left)),
+                            static_cast<void*>(s.RefHero(right)));
+        uistand::At<int32_t>(hn::kRemoteOn) = 0;
+        // Ours.
+        std::vector<std::string> my;
+        std::vector<uint8_t> msg;
+        int32_t toWho = -1;
+        const bool currentLocalHuman = g.players[size_t(current)].human && s.world.playerIsLocal[size_t(current)];
+        if (h3::adv::TradeRequest(g, left, right, remoteOn, currentLocalHuman, msg, toWho))
+            my.push_back("transmit " + std::to_string(ht::Get32(msg.data() + 8)) + " size " +
+                         std::to_string(msg.size()) + " to " + std::to_string(toWho) + " 11");
+        my.push_back("dialog");
+        std::string d;
+        if (ht::g_ref != my) {
+            d = "records:";
+            for (const auto& l : ht::g_ref) d += " [" + l + "]";
+            d += " vs";
+            for (const auto& l : my) d += " [" + l + "]";
+        }
+        if (d.empty() && !ht::g_refSent.empty() && !SameSent(ht::g_refSent[0], msg)) {
+            d = "the message's bytes";
+            const std::vector<uint8_t>& im = ht::g_refSent[0];
+            for (size_t k = 0; k < im.size() && k < msg.size(); ++k)
+                if (im[k] != msg[k]) {
+                    const size_t off = k >= 0x14 ? (k - 0x14) % h3::game::kHeroStateSize : 0;
+                    if (k >= 0x14 && off >= 0x3da && off < 0x3ea && !(off >= 0x3e2 && off < 0x3e6)) continue;
+                    d += " at " + std::to_string(k) + " (hero offset " + std::to_string(off) + ") " +
+                         std::to_string(im[k]) + " vs " + std::to_string(msg[k]);
+                    break;
+                }
+        }
+        if (d.empty() && hm::g_redraws != 1) d = "redrawAdvScreen " + std::to_string(hm::g_redraws);
+        ++cases;
+        ++kinds[kind];
+        sent += int(ht::g_refSent.size());
+        if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " kind " + std::to_string(kind) + ": " + d);
+    }
+    std::printf("  %d heroSwap calls (%d %d %d %d %d by kind), %d trade requests sent\n", cases, kinds[0], kinds[1],
+                kinds[2], kinds[3], kinds[4], sent);
+    CHECK_EQ(bad, 0);
+    CHECK(sent > 0);
+}
+
+namespace {
 namespace mk {  // GOG addresses
-constexpr uint32_t kDoMarket = 0x5ea130, kWindow = 0x6aaaa4, kSource = 0x6aaac4, kCount = 0x6aaa98, kHero = 0x6aaa78,
+constexpr uistand::GogAddr kDoMarket = 0x5ea130, kWindow = 0x6aaaa4, kSource = 0x6aaac4, kCount = 0x6aaa98, kHero = 0x6aaa78,
                    kArtifacts = 0x6aaa74, kBackpackStart = 0x6aaa70, kSelected = 0x6aaa90, kLeft = 0x6aaacc,
                    kLeftDenominated = 0x6aaaac, kRatioInverted = 0x6aaa80, kGiveQuantity = 0x6aaac0,
                    kMaxTradeUnits = 0x6aaa94, kRightAmount = 0x6aaab0;
@@ -1479,7 +2114,8 @@ TEST(Diff_TownMarketWindows) {
         st.SetGlobal(a, uistand::At<uint32_t>(a));
     s.FillNewFrom(mk::kDoMarket, mk::kDoMarket + 0x49c);  // the windows' last hovered widget
     std::mt19937 r(9191);
-    int bad = 0, cases = 0, dialogs = 0, calls = 0, refused = 0, deals = 0, hackedStacks = 0;
+    int bad = 0, cases = 0, dialogs = 0, calls = 0, refused = 0, deals = 0, hackedStacks = 0, arrowsAlone = 0,
+        foreignTowns = 0, cellsTurned = 0;
     std::map<int, int> refusedAt;
     std::map<int, int> windows;
     // The widgets' rectangles of the five windows (the window is at (100, 3)).
@@ -1529,7 +2165,9 @@ TEST(Diff_TownMarketWindows) {
         if (r() % 4 == 0)  // a single stack (it keeps one creature)
             for (int k = 0; k < 7; ++k)
                 if (k != 3) hero.armyTypes[k] = -1, hero.armyCounts[k] = 0;
-        hero.visitedTowns[1] = 0;  // the artifact slot -1 the backpack arrows read without a selection
+        // The artifact slot -1 the backpack arrows read without a selection; SoD_SP does not read it (an artifact that
+        // would give another rate).
+        hero.visitedTowns[1] = h3::mod::SodSpLoaded() ? 7 : 0;
         // A creature without a gold cost makes the sale's rate infinite and the original divides by its rounding (0).
         for (int k = 0; k < 7; ++k)
             if (hero.armyTypes[k] != -1 && s.port.db.creatures[size_t(hero.armyTypes[k])].cost[6] == 0)
@@ -1602,6 +2240,11 @@ TEST(Diff_TownMarketWindows) {
         }
         ++windows[m.window];
         const std::string what = " (window " + std::to_string(m.window) + ", source " + std::to_string(m.source) + ")";
+        // HD+ (Options::Hd::plus; only in its runs): the market of another player's town hides two of its tabs.
+        if (h3::mod::Current().hd.plus && c % 2 == 0) {
+            g.towns[0].owner = int8_t((local + 1 + c / 2 % 7) % 8);
+            ++foreignTowns;
+        }
         s.SetPlayers(local, local, local);
         s.SyncGame();
         s.ViewTown(0);
@@ -1670,6 +2313,47 @@ TEST(Diff_TownMarketWindows) {
             if (r() % 2) click(7);
             click(5);
         }
+        // SoD_SP's LoHooks 0x5ee601 / 0x5ee73e (the stand's option runs): the backpack's arrows alone, with no artifact
+        // chosen, leave the rate 1 (the original's, read from the slot -1, is not compared: no such case without it).
+        if (h3::mod::SodSpLoaded() && m.window == h3::town::kSellArtifactWindow && c % 3 != 0) {
+            constexpr int kBackpackArrow = 0x82;  // market_window.cpp's kLeftArrow; the right one is the next
+            s.st.input->head = s.st.input->tail = 0;
+            for (int i = 1 + c % 3; i > 0; --i) {
+                const auto it = byId[m.window].find(kBackpackArrow + (c / 3 + i) % 2);
+                if (it == byId[m.window].end()) continue;
+                Message m3;
+                m3.codeX = m3.mouseX = it->second.x + it->second.w / 2;
+                m3.codeY = m3.mouseY = it->second.y + it->second.h / 2;
+                for (int e : {kMsgMouseMove, kMsgLeftDown, kMsgLeftUp}) {
+                    m3.id = e;
+                    s.Post(m3);
+                }
+                ++arrowsAlone;
+            }
+        }
+        // HD+: an artifact of the backpack chosen, then the arrows: the rates follow the artifact its cell shows.
+        if (h3::mod::Current().hd.plus && m.window == h3::town::kSellArtifactWindow && c % 3 == 0) {
+            constexpr int kBackpackArrow = 0x82, kBackpackCell = 0x82 - 5, kTurns[] = {0, 1, 1, 0, 1, 0, 0};
+            s.st.input->head = s.st.input->tail = 0;
+            const auto click = [&](int id) {
+                const auto it = byId[m.window].find(id);
+                if (it == byId[m.window].end()) return;
+                Message m3;
+                m3.codeX = m3.mouseX = it->second.x + it->second.w / 2;
+                m3.codeY = m3.mouseY = it->second.y + it->second.h / 2;
+                for (int e : {kMsgMouseMove, kMsgLeftDown, kMsgLeftUp}) {
+                    m3.id = e;
+                    s.Post(m3);
+                }
+            };
+            click(kBackpackArrow + 1);
+            click(kBackpackCell + c / 3 % 5);
+            for (int turn : kTurns) {
+                click(kBackpackArrow + turn);
+                click(kRight0[m.window] + turn);
+            }
+            ++cellsTurned;
+        }
         for (int k = 0; k < 6; ++k) s.Answer(0x7801);
         s.escapeWhenDone = true;
 
@@ -1702,7 +2386,7 @@ TEST(Diff_TownMarketWindows) {
         mw.localPlayer = local;
         mw.tables = &s.port.heroTables;
         mw.artifacts = &art;
-        RunMarket(s.world, m, mw);
+        s.AfterRefusal([&] { RunMarket(s.world, m, mw); });
 
         dialogs += int(s.refDialogs.size());
         calls += int(s.refCalls.size());
@@ -1745,5 +2429,7 @@ TEST(Diff_TownMarketWindows) {
     for (const auto& [w, k] : windows) std::printf(" %d:%d", w, k);
     std::printf("), %d ended with a deal, %d message boxes, %d other windows\n", deals, dialogs, calls);
     std::printf("  %d sell windows with a stack of type -2 hovered (uitest14)\n", hackedStacks);
+    if (h3::mod::Current().hd.plus) std::printf("  %d markets of another's town, %d artifacts turned away (HD+)\n", foreignTowns, cellsTurned);
+    if (h3::mod::SodSpLoaded()) std::printf("  %d backpack arrows with nothing chosen (SoD_SP)\n", arrowsAlone);
     CHECK_EQ(bad, 0);
 }

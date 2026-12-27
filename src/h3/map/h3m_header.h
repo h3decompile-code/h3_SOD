@@ -73,6 +73,13 @@ struct HeaderReadContext {
     // Initial bytes of the stack slots that readMapPlayerSlot reuses for unchecked byte reads (its file-pointer
     // argument); they only matter when such a read fails.
     uint32_t filePointer = 0;
+    // readVictoryCondition ends with g_game->validateVictoryLossConditions(0) (GOG 0x4c354d): it rewrites the GAME's
+    // header (its own victory type, with the campaign and dead players above), not the header being read (GF-IO-15).
+    // readsGameHeader: the header being read is the game's (loadMap, initNewGame), so it is the one validated.
+    // Otherwise gameHeader is validated (the game's header, when the caller has a game), and the read header keeps
+    // the file's byte.
+    bool readsGameHeader = true;
+    MapHeader* gameHeader = nullptr;
 };
 
 // A hero placeholder count above this may make the original's vector growth run out of heap and fault (see

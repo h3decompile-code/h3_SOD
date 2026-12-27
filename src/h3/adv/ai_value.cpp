@@ -3,6 +3,7 @@
 #include "h3/combat/combat_ids.h"
 #include "h3/core/crt.h"
 #include "h3/model/ids.h"
+#include "h3/mod/options.h"
 
 namespace h3::adv {
 
@@ -48,6 +49,42 @@ bool HasArtifact(const game::HeroState& h, int32_t artifact) {
     return false;
 }
 
+std::vector<bool> QuestArtifactsMissing(const map::Quest& q, const game::HeroState& h) {
+    std::vector<bool> missing(q.artifacts.size(), false);
+    if (!mod::SodSp(&mod::Options::SodSp::development)) {
+        for (size_t i = 0; i < q.artifacts.size(); ++i) missing[i] = !HasArtifact(h, q.artifacts[i]);
+        return missing;
+    }
+    // Only the ids matter to hasArtifact: the copy's removal clears the id (removeArtifact's other effects and the
+    // backpack's shift do not change what the copy holds).
+    constexpr int32_t kSpellScroll = 1;
+    game::HeroState copy = h;
+    bool changed = false;
+    for (size_t i = 0; i < q.artifacts.size(); ++i) {
+        const int32_t a = q.artifacts[i];
+        const bool before = HasArtifact(h, a);
+        if (!HasArtifact(copy, a)) {
+            missing[i] = true;
+            changed |= before;
+            continue;
+        }
+        if (a == kSpellScroll) continue;
+        bool removed = false;
+        for (game::HeroArtifact& b : copy.backpack)
+            if (!removed && b.id == a) {
+                b.id = -1;
+                removed = true;
+            }
+        for (game::HeroArtifact& b : copy.bodyArtifacts)
+            if (!removed && b.id == a) {
+                b.id = -1;
+                removed = true;
+            }
+    }
+    if (changed) mod::NoteChange("Development: artifact quests count each copy");
+    return missing;
+}
+
 namespace {
 
 int32_t CreatureTotal(const game::HeroState& h, int32_t type) {  // armyGroup::getCreatureTotal
@@ -79,8 +116,8 @@ std::optional<bool> QuestIsSatisfied(const map::Quest& q, const QuestState& s, c
         return h.owner == s.killer;
     case kQuestArtifacts:
         if (q.artifacts.empty()) return false;
-        for (const int32_t a : q.artifacts)
-            if (!HasArtifact(h, a)) return false;
+        for (const bool m : QuestArtifactsMissing(q, h))
+            if (m) return false;
         return true;
     case kQuestCreatures:
         if (q.creatureTypes.empty()) return false;

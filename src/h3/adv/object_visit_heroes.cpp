@@ -7,13 +7,47 @@
 // town::giveSpells and the victory and loss checks. A human's town screen (town::view 0x5be210, ENG 0x5be610) is
 // recorded as a window of type kTownScreen, then VisitWindows::TownScreen runs the human's session there. The swap window of a human (heroSwap), a
 // battle with a human side (the combat screen) and a hero meeting itself (the original's armies alias) are refused.
+#include <cstring>
+
 #include "h3/adv/hero_meeting.h"
 #include "h3/adv/object_visit_impl.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/adv/new_week.h"
 #include "h3/game/hero_meeting.h"
+#include "h3/map/newmap.h"
 #include "h3/map/newmap_heroes.h"
+#include "h3/game/victory.h"
+#include "h3/mod/sodsp_movement.h"
 #include "h3/town/town_rules.h"
+#include "h3/mod/sodsp_fusion.h"
+
+namespace h3::adv {
+
+bool TradeRequest(const map::NewMapGame& g, int32_t left, int32_t right, bool remoteOn, bool currentLocalHuman,
+                  std::vector<uint8_t>& msg, int32_t& toWho) {
+    if (left < 0 || right < 0 || size_t(left) >= g.heroes.size() || size_t(right) >= g.heroes.size()) return false;
+    const game::HeroState& l = g.heroes[size_t(left)];
+    const game::HeroState& r = g.heroes[size_t(right)];
+    if (!remoteOn || !currentLocalHuman || !game::IsHuman(g, r.owner) || r.owner == l.owner) return false;
+    constexpr int32_t kRsTradeRequest = 0x428;
+    constexpr size_t kLeftAt = 0x14, kRightAt = kLeftAt + game::kHeroStateSize, kSize = kRightAt + game::kHeroStateSize;
+    msg.assign(kSize, 0);
+    const int32_t header[5] = {-1, 0, kRsTradeRequest, int32_t(kSize), 0};
+    std::memcpy(msg.data(), header, sizeof header);
+    game::HeroToBytes(l, msg.data() + kLeftAt);
+    game::HeroToBytes(r, msg.data() + kRightAt);
+    // The biographies' VC6 strings as hero::operator= leaves them: the length (+8) known, the allocator byte, the heap
+    // pointer and the capacity the sender's (zero here).
+    constexpr size_t kBiographyLengthAt = game::kHeroBiographyOffset + 8;
+    for (const auto& [h, at] : {std::pair<const game::HeroState*, size_t>{&l, kLeftAt}, {&r, kRightAt}}) {
+        const uint32_t length = uint32_t(h->biography.size());
+        std::memcpy(msg.data() + at + kBiographyLengthAt, &length, sizeof length);
+    }
+    toWho = r.owner;
+    return true;
+}
+
+}  // namespace h3::adv
 
 namespace h3::adv::visit {
 
@@ -21,12 +55,34 @@ namespace h3::adv::visit {
 // of the local player's team: the spells exchanged (a local human current player sees the message: recorded as a reward
 // window), then a human's swap window (heroSwap) or aiFriendlyHeroMeeting; a hero in a town's gate: townEvent; else
 // doCombat(point, hero, its army, the other's owner, no town, the other, its army, −1, finish the heroes).
+// SoD_SP's HiHook on doEventHero (0x4a2470, handler 0x10004ae0): the other hero (getHero of the cell's data: -1 none)
+// is noted before when it belongs to the visitor's owner; after the original, in a human's visit, its maximum
+// movement is getMobility() again (mod::RefreshMaxMovement).
 int Visit::Hero() {
+    const int32_t id = int32_t(cell->setup);
+    const bool same = mod::SodSpLoaded() && id != -1 && size_t(id) < g.heroes.size() && g.heroes[size_t(id)].owner == h.owner;
+    if (mod::SodSpLoaded() && id != -1 && (id < 0 || size_t(id) >= g.heroes.size()))
+        return Refuse("hero: SoD_SP's getHero past the heroes");
+    const int r = HeroMeet();
+    if (r != 0 || !human || !same) return r;
+    const game::HeroWorld hw = map::HeroWorldOf(g, w.own->rus);
+    if (!mod::RefreshMaxMovement(g.heroes[size_t(id)], -1, *w.own->tables, hw)) return Refuse("hero: getMobility");
+    return 0;
+}
+
+int Visit::HeroMeet() {
     if (DemobilizeCurrHero(*w.context, false, true) != 0) return Refuse("hero: demobilizeCurrHero");
     const int32_t id = int32_t(cell->setup);
     if (id < 0 || size_t(id) >= g.heroes.size()) return Refuse("hero: no hero on the cell");
-    if (id == hero) return Refuse("hero: the hero meets itself");
+    // A hero meeting itself (two heroes' records on one cell, or the cell naming the visitor): only the human branch
+    // with SoD_SP's HeroFusion is reproduced (its exchangeSpells with itself changes nothing).
+    const bool self = id == hero;
+    if (self && !mod::HeroFusionSp()) return Refuse("hero: the hero meets itself");
     HeroState& other = g.heroes[size_t(id)];
+    if (self && (!human || !game::OnSameTeam(g, other.owner, w.localPlayer))) return Refuse("hero: the hero meets itself");
+    // The walk hid the pointer: shown again before the swap window (or the battle).
+    // host: Screen - mouseManager::setPointer GOG 0x50cca0 and showPointer GOG 0x50d5b0
+    if (human || game::BelongsToHuman(g, other)) Screen(VisitWorld::ScreenCall::kAdventurePointer);
     if (game::OnSameTeam(g, other.owner, w.localPlayer)) {
         const bool localHuman = game::IsLocalHuman(g, w.currentPlayer, *w.victory);
         const std::optional<game::ScholarMessage> m =
@@ -38,7 +94,18 @@ int Visit::Hero() {
             if (!DialogArgs(text, {kRewardsWindow, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0})) return Refuse("exchangeSpells' window");
         }
         if (human) {
+            // SoD_SP's HeroFusion (HiHook on the heroSwap call 0x4a251a, handler 0x1001ba90): in single player a hero
+            // does not trade with itself.
+            if (self) {
+                mod::NoteChange("HeroFusion: heroSwap with itself");
+                return 0;
+            }
             if (!w.windows) return Refuse("heroSwap: no swap window");
+            std::vector<uint8_t> trade;
+            int32_t toWho = -1;
+            if (TradeRequest(g, hero, id, w.netBattle != nullptr, localHuman, trade, toWho) && w.netBattle->sendTradeRequest)
+                w.netBattle->sendTradeRequest(trade, toWho);
+            // host: HeroSwap — advManager::heroSwap GOG 0x4aadf0 (the swap window; its CTradeRequestMsg is sent above)
             return w.windows->HeroSwap(hero, id) == 0 ? 0 : Refuse("heroSwap: the window");
         }
         if (!w.townVisit || !w.townVisit->creatures) return Refuse("hero: no town visit world");
@@ -60,6 +127,7 @@ int Visit::Hero() {
 // side of what follows, not the visiting hero).
 int Visit::TownEvent() {
     // not ported: advManager::updateRadar GOG 0x413790 — the minimap redraw (UI).
+    // ui only: TAdventureMapWindow::updateTownLocators GOG 0x403420 (the locators redrawn after the town screen)
     const int32_t town = TownIdAt(g, PointX(point), PointY(point), PointZ(point));
     if (town < 0 || size_t(town) >= g.towns.size()) return Refuse("town: no town at the point");
     map::PlayerState* p = Current();
@@ -108,7 +176,7 @@ int Visit::TownEventOf(int32_t town) {
     };
     auto endGame = [&]() { return game::CheckEndGame(g, 0, *w.victory) == 0 ? 0 : Refuse("checkEndGame"); };
     auto claim = [&]() -> int {
-        if (ClaimTown(g, t.number, w.localPlayer, true, *w.own) != 0) return Refuse("claimTown");
+        if (ClaimTown(g, t.number, w.localPlayer, false, true, *w.own) != 0) return Refuse("claimTown");
         if (!w.newMap) return Refuse("town: no newMap context");
         const map::RandomObjectsContext objects = PlayObjectsContext(g, *w.newMap);
         if (town::DestroyExtraCapitol(g, town, &objects) != 0) return Refuse("destroyExtraCapitol");
@@ -125,9 +193,10 @@ int Visit::TownEventOf(int32_t town) {
     // town::getArmy: the garrison hero's army, else the garrison.
     const bool garrisonHero = t.garrisonHero >= 0;
     if (garrisonHero && size_t(t.garrisonHero) >= g.heroes.size()) return Refuse("town: a garrison hero past the heroes");
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the garrison).
     int32_t* armyTypes = garrisonHero ? g.heroes[size_t(t.garrisonHero)].armyTypes : t.garrisonTypes;
     int32_t* armyCounts = garrisonHero ? g.heroes[size_t(t.garrisonHero)].armyCounts : t.garrisonCounts;
-    bool creatures = false;  // armyGroup::hasCreatures: a slot with a type
+    bool creatures = false;  // Inlined here: armyGroup::hasCreatures GOG 0x4496a0 (a slot with a type)
     for (int k = 0; k < game::kArmySlotCount; ++k) creatures |= armyTypes[k] != -1;
     if (!creatures && (t.visitingHero < 0 || t.visitingHero == h.id)) {
         if (t.garrisonHero > -1) {
@@ -175,7 +244,10 @@ int Visit::TownEventOf(int32_t town) {
         army.counts[size_t(k)] = armyCounts[k];
     }
     int winner = 0;
-    if (DoCombat(t.owner, town, defender, army, -1, winner, townArmy) != 0) return kNotReproduced;
+    if (defender < 0) rightPlace = {t.garrisonTypes, t.garrisonCounts};
+    const int fought = DoCombat(t.owner, town, defender, army, -1, winner, townArmy);
+    rightPlace = {};
+    if (fought != 0) return kNotReproduced;
     if (defender < 0) {  // our copy of the garrison back into the town
         for (int k = 0; k < game::kArmySlotCount; ++k) {
             t.garrisonTypes[k] = army.types[size_t(k)];

@@ -14,15 +14,23 @@
 
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/rng_trace.h"
+#include "difftest/throw_catch.h"
+#include "h3/game/hero_level.h"
 #include "h3/game/town_data.h"
 #include "h3/map/h3m_heroes.h"
 #include "h3/map/h3m_library.h"
 #include "h3/map/h3m_map.h"
 #include "h3/map/h3m_objects.h"
+#include "h3/mod/options.h"
 #include "h3/map/h3m_resolve.h"
 #include "h3/map/h3m_scenario.h"
 #include "h3/map/h3m_towns.h"
+#include "h3/res/exe_image.h"
 #include "h3/res/gzip.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_options.h"
+#endif
 #include "test.h"
 
 using namespace h3::map;
@@ -46,6 +54,9 @@ struct WholeRun {
 std::string CompareWhole(WholeRun& w, const std::vector<uint8_t>& stream, const Parsed& p, const std::vector<uint8_t>& bytes,
                          uint8_t* g, uint8_t* fm, Lists& lists, const ObjectReadContext& base, TemplateContext tctx,
                          h3::res::ResourceContext& rc, uint32_t seed) {
+#ifdef H3_HD_STAND
+    hdopt::ForgetDefaultDef();
+#endif
     // The image: lists, templates and objects cleared as NewfullMap::read does; fresh cells.
     ClearLists(g, fm);
     for (uint32_t off : {0x00u, 0x10u}) std::memcpy(fm + off + 8, fm + off + 4, 4);
@@ -86,7 +97,7 @@ std::string CompareWhole(WholeRun& w, const std::vector<uint8_t>& stream, const 
     ctx.objects = base;
     ctx.objects.rng = &rng;
     ctx.objects.body = &body;
-    if (w.library) ctx.rebuildIndex = [&] { RebuildObjectTypeIndex(w.ours.templates, *w.library); };
+    if (w.library) ctx.rebuildIndex = [&] { return RebuildObjectTypeIndex(w.ours.templates, *w.library); };
 
     MemoryMapFile theirsFile(stream), oursFile(stream);
     ref::CallCdecl<void>(o::kSrand, seed);
@@ -97,7 +108,7 @@ std::string CompareWhole(WholeRun& w, const std::vector<uint8_t>& stream, const 
     rc.onMissing = nullptr;
     if (theirs != ours) return "result " + std::to_string(theirs) + " vs " + std::to_string(ours);
     if (theirsFile.Position() != oursFile.Position()) return "position";
-    if (ref::CallCdecl<int>(o::kRand) != rng.Next())
+    if (!rngtrace::SameRng(o::kRand, rng))
         return "RNG state";
     // Templates (the first n0 without +42: the original leaves stack garbage there for map templates; the library
     // templates appended by setObjectType carry their index), DEFs (names and cache refs), objects.
@@ -121,7 +132,10 @@ std::string CompareWhole(WholeRun& w, const std::vector<uint8_t>& stream, const 
             if (r && (std::string(reinterpret_cast<const char*>(r + 4), strnlen(reinterpret_cast<const char*>(r + 4), 12)) !=
                           std::string(m->Name(), strnlen(m->Name(), 12)) ||
                       I32At(r + 0x18) != m->Refs()))
-                return "DEF " + std::to_string(i) + " name/ref";
+                return "DEF " + std::to_string(i) + " name/ref: " +
+                       std::string(reinterpret_cast<const char*>(r + 4), strnlen(reinterpret_cast<const char*>(r + 4), 12)) +
+                       " " + std::to_string(I32At(r + 0x18)) + " vs " + m->Name() + " " + std::to_string(m->Refs()) +
+                       " (template " + (i < w.ours.templates.size() ? w.ours.templates[i].defName : std::string("?")) + ")";
         }
         const ImageVec ov = Vec(fm + 0x10, 12);
         if (ov.count != w.ours.objects.size()) return "object count";
@@ -184,7 +198,7 @@ std::string CompareWhole(WholeRun& w, const std::vector<uint8_t>& stream, const 
         return {};
     }
     ref::CallThis<void>(o::kResolveDwellings, static_cast<void*>(fm));
-    if (ref::CallCdecl<int>(o::kRand) != rng.Next()) return "resolve: RNG state";
+    if (!rngtrace::SameRng(o::kRand, rng)) return "resolve: RNG state";
     d = compareTemplates();
     if (d.empty()) d = compareMessages();
     if (d.empty()) d = CompareLists(w.ours, lists, cobj);
@@ -245,6 +259,10 @@ TEST(Diff_H3m_Objects) {
     tctx.objectNames = &objNames;
     WholeRun whole;
     int wholeMaps = 0, wholeObjects = 0;
+    std::array<int, 2> hackedCounts{};  // GF-IO13-B6: compared, refused
+    int hackedNoMemory = 0;             // GF-IO13-B6: no block of the vector's size in the image's heap
+    std::array<int, 2> zeroCounts{};    // ADV-F24: compared, refused
+    int nullTemplateInserts = 0;        // ADV-F26: setObjectType on a never-allocated template list
     ObjectImageRegistry registry;
     ObjectLibrary library;
     CHECK(LoadLibraries(st, fm, registry, library));  // the library templates (objects.txt) on both sides
@@ -380,12 +398,12 @@ TEST(Diff_H3m_Objects) {
             else if (theirs > 0 && (U32At(co) != ob.setup || co[4] != ob.x || co[5] != ob.y || co[6] != ob.z ||
                                     uint16_t(co[8] | co[9] << 8) != ob.templateIndex))
                 diff = "object fields";
-            else if (ref::CallCdecl<int>(o::kRand) != rng.Next())
+            else if (!rngtrace::SameRng(o::kRand, rng))
                 diff = "random number state";
             if (diff.empty() && IsHero(type)) {  // the whole hero state after every hero, and the RNG
                 if (ob.setup < uint32_t(h3::game::kHeroCount)) maskPos[ob.setup] = true;
                 diff = CompareHeroState(g, p.scenario, start, maskPos);
-                if (diff.empty() && ref::CallCdecl<int>(o::kRand) != rng.Next()) diff = "random state";
+                if (diff.empty() && !rngtrace::SameRng(o::kRand, rng)) diff = "random state";
             }
             if (!diff.empty()) diff = "object " + std::to_string(i) + " type " + std::to_string(type) + ": " + diff;
             if (theirs < 0) break;
@@ -456,6 +474,121 @@ TEST(Diff_H3m_Objects) {
                 wholeObjects += int(m);
                 if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, name + " (readMapObjects): " + d);
             }
+            // ADV-F24: a map with no object templates and no objects, and one with its templates but no objects, read
+            // right after a non-empty map (the vectors' buffers non-NULL but emptied by read's clear()): resize(0) takes
+            // the "list at least n long" arm and erases nothing.
+            if (mi % 6 == 0 && !extra && !nullDef && d.empty()) {
+                const std::vector<uint8_t> templates(bytes.begin() + ptrdiff_t(p.templatesAt + 4),
+                                                     bytes.begin() + ptrdiff_t(p.objectsAt - 4));
+                for (const bool keepTemplates : {false, true}) {
+                    stream.clear();
+                    u32(keepTemplates ? nt0 : 0);
+                    if (keepTemplates) stream.insert(stream.end(), templates.begin(), templates.end());
+                    u32(0);
+                    const std::string z = CompareWhole(whole, stream, p, bytes, g, fm, lists, base, tctx, st.rc,
+                                                       uint32_t(mi * 31 + 9));
+                    ++zeroCounts[z.rfind("ours: not comparable", 0) == 0 ? 1 : 0];
+                    if (!z.empty() && bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, name + " (ADV-F24 zero " +
+                                                           (keepTemplates ? "objects" : "templates and objects") + "): " + z);
+                    // ADV-F26: setObjectType on a map whose template list was never allocated (a fresh process loading
+                    // a save with no templates and no objects: loadMapObjects leaves the buffer NULL). The image's
+                    // m_objectTypes gets begin = end = capacity = NULL (the emptied buffer leaks); size() takes its
+                    // NULL arm (GOG 0x505ffd): index 0, push_back. Ours: an empty std::vector. A dig's hole (type
+                    // 124, subtype 0, any terrain) and a random monster's placement type (54) are inserted.
+                    if (!keepTemplates && z.empty() && ref::CurrentBuild() == ref::Build::Gog) {
+                        constexpr ref::Addr kSetObjectType = {0x506570, 0};  // thiscall (CObject*, type, subtype, terrain)
+                        std::memset(fm + 4, 0, 12);
+                        std::string f26;
+                        for (const auto& [type, subtype] : {std::pair{124, 0}, std::pair{54, int32_t(mi % 118)}}) {
+                            std::vector<uint8_t> co(12, 0xFF);
+                            MapObject ob;
+                            const int r26 = SetObjectType(ob, type, subtype, -1, whole.ours, library, st.rc);
+                            if (r26 == kNotReproduced) {  // no library record: the image would take entry -1
+                                if (type == 54) continue;
+                                f26 = "ours refused type " + std::to_string(type);
+                                break;
+                            }
+                            ref::CallThis<void>(kSetObjectType, static_cast<void*>(fm), static_cast<void*>(co.data()),
+                                                type, subtype, -1);
+                            const ImageVec tv = Vec(fm, 0x44);
+                            if (uint16_t(co[8] | co[9] << 8) != ob.templateIndex) f26 = "the object's template index";
+                            else if (tv.count != whole.ours.templates.size()) f26 = "template count";
+                            else if (Vec(fm + 0x20, 4).count != whole.ours.templateDefs.size()) f26 = "DEF count";
+                            else f26 = CompareTemplateFields(whole.ours.templates.back(), tv.At(tv.count - 1, 0x44));
+                            if (f26.empty()) f26 = CompareLibraryIndex(library, fm);
+                            if (!f26.empty()) break;
+                            ++nullTemplateInserts;
+                        }
+                        if (!f26.empty() && bad++ < 8)
+                            test::Fail(__FILE__, __LINE__, name + " (ADV-F26 setObjectType, no template buffer): " + f26);
+                    }
+                }
+            }
+            // GF-IO13-B6: a hacked template count on the map's templates with nothing after them, and a hacked object
+            // count after them with no objects: up to the 64 MB block both sides resize and fail at the short read
+            // (-1, the vectors resized, compared); past it, and at counts whose size wraps, ours refuses
+            // (kNotReproduced: the image is not run).
+            if (mi % 6 == 0 && !extra && !nullDef) {
+                const std::vector<uint8_t> templates(bytes.begin() + ptrdiff_t(p.templatesAt + 4),
+                                                     bytes.begin() + ptrdiff_t(p.objectsAt - 4));
+                for (const bool objectsCount : {false, true})
+                    for (const uint32_t count : {0x10000u, objectsCount ? 0x555555u : 0xF0F0Fu,
+                                                 objectsCount ? 0x555556u : 0xF0F10u, 0x7FFFFFFFu, 0xFFFFFFFFu}) {
+                        stream.clear();
+                        u32(objectsCount ? nt0 : count);
+                        stream.insert(stream.end(), templates.begin(), templates.end());
+                        if (objectsCount) u32(count);
+                        // Ours starts from no templates (CompareWhole's fresh MapObjects); the image's vector still
+                        // holds the previous map's, which the failed template past the stream's end would show (resize
+                        // keeps existing entries): emptied (end = begin, the old strings leaked).
+                        if (!objectsCount) std::memcpy(fm + 8, fm + 4, 4);
+                        // The image's resize allocates the whole vector at once (0x44 a template, 12 an object; the
+                        // compared counts take just under 64 MB) and keeps it as the vector's capacity: those blocks
+                        // are released after each case (below). Should the image's heap still have no such block,
+                        // operator new returns NULL and the copy constructor writes to NULL + 0x44 (GOG 0x4d3ba9),
+                        // which is the process's address space, not the map: a probe of the same size first; without
+                        // the block the case is not run (counted apart).
+                        constexpr ref::Addr kDelete = {0x60b0f0, 0x60a190};  // cdecl operator delete
+                        if (count <= (objectsCount ? 0x555555u : 0xF0F0Fu)) {
+                            void* probe = ref::CallCdecl<void*>(o::kNew, unsigned(count * (objectsCount ? 12u : 0x44u)));
+                            if (!probe) {
+                                ++hackedNoMemory;
+                                continue;
+                            }
+                            ref::CallCdecl<void>(kDelete, probe);
+                        }
+                        std::string h = CompareWhole(whole, stream, p, bytes, g, fm, lists, base, tctx, st.rc,
+                                                           uint32_t(mi * 31 + 11));
+                        // The resized vectors' blocks given back on both sides (in an H3_FULL run they starved the
+                        // image's heap for the cases and the tests after): the image's template and object vectors
+                        // (NewfullMap+0x00 / +0x10: begin, end, capacity at +4, +8, +0xc) when their capacity passed
+                        // 1 MB - the entries past the map's own are empty strings and plain records, the map's
+                        // templates' strings leak - and ours emptied (CompareWhole starts from fresh lists).
+                        for (const uint32_t off : {0x00u, 0x10u}) {
+                            uint8_t* v = fm + off;
+                            const uint32_t begin = U32At(v + 4), capacity = U32At(v + 12);
+                            if (begin && capacity - begin > 0x100000u) {
+                                ref::CallCdecl<void>(kDelete, reinterpret_cast<void*>(uintptr_t(begin)));
+                                std::memset(v + 4, 0, 12);
+                            }
+                        }
+                        std::vector<ObjectTemplate>().swap(whole.ours.templates);
+                        std::vector<MapObject>().swap(whole.ours.objects);
+                        // The entries resize adds copy a default-constructed CObjectType (an empty constructor:
+                        // homm3-decomp include/mapcell.h:733), a stack temporary: past its name string the first
+                        // template not read (index nt0, where the stream ends) holds stack garbage in the image.
+                        const std::string garbage = "template " + std::to_string(nt0) + ": ";
+                        if (!objectsCount && h.rfind(garbage, 0) == 0 && h != garbage + "name") h.clear();
+                        const bool refused = h.rfind("ours: not comparable", 0) == 0;
+                        const bool expectRefused = count > (objectsCount ? 0x555555u : 0xF0F0Fu);
+                        ++hackedCounts[refused ? 1 : 0];
+                        if ((refused != expectRefused || (!refused && !h.empty())) && bad++ < 8)
+                            test::Fail(__FILE__, __LINE__, name + " (GF-IO13-B6 " +
+                                                               (objectsCount ? "object" : "template") + " count " +
+                                                               std::to_string(count) + "): " + (h.empty() ? "compared" : h));
+                    }
+            }
         }
         towns += ours.townSetups.size();
         townEvents += ours.townEvents.size();
@@ -477,6 +610,12 @@ TEST(Diff_H3m_Objects) {
                 "  resolveRandomDwellings: %zu random dwellings, %zu library templates added, %d maps not reproduced\n",
                 wholeMaps, wholeObjects, whole.defs, whole.messages, whole.resErrors, whole.resolved, whole.appended,
                 whole.resolveSkipped);
+    std::printf("  GF-IO13-B6 hacked counts: %d compared, %d refused, %d without the image's memory\n", hackedCounts[0],
+                hackedCounts[1], hackedNoMemory);
+    std::printf("  ADV-F24 zero templates/objects: %d compared, %d refused; ADV-F26: %d inserts without a template buffer\n",
+                zeroCounts[0], zeroCounts[1], nullTemplateInserts);
+    CHECK(zeroCounts[0] > 0);
+    if (ref::CurrentBuild() == ref::Build::Gog) CHECK(nullTemplateInserts > 0);
     std::string types1, types2;
     for (const auto& kv : compared) types1 += " " + std::to_string(kv.first) + ":" + std::to_string(kv.second);
     for (const auto& kv : notPorted) types2 += " " + std::to_string(kv.first) + ":" + std::to_string(kv.second);
@@ -677,7 +816,7 @@ TEST(Diff_H3m_ResolveSynthetic) {
         ref::CallThis<void>(o::kResolveDwellings, static_cast<void*>(fm));
         ++compared;
         std::string diff;
-        if (ref::CallCdecl<int>(o::kRand) != r.Next()) diff = "RNG state";
+        if (!rngtrace::SameRng(o::kRand, r)) diff = "RNG state";
         const ImageVec tv = Vec(fm, 0x44);
         if (diff.empty() && tv.count != s.templates.size()) diff = "template count";
         for (size_t i = nt; i < tv.count && diff.empty(); ++i)
@@ -731,21 +870,23 @@ TEST(Diff_H3m_ResolveSynthetic) {
 }
 
 // The image's custom-treasure (NewfullMap+0x30, 0x4C bytes) and monster-message (+0x40, 0x30 bytes) vectors made to
-// hold n zeroed elements for one object (no reader appends past 4000, so the image never grows or frees them); the
-// destructor puts the vectors' own pointers back.
+// hold n / m zeroed elements for one object (no reader appends past 4000 treasures or monster messages - 4096 messages
+// with SoD_SP's direct write -, so the image never grows or frees them); the destructor puts the vectors' own pointers
+// back.
 namespace {
 struct FullLists {
     uint8_t* fm;
-    size_t n;
+    size_t n, m;
     uint8_t saved[2][12] = {};
     std::vector<uint8_t> elems[2];
-    FullLists(uint8_t* f, size_t count) : fm(f), n(count) {
+    FullLists(uint8_t* f, size_t count, size_t messages) : fm(f), n(count), m(messages) {
         if (!n) return;
         const uint32_t offs[2] = {0x30, 0x40}, sizes[2] = {0x4C, 0x30};
         for (int k = 0; k < 2; ++k) {
+            const size_t c = k ? m : n;
             std::memcpy(saved[k], fm + offs[k] + 4, 12);
-            elems[k].assign(n * sizes[k], 0);
-            const uint32_t b = uint32_t(uintptr_t(elems[k].data())), e = b + uint32_t(n * sizes[k]);
+            elems[k].assign(c * sizes[k], 0);
+            const uint32_t b = uint32_t(uintptr_t(elems[k].data())), e = b + uint32_t(c * sizes[k]);
             std::memcpy(fm + offs[k] + 4, &b, 4);
             std::memcpy(fm + offs[k] + 8, &e, 4);
             std::memcpy(fm + offs[k] + 12, &e, 4);
@@ -804,6 +945,33 @@ TEST(Diff_H3m_ObjectsSynthetic) {
         t.height = 7;
         templates.push_back(t);
     }
+    // ADV-F33: first dwellings past g_creatureGenerator1Types' 80 entries (the signed byte reads .rdata around it: real
+    // creatures for 86..95, 113..127, -128..-99; other words are pointers, refused unless a creature row model has them).
+    // Placed after the others with their own random stream and taken on fixed iterations (below), so the cases the
+    // other templates draw stay as they were.
+    const size_t baseTemplates = templates.size();
+    std::mt19937 dwellingRng(0x6e1);
+    for (int32_t subtype : {80, 86, 91, 96, 97, 113, 120, 127, 128, 130, 160, 250, 251, 255}) {
+        ObjectTemplate t;
+        t.type = 17;
+        t.subtype = subtype;
+        t.width = uint8_t(1 + dwellingRng() % 8);
+        t.height = uint8_t(1 + dwellingRng() % 6);
+        t.entrances = 1ull << (dwellingRng() % 48);
+        templates.push_back(t);
+    }
+    // ADV-F33: four-creature dwellings past g_creatureGenerator4Types' 2 rows (the signed byte reads the .data around
+    // it: game::Generator4CreaturesPast; 65, 123, -102 (154) and -8 (248) are refused rows, 4 reads g_mineProduction:
+    // real creatures). The same stream, after the first dwellings.
+    for (int32_t subtype : {2, 4, 5, 8, 40, 64, 65, 66, 100, 122, 123, 127, 128, 154, 200, 248, 254, 255}) {
+        ObjectTemplate t;
+        t.type = 20;
+        t.subtype = subtype;
+        t.width = uint8_t(1 + dwellingRng() % 8);
+        t.height = uint8_t(1 + dwellingRng() % 6);
+        t.entrances = 1ull << (dwellingRng() % 48);
+        templates.push_back(t);
+    }
     SetTemplates(fm, templates);
 
     auto dataByte = [&]() -> uint8_t {
@@ -812,7 +980,30 @@ TEST(Diff_H3m_ObjectsSynthetic) {
         if (k < 7) return 0xFF;
         return uint8_t(rng());
     };
-    int bad = 0, runs = 0, compared = 0, cuts = 0, skipped = 0, fullObjects = 0;
+    // The exe-row models (ADV-F33): the first-dwelling table and the creature rows past their tables.
+    h3::res::ExeImage exe;
+    h3::game::HeroTables exeTables;
+    std::vector<uint8_t> creatureWindow, creatureWindowBelow;
+    if (exe.Open(ref::ExePath())) {
+        using h3::game::CreatureWindowExeData;
+        const CreatureWindowExeData cw = ref::ExeFor<CreatureWindowExeData>();
+        exeTables.creatures = &creatures;
+        if (h3::game::LoadCreatureWindow(exe, cw, creatureWindow)) exeTables.creatureWindow = &creatureWindow;
+        if (h3::game::LoadCreatureWindowBelow(exe, cw, creatureWindowBelow))
+            exeTables.creatureWindowBelow = &creatureWindowBelow;
+        exeTables.exe = &exe;
+        exeTables.creatureTraits = cw.traits;
+        exeTables.creatureStatic = cw.pointerSprites;
+        exeTables.creatureAdvNames = cw.advNameTables;
+        exeTables.generator1Types = cw.generator1Types;
+    }
+    int bad = 0, runs = 0, compared = 0, cuts = 0, skipped = 0, fullObjects = 0, emptyScholars = 0, bigBoxes = 0,
+        pastGenerator4 = 0;
+    // GF-IO13-B4: the Pandora's boxes and events among the base templates, read on fixed iterations with 8..13
+    // creature stacks (the stack loop's writes past the army into the reader's frame).
+    std::vector<uint32_t> boxTemplates;
+    for (size_t i = 0; i < baseTemplates; ++i)
+        if (templates[i].type == 6 || templates[i].type == 26) boxTemplates.push_back(uint32_t(i));
     for (int iter = 0; iter < test::Cases(20000); ++iter) {
         const int32_t version = std::array<int32_t, 3>{kVersionRoE, kVersionAB, kVersionSoD}[rng() % 3];
         const int32_t size = int32_t(36 + rng() % 110);
@@ -827,7 +1018,11 @@ TEST(Diff_H3m_ObjectsSynthetic) {
         std::memcpy(g + 0x4e658, scenario.bannedSkills.data(), scenario.bannedSkills.size());
         ClearLists(g, fm);
         lists.Mark();
-        const uint32_t templ = rng() % 50 == 0 ? uint32_t(templates.size() + rng() % 4) : uint32_t(rng() % templates.size());
+        uint32_t templ = rng() % 50 == 0 ? uint32_t(templates.size() + rng() % 4) : uint32_t(rng() % baseTemplates);
+        if (iter % 32 == 11)  // the ADV-F33 dwellings in turn
+            templ = uint32_t(baseTemplates + size_t(iter / 32) % (templates.size() - baseTemplates));
+        const bool bigBox = iter % 32 == 27;
+        if (bigBox) templ = boxTemplates[size_t(iter / 32) % boxTemplates.size()];
         const bool boat = templ < templates.size() && templates[templ].type == 8;
         MapBody body;  // fresh cells on both sides for boats (both levels, zeroed as after init)
         if (boat) {
@@ -851,6 +1046,13 @@ TEST(Diff_H3m_ObjectsSynthetic) {
             bytes[13] = uint8_t(1 + iter / 16 % 5);
             bytes[14] = bytes[15] = bytes[16] = 0;
         }
+        if (bigBox) {
+            // No message; experience, mana, morale, luck, 7 resources and 4 primary skills as drawn; no skills,
+            // artifacts or spells; then 8 + (iter / 32) % 6 stacks (the stacks' bytes and the rest as drawn).
+            bytes[12] = 0;
+            bytes[55] = bytes[56] = bytes[57] = 0;
+            bytes[58] = uint8_t(8 + size_t(iter / 32) % 6);
+        }
         const bool cut = rng() % 8 == 0;
         if (cut) {
             bytes.resize(rng() % 60);
@@ -864,11 +1066,12 @@ TEST(Diff_H3m_ObjectsSynthetic) {
         // (readArtifactData / readSpellScrollData / readResourceData GOG 0x4ff120 / 0x4ff2f0 / 0x4ff4d0: the record
         // read and dropped, its message freed). The image's vectors point at zeroed elements of the test for the
         // object (restored after it); ours get the same count, taken off again before the comparison.
-        FullLists full(fm, iter % 16 == 5 ? size_t(4000 + iter % 3) : 0);
+        const size_t fullCount = iter % 16 == 5 ? size_t(4000 + iter % 3) : 0;
+        FullLists full(fm, fullCount, fullCount ? fullCount + (h3::mod::SodSpLoaded() ? 96 : 0) : 0);
         if (full.n) {
             lists.Mark();
             ours.treasures.resize(full.n);
-            ours.monsterMessages.resize(full.n);
+            ours.monsterMessages.resize(full.m);
         }
         h3::Random r;
         ObjectReadContext ctx;
@@ -880,9 +1083,18 @@ TEST(Diff_H3m_ObjectsSynthetic) {
         ctx.rng = &r;
         ctx.body = &body;
         ctx.creatures = &creatures;
+        ctx.tables = exeTables.exe ? &exeTables : nullptr;
         MapHeader header;
         RandomTownState(rng, header, ctx);
         SetTownState(g, ctx);
+        // A random town's owner past 0..7 reads its town type from mapInfo (game+0x1f6b0 + 4 * owner: owner 111 is the
+        // version): ours reads mapInfo's bytes as the image holds them (its containers excluded: ours refuses those).
+        for (size_t k = 0; k < kHeaderSize; ++k) {
+            const bool container = (k >= 0x20 && k < 0x30) || (k >= 0x2C0 && k < 0x2F0) ||
+                                   (k >= kSlotOffset && k < kSlotOffset + 8 * kSlotSize &&
+                                    (k - kSlotOffset) % kSlotSize >= 0x34);
+            if (!container) header.SetU8(k, g[a::kMapInfo + k]);
+        }
         const uint32_t seed = uint32_t(iter * 7919 + 3);
         ref::CallCdecl<void>(o::kSrand, seed);
         r.Seed(seed);
@@ -891,11 +1103,28 @@ TEST(Diff_H3m_ObjectsSynthetic) {
         ++runs;
         if (res == kNotReproduced) {
             ++skipped;
+            // GF-IO-02: a random scholar (value byte 0xFF) whose secondary skill or spell list is empty (everything
+            // banned): random(0, -1) returns 0 without a draw (GOG 0x50b23f) and candidates[0] reads the empty vector's
+            // NULL begin (0x500c86 for spells): the image faults there, ours refuses.
+            if (templ < templates.size() && templates[templ].type == 81 && banMode == 0 && !cut && bytes[12] == 0xFF &&
+                full.n == 0) {
+                std::vector<uint8_t> co(12, 0);
+                std::memset(co.data(), 0xFF, 7);
+                co[8] = co[9] = 0xFF;
+                const uint32_t fault = throwcatch::CallGuarded([&] {
+                    ref::CallThis<int>(o::kReadObject, static_cast<void*>(fm), static_cast<MapFile*>(&theirsFile),
+                                       static_cast<void*>(co.data()), version);
+                });
+                if (fault == EXCEPTION_ACCESS_VIOLATION) ++emptyScholars;
+                else if (bad++ < 8)
+                    test::Fail(__FILE__, __LINE__, "iteration " + std::to_string(iter) +
+                                                       ": a scholar with nothing to pick, image fault " + std::to_string(fault));
+            }
             continue;
         }
         if (full.n) {
             ours.treasures.erase(ours.treasures.begin(), ours.treasures.begin() + ptrdiff_t(full.n));
-            ours.monsterMessages.erase(ours.monsterMessages.begin(), ours.monsterMessages.begin() + ptrdiff_t(full.n));
+            ours.monsterMessages.erase(ours.monsterMessages.begin(), ours.monsterMessages.begin() + ptrdiff_t(full.m));
             ++fullObjects;
         }
         std::vector<uint8_t> co(12, 0);
@@ -904,6 +1133,9 @@ TEST(Diff_H3m_ObjectsSynthetic) {
         const int theirs = ref::CallThis<int>(o::kReadObject, static_cast<void*>(fm), static_cast<MapFile*>(&theirsFile),
                                               static_cast<void*>(co.data()), version);
         ++compared;
+        if (bigBox && !cut) ++bigBoxes;
+        if (templ < templates.size() && templates[templ].type == 20 && (templates[templ].subtype & 0xff) >= 2 && !cut)
+            ++pastGenerator4;
         std::string diff;
         if (theirs != res) diff = "result " + std::to_string(theirs) + " vs " + std::to_string(res);
         else if (theirsFile.Position() != oursFile.Position()) diff = "position";
@@ -921,9 +1153,14 @@ TEST(Diff_H3m_ObjectsSynthetic) {
     }
     MapStand::Use(st.gameObj.data());
     ref::SetRefMode(3);
-    std::printf("  %d synthetic objects: %d compared (%d cut, %d over full lists), %d not reproduced\n", runs, compared,
-                cuts, fullObjects, skipped);
+    std::printf("  %d synthetic objects: %d compared (%d cut, %d over full lists), %d not reproduced (%d random scholars "
+                "with nothing to pick: the image faults), %d boxes and events with 8+ stacks compared; ADV-F33: %d "
+                "four-creature dwellings past the table compared\n",
+                runs, compared, cuts, fullObjects, skipped, emptyScholars, bigBoxes, pastGenerator4);
     CHECK_EQ(bad, 0);
+    CHECK(pastGenerator4 > 0);
+    CHECK(emptyScholars > 0);
+    CHECK(bigBoxes > 0);
 }
 
 // Structured towns (types 77 and 98) in all three versions, several per file on the same lists: names (also with
@@ -971,8 +1208,17 @@ TEST(Diff_H3m_TownsSynthetic) {
             for (uint32_t i = 0; i < len; ++i) u8(rng() % 6 == 0 ? 0 : 'a' + rng() % 26);
     };
 
-    int bad = 0, runs = 0, compared = 0, cuts = 0, skipped = 0;
+    int bad = 0, runs = 0, compared = 0, cuts = 0, skipped = 0, oorCompared = 0, oorSkipped = 0, longCompared = 0;
+    int humansCompared = 0;
     size_t towns = 0, events = 0;
+    // GF-IO-01: a random town's sample player and owner outside 0..7 (the signed byte indexes the slot bytes at
+    // game+0x1f90c + 0x44*p and the town types at game+0x1f6b0 + 4*p): the priority values and their neighbours.
+    // GF-IO-01c: sample players -18..-128 (0xEE..0x80) read their slot bytes from the hero setups (game+0xa4), -17
+    // (0xEF) the campaign record (not held: refused).
+    const uint8_t kOutOfRange[] = {8,    9,    10,   0x40, 0x6E, 0x6F, 0x7F, 0x80, 0xF7, 0xF8, 0xFB, 0xFC,
+                                   0xFD, 0xFE, 0x81, 0xA0, 0xC0, 0xD7, 0xEE, 0xEF, 0xEE, 0xC0};
+    std::array<uint8_t, 0x1cc> setup{};
+    h3::map::ScenarioState heroSetups;  // the image's m_heroSetup bytes, as ours holds them (ctx.scenario)
     for (int iter = 0; iter < test::Cases(6000); ++iter) {
         const int32_t version = std::array<int32_t, 3>{kVersionRoE, kVersionAB, kVersionSoD}[rng() % 3];
         std::memcpy(g + o::kVersion, &version, 4);
@@ -981,7 +1227,32 @@ TEST(Diff_H3m_TownsSynthetic) {
         MapHeader header;
         ObjectReadContext ctx;
         RandomTownState(rng, header, ctx);
+        size_t humansAt = 0;  // where a town's second event's "for humans" byte is written (SoD), 0: none
+        // The setup record (SGameSetupOptions, game+0x1f6a0) gets random bytes; SetTownState then writes the town types
+        // over it. Ours reads the record and mapInfo's bytes as the image holds them (mapInfo's containers excluded:
+        // ours refuses those reads).
+        for (uint32_t k = 0; k < 0x1cc; ++k) g[o::kTownType - 0x10 + k] = uint8_t(rng() % 3 ? rng() : 0);
         SetTownState(g, ctx);
+        std::memcpy(setup.data(), g + o::kTownType - 0x10, setup.size());
+        ctx.setup = &setup;
+        // The slot bytes of the sample players -18..-128 in the image's hero setups: zero or not, at random (never the
+        // biography strings, the image's heap); ours reads the same bytes.
+        for (int al = -128; al <= -18; ++al)
+            for (int k = 0; k < 2; ++k) {
+                const int64_t at = 0x1f90c + 0x44 * al + k;
+                const size_t in = size_t(at - 0xa4) % h3::map::kHeroSetupSize;
+                if (in >= h3::map::kBiographyOffset && in < h3::map::kBiographyOffset + 16) continue;
+                g[at] = uint8_t(rng() % 2 ? 0 : rng());
+            }
+        for (size_t k = 0; k < heroSetups.heroSetups.size(); ++k) heroSetups.heroSetups[k] = g[0xa4 + k];
+        ctx.scenario = &heroSetups;
+        for (size_t k = 0; k < kHeaderSize; ++k) {
+            const bool container = (k >= 0x20 && k < 0x30) || (k >= 0x2C0 && k < 0x2F0) ||
+                                   (k >= kSlotOffset && k < kSlotOffset + 8 * kSlotSize &&
+                                    (k - kSlotOffset) % kSlotSize >= 0x34);
+            if (!container) header.SetU8(k, g[a::kMapInfo + k]);
+        }
+        bool oor = false, longEvents = false;
         ClearLists(g, fm);
         lists.Mark();
 
@@ -996,7 +1267,10 @@ TEST(Diff_H3m_TownsSynthetic) {
             bytes(5);
             if (version != kVersionRoE) u32(rng());
             const uint32_t owner = rng() % 30;
-            u8(owner < 18 ? rng() % 8 : owner < 29 ? 0xFF : rng());
+            const uint8_t ownerByte = uint8_t(owner < 16 ? rng() % 8 : owner < 25 ? 0xFF
+                                              : owner < 29 ? kOutOfRange[rng() % sizeof kOutOfRange] : rng());
+            oor |= ownerByte > 7 && ownerByte != 0xFF;
+            u8(ownerByte);
             const uint32_t named = flag();
             u8(named);
             if (named) str();
@@ -1024,14 +1298,18 @@ TEST(Diff_H3m_TownsSynthetic) {
             else if (k == 34) count = 0x80000000u | rng();
             else if (k < 38) count = 2 + rng() % 300, written = rng() % 4, last = true;  // the file ends in the events
             else if (k == 38) count = written = 5 + rng() % 20;
-            else count = kMaxTownEvents + 1 + rng() % 4, last = true;
+            else if (rng() % 4) count = kMaxTownEvents + 1 + rng() % 4, last = true;
+            else count = rng() % 2 ? 0x10001 : 0x20000, written = 1, last = true, longEvents = true;  // past 0x10000
             u32(count);
             for (uint32_t e = 0; e < written; ++e) {
                 str();
                 str();
                 for (int r = 0; r < 7; ++r) u32(rng() % 3 == 0 ? rng() : rng() % 5000);
                 u8(rng());
-                if (version >= kVersionSoD) u8(flag());
+                if (version >= kVersionSoD) {
+                    if (!humansAt && e == 1) humansAt = b.size();
+                    u8(flag());
+                }
                 u8(flag());
                 u16(rng() % 8 == 0 ? 0xFFFF : rng() % 120);
                 u16(rng() % 30);
@@ -1043,15 +1321,24 @@ TEST(Diff_H3m_TownsSynthetic) {
             if (last) break;
             if (version >= kVersionSoD) {
                 const uint32_t al = rng() % 30;
-                u8(al < 15 ? 0xFF : al < 29 ? rng() % 8 : rng());
+                const uint8_t alByte = uint8_t(al < 13 ? 0xFF : al < 24 ? rng() % 8
+                                               : al < 29 ? kOutOfRange[rng() % sizeof kOutOfRange] : rng());
+                oor |= alByte > 7 && alByte != 0xFF;
+                u8(alByte);
             }
             bytes(3);
         }
         const bool cut = rng() % 4 == 0;
+        // GF-IO-21, a stream of its own: one file in five with two town events ends right before the second event's
+        // "for humans" byte (unchecked: the flag is the file argument's top byte, then the next read fails; the
+        // event's other fields keep the first one's - in the first event they would be stack bytes, refused).
+        static std::mt19937 humansStream(0x4fc25f);
+        const bool humansCut = !cut && humansAt && humansStream() % 5 == 0;
         if (cut) {
             b.resize(rng() % (b.size() + 1));
             ++cuts;
         }
+        if (humansCut) b.resize(humansAt);
 
         MemoryMapFile theirsFile(b), oursFile(b);
         MapObjects ours;
@@ -1060,6 +1347,7 @@ TEST(Diff_H3m_TownsSynthetic) {
         ctx.version = version;
         ctx.mapWidth = ctx.mapHeight = 72;
         ctx.rng = &r;
+        ctx.filePointer = uint32_t(uintptr_t(static_cast<MapFile*>(&theirsFile)));
         const uint32_t seed = uint32_t(iter * 104729 + 11);
         ref::CallCdecl<void>(o::kSrand, seed);
         r.Seed(seed);
@@ -1090,9 +1378,13 @@ TEST(Diff_H3m_TownsSynthetic) {
         }
         if (!reproduced) {
             ++skipped;
+            oorSkipped += oor;
             continue;
         }
         ++compared;
+        oorCompared += oor;
+        longCompared += longEvents;
+        humansCompared += humansCut;
         if (diff.empty()) diff = CompareLists(ours, lists, cobj.data());
         towns += ours.townSetups.size();
         events += ours.townEvents.size();
@@ -1102,9 +1394,13 @@ TEST(Diff_H3m_TownsSynthetic) {
     }
     MapStand::Use(st.gameObj.data());
     ref::SetRefMode(3);
-    std::printf("  %d synthetic town files: %d compared (%d cut; %zu town setups, %zu town events), %d not reproduced\n",
-                runs, compared, cuts, towns, events, skipped);
+    std::printf("  %d synthetic town files: %d compared (%d cut; %zu town setups, %zu town events), %d not reproduced; "
+                "with an owner or sample player outside 0..7 / -1: %d compared, %d not reproduced; %d with 0x10001 or "
+                "0x20000 events compared; %d cut at an event's humans byte compared\n",
+                runs, compared, cuts, towns, events, skipped, oorCompared, oorSkipped, longCompared, humansCompared);
     CHECK_EQ(bad, 0);
+    CHECK(oorCompared > 0);
+    CHECK(humansCompared > 0);
 }
 
 // Synthetic seer huts and quest guards: well-formed data of every quest type and reward type (plus odd type bytes) in
@@ -1214,16 +1510,27 @@ TEST(Diff_H3m_QuestsSynthetic) {
         put(b, uint32_t(rng()), 2);
     };
 
-    int bad = 0, maps = 0, objects = 0, compared = 0, cuts = 0, errors = 0, skipped = 0, exhausted = 0;
+    int bad = 0, maps = 0, objects = 0, compared = 0, cuts = 0, errors = 0, skipped = 0, exhausted = 0, divFaults = 0;
+    int hackedArtifacts = 0;  // GF-IO13-B2: quest artifacts outside 0..143 written through the unchecked index
+    // The game's bytes GameTailByte gives (m_heroAvailability .. the sign vector's padding).
+    constexpr int64_t kGameTailFrom = 0x4df18, kGameTailEnd = 0x4e37c;
     std::map<int, int> questTypes, rewardTypes;
     for (int m = 0; m < 1500 && bad < 8; ++m) {
         const int32_t version = std::array<int32_t, 3>{kVersionRoE, kVersionAB, kVersionSoD}[rng() % 3];
         std::memcpy(g + o::kVersion, &version, 4);
         ClearLists(g, fm);
         lists.Mark();
-        std::array<uint8_t, h3::game::kArtifactCount> banned{};
+        // GF-IO13-B2: the game's fields around artifactBanned (hero owners .. the keymaster bytes) taken from the
+        // image's bytes, so a quest artifact outside 0..143 (its unchecked write) is compared there too.
+        ScenarioState scen;
+        std::array<uint8_t, h3::game::kArtifactCount> randomArts{};
+        h3::adv::VisitState visits;
+        const ScenarioTail tail{&randomArts, &visits};
+        std::array<uint8_t, h3::game::kArtifactCount>& banned = scen.artifactBanned;
         for (auto& b : banned) b = uint8_t(rng() % 4 == 0);
         std::memcpy(g + o::kArtifactBanned, banned.data(), banned.size());
+        for (int64_t off = kGameTailFrom; off < kGameTailEnd; ++off)
+            if (uint8_t* p = GameTailByte(scen, tail, off)) *p = g[off];
         MapObjects ours;
         ++maps;
         clean = rng() % 4 == 0;
@@ -1258,6 +1565,8 @@ TEST(Diff_H3m_QuestsSynthetic) {
             ctx.seerHut = &texts.seerHut;
             ctx.artifacts = &arts;
             ctx.artifactBanned = &banned;
+            ctx.scenario = &scen;
+            ctx.tail = tail;
             ctx.filePointer = uint32_t(uintptr_t(static_cast<MapFile*>(&theirsFile)));
             const uint32_t seed = uint32_t(m * 7919 + i * 31 + 5);
             ref::CallCdecl<void>(o::kSrand, seed);
@@ -1268,7 +1577,23 @@ TEST(Diff_H3m_QuestsSynthetic) {
             ++objects;
             if (res == kNotReproduced) {  // the image does not read it; the map ends here
                 ++skipped;
-                exhausted += hut && hutsBefore >= texts.seerHut.names.size();
+                const bool outOfNames = hut && hutsBefore >= texts.seerHut.names.size();
+                exhausted += outOfNames;
+                // GF-IO-02: the hut after the last name: rand() % (names - huts) is DIV by 0 (GOG 0x574a29), a fault for
+                // every such hut (the next count cannot be reached).
+                if (outOfNames) {
+                    std::vector<uint8_t> co(12, 0);
+                    std::memset(co.data(), 0xFF, 7);
+                    co[8] = co[9] = 0xFF;
+                    const uint32_t fault = throwcatch::CallGuarded([&] {
+                        ref::CallThis<int>(o::kReadObject, static_cast<void*>(fm), static_cast<MapFile*>(&theirsFile),
+                                           static_cast<void*>(co.data()), version);
+                    });
+                    if (fault == EXCEPTION_INT_DIVIDE_BY_ZERO) ++divFaults;
+                    else if (bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, "map " + std::to_string(m) + ": the hut past the names, image fault " +
+                                                           std::to_string(fault));
+                }
                 break;
             }
             std::vector<uint8_t> co(12, 0);
@@ -1284,7 +1609,7 @@ TEST(Diff_H3m_QuestsSynthetic) {
             std::string diff;
             if (theirs != res) diff = "result " + std::to_string(theirs) + " vs " + std::to_string(res);
             else if (theirsFile.Position() != oursFile.Position()) diff = "position";
-            else if (ref::CallCdecl<int>(o::kRand) != r.Next()) diff = "random number state";
+            else if (!rngtrace::SameRng(o::kRand, r)) diff = "random number state";
             else if (!cut && theirs > 0) {
                 if (U32At(co.data()) != ob.setup || co[4] != ob.x || co[5] != ob.y || co[6] != ob.z ||
                     uint16_t(co[8] | co[9] << 8) != ob.templateIndex)
@@ -1292,6 +1617,12 @@ TEST(Diff_H3m_QuestsSynthetic) {
                 else diff = CompareLists(ours, lists, co.data());
                 if (diff.empty() && std::memcmp(g + o::kArtifactBanned, banned.data(), banned.size()) != 0)
                     diff = "artifactBanned";
+                for (int64_t off = kGameTailFrom; off < kGameTailEnd && diff.empty(); ++off)
+                    if (const uint8_t* p = GameTailByte(scen, tail, off); p && *p != g[off])
+                        diff = "game byte +0x" + [&] { char b[16]; std::snprintf(b, sizeof b, "%llx", (long long)off); return std::string(b); }();
+                if (diff.empty())
+                    for (const int32_t a : ours.quests.size() > questsBefore ? ours.quests.back().artifacts : std::vector<int32_t>{})
+                        hackedArtifacts += a < 0 || a >= h3::game::kArtifactCount;
             }
             if (!diff.empty() && bad++ < 8)
                 test::Fail(__FILE__, __LINE__, "map " + std::to_string(m) + " object " + std::to_string(i) +
@@ -1300,15 +1631,76 @@ TEST(Diff_H3m_QuestsSynthetic) {
             if (cut || !diff.empty()) break;  // after a short read the values differ (stale stack bytes)
         }
     }
+    // SP-F64: a seerhut.txt whose name rows are all empty (a modded LOD): g_seerHutNames stays without a buffer, so
+    // TSeerHut::read takes size()'s NULL arm (GOG 0x574940: `mov ecx,[0x69fab8]; test [ecx+4]`) and then divides by
+    // zero (rand() % 0, 0x574a29). No catch(...) up the map-load chain (homm3-decomp: the only game ones are
+    // TAdventureMapWindow::open's and the artifact tables'), so the original crashes; ours refuses at the first hut.
+    int emptyNameHuts = 0;
+    for (int k = 0; k < 4 && bad < 8; ++k) {
+        const int32_t version = k % 2 ? kVersionSoD : kVersionAB;
+        std::memcpy(g + o::kVersion, &version, 4);
+        ClearLists(g, fm);
+        lists.Mark();
+        std::vector<uint8_t> bytes;
+        for (int j = 0; j < 3; ++j) bytes.push_back(uint8_t(rng()));
+        put(bytes, 0, 4);  // template 0: the seer hut
+        put(bytes, uint32_t(rng()), 4);
+        bytes.push_back(uint8_t(rng()));
+        clean = true;
+        seerHut(bytes, version);
+        MemoryMapFile theirsFile(bytes), oursFile(bytes);
+        h3::Random r;
+        h3::game::SeerHutTexts noNames = texts.seerHut;
+        noNames.names.clear();
+        ScenarioState scen;
+        std::array<uint8_t, h3::game::kArtifactCount> randomArts{};
+        h3::adv::VisitState visits;
+        ObjectReadContext ctx;
+        ctx.templates = &templates;
+        ctx.version = version;
+        ctx.mapWidth = ctx.mapHeight = 144;
+        ctx.rng = &r;
+        ctx.seerHut = &noNames;
+        ctx.artifacts = &arts;
+        ctx.artifactBanned = &scen.artifactBanned;
+        ctx.scenario = &scen;
+        ctx.tail = ScenarioTail{&randomArts, &visits};
+        ctx.filePointer = uint32_t(uintptr_t(static_cast<MapFile*>(&theirsFile)));
+        ref::CallCdecl<void>(o::kSrand, uint32_t(k + 77));
+        r.Seed(uint32_t(k + 77));
+        MapObjects ours;
+        MapObject ob;
+        const int res = ReadMapObject(oursFile, ob, 0, ours, ctx);
+        // The image's name vector emptied to no buffer (begin and end NULL) for the read, put back after it.
+        uint8_t* names = reinterpret_cast<uint8_t*>(uintptr_t(*At<uint32_t>(o::kSeerNamesPtr)));
+        uint32_t saved[3];
+        std::memcpy(saved, names + 4, 12);
+        std::memset(names + 4, 0, 12);
+        std::vector<uint8_t> co(12, 0);
+        std::memset(co.data(), 0xFF, 7);
+        co[8] = co[9] = 0xFF;
+        const uint32_t fault = throwcatch::CallGuarded([&] {
+            ref::CallThis<int>(o::kReadObject, static_cast<void*>(fm), static_cast<MapFile*>(&theirsFile),
+                               static_cast<void*>(co.data()), version);
+        });
+        std::memcpy(names + 4, saved, 12);
+        ++emptyNameHuts;
+        if ((res != kNotReproduced || fault != EXCEPTION_INT_DIVIDE_BY_ZERO) && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "SP-F64 empty seer names: ours " + std::to_string(res) + ", image fault " +
+                                               std::to_string(fault));
+    }
+    std::printf("  SP-F64: %d seer huts read with an empty name table (ours refuses, the image's DIV by 0)\n", emptyNameHuts);
     MapStand::Use(st.gameObj.data());
     PurgeRefCache("seerhut.txt");
     std::string q, rw;
     for (const auto& kv : questTypes) q += " " + std::to_string(kv.first) + ":" + std::to_string(kv.second);
     for (const auto& kv : rewardTypes) rw += " " + std::to_string(kv.first) + ":" + std::to_string(kv.second);
-    std::printf("  %d maps, %d objects: %d compared (%d cut), %d not reproduced (%d out of seer names), %d stream errors\n"
+    std::printf("  %d maps, %d objects: %d compared (%d cut), %d not reproduced (%d out of seer names, the image's DIV by 0: %d), %d stream errors\n"
                 "  quest types:%s\n  reward types (12: 12..255):%s\n",
-                maps, objects, compared, cuts, skipped, exhausted, errors, q.c_str(), rw.c_str());
+                maps, objects, compared, cuts, skipped, exhausted, divFaults, errors, q.c_str(), rw.c_str());
+    std::printf("  GF-IO13-B2: %d quest artifacts outside 0..143 compared\n", hackedArtifacts);
     CHECK_EQ(bad, 0);
+    CHECK_EQ(divFaults, exhausted);
 }
 
 // Synthetic heroes, prisons and random heroes: structured records of all three versions through every branch (names up
@@ -1358,9 +1750,33 @@ TEST(Diff_H3m_HeroesSynthetic) {
     GameStart baseStart;
     TableHeroClasses(baseStart);
 
-    int bad = 0, runs = 0, compared = 0, cuts = 0, skipped = 0, exact = 0;
+    int bad = 0, runs = 0, compared = 0, cuts = 0, skipped = 0, exact = 0, oorCompared = 0, oorSkipped = 0;
+    int firstWrites = 0, pastRecords = 0, beforeSetupRecords = 0, heroRecordWrites = 0;
     int perVersion[3] = {};
+    // GF-IO-03c / BT-Q7-4: ids 167+ write their setup record into the hero records (game+0x21620), 156 into the game
+    // fields before SGameSetupOptions (game+0x1f454..+0x1f6a0). The image's hero records get random bytes once (their
+    // biographies' strings left alone); ours reads them back before each case, and both blocks are compared after it.
+    constexpr size_t kHeroRecords = h3::game::kGameHeroes, kRecord = h3::game::kHeroStateSize;
+    auto bioByte = [](size_t k) {
+        return k >= h3::game::kHeroBiographyOffset && k < h3::game::kHeroBiographyOffset + h3::game::kHeroBiographySize;
+    };
+    for (size_t i = 0; i < size_t(h3::game::kHeroCount); ++i)
+        for (size_t k = 0; k < kRecord; ++k)
+            if (!bioByte(k)) g[kHeroRecords + i * kRecord + k] = uint8_t(rng());
+    std::vector<h3::game::HeroState> heroes(static_cast<size_t>(h3::game::kHeroCount));
+    std::array<uint8_t, kGameBeforeSetupSize> beforeSetup{};
+    // GF-IO-03: owners outside -1..7 (m_startingHero[owner] at game+0x1f844 + 4*owner reads the setup record and
+    // mapInfo), name lengths around the 100-byte buffer and the saved `this` at [EBP-0x30], hero ids past the 156.
+    const uint8_t kOwners[] = {8, 9, 10, 15, 0x40, 0x7F, 0x80, 0x97, 0x98, 0xC0, 0xFE};
+    const uint32_t kNameLengths[] = {99, 100, 101, 159, 160, 161};
+    // 157 writes its record into the setup record's tail and mapInfo (GF-IO-03c); the others are refused.
+    const uint8_t kHeroIds[] = {156, 157, 157, 158, 166, 167, 168, 200, 254};
+    std::array<uint8_t, 0x1cc> setup{};
+    MapHeader header;
+    // GF-IO-03a writes into the image's mapInfo: restored before each case and at the end.
+    const std::vector<uint8_t> mapInfo0(g + a::kMapInfo, g + a::kMapInfo + kHeaderSize);
     for (int iter = 0; iter < test::Cases(30000); ++iter) {
+        std::memcpy(g + a::kMapInfo, mapInfo0.data(), mapInfo0.size());
         const int vi = int(pick(3));
         const int32_t version = std::array<int32_t, 3>{kVersionRoE, kVersionAB, kVersionSoD}[size_t(vi)];
         const int32_t size = int32_t(36 + pick(110));
@@ -1396,6 +1812,8 @@ TEST(Diff_H3m_HeroesSynthetic) {
         }
         gs.heroMaybeBefore = std::array<int32_t, 4>{0, -1, 0x05000000, int32_t(rng())}[pick(4)];
 
+        bool oor = false;
+        uint8_t ownerByte = 0;
         // The record: x, y, z, template index, 5 padding bytes, then the hero data.
         std::vector<uint8_t> b;
         auto u8 = [&](uint32_t v) { b.push_back(uint8_t(v)); };
@@ -1422,18 +1840,21 @@ TEST(Diff_H3m_HeroesSynthetic) {
         if (version != kVersionRoE) u32(rng());  // identifier
         {
             const uint32_t k = pick(10);
-            u8(k < 7 ? pick(8) : k < 9 ? 0xFF : rng());  // owner
+            const uint8_t owner = uint8_t(k < 6 ? pick(8) : k < 8 ? 0xFF : k < 9 ? kOwners[pick(sizeof kOwners)] : rng());
+            oor = owner > 7 && owner != 0xFF;
+            ownerByte = owner;
+            u8(owner);
         }
         {
             const uint32_t k = pick(20);
-            u8(k < 9 ? pick(156) : k < 16 ? 0xFF : k < 18 ? 0x80 + pick(2) : rng());  // hero
+            u8(k < 9 ? pick(156) : k < 16 ? 0xFF : k < 17 ? 0x80 + pick(2) : k < 18 ? kHeroIds[pick(sizeof kHeroIds)] : rng());  // hero
         }
         const bool hasName = pick(2) != 0;
         flag(hasName);
         if (hasName) {
             const uint32_t k = pick(40);
-            const uint32_t len = k < 20 ? pick(13) : k < 33 ? 13 + pick(28) : k < 36 ? 41 + pick(59) : k < 38 ? 100 + pick(60)
-                                 : k < 39 ? 160 + pick(100) : rng();
+            const uint32_t len = k < 20 ? pick(13) : k < 33 ? 13 + pick(28) : k < 35 ? 41 + pick(59) : k < 36 ? kNameLengths[pick(6)]
+                                 : k < 38 ? 100 + pick(60) : k < 39 ? 160 + pick(100) : rng();
             u32(len);
             for (uint32_t i = 0; i < len && i < 300; ++i) u8(pick(len < 100 ? 30 : 600) == 0 ? 0 : 'A' + pick(26));
         }
@@ -1512,7 +1933,33 @@ TEST(Diff_H3m_HeroesSynthetic) {
         const bool cut = pick(8) == 0;
         if (cut) b.resize(pick(uint32_t(b.size())));
 
+        // The setup record gets random bytes (now and then a dword of -1 at an out-of-range owner's first hero), then
+        // PutHeroState writes the fields ours keeps; ours reads the record and mapInfo as the image holds them.
+        for (uint32_t k = 0; k < 0x1cc; ++k) g[o::kTownType - 0x10 + k] = uint8_t(pick(3) ? rng() : pick(2) ? 0 : 0xFF);
         PutHeroState(g, s, gs);
+        // GF-IO-03a: half of the out-of-range owners find -1 in their first-hero dword (game+0x1f844 + 4*owner) and
+        // write the hero id there: in the setup record (a town type for -101..-94: the live field too) or in mapInfo
+        // outside its containers.
+        auto headerContainer = [](size_t k) {  // mapInfo's VC6 containers (as Diff_H3m_TownsSynthetic)
+            return (k >= 0x20 && k < 0x30) || (k >= 0x2C0 && k < 0x2F0) ||
+                   (k >= kSlotOffset && k < kSlotOffset + 8 * kSlotSize && (k - kSlotOffset) % kSlotSize >= 0x34);
+        };
+        const int64_t firstAt = 0x1f844 + 4 * int64_t(int8_t(ownerByte));
+        bool firstMinusOne = false;
+        if (oor && pick(2)) {
+            const int64_t headerOff = firstAt - a::kMapInfo;
+            const bool inSetup = firstAt >= o::kTownType - 0x10 && firstAt + 4 <= a::kMapInfo;
+            const bool inHeader = headerOff >= 0 && headerOff + 4 <= int64_t(kHeaderSize) &&
+                                  !headerContainer(size_t(headerOff)) && !headerContainer(size_t(headerOff + 3));
+            if (inSetup || inHeader) {
+                std::memset(g + firstAt, 0xFF, 4);
+                firstMinusOne = true;
+                const int64_t t = firstAt - o::kTownType;
+                if (t >= 0 && t < 4 * kPlayerCount) gs.townType[size_t(t / 4)] = -1;
+            }
+        }
+        std::memcpy(setup.data(), g + o::kTownType - 0x10, setup.size());
+        for (size_t k = 0; k < kHeaderSize; ++k) header.SetU8(k, g[a::kMapInfo + k]);
         MemoryMapFile theirsFile(b), oursFile(b);
         MapObjects ours;
         h3::Random r;
@@ -1523,6 +1970,14 @@ TEST(Diff_H3m_HeroesSynthetic) {
         ctx.scenario = &s;
         ctx.rng = &r;
         ctx.start = &gs;
+        ctx.townTypes = gs.townType;
+        ctx.setup = &setup;
+        ctx.header = &header;
+        ctx.writableHeader = &header;
+        for (size_t i = 0; i < heroes.size(); ++i) h3::game::HeroFromBytes(g + kHeroRecords + i * kRecord, heroes[i]);
+        std::memcpy(beforeSetup.data(), g + kGameBeforeSetup, beforeSetup.size());
+        ctx.heroes = &heroes;
+        ctx.beforeSetup = &beforeSetup;
         ctx.filePointer = uint32_t(uintptr_t(static_cast<MapFile*>(&theirsFile)));
         const uint32_t seed = uint32_t(iter * 7919 + 5);
         r.Seed(seed);
@@ -1531,8 +1986,14 @@ TEST(Diff_H3m_HeroesSynthetic) {
         ++runs;
         if (res == kNotReproduced) {
             ++skipped;
+            oorSkipped += oor;
             continue;
         }
+        oorCompared += oor;
+        firstWrites += firstMinusOne;
+        pastRecords += ob.setup == uint32_t(h3::game::kHeroCount + 1);
+        beforeSetupRecords += ob.setup == uint32_t(h3::game::kHeroCount);
+        heroRecordWrites += ob.setup >= uint32_t(h3::game::kHeroCount + 11) && ob.setup < 0x100;
         std::vector<uint8_t> co(12, 0);
         std::memset(co.data(), 0xFF, 7);
         co[8] = co[9] = 0xFF;
@@ -1559,18 +2020,56 @@ TEST(Diff_H3m_HeroesSynthetic) {
             if (!positionKnown && ob.setup < uint32_t(h3::game::kHeroCount)) maskPos[ob.setup] = true;
             if (positionKnown) ++exact;
             if (diff.empty()) diff = CompareHeroState(g, s, gs, maskPos);
-            if (diff.empty() && ref::CallCdecl<int>(o::kRand) != r.Next()) diff = "random state";
+            if (diff.empty() && !rngtrace::SameRng(o::kRand, r)) diff = "random state";
+        }
+        // The setup record and mapInfo after the read (GF-IO-03a's write of the id; the rest unchanged).
+        for (int64_t k = 0; k < int64_t(setup.size()) + int64_t(kHeaderSize) && diff.empty(); ++k) {
+            const int64_t at = o::kTownType - 0x10 + k;
+            int v = 0;
+            if (!h3::map::GameSetupOrHeaderByte(ctx, at, v)) continue;
+            if (uint8_t(v) != g[at])
+                diff = "game byte +" + std::to_string(at) + " (setup / mapInfo): image " + std::to_string(g[at]) +
+                       " ours " + std::to_string(uint8_t(v)) + (cut ? ", cut at " + std::to_string(b.size()) : "");
+        }
+        // The game fields before the setup record and the hero records (GF-IO-03c, BT-Q7-4).
+        for (size_t k = 0; k < beforeSetup.size() && diff.empty(); ++k)
+            if (beforeSetup[k] != g[kGameBeforeSetup + k])
+                diff = "game byte +" + std::to_string(kGameBeforeSetup + int64_t(k)) + " (before the setup): image " +
+                       std::to_string(g[kGameBeforeSetup + k]) + " ours " + std::to_string(beforeSetup[k]);
+        if (diff.empty() && ob.setup > uint32_t(h3::game::kHeroCount + 1)) {
+            uint8_t raw[kRecord];
+            for (size_t i = 0; i < heroes.size() && diff.empty(); ++i) {
+                h3::game::HeroToBytes(heroes[i], raw);
+                for (size_t k = 0; k < kRecord && diff.empty(); ++k)
+                    if (!bioByte(k) && raw[k] != g[kHeroRecords + i * kRecord + k])
+                        diff = "hero record " + std::to_string(i) + " +" + std::to_string(k) + ": image " +
+                               std::to_string(g[kHeroRecords + i * kRecord + k]) + " ours " + std::to_string(raw[k]);
+            }
+        }
+        if (!diff.empty() && trace) {
+            std::printf("  [trace] iteration %d record (%zu bytes):", iter, b.size());
+            for (uint8_t x : b) std::printf(" %02x", x);
+            std::printf("\n");
         }
         if (!diff.empty() && bad++ < 8)
             test::Fail(__FILE__, __LINE__, "iteration " + std::to_string(iter) + " type " +
                                                std::to_string(templates[templ].type) + " version " +
                                                std::to_string(version) + ": " + diff);
     }
+    std::memcpy(g + a::kMapInfo, mapInfo0.data(), mapInfo0.size());
     *At<uint8_t>(a::kCampaignFlag) = 0;
     for (int k = 0; k < kPlayerCount; ++k) At<int32_t>(o::kLobbyHeroes)[k] = -1;
     MapStand::Use(st.gameObj.data());
     std::printf("  %d synthetic heroes: %d compared (RoE %d, AB %d, SoD %d; %d cut; %d with the position's stack bits "
-                "defined), %d not reproduced\n",
-                runs, compared, perVersion[0], perVersion[1], perVersion[2], cuts, exact, skipped);
+                "defined), %d not reproduced; owners outside -1..7: %d compared (%d writing the id over a -1), %d not "
+                "reproduced; hero 157's record over the setup and mapInfo: %d compared (GF-IO-03c); hero 156's over the "
+                "game fields before the setup: %d compared, ids 167+ over the hero records: %d compared (BT-Q7-4)\n",
+                runs, compared, perVersion[0], perVersion[1], perVersion[2], cuts, exact, skipped, oorCompared,
+                firstWrites, oorSkipped, pastRecords, beforeSetupRecords, heroRecordWrites);
     CHECK_EQ(bad, 0);
+    CHECK(oorCompared > 0);
+    CHECK(firstWrites > 0);
+    CHECK(pastRecords > 0);
+    CHECK(beforeSetupRecords > 0);
+    CHECK(heroRecordWrites > 0);
 }

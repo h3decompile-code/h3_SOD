@@ -1,9 +1,24 @@
 // Diff tests of castSpell, setNextArmy and the creature spells of a hidden battle (h3/combat/cast_spell, next_army)
 // on the shared stand (combat_stand.h).
 #include "difftest/combat_stand.h"
+#include "difftest/human_stand.h"
+#include "difftest/pointer_view.h"
+#include "h3/adv/hero_magic.h"
 #include "h3/combat/battle_loop.h"
 
 using namespace combat_stand;
+
+namespace {
+
+// H-3 (q7-combat): the pointer calls of a hidden Earthquake. The image's mouseManager::showPointer / hidePointer
+// (GOG 0x50d5b0 / 0x50d540) are recorded while castSpell runs; ours goes through a battle view that records the same
+// calls and draws nothing (h3_game's hidden battle has the host's view: earthquake GOG 0x5a7c80 calls showPointer(0)
+// after the walls are damaged even in a quick combat).
+std::vector<std::string> g_imagePointer;
+void __fastcall ImagePointerShow(void*, void*, int force) { g_imagePointer.push_back("show " + std::to_string(force)); }
+void __fastcall ImagePointerHide(void*, void*) { g_imagePointer.push_back("hide"); }
+
+}  // namespace
 
 // A VC6 std::set<int> of the image (+4 the head node; nodes: +0 left, +4 parent, +8 right, +0xc the value) in order.
 std::set<int32_t> ReadImageSet(const uint8_t* set, uint32_t nil) {
@@ -50,6 +65,10 @@ TEST(Diff_CombatAttack_CastSpell) {
                                       0x4b, 0x4e, 0x50, 0x25, 0x0d, 0x26, 0x13, 0x14, 0x15, 0x16, 0x17,
                                       0x18, 0x19, 0x1a, 0x3b, 0x2f, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44,
                                       0x45, 0x27, 0x28, 0x26, 0x27, 0x28, 0x0e, 0x0e, 0x0a, 0x0b, 0x0c, 0x0d};
+    // DI-Q8-9 (a stream of its own): spells outside castSpell's switch (a hacked spellbook or creature spell).
+    static const int32_t kOutsideSwitch[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 76, 77, 79};
+    std::mt19937 rq(0x5a2058);
+    int outsideSwitch = 0, outsideSwitchRefused = 0;
     uint8_t* sprites[2] = {ImageNew(0x400), ImageNew(0x400)};
     uint8_t* groups[2] = {ImageNew(0x38), ImageNew(0x38)};
     const ref::Addr kSetCtor = {0x462470, 0x462a20};  // thiscall std::set<SpellID>::set (the cm constructor's)
@@ -73,7 +92,11 @@ TEST(Diff_CombatAttack_CastSpell) {
     h3::Random rng;
     Counter hero, creature, artifact, rngs;
     int refused = 0, resisted = 0, hurt = 0, influenced = 0, learned = 0, added = 0, raised = 0, placed = 0;
+    int noCellCasts = 0, noCellRefused = 0;
+    int earthquakePointer = 0;  // H-3: the hidden Earthquakes' showPointer(0) calls (image = ours)
     int cloneSurrounded = 0, summonAtGate = 0;  // round 21: Clone sources surrounded, elementals at the gate
+    int towerClones = 0;  // COV-4: Clone on a stack of the arrow tower's type
+    int berserkLoopsNotRun = 0;  // Berserk radii past 2000 (a mastery past the table): the image not run
     std::array<int, 0x51> perSpell{}, refusedBy{};
     for (int it = 0; it < test::Cases(8000); ++it) {
         World w;
@@ -107,7 +130,7 @@ TEST(Diff_CombatAttack_CastSpell) {
         // Familiars on either side.
         for (int k = 0; k < 2; ++k)
             if (r() % 4 == 0) b.stacks[size_t(k)][r() % size_t(b.stackCount[size_t(k)])].type = 0x2b;
-        const int32_t spell = kSpells[r() % (sizeof kSpells / sizeof kSpells[0])];
+        int32_t spell = kSpells[r() % (sizeof kSpells / sizeof kSpells[0])];
         const Caster caster = r() % 5 == 0 ? Caster::Creature : r() % 6 == 0 ? Caster::Artifact : Caster::Hero;
         StackRef t = PickStack(r, b);
         int32_t hex = t.Null() ? int32_t(r() % kHexCount) : b.At(t).position;
@@ -248,6 +271,43 @@ TEST(Diff_CombatAttack_CastSpell) {
                 ++summonAtGate;
             }
         }
+        // COV-4 (a stream of its own): Clone on a stack of the arrow tower's type standing on a cell (a hacked army's
+        // slot; only the type changes): the clone and its source are marked through markTower (mirrorImage's inlined
+        // markCreatureEffect, GOG 0x5a6f4b and 0x5a6fb5).
+        if (spell == 0x41) {
+            std::mt19937 rt(uint32_t(it) * 0x5a6f4bu + 4u);
+            const StackRef src = hex >= 0 && hex < kHexCount ? CellStack(b, hex) : StackRef{};
+            if (rt() % 3 == 0 && !src.Null() && !src.Bad()) {
+                b.At(src).type = 0x95;
+                ++towerClones;
+            }
+        }
+        // A computer hero's mass spell has no target cell (-1, a stream of its own). SoD_SP's Magic Mirror link
+        // (AIMagicMirror) then reads the cell before the first, two bytes of the grid's shades: the first slot of side
+        // 0 in a real battle (they are the shades of border cells).
+        bool noCell = false;
+        {
+            static const int32_t kMass[] = {0x1b, 0x1c, 0x29, 0x2a, 0x2b, 0x2d, 0x2e, 0x30, 0x35, 0x36};
+            std::mt19937 rn(uint32_t(it) * 9973u + 0xb0c0u);
+            if (rn() % 5 == 0 && w.hasHero[size_t(b.currentActiveSide)]) {
+                noCell = true;
+                spell = kMass[rn() % std::size(kMass)];
+                hex = hex2 = -1;
+                b.nextAction = 1;
+                b.localHuman[size_t(b.currentActiveSide)] = 0;
+                b.field.specialTerrain = 1;  // magic plains: expert, so the spell is a mass one
+                constexpr size_t kSide = 0x154 + 0x18 - 0x107;  // the shades (+0x107) that are "cell -1"'s side and slot
+                const int32_t sd = rn() % 4 ? 1 - b.currentActiveSide : b.currentActiveSide;
+                const int32_t slot = int32_t(rn() % uint32_t(std::max(1, b.stackCount[size_t(sd)])));
+                b.gridShade[kSide] = uint8_t(sd);
+                b.gridShade[kSide + 1] = uint8_t(slot);
+                BattleStack& m = b.stacks[size_t(sd)][size_t(slot)];
+                m.side = sd;
+                if (rn() % 4) m.spellDuration[0x24] = 3, m.magicMirror = 60;  // Magic Mirror
+            }
+        }
+        const bool mass = noCell && caster == Caster::Hero;
+        noCellCasts += mass;
         WriteWorld(s, w);
         uint8_t* obs = ImageNew(b.obstacles.size() * 0x18 + 4);
         std::vector<std::vector<uint8_t>> infos(b.obstacles.size(), std::vector<uint8_t>(16, 0));
@@ -277,29 +337,79 @@ TEST(Diff_CombatAttack_CastSpell) {
             Put32(s.cm + kCmArmyGroups + 4 * k, b.hasArmyGroup[size_t(k)] ? uint32_t(uintptr_t(groups[k])) : 0);
         }
         World ours = w;
+        // DI-Q8-9: now and then the spell is one the switch skips (JA past 80 / the default arm GOG 0x5a2058): the
+        // original pays the cost and runs the common tail (the stacks' reset, the Familiars).
+        const bool outside = rq() % 10 == 0;
+        if (outside) spell = kOutsideSwitch[rq() % std::size(kOutsideSwitch)];
         CombatContext c = s.Context(ours.b.field, mapKind);
         constexpr uint32_t kNow = 0x5eed0000;  // the new stacks' GameTime::get, taken from the image after the call
         c.now = kNow;
         const uint32_t seed = r();
         Seed(rng, seed);
+        // H-3: Earthquake runs with a view in the hidden battle (h3_game's), its pointer calls recorded.
+        PointerView pointerView;
+        if (spell == 0x0e) ours.b.view = &pointerView;
         const std::optional<bool> ro = CastSpell(ours.b, spell, hex, caster, hex2, level, power,
                                                  {ours.hasHero[0] ? &ours.heroes[0] : nullptr,
                                                   ours.hasHero[1] ? &ours.heroes[1] : nullptr},
                                                  c, rng);
+        outsideSwitch += outside;
         if (!ro) {
             ++refused;
             ++refusedBy[size_t(spell)];
+            outsideSwitchRefused += outside;
+            noCellRefused += mass && !outside;
             continue;
         }
+        // Berserk at a mastery past the table (a hero's school level of a hacked map, 0..127): g_berserkRadius[mastery]
+        // reads the exe's data after the table, up to millions (mastery 100: 6007632), and markBerserkAreaEffect GOG
+        // 0x5a4430 loops over (2r + 1)^2 points - about 10^14, hours of the image's time (Diff_Combat_Biased under
+        // H3_FULL spun on it). Only the field's points map to cells: ours clips the loops to the grid (the same cells
+        // in the same order). Past a radius of 2000 (1.6 * 10^7 points) the image's call is not run, as the stands do
+        // for the original's endless loops.
+        if (spell == 0x3b) {
+            std::optional<int32_t> m = int32_t(w.b.field.specialTerrain == h3::combat::kSpecialMagicPlains ? 3 : level);  // Magic Plains: expert
+            const int32_t sd = w.b.currentActiveSide;
+            if (caster != Caster::Creature)
+                m = sd >= 0 && sd <= 1 && w.hasHero[size_t(sd)]
+                        ? h3::adv::SpellExpertise(w.heroes[size_t(sd)], spell, w.b.field.specialTerrain, *c.tables)
+                        : std::nullopt;
+            const std::optional<int32_t> radius = m ? MasteryAt(c.constants->berserkRadius, *m) : std::nullopt;
+            if (radius && *radius > 2000) {
+                ++berserkLoopsNotRun;
+                continue;
+            }
+        }
         const std::vector<uint8_t> snapshot = Snapshot(s);
+        ours.b.view = nullptr;
         ref::CallCdecl<void>(ca::kSrand, seed);
-        ref::CallThis<void>(ca::kCastSpell, Vp(s.cm), spell, hex, int32_t(caster), hex2, level, power);
+        g_imagePointer.clear();
+        {
+            std::vector<std::unique_ptr<human_stand::EntryPatch>> pointer;
+            if (spell == 0x0e) {
+                pointer.push_back(std::make_unique<human_stand::EntryPatch>(
+                    ref::Addr{0x50d7b0, 0}, reinterpret_cast<const void*>(&ImagePointerShow)));
+                pointer.push_back(std::make_unique<human_stand::EntryPatch>(
+                    ref::Addr{0x50d740, 0}, reinterpret_cast<const void*>(&ImagePointerHide)));
+            }
+            ref::CallThis<void>(ca::kCastSpell, Vp(s.cm), spell, hex, int32_t(caster), hex2, level, power);
+        }
         for (int sd = 0; sd < 2; ++sd)
             for (int i = 0; i < kStacksPerSide; ++i) {
                 BattleStack& o = ours.b.stacks[size_t(sd)][size_t(i)];
                 if (o.lastAnimationTime == kNow) o.lastAnimationTime = U32At(s.Stack(sd, i) + 0xfc);
             }
         std::string d = DiffWorld(s, ours, snapshot);
+        if (spell == 0x0e) {
+            if (g_imagePointer != pointerView.calls) {
+                d += "pointer calls [";
+                for (const std::string& v : g_imagePointer) d += v + "; ";
+                d += "] ours [";
+                for (const std::string& v : pointerView.calls) d += v + "; ";
+                d += "] ";
+            }
+            earthquakePointer += int(std::count(g_imagePointer.begin(), g_imagePointer.end(), std::string("show 0")));
+        }
         for (int k = 0; k < 2; ++k)
             if (ReadImageSet(s.cm + kCmEagleEye + 0x10 * k, nil) != ours.b.eagleEye[size_t(k)]) d += "eagle eye ";
         {
@@ -352,7 +462,15 @@ TEST(Diff_CombatAttack_CastSpell) {
     std::printf("  hero casts %d, creature casts %d, artifact casts %d (stacks hurt %d, influenced %d, mana paid %d, "
                 "eagle eye %d, stacks added %d, raised %d, obstacles placed %d), refused %d\n",
                 hero.runs, creature.runs, artifact.runs, hurt, influenced, resisted, learned, added, raised, placed, refused);
-    std::printf("  clone sources surrounded %d, elementals summoned at the gate %d\n", cloneSurrounded, summonAtGate);
+    std::printf("  clone sources surrounded %d, elementals summoned at the gate %d, earthquake showPointer %d, clones of "
+                "a stack of the arrow tower's type (COV-4) %d\n",
+                cloneSurrounded, summonAtGate, earthquakePointer, towerClones);
+    std::printf("  mass spells without a target cell %d, ours refused %d\n", noCellCasts, noCellRefused);
+    CHECK(noCellCasts > 50);
+    CHECK(noCellRefused * 3 < noCellCasts);  // the rest of the refusals: the random heroes past the tables
+    std::printf("  spells outside the switch (DI-Q8-9) %d, ours refused %d\n", outsideSwitch, outsideSwitchRefused);
+    CHECK(outsideSwitch > outsideSwitchRefused);
+    if (berserkLoopsNotRun) std::printf("  Berserk past a radius of 2000 (the image's loop runs for hours): %d not run\n", berserkLoopsNotRun);
     std::string never;
     for (int32_t sp : kSpells)
         if (perSpell[size_t(sp)] == 0) never += " " + Str(sp);
@@ -911,4 +1029,50 @@ TEST(Diff_CombatCreatureCast_PitLord) {
                 "%d\n", runs.runs, hypnotized, raised, hypnoRaised, noCorpse, refused);
     for (const Counter* k : {&runs, &rngs}) CHECK_EQ(k->bad, 0);
     CHECK(raised > 0);
+}
+
+// R-3 (q7-combat): combatManager::turnOffHighlighter(1) GOG 0x477e10 with the highlighted cell emptied (a stack
+// gone from it while the highlighter stayed on): markCreatureEffect(-1, -1) writes m_creatureEffect[-1][-1], the high
+// byte of m_wallFrame[16] (+0x13feb), unless m_armies[-1][-1].m_creatureType (memory before the manager) is the arrow
+// tower's 149 - that read is of the stand's heap here, so such a case is left out. The whole manager is compared.
+TEST(Diff_CombatHighlighterOff_EmptyCell) {
+    AttackStand s;
+    if (!s.ok) SKIP("no game data");
+    const ref::Addr kHighlighterOff = {0x477740, 0};  // thiscall cm::turnOffHighlighter(bool)
+    constexpr int32_t kArmiesOffset = 0x54cc, kArmySize = 0x548, kTypeOffset = 0x34, kTowerType = 149;
+    std::mt19937 r(7310);
+    Counter runs;
+    int tower = 0, written = 0;
+    for (int it = 0; it < test::Cases(400); ++it) {
+        World w;
+        RandomWorld(r, s, w);
+        Battle& b = w.b;
+        std::vector<int32_t> empty;
+        for (int32_t h = 0; h < kHexCount; ++h)
+            if (b.field.cellSide[size_t(h)] < 0 && b.field.cellIndex[size_t(h)] < 0) empty.push_back(h);
+        if (empty.empty()) continue;
+        b.blueHighlight = 1;
+        b.creatureAtMousePos = empty[r() % empty.size()];
+        for (int32_t& f : b.wallFrame) f = r() % 3 == 0 ? int32_t(r()) : int32_t(r() % 3);
+        WriteWorld(s, w);
+        const int32_t before = int32_t(U32At(s.cm + kArmiesOffset - 22 * kArmySize + kTypeOffset));
+        if (before == kTowerType) {
+            ++tower;
+            continue;
+        }
+        World ours = w;
+        if (!TurnOffHighlighter(ours.b)) {
+            runs.Check(false, "ours refused, hex " + Str(b.creatureAtMousePos));
+            continue;
+        }
+        const std::vector<uint8_t> snapshot = Snapshot(s);
+        ref::CallThis<void>(kHighlighterOff, Vp(s.cm), 1);
+        written += s.cm[0x13feb] == 1;
+        runs.Check(DiffWorld(s, ours, snapshot).empty() && s.cm[0x13feb] == 1,
+                   "hex " + Str(b.creatureAtMousePos) + ": " + DiffWorld(s, ours, snapshot));
+    }
+    std::printf("  empty highlighted cells %d (m_wallFrame[16]'s high byte written %d, arrow-tower reads left out %d)\n",
+                runs.runs, written, tower);
+    CHECK(runs.runs > 0);
+    CHECK_EQ(runs.bad, 0);
 }

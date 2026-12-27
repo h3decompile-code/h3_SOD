@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "difftest/call_trap.h"
 #include "difftest/newmap_stand.h"
 #include "h3/adv/garrison.h"
 #include "h3/res/gzip.h"
@@ -54,8 +55,34 @@ void RandomArmy(int32_t types[7], int32_t counts[7], bool full, std::mt19937& r)
 
 struct Counts {
     int adds = 0, added = 0, mergeFailed = 0, swaps = 0, removes = 0, removed = 0, boats = 0, boatsMade = 0;
-    int remoteBoats = 0, refused = 0, foreign = 0;
+    int remoteBoats = 0, refused = 0, foreign = 0, foreignSwaps = 0, foreignSwapsRan = 0;  // QR-Q8-3
+    int netOps = 0, netChanges = 0;  // TH-T1: the map changes sent (CMCHideHero, CMCRecruitHero)
 };
+
+// TH-T1: the map changes as transmitRemoteData GOG 0x5545f0 gets them from sendMapChange (the image's) or our
+// OwnershipContext::sendMapChange: the type and the bytes, a type_point's bits past x, y, z cleared (the image's
+// stack objects).
+constexpr uistand::GogAddr kGogTransmit = 0x5545f0;
+std::vector<std::string> g_imageChanges;
+std::string ChangeLine(const uint8_t* m) {
+    uint32_t size;
+    std::memcpy(&size, m + 12, 4);
+    std::vector<uint8_t> v(m, m + (size < 0x80 ? size : 0x80));
+    int32_t type;
+    std::memcpy(&type, m + 8, 4);
+    if (type == 0x424 && v.size() >= 0x1c) {  // CMCRecruitHero's point
+        v[0x19] &= 0x03;
+        v[0x1b] &= 0x3f;
+    }
+    if (type == 0x421 && v.size() >= 0x18) {  // CMCBuildBoat's point (GF-NETSTUB-4)
+        v[0x15] &= 0x03;
+        v[0x17] &= 0x3f;
+    }
+    std::string out;
+    char b[4];
+    for (uint8_t x : v) std::snprintf(b, sizeof b, "%02x", x), out += b;
+    return out;
+}
 
 }  // namespace
 
@@ -72,6 +99,12 @@ TEST(Diff_AdvGarrisonAndBoats) {
     }
     h3mtest::LoadMapStand& ls = *s.ls;
     uint8_t* g = ls.g;
+    nmtest::Saved<int32_t> network1(nmtest::nm::kNetwork1), network2(nmtest::nm::kNetwork2);
+    calltrap::Traps netTraps;
+    netTraps.Add(kGogTransmit, 2, calltrap::Conv::Callee, [](const calltrap::Call& k) {
+        g_imageChanges.push_back(ChangeLine(reinterpret_cast<const uint8_t*>(uintptr_t(k.ecx))));
+        return 1u;
+    });
 
     NewMapGame game;
     int bad = 0, maps0 = 0;
@@ -105,6 +138,7 @@ TEST(Diff_AdvGarrisonAndBoats) {
             c.townConstants = &s.townConsts;
             c.localPlayer = int32_t(r() % 8);
             *At<int32_t>(nmtest::nm::kCurrentPlayer) = c.localPlayer;
+            const h3::game::HeroLook look{h3::adv::LookInPlay(game, c, &s.levelConsts)};  // (HD+.MapRules: it sees at once)
             *At<uint8_t>(nmtest::nm::kReplaying) = 0;
             std::vector<int32_t> owned;
             for (const PlayerState& p : game.players)
@@ -117,6 +151,20 @@ TEST(Diff_AdvGarrisonAndBoats) {
             int ours = 0;
             bool ran = false;
             const char* what = "";
+            // TH-T1 (a stream of its own): a network game (adventure control and g_remoteOn) on a third of the
+            // garrison operations: the map changes sent are compared.
+            static std::mt19937 netStream(0x5be450);
+            // GF-NETSTUB-4 (a stream of its own): createBoat in a network game on a third of its calls - CMCBuildBoat
+            // with g_netLocalGamePos.
+            static std::mt19937 boatStream(0x4bb250);
+            const bool network = kind < 3 ? netStream() % 3 == 0 : boatStream() % 3 == 0;
+            *At<int32_t>(nmtest::nm::kNetwork1) = network ? 1 : 0;
+            *At<int32_t>(nmtest::nm::kNetwork2) = network ? 1 : 0;
+            g_imageChanges.clear();
+            std::vector<std::string> myChanges;
+            if (network)
+                c.sendMapChange = [&myChanges](const std::vector<uint8_t>& m) { myChanges.push_back(ChangeLine(m.data())); };
+            n.netOps += network;
             if (kind < 3) {
                 if (game.towns.empty() || owned.empty()) continue;
                 // swapHeroes and removeGarrisonHero place a hero for the town's owner: an owned town.
@@ -162,9 +210,17 @@ TEST(Diff_AdvGarrisonAndBoats) {
                     t.visitingHero = a;
                     t.garrisonHero = b;
                     nmtest::WriteTown(g, size_t(ti), t);
-                    const int32_t current = ha.owner;
+                    // QR-Q8-3 (a stream of its own): one swap in three for another player as the current one: the
+                    // visitor is not in its list, findHero's -1 shifts from m_heroes[-1] (the current hero, +0x04).
+                    static std::mt19937 foreignSwap(0x5be512);
+                    int32_t current = ha.owner;
+                    if (foreignSwap() % 3 == 0 && ha.owner >= 0 && ha.owner < kPlayerCount) {
+                        current = (ha.owner + 1 + int32_t(foreignSwap() % 7)) % kPlayerCount;
+                        ++n.foreignSwaps;
+                    }
                     *At<uint32_t>(nmtest::nm::kActivePlayer) = uint32_t(uintptr_t(nmtest::PlayerAt(g, current)));
                     ours = h3::adv::SwapHeroes(game, ti, current, c);
+                    n.foreignSwapsRan += ours == 0 && current != ha.owner;
                     if (ours == 0)
                         ran = Guarded([&] { ref::CallThis<void>(kSwapHeroes, static_cast<void*>(ImageTown(g, ti))); });
                     ++n.swaps;
@@ -212,6 +268,14 @@ TEST(Diff_AdvGarrisonAndBoats) {
                 break;
             }
             if (!where.empty()) break;
+            if (g_imageChanges != myChanges) {
+                where = name + ": op " + std::to_string(op) + " (" + what + ") map changes sent " +
+                        std::to_string(g_imageChanges.size()) + "/" + std::to_string(myChanges.size()) +
+                        (g_imageChanges.empty() ? std::string() : " image " + g_imageChanges[0]) +
+                        (myChanges.empty() ? std::string() : " ours " + myChanges[0]);
+                break;
+            }
+            n.netChanges += int(myChanges.size());
             const std::string d = run.Compare(false);
             if (!d.empty()) where = name + ": op " + std::to_string(op) + " (" + what + "): " + d;
         }
@@ -226,7 +290,12 @@ TEST(Diff_AdvGarrisonAndBoats) {
     CHECK(n.added > 5);
     CHECK(n.mergeFailed > 0);
     CHECK(n.swaps > 5);
+    std::printf("  QR-Q8-3: %d swaps for another player than the visitor's owner (%d run on both sides)\n", n.foreignSwaps,
+                n.foreignSwapsRan);
+    CHECK(n.foreignSwapsRan > 0);
     CHECK(n.removed > 5);
     CHECK(n.boatsMade > 5);
+    std::printf("  TH-T1: %d operations in a network game, %d map changes sent\n", n.netOps, n.netChanges);
+    CHECK(n.netChanges > 5);
     CHECK_EQ(bad, 0);
 }

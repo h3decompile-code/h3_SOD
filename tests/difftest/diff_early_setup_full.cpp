@@ -272,6 +272,10 @@ TEST(Diff_EarlySetup) {
     saved.Save(uint32_t(ref::addr::kLodArray), h3::res::LodSet::kLodCount * ref::addr::kLodStride);
     saved.Save(g::kDesktop, 12);
     saved.Save(g::kResourcePath, 16);  // the new buffer leaks
+    // Detached (the fields zeroed, its buffer kept): the image's assignment would free the buffer a test before left
+    // there (SetPath("") keeps the current directory), and restoring these bytes would put back a freed pointer
+    // whose COW count the next `g_resourcePath + name` bumps inside the heap (the image's heap broken after this test).
+    std::memset(G(g::kResourcePath) + 4, 0, 12);
     saved.Save(g::kDone, 4);
     saved.Save(g::kGame, 4);
     saved.Save(uint32_t(e::kHighScoreMgr), 4);

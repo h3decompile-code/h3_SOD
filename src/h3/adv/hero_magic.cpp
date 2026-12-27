@@ -3,6 +3,7 @@
 #include <cstdlib>
 
 #include "h3/adv/pathfinder.h"
+#include "h3/mod/hdplus.h"
 
 namespace h3::adv {
 
@@ -107,6 +108,11 @@ std::optional<int32_t> SpellExpertise(const game::HeroState& h, int32_t spell, i
 }
 
 std::optional<int32_t> SpellExpertiseWithoutHero(int32_t spell, int32_t terrain, const game::HeroTables& t) {
+    if (mod::HdPlus()) {  // HD+'s HiHook 0x4e52f0 (HD_SOD 0x01089d70): no hero, 2
+        constexpr int32_t kLevelWithoutHero = 2;
+        mod::NoteChange("HD+: a spell's level without a hero");
+        return kLevelWithoutHero;
+    }
     if (spell == kArmageddon) return std::nullopt;  // the Armageddon's Blade test reads the hero's artifacts
     if (spell < 0 || size_t(spell) >= t.spells->size()) return std::nullopt;
     uint32_t covered = 0;
@@ -161,7 +167,8 @@ int32_t NewBoatId(std::vector<map::Boat>& boats) {
     for (size_t i = 0; i < boats.size(); ++i)
         if (!boats[i].active) return int32_t(i);
     if (boats.size() >= 64) return -1;
-    map::Boat b;  // type_obscuring_object::type_obscuring_object
+    // Inlined here: type_obscuring_object::type_obscuring_object GOG 0x4d7470 (its initialize: the next lines)
+    map::Boat b;
     b.x = b.y = b.z = 0xffff;
     b.obscuring = 0;
     b.cellObjectType = 0;
@@ -185,6 +192,7 @@ std::optional<bool> CanSummonBoat(const game::HeroState& h, const map::MapBody& 
     const int32_t plain = SpellSchoolLevel(h, spell.school, -1);
     int32_t terrain = -1;
     if (!NoPosition(h)) {
+        // Inlined here: NewfullMap::zCell GOG 0x408770 (the hero's cell, the packed coordinates sign-extended).
         const map::MapCell* c = CellAt(m, Sx10(h.x), Sx10(h.y), Sx4(h.z));
         if (!c) return std::nullopt;
         const std::optional<int32_t> magic = MagicTerrainType(*c, s, heroes);

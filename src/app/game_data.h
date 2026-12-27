@@ -10,11 +10,13 @@
 #include <array>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
 
 #include "h3/adv/puzzle.h"
+#include "h3/game/town_past.h"
 #include "h3/combat/attack.h"
 #include "h3/combat/battle.h"
 #include "h3/combat/battle_stack.h"
@@ -29,8 +31,9 @@
 
 namespace app {
 
-// The registry and the desktop of earlySetup. The registry is ours (in memory): the game never writes the installed
-// game's registry key; the first run gets the defaults (setGameDefaults).
+// The registry and the desktop of earlySetup. The registry is ours (in memory, h3_game keeps its values in the
+// [Preferences] section of h3_game.ini): the game never writes the installed game's registry key; the first run gets
+// the defaults (setGameDefaults).
 class StartupHost : public h3::game::EarlySetupHost {
 public:
     explicit StartupHost(std::string gameDir) : gameDir_(std::move(gameDir)) {}
@@ -56,7 +59,13 @@ public:
         uint32_t key = 0;
         RegCreateKey("", &key);
         RegSetValueEx(key, name, type, data.data(), uint32_t(data.size()));
+        changed_ = false;
     }
+    // The numbers and the player's name as an ini's keys and values; the values taken from them.
+    std::vector<std::pair<std::string, std::string>> IniValues() const;
+    void PresetIniValues(const std::vector<std::pair<std::string, std::string>>& values);
+    // After the key is closed with a value changed.
+    std::function<void()> written;
 
 private:
     struct Value {
@@ -66,6 +75,7 @@ private:
     };
     std::string gameDir_;
     bool keyExists_ = false;
+    bool changed_ = false;
     std::vector<Value> values_;
 };
 
@@ -74,8 +84,21 @@ struct GameData {
     std::string exePath;
     bool gog = false;     // the exe is the GOG reference (tables through the address map)
     h3::res::ExeImage exe;
+    // QR-F-5 / TH-Q1: the town tables' .data past their rows (a hacked town type 9..127) read from `exe`.
+    std::unique_ptr<h3::game::ScopedTownPastTables> townPast;
     h3::res::ResourceCache cache;
     h3::res::ResourceContext rc;
+    // HD Mod's loose files of the game folder (_HD3_Data\Common; no such folder: empty), used while
+    // Options::Hd::commonFiles is on (h3/res/overlay.h).
+    h3::res::FileOverlay overlay;
+    // Its folders Fix.Cosmetic (Options::Hd::cosmetic) and Rus.Fonts (a Russian game; set before Load).
+    h3::res::FileOverlay cosmeticFiles, russianFonts;
+    bool russian = false;
+    // The HD packs in use (h3/mod/hd_packs.h ActiveHdPacks, the loading order; set before Load) and their loose files.
+    std::vector<std::string> packFolders;
+    h3::res::FileOverlay packFiles;
+    // Those whose archives are opened (HdPackUse::archives).
+    std::vector<std::string> packArchiveFolders;
     h3::game::EarlySetupState early;
     h3::Random rng;  // the CRT rand of earlySetup (the game's RNG takes over at newMap)
 

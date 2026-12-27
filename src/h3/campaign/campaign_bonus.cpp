@@ -2,6 +2,8 @@
 #include "h3/map/player_record.h"
 
 #include "h3/adv/ownership.h"
+#include "h3/map/newmap_tail.h"
+#include "h3/game/hero_level.h"
 #include "h3/game/hero_skills.h"
 #include "h3/game/spells.h"
 
@@ -43,10 +45,16 @@ bool TownArmyAdd(game::TownState& t, int32_t type, int32_t count) {
     return ArmyAdd(t.garrisonTypes, t.garrisonCounts, type, count);
 }
 
-// hero::giveArtifact(art, 0, 0): kNotReproduced for the branches the model leaves out.
+// hero::giveArtifact(art, 0, 0) (map::GiveArtifactToHero: for a player's hero a completed combination's part, or a
+// combination artifact, sets the owner's combination bit; QR-Q8-6): kNotReproduced for the branches the model leaves
+// out.
 int Give(map::NewMapGame& g, game::HeroState& h, const game::HeroArtifact& art, const BonusContext& c) {
     const game::HeroWorld w = map::HeroWorldOf(g, c.rus);
-    return game::GiveArtifact(h, art, *c.tables, w) == game::GiveArtifactResult::NotModelled ? kNotReproduced : 0;
+    map::OwnedArtifactContext oc;
+    oc.tables = c.tables;
+    oc.world = &w;
+    oc.players = &g.players;
+    return map::GiveArtifactToHero(h, art, false, false, oc) != 0 ? kNotReproduced : 0;
 }
 
 }  // namespace
@@ -113,6 +121,53 @@ game::HeroState* CampaignBonusHero(map::NewMapGame& g, int32_t selector, int32_t
 
 namespace {
 
+// GF-CAMP-04: a spell or secondary skill byte outside the hero's arrays reaches the record's other fields and the
+// neighbouring records (game::HeroRecordByte).
+std::optional<uint8_t> ReadHeroByte(const map::NewMapGame& g, const game::HeroState& h, int64_t off) {
+    return game::HeroRecordByte(g.heroes, h, off);
+}
+bool WriteHeroByte(map::NewMapGame& g, const game::HeroState& h, int64_t off, uint8_t v) {
+    return game::SetHeroRecordByte(g.heroes, h, off, v);
+}
+constexpr int64_t kSkillLevels = 0xc9, kSkillOrder = 0xe5, kSkillCount = 0x101, kSpellsLearned = 0x3ea,
+                  kSpellsAvailable = 0x430;
+constexpr int kCountBytes = int(sizeof(int32_t)), kByteBits = 8;
+constexpr int8_t kTopSkillLevel = 3;  // expert
+
+// TCampaignSecondarySkillBonus::apply with the skill outside 0..27 on the record's bytes: getSecondarySkill, then
+// hero::giveSS (m_skillLevel[w], m_skillOrder[w] = m_skillCount + 1, m_skillCount++, the level capped at
+// 3) or the level written, each read and write in the original's order (the arrays may overlap the count).
+int ApplyOddSecondarySkill(map::NewMapGame& g, game::HeroState& h, int32_t skill, int32_t level) {
+    const std::optional<uint8_t> cur = ReadHeroByte(g, h, kSkillLevels + skill);
+    if (!cur) return kNotReproduced;
+    if (int8_t(*cur) > level) return 0;
+    if (int8_t(*cur) != 0) return WriteHeroByte(g, h, kSkillLevels + skill, uint8_t(level)) ? 0 : kNotReproduced;
+    const auto count = [&]() -> std::optional<int32_t> {
+        uint32_t v = 0;
+        for (int k = 0; k < kCountBytes; ++k) {
+            const std::optional<uint8_t> b = ReadHeroByte(g, h, kSkillCount + k);
+            if (!b) return std::nullopt;
+            v |= uint32_t(*b) << (kByteBits * k);
+        }
+        return int32_t(v);
+    };
+    const std::optional<int32_t> n = count();
+    if (!n) return kNotReproduced;
+    if (*n < game::kMaxSecondarySkills) {
+        if (!WriteHeroByte(g, h, kSkillLevels + skill, uint8_t(level))) return kNotReproduced;
+        const std::optional<int32_t> n1 = count();
+        if (!n1 || !WriteHeroByte(g, h, kSkillOrder + skill, uint8_t(*n1 + 1))) return kNotReproduced;
+        const std::optional<int32_t> n2 = count();
+        if (!n2) return kNotReproduced;
+        for (int k = 0; k < kCountBytes; ++k)
+            if (!WriteHeroByte(g, h, kSkillCount + k, uint8_t(uint32_t(*n2 + 1) >> (kByteBits * k)))) return kNotReproduced;
+    }
+    const std::optional<uint8_t> now = ReadHeroByte(g, h, kSkillLevels + skill);
+    if (!now) return kNotReproduced;
+    if (int8_t(*now) > kTopSkillLevel && !WriteHeroByte(g, h, kSkillLevels + skill, kTopSkillLevel)) return kNotReproduced;
+    return 0;
+}
+
 // TCampaignSpellBonus::apply GOG 0x4840a0: the chosen hero learns the spell (hero::addSpell).
 int ApplySpellBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const BonusContext& c) {
     if (!c.tables || player < 0 || player >= map::kPlayerCount) return kNotReproduced;
@@ -120,7 +175,10 @@ int ApplySpellBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const Bo
     game::HeroState* h = CampaignBonusHero(g, b.hero, player, ok);
     if (!ok) return kNotReproduced;
     if (!h) return 0;
-    if (b.value < 0 || b.value >= game::kHeroSpellCount) return kNotReproduced;  // the spell arrays written outside
+    if (b.value < 0 || b.value >= game::kHeroSpellCount)  // hero::addSpell writes both arrays unchecked (GF-CAMP-04)
+        return WriteHeroByte(g, *h, kSpellsLearned + b.value, 1) && WriteHeroByte(g, *h, kSpellsAvailable + b.value, 1)
+                   ? 0
+                   : kNotReproduced;
     game::AddSpell(*h, b.value);
     return 0;
 }
@@ -157,11 +215,19 @@ int ApplyCreatureBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const
     const bool townScenario =
         (c.currentCampaign == 1 && c.currentMap == 0) || (c.currentCampaign == 3 && c.currentMap == 1);
     if (townScenario) {
-        // game::getAlignment: RoE has no base elementals' town; else the creature's town.
-        if (b.value < 0 || size_t(b.value) >= c.tables->creatures->size()) return kNotReproduced;
-        const int32_t faction = g.mapKind == kRoeMap && b.value >= kFirstElemental && b.value <= kLastElemental
-                                    ? -1
-                                    : (*c.tables->creatures)[size_t(b.value)].town;
+        // game::getAlignment: RoE has no base elementals' town; else the creature's town, akCreatureTypeTraits[type]
+        // read unchecked (the bonus's creature is a signed short): past the table the exe's row (game::CreatureRowI32;
+        // unknown memory refused).
+        int32_t faction = -1;
+        if (!(g.mapKind == kRoeMap && b.value >= kFirstElemental && b.value <= kLastElemental)) {
+            if (b.value >= 0 && size_t(b.value) < c.tables->creatures->size()) {
+                faction = (*c.tables->creatures)[size_t(b.value)].town;
+            } else {
+                const std::optional<int32_t> rowTown = game::CreatureRowI32(*c.tables, b.value, 0);
+                if (!rowTown) return kNotReproduced;
+                faction = *rowTown;
+            }
+        }
         for (int i = 0; i < towns.count; ++i) {
             game::TownState* t = town(i);
             if (!t) return kNotReproduced;
@@ -235,6 +301,10 @@ int ApplyArtifactBonus(map::NewMapGame& g, const Bonus& b, int32_t player, const
     game::HeroState* h = CampaignBonusHero(g, b.hero, player, ok);
     if (!ok) return kNotReproduced;
     if (!h) return 0;
+    // giveArtifact over an id outside the artifact table (the bonus's short: -1, 144..32767, negative) reads
+    // g_artifactTraits and the combination tables past their ends: not modelled (game::GiveArtifact indexes the
+    // table).
+    if (b.value < 0 || size_t(b.value) >= c.tables->artifacts->size()) return kNotReproduced;
     game::HeroArtifact art;
     art.id = b.value;
     art.extra = -1;
@@ -265,7 +335,7 @@ int ApplySecondarySkillBonus(map::NewMapGame& g, const Bonus& b, int32_t player,
     game::HeroState* h = CampaignBonusHero(g, b.hero, player, ok);
     if (!ok) return kNotReproduced;
     if (!h) return 0;
-    if (b.value < 0 || b.value >= game::kSecondarySkillCount) return kNotReproduced;  // the skill read outside
+    if (b.value < 0 || b.value >= game::kSecondarySkillCount) return ApplyOddSecondarySkill(g, *h, b.value, b.amount);
     if (h->secSkill[b.value] > b.amount) return 0;
     if (h->secSkill[b.value] == 0)
         game::LearnSecondarySkill(*h, b.value, b.amount);

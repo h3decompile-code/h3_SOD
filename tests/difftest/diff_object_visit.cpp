@@ -8,9 +8,13 @@
 // too (its port is tested by Diff_AiValueOfEvent); the screen calls are no-op thunks. After each visit the dialogs,
 // the visit flags, the hero context and the whole game state (MapRun::Compare) are compared. Diff_AiMoveVisits runs
 // philAI's moveHero (ai_move_stand.h) with doAIEvent's dispatchEvent for real on both sides for the ported types.
+// Case generators that outlive a call (function-level statics in the helpers below) are test::Stream / test::Tick:
+// they restart in every test and every item (map, case) from seed = f(base, test name, item index) (tests/test.h),
+// so a test's cases do not depend on the test order or on the suite runner's split, and a case reruns alone.
 #include <windows.h>
 #include <intrin.h>
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <functional>
@@ -24,16 +28,35 @@
 #include <string>
 #include <vector>
 
+#include "difftest/net_stub_host.h"
 #include "difftest/ai_move_stand.h"
 #include "difftest/blank_text.h"
+#include "difftest/call_trap.h"
+#include "difftest/combat_stand.h"
+#include "difftest/coverage.h"
 #include "difftest/e2e_human.h"
+#include "difftest/human_battle_stand.h"
 #include "difftest/e2e_stand.h"
+#include "difftest/hd_army_bias.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_marks.h"
+#include "difftest/hd_options.h"
+#endif
 #include "difftest/puzzle_stand.h"
+#include "difftest/reload_both.h"
 #include "difftest/throw_catch.h"
 #include "difftest/ui_stand.h"
+#include "difftest/visit_targets.h"
+#include "difftest/rng_trace.h"
+#include "difftest/rmg_maps.h"
+#include "h3/map/game_memory.h"
+#include "h3/mod/sodsp_movement.h"
+#include "h3/mod/options.h"
 #include "h3/adv/garrison.h"
 #include "h3/adv/object_visit.h"
 #include "h3/game/victory.h"
+#include "h3/adv/hero_context.h"
+#include "h3/net/net_game.h"
 #include "h3/net/net_combat.h"
 #include "h3/adv/ai_end_turn.h"
 #include "h3/adv/ai_turn.h"
@@ -45,9 +68,11 @@
 #include "h3/play/headless.h"
 #include "h3/play/human_turn.h"
 #include "h3/map/overlaid_player.h"
+#include "h3/map/player_record.h"
 #include "h3/play/next_player.h"
 #include "h3/play/turn_worlds.h"
 #include "h3/town/town_services.h"
+#include "h3/ui/layout.h"
 #include "test.h"
 
 using namespace aiturn;
@@ -67,6 +92,7 @@ constexpr ref::Addr kArtEventText = {0x696a7c, 0};      // const char*[144]
 constexpr ref::Addr kSignText = {0x696cc4, 0};          // const char*[25]
 constexpr ref::Addr kBvResMsg = {0x415fc0, 0};          // thiscall advManager::bvResMsg(text, resource, amount)
 constexpr ref::Addr kLaunchSample = {0x59a890, 0};      // fastcall launchSample(name, -1, 3)
+constexpr ref::Addr kLoadPlaySample = {0x59a770, 0};    // fastcall loadPlaySample(name) -> SAMPLE2
 constexpr ref::Addr kSkillTraits = {0x67dcf0, 0};       // TSSkillTraits* (0x10 each: the name first)
 constexpr ref::Addr kWarFactoryValue = {0x525600, 0};   // fastcall valueOfWarFactory(hero*, engine, moveCost)
 constexpr ref::Addr kPiecesRemoved = {0x697738, 0};     // bitset<48> g_puzzlePiecesRemoved
@@ -142,8 +168,76 @@ uint8_t* g_windowManager = nullptr;
 // The answer of the image's next normalDialog when set (the end turn's question: the script's), else the stream's.
 int32_t g_forcedAnswer = -1;
 
+#ifdef H3_HD_STAND
+// Block B0 part 2 (HD.UI.AdvMgr.SkipMapMsgs): HD.TE's status line. Its FUN_010b1fe0 (cdecl text, type, value, ms) is
+// taken and recorded as ours records Visit::MapMessage's line (h3::adv::HdStatusRecord): the text, the type and value,
+// HD's two type_dialog_icon records (pointers at HD_SOD +0x119d54 / +0x119d4c: resource, qualifier; the first one's
+// frame when it is not type_dialog_icon::set's own, its sprite and caption at type 1000).
+namespace hdline {
+constexpr uint32_t kStatusRva = 0xb1fe0, kDialogHookRva = 0xb3080, kIcon0Rva = 0x119d54, kIcon1Rva = 0x119d4c;
+constexpr ref::Addr kIconSet = {0x4f5540, 0};  // thiscall type_dialog_icon::set(resource, qualifier)
+uint8_t* Module() { return reinterpret_cast<uint8_t*>(GetModuleHandleA("HD_SOD.dll")); }
+bool On() {
+    static int32_t* var = hdopt::HdVariable(hdopt::kSkipMapMsgs);
+    return var && *var != 0;
+}
+int32_t Get32(const uint8_t* p) {
+    int32_t v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+const char* Str(const uint8_t* record, uint32_t at) {
+    const char* p = *reinterpret_cast<const char* const*>(record + at);
+    return p ? p : "";
+}
+void __cdecl Status(const char* text, int32_t type, int32_t value, int32_t) {
+    uint8_t* m = Module();
+    const uint8_t* a = *reinterpret_cast<uint8_t* const*>(m + kIcon0Rva);
+    const uint8_t* b = *reinterpret_cast<uint8_t* const*>(m + kIcon1Rva);
+    const int32_t res = Get32(a), q = Get32(a + 4), frame = Get32(a + 0x28);
+    std::string sprite, caption;
+    int32_t frameRec = h3::adv::kHdNoFrame;
+    if (res == 1000) {
+        sprite = Str(a, 0xc);
+        caption = Str(a, 0x1c);
+        frameRec = frame;
+    } else if (res != -1) {
+        alignas(4) uint8_t scratch[0x40] = {};
+        ref::CallThis<void>(kIconSet, scratch, res, q);
+        if (Get32(scratch + 0x28) != frame) frameRec = frame;
+    }
+    EndGameDialog d;
+    d.text = std::string(text ? text : "") + '\x01' + sprite + '\x01' + caption;
+    d.args = {h3::adv::kHdStatusRecord, type, value, res, q, Get32(b), Get32(b + 4), frameRec, 0, 0, 0};
+    g_image.dialogs.push_back(d);
+}
+// type_dialog_icon::set (HD's calls and the scratch one) measures its caption with the game's fonts, which the visit
+// stand never loads: where g_tinyFont .. g_bigFont (ENG 0x698a54..0x698a60) are null, a zeroed font (no widths) stands
+// in. Only the icon's resource, qualifier and frame are recorded, never the caption's lines.
+void BlankFonts() {
+    alignas(16) static uint8_t blank[0x4000] = {};
+    for (uint32_t a = 0x698a54; a <= 0x698a60; a += 4)
+        if (*reinterpret_cast<uint32_t*>(uintptr_t(a)) == 0) *reinterpret_cast<uint32_t*>(uintptr_t(a)) = uint32_t(uintptr_t(blank));
+    // The skill level names set's secondary skill caption reads (ENG 0x6a75d8, three char*): empty where unloaded.
+    for (uint32_t a = 0x6a75d8; a < 0x6a75d8 + 12; a += 4)
+        if (*reinterpret_cast<uint32_t*>(uintptr_t(a)) == 0) *reinterpret_cast<uint32_t*>(uintptr_t(a)) = uint32_t(uintptr_t(""));
+}
+// normalDialog's HiHook handler (stdcall: its hook, then the 12 arguments); the hook is read only when it passes on.
+bool TakeDialog(const char* text, int type, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10, int a11,
+                int a12) {
+    if (type != 1 || a11 != -1 || a12 != -770 || !On()) return false;
+    using Handler = void(__stdcall*)(void*, const char*, int, int, int, int, int, int, int, int, int, int, int);
+    reinterpret_cast<Handler>(Module() + kDialogHookRva)(nullptr, text, type, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
+    return true;
+}
+}  // namespace hdline
+#endif
+
 void __fastcall ImgDialog(const char* text, int type, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10,
                           int a11, int a12) {
+#ifdef H3_HD_STAND
+    if (hdline::TakeDialog(text, type, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)) return;
+#endif
     EndGameDialog d;
     d.text = text ? text : "";
     d.args = {type, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12};
@@ -153,13 +247,55 @@ void __fastcall ImgDialog(const char* text, int type, int a3, int a4, int a5, in
     nmtest::Put32(g_windowManager + 0x38, uint32_t(answer));
 }
 int32_t __fastcall ImgAiValue(void*, void*, uint32_t) { return g_image.Value(); }
+// ADV-T08: dispatchEvent's screen calls (and doEventStables' / doEventWateringHole's updateHeroLocators) at their
+// call sites, recorded as the visits record them (h3/adv/object_visit_impl.h kScreen*; ours through
+// VisitWorld::screen). The functions' other callers keep the stand's no-op entries.
+void ImgScreenRecord(std::array<int32_t, 11> args) {
+    EndGameDialog d;
+    d.args = args;
+    g_image.dialogs.push_back(d);
+}
+void __fastcall ImgSetPointer(void*, void*, int frame, int set) { ImgScreenRecord({-130, frame, set}); }
+void __fastcall ImgShowPointer(void*, void*, int force) { ImgScreenRecord({-131, force}); }
+void __fastcall ImgCompleteDraw(void*, void*, int force) { ImgScreenRecord({-132, force}); }
+void __fastcall ImgUpdateScreen(void*, void*, int a, int b) { ImgScreenRecord({-133, a, b}); }
+void __fastcall ImgUpdateRadar(const uint8_t* adv, void*, int a, int b, int c, int d, int e) {
+    uint32_t o;  // m_radarOrigin (+0xe4): x, y and z fields
+    std::memcpy(&o, adv + 0xe4, 4);
+    ImgScreenRecord({-134, a, b, c, d, e, int32_t(o & 0x3ff), int32_t((o >> 16) & 0x3ff), int32_t((o >> 26) & 0xf)});
+}
+void __fastcall ImgDelayTil(uint32_t time, void*) { ImgScreenRecord({-135, int32_t(time)}); }  // GameTime::get is 0
+void __fastcall ImgHeroLocators(void*, void*, int a, int b, int c) { ImgScreenRecord({-136, a, b, c}); }
+void __fastcall ImgBottomView(void*, void*, int a, int b, int c) { ImgScreenRecord({-137, a, b, c}); }
+void __fastcall ImgHeroLocator(void*, void*, int a, int b, int c) { ImgScreenRecord({-138, a, b, c}); }
+// doCombat's end of a human-side battle in a computer's turn: game::turnOnAIMusic (startAITheme's random(1, 3), GOG
+// 0x50b230 fastcall, on the image's generator; the MP3 not played) and showComputerScreen (recorded as -118; ours
+// through VisitWorld::combatEnd).
+void __fastcall ImgTurnOnAiMusic(void*, void*) {
+    constexpr ref::Addr kRange = {0x50c7c0, 0x50b0f0};  // Random::Range (fastcall min, max); GOG 0x50b230
+    ref::CallFast<int32_t>(kRange, 1, 3);
+}
+void __fastcall ImgComputerScreen(void*, void*) { ImgScreenRecord({-118}); }
+// Every CALL rel32 to target within func's [0, size) outside the skipped [from, to) ranges redirected to thunk.
+void AddCallSites(Patches& p, ref::Addr func, uint32_t size, ref::Addr target, const void* thunk,
+                  std::initializer_list<std::pair<uint32_t, uint32_t>> skip = {}) {
+    const uint32_t f = uint32_t(func), t = uint32_t(target);
+    const uint8_t* code = At<uint8_t>(func);
+    for (uint32_t off = 0; off + 5 <= size; ++off) {
+        bool skipped = false;
+        for (const auto& [from, to] : skip) skipped |= off >= from && off < to;
+        if (skipped || cov::Byte(f + off) != 0xE8) continue;
+        int32_t rel;
+        std::memcpy(&rel, code + off + 1, 4);
+        if (f + off + 5 + uint32_t(rel) == t) p.Add(func, target, off, off + 5, thunk);
+    }
+}
 void __fastcall ImgBvResMsg(void*, void*, const char* text, int resource, int amount) {
     EndGameDialog d;
     d.text = text ? text : "";
     d.args = {-100, resource, amount, 0, 0, 0, 0, 0, 0, 0, 0};
     g_image.dialogs.push_back(d);
 }
-int __fastcall ImgLaunchSample(const char*, int, int) { return 0; }
 int32_t __fastcall ImgWarFactoryValue(void*, int32_t, int32_t) { return g_image.Value(); }
 void __fastcall ImgExtendedDialog(const char* text, const uint32_t* rewards, int x, int y, int flag) {
     EndGameDialog d;
@@ -297,6 +433,7 @@ struct PendingBattle {
     bool retreated = false, surrendered = false;
 };
 PendingBattle g_battle;
+int g_arrangeArms[3] = {};  // AI-6: battles with a computer attacker / a computer defender of higher Tactics / a human defender
 int g_imageBattles = 0;
 struct SetupArgs {
     int32_t left = -1, rightPlayer = -1, rightTown = -1, rightHero = -1, seed = 0, alternate = 0;
@@ -365,6 +502,9 @@ int __fastcall ImgCallManager(void*, void*, void*) {
     if (!g_battle.set) {  // ours did not fight: the image's record shows it; the visiting hero's side loses
         nmtest::Put32(cm + 0x13d48, 1);
         nmtest::Put32(cm + 0x13d4c, 0);
+        // A plain loss: without these the image reads whatever retreat or surrender an earlier test's battle left.
+        *At<uint8_t>(hb::kRetreated) = 0;
+        *At<uint8_t>(hb::kSurrendered) = 0;
         return 0;
     }
     if (g_battle.left >= 0) nmtest::WriteHero(nmtest::HeroAt(g_moveImage, g_battle.left), g_battle.leftState);
@@ -443,6 +583,11 @@ constexpr uint32_t kRemoteOnRead = 0xec1;             // doCombat + 0xec1: mov e
 constexpr ref::Addr kDispatchEventNet = {0x4a8160, 0}, kLithOneWay = {0x4a7ea0, 0}, kLithTwoWay = {0x4a8000, 0};
 constexpr ref::Addr kGetNetMsgHandler = {0x553ba0, 0}, kDPlay = {0x69d858, 0};
 constexpr uint32_t kDispatchTransmit1 = 0x159c, kDispatchTransmit2 = 0x1f71, kDispatchHandlerCall = 0xda8;
+// ADV-F01 / F03: eraseObj's sendMapChange call (GOG 0x4aad7a, the CMCEraseObject) and the Cover of Darkness'
+// transmitRemoteData (GOG 0x4a1538) with its g_remoteOn read (GOG 0x4a14ea).
+constexpr ref::Addr kEraseObj = {0x4aa820, 0}, kSendMapChange = {0x481cb0, 0}, kCoverOfDarkness = {0x4a1120, 0};
+constexpr uint32_t kEraseSendCall = 0x1ca, kCoverTransmit = 0x88, kCoverRemoteOnRead = 0x3a;
+constexpr int32_t kRsEraseObject = 0x422;
 uint32_t g_fakeDPlay = 0x10;  // g_dPlay's stand-in: only tested for NULL and handed to the patched call
 std::vector<std::string> g_image, g_ours;             // the network calls of a visit
 struct Remote {
@@ -519,12 +664,50 @@ void __fastcall ImgWaitForLevels(uint8_t* dlg, void*, int32_t owner) {
     nmtest::Put32(dlg + 0x78, uint32_t(owner));
     dlg[0x8c] = g_droppedAt < g_dropped.size() ? g_dropped[g_droppedAt++] : 0;
 }
+int g_eraseChanges = 0, g_coverSends = 0;  // ADV-F01 / F03: the image's records (reached cases)
 int __fastcall ImgTransmit(const uint8_t* msg, int32_t toWho, int32_t compress, int32_t guaranteed) {
+    if (h3mtest::U32At(msg + 8) == 0x3feu) ++g_coverSends;
     g_image.push_back("transmit to " + std::to_string(toWho) + " " + std::to_string(compress & 0xff) +
                       std::to_string(guaranteed & 0xff) + " " + Hex(msg, h3mtest::U32At(msg + 0xc)));
     return 1;
 }
 void __fastcall ImgNoDtor(void*, void*) {}
+// A change with the bytes its constructor leaves to the stack masked, on both sides (the image's reach the peer as
+// they are; ours are 0, or the sign of a negative signed char): CMCClaimMine's and CMCClaimTown's three bytes after
+// the signed-char mine / town (+0x15..+0x17), and the type_point bit fields of CMCBuildBoat (+0x14) and CMCDeadHero
+// (+0x18): x in 10 bits of 16, y in 10 and z in 4 bits of the next 16.
+std::string ChangeHex(const uint8_t* msg, size_t size) {
+    std::vector<uint8_t> m(msg, msg + size);
+    const uint32_t type = m.size() >= 0xc ? h3mtest::U32At(m.data() + 8) : 0;
+    if ((type == 0x41c || type == 0x41d) && m.size() >= 0x18) m[0x15] = m[0x16] = m[0x17] = 0;
+    const size_t point = type == 0x421 ? 0x14 : type == 0x423 ? 0x18 : 0;
+    if (point && m.size() >= point + 4) {
+        m[point + 1] &= 0x03;
+        m[point + 3] &= 0x3f;
+    }
+    return Hex(m.data(), m.size());
+}
+std::string ImageChangeHex(const uint8_t* msg) { return ChangeHex(msg, h3mtest::U32At(msg + 0xc)); }
+// L2B-A01: CTurnDurationPause inlined in doCombat: g_turnDuration.pause() at its entry (GOG 0x4ad4ac) and resume() at
+// its two returns (GOG 0x4ad63f, 0x4ae942), recorded with the network calls (ours: VisitWorld::turnPause/turnResume).
+constexpr ref::Addr kTurnPause = {0x558170, 0}, kTurnResume = {0x558190, 0};  // thiscall CTurnDuration::pause/resume
+void __fastcall ImgTurnPause(void*, void*) { g_image.push_back("turn pause"); }
+void __fastcall ImgTurnResume(void*, void*) { g_image.push_back("turn resume"); }
+// sendMapChange(change) (ecx; its gate - adventure control and g_remoteOn - is the host's on our side): the change.
+void __fastcall ImgSendMapChange(const uint8_t* msg) {
+    ++g_eraseChanges;
+    g_image.push_back("mapchange " + ImageChangeHex(msg));
+}
+// ADV-G11: every other sendMapChange of the image (the mines' and dwellings' claims, the shipyard's CMCBuildBoat, the
+// pickups, the monsters, the border guards, ...): trapped at its entry (its gate - adventure control and g_remoteOn -
+// skipped as the host's), recorded the same way. Ours records every change through OwnContext::sendMapChange.
+int g_otherChanges = 0;
+uint32_t TrapSendMapChange(const calltrap::Call& c) {
+    const uint8_t* msg = reinterpret_cast<const uint8_t*>(uintptr_t(c.ecx));
+    ++g_otherChanges;
+    g_image.push_back("mapchange " + ImageChangeHex(msg));
+    return 0;
+}
 // The Hut of the Magi's handler: a stand-in whose m_inPopup (+4) the visit clears; recorded.
 std::array<uint8_t, 0x10> g_fakeHandler{};
 uint8_t* __fastcall ImgGetNetMsgHandler(void*) {
@@ -543,6 +726,10 @@ void AddPatches(Patches& p) {
     p.Add(hb::kDoCombat, kLevelPickCtor, 0, hb::kSize, reinterpret_cast<const void*>(&ImgLevelPickCtor));
     p.Add(hb::kDoCombat, kWaitForLevels, 0, hb::kSize, reinterpret_cast<const void*>(&ImgWaitForLevels));
     p.Add(hb::kDoCombat, kTransmit, 0, hb::kSize, reinterpret_cast<const void*>(&ImgTransmit));
+    p.Add(hb::kDoCombat, kTurnPause, 0, hb::kSize, reinterpret_cast<const void*>(&ImgTurnPause));
+    // A call patch takes the first call in its range: the two returns' resume (doCombat +0x1cf and +0x14d2) one each.
+    p.Add(hb::kDoCombat, kTurnResume, 0, 0x1d4, reinterpret_cast<const void*>(&ImgTurnResume));
+    p.Add(hb::kDoCombat, kTurnResume, 0x1d4, hb::kSize, reinterpret_cast<const void*>(&ImgTurnResume));
     // The visits' CSetVisibilityMsg (branch coverage round 18): dispatchEvent's two transmits (the Observatory and
     // the Pillar of Fire share one; a subterranean gate's exit hero) and the monoliths' (one each), and the Hut of the
     // Magi's CDPlay::getNetMsgHandler.
@@ -552,6 +739,13 @@ void AddPatches(Patches& p) {
     p.Add(kLithTwoWay, kTransmit, 0, 0x155, reinterpret_cast<const void*>(&ImgTransmit));
     p.Add(kDispatchEventNet, kGetNetMsgHandler, kDispatchHandlerCall, kDispatchHandlerCall + 5,
           reinterpret_cast<const void*>(&ImgGetNetMsgHandler));
+    p.Add(kEraseObj, kSendMapChange, kEraseSendCall, kEraseSendCall + 5, reinterpret_cast<const void*>(&ImgSendMapChange));
+    // L1-10: doEventPrison's CMCRecruitHero (ENG 0x4a3b20, 0x376 bytes).
+    p.Add(ref::Addr{0x4a3b20, 0}, kSendMapChange, 0, 0x376, reinterpret_cast<const void*>(&ImgSendMapChange));
+    // hero::placeInMap's CMCRecruitHero (GOG 0x4d7900, ENG 0x4d7b70, 0x11b bytes): a hero hired in a tavern or a town
+    // (ours: adv::PlaceHeroInPlay's SendRecruitHero, recorded by the same 0x424 filter).
+    p.Add(ref::Addr{0x4d7b70, 0}, kSendMapChange, 0, 0x11b, reinterpret_cast<const void*>(&ImgSendMapChange));
+    p.Add(kCoverOfDarkness, kTransmit, kCoverTransmit, kCoverTransmit + 5, reinterpret_cast<const void*>(&ImgTransmit));
 }
 // An absolute operand (g_remoteOn, g_dPlay) of the instruction at `at` (1 or 2 bytes in) pointed at `to`; nullptr
 // when the instruction does not read `from` there.
@@ -571,7 +765,8 @@ std::unique_ptr<uistand::BytePatch> PatchOperand(uint32_t at, uint32_t from, con
 std::vector<std::unique_ptr<uistand::BytePatch>> PatchVisitNetReads() {
     std::vector<std::unique_ptr<uistand::BytePatch>> v;
     const uint32_t d = uint32_t(kDispatchEventNet), one = uint32_t(kLithOneWay), two = uint32_t(kLithTwoWay);
-    for (uint32_t at : {d + 0xd7d, d + 0x14d5, d + 0x1555, d + 0x1f2a, one + 0x88, two + 0x8b})
+    const uint32_t cover = uint32_t(kCoverOfDarkness) + kCoverRemoteOnRead;
+    for (uint32_t at : {d + 0xd7d, d + 0x14d5, d + 0x1555, d + 0x1f2a, one + 0x88, two + 0x8b, cover})
         v.push_back(PatchOperand(at, uint32_t(hb::kRemoteOn), &g_remoteOnRead));
     for (uint32_t at : {d + 0xd86, d + 0xda2}) v.push_back(PatchOperand(at, uint32_t(kDPlay), &g_fakeDPlay));
     for (const auto& b : v)
@@ -594,8 +789,10 @@ __declspec(noinline) void __fastcall C29HeroLocator(void*, void*, int, int, int)
 #pragma optimize("", on)
 
 // Only the operand is replaced: the opcode byte starts a basic block, which a coverage run (H3_COVERAGE) arms.
-std::unique_ptr<uistand::BytePatch> PatchRemoteOnRead() {
-    const uint32_t at = uint32_t(hb::kDoCombat) + kRemoteOnRead;
+// kRemoteOnRead, or the end's read before showComputerScreen (+0x144e, GOG 0x4ae8be: mov eax, [g_remoteOn]).
+constexpr uint32_t kRemoteOnEndRead = 0x144e;
+std::unique_ptr<uistand::BytePatch> PatchRemoteOnRead(uint32_t offset = kRemoteOnRead) {
+    const uint32_t at = uint32_t(hb::kDoCombat) + offset;
     const uint8_t* b = reinterpret_cast<const uint8_t*>(uintptr_t(at));
     if (h3mtest::U32At(b + 1) != uint32_t(hb::kRemoteOn)) return nullptr;
     std::vector<uint8_t> bytes(4);
@@ -704,6 +901,15 @@ struct Ours {
         nb.sendVisibility = [](uint32_t point, int32_t player, int32_t range) {
             uint8_t m[0x20] = {};
             const int32_t head[5] = {-1, 0, 0x3fd, 0x20, 0};
+            std::memcpy(m, head, 20);
+            std::memcpy(m + 0x14, &point, 4);
+            std::memcpy(m + 0x18, &player, 4);
+            std::memcpy(m + 0x1c, &range, 4);
+            g_ours.push_back("transmit to 127 01 " + Hex(m, 0x20));
+        };
+        nb.sendResetVisibility = [](uint32_t point, int32_t player, int32_t range) {
+            uint8_t m[0x20] = {};
+            const int32_t head[5] = {-1, 0, 0x3fe, 0x20, 0};
             std::memcpy(m, head, 20);
             std::memcpy(m + 0x14, &point, 4);
             std::memcpy(m + 0x18, &player, 4);
@@ -970,12 +1176,22 @@ void __fastcall ImgViewPuzzle(void* adv, void*) {
     const int32_t puzzle = local >= 0 ? h3mtest::I32At(g_moveImage + ov::kTownTypes + 4 * uint32_t(local)) : -1;
     uint64_t removed = 0;
     std::memcpy(&removed, At<uint8_t>(ov::kPiecesRemoved), 6);
+    ImageLoadPlaySample("Obelisk.wav");  // viewPuzzle's loadPlaySample before the window
     g_image.dialogs.push_back(PuzzleRecord(puzzle, removed, int8_t(g_moveImage[ov::kObeliskCount]) > 0));
     // With obelisks: game::getPuzzleOrigin (its sRand and two sRandom) for the board's terrain.
     // (type_point is returned through a hidden pointer.)
     if (int8_t(g_moveImage[ov::kObeliskCount]) > 0) {
         uint32_t origin = 0;
         ref::CallThis<void*>(ref::Addr{0x4ce730, 0}, game, static_cast<void*>(&origin));
+    }
+    // Its end outside the world view (GOG 0x41aad5): setEnvironmentOrigin(getMapCenter(), 1).
+    if (*At<int32_t>(ref::Addr{0x6aaca4, 0}) == 0) {
+        const uint32_t view = h3mtest::U32At(static_cast<const uint8_t*>(adv) + 0xe4);  // m_radarOrigin
+        const h3::ui::ScreenLayout& l = h3::ui::Layout();
+        aiturn::ImgEnvironment(adv, nullptr,
+                               h3::adv::MakePoint(h3::adv::PointX(view) + l.viewCX, h3::adv::PointY(view) + l.viewCY,
+                                                  h3::adv::PointZ(view)),
+                               1);
     }
 }
 
@@ -1007,6 +1223,7 @@ uint8_t g_arrow[0x40], g_screen[0x40];
 bool g_arrowSet = false, g_screenSet = false;
 void* __fastcall Ctor(void* self, void*, int32_t puzzle) {
     ++g_windows;
+    aiturn::g_puzzleFizzles = true;
     g_image.dialogs.push_back(PuzzleRecord(puzzle, Removed(), int8_t(g_moveImage[ov::kObeliskCount]) > 0));
     uint8_t* adv = ImageAdv();
     g_arrowSet = h3mtest::U32At(adv + 0xb0) == 0;
@@ -1016,6 +1233,7 @@ void* __fastcall Ctor(void* self, void*, int32_t puzzle) {
     return self;
 }
 void __fastcall Dtor(void*, void*) {
+    aiturn::g_puzzleFizzles = false;
     if (g_arrowSet) nmtest::Put32(ImageAdv() + 0xb0, 0);
     if (g_screenSet) nmtest::Put32(g_windowManager + 0x40, 0);
     g_arrowSet = g_screenSet = false;
@@ -1072,7 +1290,10 @@ public:
         dialogs_.push_back(UniversityRecord(hero, university));
         return 0;
     }
-    int Puzzle(int32_t puzzle, uint64_t removed, bool obelisks) override {
+    int Puzzle(int32_t puzzle, uint64_t removed, bool obelisks, const std::function<void()>& opened,
+               const std::function<uint32_t()>& board) override {
+        if (opened) opened();
+        if (obelisks && board) board();
         dialogs_.push_back(PuzzleRecord(puzzle, removed & 0xffffffffffffull, obelisks));
         return 0;
     }
@@ -1116,7 +1337,7 @@ std::string UnshowableDialog(const std::vector<EndGameDialog>& ours) {
     using h3::adv::RecordedDialog;
     for (size_t i = 0; i < ours.size(); ++i) {
         const EndGameDialog& d = ours[i];
-        if (d.args[0] < -103 && d.args[0] >= -120) continue;
+        if (d.args[0] < -103 && d.args[0] >= -121) continue;  // -121: a battle's results window (human_battle_stand.cpp)
         const RecordedDialog kind = h3::adv::ClassifyRecordedDialog(d.args);
         std::string message;
         std::vector<std::pair<int32_t, int32_t>> rewards;
@@ -1138,8 +1359,9 @@ std::string CompareDialogs(const std::vector<EndGameDialog>& theirs, const std::
             size_t k = 0;
             while (k < a.size() && k < b.size() && a[k] == b[k]) ++k;
             const size_t from = k > 20 ? k - 20 : 0;
-            return "dialog " + std::to_string(i) + " text at " + std::to_string(k) + ": \"" + a.substr(from, 60) +
-                   "\" / \"" + b.substr(from, 60) + "\"";
+            return "dialog " + std::to_string(i) + " of " + std::to_string(theirs.size()) + "/" + std::to_string(ours.size()) +
+                   " text at " + std::to_string(k) + ": \"" + a.substr(from, 60) + "\" / \"" + b.substr(from, 60) + "\"; " +
+                   DialogText(theirs[i]) + " / " + DialogText(ours[i]);
         }
         return "dialog " + std::to_string(i) + ": " + (i < theirs.size() ? DialogText(theirs[i]) : "(none)") + " / " +
                (i < ours.size() ? DialogText(ours[i]) : "(none)");
@@ -1164,6 +1386,9 @@ void WriteVisits(uint8_t* g, const h3::adv::VisitState& v) {
         nmtest::Put32(e + 0x39, q.puzzleGuess);
     }
     std::memcpy(At<uint8_t>(ov::kPiecesRemoved), &v.puzzleRemoved, 6);
+#ifdef H3_HD_STAND
+    hdmarks::Give(v.universities);
+#endif
 }
 std::string CompareVisits(uint8_t* g, const h3::adv::VisitState& v) {
     if (std::memcmp(g + ov::kInfoFlags, v.infoFlags.data(), 32) != 0) return "info flags";
@@ -1183,6 +1408,9 @@ std::string CompareVisits(uint8_t* g, const h3::adv::VisitState& v) {
     uint64_t removed = 0;
     std::memcpy(&removed, At<uint8_t>(ov::kPiecesRemoved), 6);
     if (removed != (v.puzzleRemoved & 0xffffffffffffull)) return "g_puzzlePiecesRemoved";
+#ifdef H3_HD_STAND
+    return hdmarks::Compare(v.universities);
+#endif
     return {};
 }
 void ReadVisits(uint8_t* g, h3::adv::VisitState& v) {
@@ -1240,6 +1468,12 @@ struct VisitStand {
     // mouse; scripted: aiValueOfEvent and valueOfWarFactory answer from the scripted stream too.
     static void AddPatches(Patches& patches, bool scripted) {
         patches.Entry(ov::kNormalDialog, reinterpret_cast<const void*>(&ImgDialog));
+#ifdef H3_HD_STAND
+        if (uint8_t* m = hdline::Module()) {
+            patches.Entry(m + hdline::kStatusRva, reinterpret_cast<const void*>(&hdline::Status));
+            hdline::BlankFonts();
+        }
+#endif
         if (scripted) {
             patches.Entry(ov::kAiValue, reinterpret_cast<const void*>(&ImgAiValue));
             patches.Entry(ov::kWarFactoryValue, reinterpret_cast<const void*>(&ImgWarFactoryValue));
@@ -1253,7 +1487,8 @@ struct VisitStand {
         patches.Add(ref::Addr{0x4e32e0, 0}, kCheckEndGame, 0, 0x339, reinterpret_cast<const void*>(&ImageEndGame));
         patches.Entry(ov::kOverrideBottom, reinterpret_cast<const void*>(&Nop2));
         patches.Entry(ov::kBvResMsg, reinterpret_cast<const void*>(&ImgBvResMsg));
-        patches.Entry(ov::kLaunchSample, reinterpret_cast<const void*>(&ImgLaunchSample));
+        patches.Entry(ov::kLaunchSample, reinterpret_cast<const void*>(&ImageLaunchSample));
+        patches.Entry(ov::kLoadPlaySample, reinterpret_cast<const void*>(&ImageLoadPlaySample));
         patches.Entry(ov::kDoShipyard, reinterpret_cast<const void*>(&ImgDoShipyard));
         patches.Entry(ov::kTownView, reinterpret_cast<const void*>(&ImgTownView));
         // aiEnterTown's valuations are the scripted ones in Diff_ObjectVisits: townEvent's call does nothing on both
@@ -1276,8 +1511,15 @@ struct VisitStand {
             patches.Add(hb::kDoCombat, hb::kCallManager, 0, hb::kSize, reinterpret_cast<const void*>(&ImgCallManager));
             patches.Add(hb::kDoCombat, hb::kWaitForPlayer, 0, hb::kSize, reinterpret_cast<const void*>(&ImgWaitForPlayer));
             patches.Add(hb::kDoCombat, hb::kTurnOffAIMusic, 0, hb::kSize, reinterpret_cast<const void*>(&Nop0));
-            patches.Add(hb::kDoCombat, hb::kTurnOnAIMusic, 0, hb::kSize, reinterpret_cast<const void*>(&Nop0));
-            patches.Add(hb::kDoCombat, hb::kComputerScreen, 0, hb::kSize, reinterpret_cast<const void*>(&Nop0));
+            patches.Add(hb::kDoCombat, hb::kTurnOnAIMusic, 0, hb::kSize, reinterpret_cast<const void*>(&ImgTurnOnAiMusic));
+            patches.Add(hb::kDoCombat, hb::kComputerScreen, 0, hb::kSize, reinterpret_cast<const void*>(&ImgComputerScreen));
+            // ADV-F47: doCombat's own pointer calls (setPointer(2, DEFAULT_SET) / showPointer(1) before the battle,
+            // setPointer(0, ADVENTURE_SET) / showPointer(1) after callManager, showPointer(1) before its checkEndGame),
+            // recorded as -130 / -131 (ours: VisitWorld::combatPointer, combatAdventurePointer, combatShowPointer).
+            AddCallSites(patches, hb::kDoCombat, hb::kSize, ref::Addr{0x50cea0, 0},
+                         reinterpret_cast<const void*>(&ImgSetPointer));
+            AddCallSites(patches, hb::kDoCombat, hb::kSize, ref::Addr{0x50d7b0, 0},
+                         reinterpret_cast<const void*>(&ImgShowPointer));
             // The checkEndGame of doCombat's three inlined heroLoses (after checkForDefeatedHeroLoss: GOG 0x4ae72a,
             // 0x4ae7d0, 0x4ae859) is counted as heroLoses' own is (ours: the ownership context's callback).
             for (uint32_t at : {0x12bau, 0x1360u, 0x13e9u})  // a CallPatch takes the first call of its range
@@ -1325,6 +1567,80 @@ struct VisitStand {
         patches.Entry(ref::Addr{0x50d740, 0}, reinterpret_cast<const void*>(&Nop0));  // mouseManager::hidePointer
         patches.Entry(ref::Addr{0x50d7b0, 0}, reinterpret_cast<const void*>(&Nop1));  // mouseManager::showPointer
         patches.Entry(ref::Addr{0x50cea0, 0}, reinterpret_cast<const void*>(&Nop2));  // mouseManager::setPointer
+        // ADV-T08: dispatchEvent's screen calls recorded (ImgScreenRecord). The inlined eraseAndFizzle copies (the
+        // Border Guard's +0x2a5..+0x2e4, GOG 0x4a8795..0x4a87d4, and the Ocean Bottle's +0x169a..+0x1778, GOG
+        // 0x4a9b8a..0x4a9c68: completeDraw, updateScreen, the fizzle's showPointer(0)) are the pickups' eraseDraw /
+        // fizzle host path, not recorded here.
+        constexpr uint32_t kDispatchSize = 0x2542;
+        const struct {
+            ref::Addr target;
+            const void* thunk;
+        } screenCalls[] = {
+            {ref::Addr{0x50cea0, 0}, reinterpret_cast<const void*>(&ImgSetPointer)},
+            {ref::Addr{0x50d7b0, 0}, reinterpret_cast<const void*>(&ImgShowPointer)},
+            {ref::Addr{0x40f7d0, 0}, reinterpret_cast<const void*>(&ImgCompleteDraw)},
+            {ref::Addr{0x40f1d0, 0}, reinterpret_cast<const void*>(&ImgUpdateScreen)},
+            {ref::Addr{0x4136f0, 0}, reinterpret_cast<const void*>(&ImgUpdateRadar)},
+            {ref::Addr{0x4f8980, 0}, reinterpret_cast<const void*>(&ImgDelayTil)},
+            {ref::Addr{0x4032e0, 0}, reinterpret_cast<const void*>(&ImgHeroLocators)},
+        };
+        for (const auto& c : screenCalls)
+            AddCallSites(patches, ov::kDispatch, kDispatchSize, c.target, c.thunk, {{0x2a5, 0x2e4}, {0x169a, 0x1778}});
+        // doEventHero's setPointer and showPointer (a meeting with a human's hero).
+        AddCallSites(patches, ref::Addr{0x4a2470, 0}, 0x13f, ref::Addr{0x50cea0, 0},
+                     reinterpret_cast<const void*>(&ImgSetPointer));
+        AddCallSites(patches, ref::Addr{0x4a2470, 0}, 0x13f, ref::Addr{0x50d7b0, 0},
+                     reinterpret_cast<const void*>(&ImgShowPointer));
+        AddCallSites(patches, ref::Addr{0x4a5d10, 0}, 0x1c0, ref::Addr{0x4032e0, 0},  // doEventStables
+                     reinterpret_cast<const void*>(&ImgHeroLocators));
+        AddCallSites(patches, ref::Addr{0x4a7b10, 0}, 0x110, ref::Addr{0x4032e0, 0},  // doEventWateringHole
+                     reinterpret_cast<const void*>(&ImgHeroLocators));
+        // L1-02: the Fountain of Youth's, the Oasis' and the Rally Flag's updateHeroLocators and the Rally Flag's
+        // updBottomView (ENG 0x415d40).
+        AddCallSites(patches, ref::Addr{0x4a2260, 0}, 0x113, ref::Addr{0x4032e0, 0},  // doEventFountainOfYouth
+                     reinterpret_cast<const void*>(&ImgHeroLocators));
+        AddCallSites(patches, ref::Addr{0x4a3910, 0}, 0x11c, ref::Addr{0x4032e0, 0},  // doEventOasis
+                     reinterpret_cast<const void*>(&ImgHeroLocators));
+        AddCallSites(patches, ref::Addr{0x4a4130, 0}, 0x136, ref::Addr{0x4032e0, 0},  // doEventRallyFlag
+                     reinterpret_cast<const void*>(&ImgHeroLocators));
+        AddCallSites(patches, ref::Addr{0x4a4130, 0}, 0x136, ref::Addr{0x415d40, 0},
+                     reinterpret_cast<const void*>(&ImgBottomView));
+        AddCallSites(patches, ref::Addr{0x4a3b20, 0}, 0x376, ref::Addr{0x4032e0, 0},  // doEventPrison (L1-10)
+                     reinterpret_cast<const void*>(&ImgHeroLocators));
+        // The Magic Spring's and the Magic Well's end (review-oor-audit): updateHeroLocators for a human, then
+        // updBottomView.
+        for (const auto& f : {std::pair<ref::Addr, uint32_t>{ref::Addr{0x4a3200, 0}, 0x19c},    // doEventMagicSpring
+                              std::pair<ref::Addr, uint32_t>{ref::Addr{0x4a33a0, 0}, 0x17e}}) {  // doEventMagicWell
+            AddCallSites(patches, f.first, f.second, ref::Addr{0x4032e0, 0},
+                         reinterpret_cast<const void*>(&ImgHeroLocators));
+            AddCallSites(patches, f.first, f.second, ref::Addr{0x415d40, 0},
+                         reinterpret_cast<const void*>(&ImgBottomView));
+        }
+        // ADV-F44: monstersJoin's (ENG 0x4a6c70) and monstersSellOut's (ENG 0x4a6ec0) updBottomView(1, 1, 1) for a
+        // human.
+        AddCallSites(patches, ref::Addr{0x4a6c70, 0}, 0x248, ref::Addr{0x415d40, 0},
+                     reinterpret_cast<const void*>(&ImgBottomView));
+        AddCallSites(patches, ref::Addr{0x4a6ec0, 0}, 0x36f, ref::Addr{0x415d40, 0},
+                     reinterpret_cast<const void*>(&ImgBottomView));
+        // ADV-F44: giveBlackBoxReward's end (ENG 0x49f700): updateHeroLocators(-1, 1, 1) for a human, updBottomView.
+        AddCallSites(patches, ref::Addr{0x49f700, 0}, 0x106b, ref::Addr{0x4032e0, 0},
+                     reinterpret_cast<const void*>(&ImgHeroLocators));
+        AddCallSites(patches, ref::Addr{0x49f700, 0}, 0x106b, ref::Addr{0x415d40, 0},
+                     reinterpret_cast<const void*>(&ImgBottomView));
+        // ADV-F44: doEventBoat's completeDraw(0) and updateScreen(0, 0) for a local human and doEventCoverOfDarkness'
+        // (ENG 0x40f7d0, 0x40f1d0). checkAdjacentMon's are not recorded: moveHero's endMoveHero calls it too, and the
+        // step's copy is adv_step's host completeDraw (no record).
+        for (const auto& f : {std::pair<ref::Addr, uint32_t>{ref::Addr{0x4a0c80, 0}, 0x10d},    // doEventBoat
+                              std::pair<ref::Addr, uint32_t>{ref::Addr{0x4a1120, 0}, 0xec}}) {  // doEventCoverOfDarkness
+            AddCallSites(patches, f.first, f.second, ref::Addr{0x40f7d0, 0}, reinterpret_cast<const void*>(&ImgCompleteDraw));
+            AddCallSites(patches, f.first, f.second, ref::Addr{0x40f1d0, 0}, reinterpret_cast<const void*>(&ImgUpdateScreen));
+        }
+        // doEventBoat's and doEventAnchor's updateHeroLocator(-1, 1, 1) (ENG 0x403560) after the boat movement.
+        for (const auto& f : {std::pair<ref::Addr, uint32_t>{ref::Addr{0x4a0c80, 0}, 0x10d},    // doEventBoat
+                              std::pair<ref::Addr, uint32_t>{ref::Addr{0x49e2e0, 0}, 0x15c}}) {  // doEventAnchor
+            AddCallSites(patches, f.first, f.second, ref::Addr{0x403560, 0},
+                         reinterpret_cast<const void*>(&ImgHeroLocator));
+        }
     }
 
     // The texts and tables; "" or what failed.
@@ -1366,12 +1682,9 @@ struct VisitStand {
         for (int k = 0; k < 7; ++k) texts.resources[size_t(k)] = s.questTexts.resources[size_t(k)];
         for (const h3::game::SecondarySkillText& t : s.db.secondarySkills) texts.secondarySkills.push_back(t.name);
         for (const h3::game::CreatureBankSetup& b : s.db.creatureBanks) texts.creatureBanks.push_back(b.name);
-        // minevnt.txt: the image's table gets ours where it is empty.
-        for (size_t k = 0; k < texts.mineEvents.size(); ++k) {
-            const uint32_t e = *At<uint32_t>(uint32_t(ov::kMineEventText) + 4 * k);
-            const char* theirs = reinterpret_cast<const char*>(uintptr_t(e));
-            if (theirs && texts.mineEvents[k] != theirs) return "minevnt.txt row " + std::to_string(k);
-        }
+        // minevnt.txt: the image's table gets ours below (put back after). It is empty in a fresh process; what an
+        // earlier test's text load left there (Diff_Texts' runFile: pointers into that test's strings, possibly freed)
+        // is not this stand's - it was once compared here and failed the test after Diff_Texts in the same process.
         for (const std::string& t : texts.adventureEvents) advRows.push_back(t.c_str());
         advObject[0x20 / 4] = uint32_t(uintptr_t(advRows.data()));
         // Into the image.
@@ -1393,6 +1706,13 @@ struct VisitStand {
         for (size_t k = 0; k < texts.secondarySkills.size() && k < 28; ++k) {
             savedSkillNames.push_back(h3mtest::U32At(skillTraits + 0x10 * k));
             nmtest::Put32(skillTraits + 0x10 * k, uint32_t(uintptr_t(texts.secondarySkills[k].c_str())));
+#ifdef H3_HD_STAND
+            // HD's status line calls type_dialog_icon::set on the skill (the witch hut), which reads the level's
+            // description (+4.. +0xc): empty ones where the stand has none (only the icon's fields are compared).
+            for (uint32_t d = 1; d <= 3; ++d)
+                if (h3mtest::U32At(skillTraits + 0x10 * k + 4 * d) == 0)
+                    nmtest::Put32(skillTraits + 0x10 * k + 4 * d, uint32_t(uintptr_t("")));
+#endif
         }
         for (NameTable& t : nameTables)
             for (size_t k = 0; k < t.ours->size(); ++k) {
@@ -1474,6 +1794,7 @@ void RandomVisitor(HeroState& h, std::mt19937& r) {
     h.aiSpellPowerEffectiveness = uint32_t(r() % 3000);
     h.aiKnowledgeEffectiveness = uint32_t(r() % 3000);
     h.aiExperienceEffectiveness = float(r() % 1000) / 997.0f;
+    hdbias::BiasArmy(h.armyTypes, h.armyCounts, 7, r, false);  // the HD stand's H3_HD_ARMY_BIAS (QCoverflow)
 }
 
 // A random black box (a Pandora's box's or an event's record, NewfullMap +0x50, 0xE4 each) on both sides, in place:
@@ -1511,7 +1832,7 @@ void RandomBlackBox(h3::map::BlackBox& b, uint8_t* e, std::mt19937& r) {
     // morale, luck) and have no guards: a human's eighth addReward shows the page through showRewards 0x4a0b00
     // (threshold 8, the only call left out of line). Drawn from a stream of its own: the test's other draws stay as
     // they were (uitest4).
-    static std::mt19937 fullPage(9157);
+    static test::Stream fullPage(9157);
     const bool full = fullPage() % 3 == 0;
     if (full) {
         b.treasure.hasGuards = 0;
@@ -1605,7 +1926,7 @@ void RandomDwellingData(h3::map::Dwelling& d, uint8_t* e, int32_t visitor, int32
     // window after it reads level 0 (155, 161, 165, 170, 175: the DEF names' strings there), 1..40 of them: the
     // free join's lines with getArmyName's "" (GOG 0x4a1db2, 0x4a1e57; generatorEvent's 0x4abbcb).
     if (crafted) {
-        static std::mt19937 c22d(22);
+        static test::Stream c22d(22);
         static const int32_t kLevelZero[] = {155, 161, 165, 170, 175};
         for (int k = 0; k < 4; ++k)
             if (c22d() % 8 == 0) {
@@ -1630,6 +1951,18 @@ void RandomDwellingData(h3::map::Dwelling& d, uint8_t* e, int32_t visitor, int32
             std::memcpy(e + 0x1c, d.guards.types, 0x1c);
             std::memcpy(e + 0x38, d.guards.counts, 0x1c);
         }
+        // ADV-F05 / G01b (its own stream): one crafted dwelling in five guarded by one stack of a type and no troops
+        // (count 0, -1 or INT_MIN in slot 0, 3 or 6): armyGroup::hasCreatures GOG 0x4496a0 reads only the types.
+        static test::Stream g01b(0x1b01);
+        if (g01b() % 5 == 0) {
+            static const int32_t kNoTroops[] = {0, -1, int32_t(0x80000000)};
+            d.guards = h3::map::Army{};
+            const size_t slot = size_t(g01b() % 3) * 3;
+            d.guards.types[slot] = int32_t(g01b() % 118);
+            d.guards.counts[slot] = kNoTroops[g01b() % 3];
+            std::memcpy(e + 0x1c, d.guards.types, 0x1c);
+            std::memcpy(e + 0x38, d.guards.counts, 0x1c);
+        }
     }
 }
 
@@ -1637,6 +1970,7 @@ void RandomDwellingData(h3::map::Dwelling& d, uint8_t* e, int32_t visitor, int32
 // sides: every type of TSeerReward::giveReward with its boundaries (the 0..999 mana clamp and its negative arm, the
 // signed bytes of morale, luck and the primary skills, a skill known or not, a full army), now and then none or an
 // odd type byte.
+int g_f07Rewards = 0;  // ADV-F07's crafted rewards
 void RandomSeerReward(h3::map::SeerHut& hut, uint8_t* e, std::mt19937& r) {
     auto pick = [&r](std::initializer_list<int32_t> l) { return *(l.begin() + r() % l.size()); };
     hut.rewardType = r() % 12 == 0 ? pick({0, 11, 255}) : int32_t(1 + r() % 10);
@@ -1651,6 +1985,16 @@ void RandomSeerReward(h3::map::SeerHut& hut, uint8_t* e, std::mt19937& r) {
     case 9: hut.reward = int32_t(r() % 70); break;
     case 10: hut.reward = int32_t(r() % 145); hut.reward2 = pick({1, 2, int32_t(1 + r() % 100)}); break;
     default: break;
+    }
+    // ADV-F07 (its own stream): one primary skill, secondary skill or spell reward in three with an id past its array:
+    // giveReward reads and writes the hero record (and the next / previous records) and the spell table's edges.
+    static test::Stream f07(0xadf07);
+    if ((hut.rewardType == 6 || hut.rewardType == 7 || hut.rewardType == 9) && f07() % 3 == 0) {
+        auto pick07 = [](std::initializer_list<int32_t> l, uint32_t v) { return *(l.begin() + v % l.size()); };
+        if (hut.rewardType == 6) hut.reward = pick07({4, 5, 13, 27, 100, 255, -1, -50}, f07());
+        if (hut.rewardType == 7) hut.reward = pick07({28, 29, 40, 56, 57, 60, 100, 255, -1, -10}, f07());
+        if (hut.rewardType == 9) hut.reward = pick07({70, 75, 80, 81, 85, -1, -5}, f07());
+        ++g_f07Rewards;
     }
     std::memcpy(e + 5, &hut.rewardType, 4);
     std::memcpy(e + 9, &hut.reward, 4);
@@ -1753,7 +2097,7 @@ void CraftQuestTexts(h3::map::Quest& q, uint8_t* e, std::mt19937& r) {
             // c_str() "" arm (GOG 0x571b4c). The image's buffer is freed when no other string shares it.
             const uint32_t ptr = h3mtest::U32At(e + 0x0c);
             if (ptr && *reinterpret_cast<const uint8_t*>(uintptr_t(ptr - 1)) == 0) {
-                ref::CallCdecl<void>(0x60ab30, ptr - 1);  // operator delete GOG 0x60ab30
+                ref::CallCdecl<void>(ref::Addr{0x60b0f0, 0} /* GOG 0x60ab30 */, ptr - 1);  // operator delete GOG 0x60ab30
                 std::memset(e + 0x0c, 0, 12);
                 q.proposal.clear();
             }
@@ -1771,6 +2115,7 @@ void CraftQuestTexts(h3::map::Quest& q, uint8_t* e, std::mt19937& r) {
 // 1000 on both sides: a return visit's progress dialog builds its text with the time limit (a freshly made string,
 // type_experience_quest::doProgressDialog GOG 0x56d536 / 0x56d53c).
 int g_deadlineQuests = 0;
+int g_f28Guards = 0;  // ADV-F28: quest guards with an expired quest and the seer-hut byte set
 void DeadlineExperienceQuest(h3::map::Quest& q, uint8_t* e) {
     if (q.type != 1) return;
     q.value = 99;
@@ -1838,6 +2183,15 @@ int CraftCell(NewMapGame& game, uint8_t* g, MapCell& c, int32_t type, std::mt199
             m.guards.types[size_t(k) * 3] = int32_t(r() % 118);
             m.guards.counts[size_t(k) * 3] = int32_t(1 + r() % 20);
         }
+        // ADV-F05 / G01b (its own stream): one guarded mine in four with one stack of a type and no troops.
+        static test::Stream g01b(0x1b02);
+        if (g01b() % 4 == 0) {
+            static const int32_t kNoTroops[] = {0, -1, int32_t(0x80000000)};
+            m.guards = h3::map::Army{};
+            const size_t slot = size_t(g01b() % 3) * 3;
+            m.guards.types[slot] = int32_t(g01b() % 118);
+            m.guards.counts[slot] = kNoTroops[g01b() % 3];
+        }
         uint8_t* e = reinterpret_cast<uint8_t*>(uintptr_t(base)) + 0x40 * mi;
         e[0] = m.owner;
         std::memcpy(e + 4, m.guards.types, 0x1c);
@@ -1855,6 +2209,16 @@ int CraftCell(NewMapGame& game, uint8_t* g, MapCell& c, int32_t type, std::mt199
     }
 }
 
+// q7-adv-gen: an object type whose entrance cell a target may retype for a visit (no list of the game refers to the
+// cell: no town, hero, boat, monster, gate, monolith, garrison, prison, grail, mine, dwelling, shipyard, bank, quest
+// object, record-backed treasure, whirlpool, event, border object).
+bool VtHost(int32_t t) {
+    static const std::set<int32_t> no = {5,  6,  8,  9,  16, 17, 20, 24, 25,  26,  33,  34,  36,  42,  43,  44,
+                                         45, 53, 54, 62, 79, 83, 84, 85, 87,  93,  98,  103, 111, 212, 215, 216,
+                                         217, 218, 219, 220};
+    return t > 0 && !no.count(t);
+}
+
 void RandomVisits(h3::adv::VisitState& v, std::mt19937& r) {
     for (uint8_t& b : v.infoFlags) b = r() % 3 ? 0 : uint8_t(r());
     for (uint8_t& b : v.keymasters) b = r() % 2 ? 0 : uint8_t(r());
@@ -1865,6 +2229,11 @@ void RandomVisits(h3::adv::VisitState& v, std::mt19937& r) {
         p.springs = r() % 2 ? 0 : uint32_t(r());
         p.corpses = r() % 2 ? 0 : uint32_t(r());
         p.leanTos = r() % 2 ? 0 : uint32_t(r());
+    }
+    if (h3::mod::HdMapRules()) {  // HD+'s marks, a stream of their own
+        std::mt19937 rm(uint32_t(v.infoFlags[0]) * 2654435761u + v.players[0].gardens);
+        v.universities.assign(rm() % 12, 0);
+        for (uint8_t& b : v.universities) b = rm() % 2 ? 0 : uint8_t(rm());
     }
 }
 
@@ -1910,8 +2279,8 @@ void OorCloseVisit(NewMapGame& game, uint8_t* g, MapCell& cell, size_t ci, int32
                    std::function<void()>& undo, OorCounts& n) {
     namespace o = h3::adv::object;
     using namespace oorclose;
-    static std::mt19937 r(0x4a5d29u);
-    static int boxTick = 0, scrollTick = 0;
+    static test::Stream r(0x4a5d29u);
+    static test::Tick<int> boxTick{"boxTick"}, scrollTick{"scrollTick"};
     const uint8_t* fm = g + h3mtest::o::kFullMap;
     auto put32 = [](uint8_t* at, int32_t v) { std::memcpy(at, &v, 4); };
     if (type == o::kPandorasBox || type == 26) {
@@ -1950,7 +2319,7 @@ void OorCloseVisit(NewMapGame& game, uint8_t* g, MapCell& cell, size_t ci, int32
         // The variants: 0 luck as the eighth reward, 1 morale (one skill before), 2 a spell (eight spells), 3 a third
         // secondary skill (giveBlackBoxReward's out-of-line showRewards GOG 0x49fd05), 4 mana after two skills
         // (0x49fe17 / 0x49fea5: gained, lost below 0, clamped at 999 in turn).
-        static int manaTick = 0;
+        static test::Tick<int> manaTick{"manaTick"};
         int variant = boxTick++ % 5;
         const int wantSkills = variant == 1 ? 1 : variant == 3 ? 3 : variant == 4 ? 2 : 0;
         // The skills learnt: a new one while fewer than 8 (counted as they are learnt), else a known one raised.
@@ -2139,11 +2508,12 @@ void ObjectVisits(bool crafted, bool net = false) {
     h3::adv::PuzzleTables& puzzles = vs.puzzles;
     int blankMaps = 0;  // oor-recheck: maps visited with genrltxt.txt blanked
     // The network mode (doCombat's network arms; see nb).
-    std::unique_ptr<uistand::BytePatch> remoteOnRead;
+    std::unique_ptr<uistand::BytePatch> remoteOnRead, remoteOnEndRead;
     std::vector<std::unique_ptr<uistand::BytePatch>> visitNetReads;
     if (net) {
         remoteOnRead = nb::PatchRemoteOnRead();
-        if (!remoteOnRead) {
+        remoteOnEndRead = nb::PatchRemoteOnRead(nb::kRemoteOnEndRead);
+        if (!remoteOnRead || !remoteOnEndRead) {
             test::Fail(__FILE__, __LINE__, "doCombat's read of g_remoteOn is not where it was");
             return;
         }
@@ -2153,6 +2523,8 @@ void ObjectVisits(bool crafted, bool net = false) {
             return;
         }
     }
+    calltrap::Traps mapChangeTrap;  // ADV-G11: sendMapChange's other callers
+    if (net) mapChangeTrap.Add(uint32_t(nb::kSendMapChange), 0, calltrap::Conv::Callee, &nb::TrapSendMapChange);
     g_netVisits = net;
     struct NetOff {
         ~NetOff() { g_netVisits = false; }
@@ -2179,8 +2551,25 @@ void ObjectVisits(bool crafted, bool net = false) {
     uint8_t* g = s.ls->g;
     g_moveImage = g;
     NewMapGame game;
+    // ADV-F09: hero::updateSpellList's write for a scroll's spell past 0..69 lands in the game's contiguous hero
+    // records (another hero's fields), as in the image (SP-F41's scrolls 81..255 meet it).
+    // The AI's equip (aiEquipArtifacts through the valuation stand) runs on its own copy of the tables: the same
+    // records there, as the game shares one HeroTables (an AI hero's hacked scroll writes the next record too).
+    s.tables.records = &game.heroes;
+    av.tables.records = &game.heroes;
+    // Past hero 155's record the write lands on the game's tail (heroOwner, ...): the game's byte there.
+    s.tables.gameByte = [&game](int64_t off, uint8_t v) { return h3::map::GameMemory(game).PutU8(off, v); };
+    av.tables.gameByte = s.tables.gameByte;
+    struct RecordsOff {
+        h3::game::HeroTables& t;
+        ~RecordsOff() {
+            t.records = nullptr;
+            t.gameByte = nullptr;
+        }
+    } recordsOff{s.tables}, avRecordsOff{av.tables};
     g_imageWandering = true;
     int bad = 0, maps0 = 0, visits = 0, battles = 0, humanVisits = 0, dialogs = 0, notPorted = 0, garrisonHeroes = 0;
+    int oorPrices = 0;  // ADV-F06: bought artifacts (price 1, 4, 5) whose resource nibble is 7..15
     int boxesDrawn = 0, dwellingsDrawn = 0;  // black boxes and dwellings drawn (RandomBlackBox, RandomDwellingData)
     int humanWindows = 0, hires = 0, puzzleWindows = 0, altars = 0;  // the windows of VisitWindows recorded (types -104 and below)
     int gateNoExits = 0;  // gates whose exit cell was made an empty object (coverage round 20)
@@ -2191,10 +2580,13 @@ void ObjectVisits(bool crafted, bool net = false) {
     int u18Scrolls = 0;  // uitest18
     OorCounts oorCounts;  // oor-close-advmap
     int cov22Treasures = 0, cov22Camps = 0, cov22Boxes = 0, cov22Landings = 0, cov22Pools = 0, cov22Piles = 0;  // cov22
+    int unguardedPiles = 0;
     int cov22WidePools = 0;  // block A4: whirlpools with a stack past 2^31 by count * fight value
     int cov22DrawHoles = 0;  // cov22: objects taken out of one of their cells' draw lists
     int cov25HiddenHeroes = 0, cov25Visits = 0;  // cov25: footprint cells naming a hero off the map
     int cov22Monsters = 0;  // cov22: monsters of a type past the table (a constant exe row)
+    int signedBankCounts = 0;  // ADV-F11: crafted banks whose reward count byte is 0x80..0xff
+    int oorOwnerMonsters = 0;  // ADV-F12a: monster visits of a hero whose owner byte is 8, 9, 127 or -2
     int craftedCases = 0, enemyGarrisons = 0, emptyLiths = 0, lossHeroes = 0, emptyQuestTexts = 0, victories = 0;
     int emptyGarrisons = 0, scrollQuests = 0, scrollTick = 0, tavernPoints = 0;  // cov21
     ForEachMap(s, session, game, std::getenv("H3_OV_SEED") ? uint32_t(std::atoi(std::getenv("H3_OV_SEED"))) : g_questMode ? 6271 : net ? 4431 : crafted ? 7919 : 503, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
@@ -2231,7 +2623,7 @@ void ObjectVisits(bool crafted, bool net = false) {
         // oor-recheck (town-ai, its own stream): one map in four with genrltxt.txt's lines all empty on both sides
         // (blank_text.h, an edited LOD): every visit message formatted from it is empty (the blocked shipyard's GOG
         // 0x49e450).
-        static std::mt19937 blankStream(0x49e450);
+        static test::Stream blankStream(0x49e450);
         blanktext::BlankGeneralText blank(s.db.texts, !net && ref::CurrentBuild() == ref::Build::Gog && blankStream() % 4 == 0,
                                           {&vs.texts.general, &s.general});
         blankMaps += blank.On();
@@ -2272,7 +2664,7 @@ void ObjectVisits(bool crafted, bool net = false) {
                 if (t == 6 || t == 26 || t == 16 || t == 24 || t == 25 || t == 84 || t == 85 ||
                     ((t == 5 || t == 93) && !game.map.map.objects.treasures.empty()))
                     oorTypes.push_back(t);
-        static std::mt19937 oorPick(0x4ac26cu);
+        static test::Stream oorPick(0x4ac26cu);
         ReadVisits(g, game.visits);
         // Coverage round 22: the creature window ours reads (the exe file's bytes after the traits table) is the
         // image's memory there.
@@ -2287,7 +2679,8 @@ void ObjectVisits(bool crafted, bool net = false) {
         ref::CallThis<void>(kSearchInit, static_cast<void*>(imageSearch.data()));
         *At<uint32_t>(kSearchGlobal) = uint32_t(uintptr_t(imageSearch.data()));
         std::string result;
-        const int rounds = test::Full() ? 6 : crafted ? 5 : 3;  // crafted: more rounds (the rare arms need the draws)
+        // crafted: more rounds (the rare arms need the draws); a target may ask for more (visit_targets.h).
+        const int rounds = (test::Full() ? 6 : crafted ? 5 : 3) + (vt::g_target ? vt::g_target->moreRounds : 0);
         bool mapDone = false;  // a crash case ends the map (the image's state after its fault is not compared)
         for (int round = 0; round < rounds && result.empty() && !mapDone; ++round) {
             Round rd(s, av, game, g);
@@ -2331,6 +2724,7 @@ void ObjectVisits(bool crafted, bool net = false) {
             *At<int32_t>(kCompleteDrawOn) = oh.adv.completeDrawEnabled;
             h3::adv::TownVisitWorld townVisit = VisitWorld(rd, w, av, game, oh);
             rd.oc.adv = &oh.adv;
+            rd.oc.fizzleDraw = &OurCentreFizzle;
             // hero::giveArtifact asks game::getLocalPlayerGamePos() (g_localGamePos outside hot seat), not the
             // current player, whether to assemble a completed combination: ask the image's own function.
             rd.oc.localGamePos = [g] { return ref::CallThis<int32_t>(ov::kLocalPos, static_cast<void*>(g)); };
@@ -2372,7 +2766,7 @@ void ObjectVisits(bool crafted, bool net = false) {
             for (int k = 0; k < ps.heroCount && k < 8; ++k)
                 if (ps.heroes[size_t(k)] >= 0) ids.push_back(ps.heroes[size_t(k)]);
             if (ids.empty()) continue;
-            const int perRound = test::Full() ? 24 : crafted ? 16 : 12;
+            const int perRound = (test::Full() ? 24 : crafted ? 16 : 12) + (vt::g_target ? vt::g_target->moreVisits : 0);
             for (int vi = 0; vi < perRound && result.empty() && !mapDone; ++vi) {
                 // One visit in four of the types whose records are drawn (events, Pandora's boxes, dwellings, seer
                 // huts, quest guards, artifacts) when the map has them.
@@ -2380,12 +2774,61 @@ void ObjectVisits(bool crafted, bool net = false) {
                 int32_t type = !favoured.empty() && pick < (crafted ? 6u : 2u) ? favoured[r() % favoured.size()]
                                : !fights.empty() && pick < 4 ? fights[r() % fights.size()]
                                                              : types[r() % types.size()];
-                const bool oorVisit = !oorTypes.empty() && oorPick() % 2 == 0;
+                const bool oorVisit = !vt::g_target && !oorTypes.empty() && oorPick() % 2 == 0;
                 if (oorVisit) type = oorTypes[oorPick() % oorTypes.size()];
+                // q7-adv-gen (visit_targets.h): a target's type when the map has one (one time in two), else a host
+                // object's cell retyped below.
+                static test::Stream vtPick(0x9a7e1u);
+                if (vt::g_target) {
+                    std::vector<int32_t> have, hosts;
+                    for (const int32_t t : vt::g_target->types)
+                        if (entrances.count(t)) have.push_back(t);
+                    for (const int32_t t : types)
+                        if (VtHost(t)) hosts.push_back(t);
+                    if (!vt::g_target->retype) hosts.clear();
+                    if (!have.empty() && (hosts.empty() || vtPick() % 2)) type = have[vtPick() % have.size()];
+                    else if (!hosts.empty()) type = hosts[vtPick() % hosts.size()];
+                    else break;
+                }
                 const std::vector<size_t>& cells = entrances[type];
                 const size_t ci = cells[r() % cells.size()];
                 MapCell& cell = game.map.map.body.cells[ci];
                 if (cell.objectType != type || (!(cell.flags & 0x1000) && type != 26)) continue;  // erased or moved
+                // q7-adv-gen: a host cell retyped to one of the target's types for the visit (put back after on both
+                // sides unless the visit erased the object).
+                struct VtRetype {
+                    std::function<void()> f;
+                    ~VtRetype() {
+                        if (f) f();
+                    }
+                } vtRetype;
+                if (vt::g_target && std::find(vt::g_target->types.begin(), vt::g_target->types.end(), type) ==
+                                        vt::g_target->types.end()) {
+                    const std::vector<int32_t>& into =
+                        vt::g_target->retypeTo.empty() ? vt::g_target->types : vt::g_target->retypeTo;
+                    const int32_t to = into[vtPick() % into.size()];
+                    const int16_t sub = vt::g_target->subtype ? vt::g_target->subtype(to, vtPick) : int16_t(0);
+                    uint8_t* ic = ImageCells() + ci * 0x26;
+                    const int32_t typeWas = cell.objectType;
+                    const int16_t subWas = cell.objectSubtype;
+                    const uint32_t setupWas = cell.setup;
+                    cell.objectType = to;
+                    cell.objectSubtype = sub;
+                    std::memcpy(ic + 0x1e, &cell.objectType, 4);
+                    std::memcpy(ic + 0x22, &cell.objectSubtype, 2);
+                    type = to;
+                    ++vt::g_target->retyped;
+                    vtRetype.f = [&game, ci, ic, to, typeWas, subWas, setupWas] {
+                        h3::map::MapCell& vc = game.map.map.body.cells[ci];
+                        if (vc.objectType != to) return;
+                        vc.objectType = typeWas;
+                        vc.objectSubtype = subWas;
+                        vc.setup = setupWas;
+                        std::memcpy(ic, &setupWas, 4);
+                        std::memcpy(ic + 0x1e, &typeWas, 4);
+                        std::memcpy(ic + 0x22, &subWas, 2);
+                    };
+                }
                 const bool human = r() % 2 == 0 || oorVisit;
                 // An event object (type 26): advManager::handleMapEvent on both sides (moveHero's call for the cell
                 // stepped on), not dispatchEvent.
@@ -2424,7 +2867,7 @@ void ObjectVisits(bool crafted, bool net = false) {
                 std::mt19937 c22m(uint32_t(int(ci) * 2654435761u + uint32_t(hero) * 97u + uint32_t(round) * 13u + 22u));
                 {
                     namespace o = h3::adv::object;
-                    const bool landing = crafted && !net && c22m() % 10 == 0 && type != 26 && type != o::kHero &&
+                    const bool landing = crafted && !net && !vt::g_target && c22m() % 10 == 0 && type != 26 && type != o::kHero &&
                                          type != o::kTown && type != o::kSubterraneanGate && type != o::kAnchorPoint;
                     const bool pool = crafted && type == o::kWhirlpool;
                     if (landing || pool) {
@@ -2525,12 +2968,29 @@ void ObjectVisits(bool crafted, bool net = false) {
                     }
                     // uitest13 (its own stream): a full backpack at a spell scroll one time in two: the human's "no
                     // room" message and the AI's skip (doEventSpellScroll 0x4a5ebc..0x4a5ef0).
-                    static std::mt19937 scrollPack(0x4a5ebcu);
+                    static test::Stream scrollPack(0x4a5ebcu);
                     if (crafted && type == o::kSpellScroll && scrollPack() % 2) {
                         for (int32_t k = 0; k < h3::game::kBackpackSize; ++k)
                             if (h.backpack[k].id == -1) h.backpack[k] = {int32_t(7 + k % 20), -1};
                         h.backpackCount = uint8_t(h3::game::kBackpackSize);
                         ++fullBackpacks;
+                    }
+                }
+                // ADV-F12a (its own stream): a monster visit of a hero whose owner byte is 8, 9, 127 or -2 one time in
+                // four: monstersSellOut reads and takes m_players[owner].m_resources[gold] of the overlaid record
+                // (GOG 0x4a72a5), aiBribeMonsters / monstersJoin follow; -2 lies on the world map's object library.
+                Undo oorOwner;
+                {
+                    static test::Stream ownerBytes(0x4a72a5u);
+                    if (crafted && type == h3::adv::object::kMonster && ownerBytes() % 4 == 0) {
+                        static const int8_t kOwners[] = {8, 9, 127, -2};
+                        const int8_t was = h.owner;
+                        h.owner = kOwners[ownerBytes() % 4];
+                        ++oorOwnerMonsters;
+                        oorOwner.f = [&game, g, hero, was] {
+                            game.heroes[size_t(hero)].owner = was;
+                            nmtest::WriteHero(nmtest::HeroAt(g, hero), game.heroes[size_t(hero)]);
+                        };
                     }
                 }
                 nmtest::WriteHero(nmtest::HeroAt(g, hero), h);
@@ -2544,10 +3004,14 @@ void ObjectVisits(bool crafted, bool net = false) {
                     if (bi < game.lists.creatureBanks.size()) {
                         h3::map::CreatureBank& bank = game.lists.creatureBanks[bi];
                         uint8_t* be = reinterpret_cast<uint8_t*>(uintptr_t(h3mtest::U32At(g + 0x4e3d8 + 4))) + 0x6c * bi;
-                        bank.rewardCount = 1;
+                        // ADV-F11: now and then a count byte of 0x80..0xff (tested signed: no reward creatures).
+                        const bool signedCount = r() % 4 == 0;
+                        bank.rewardCount = signedCount ? uint8_t(0x80 + r() % 0x80) : 1;
+                        signedBankCounts += signedCount;
                         if (r() % 6 == 0) {
-                            static const int32_t kPast[] = {-2, -100, 151, 200};
-                            bank.rewardType = kPast[r() % 4];
+                            // 150: one past the traits' rows (ADV-F10: the image faults on its name, ours refuses).
+                            static const int32_t kPast[] = {-2, -100, 151, 200, 150};
+                            bank.rewardType = kPast[r() % 5];
                         } else if (bank.rewardType < 0 || bank.rewardType > 144) {
                             bank.rewardType = SomeCreature(av.stats, r);
                         }
@@ -2563,6 +3027,16 @@ void ObjectVisits(bool crafted, bool net = false) {
                                     bank.guards.counts[k] = 0;
                                 }
                             }
+                        }
+                        // ADV-F33: now and then a guard past the creatures (the leader's AI value from the exe's row):
+                        // rows CreatureRowAt serves (150..181, -8..-1, -596, 555..603) and one in unknown memory (200).
+                        if (r() % 5 == 0) {
+                            static const int32_t kPastGuards[] = {151, 181, -2, -8, -596, 555, 600, 200};
+                            for (int k = 0; k < 7; ++k)
+                                if (bank.guards.types[k] != -1) {
+                                    bank.guards.types[k] = kPastGuards[r() % 8];
+                                    break;
+                                }
                         }
                         std::memcpy(be, bank.guards.types, 0x1c);
                         std::memcpy(be + 0x1c, bank.guards.counts, 0x1c);
@@ -2712,7 +3186,7 @@ void ObjectVisits(bool crafted, bool net = false) {
                     }
                 }
                 static const int32_t kPastCreatures[] = {151, 155, 200, 255, 1000, -2, -100};
-                if (crafted && human && (type == h3::adv::object::kArtifact || type == h3::adv::object::kResource) &&
+                if (crafted && !vt::g_target && human && (type == h3::adv::object::kArtifact || type == h3::adv::object::kResource) &&
                     !game.map.map.objects.treasures.empty() && c22() % 4 != 0) {
                     std::vector<h3::map::Treasure>& ts = game.map.map.objects.treasures;
                     // A pile that is not customised becomes one over a treasure record of the map (the amount bits
@@ -2768,7 +3242,10 @@ void ObjectVisits(bool crafted, bool net = false) {
                             nmtest::Put32(e + 8, 0);
                             tr.message.clear();
                         }
-                        e[0x10] = 1;
+                        // One pile in two without its guards: doCustomResource's second half (0x4a47d1).
+                        std::mt19937 pile(uint32_t(int(ci) * 40503u + uint32_t(round) * 1009u + 47u));
+                        if (keepMessage && pile() % 2) tr.hasGuards = 0, ++unguardedPiles;
+                        e[0x10] = uint8_t(tr.hasGuards);
                         std::memcpy(e + 0x14, tr.guards.types, 0x1c);
                         std::memcpy(e + 0x30, tr.guards.counts, 0x1c);
                         ++craftedCases;
@@ -2803,7 +3280,7 @@ void ObjectVisits(bool crafted, bool net = false) {
                 // aiEquipArtifacts, GOG 0x4a5bde).
                 Undo u18Undo;
                 std::mt19937 u18(uint32_t(int(ci) * 40503u + uint32_t(hero) * 7u + uint32_t(round) * 1009u + 18u));
-                if (crafted && !human &&
+                if (crafted && !vt::g_target && !human &&
                     (type == h3::adv::object::kArtifact || type == h3::adv::object::kSpellScroll) &&
                     !game.map.map.objects.treasures.empty() && u18() % 2) {
                     std::vector<h3::map::Treasure>& ts = game.map.map.objects.treasures;
@@ -2852,8 +3329,9 @@ void ObjectVisits(bool crafted, bool net = false) {
                 // - a wandering monster met by a human one time in two of a type past the table whose row lies in
                 //   the exe's constant data with town -1 (game::CreatureRowAt; no kin for getLikeModifier): its AI
                 //   value, gold cost (below 3000) and the "" names of the flee / join / sell-out offers (GOG 0x4a6e2c,
-                //   0x4a7046, 0x4a72f7 for one of them, 0x4a7365); put back after unless the visit erased it.
-                if (crafted && human && type == h3::adv::object::kMonster && c22() % 2) {
+                //   0x4a7046, 0x4a72f7 for one of them, 0x4a7365); put back after unless the visit erased it. A
+                //   computer hero one time in three (ADV-F33: aiBribeMonsters' army AI value from the row).
+                if (crafted && type == h3::adv::object::kMonster && (human || c22() % 3 == 0) && c22() % 2) {
                     static std::vector<int32_t> rowTypes;
                     if (rowTypes.empty())
                         for (int32_t t = -32768; t < 32768 && rowTypes.size() < 16; ++t) {
@@ -3158,6 +3636,26 @@ void ObjectVisits(bool crafted, bool net = false) {
                             } else {
                                 DeadlineExperienceQuest(mo.quests[size_t(qi)], qe);
                             }
+                            // ADV-F28 (a stream of its own): one guard in three with its quest expired (deadline 0,
+                            // the turn is at least 1) and the quest's seer-hut byte (+0x04) set, 1 or 0xff, as a
+                            // hacked save or map may hold it (type_quest::load keeps it non-zero): a human visitor
+                            // gets the seer column's expired text, not the guard's (TQuestGuard::doEvent 0x572be1,
+                            // getTextColumn's g_questTextA). One of those in two with textVariant (+0x38) outside
+                            // 0..2: getTextColumn reads the next column array unchecked (seer -3..-1 = guard 0..2).
+                            static test::Stream f28Stream(0x572be1u);
+                            if (f28Stream() % 3 == 0) {
+                                h3::map::Quest& fq = mo.quests[size_t(qi)];
+                                fq.seerHut = f28Stream() % 2 ? 1 : 0xff;
+                                qe[4] = fq.seerHut;
+                                fq.deadline = 0;
+                                std::memcpy(qe + 0x3c, &fq.deadline, 4);
+                                if (f28Stream() % 2) {
+                                    static const int32_t kVariants[] = {-3, -2, -1, 0, 1, 2};
+                                    fq.textVariant = kVariants[f28Stream() % std::size(kVariants)];
+                                    std::memcpy(qe + 0x38, &fq.textVariant, 4);
+                                }
+                                ++g_f28Guards;
+                            }
                         }
                     }
                 }
@@ -3329,17 +3827,103 @@ void ObjectVisits(bool crafted, bool net = false) {
                 w.es.w.day = game.date.day;
                 w.es.w.date = {game.date.day, game.date.week, game.date.month};
                 w.es.ai.date = w.es.w.date;
+                // q7-adv-gen: the target's case, then the hero, the cell, the date and the visit flags to the image.
+                Undo vtQuiet;  // ADV-G15: a target's quietEndGame, undone after its undo
+                Undo vtDraw;   // RNG-G5: a target's completeDraw
+                Undo vtUndo;
+                if (vt::g_target && vt::g_target->craft) {
+                    // By the target's seed, not its address: the Target of the test before (on the same stack
+                    // spot) must not lend this one its base (rule B: the cases do not depend on the test order).
+                    static test::Stream vtStream;
+                    if (vtStream.Base() != vt::g_target->seed) vtStream.seed(vt::g_target->seed);
+                    vt::Case vtc{game, g, cell, ImageCells() + ci * 0x26, ci, hero, h, human, rd.p, rd.local, vtStream, *rd.oc.tables};
+                    vt::g_compareRecords = false;
+                    // checkEndGame returns at once on both sides (g_thisNetGotAdventureControl 0, as the crafted
+                    // victories above) and the AI's valuations take the header's victory condition; put back after.
+                    vtc.quietEndGame = [&vtQuiet, &vc, &av, &game] {
+                        if (vtQuiet.f) return;
+                        const int8_t avTypeWas = av.w.victoryType;
+                        const int32_t avArtifactWas = av.w.victoryArtifact;
+                        av.w.victoryType = int8_t(game.map.header.U8(0x30));
+                        av.w.victoryArtifact = game.map.header.I32(0x34);
+                        const int32_t controlWas = *At<int32_t>(nmtest::nm::kNetwork1);
+                        *At<int32_t>(nmtest::nm::kNetwork1) = 0;
+                        const bool vcWas = vc.adventureControl;
+                        vc.adventureControl = false;
+                        vtQuiet.f = [&vc, &av, controlWas, vcWas, avTypeWas, avArtifactWas] {
+                            av.w.victoryType = avTypeWas;
+                            av.w.victoryArtifact = avArtifactWas;
+                            *At<int32_t>(nmtest::nm::kNetwork1) = controlWas;
+                            vc.adventureControl = vcWas;
+                        };
+                    };
+                    vtc.completeDraw = [&vtDraw, &oh](bool on) {
+                        if (!vtDraw.f) {
+                            const int32_t was = oh.adv.completeDrawEnabled;
+                            vtDraw.f = [&oh, was] {
+                                oh.adv.completeDrawEnabled = was;
+                                *At<int32_t>(kCompleteDrawOn) = was;
+                            };
+                        }
+                        oh.adv.completeDrawEnabled = int32_t(on);
+                        *At<int32_t>(kCompleteDrawOn) = int32_t(on);
+                    };
+                    vt::g_target->craft(vtc);
+                    vtUndo.f = std::move(vtc.undo);
+                    if (vtc.skip) continue;
+                    if (vt::g_target->acceptAll) g_acceptAll = g_forceWin = true;  // reset by oorFlags after the visit
+                    ++vt::g_target->cases;
+                    if (std::getenv("H3_VISIT_TRACE"))
+                        std::fprintf(stderr, "[target] type %d subtype %d setup %08x hero %d owner %d\n", cell.objectType,
+                                     cell.objectSubtype, cell.setup, hero, int(h.owner));
+                    nmtest::WriteHero(nmtest::HeroAt(g, hero), h);
+                    uint8_t* ic = ImageCells() + ci * 0x26;
+                    std::memcpy(ic, &cell.setup, 4);
+                    std::memcpy(ic + 0x0c, &cell.flags, 2);
+                    std::memcpy(ic + 0x1e, &cell.objectType, 4);
+                    std::memcpy(ic + 0x22, &cell.objectSubtype, 2);
+                    std::memcpy(g + nmtest::nm::kDate, &game.date, 6);
+                    w.es.w.day = game.date.day;
+                    w.es.w.date = {game.date.day, game.date.week, game.date.month};
+                    w.es.ai.date = w.es.w.date;
+                    WriteVisits(g, game.visits);
+                }
                 const int32_t size = game.map.map.body.size;
                 const uint32_t point = h3::adv::MakePoint(int32_t(ci % size_t(size)), int32_t(ci / size_t(size) % size_t(size)),
                                                           int32_t(ci / (size_t(size) * size_t(size))));
                 // Ours.
                 Script ours;
+                StartOurSamples();
                 const uint32_t seed = uint32_t(r());
+                if (combat_stand::TheSecondStream().seed) combat_stand::TheSecondStream().seed(seed);
                 ours.rng.seed(seed);
                 h3::adv::VisitWorld vw;
                 vw.game = &game;
                 vw.context = &oh.hc;
                 vw.own = &rd.oc;
+                // ADV-F06: the player records' bytes the model does not hold (h3_game: GameState::rest), as the image
+                // has them before the visit; compared after it.
+                std::array<std::array<uint8_t, 0x168>, 8> records{};
+                for (int q = 0; q < 8; ++q) std::memcpy(records[size_t(q)].data(), nmtest::PlayerAt(g, q), 0x168);
+                vw.playerRecord = [&records](int32_t q) { return records[size_t(q)].data(); };
+                // ADV-F10: the same records as the game object's player bytes (map::GameMemory): read with the model's
+                // fields over them, written back into both.
+                const h3::map::ScopedPlayerRecordSource recordSource([&records, &game](int q, h3::map::PlayerRecordBytes& out) {
+                    if (q < 0 || q >= 8) return false;
+                    out = records[size_t(q)];
+                    h3::play::PutPlayerRecord(game.players[size_t(q)], game.playerTowns[size_t(q)], game.visits.players[size_t(q)], out);
+                    return true;
+                });
+                const h3::map::ScopedPlayerRecordSink recordSink([&records, &game](int q, const h3::map::PlayerRecordBytes& in) {
+                    if (q < 0 || q >= 8) return false;
+                    records[size_t(q)] = in;
+                    h3::play::GetPlayerRecord(in, game.players[size_t(q)], game.playerTowns[size_t(q)], game.visits.players[size_t(q)]);
+                    return true;
+                });
+                if (type == h3::adv::object::kArtifact && !(cell.setup >> 31)) {
+                    const int32_t price = int32_t(cell.setup << 28) >> 28, nibble = int32_t((cell.setup >> 13) & 0xf);
+                    if ((price == 1 || price == 4 || price == 5) && nibble >= 7) ++oorPrices;
+                }
                 vw.victory = &vc;
                 vw.level = &rd.lw->lev;
                 vw.texts = &texts;
@@ -3349,6 +3933,19 @@ void ObjectVisits(bool crafted, bool net = false) {
                 vw.stablesBonus = *At<int32_t>(kStablesBonus);
                 vw.dialogs = &ours.dialogs;
                 vw.answer = [&ours](const EndGameDialog&) { return ours.Answer(); };
+                vw.combatEnd = [&ours](bool computerTurn, bool remoteOn) {
+                    if (computerTurn && !remoteOn) ours.dialogs.push_back(EndGameDialog{"", {-118}});
+                };
+                // ADV-F47: doCombat's pointer calls, recorded as the image's are (-130 setPointer, -131 showPointer).
+                vw.combatPointer = [&ours] {
+                    ours.dialogs.push_back(EndGameDialog{"", {-130, 2, 0}});
+                    ours.dialogs.push_back(EndGameDialog{"", {-131, 1}});
+                };
+                vw.combatAdventurePointer = [&ours] {
+                    ours.dialogs.push_back(EndGameDialog{"", {-130, 0, 1}});
+                    ours.dialogs.push_back(EndGameDialog{"", {-131, 1}});
+                };
+                vw.combatShowPointer = [&ours] { ours.dialogs.push_back(EndGameDialog{"", {-131, 1}}); };
                 RecordedWindows windows(ours, game, rd.local, *At<int32_t>(ov::kHeroGoldCost));
                 vw.windows = &windows;
                 g_tavernLocal = rd.local;
@@ -3387,16 +3984,45 @@ void ObjectVisits(bool crafted, bool net = false) {
                 // gate on both sides.
                 std::mt19937 battleRng{uint32_t(r())};
                 vw.humanCombat = [&game, &ours, &battleRng, &oh](const h3::adv::VisitWorld::HumanBattle& in) {
+                    // AI-6: doCombat's aiArrangeArmyForCombat arms before this battle (the image's record holds the
+                    // armies after them and is compared): a computer attacker arranged; a computer defending hero
+                    // with a higher Tactics arranged; a human defender (no arrangement of its army).
+                    if (in.leftHero >= 0 && size_t(in.leftHero) < game.heroes.size()) {
+                        const HeroState& lh = game.heroes[size_t(in.leftHero)];
+                        const bool leftHuman = lh.owner >= 0 && h3::game::IsHuman(game, lh.owner);
+                        const bool rightHuman = in.rightPlayer >= 0 && h3::game::IsHuman(game, in.rightPlayer);
+                        const HeroState* rh = in.rightHero >= 0 && size_t(in.rightHero) < game.heroes.size()
+                                                  ? &game.heroes[size_t(in.rightHero)] : nullptr;
+                        g_arrangeArms[0] += !leftHuman;
+                        g_arrangeArms[1] += !rightHuman && rh && rh->secSkill[19] > lh.secSkill[19];
+                        g_arrangeArms[2] += rightHuman;
+                    }
                     if (std::getenv("H3_HB_TRACE"))
                         std::fprintf(stderr, "[hb] ours at the battle: mobile %d route %d cursor %d\n",
                                      oh.adv.curHeroMobile, oh.adv.routeShown, oh.adv.drawCursor);
+                    // The army on the map the battle changes when it ends is the one *rightArmy copies, and a town's
+                    // garrison always has one.
+                    CHECK(in.rightPlace.types || in.rightTown < 0 || in.rightHero >= 0);
+                    for (size_t k = 0; in.rightPlace.types && k < in.rightArmy->types.size(); ++k) {
+                        CHECK_EQ(in.rightPlace.types[k], in.rightArmy->types[k]);
+                        CHECK_EQ(in.rightPlace.counts[k], in.rightArmy->counts[k]);
+                    }
                     return OurHumanBattle(game, in, ours.dialogs, battleRng);
                 };
                 if (net) {
                     netOurs.rng.seed(uint32_t(r()));
                     netOurs.Wire(game);
                     vw.netBattle = &netOurs.nb;
+                    vw.turnPause = [] { nb::g_ours.push_back("turn pause"); };
+                    vw.turnResume = [] { nb::g_ours.push_back("turn resume"); };
                     nb::Reset(netOurs);
+                    // The map changes: every one (ADV-G11: the image's sendMapChange is trapped at its entry besides
+                    // eraseObj's, the Prison's and hero::placeInMap's call sites).
+                    rd.oc.sendMapChange = [](const std::vector<uint8_t>& m) {
+                        nb::g_ours.push_back("mapchange " + nb::ChangeHex(m.data(), m.size()));
+                    };
+                } else {
+                    rd.oc.sendMapChange = nullptr;
                 }
                 vw.blackoutPlayer = r() % 2 == 0;
                 vw.numHumanPlayers = int32_t(r() % 3);
@@ -3417,7 +4043,8 @@ void ObjectVisits(bool crafted, bool net = false) {
                 const int endsBefore = g_imageEnds;
                 rd.lw->lev.lastSeed = game.lastSeed;  // sRand's seed during the visit
                 if (std::getenv("H3_VISIT_TRACE"))
-                    std::fprintf(stderr, "[visit] type %d hero %d cell %zu human %d\n", type, hero, ci, int(human));
+                    std::fprintf(stderr, "[visit] type %d hero %d cell %zu human %d sub %d setup %08x gold0 %d/%d\n", type, hero, ci, int(human),
+                                 int(cell.objectSubtype), cell.setup, h3mtest::I32At(nmtest::PlayerAt(g, 0) + 0x9c + 24), game.players[0].resources[6]);
                 // Coverage round 20, one gate visit in four: the paired exit cell holds no gate and no hero (a hacked
                 // save's pair table or object), on both sides before the visit: getUndergroundGateExit's second
                 // invalid-point return (GOG 0x4cdee9), the gate's "blocked" message.
@@ -3441,6 +4068,7 @@ void ObjectVisits(bool crafted, bool net = false) {
                 // A refusal (an arm not ported, a battle) leaves ours partly changed: it is undone (the image does
                 // not run), and the round goes on.
                 const NewMapGame savedGame = game;
+                StartOurSamples();
                 const h3::adv::AdvContext savedAdv = oh.adv;
                 const std::vector<LogEntry> savedLog = oh.side.log;
                 const h3::game::EndGameState savedEnd = st;
@@ -3467,9 +4095,14 @@ void ObjectVisits(bool crafted, bool net = false) {
                                            h3::adv::PointX(to);
                         // Not a cell of the player's heroes: dispatchEvent's mobilizeCurrHero takes the current (or
                         // the next) hero off its cell and doEventHero's demobilizeCurrHero puts it back there, its own
-                        // number over the -1 (the image then meets the hero itself and does not fault).
+                        // number over the -1 (the image then meets the hero itself and does not fault). The current
+                        // hero counts even when the player's list does not hold it (a map's current hero outside its
+                        // owner's heroes).
                         bool ownHeroCell = false;
-                        for (const int32_t id : ids) {
+                        std::vector<int32_t> mobilized = ids;
+                        if (const int32_t ch = game.players[size_t(rd.p)].currentHero; ch >= 0 && size_t(ch) < game.heroes.size())
+                            mobilized.push_back(ch);
+                        for (const int32_t id : mobilized) {
                             const HeroState& oh2 = game.heroes[size_t(id)];
                             ownHeroCell |= oh2.x == int32_t(h3::adv::PointX(to)) && oh2.y == int32_t(h3::adv::PointY(to)) &&
                                            oh2.z == int32_t(h3::adv::PointZ(to));
@@ -3488,9 +4121,12 @@ void ObjectVisits(bool crafted, bool net = false) {
                     }
                 }
                 const int visited = mapEvent ? h3::adv::MapEvent(vw, hero, &cell, point, human)
-                                             : h3::adv::DispatchEvent(vw, hero, &cell, point, human);
+                                    : vt::g_target && vt::g_target->ours  // ADV-G12: a direct call
+                                        ? vt::g_target->ours(vw, hero, &cell, point, human)
+                                        : h3::adv::DispatchEvent(vw, hero, &cell, point, human);
                 if (gateCrash && visited != 0) {
                     g_image = Script{};
+                    StartImageSamples();
                     g_image.rng.seed(seed);
                     void* imageCell = ImageCells() + ci * 0x26;
                     const uint32_t fault = throwcatch::CallGuarded([&] {
@@ -3509,8 +4145,24 @@ void ObjectVisits(bool crafted, bool net = false) {
                 }
                 if (gateCrash) mapDone = true;  // ours ran: compared below, then the map ends
                 // The end of the game is not run in the image (its end screens): undone as a refusal.
-                if (visited != 0 || st.gameOver) {
-                    ++refusals[visited == 0 ? "the game ended (the end screens)"
+                // SkipMapMsgs: HD's line runs type_dialog_icon::set, which reads a player's colour for an icon of type
+                // 10 (a hacked campfire's "resource" 10): past g_colors' eight rows a NULL text, a fault in the image.
+                // "Resources" 8 and 9 are an artifact (0x4f58a5, the amount's low word) and a spell (0x4f5949): the
+                // name's pointer comes from past the table, whatever lies there.
+                const auto captionPastTable = [](int32_t icon, int32_t row) {
+                    constexpr int32_t kArtifactIcon = 8, kSpellIcon = 9, kFlagIcon = 10;
+                    constexpr uint32_t kArtifacts = 144, kSpells = 81, kColours = 8;
+                    return (icon == kArtifactIcon && uint16_t(row) >= kArtifacts) ||
+                           (icon == kSpellIcon && uint32_t(row) >= kSpells) ||
+                           (icon == kFlagIcon && uint32_t(row) >= kColours);
+                };
+                const bool pastTable = std::any_of(ours.dialogs.begin(), ours.dialogs.end(), [&](const EndGameDialog& e) {
+                    return e.args[0] == h3::adv::kHdStatusRecord &&
+                           (captionPastTable(e.args[3], e.args[4]) || captionPastTable(e.args[5], e.args[6]));
+                });
+                if (visited != 0 || st.gameOver || pastTable) {
+                    ++refusals[pastTable      ? "HD's line with the name of an artifact, a spell or a player past the table"
+                               : visited == 0 ? "the game ended (the end screens)"
                                             : vw.refused ? vw.refused : "a visit not reproduced"];
                     game = savedGame;
                     oh.adv = savedAdv;
@@ -3528,10 +4180,26 @@ void ObjectVisits(bool crafted, bool net = false) {
                 if (std::getenv("H3_VISIT_TRACE")) std::fprintf(stderr, "[visit] ours done (%zu dialogs; the cell now %d/%u)\n", ours.dialogs.size(), cell.objectType, cell.setup);
                 // The image's.
                 g_image = Script{};
+                StartImageSamples();
                 g_image.rng.seed(seed);
                 void* imageCell = ImageCells() + ci * 0x26;
                 FakeAdvWindow();
-                if (!Guarded([&] {
+                if (vt::g_target && vt::g_target->image && !mapEvent) {  // ADV-G12: a direct call
+                    bool ok = false;
+                    if (!Guarded([&] {
+                            ok = vt::g_target->image(ImageAdv(), nmtest::HeroAt(g, hero), imageCell, point, human);
+                        }) || !ok) {
+                        result = "type " + std::to_string(type) + ": the target's direct call faulted in the image";
+                        break;
+                    }
+                    if (vt::g_target->check) {
+                        const std::string diff = vt::g_target->check();
+                        if (!diff.empty()) {
+                            result = std::string(vt::g_target->name) + ": " + diff;
+                            break;
+                        }
+                    }
+                } else if (!Guarded([&] {
                         ref::CallThis<void>(mapEvent ? ov::kMapEvent : ov::kDispatch, static_cast<void*>(ImageAdv()),
                                             static_cast<void*>(nmtest::HeroAt(g, hero)), imageCell, point,
                                             uint32_t(human));
@@ -3559,20 +4227,47 @@ void ObjectVisits(bool crafted, bool net = false) {
                 humanVisits += human;
                 ++byType[type];
                 dialogs += int(ours.dialogs.size());
-                for (const EndGameDialog& e : ours.dialogs) humanWindows += e.args[0] <= kRecruitWindow;
+                if (std::getenv("H3_VISIT_DIALOGS") && ours.dialogs.size() >= size_t(std::atoi(std::getenv("H3_VISIT_DIALOGS"))))
+                    std::fprintf(stderr, "[dialogs] map %d round %d type %d human %d: %zu dialogs (first window %d)\n",
+                                 int(run.mi), round, type, int(human), ours.dialogs.size(),
+                                 ours.dialogs.empty() ? 0 : int(ours.dialogs[0].args[0]));
+                for (const EndGameDialog& e : ours.dialogs) humanWindows += e.args[0] <= kRecruitWindow && e.args[0] >= -120;
                 for (const EndGameDialog& e : ours.dialogs) hires += e.args[0] == kTavernWindow && e.args[1] >= 0;
                 for (const EndGameDialog& e : ours.dialogs) puzzleWindows += e.args[0] == kPuzzleWindow;
                 for (const EndGameDialog& e : ours.dialogs) altars += e.args[0] == kSacrificeWindow;
                 std::string d = CompareDialogs(g_image.dialogs, ours.dialogs);
                 if (d.empty()) d = CompareVisits(g, game.visits);
                 if (d.empty()) d = CompareLogs(g_imageSide.log, oh.side.log);
+
+                if (d.empty()) d = CompareSamples();
                 if (d.empty()) d = CompareAdv(oh.adv);
                 if (d.empty()) d = rd.Compare(run, g_imageEnds - endsBefore);
                 if (d.empty() && net) d = nb::Compare(netOurs);
+                // HD+'s own random numbers (the HD stand's HdPlus=1): their start and count, visit by visit.
+                if (d.empty() && combat_stand::TheSecondStream().same && !combat_stand::TheSecondStream().same())
+                    d = "HD+'s random numbers";
+                for (int q = 0; q < 8 && d.empty(); ++q)  // the town row's tail and placement help (+0x70..+0x8b)
+                    if (std::memcmp(records[size_t(q)].data() + 0x70, nmtest::PlayerAt(g, q) + 0x70, 0x1c) != 0)
+                        d = "player " + std::to_string(q) + "'s record +0x70..+0x8b";
+                for (int q = 0; q < 8 && d.empty() && vt::g_compareRecords; ++q) {
+                    // A crafted case that writes past a list (ADV-F10): the whole record but the shipyards' vector.
+                    h3::map::PlayerRecordBytes mine = records[size_t(q)];
+                    h3::play::PutPlayerRecord(game.players[size_t(q)], game.playerTowns[size_t(q)], game.visits.players[size_t(q)], mine);
+                    const uint8_t* theirs = nmtest::PlayerAt(g, q);
+                    for (size_t b = 0; b < mine.size() && d.empty(); ++b)
+                        if ((b < 0x8c || b >= 0x9c) && mine[b] != theirs[b])
+                            d = "player " + std::to_string(q) + "'s record byte " + std::to_string(b) + ": image " +
+                                std::to_string(theirs[b]) + " / ours " + std::to_string(mine[b]);
+                }
+                vt::g_compareRecords = false;
                 if (!d.empty())
                     result = "round " + std::to_string(round) + " type " + std::to_string(type) +
                              (human ? " (human)" : " (computer)") + " hero " + std::to_string(hero) + ": " + d;
-                if (!d.empty() && std::getenv("H3_VISIT_TRACE")) std::fprintf(stderr, "[visit] FAILED: %s\n", d.c_str());
+                if (!d.empty() && std::getenv("H3_VISIT_TRACE")) {
+                    std::fprintf(stderr, "[visit] FAILED: %s\n", d.c_str());
+                    for (const auto& x : ours.dialogs) std::fprintf(stderr, "[visit]  ours  %d: %s\n", x.args.empty() ? 0 : x.args[0], x.text.c_str());
+                    for (const auto& x : g_image.dialogs) std::fprintf(stderr, "[visit]  image %d: %s\n", x.args.empty() ? 0 : x.args[0], x.text.c_str());
+                }
             }
         }
         ref::CallThis<void>(kSearchClose, static_cast<void*>(imageSearch.data()));
@@ -3580,15 +4275,24 @@ void ObjectVisits(bool crafted, bool net = false) {
         return result;
     });
     g_imageWandering = false;
+    // A visit ours refused leaves the image's further on: alike again for the check at the test's end.
+    if (combat_stand::TheSecondStream().seed) combat_stand::TheSecondStream().seed(uint32_t(visits));
+    std::printf("  samples compared; %d known kill-fade differences (computer battles)\n", g_knownKillFade);
     std::printf("  %d maps after newMap; %d visits (%d of a human), %d dialogs, %d battles, %d of types not ported\n",
                 maps0, visits, humanVisits, dialogs, battles, notPorted);
     std::printf("  oor-recheck: %d maps visited with genrltxt.txt's lines empty\n", blankMaps);
+    std::printf("  ADV-F06: %d bought artifacts with a resource nibble 7..15%c", oorPrices, 10);
+    std::printf("  ADV-F07: %d seer rewards given an id past their arrays%c", g_f07Rewards, 10);
+    if (net) std::printf("  ADV-F01 / F03: %d erase map changes, %d Cover of Darkness messages%c", nb::g_eraseChanges, nb::g_coverSends, 10);
     std::printf("  %d crash cases (a gate whose exit is a hero cell -1: the image faulted, ours refused); %d gates with "
                 "no exit\n",
                 gateCrashes, gateNoExits);
     std::printf("  %d visitors with a full backpack at a corpse, a chest or a tomb%c", fullBackpacks, 10);
     std::printf("  %d maps with an edited advevent.txt (every row empty: the oor recheck)%c", g_editedAdvEventMaps, 10);
     std::printf("  %d human-side battles in the image (doCombat's visible branch)\n", g_imageBattles);
+    std::printf("  AI-6: battles with a human side whose computer attacker was arranged %d, whose computer defender of "
+                "higher Tactics was arranged %d, with a human defender %d\n", g_arrangeArms[0], g_arrangeArms[1],
+                g_arrangeArms[2]);
     std::printf("  %d puzzle windows of the image's own viewPuzzle\n", vp::g_windows);
     std::printf("  %d human windows recorded (%d tavern hires, %d puzzles, %d altars)\n", humanWindows, hires, puzzleWindows,
                 altars);
@@ -3600,6 +4304,7 @@ void ObjectVisits(bool crafted, bool net = false) {
                     "%d draw lists without their object; %d monsters of a type past the table\n",
                     cov22Treasures, cov22Camps, cov22Boxes, cov22Landings, cov22Pools, cov22Piles, cov22DrawHoles,
                     cov22Monsters);
+    std::printf("  customised piles without guards: %d%c", unguardedPiles, 10);
     if (crafted) std::printf("  A4: %d whirlpools with a stack past 2^31 by count * fight value\n", cov22WidePools);
     if (crafted) std::printf("  cov25: %d footprint cells naming a hero off the map\n", cov25HiddenHeroes);
     if (crafted) std::printf("  uitest18: %d guarded custom spell scrolls met by a computer's hero\n", u18Scrolls);
@@ -3616,8 +4321,12 @@ void ObjectVisits(bool crafted, bool net = false) {
                     "conditions, %d spell scroll quests\n",
                     craftedCases, enemyGarrisons, emptyGarrisons, emptyLiths, lossHeroes, emptyQuestTexts, victories,
                     scrollQuests);
+    if (crafted) std::printf("  %d creature banks with a reward count byte of 0x80..0xff\n", signedBankCounts);
+    if (crafted) std::printf("  %d monster visits of a hero with an owner byte 8, 9, 127 or -2\n", oorOwnerMonsters);
     if (g_deadlineQuests) std::printf("  %d experience quests given a deadline\n", g_deadlineQuests);
     g_deadlineQuests = 0;
+    if (g_f28Guards) std::printf("  ADV-F28: %d quest guards with an expired seer-hut quest\n", g_f28Guards);
+    g_f28Guards = 0;
     if (net)
         std::printf("  network: %d humans of another machine; %d sendHeroTownData, %d remote battles received, %d "
                     "dropped, %d level-ups sent, %d level-up waits, %d winners past -1..1\n",
@@ -3628,15 +4337,34 @@ void ObjectVisits(bool crafted, bool net = false) {
     std::printf("%s\n", line.c_str());
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     for (const auto& e : refusals) std::printf("  refused: %s: %d\n", e.first.c_str(), e.second);
-    CHECK(visits > 100);
+    if (vt::g_target) {
+        std::printf("  target %s: %d cases (%d cells retyped)\n", vt::g_target->name, vt::g_target->cases,
+                    vt::g_target->retyped);
+        for (const auto& e : vt::g_target->arms) std::printf("    %s: %d\n", e.first.c_str(), e.second);
+        for (const std::string& a : vt::g_target->required)
+            NEED_REACHED("target arm not reached: " + a, vt::g_target->arms.count(a) != 0);
+    }
+    NEED_AT_LEAST("visits", visits, 101);
     CHECK_EQ(bad, 0);
 }
 
 }  // namespace
 
 TEST(Diff_ObjectVisits) { ObjectVisits(false); }
+// q7-adv-gen: the targeted generators' entry (diff_visit_targeted.cpp).
+void RunTargetedVisits(vt::Target& t) {
+    vt::g_target = &t;
+    struct Off {
+        ~Off() { vt::g_target = nullptr; }
+    } off;
+    ObjectVisits(true, t.net);
+}
 TEST(Diff_ObjectVisits_Crafted) { ObjectVisits(true); }
 TEST(Diff_ObjectVisits_Net) { ObjectVisits(true, true); }
+TEST_PARTS(Diff_ObjectVisits);
+TEST_PARTS(Diff_ObjectVisits_Crafted);
+TEST_PARTS(Diff_ObjectVisits_Net);
+TEST_PARTS(Diff_ObjectVisits_Quests);
 TEST(Diff_ObjectVisits_Quests) {
     g_questMode = true;
     MapSampleOffset() = 3;  // another eighth of the maps (their quests)
@@ -3706,6 +4434,20 @@ TEST(Diff_AiMoveVisits) {
     g_imageVisit = &ImageMoveVisit;
     g_imageWandering = true;
     NewMapGame game;
+    // ADV-F09: the game's hero records for the unchecked scroll writes (hero::updateSpellList), in the stand's tables
+    // and in the valuation stand's copy (aiEquipArtifacts), as in Diff_ObjectVisits.
+    s.tables.records = &game.heroes;
+    av.tables.records = &game.heroes;
+    // Past hero 155's record the write lands on the game's tail (heroOwner, ...): the game's byte there.
+    s.tables.gameByte = [&game](int64_t off, uint8_t v) { return h3::map::GameMemory(game).PutU8(off, v); };
+    av.tables.gameByte = s.tables.gameByte;
+    struct RecordsOff {
+        h3::game::HeroTables& t;
+        ~RecordsOff() {
+            t.records = nullptr;
+            t.gameByte = nullptr;
+        }
+    } recordsOff{s.tables}, avRecordsOff{av.tables};
     int bad = 0, maps0 = 0, moves = 0, events = 0, ported = 0, battles = 0, garrisonHeroes = 0;
     std::map<int32_t, int> byType;
     std::map<std::string, int> skipped;
@@ -3768,6 +4510,7 @@ TEST(Diff_AiMoveVisits) {
             mw.context = &oh.hc;
             oh.step.own = &rd.oc;
             rd.oc.adv = &oh.adv;
+            rd.oc.fizzleDraw = &OurCentreFizzle;
             rd.oc.localGamePos = [g] { return ref::CallThis<int32_t>(ov::kLocalPos, static_cast<void*>(g)); };
             oh.step.levels = &s.levelConsts;
             mw.playersChanged = [&w, &rd] { RefreshCopies(rd, w.es); };
@@ -3800,7 +4543,9 @@ TEST(Diff_AiMoveVisits) {
             vc.general = &s.general;
             vc.adventureControl = *At<int32_t>(nmtest::nm::kNetwork1) != 0;  // the image's (checkEndGame acts with it)
             Script ours;
+            StartOurSamples();
             g_image = Script{};
+            StartImageSamples();
             h3::adv::VisitWorld vw;
             vw.game = &game;
             vw.context = &oh.hc;
@@ -3910,6 +4655,8 @@ TEST(Diff_AiMoveVisits) {
             if (d.empty()) d = CompareDialogs(g_image.dialogs, ours.dialogs);
             if (d.empty()) d = CompareVisits(g, game.visits);
             if (d.empty()) d = CompareLogs(g_imageSide.log, oh.side.log);
+
+            if (d.empty()) d = CompareSamples();
             if (d.empty()) d = CompareAdv(oh.adv);
             NormalizeLostTargets(game, g);
             if (d.empty() && *At<int32_t>(kHourGlass) != mw.hourGlass) d = "hourglass";
@@ -3948,6 +4695,252 @@ TEST(Diff_AiMoveVisits) {
 namespace {
 
 constexpr ref::Addr kE2eDoAi = {0x526360, 0};        // thiscall philAI::doAI(player)
+// L1-05: advManager::updateRadar(1, 1, 0, 0, 0) of a computer's step, counted at its two call sites: endMoveHero + 0x15
+// (GOG 0x4800a5) and moveHero's team-mask arm of a remote move + 0xb06 (GOG 0x4810e6); ours: AiTurnHooks::radarUpdated.
+constexpr ref::Addr kE2eEndMoveHero = {0x47f9b0, 0}, kE2eMoveHero = {0x47ff00, 0}, kE2eUpdateRadar = {0x4136f0, 0};
+constexpr uint32_t kE2eEndMoveRadarCall = 0x15, kE2eMoveRadarCall = 0xb06;
+int g_e2eRadars = 0;
+// AI-10 (re/tasks/ai.md): the per-action trace of the computers' turns. At every step's updateRadar (endMoveHero's,
+// above; ours AiTurnHooks::radarUpdated) both sides record the moving hero (the player's current hero, which
+// setHeroContext made it), its cell and movement points and the RNG state; after the turn the lists are compared and the
+// first differing step is reported with the hero and the field (the turn's other compares say what else differs).
+struct E2eStep {
+    int32_t hero = -1, x = 0, y = 0, z = 0, movement = 0;
+    uint32_t rng = 0;
+};
+std::vector<E2eStep> g_e2eImageSteps;
+uint8_t* g_e2eStepGame = nullptr;  // the image's game object while a computer's turn runs
+int32_t g_e2eStepPlayer = -1;
+E2eStep ImageStep() {
+    E2eStep e;
+    if (!g_e2eStepGame || g_e2eStepPlayer < 0 || g_e2eStepPlayer > 7) return e;
+    e.hero = h3mtest::I32At(nmtest::PlayerAt(g_e2eStepGame, g_e2eStepPlayer) + 4);
+    if (e.hero >= 0 && e.hero < h3::game::kHeroCount) {
+        const uint8_t* h = nmtest::HeroAt(g_e2eStepGame, e.hero);
+        e.x = int16_t(h3mtest::U32At(h) & 0xffff);
+        e.y = int16_t(h3mtest::U32At(h + 2) & 0xffff);
+        e.z = int16_t(h3mtest::U32At(h + 4) & 0xffff);
+        e.movement = h3mtest::I32At(h + 0x4d);
+    }
+    e.rng = rngtrace::On() ? rngtrace::ImageState() : 0;
+    return e;
+}
+E2eStep OurStep(const h3::play::GameState& st, int32_t player) {
+    E2eStep e;
+    if (player < 0 || player > 7) return e;
+    e.hero = st.game.players[size_t(player)].currentHero;
+    if (e.hero >= 0 && size_t(e.hero) < st.game.heroes.size()) {
+        const h3::game::HeroState& h = st.game.heroes[size_t(e.hero)];
+        e.x = h.x;
+        e.y = h.y;
+        e.z = h.z;
+        e.movement = h.movement;
+    }
+    e.rng = rngtrace::On() ? st.game.rng.State() : 0;
+    return e;
+}
+// "" when equal; else the first differing step: its index, the hero and the fields.
+std::string CompareSteps(const std::vector<E2eStep>& theirs, const std::vector<E2eStep>& ours) {
+    const size_t n = std::min(theirs.size(), ours.size());
+    for (size_t i = 0; i < n; ++i) {
+        const E2eStep &a = theirs[i], &b = ours[i];
+        std::string f;
+        auto field = [&f](const char* name, long long x, long long y) {
+            if (x != y) f += std::string(f.empty() ? "" : ", ") + name + " " + std::to_string(x) + "/" + std::to_string(y);
+        };
+        field("hero", a.hero, b.hero);
+        field("x", a.x, b.x);
+        field("y", a.y, b.y);
+        field("z", a.z, b.z);
+        field("movement", a.movement, b.movement);
+        field("rng", a.rng, b.rng);
+        if (!f.empty()) return "step " + std::to_string(i) + " of hero " + std::to_string(a.hero) + ": " + f;
+    }
+    if (theirs.size() != ours.size())
+        return "steps " + std::to_string(theirs.size()) + " vs " + std::to_string(ours.size());
+    return {};
+}
+void __fastcall E2eRadar(void*, void*, int, int, int, int, int) {
+    ++g_e2eRadars;
+    g_e2eImageSteps.push_back(ImageStep());
+}
+// AI-10 / AI-13 / AI-19 (re/tasks/ai.md): the whole computer games of E2eGames(false) beyond Diff_E2E_AiDays (null
+// name: that test itself). The maps: the test maps (MapSampleMemory() empty) or the generated ones put there.
+struct AiGamesMode {
+    const char* name = nullptr;
+    int days = 0;            // the day limit
+    int mapStride = 4;       // the sampled run plays the test maps with (index + mapOffset) % mapStride == 0
+    int mapOffset = 0;
+    bool untilWon = false;   // a game ends after the day when at most one player still takes turns (AI-13)
+    bool plainGoals = false; // no accumulate-resources variant (the generated maps keep their own goals)
+    // AI-20: the restart mode - after each day k that is a multiple of restartEvery (and before the last), the game is
+    // saved, the process "restarted" on both sides (the state outside the save as a fresh process leaves it:
+    // RestartFresh, re/notes/ai-20.md) and the save loaded by both (reload_both.h), rand() seeded alike; the days go on
+    // from the load. 0: continuous play.
+    int restartEvery = 0;
+    // Every computer guesses the grail's place from the first day (Diff_E2E_AiGrail): the grail near a computer's hero,
+    // all obelisks visited by everybody, the whole map seen.
+    bool grail = false;
+};
+AiGamesMode g_aiGames;
+// Diff_E2E_AiGrail: what the games came to (GrailGame fills it, the day hook counts).
+struct GrailCounts {
+    int games = 0, guesses = 0, otherAtSize = 0, noneAtSize = 0, guessDays = 0, found = 0;
+};
+GrailCounts g_grailCounts;
+constexpr uint32_t kGameGrail = 0x1f690, kGameObeliskCount = 0x4e3e8;
+// The movement of a computer's heroes at the start of its turn in the games without a human: game::nextPlayer gives it
+// (the player's heroes, tavern heroes and garrison heroes), and RunDays has no nextPlayer. Without it no hero moves after
+// the first day. The image's own hero::getMobility against ours; then ours' records go to the image (SoD_SP keeps two
+// more numbers in the hero, nextPlayer's hooks: Diff_NextPlayer and the human games run those in the image).
+std::string RefillComputer(uint8_t* g, NewMapGame& game, int32_t p, const h3::game::HeroTables& tables) {
+    constexpr ref::Addr kGetMobility = {0x4e5000, 0};  // thiscall hero::getMobility()
+    const h3::game::HeroWorld world = h3::map::HeroWorldOf(game, false);
+    const h3::map::PlayerState& player = game.players[size_t(p)];
+    std::vector<int32_t> ids(player.heroes.begin(), player.heroes.begin() + std::clamp<int>(player.heroCount, 0, 8));
+    ids.insert(ids.end(), player.tavernHeroes.begin(), player.tavernHeroes.end());
+    for (h3::game::TownState& t : game.towns)
+        if (t.owner == p && t.garrisonHero >= 0) ids.push_back(t.garrisonHero);
+    for (const int32_t id : ids) {
+        if (id < 0 || size_t(id) >= game.heroes.size()) continue;
+        h3::game::HeroState& h = game.heroes[size_t(id)];
+        const std::optional<int32_t> ours = h3::game::CalcMaxMovement(h, tables, world);
+        const int32_t theirs = ref::CallThis<int32_t>(kGetMobility, static_cast<void*>(nmtest::HeroAt(g, int(id))));
+        if (!ours || *ours != theirs)
+            return "hero " + std::to_string(id) + "'s movement: the image " + std::to_string(theirs) + ", ours " +
+                   (ours ? std::to_string(*ours) : "refused");
+        h.maxMovement = h.movement = *ours;
+        if (!h3::mod::RecordAfterRefill(h, *ours, tables, world)) return "-SoD_SP's movement records";
+    }
+    for (h3::game::TownState& t : game.towns)
+        if (t.owner == p && t.garrisonHero >= 0) game.heroes[size_t(t.garrisonHero)].isSleeping = 0;
+    if (!h3::mod::RecordUnownedHeroes(game.heroes, tables, world)) return "-SoD_SP's movement records";
+    for (size_t id = 0; id < size_t(h3::game::kHeroCount); ++id)
+        nmtest::WriteHero(nmtest::HeroAt(g, int(id)), game.heroes[id]);
+    return {};
+}
+// The start of a grail game on both sides. The guess compares the ground round the grail with the ground the player has
+// seen, and HD writes its view's centre into two of its constants (ENG 0x4ce744, 0x4ce762), so the larger the screen the
+// farther the compared ground is from the grail: `otherAtSize` counts the guesses that are not the 800x600 ones.
+std::string GrailGame(uint8_t* g, h3::play::GameState& st, const h3::adv::PuzzleTables& tables) {
+    NewMapGame& game = st.game;
+    h3::map::MapBody& body = game.map.map.body;
+    const int32_t side = body.size;
+    h3::map::DigContext dig;
+    dig.objects = &game.map.map.objects;
+    dig.heroes = &game.heroes;
+    std::mt19937 own(uint32_t(g_grailCounts.games) * 7919u + 0x4ce744u);  // the map's own draws stay as they were
+    std::vector<const h3::game::HeroState*> heroes;
+    for (int p = 0; p < 8; ++p)
+        if (h3::play::TakesTurn(game, p))
+            for (int k = 0; k < game.players[size_t(p)].heroCount; ++k)
+                if (const int32_t id = game.players[size_t(p)].heroes[size_t(k)];
+                    id >= 0 && id < h3::game::kHeroCount && game.heroes[size_t(id)].patrolRadius < 0)  // free to walk
+                    heroes.push_back(&game.heroes[size_t(id)]);
+    // The board the computer compares starts the view's centre left of and above the grail; a grail nearer to the map's
+    // left or top edge is never found on a large screen. Two games in three have it farther in, one anywhere.
+    const h3::ui::ScreenLayout layout = h3::ui::Layout();
+    constexpr int kShift = 2;  // getPuzzleOrigin's random shift
+    const bool inside = g_grailCounts.games % 3 != 2;
+    bool placed = false;
+    constexpr int kReach = 12, kTries = 8000;
+    for (int k = 0; k < kTries && !placed && !heroes.empty(); ++k) {
+        const h3::game::HeroState& h = *heroes[own() % heroes.size()];
+        const int32_t x = h.x + int32_t(own() % (2 * kReach + 1)) - kReach, y = h.y + int32_t(own() % (2 * kReach + 1)) - kReach;
+        if (x < 0 || y < 0 || x >= side || y >= side || h.z < 0) continue;
+        if (inside && k < kTries * 3 / 4 && (x < layout.viewCX + kShift || y < layout.viewCY + kShift)) continue;
+        if (h3::map::IsDiggable(body.cells[size_t((int64_t(h.z) * side + y) * side + x)], dig) != 1) continue;
+        game.grail.x = int16_t(x), game.grail.y = int16_t(y), game.grail.z = uint8_t(h.z), game.grail.present = 1;
+        // The guess is off by getPuzzleOrigin's shift of up to 2 cells, always the same for a cell: cells without one
+        // first, where the digging hero finds the grail.
+        h3::Random shift = game.rng;
+        const uint32_t origin = h3::adv::PuzzleOrigin(game, shift, nullptr);
+        const uint32_t still = h3::adv::MakePoint(x - h3::ui::ScreenLayout::kBaseCX, y - h3::ui::ScreenLayout::kBaseCY, h.z);
+        if (k < kTries * 3 / 4 && (origin & h3::adv::kPointMask) != (still & h3::adv::kPointMask)) continue;
+        placed = true;
+    }
+    if (!placed) return "-no cell for the grail near a computer's hero";
+    std::memcpy(g + kGameGrail, &game.grail.x, 2);
+    std::memcpy(g + kGameGrail + 2, &game.grail.y, 2);
+    g[kGameGrail + 4] = game.grail.z;
+    g[kGameGrail + 6] = 1;
+    // "Build the grail" anywhere, for the computers too: they want the grail above everything else.
+    constexpr uint8_t kVictoryBuildGrail = 4;
+    constexpr uint32_t kVictoryType = 0x30, kVictoryForComputers = 0x32, kVictoryPlace = 0x48;
+    const std::array<int32_t, 3> anywhere{-1, -1, -1};
+    for (uint8_t* header : {game.map.header.raw.data(), g + h3mtest::a::kMapInfo}) {
+        header[kVictoryType] = kVictoryBuildGrail;
+        header[kVictoryForComputers] = 1;
+        std::memcpy(header + kVictoryPlace, anywhere.data(), sizeof anywhere);
+    }
+    constexpr int kObelisks = 8;
+    game.lists.obeliskCount = kObelisks;
+    g[kGameObeliskCount] = uint8_t(kObelisks);
+    for (int k = 0; k < kObelisks; ++k) game.visits.obelisks[size_t(k)] = 0xff;
+    std::memcpy(g + ov::kObelisks, game.visits.obelisks.data(), 48);
+    std::fill(body.tileVision.begin(), body.tileVision.end(), uint8_t(0));
+    for (size_t c = 0; c + 1 < body.tileVision.size(); c += 2) body.tileVision[c] = 0xff;  // the eight players' bits
+    std::memcpy(const_cast<uint8_t*>(h3mtest::Ptr(At<const uint8_t>(h3mtest::a::kTileVision))), body.tileVision.data(),
+                body.tileVision.size());
+    ++g_grailCounts.games;
+    // Our guesses at this size and at the original's, on copies of the numbers' generator.
+    for (int p = 0; p < 8; ++p) {
+        if (!h3::play::TakesTurn(game, p)) continue;
+        std::array<uint32_t, 2> guess{};
+        for (int original = 0; original < 2; ++original) {
+            h3::adv::PuzzleWorld w;
+            w.tables = &tables;
+            for (size_t i = 0; i < 48; ++i) w.obeliskVisits[i] = int8_t(game.visits.obelisks[i]);
+            std::bitset<48> removed;
+            uint32_t seed = 0;
+            w.removed = &removed;
+            w.lastSeed = &seed;
+            h3::Random rng = game.rng;
+            if (original) h3::ui::SetLayout(h3::ui::ScreenLayout::kBaseW, h3::ui::ScreenLayout::kBaseH);
+            guess[size_t(original)] = h3::adv::AiAttemptPuzzleGuess(p, game, w, rng).value_or(0) & h3::adv::kPointMask;
+        }
+        h3::ui::SetLayout(layout.w, layout.h);
+        ++g_grailCounts.guesses;
+        g_grailCounts.otherAtSize += guess[0] != guess[1];
+        g_grailCounts.noneAtSize += guess[0] != guess[1] && h3::adv::PointX(guess[0]) < 0;
+    }
+    return {};
+}
+int g_aiGamesWon = 0, g_aiGamesDays = 0, g_aiGamesSteps = 0, g_aiGamesRestarts = 0;
+// AI-20 (H3_AI20_GLOBALS=1): the image's writable words (.data / .bss) that differ, after a restart's reset and load,
+// from their values at the start of the same game, by address: the number of restarts that saw them differ.
+std::map<uint32_t, int> g_ai20Globals;
+// The image's writable sections (.data, .bss): address and size.
+std::vector<std::pair<uint32_t, uint32_t>> Ai20Writable() {
+    std::vector<std::pair<uint32_t, uint32_t>> out;
+    const auto* base = reinterpret_cast<const uint8_t*>(uintptr_t(0x400000));
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return out;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec)
+        if ((sec->Characteristics & IMAGE_SCN_MEM_WRITE) && !(sec->Characteristics & IMAGE_SCN_MEM_EXECUTE))
+            out.push_back({0x400000u + sec->VirtualAddress, uint32_t(sec->Misc.VirtualSize) & ~3u});
+    return out;
+}
+std::vector<uint8_t> Ai20Snapshot() {
+    std::vector<uint8_t> out;
+    for (const auto& r : Ai20Writable()) {
+        const auto* p = reinterpret_cast<const uint8_t*>(uintptr_t(r.first));
+        out.insert(out.end(), p, p + r.second);
+    }
+    return out;
+}
+void Ai20Compare(const std::vector<uint8_t>& start) {
+    const std::vector<uint8_t> now = Ai20Snapshot();
+    if (now.size() != start.size()) return;
+    size_t at = 0;
+    for (const auto& r : Ai20Writable()) {
+        for (uint32_t k = 0; k < r.second; k += 4)
+            if (std::memcmp(&now[at + k], &start[at + k], 4) != 0) ++g_ai20Globals[r.first + k];
+        at += r.second;
+    }
+}
 constexpr ref::Addr kE2eStartTurn = {0x4297c0, 0};   // thiscall type_AI_player::startTurn()
 constexpr ref::Addr kE2eEndTurn = {0x428dd0, 0};     // thiscall type_AI_player::endTurn()
 constexpr ref::Addr kE2ePollSound = {0x4edb20, 0};   // pollSound()
@@ -3972,6 +4965,9 @@ std::vector<int32_t> g_replayInput;
 size_t g_replayImagePolls = 0;
 int g_replayImageProcessed = 0;
 int32_t ReplayInput(size_t i) { return i < g_replayInput.size() ? g_replayInput[i] : 0; }
+// The key code (message::m_codeX, +4) of each scripted KEY_DOWN: Esc (1) in one of three, another key (0x1c) else.
+// Read only by HD.SoD's replay (h3::mod::SodReplay), which stops on Esc alone; the original reads the id only.
+int32_t ReplayKey(size_t i) { return ReplayInput(i) == 1 ? (i % 3 == 0 ? 1 : 0x1c) : 0; }
 // A type_record_player_death appended to the image's event records (game +0x4e7ac, a vector of pointers) when the
 // vector has room: the exe has no recorder for it (a hacked save's record). Its vftable is found by its replay slot
 // (the fifth) next to the other records' vftables. nullptr: no room or no vftable.
@@ -3997,12 +4993,86 @@ uint8_t* AppendImageDeathRecord(uint8_t* g, uint8_t player, int8_t dead) {
     return rec;
 }
 
+// HD's Town Portal questions reduced to the town's name in braces (the text is HD.Ini.Txt's language).
+std::vector<std::string> PortalTowns(std::vector<std::string> v) {
+    for (std::string& t : v) {
+        const size_t a = t.find('{'), b = t.rfind('}');
+        if (a != std::string::npos && b != std::string::npos && b > a) t = t.substr(a, b - a + 1);
+    }
+    return v;
+}
+// The player byte (+4) of our record at index k (the order of h3::adv::RecordPlayer; H3_HD_REPLAY_BIAS).
+inline void SetRecordPlayerByte(h3::map::NewMapGame& game, size_t k, uint8_t v) {
+    if (k < game.shroudRecords.size()) {
+        game.shroudRecords[k].player = v;
+        return;
+    }
+    k -= game.shroudRecords.size();
+    if (k < game.showHeroRecords.size()) {
+        game.showHeroRecords[k].currentPlayer = v;
+        return;
+    }
+    h3::map::PlayRecord& r = game.playRecords[k - game.showHeroRecords.size()];
+    r.player = v;
+    if (r.kind == h3::map::PlayRecord::kShowHero) r.show.currentPlayer = v;
+    if (r.kind == h3::map::PlayRecord::kShroud) r.shroud.player = v;
+}
+
 void* __fastcall E2eReplayGetEvent(void*, void*, uint32_t* out) {
     std::memset(out, 0, 0x1c);
-    out[0] = uint32_t(ReplayInput(g_replayImagePolls++));
+    out[0] = uint32_t(ReplayInput(g_replayImagePolls));
+#ifdef H3_HD_STAND
+    out[1] = uint32_t(ReplayKey(g_replayImagePolls));
+#endif
+    ++g_replayImagePolls;
     return out;
 }
 void __cdecl E2eReplayProcess() { ++g_replayImageProcessed; }
+// The image's turn under a watch (throwcatch::CallGuarded): still going after kEndlessAfterMs, it is broken off with the
+// exception kEndlessTurn once it stands in the computers' own code (no lock of the image's heap is held there). Ours'
+// limit for the same is a thousand times the same hero in the same state, far less than a second.
+constexpr DWORD kEndlessTurn = 0xe0004c50, kEndlessAfterMs = 20000;
+int g_e2eEndlessTurns = 0;
+void EndlessStop() { RaiseException(kEndlessTurn, 0, 0, nullptr); }
+class EndlessWatch {
+public:
+    EndlessWatch() {
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &turn_, 0, FALSE, DUPLICATE_SAME_ACCESS);
+        done_ = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+        watch_ = CreateThread(nullptr, 0, &Watch, this, 0, nullptr);
+    }
+    ~EndlessWatch() {
+        SetEvent(done_);
+        WaitForSingleObject(watch_, INFINITE);
+        for (HANDLE h : {turn_, done_, watch_}) CloseHandle(h);
+    }
+
+private:
+    static DWORD __stdcall Watch(void* p) {
+        EndlessWatch& w = *static_cast<EndlessWatch*>(p);
+        // aiMoveHero's neighbourhood and philAI's (ENG).
+        constexpr uint32_t kCode[2][2] = {{0x42c000, 0x431000}, {0x526000, 0x529000}};
+        DWORD wait = kEndlessAfterMs;
+        while (WaitForSingleObject(w.done_, wait) == WAIT_TIMEOUT) {
+            wait = 1;
+            SuspendThread(w.turn_);
+            CONTEXT c{};
+            c.ContextFlags = CONTEXT_CONTROL;
+            bool stopped = false;
+            if (GetThreadContext(w.turn_, &c))
+                for (const auto& range : kCode)
+                    if (c.Eip >= range[0] && c.Eip < range[1]) {
+                        c.Eip = DWORD(uintptr_t(&EndlessStop));
+                        c.Esp -= 64;
+                        stopped = SetThreadContext(w.turn_, &c) != 0;
+                    }
+            ResumeThread(w.turn_);
+            if (stopped) break;
+        }
+        return 0;
+    }
+    HANDLE turn_ = nullptr, done_ = nullptr, watch_ = nullptr;
+};
 void __fastcall E2eNoSound(void*, void*) {}
 void __fastcall E2eNoBottomView(void*, void*, int32_t, int32_t, int32_t) {}
 void __fastcall E2eNoDraw(void*, void*, int) {}
@@ -4057,6 +5127,11 @@ void __fastcall E2eLevelUpModal(void*, void*, int) {
 // game as after every command.
 // Diff_E2E_HumanCheats: the human games with the chat line's cheat codes as two commands in three (E2eCheat).
 bool g_cheatsMode = false;
+// GF-VIC-02 (Diff_E2E_DeathCountdownAutosave): at the end of each human turn the player's death countdown is set to
+// 7, 3, 1, 0, -1 in turn on both sides and g_config.m_autosave flipped every five turns; each autosave's countdowns
+// (the image's saveGame stand-in, ours' TurnHooks::autosave) compared at the hand-over.
+bool g_countdownMode = false;
+std::map<std::string, int> g_countdownStats;
 int g_blankCheaterLines = 0;  // oor-close-texts: cheat lines run with genrltxt.txt line 261 empty
 int g_towerGrails = 0;  // cov19: ignorance codes with the Grail built in an owned Tower town
 
@@ -4072,7 +5147,7 @@ constexpr ref::Addr kSaturate = {0x55a260, 0};         // cdecl ResourceManager:
 constexpr ref::Addr kViewPuzzleE = {0x41a750, 0};      // thiscall advManager::viewPuzzle()
 constexpr ref::Addr kStrAssign = {0x404180, 0x404140};  // thiscall H3String::Assign(const char*, size_t)
 constexpr ref::Addr kDelete = {0x60b0f0, 0x60a190};     // cdecl operator delete
-constexpr uint32_t kBuildAll = 0x6aaa5c, kSaturated = 0x69e5b0;  // GOG globals (bytes)
+constexpr ref::Addr kBuildAll = {0x6aaac4, 0}, kSaturated = {0x69e600, 0};  // globals (bytes); GOG 0x6aaa5c, 0x69e5b0
 constexpr uint32_t kCheater = 0x1f69c;                  // game::m_isCheater
 std::vector<std::string> g_trace;
 // Ours g_buildAllBuildings for the whole game (the HumanTurn reads it when a town opens). In Diff_E2E_HumanCheats the
@@ -4098,7 +5173,11 @@ const Line kLines[] = {
     {"cheat nwcignoranceisbliss", "nwcignoranceisbliss"}, {"cheat nwctheconstruct", "NWCTHECONSTRUCT"},
     {"cheat nwcbluepill", "nwcbluepill"}, {"cheat nwcredpill", "nwcredpill"},
     {"cheat nwcthereisnospoon", "nwcthereisnospoon"}, {"cheat nwczion", "nwczion"},
-    {"cheat nwcphisherprice", "nwcphisherprice"}, {"cheat other", "nwcneo "}, {"cheat other", "hello"},
+    {"cheat nwcphisherprice", "nwcphisherprice"},
+#ifdef H3_HD_STAND
+    {"cheat nwctheone", "nwcTheOne"}, {"cheat nwctheone", "nwctheone"},  // HD+'s, with the option HD+.MapRules
+#endif
+    {"cheat other", "nwcneo "}, {"cheat other", "hello"},
     {"cheat other", "nwczio"}, {"cheat other", ""}, {"cheat other", "nwc\xe0zion"},
 };
 }  // namespace e2echeat
@@ -4110,13 +5189,16 @@ int E2eCheat(std::mt19937& script, h3::play::HumanTurn& ht, RecordedWindows& win
              h3::play::GameState& st, const char*& what, std::string& diff, std::vector<std::string>* general) {
     using namespace e2echeat;
     const size_t n = sizeof kLines / sizeof kLines[0];
-    const Line& l = kLines[script() % 4 == 0 ? n - 5 + script() % 5 : script() % (n - 5)];
+    Line l = kLines[script() % 4 == 0 ? n - 5 + script() % 5 : script() % (n - 5)];
+    // HD+'s handler compares the line with _stricmp, and an empty string's pointer is null: its runtime ends the
+    // process. The chat hands over no empty line.
+    if (h3::mod::HdMapRules() && !*l.text) l.text = " ";
     what = l.name;
     if (std::strcmp(l.text, "nwcignoranceisbliss") == 0) {
         // cov19 (its own stream): two in three of the ignorance codes find the Grail (building 26) built in an owned
         // Tower town, on both sides: on the first day resetAllPlayerVisibility opens the whole map to its owner
         // (GOG 0x4c7d9b..0x4c7dfd).
-        static std::mt19937 gq(4409);
+        static test::Stream gq(4409);
         if (gq() % 3 != 0)
             for (size_t ti = 0; ti < st.game.towns.size(); ++ti) {
                 h3::game::TownState& t = st.game.towns[ti];
@@ -4128,8 +5210,8 @@ int E2eCheat(std::mt19937& script, h3::play::HumanTurn& ht, RecordedWindows& win
                 break;
             }
     }
-    uint8_t* buildAll = reinterpret_cast<uint8_t*>(uintptr_t(kBuildAll));
-    uint8_t* saturated = reinterpret_cast<uint8_t*>(uintptr_t(kSaturated));
+    uint8_t* buildAll = At<uint8_t>(kBuildAll);
+    uint8_t* saturated = At<uint8_t>(kSaturated);
     uint8_t* cheater = g + kCheater;
     const uint8_t buildWas = *buildAll, saturatedWas = *saturated;
     // The flags' both states (nwczion, nwcphisherprice's remap and saturation), alike on both sides.
@@ -4175,7 +5257,7 @@ int E2eCheat(std::mt19937& script, h3::play::HumanTurn& ht, RecordedWindows& win
     // string, ours the line cleared; put back after the call. A cheat then assigns an empty text to the line: the
     // inlined assign's _Grow(0) arms by the line's sharing (0x402879 a shared buffer released, 0x4029b1 / 0x4029ba
     // an unshared or frozen one freed by _Tidy(true)).
-    static std::mt19937 blankCheater(0x402879);
+    static test::Stream blankCheater(0x402879);
     struct BlankCheater {
         uint32_t* line = nullptr;
         uint32_t was = 0;
@@ -4491,35 +5573,91 @@ constexpr ref::Addr kTransmit = {0x5549e0, 0}, kTransmitSaveGame = {0x4cac90, 0}
 constexpr ref::Addr kRemoteOn = {0x69959c, 0}, kAdvControl = {0x6977d8, 0}, kPlayerDrop = {0x69d85d, 0};
 constexpr ref::Addr kPlayerTurn = {0x69d860, 0}, kNextPlayer = {0x4c6ca0, 0};
 constexpr uint32_t kRadarCall = 0x70c;  // nextPlayer + 0x70c: updateRadar(1, 1, 0, 0, 0) after the transfer
+constexpr ref::Addr kRemoteCleanup_ = {0x5548a0, 0};  // remoteCleanup GOG 0x5544b0 (trapped: nn::ImgRemoteCleanup)
 std::vector<std::string> g_image, g_ours;
 struct Save {
     int32_t result = 1;
     uint8_t drop = 0;
 };
-std::vector<Save> g_saves;  // ours draws, the image takes
-size_t g_saveAt = 0;
+// The transfers' results of a hand-over: drawn by the side that asks first (the image's nextPlayer runs before ours when our
+// rumour needs its frame, imageNextPlayer), taken by both in the same order.
+std::vector<Save> g_saves;
+size_t g_saveAt = 0, g_ourSaveAt = 0;
+Save TakeSave(size_t& at);
 int g_turnUpdates = 0, g_transfers = 0, g_retries = 0, g_failedSends = 0, g_victoryMessages = 0, g_timeLimits = 0;
 int g_timeLimitsHit = 0;  // hand-overs after the time limit expired
+int g_movedSeats = 0, g_movedSeatsRefused = 0, g_movedSeatExits = 0;  // OORR-Q7-6a: the moved-seat first turns compared / refused
 
 int __fastcall ImgTransmit(const uint8_t* msg, int32_t toWho, int32_t compress, int32_t guaranteed) {
+    std::vector<uint8_t> m(msg, msg + h3mtest::U32At(msg + 0xc));
+    // CMCDeadHero (0x423, 0x1c bytes; OORR-Q7-6a: playerDead's heroes): the location at +0x18 is a packed dword
+    // (x:10, y:10 at 16, z:4 at 26) built on the stack: the other bits are the stack's (as in a save's hero
+    // positions), not the message's; ours sends them 0.
+    if (m.size() == 0x1c && h3mtest::U32At(m.data() + 8) == 0x423) {
+        const uint32_t packed = h3mtest::U32At(m.data() + 0x18) & 0x3fff03ffu;
+        std::memcpy(m.data() + 0x18, &packed, 4);
+    }
+    // CMCClaimShipYard (0x420, 0x1c bytes; playerDead's shipyards): the point at +0x14 is the same packed dword
+    // built on the stack (its unused bits the stack's); ours sends them 0.
+    if (m.size() == 0x1c && h3mtest::U32At(m.data() + 8) == 0x420) {
+        const uint32_t packed = h3mtest::U32At(m.data() + 0x14) & 0x3fff03ffu;
+        std::memcpy(m.data() + 0x14, &packed, 4);
+    }
+    // CMCClaimMine (0x41c, 0x1c bytes; playerDead's mines): the id is a char at +0x14 with three padding bytes the
+    // stack leaves; ours writes it sign-extended (SendClaim): the padding is taken as that.
+    if (m.size() == 0x1c && h3mtest::U32At(m.data() + 8) == 0x41c)
+        std::memset(m.data() + 0x15, (m[0x14] & 0x80) ? 0xff : 0, 3);
     g_image.push_back("transmit to " + std::to_string(toWho) + " " + std::to_string(compress & 0xff) +
-                      std::to_string(guaranteed & 0xff) + " " + nb::Hex(msg, h3mtest::U32At(msg + 0xc)));
+                      std::to_string(guaranteed & 0xff) + " " + nb::Hex(m.data(), m.size()));
     return 1;
 }
 int __fastcall ImgTransmitSaveGame(void*, void*, int32_t toWho, int32_t a, int32_t b, int32_t makeOrig) {
     g_image.push_back("save to " + std::to_string(toWho) + " " + std::to_string(a & 0xff) + std::to_string(b & 0xff) +
                       " orig " + std::to_string(makeOrig & 0xff));
-    if (g_saveAt >= g_saves.size()) return 1;
-    const Save& s = g_saves[g_saveAt++];
+    const Save s = TakeSave(g_saveAt);
     if (s.drop) *At<uint8_t>(kPlayerDrop) = 1;
     return s.result;
 }
 void __fastcall ImgUpdateRadar(void*, void*, int32_t, int32_t, int32_t, int32_t, int32_t) { g_image.push_back("radar"); }
+// L2B-B03: nextPlayer's setNoDialogMenus(0) in the computer's arm (+0x575), setNoDialogMenus(1) and inputManager::flush
+// first in a local human's (+0x735, +0x740), recorded with the network calls (ours: TurnHooks::noDialogMenus,
+// flushInput).
+constexpr ref::Addr kSetNoDialogMenus = {0x4f8870, 0}, kInputFlush = {0x4ec640, 0};
+constexpr uint32_t kMenusComputerCall = 0x575, kMenusHumanCall = 0x735, kFlushCall = 0x740;
+void __fastcall ImgNoDialogMenus(int32_t on) { g_image.push_back("menus " + std::to_string(on)); }
+void __fastcall ImgFlush(void*) { g_image.push_back("flush"); }
 
+void ImgRemoteCleanup();
 void AddPatches(Patches& p) {
+    p.Entry(kRemoteCleanup_, reinterpret_cast<const void*>(&ImgRemoteCleanup));
     p.Entry(kTransmit, reinterpret_cast<const void*>(&ImgTransmit));
     p.Entry(kTransmitSaveGame, reinterpret_cast<const void*>(&ImgTransmitSaveGame));
     p.Add(kNextPlayer, kUpdateRadar, kRadarCall, kRadarCall + 5, reinterpret_cast<const void*>(&ImgUpdateRadar));
+    p.Add(kNextPlayer, kSetNoDialogMenus, kMenusComputerCall, kMenusComputerCall + 5,
+          reinterpret_cast<const void*>(&ImgNoDialogMenus));
+    p.Add(kNextPlayer, kSetNoDialogMenus, kMenusHumanCall, kMenusHumanCall + 5,
+          reinterpret_cast<const void*>(&ImgNoDialogMenus));
+    p.Add(kNextPlayer, kInputFlush, kFlushCall, kFlushCall + 5, reinterpret_cast<const void*>(&ImgFlush));
+}
+
+std::mt19937* g_saveRng = nullptr;  // Ours::rng of the running game
+Save TakeSave(size_t& at) {
+    if (at >= g_saves.size()) {
+        Save s;
+        const uint32_t k = g_saveRng ? (*g_saveRng)() % 10 : 9;
+        if (k == 0) {
+            s.result = 0;
+            s.drop = 1;
+            ++g_retries;
+        } else if (k == 1) {
+            s.result = 0;
+            ++g_failedSends;
+        }
+        // A drop again right after a drop's retry: the stand keeps it from looping.
+        if (s.drop && !g_saves.empty() && g_saves.back().drop) s.drop = 0;
+        g_saves.push_back(s);
+    }
+    return g_saves[at++];
 }
 
 // Ours (TurnHooks and AiData's victory messages) and the flags.
@@ -4527,7 +5665,11 @@ struct Ours {
     int32_t adventureControl = 0, playerTurn = 0;
     uint8_t playerDrop = 0;
     std::mt19937 rng;
+    ~Ours() {
+        if (g_saveRng == &rng) g_saveRng = nullptr;
+    }
     void Wire(h3::play::TurnHooks& tt, h3::play::AiData& data) {
+        g_saveRng = &rng;
         tt.adventureControl = &adventureControl;
         tt.playerDrop = &playerDrop;
         tt.playerTurn = &playerTurn;
@@ -4540,23 +5682,13 @@ struct Ours {
         tt.transmitSaveGame = [this](int32_t toWho, bool makeOrig) {
             ++g_transfers;
             g_ours.push_back("save to " + std::to_string(toWho) + " 01 orig " + std::to_string(int(makeOrig)));
-            Save s;
-            const uint32_t k = rng() % 10;
-            if (k == 0) {
-                s.result = 0;
-                s.drop = 1;
-                ++g_retries;
-            } else if (k == 1) {
-                s.result = 0;
-                ++g_failedSends;
-            }
-            // A drop again right after a drop's retry: the stand keeps it from looping.
-            if (s.drop && !g_saves.empty() && g_saves.back().drop) s.drop = 0;
-            g_saves.push_back(s);
+            const Save s = TakeSave(g_ourSaveAt);
             if (s.drop) playerDrop = 1;
             return s.result;
         };
         tt.updateRadar = [] { g_ours.push_back("radar"); };
+        tt.noDialogMenus = [](int32_t on) { g_ours.push_back("menus " + std::to_string(on)); };
+        tt.flushInput = [] { g_ours.push_back("flush"); };
         data.victoryNet.transmit = [](const std::vector<uint8_t>& msg, int32_t toWho) {
             ++g_victoryMessages;
             g_ours.push_back("transmit to " + std::to_string(toWho) + " 01 " + nb::Hex(msg.data(), msg.size()));
@@ -4567,8 +5699,69 @@ void Reset() {
     g_image.clear();
     g_ours.clear();
     g_saves.clear();
-    g_saveAt = 0;
+    g_saveAt = g_ourSaveAt = 0;
 }
+
+// OORR-Q7-6a: handleRemoteDeadPlayerExit's remoteCleanup GOG 0x5544b0 in the image: recorded, and its globals as
+// RemoteCleanupNet leaves them with no DirectPlay object (g_gameMode, g_mpNetProtocol, g_remoteOn 0; the chat's clear
+// is the host's). The moved-seat arm puts g_gameMode and g_mpNetProtocol back after its compare.
+constexpr ref::Addr kGameMode = {0x69d854, 0}, kMpNetProtocol = {0x698a40, 0};  // g_gameMode, g_mpNetProtocol
+void ImgRemoteCleanup() {
+    g_image.push_back("remoteCleanup");
+    *At<uint8_t>(kGameMode) = 0;
+    *At<int32_t>(kMpNetProtocol) = 0;
+    *At<int32_t>(kRemoteOn) = 0;
+}
+
+// Ours: h3::net::HandleRemoteDeadPlayerExit's host over the stand's state - the dead message and the save transfer
+// recorded as the image's traps record them (the transfer's scripted result: sent), remoteCleanup's chat clear as its
+// record, hero::getMobility on the game's own heroes, the towns' garrison heroes.
+class SeatHost : public nettest::StubNetGameHost {
+public:
+    SeatHost(NewMapGame& g, const h3::game::HeroTables& t) : g_(g), t_(t) {}
+    int32_t Transmit(const NetMsg* msg, int32_t toWho, bool compress, bool guaranteed) override {
+        const uint8_t* b = reinterpret_cast<const uint8_t*>(msg);
+        g_ours.push_back("transmit to " + std::to_string(toWho) + " " + std::to_string(int(compress)) +
+                         std::to_string(int(guaranteed)) + " " + nb::Hex(b, h3mtest::U32At(b + 0xc)));
+        return 1;
+    }
+    bool TransmitSaveGame(int32_t toWho, int32_t thisPlayerDead, bool inGame, bool makeOrig) override {
+        g_ours.push_back("save to " + std::to_string(toWho) + " " + std::to_string(thisPlayerDead & 0xff) +
+                         std::to_string(int(inGame)) + " orig " + std::to_string(int(makeOrig)));
+        g_saves.push_back(Save{});
+        return true;
+    }
+    void ClearChat() override { g_ours.push_back("remoteCleanup"); }
+    int32_t HeroMobility(int32_t hero) override {
+        if (hero < 0 || size_t(hero) >= g_.heroes.size()) return refused_ = true, 0;
+        const std::optional<int32_t> m = h3::game::CalcMaxMovement(g_.heroes[size_t(hero)], t_, h3::map::HeroWorldOf(g_, false));
+        if (!m) refused_ = true;
+        return m.value_or(0);
+    }
+    void ResetHeroMobility(int32_t hero, bool wake) override {
+        if (hero < 0 || size_t(hero) >= g_.heroes.size()) {
+            refused_ = true;
+            return;
+        }
+        h3::game::HeroState& h = g_.heroes[size_t(hero)];
+        const std::optional<int32_t> m = h3::game::CalcMaxMovement(h, t_, h3::map::HeroWorldOf(g_, false));
+        if (!m) {
+            refused_ = true;
+            return;
+        }
+        h.maxMovement = h.movement = *m;
+        if (wake) h.isSleeping = 0;
+    }
+    int32_t TownGarrisonHero(int32_t town) override {
+        if (town < 0 || size_t(town) >= g_.towns.size()) return refused_ = true, -1;
+        return g_.towns[size_t(town)].garrisonHero;
+    }
+    bool refused_ = false;
+
+private:
+    NewMapGame& g_;
+    const h3::game::HeroTables& t_;
+};
 std::string Compare(const Ours& o, const uint8_t* g, const NewMapGame& game) {
     // The loss condition's result (checkForTimeLimitExpired's recordLoss: m_lost, m_loser).
     for (size_t k : {size_t(0x9e), size_t(0x9f)})
@@ -4585,7 +5778,8 @@ std::string Compare(const Ours& o, const uint8_t* g, const NewMapGame& game) {
     }
     if (*At<int32_t>(kAdvControl) != o.adventureControl) return "g_thisNetGotAdventureControl";
     if (*At<uint8_t>(kPlayerDrop) != o.playerDrop) return "g_playerDrop";
-    if (*At<int32_t>(kPlayerTurn) != o.playerTurn) return "g_playerTurn";
+    if (*At<int32_t>(kPlayerTurn) != o.playerTurn)
+        return "g_playerTurn " + std::to_string(*At<int32_t>(kPlayerTurn)) + " / " + std::to_string(o.playerTurn);
     return {};
 }
 }  // namespace nn
@@ -4616,7 +5810,7 @@ template <class Dc, class Data, class Compare>
 std::string OorProbes(uint8_t* g, h3::play::GameState& st, Dc& dc, h3::play::TurnData& td, Data& data,
                       h3::play::AiSession& session, h3::play::AiTurnHooks& th, h3::play::TurnHooks& tt, Script& ours,
                       nn::Ours& netOurs, Compare& compare, int& next, std::map<std::string, int>& stats,
-                      std::array<uint8_t, 256>& values) {
+                      std::array<uint8_t, 256>& values, const std::function<void()>& dropAutosaves) {
     (void)ours;
     *At<int32_t>(nn::kAdvControl) = 0;
     *At<uint8_t>(nn::kPlayerDrop) = 0;
@@ -4646,8 +5840,29 @@ std::string OorProbes(uint8_t* g, h3::play::GameState& st, Dc& dc, h3::play::Tur
         session.visibilityBit = n.visibilityBit;
         session.curWatchPlayer = n.curWatchPlayer;
         ours = Script{};
+        StartOurSamples();
         g_image = Script{};
+        StartImageSamples();
     };
+    // GF-GAME-12: the playing player's tavern hero id 200 (a hacked save): nextPlayer's m_heroes[id].m_flags write is
+    // unchecked in the original (inside the game object past the heroes); ours refuses it (before, it wrote past its
+    // vector). Ours only, put back after; the end-of-turn checks may end or refuse first (counted apart).
+    if (st.currentPlayer >= 0 && st.currentPlayer < 8) {
+        Snapshot before = take();
+        st.game.players[size_t(st.currentPlayer)].tavernHeroes[0] = 200;
+        tt.failed = nullptr;
+        bool dayPassed = false;
+        const int o = h3::play::NextPlayer(st, dc, td, session, th, tt, dayPassed);
+        const bool refused = o == kNotReproduced && tt.failed && std::strstr(tt.failed, "tavern hero id outside");
+        const bool earlier = o == h3::play::kStop || (o == kNotReproduced && !refused);
+        ++stats[refused ? "GF-GAME-12: a tavern hero id 200 refused"
+                        : earlier ? "GF-GAME-12: a tavern hero id 200 not reached" : "GF-GAME-12: not refused"];
+        restore(before);
+        dropAutosaves();
+        tt.failed = nullptr;
+        if (!refused && !earlier)
+            return "GF-GAME-12: nextPlayer over a tavern hero id 200: ours did not refuse (" + std::to_string(o) + ")";
+    }
     for (int k = 0; k < oor::kPerMap; ++k) {
         const int32_t v = next++ % 256;
         values[size_t(v)] = 1;
@@ -4664,6 +5879,40 @@ std::string OorProbes(uint8_t* g, h3::play::GameState& st, Dc& dc, h3::play::Tur
         if (k % 2 == 1 && session.adv.curHeroMobile) {
             session.adv.curHeroMobile = 0;
             PutAdv(session.adv, session.visibilityBit);
+        }
+        // L1-04: g_config.m_autosave on in two probes of four on both sides; in the first of them the current hero
+        // mobile with the cursor's facing set (when the record's m_currHeroId is a hero or none), so a local human's
+        // nextPlayer autosaves with saveGame's demobilizeCurrHero(0, 1) to do (the autosaves' hero context compared).
+        const bool autosave = k % 4 < 2;
+        bool heroToPutBack = false;  // the mobile current hero is a hero (not -1)
+        e2ehuman::SetAutosave(autosave);
+        td.autosave = autosave;
+        if (k % 4 == 0) {
+            std::optional<int32_t> id;
+            if (v < 8) {
+                id = st.game.players[size_t(v)].currentHero;
+            } else {
+                h3::map::OverlaidPlayer ov(st.game, v);
+                id = ov.I32(h3::map::player_field::kCurrentHero);
+                // The record's m_currHeroId is mostly -1 or no hero id: in one such probe in two it is made the first
+                // hero on the map on both sides (the hero bytes it lies over, as a hacked save could hold them).
+                if (k % 8 == 0 && id && (*id < 0 || size_t(*id) >= st.game.heroes.size())) {
+                    for (size_t h = 0; h < st.game.heroes.size(); ++h) {
+                        if (!st.game.heroes[h].isVisible) continue;
+                        if (ov.PutI32(h3::map::player_field::kCurrentHero, int32_t(h))) {
+                            nmtest::Put32(record + h3::map::player_field::kCurrentHero, uint32_t(h));
+                            id = int32_t(h);
+                        }
+                        break;
+                    }
+                }
+            }
+            if (id && (*id == -1 || (*id >= 0 && size_t(*id) < st.game.heroes.size()))) {
+                heroToPutBack = *id >= 0;
+                session.adv.curHeroMobile = 1;
+                session.adv.cursorDirection = (k / 4 + v) % 8;
+                PutAdv(session.adv, session.visibilityBit);
+            }
         }
         // The record's isLocalHuman: a local human's record is shown the "player's turn" box (advManager::open's and
         // nextPlayer's waitForPlayer) and plays its turn; another's has doNewTurn (a computer's events).
@@ -4716,11 +5965,13 @@ std::string OorProbes(uint8_t* g, h3::play::GameState& st, Dc& dc, h3::play::Tur
             };
             tt.failed = nullptr;
             bool dayPassed = false;
+            const bool mobileSave = autosave && localHuman && *localHuman && session.adv.curHeroMobile && heroToPutBack;
             const int o = h3::play::NextPlayer(st, dc, td, session, th, tt, dayPassed);
             if (o == kNotReproduced) {
                 off();
                 ++stats[std::string("nextPlayer: ours refused (") + (tt.failed ? tt.failed : "?") + ")"];
                 restore(before);
+                dropAutosaves();  // the image did not run: ours' autosave of the step (if any) is dropped
                 netOurs.adventureControl = *At<int32_t>(nn::kAdvControl);
                 netOurs.playerDrop = *At<uint8_t>(nn::kPlayerDrop);
                 netOurs.playerTurn = *At<int32_t>(nn::kPlayerTurn);
@@ -4735,6 +5986,7 @@ std::string OorProbes(uint8_t* g, h3::play::GameState& st, Dc& dc, h3::play::Tur
             if (d.empty() && !netDiff.empty()) d = "nextPlayer: " + netDiff;
             if (!d.empty()) return at + d;
             ++stats["nextPlayer alike" + range + (remote ? ", network" : "") + (dayPassed ? ", a day passed" : "")];
+            if (mobileSave) ++stats["nextPlayer alike, a local human's autosave with the hero mobile" + range];
             if (o == h3::play::kStop) return {};
         }
     }
@@ -4745,6 +5997,10 @@ int g_unnamedTowns = 0;  // UI round 17: the towns of town events whose names E2
 int g_buildingEvents = 0;  // UI round 17: the town events E2eGames made building rewards of a human's town
 void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net = false, bool oorMode = false) {
     if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
+    struct ByMap {
+        ByMap() { SecondStreamByMap() = true; }
+        ~ByMap() { SecondStreamByMap() = false; }
+    } byMap;
     nmtest::Stand s;
     if (!s.ok) SKIP("no game data");
     aitest::ArtifactValueStand av(s.exe, s.tables);
@@ -4753,6 +6009,10 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         return;
     }
     nmtest::Session session(s);
+    // SP-07: the spell records' text addresses are the image's (an index past a mastery's four rows reads them).
+    // The battles of a human side are fought on both sides as the original's quick combat (human_battle_stand.h); the
+    // probes' games end before them.
+    const bool fights = humans && !probeMode && !oorMode;
     Patches patches;
     AddBuildPatches(patches, false);
     AddMovePatches(patches);
@@ -4766,9 +6026,14 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
     patches.Add(kE2eDoAi, kE2eStartTurn, 0, 0x362, reinterpret_cast<const void*>(&E2eStartTurn));
     patches.Add(kE2eDoAi, ref::Addr{0x527e40, 0}, 0, 0x362, reinterpret_cast<const void*>(&E2eTurnVars));
     patches.Add(kE2eDoAi, kE2eEndTurn, 0, 0x362, reinterpret_cast<const void*>(&E2eEndTurn));
+    patches.Add(kE2eEndMoveHero, kE2eUpdateRadar, kE2eEndMoveRadarCall, kE2eEndMoveRadarCall + 5,
+                reinterpret_cast<const void*>(&E2eRadar));
+    patches.Add(kE2eMoveHero, kE2eUpdateRadar, kE2eMoveRadarCall, kE2eMoveRadarCall + 5,
+                reinterpret_cast<const void*>(&E2eRadar));
     if (humans) {
         e2ehuman::AddPatches(patches);
         if (net || oorMode) nn::AddPatches(patches);
+        if (fights) humanbattle::Stand::AddPatches(patches);
         patches.Entry(kE2eLevelUpCtor, reinterpret_cast<const void*>(&E2eLevelUpCtor));
         patches.Entry(kE2eLevelUpDtor, reinterpret_cast<const void*>(&Nop0));
         for (uint32_t from : {0x360u, 0x3d8u, 0x4f0u})  // checkLevel's three windows
@@ -4796,6 +6061,14 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
     Globals globals;
     std::unique_ptr<e2ehuman::Globals> humanGlobals;
     if (humans) humanGlobals = std::make_unique<e2ehuman::Globals>();
+    std::unique_ptr<humanbattle::Stand> battleStand;
+    if (fights) {
+        battleStand = std::make_unique<humanbattle::Stand>(s.exe, s.db, s.ls->g);
+        if (!battleStand->Error().empty()) {
+            test::Fail(__FILE__, __LINE__, battleStand->Error());
+            return;
+        }
+    }
     nmtest::Saved<uint32_t> savedSearch(kSearchGlobal), savedMouse(kMouseManager);
     nmtest::Saved<int32_t> savedOver(kGameOver), savedGlass(kHourGlass), savedActive(kMoveActive),
         savedLimit(kE2eLimitPlayer), hold(kE2eHold), weekType(kE2eWeekType), weekCreature(kE2eWeekCreature),
@@ -4807,6 +6080,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
     nmtest::Saved<uint8_t> savedPlayerDrop(nn::kPlayerDrop);
     nn::Ours netOurs;
     nn::g_turnUpdates = nn::g_transfers = nn::g_retries = nn::g_failedSends = nn::g_victoryMessages = 0;
+    nn::g_movedSeats = nn::g_movedSeatsRefused = nn::g_movedSeatExits = 0;
     nn::g_timeLimits = nn::g_timeLimitsHit = 0;
     int remoteHumans = 0, netGames = 0;
     nmtest::Saved<uint8_t> savedBypass(kMessageBypass);
@@ -4823,7 +6097,14 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
     g_moveImage = g;
     g_imageVisit = &ImageMoveVisit;
     g_imageWandering = true;
-    const int days = probeMode ? 1 : (spells || g_cheatsMode) && !std::getenv("H3_E2E_DAYS") ? 2 : E2eDays();
+    g_realDigs = 0;
+    const int movedBoats = nmtest::g_movedBoatPointers;
+    struct RealDig {
+        RealDig() { g_realDig = true; }
+        ~RealDig() { g_realDig = false; }
+    } realDig;
+    const int days = g_aiGames.name && !std::getenv("H3_E2E_DAYS") ? g_aiGames.days
+                     : probeMode ? 1 : (spells || g_cheatsMode) && !std::getenv("H3_E2E_DAYS") ? 2 : E2eDays();
     int probeCounter = 0, townEventProbes = 0, probeRetries = 0, hackedTownProbes = 0;
     // A probe skipped on its map (no free cell, no town event) is tried again on the next maps, up to three times.
     auto probeSkipped = [&] {
@@ -4834,13 +6115,30 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         }
     };
     std::map<std::string, int> spellStates;  // the spells mode's drawn hero states, by kind
+    int gridCases = 0;                       // SP-07: the spell grid's cases cast and compared
 
     h3::play::GameState st;
     NewMapGame& game = st.game;
+    // ADV-F09: the game's hero records for the unchecked scroll writes (hero::updateSpellList), in the stand's tables
+    // and in the valuation stand's copy (aiEquipArtifacts), as in Diff_ObjectVisits.
+    s.tables.records = &game.heroes;
+    av.tables.records = &game.heroes;
+    // Past hero 155's record the write lands on the game's tail (heroOwner, ...): the game's byte there.
+    s.tables.gameByte = [&game](int64_t off, uint8_t v) { return h3::map::GameMemory(game).PutU8(off, v); };
+    av.tables.gameByte = s.tables.gameByte;
+    struct RecordsOff {
+        h3::game::HeroTables& t;
+        ~RecordsOff() {
+            t.records = nullptr;
+            t.gameByte = nullptr;
+        }
+    } recordsOff{s.tables}, avRecordsOff{av.tables};
     int bad = 0, maps0 = 0, turns = 0, daysAlike = 0, gamesAllDays = 0, modelVisits = 0, ported = 0, battles = 0;
+    int aiStepRadars = 0;  // L1-05: the image's step updateRadar calls in the compared computer turns
     int humanTurns = 0, handOvers = 0, gamesOver = 0, timeEvents = 0, townEvents = 0, messages = 0, humanMoves = 0,
         humanVisits = 0, humanInterrupts = 0, humanDigs = 0, humanTeleports = 0, humanScuttled = 0;
     std::map<int32_t, int> humanSpells;  // the adventure spells the human cast, by spell
+    int bookOnMagicGround = 0;           // SP-21: casts whose spellbook was built on a magic ground
     int spellBoats = 0;                  // the boats the spells mode put next to the heroes
     std::map<int, int> replayContexts;  // cov19: the replays' rarer states by variant (0..2 context, 3 null, 4 shroud)
     int deathRecords = 0, deathDialogs = 0;  // the player-death records appended before the replays and their dialogs
@@ -4848,6 +6146,9 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
     int grailDigs = 0;                   // the digs with the grail put under the hero
     int computerDigs = 0;                // cov19: the computer's processSearch(x, y, z)
     int hackedCountDigs = 0;             // cov19: digs with a hacked backpack count past 64
+    int heroViews = 0;                   // the hero screens viewed
+    std::array<int, 2> handOverDims{};   // L2B-B02: checkDimNextHeroBut calls alike at the hand-overs (1: enabled)
+    std::array<int, 2> netHeroViews{};   // L2B-B05: views with g_remoteOn (1: the handler left its popup)
     int summonCorners = 0;               // cov20: Summon Boat casts with the view's corner on the boat put there
     int noBoatSummons = 0;               // cov21: Summon Boat casts without a boat put there
     int noBoatAtAll = 0;                 // cov22: of those, with no boat to bring at all
@@ -4874,22 +6175,29 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
     int mapIndex = 0;
     std::map<std::string, int> skipped, firstDiff;
     std::map<int32_t, int> modelTypes;
+    // GF-GAME-13: the computer games made "accumulate resources" maps, by variant, and those that passed a day alike.
+    int resourceMaps[3] = {}, resourceDays[3] = {};
     ForEachMap(s, session, game, 733, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
         // H3_E2E_OFFSET (0..3) picks another quarter of the sampled maps.
         // The probes take every sampled map (one day each).
-        if (!test::Full() && !probeMode && !oorMode && (mapIndex++ + (std::getenv("H3_E2E_OFFSET") ? std::atoi(std::getenv("H3_E2E_OFFSET")) : spells ? 2 : g_cheatsMode ? 1 : 0)) % 4 != 0)
+        if (g_aiGames.name) {  // AI-10 / AI-13 / AI-19: their own maps (the generated ones all)
+            if (!test::Full() && MapSampleMemory().empty() && (mapIndex++ + g_aiGames.mapOffset) % g_aiGames.mapStride != 0)
+                return "-not this map";
+        } else if (!test::Full() && !probeMode && !oorMode && (mapIndex++ + (std::getenv("H3_E2E_OFFSET") ? std::atoi(std::getenv("H3_E2E_OFFSET")) : spells ? 2 : g_cheatsMode ? 1 : g_countdownMode ? 3 : 0)) % 4 != 0)
             return "-not this map (every 4th)";
         // g_buildAllBuildings off at the game's start on both sides (resetGame clears it).
-        *reinterpret_cast<uint8_t*>(uintptr_t(e2echeat::kBuildAll)) = 0;
+        *At<uint8_t>(e2echeat::kBuildAll) = 0;
         e2echeat::g_buildAllGame = 0;
         nmtest::CallPatch defPatch(kConvertObject, kDefLoad, 0, 0x43a, reinterpret_cast<const void*>(&FakeDefLoad));
         if (!defPatch.Ok()) return "the DEF patch";
         g_fakeDefMap = s.ls->fm;
         g_fakeDefs.clear();
+        bool gridDone = false;  // SP-07: the spell grid ran in this game
+        bool grailGone = false;  // Diff_E2E_AiGrail: a computer dug the grail up in this game
         // oor-close-siege (re/notes/oor-close-siege.md): one game in three (H3_E2E_BLANK_GAMES=n: one in n, 0 none) with
         // genrltxt.txt's lines all empty on both sides (blank_text.h), for the whole game.
         static const int blankEvery = std::getenv("H3_E2E_BLANK_GAMES") ? std::atoi(std::getenv("H3_E2E_BLANK_GAMES")) : 3;
-        static int blankGames = 0;
+        static test::Tick<int> blankGames{"blankGames"};
         blanktext::BlankGeneralText blankGame(s.db.texts, blankEvery > 0 && !net && ref::CurrentBuild() == ref::Build::Gog &&
                                                               blankGames++ % blankEvery == 0,
                                               {&s.general, &vs.texts.general});
@@ -4972,6 +6280,41 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 nmtest::PlayerAt(g, p)[0xe2] = 0;
             }
         }
+        // GF-GAME-13: one computer game in two an "accumulate resources" map (victory type 2, mapInfo +0x30) on both
+        // sides: nextPlayer's perDay runs checkForTotalResources with g_netLocalGamePos 8 (m_playerDisabled[8] = the
+        // day word's low byte) and g_currentPlayer the previous player. Variant 0: not for computers, 1 gold; 1: for
+        // computers, an amount nobody has; 2: for computers with the day word 0xffff (perDay's ++ makes it 0: the
+        // check reads the header's byte +0x15 and the previous player's gold), 1 gold or an amount nobody has.
+        int resourceVariant = -1;
+        h3::map::GameDate resourceDate{};
+        if (!humans && !g_aiGames.plainGoals) {
+            std::mt19937 local = r;
+            local.discard(173);
+            const uint32_t v = local() % 6;
+            if (v < 3) {
+                resourceVariant = int(v);
+                const uint8_t applies = v == 0 ? 0 : 1;
+                const int32_t amount = v == 0 || (v == 2 && local() % 2 == 0) ? 1 : 0x7fffffff;
+                uint8_t* vh = g + 0x1f86c;
+                game.map.header.SetU8(0x30, 2);
+                game.map.header.SetU8(0x32, applies);
+                game.map.header.SetI32(0x40, 6);  // gold
+                game.map.header.SetI32(0x44, amount);
+                vh[0x30] = 2;
+                vh[0x32] = applies;
+                const int32_t gold = 6;
+                std::memcpy(vh + 0x40, &gold, 4);
+                std::memcpy(vh + 0x44, &amount, 4);
+                if (v == 2) {
+                    game.date.day = 0xffff;
+                    std::memcpy(g + 0x1f63e, &game.date.day, 2);
+                }
+                ++resourceMaps[v];
+                resourceDate = game.date;
+            }
+        }
+        if (g_aiGames.grail)
+            if (std::string d = GrailGame(g, st, vs.puzzles); !d.empty()) return d;
         // UI round 17: one human game in three, the towns a town event names lose their names (the town's std::string
         // at +0xc4 never allocated, as a map's custom name of length 0 leaves it), and the first event is made a
         // building reward for the first human-owned town (every player, due every day from the first, five common
@@ -5005,6 +6348,11 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     std::memcpy(ie + 0x32, &e.event.period, 2);
                     ie[0x34] = uint8_t(humanTown);
                     std::memcpy(ie + 0x38, &e.buildings, 6);
+                    // The creatures too, the count's rare values among them (showCreatureRewards GOG 0x5c0468, 0x5c0560
+                    // reads it unsigned: a town that loses one shows 65535).
+                    static const int kCounts[] = {-1, 1, 5, -3, 0, 0x7fff, -0x8000, 2};
+                    for (uint16_t& c : e.creatures) c = uint16_t(kCounts[local() % 8]);
+                    std::memcpy(ie + 0x40, e.creatures, 14);
                     ++g_buildingEvents;
                 }
                 for (const h3::map::TownEvent& e : te) {
@@ -5036,6 +6384,9 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         *At<int32_t>(kGameOver) = 0;
         *At<int32_t>(kE2eLimitPlayer) = 0;
         *At<uint8_t>(kGoSolo) = 0;
+        // AI-20: the image's writable sections at the start of the game (H3_AI20_GLOBALS: compared after each restart).
+        static const bool ai20Globals = std::getenv("H3_AI20_GLOBALS") != nullptr;
+        const std::vector<uint8_t> ai20Start = g_aiGames.restartEvery > 0 && ai20Globals ? Ai20Snapshot() : std::vector<uint8_t>{};
         std::string result;
         // The AI turn's tables (play::AiData): the stand's.
         h3::play::AiData data;
@@ -5063,11 +6414,17 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         // Our perDay's context (RunDays runs it; the image's perDay runs in afterDay).
         run.ctx.categoryStat = h3::play::CategoryStatCall(game, s.tables);
         imageDayRan = false;
-        // Not with human players: the image's nextPlayer runs its perDay itself.
-        if (!humans) run.ctx.uninitializedStats = [&]() -> std::optional<std::array<int32_t, kPlayerCount>> {
+        // With human players the image's perDay runs in its nextPlayer, the whole of it early then (imageNextPlayer).
+        std::function<bool()> imageNextPlayer;
+        run.ctx.uninitializedStats = [&]() -> std::optional<std::array<int32_t, kPlayerCount>> {
             if (!imageDayRan) {
+                if (humans && !imageNextPlayer) return std::nullopt;
                 rumourFrame.Reset();
-                ref::CallThis<void>(kE2ePerDay, static_cast<void*>(g));
+                if (!humans) {
+                    ref::CallThis<void>(kE2ePerDay, static_cast<void*>(g));
+                } else if (!imageNextPlayer()) {
+                    return std::nullopt;
+                }
                 imageDayRan = true;
             }
             std::optional<std::array<int32_t, kPlayerCount>> v = rumourFrame.Values();
@@ -5082,15 +6439,21 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         dc.townConstants = &s.townConsts;
         dc.activePlayer = true;
         dc.week = &wc;
-        dc.checkEndGame = [] { return 0; };
+        // dc.checkEndGame unset: NextPlayer runs our checkEndGame(0) after perDay's resources victory (GF-GAME-13), as
+        // the image's perDay does.
         // The model of what the AI turn does not port (the same decisions as the image's thunks from equal streams,
         // logged) and the observers: the RNG probes after the steps, the game before endTurn.
         HostSide side;
+        g_imageSide = HostSide{};  // L2B-B02: no entries of the map before (its hand-over logs are counted below)
         Script ours;
+        StartOurSamples();
         std::vector<int> probes;
         std::unique_ptr<NewMapGame> beforeEndTurn;
         auto cellIndex = [&game](const MapCell* c) { return c ? int32_t(c - game.map.map.body.cells.data()) : -1; };
         h3::play::AiTurnHooks th;
+        th.environmentOrigin = &aiturn::OurEnvironment;
+        th.fizzleDraw = &aiturn::OurCentreFizzle;
+        th.areaFizzle = &aiturn::OurAreaFizzle;
         th.visitPorted = &MoveVisitPorted;
         th.modelVisit = [&](int32_t hero, MapCell* cell, uint32_t point) {
             ++modelVisits;
@@ -5104,10 +6467,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
             side.log.push_back({kLogMapEvent, cellIndex(cell), hero, int32_t(point & h3::adv::kPointMask), human, 0});
             return 0;
         };
-        th.processSearch = [&](int32_t x, int32_t y, int32_t z) {
-            side.log.push_back({kLogDig, x, y, z, 0, 0});
-            return 0;
-        };
+        // th.processSearch stays empty: the port's own dig (AiTurn::ProcessSearch) against the image's (g_realDig).
         th.onVisit = [&](int32_t hero, MapCell* cell, uint32_t point) {
             side.log.push_back({kLogEvent, cellIndex(cell), hero, int32_t(point & h3::adv::kPointMask), 0, 0});
             ++side.events;
@@ -5118,10 +6478,16 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         };
         th.dialogs = &ours.dialogs;
         th.answer = [&ours](const EndGameDialog&) { return ours.Answer(); };
-        th.afterStep = [&](const char*) { probes.push_back(game.rng.Next()); };
+        th.afterStep = [&](const char*) { probes.push_back(rngtrace::Paused([&] { return game.rng.Next(); })); };
+        int ourRadars = 0;
+        std::vector<E2eStep> ourSteps;  // AI-10's per-action trace (g_e2eImageSteps: the image's)
+        th.radarUpdated = [&ourRadars, &ourSteps, &st] {
+            ++ourRadars;
+            ourSteps.push_back(OurStep(st, st.currentPlayer));
+        };
         th.beforeEndTurn = [&] {
             beforeEndTurn = std::make_unique<NewMapGame>(game);
-            game.rng.Next();  // the image's MapRun::Compare before its endTurn draws one
+            rngtrace::Paused([&] { return game.rng.Next(); });  // the image's MapRun::Compare before its endTurn draws one
         };
         h3::play::TurnData td;  // the human mode's (filled before the loop)
         // A human's turn: a few scripted commands, random but valid - a hero of the player selected now and then, then
@@ -5156,7 +6522,14 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
             td.localGamePos = p;
             RecordedWindows windows(ours, game, p, *At<int32_t>(ov::kHeroGoldCost));
             h3::play::HumanTurn ht(st, td, session, th, &windows, config);
+            ht.fizzleDraw = &aiturn::OurCentreFizzle;
+            ht.environmentOrigin = &aiturn::OurEnvironment;
             ht.buildAllBuildings = &e2echeat::g_buildAllGame;
+            // L2B-B02: checkDimHero's checkDimNextHeroBut after a walk or a dig, logged as the image's is.
+            ht.heroDimmed = [&side, &st](h3::adv::HeroContextWorld& hc) {
+                const std::optional<bool> on = h3::adv::NextHeroButtonEnabled(hc, st.currentPlayer);
+                side.log.push_back({kLogDimNextHero, on ? int32_t(*on) : -1, 0, 0, 0, 0});
+            };
             g_tavernLocal = p;
             // The town screen (a visit of an own town, or the town viewed): up to five actions chosen on our side
             // (a building the hall offers, the tavern's hire, the mage guild's spellbook, the blacksmith's machine, a
@@ -5173,8 +6546,8 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 // giveSpells, changeTown, applySpecialBuildingEffect, GOG 0x5d8596..0x5d86b8). A player whose other
                 // towns all have visitors (or who has one town) first gets a neutral town without a visitor (both
                 // sides' town lists and the town's owner; the map's flag object stays as it was).
-                static std::mt19937 gateCraft(2713);
-                std::mt19937* gateFirst = nullptr;
+                static test::Stream gateCraft(2713);
+                test::Stream* gateFirst = nullptr;
                 if (!g_cheatsMode && !spells && !net && town >= 0 && size_t(town) < game.towns.size() &&
                     game.towns[size_t(town)].owner == p && game.towns[size_t(town)].visitingHero >= 0 &&
                     gateCraft() % 3 != 0) {
@@ -5521,6 +6894,11 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     std::fprintf(stderr, "  town screen refused: %s\n", ht.failed() ? ht.failed() : "(the script)");
                 return v;
             };
+            // Off however the day ends: a crash probe returns early, and a later test's visit to a town then called the
+            // dead day's session (Diff_VisitGen_NetCombat after Diff_E2E_HumanCrashProbes: a bad_alloc, or a fault).
+            struct TownScreenOff {
+                ~TownScreenOff() { g_imageTownScreen = nullptr; }
+            } townScreenOff;
             g_imageTownScreen = [&](int32_t town) {
                 e2ehuman::SetTownQueue(townSteps);
                 e2ehuman::ImageTownScreen(g, town, g_image.dialogs, &g_image.rng);
@@ -5560,11 +6938,13 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     st.rest.extras.boatPositionBits = img.extras.boatPositionBits;
                 }
                 NormalizeLostTargets(game, g);
-                std::string d;
-                if ((*At<int32_t>(kGameOver) != 0) != (v == h3::play::kStop)) d = "the end of the game";
+                std::string d = battleStand ? battleStand->Compare() : std::string();
+                if (d.empty() && (*At<int32_t>(kGameOver) != 0) != (v == h3::play::kStop)) d = "the end of the game";
                 if (d.empty()) d = CompareDialogs(g_image.dialogs, ours.dialogs);
                 if (d.empty()) d = CompareVisits(g, game.visits);
                 if (d.empty()) d = CompareLogs(g_imageSide.log, side.log);
+
+                if (d.empty()) d = CompareSamples();
                 if (d.empty()) d = CompareAdv(session.adv);
                 if (d.empty()) d = run.Compare(false);
                 if (!d.empty()) {
@@ -5800,6 +7180,415 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 }
                 return h3::play::kStop;
             };
+            // SP-07: townGate's frame for a cast (SpellWindows::gate): the image's addresses, and every frame word ours
+            // asks for (one the engine cannot know) drawn here and armed in the image, whose next read past 0..3 then
+            // takes it (e2ehuman::GateWordArm). gateCheck: the movement costs townGate read on both sides alike.
+            static test::Tick<uint32_t> gateTick{"gateTick"};
+            // Block A7 (the HD stand): HD.SoD's Town Portal question answered alike on both sides (no in three:
+            // nothing happens), its texts compared in gateCheck.
+            static int portalTick = 0;
+            std::vector<std::string> ourPortalQuestions;
+            auto armGate = [&](h3::play::HumanTurn::SpellWindows& c) {
+                e2ehuman::GateFrameOf(c, g);
+#ifdef H3_HD_STAND
+                ourPortalQuestions.clear();
+                e2ehuman::ImagePortalQuestions();
+                c.portalAnswer = ++portalTick % 3 != 0;
+                c.confirmTownPortal = [&ourPortalQuestions, answer = c.portalAnswer](const std::string& text) {
+                    ourPortalQuestions.push_back(text);
+                    return answer;
+                };
+#endif
+                c.gate.word = [&](int32_t at) {
+                    static const uint32_t kGateWords[12] = {0, 1, 199, 200, 300, 301, 0xffffffffu, 0xfffffed4u,
+                                                            0x7fffffffu, 0x80000000u, 1500, 0x0019fd00u};
+                    const uint32_t w = kGateWords[++gateTick % 12];
+                    e2ehuman::GateWordArm(w);
+                    ++spellStates["town portal: a frame word armed"];
+                    ++spellStates["town portal: a frame word armed (level " + std::to_string(at) + ")"];
+                    return w;
+                };
+            };
+            // With HD's Town Portal question its LoHook on townGate's entry leaves its own stack in the frame: a word past
+            // 0..3 (a hacked save's level) is then HD's, another every run. The image takes the word ours used.
+            auto armHooked = [&]([[maybe_unused]] int readsBefore) {
+#ifdef H3_HD_STAND
+                const uint32_t cost = ht.gateCost();
+                if (h3::mod::Current().hd.sodTownPortalConfirm && ht.gateReads() != readsBefore && cost != 300 &&
+                    cost != 200) {
+                    e2ehuman::GateWordArm(cost);
+                    ++spellStates["town portal: ours' frame word armed (HD's question on)"];
+                }
+#endif
+            };
+            auto gateCheck = [&](int readsBefore) -> bool {
+                const e2ehuman::GateRead ir = e2ehuman::ImageGateRead();
+                const int ourReads = ht.gateReads() - readsBefore;
+                // The town's name in braces: the question's text is HD.Ini.Txt's (the stand's HD is Russian, ours
+                // English), its argument the same.
+                std::vector<std::string> ourQuestions;
+                ourQuestions.swap(ourPortalQuestions);
+                ourQuestions = PortalTowns(ourQuestions);
+                const std::vector<std::string> imageQuestions = PortalTowns(e2ehuman::ImagePortalQuestions());
+                if (ourQuestions != imageQuestions) {
+                    result = "day " + std::to_string(day) + " player " + std::to_string(p) +
+                             ": HD's Town Portal question: image " + std::to_string(imageQuestions.size()) + " (" +
+                             (imageQuestions.empty() ? "" : imageQuestions[0]) + "), ours " +
+                             std::to_string(ourQuestions.size()) + " (" + (ourQuestions.empty() ? "" : ourQuestions[0]) + ")";
+                    ++firstDiff["human spell: HD's Town Portal question"];
+                    return false;
+                }
+                if (!ourQuestions.empty()) ++spellStates[ourQuestions.size() == 1 ? "HD's Town Portal question" : "HD's Town Portal questions"];
+                if (ir.reads == ourReads && (ourReads == 0 || ir.word == ht.gateCost())) {
+                    if (ourReads > 0) ++spellStates["town portal: movement cost read"];
+                    return true;
+                }
+                result = "day " + std::to_string(day) + " player " + std::to_string(p) +
+                         ": townGate's movement cost: image " + std::to_string(ir.reads) + " reads, word " +
+                         std::to_string(ir.word) + "; ours " + std::to_string(ourReads) + ", " +
+                         std::to_string(ht.gateCost());
+                ++firstDiff["human spell: townGate's movement cost"];
+                return false;
+            };
+            // A grid cast on both sides, compared as a command.
+            auto castBoth = [&](h3::play::HumanTurn::SpellWindows& c, const char* what) -> int {
+                armGate(c);
+                const int readsBefore = ht.gateReads();
+                const int v = ht.CastSpell(c);
+                if (v == kNotReproduced) return refused(what);
+                armHooked(readsBefore);
+                if (!Guarded([&] { e2ehuman::ImageCastSpell(c, ht.doorReturn()); })) {
+                    result = "day " + std::to_string(day) + " player " + std::to_string(p) + ": " + what +
+                             ": checkCastSpell faulted in the image";
+                    return h3::play::kStop;
+                }
+                if (!gateCheck(readsBefore)) return h3::play::kStop;
+                if (c.spell != 0x7801) ++humanSpells[c.spell];
+                return compare(what, v);
+            };
+            // SP-07: the enumerated grid of the adventure spells, once per game on its first human turn with a hero:
+            // spell (0..9) x school level (0..3 and a hacked save's 4, 5, 127, -1, -128, 15, 18, 26, 6, 12, 16, 28:
+            // past the tables; a negative byte counts as none (hero::getSpellLevel's max), 127 reads a text address
+            // as the cost; for Town Portal the words of townGate's frame, see HumanTurn::TownGateFrameWord - 6, 12,
+            // 16 and 28 cost little and read words only the host knows) x place
+            // (as it stands, a map corner, a map border, beside water, the underground, the boat's flag on land,
+            // beside an own town, the map's centre) x situation (mana and movement plenty; mana and movement exactly
+            // the costs; movement 0; mana one below the cost and movement 199). Each case is set up on both sides (the
+            // hero teleported there as a remote move, the view centred on it, the schools, mana, movement and the
+            // Dimension Door casts written; boats for Summon / Scuttle Boat), cast through the windows' choices (a
+            // cell around the hero for Dimension Door, a boat's cell for Scuttle Boat, a town of the list or cancel
+            // for Town Portal) and compared as a command, with townGate's frame word compared too. 5120 cases; a game
+            // takes its share of a fixed shuffle (see kGridOrder).
+            if (spells && !gridDone && game.players[size_t(p)].heroCount > 0) {
+                gridDone = true;
+                static const int8_t kGridLevels[16] = {0, 1, 2, 3, 4, 5, 127, -1, -128, 15, 18, 26, 6, 12, 16, 28};
+                static const int8_t kGridCasts[10] = {0, 0, 1, 1, 2, 3, 4, 5, -1, 127};
+                static const int8_t kDoorOffsets[8][2] = {{0, 0}, {1, 0}, {0, -1}, {-2, 2}, {3, -3}, {-9, -8}, {9, 8}, {5, 0}};
+                static constexpr uint32_t kGridSize = 10 * 16 * 8 * 4;
+                // A fixed shuffle of the grid, so that each game's share spans every dimension; a game takes every
+                // 104th case of it (phase: its map index): the sample's 12 to 13 games ~600 cases; under H3_FULL
+                // every map plays (no quarter), so the 412 maps run every phase about four times (~20000 cases).
+                // CMB-T01: a stride of 8 under H3_FULL gave each of the 412 games 640 cases (about a minute each) and
+                // the runner's parts no result in 120 min.
+                static const std::vector<uint32_t> kGridOrder = [] {
+                    std::vector<uint32_t> o(kGridSize);
+                    for (uint32_t i = 0; i < kGridSize; ++i) o[i] = i;
+                    std::mt19937 shuffle(0x5907u);
+                    for (uint32_t i = kGridSize - 1; i > 0; --i) std::swap(o[i], o[shuffle() % (i + 1)]);
+                    return o;
+                }();
+                const uint32_t stride = 104u;
+                const uint32_t phase = uint32_t(test::Item().item) % stride;
+                const h3::map::MapBody& gb = game.map.map.body;
+                auto freeLand = [&](int32_t x, int32_t y, int32_t z) {
+                    if (x < 0 || y < 0 || x >= gb.size || y >= gb.size || z < 0 || z > int32_t(gb.underground)) return false;
+                    const h3::map::MapCell& c = gb.cells[size_t((int64_t(z) * gb.size + y) * gb.size + x)];
+                    return c.terrain < 8 && c.objectType == 0 && (c.flags & 0xff00) == 0;
+                };
+                // The free land cell nearest to (x, y, z) within 12 cells (ring by ring), else none.
+                auto nearestLand = [&](int32_t x, int32_t y, int32_t z, int32_t& ox, int32_t& oy) {
+                    for (int32_t r = 0; r <= 12; ++r)
+                        for (int32_t dy = -r; dy <= r; ++dy)
+                            for (int32_t dx = -r; dx <= r; ++dx) {
+                                if (std::abs(dx) != r && std::abs(dy) != r) continue;
+                                if (freeLand(x + dx, y + dy, z)) {
+                                    ox = x + dx, oy = y + dy;
+                                    return true;
+                                }
+                            }
+                    return false;
+                };
+                for (uint32_t k = phase; k < kGridSize; k += stride) {
+                    const uint32_t n = kGridOrder[k];  // sub (below): the windows' and the places' minor choices
+                    const PlayerState& ps = game.players[size_t(p)];
+                    if (ps.heroCount <= 0 || ps.heroCount > 8) break;
+                    if (ps.currentHero < 0) {  // the first hero selected (both sides)
+                        const int32_t pick = ps.heroes[0];
+                        // Ours first (CMB-T01: a route search the original never ends is refused by ours; the
+                        // image is not asked then).
+                        const int sv = ht.SelectHero(pick);
+                        if (sv == kNotReproduced) return refused("spell grid: select");
+                        e2ehuman::ImageSelectHero(pick);
+                        if (compare("spell grid: select", sv) != 0) return h3::play::kStop;
+                        if (ps.currentHero < 0) break;
+                    }
+                    const int32_t id = ps.currentHero;
+                    const int32_t spell = int32_t(n % 10);
+                    const int8_t level = kGridLevels[(n / 10) % 16];
+                    const uint32_t place = (n / 160) % 8, situation = (n / 1280) % 4, sub = (n * 2654435761u >> 8) % 24;
+                    HeroState& gh = game.heroes[size_t(id)];
+                    // The place: the hero teleported there (a remote move: no record), the view centred on it.
+                    int32_t tx = gh.x, ty = gh.y, tz = gh.z;
+                    bool placed = place == 0 || place == 5;
+                    const int32_t size = gb.size;
+                    if (place == 1) {
+                        const int32_t c = int32_t(sub % 4);
+                        placed = nearestLand(c % 2 ? size - 1 : 0, c / 2 ? size - 1 : 0, gh.z, tx, ty);
+                    } else if (place == 2) {
+                        static const int32_t kEdge[4][2] = {{1, 0}, {2, 1}, {1, 2}, {0, 1}};  // halves: 0, middle, end
+                        const int32_t* e = kEdge[sub % 4];
+                        const int32_t ex = e[0] == 0 ? 0 : e[0] == 2 ? size - 1 : size / 2;
+                        const int32_t ey = e[1] == 0 ? 0 : e[1] == 2 ? size - 1 : size / 2;
+                        placed = nearestLand(ex, ey, gh.z, tx, ty);
+                    } else if (place == 3) {
+                        std::vector<std::pair<int32_t, int32_t>> shore;
+                        for (int32_t y = 0; y < size; ++y)
+                            for (int32_t x = 0; x < size; ++x) {
+                                if (!freeLand(x, y, gh.z)) continue;
+                                bool wet = false;
+                                for (int32_t dy = -1; dy <= 1 && !wet; ++dy)
+                                    for (int32_t dx = -1; dx <= 1 && !wet; ++dx) {
+                                        const int32_t wx = x + dx, wy = y + dy;
+                                        if (wx < 0 || wy < 0 || wx >= size || wy >= size) continue;
+                                        wet = gb.cells[size_t((int64_t(gh.z) * size + wy) * size + wx)].terrain == 8;
+                                    }
+                                if (wet) shore.push_back({x, y});
+                            }
+                        if (!shore.empty()) {
+                            const auto& sc = shore[(n / 10 * 7919u) % shore.size()];
+                            tx = sc.first, ty = sc.second;
+                            placed = true;
+                        }
+                    } else if (place == 4) {
+                        tz = gb.underground ? 1 : 0;
+                        placed = gb.underground && nearestLand(gh.x, gh.y, 1, tx, ty);
+                    } else if (place == 6) {
+                        std::vector<int32_t> own;
+                        for (size_t ti = 0; ti < game.towns.size(); ++ti)
+                            if (int8_t(game.towns[ti].owner) == p) own.push_back(int32_t(ti));
+                        if (!own.empty()) {
+                            const h3::game::TownState& ot = game.towns[size_t(own[sub % own.size()])];
+                            tz = ot.z;
+                            placed = nearestLand(int32_t(ot.x) - 1, int32_t(ot.y) + 1, ot.z, tx, ty);
+                        }
+                    } else if (place == 7) {
+                        placed = nearestLand(size / 2, size / 2, gh.z, tx, ty);
+                    }
+                    if (!placed) {
+                        tx = gh.x, ty = gh.y, tz = gh.z;
+                        ++spellStates["grid: place unavailable (as it stands)"];
+                    }
+                    if (tx != gh.x || ty != gh.y || tz != gh.z) {
+                        const uint32_t to = h3::adv::MakePoint(tx, ty, tz);
+                        if (h3::adv::TeleportTo(ht.worlds().spells, id, to, true, false, false) != 0)
+                            return refused("spell grid: teleportTo");
+                        if (!Guarded([&] {
+                                ref::CallThis<void>(aiturn::kTeleportTo, static_cast<void*>(aiturn::ImageAdv()),
+                                                    static_cast<void*>(nmtest::HeroAt(g, id)), to,
+                                                    static_cast<const char*>(nullptr), 1, 0, 0);
+                            })) {
+                            result = "day " + std::to_string(day) + " player " + std::to_string(p) +
+                                     ": spell grid: teleportTo faulted in the image";
+                            return h3::play::kStop;
+                        }
+                        if (compare("spell grid: teleport", 0) != 0) return h3::play::kStop;
+                    }
+                    session.adv.radarOrigin = h3::adv::MakePoint(gh.x - 9, gh.y - 8, gh.z);
+                    nmtest::Put32(ImageAdv() + 0xe4, session.adv.radarOrigin);
+                    // The hero: every adventure spell, the four schools at the level, the casts of Dimension Door.
+                    for (int32_t sp = 0; sp < 10; ++sp) gh.learnedSpells[sp] = gh.availableSpells[sp] = 1;
+                    for (const int32_t school : {14, 15, 16, 17}) {
+                        if (level != 0 && gh.secSkill[school] == 0 && gh.secSkillCount < 8)
+                            gh.secSkillPosition[school] = int8_t(++gh.secSkillCount);
+                        gh.secSkill[school] = level;
+                    }
+                    gh.dimDoorCastCount = kGridCasts[(n / 7) % 10];
+                    if (place == 5) gh.flags |= 0x40000u;
+                    nmtest::WriteHero(nmtest::HeroAt(g, id), gh);
+                    {
+                        // OOR-12: a hacked save's current hero other than -1 outside the heroes: getCurrHero's
+                        // &m_heroes[id] is read unchecked past the 156 heroes (checkCastSpell, doAdvCommand's walk):
+                        // not modelled, ours refuses the spellbook's ground, the castable list and the walk; -1 is no
+                        // hero (the ground -1, no castable spell, no walk).
+                        static test::Tick<uint32_t> oorTick{"oor12CurrentHero"};
+                        if (++oorTick <= 6) {
+                            int32_t& cur = game.players[size_t(p)].currentHero;
+                            const int32_t savedCur = cur;
+                            std::string oorBad;
+                            // OOR-12a: the image's game::getHero GOG 0x4317d0 (getCurrHero's body) on the same ids:
+                            // NULL only for -1, else &m_heroes[id] with no check - past the heroes for every id ours
+                            // refuses (the pointer arithmetic only; nothing is read through it).
+                            const bool gog = ref::CurrentBuild() == ref::Build::Gog;
+                            constexpr uint32_t kGetHeroGog = 0x4317d0;
+                            const uint32_t first = uint32_t(uintptr_t(nmtest::HeroAt(g, 0)));
+                            const uint32_t stride = uint32_t(uintptr_t(nmtest::HeroAt(g, 1))) - first;
+                            const uint32_t end = first + stride * uint32_t(game.heroes.size());
+                            for (const int32_t bad : {int32_t(game.heroes.size()), 200, -2, -128, 0x7fffffff}) {
+                                cur = bad;
+                                if (ht.SpellbookTerrain() || ht.CastableSpells())
+                                    oorBad = "the current hero " + std::to_string(bad) + " was not refused";
+                                if (gog) {
+                                    const uint32_t image = uint32_t(uintptr_t(ref::CallThis<uint8_t*>(kGetHeroGog, g, bad)));
+                                    if (image != first + stride * uint32_t(bad) || (image >= first && image < end))
+                                        oorBad = "the image's getHero(" + std::to_string(bad) + ") is not past the heroes";
+                                }
+                            }
+                            if (gog && ref::CallThis<uint8_t*>(kGetHeroGog, g, -1) != nullptr)
+                                oorBad = "the image's getHero(-1) is not NULL";
+                            cur = -1;
+                            const std::optional<int32_t> none = ht.SpellbookTerrain();
+                            const std::optional<std::vector<int32_t>> noSpells = ht.CastableSpells();
+                            if (!none || *none != -1 || !noSpells || !noSpells->empty())
+                                oorBad = "the current hero -1: not the no-hero answers";
+                            cur = savedCur;
+                            // OOR-12a: doAdvCommand's walk sample (GOG 0x407cb7) - play::WalkSampleSet against the
+                            // image's own pieces: the ground byte of advManager::getCell GOG 0x412bd0's cell, replaced
+                            // by 10 when isFlying(0): not in a boat (+0x105 bit 18) and the Fly power (+0x112) set or
+                            // hero::isWieldingArtifact GOG 0x4d91f0 (the Angel Wings, 72). Boat, power and wings in
+                            // every combination (the App's sample took the power alone before).
+                            if (gog) {
+                                const h3::game::HeroTables& tabs = *ht.worlds().vw.own->tables;
+                                const uint32_t savedFlags = gh.flags;
+                                const int32_t savedFly = gh.flyPower;
+                                const h3::game::HeroArtifact savedShoulders = gh.bodyArtifacts[1];
+                                uint8_t* const heroImage = nmtest::HeroAt(g, id);
+                                for (int k = 0; k < 12 && oorBad.empty(); ++k) {
+                                    gh.flags = (k & 1) ? (savedFlags | 0x40000u) : (savedFlags & ~0x40000u);
+                                    gh.flyPower = (k & 2) ? int32_t(k % 3) : -1;
+                                    if (k & 4) gh.bodyArtifacts[1] = {72, -1};
+                                    else gh.bodyArtifacts[1] = savedShoulders;
+                                    nmtest::WriteHero(heroImage, gh);
+                                    const std::optional<int32_t> ours = h3::play::WalkSampleSet(game, gh, tabs);
+                                    const uint8_t* cellImage = ref::CallThis<const uint8_t*>(
+                                        ref::Addr{0x412b30, 0} /* GOG 0x412bd0 */, static_cast<void*>(aiturn::ImageAdv()),
+                                        h3::adv::MakePoint(gh.x, gh.y, gh.z));
+                                    const bool boat = (gh.flags & 0x40000u) != 0;
+                                    const bool flying =
+                                        !boat && (gh.flyPower != -1 ||
+                                                  ref::CallThis<uint8_t>(ref::Addr{0x4d9460, 0} /* GOG 0x4d91f0 */, static_cast<void*>(heroImage), 72) != 0);
+                                    const int32_t expected = flying ? 10 : int32_t(int8_t(cellImage[4]));
+                                    if (!ours || *ours != expected)
+                                        oorBad = "walk sample set (boat " + std::to_string(boat) + ", fly " +
+                                                 std::to_string(gh.flyPower) + ", wings " + std::to_string((k & 4) != 0) +
+                                                 "): ours " + (ours ? std::to_string(*ours) : std::string("refused")) +
+                                                 ", image " + std::to_string(expected);
+                                }
+                                gh.flags = savedFlags;
+                                gh.flyPower = savedFly;
+                                gh.bodyArtifacts[1] = savedShoulders;
+                                nmtest::WriteHero(heroImage, gh);
+                            }
+                            if (!oorBad.empty()) {
+                                result = "day " + std::to_string(day) + " player " + std::to_string(p) + ": OOR-12 " + oorBad;
+                                return h3::play::kStop;
+                            }
+                        }
+                    }
+                    const std::optional<int32_t> gridTerrain = ht.SpellbookTerrain();
+                    if (!gridTerrain) return refused("spell grid: the spellbook's ground");
+                    const std::optional<int32_t> gridCost =
+                        h3::adv::SpellCost(gh, spell, nullptr, *gridTerrain, *ht.worlds().vw.own->tables);
+                    if (!gridCost) return refused("spell grid: the cost");
+                    const int32_t cost = *gridCost;
+                    auto mana = [](int32_t m) { return int16_t(m < -32768 ? -32768 : m > 32767 ? 32767 : m); };
+                    static const int32_t kGridMove[4] = {-1, -2, 0, 199};
+                    gh.spellPoints = situation == 1 ? mana(cost) : situation == 3 ? mana(cost - 1) : mana(std::max(cost, 999));
+                    gh.movement = situation == 0 ? gh.maxMovement : situation == 1 ? (level == 3 ? 200 : 300) : kGridMove[situation];
+                    nmtest::WriteHero(nmtest::HeroAt(g, id), gh);
+                    // Summon Boat / Scuttle Boat: two cases in three get a boat on water within 3 (or 14) cells.
+                    uint32_t gridBoat = 0;
+                    if ((spell == 0 || spell == 1) && sub % 3 != 2) {
+                        const int32_t reach = sub % 3 == 1 ? 14 : 3;
+                        std::vector<std::pair<int32_t, int32_t>> water;
+                        for (int32_t dy = -reach; dy <= reach; ++dy)
+                            for (int32_t dx = -reach; dx <= reach; ++dx) {
+                                if (reach > 3 && dx > -10 && dx < 10 && dy > -9 && dy < 9) continue;
+                                const int32_t x = gh.x + dx, y = gh.y + dy;
+                                if (x < 0 || y < 0 || x >= size || y >= size) continue;
+                                const h3::map::MapCell& wc = gb.cells[size_t((int64_t(gh.z) * size + y) * size + x)];
+                                if (wc.terrain == 8 && wc.objectType == 0 && !(wc.flags & 0x1000)) water.push_back({x, y});
+                            }
+                        if (!water.empty()) {
+                            const auto& at = water[(n * 31u) % water.size()];
+                            const int32_t owner = n % 3 ? p : -1;
+                            const int8_t type = int8_t(n % 3);
+                            h3::adv::OwnershipContext boatContext;
+                            boatContext.tables = &s.tables;
+                            boatContext.townConstants = &s.townConsts;
+                            boatContext.localPlayer = p;
+                            int32_t bid = -1;
+                            if (h3::adv::CreateBoat(game, at.first, at.second, gh.z, owner, true, type, boatContext, bid) == 0) {
+                                constexpr ref::Addr kImageCreateBoat = {0x4baf10, 0};  // thiscall game::createBoat
+                                int32_t theirs = -2;
+                                if (!Guarded([&] {
+                                        theirs = ref::CallThis<int32_t>(kImageCreateBoat, static_cast<void*>(g), at.first,
+                                                                        at.second, int32_t(gh.z), owner, 1, int(type));
+                                    }) ||
+                                    theirs != bid) {
+                                    result = "day " + std::to_string(day) + " player " + std::to_string(p) +
+                                             ": the spell grid's createBoat";
+                                    return h3::play::kStop;
+                                }
+                                if (bid >= 0) gridBoat = h3::adv::MakePoint(at.first, at.second, gh.z);
+                                ++spellStates[reach > 3 ? "grid: a boat out of view" : "grid: a boat near"];
+                            }
+                        }
+                    }
+                    // The windows' choices.
+                    h3::play::HumanTurn::SpellWindows c;
+                    const std::optional<std::vector<int32_t>> castable = ht.CastableSpells();
+                    if (!castable) return refused("spell grid: spellbook");
+                    c.spell = std::find(castable->begin(), castable->end(), spell) != castable->end() ? spell : 0x7801;
+                    c.hovered = true;
+                    c.click = sub % 5 != 4;
+                    const int8_t* off = kDoorOffsets[sub % 8];
+                    c.hoverX = 9 + off[0];
+                    c.hoverY = 8 + off[1];
+                    if (spell == 1) {  // Scuttle Boat: a boat's cell in the view (the one put there first), else as above
+                        const uint32_t origin = session.adv.radarOrigin;
+                        std::vector<std::pair<int32_t, int32_t>> boatCells;
+                        for (int32_t vy = 0; vy < 17; ++vy)
+                            for (int32_t vx = 0; vx < 19; ++vx) {
+                                const int32_t x = h3::adv::PointX(origin) + vx, y = h3::adv::PointY(origin) + vy,
+                                              z = h3::adv::PointZ(origin);
+                                if (x < 0 || y < 0 || x >= size || y >= size) continue;
+                                const h3::map::MapCell& cell = gb.cells[size_t((int64_t(z) * size + y) * size + x)];
+                                if (cell.objectType == 8 && (cell.flags & 0x1000)) boatCells.push_back({vx, vy});
+                            }
+                        if (!boatCells.empty() && sub % 4 != 3) {
+                            const auto& bc = boatCells[sub % boatCells.size()];
+                            c.hoverX = bc.first;
+                            c.hoverY = bc.second;
+                        }
+                    }
+                    const std::vector<int32_t> towns = ht.GateTowns();
+                    const size_t ti = sub % (towns.size() + 1);
+                    c.townIndex = ti == towns.size() ? -1 : int32_t(ti);
+                    ++spellStates["grid: spell " + std::to_string(spell) + (c.spell == 0x7801 ? " (not castable)" : "")];
+                    ++spellStates["grid: school level " + std::to_string(level)];
+                    ++spellStates["grid: place " + std::to_string(place)];
+                    ++spellStates["grid: situation " + std::to_string(situation)];
+                    if (gridBoat) ++spellStates["grid: boats made"];
+                    const int gv = castBoth(c, "spell grid");
+                    if (place == 5) {
+                        HeroState& bh = game.heroes[size_t(id)];
+                        bh.flags &= ~0x40000u;
+                        nmtest::WriteHero(nmtest::HeroAt(g, id), bh);
+                    }
+                    if (gv == h3::play::kStop) return h3::play::kStop;
+                    ++gridCases;
+                }
+            }
             int commands = spells || g_cheatsMode ? int(4 + script() % 8) : int(script() % 6);
             if (probeKind >= 0 && probeKind < 4 && commands == 0) commands = 1;  // the probe's command
             for (int round = 0;; ++round) {
@@ -5815,14 +7604,18 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                         const h3::map::MapBody& mb = game.map.map.body;
                         const int64_t at = (int64_t(ph.z) * mb.size + ph.y) * mb.size + ph.x;
                         const uint32_t point = h3::adv::MakePoint(ph.x, ph.y, ph.z);
+                        // Ours first, as the moves (CMB-T01): setHeroContext's seedTo of a hacked movement on a large
+                        // map never ends in the original; ours refuses it and the image is not asked then. The
+                        // doAdvCommand arm needs the image's view on the hero's level (ImageCellCommand's check).
                         if (round12() % 2 == 0 && at >= 0 && at < int64_t(mb.cells.size()) &&
                             mb.cells[size_t(at)].objectType == 34 && int32_t(mb.cells[size_t(at)].setup) == pick &&
-                            e2ehuman::ImageCellCommand(4, point)) {
+                            e2ehuman::ImageViewLevel() == h3::adv::PointZ(point)) {
                             v = ht.SelectCommand(4, point);
+                            if (v != kNotReproduced) e2ehuman::ImageCellCommand(4, point);
                             ++humanCommands["select hero (doAdvCommand)"];
                         } else {
-                            e2ehuman::ImageSelectHero(pick);
                             v = ht.SelectHero(pick);
+                            if (v != kNotReproduced) e2ehuman::ImageSelectHero(pick);
                         }
                     }
                     // Every fifth selection the waiting player's context on both sides (setTownContext /
@@ -5840,7 +7633,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                         // oor-recheck (town-ai, its own stream): one such town in three stands off the map by its
                         // record (x byte 255, a hacked save) on both sides for the call: setTownContext's ambient
                         // terrain reads getCell's invalid-point arm, cell (0,0,0) (GOG 0x417a8a). Put back after.
-                        static std::mt19937 offMapStream(0x417a8a);
+                        static test::Stream offMapStream(0x417a8a);
                         uint8_t savedX = 0;
                         const bool offMap = town >= 0 && offMapStream() % 3 == 0;
                         if (offMap) {
@@ -5849,14 +7642,18 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             aiturn::ImageTown(g, size_t(town))[5] = 255;
                             ++humanCommands["the waiting player's context, its town off the map (oor-recheck)"];
                         }
-                        e2ehuman::ImageWaitingContext(pick, town);
+                        // Ours first, as the moves: what it does not reproduce the image is not asked to run
+                        // either. CMB-T01: a hacked movement (-1: 65535 in the records' 16-bit field) on a large map
+                        // wraps the route search's 16-bit costs and the original's seedTo never ends (SeedPosition's
+                        // pop limit refuses it); the image's call hung the test there.
                         h3::adv::HeroContextWorld& hcw = ht.worlds().hc;
                         if (town >= 0 && h3::adv::SetTownContext(hcw, town, true, true) != 0) v = h3::map::kNotReproduced;
+                        if (v == 0 && h3::adv::SetHeroContext(hcw, pick, 0, true, true) != 0) v = h3::map::kNotReproduced;
+                        if (v == 0) e2ehuman::ImageWaitingContext(pick, town);
                         if (offMap) {
                             game.towns[size_t(town)].x = savedX;
                             aiturn::ImageTown(g, size_t(town))[5] = savedX;
                         }
-                        if (v == 0 && h3::adv::SetHeroContext(hcw, pick, 0, true, true) != 0) v = h3::map::kNotReproduced;
                         what = "the waiting context";
                         ++humanCommands["the waiting player's context"];
                     }
@@ -5888,8 +7685,16 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                         sh.movement = mv < 10 ? kMove[mv] : mv == 10 ? sh.maxMovement : int32_t(script() % 2000);
                         static const int8_t kCasts[] = {0, 0, 1, 1, 2, 3, 4, 5, -1, 127};
                         sh.dimDoorCastCount = kCasts[script() % 10];
+                        // SP-07: one school level in six past expert (4, 5, 127, -1: a hacked save's byte; the masteries'
+                        // tables are read past their four rows), counted apart from the script's stream.
+                        static test::Tick<uint32_t> masteryTick{"masteryTick"};
                         for (const int32_t school : {15, 16, 17}) {  // Air, Water, Earth Magic
-                            const int8_t level = int8_t(script() % 4);
+                            int8_t level = int8_t(script() % 4);
+                            if (++masteryTick % 6 == 0) {
+                                static const int8_t kOdd[] = {4, 5, 127, -1};
+                                level = kOdd[(masteryTick / 6) % 4];
+                                ++spellStates["school level " + std::to_string(level)];
+                            }
                             if (level > 0 && sh.secSkill[school] == 0) {
                                 if (sh.secSkillCount >= 8) continue;
                                 sh.secSkillPosition[school] = int8_t(++sh.secSkillCount);
@@ -5898,13 +7703,26 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                         }
                         nmtest::WriteHero(nmtest::HeroAt(g, ps.currentHero), sh);
                         ++spellStates[sh.flags & 0x40000 ? "in a boat" : "on land"];
+                        if (sh.z != 0) ++spellStates["underground"];
+                        for (const TownState& st : game.towns)
+                            if (st.visitingHero == ps.currentHero) ++spellStates["in a town"];
+                        {
+                            int owned = 0, free = 0;
+                            for (const TownState& st : game.towns)
+                                if (st.owner == p) ++owned, free += st.visitingHero == -1;
+                            ++spellStates[owned == 0 ? "towns: none owned" : free == 0 ? "towns: owned, none free" : "towns: owned and free"];
+                        }
                         if (script() % 3 == 0) {
                             // A boat on a free water cell within three cells of the hero, on both sides (as a remote
                             // move: no record): Scuttle Boat's target in the view, Summon Boat's boat to bring.
                             const h3::map::MapBody& wb = game.map.map.body;
                             std::vector<std::pair<int32_t, int32_t>> water;
-                            for (int32_t dy = -3; dy <= 3; ++dy)
-                                for (int32_t dx = -3; dx <= 3; ++dx) {
+                            // SP-07: one boat in three far from the hero (out of Scuttle Boat's view), counted apart.
+                            static test::Tick<uint32_t> farTick{"farTick"};
+                            const int32_t reach = ++farTick % 3 == 0 ? 14 : 3;
+                            for (int32_t dy = -reach; dy <= reach; ++dy)
+                                for (int32_t dx = -reach; dx <= reach; ++dx) {
+                                    if (reach > 3 && dx > -10 && dx < 10 && dy > -9 && dy < 9) continue;
                                     const int32_t x = sh.x + dx, y = sh.y + dy;
                                     if (x < 0 || y < 0 || x >= wb.size || y >= wb.size) continue;
                                     const h3::map::MapCell& wc = wb.cells[size_t((int64_t(sh.z) * wb.size + y) * wb.size + x)];
@@ -5958,7 +7776,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             // computers too -, on both
                             // sides: the walk's event visit (doEvent) then meets it and its checkEndGame ends the game
                             // (GOG 0x4aab89, 0x4aaba5); a walk without a visit leaves it to the next check.
-                            static uint32_t c22VictoryTick = 0;
+                            static test::Tick<uint32_t> c22VictoryTick{"c22VictoryTick"};
                             if (!spells && !g_cheatsMode && !net && day + 1 >= days && ++c22VictoryTick % 2 == 0) {
                                 h3::map::MapHeader& hd = game.map.header;
                                 const bool creatures = (c22VictoryTick / 2) % 3 == 0 && h.armyTypes[0] >= 0;
@@ -5982,7 +7800,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             // human battles and have no session, so the state is put in). The walk's inlined
                             // hideRoute(0, 1, 1) then finds no local human (GOG 0x40804f, g_debugLevel 0): the
                             // destination and the route flag stay. The flag is restored after both walks.
-                            static uint32_t c29Tick = 0;
+                            static test::Tick<uint32_t> c29Tick{"c29Tick"};
                             bool c29 = false;
                             size_t c29Path = 0;
                             int c29Step = 0, c29Ours = -1;
@@ -6065,8 +7883,10 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             // player's current hero -1 on both sides and doEvent on a map event's cell (type 26) - the
                             // image's own (ENG 0x4aa710), ours HumanTurn::Visit; dispatchEvent's mobilizeCurrHero then
                             // takes the next hero's or town's context.
-                            static uint32_t c27NoHeroTick = 0;
-                            if (v == 0 && !spells && !g_cheatsMode && !net && !probeMode &&
+                            // With SoD_SP the image falls here (getMobility on a null hero): on the last day only, ours runs on.
+                            static test::Tick<uint32_t> c27NoHeroTick{"c27NoHeroTick"};
+                            const bool sodSpFalls = h3::mod::SodSpLoaded();
+                            if ((!sodSpFalls || day + 1 == days) && v == 0 && !spells && !g_cheatsMode && !net && !probeMode &&
                                 game.players[size_t(p)].currentHero >= 0 && ++c27NoHeroTick % 4 == 0) {
                                 h3::map::MapBody& mb = game.map.map.body;
                                 int64_t ev = -1;
@@ -6083,6 +7903,18 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                                     v = ht.Visit(&mb.cells[size_t(ev)], evPoint);
                                     uint8_t* ic = ImageCells() + size_t(ev) * 0x26;
                                     constexpr ref::Addr kImageDoEvent = {0x4aa710, 0};  // thiscall advManager::doEvent(cell*, point)
+                                    if (sodSpFalls && v != kNotReproduced) {
+                                        const uint32_t fault = throwcatch::CallGuarded(
+                                            [&] { ref::CallThis<void>(kImageDoEvent, ImageAdv(), ic, evPoint); });
+                                        if (fault != EXCEPTION_ACCESS_VIOLATION) {
+                                            result = "doEvent without a current hero: SoD_SP's refresh did not fault (" +
+                                                     std::to_string(fault) + ")";
+                                        } else {
+                                            ++crashProbes["SoD_SP's refresh after an event without a hero: the image "
+                                                          "faulted, ours went on"];
+                                        }
+                                        return h3::play::kStop;
+                                    }
                                     if (v != kNotReproduced &&
                                         !Guarded([&] { ref::CallThis<void>(kImageDoEvent, ImageAdv(), ic, evPoint); })) {
                                         result = "day " + std::to_string(day) + " player " + std::to_string(p) +
@@ -6326,12 +8158,53 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             }
                             if (v == 0) v = ht.HeroScreenClose();
                             if (v != kNotReproduced) {
+                                // L2B-B05 (its own stream): one view in two with g_remoteOn and a session: g_dPlay set
+                                // or null, its handler slot (+0xf0) set or null, the handler in a popup or not (+4).
+                                // After the arm both handlers' popup flags are compared (ours:
+                                // h3::net::ViewHeroLeavePopup, what the app's VIEW_HERO arm calls). Put back after.
+                                static constexpr ref::Addr kRemoteOnGog = {0x69959c, 0};  // GOG 0x69954c
+                                static constexpr ref::Addr kDPlayGog = {0x69d858, 0};     // GOG 0x69d808
+                                constexpr uint32_t kSlotAt = 0xf0, kInPopupAt = 4;
+                                alignas(16) static uint8_t imgDPlay[0x100], imgHandler[0x20];
+                                std::mt19937 vq(uint32_t(day) * 7919u + uint32_t(p) * 131u + uint32_t(heroViews) + 5u);
+                                const bool netView = vq() % 2 == 0;
+                                const bool hasDPlay = vq() % 4 != 0, hasHandler = vq() % 4 != 0;
+                                const uint8_t popupBefore = uint8_t(vq() % 2);
+                                const int32_t remoteWas = *At<int32_t>(kRemoteOnGog);
+                                const uint32_t dplayWas = *At<uint32_t>(kDPlayGog);
+                                std::memset(imgDPlay, 0, sizeof imgDPlay);
+                                std::memset(imgHandler, 0, sizeof imgHandler);
+                                imgHandler[kInPopupAt] = popupBefore;
+                                const uint32_t handlerVa = uint32_t(uintptr_t(imgHandler));
+                                if (hasHandler) std::memcpy(imgDPlay + kSlotAt, &handlerVa, 4);
+                                if (netView) {
+                                    *At<int32_t>(kRemoteOnGog) = 1;
+                                    *At<uint32_t>(kDPlayGog) = hasDPlay ? uint32_t(uintptr_t(imgDPlay)) : 0;
+                                }
                                 e2ehuman::SetHeroQueue(steps, game.mapKind, g);
-                                if (!Guarded([] { e2ehuman::ImageViewHero(); })) {
+                                const bool viewed = Guarded([] { e2ehuman::ImageViewHero(); });
+                                *At<int32_t>(kRemoteOnGog) = remoteWas;
+                                *At<uint32_t>(kDPlayGog) = dplayWas;
+                                if (!viewed) {
                                     result = "day " + std::to_string(day) + " player " + std::to_string(p) +
                                              ": heroView faulted in the image";
                                     return h3::play::kStop;
                                 }
+                                if (netView) {  // the arm stops before heroView without a current hero
+                                    h3::net::NetMsgHandlerBase ourHandler;
+                                    ourHandler.inPopup = popupBefore;
+                                    void* ourSlot = hasHandler ? &ourHandler : nullptr;
+                                    if (*shown != -1) h3::net::ViewHeroLeavePopup(1, hasDPlay ? &ourSlot : nullptr);
+                                    ++netHeroViews[ourHandler.inPopup != popupBefore ? 1 : 0];
+                                    if (ourHandler.inPopup != imgHandler[kInPopupAt]) {
+                                        result = "day " + std::to_string(day) + " player " + std::to_string(p) +
+                                                 ": L2B-B05: VIEW_HERO's handler popup flag " +
+                                                 std::to_string(imgHandler[kInPopupAt]) + " / " +
+                                                 std::to_string(ourHandler.inPopup);
+                                        return h3::play::kStop;
+                                    }
+                                }
+                                ++heroViews;
                             }
                         } else if (kind == 19 && (spells || script() % 2 == 0)) {
                             // The spell button: a spell the spellbook allows (now and then cancelled), the windows'
@@ -6362,7 +8235,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             // cov21: one command in five without a boat put there casts Summon Boat as well (counted
                             // apart from the script's stream): with no boat to bring, below advanced the "none
                             // available" message to the local human (GOG 0x41cd24..0x41cd68).
-                            static uint32_t summonTick = 0;
+                            static test::Tick<uint32_t> summonTick{"summonTick"};
                             if (spells && !boatMade && c.spell != 0 && ++summonTick % 5 == 0)
                                 for (const int32_t sp : *spells)
                                     if (sp == 0) {
@@ -6375,7 +8248,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             // the local human's "none available" message (GOG 0x41cd24..0x41cd68).
                             std::vector<uint8_t> boatOwnersWas;
                             int8_t waterMagicWas = -1;
-                            static uint32_t noBoatTick = 0;
+                            static test::Tick<uint32_t> noBoatTick{"noBoatTick"};
                             if (spells && c.spell == 0 && ++noBoatTick % 3 == 0) {
                                 std::vector<h3::map::Boat>& bs = game.map.map.objects.boats;
                                 const uint32_t boatBase = h3mtest::U32At(g + 0x4e3b8 + 4);
@@ -6438,7 +8311,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                                 // corner on it and aims at it (both sides; counted apart from the script's stream):
                                 // the fizzle rectangle's left and top are clamped to the view (GOG 0x41cf73,
                                 // 0x41cf7f).
-                                static uint32_t scuttleTick = 0;
+                                static test::Tick<uint32_t> scuttleTick{"scuttleTick"};
                                 if (boatMade && ++scuttleTick % 2 == 0) {
                                     session.adv.radarOrigin = boatAt;
                                     nmtest::Put32(ImageAdv() + 0xe4, boatAt);
@@ -6454,7 +8327,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                             // on both sides: townGate's checkForArtifactTransportWin is met when the hero arrives there
                             // (at advanced mastery and above: the window's town) and its checkEndGame ends the game
                             // (GOG 0x41d90e).
-                            static uint32_t c22PortalTick = 0;
+                            static test::Tick<uint32_t> c22PortalTick{"c22PortalTick"};
                             if (spells && c.spell == 9 && c.townIndex >= 0 && ++c22PortalTick % 2 == 0) {
                                 const HeroState& th = game.heroes[size_t(ps.currentHero)];
                                 int32_t art = -1;
@@ -6483,12 +8356,27 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                                 nmtest::WriteHero(nmtest::HeroAt(g, ps.currentHero), bh);
                                 boatFlagHero = ps.currentHero;
                             }
+                            const std::optional<int32_t> bookTerrain = ht.SpellbookTerrain();  // before the cast moves the hero
+                            armGate(c);
+                            const int gateReadsBefore = ht.gateReads();
                             v = ht.CastSpell(c);
+                            armHooked(gateReadsBefore);
                             if (v != kNotReproduced && !Guarded([&] { e2ehuman::ImageCastSpell(c, ht.doorReturn()); })) {
                                 result = "day " + std::to_string(day) + " player " + std::to_string(p) +
                                          ": checkCastSpell faulted in the image";
                                 return h3::play::kStop;
                             }
+                            if (v != kNotReproduced && !gateCheck(gateReadsBefore)) return h3::play::kStop;
+                            // SP-21: the spellbook is built with the hero's magic ground (Game::CastSpell passes
+                            // SpellbookTerrain).
+                            if (v != kNotReproduced && (!bookTerrain || *bookTerrain != e2ehuman::ImageBookTerrain())) {
+                                result = "day " + std::to_string(day) + " player " + std::to_string(p) +
+                                         ": the spellbook's magic ground: image " +
+                                         std::to_string(e2ehuman::ImageBookTerrain()) + ", ours " +
+                                         std::to_string(bookTerrain.value_or(-99));
+                                return h3::play::kStop;
+                            }
+                            if (bookTerrain && *bookTerrain != -1) ++bookOnMagicGround;
                             if (waterMagicWas >= 0) {
                                 HeroState& sh = game.heroes[size_t(ps.currentHero)];
                                 sh.secSkill[16] = waterMagicWas;
@@ -6707,10 +8595,17 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 *At<uint8_t>(nmtest::nm::kReplaying) = 0;
                 *At<uint8_t>(nmtest::nm::kNewMapFlag) = 0;
                 SetCurrent(g, p);
+                if (!humans && day > 0)
+                    if (std::string d = RefillComputer(g, game, p, s.tables); !d.empty()) {
+                        result = d;
+                        return h3::play::kStop;
+                    }
                 *At<int32_t>(ov::kSoloPos) = 0;
                 side = HostSide{};
                 ours = Script{};
+                StartOurSamples();
                 g_image = Script{};
+                StartImageSamples();
                 probes.clear();
                 beforeEndTurn.reset();
                 g_e2eProbes.clear();
@@ -6733,6 +8628,11 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 g_image.rng.seed(streams);
                 ours.rng.seed(streams);
                 const int endsBefore = g_imageEnds;
+                ourRadars = 0;
+                ourSteps.clear();
+                g_e2eImageSteps.clear();
+                g_e2eStepGame = g;
+                g_e2eStepPlayer = p;
                 if (turn.Run() != 0) {
                     result = "-doAI not reproduced: " + std::string(turn.failed());
                     if (std::getenv("H3_MAP_TRACE"))
@@ -6740,8 +8640,27 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     if (std::getenv("H3_IMAGE_ON_REFUSAL")) {  // diagnostics: does the original fault there too?
                         g_e2eMovesDiff.clear();
                         g_e2eBeforeEndTurn = [] { return std::string(); };
-                        const bool ran = Guarded([&] { ref::CallThis<void>(kE2eDoAi, static_cast<void*>(philAi.data()), p); });
-                        std::fprintf(stderr, "  the image's doAI %s\n", ran ? "ran" : "faulted");
+                        throwcatch::ThrowCatcher catcher;  // a C++ throw of the image: its site (g_throwFrom)
+                        throwcatch::g_throwFrom = 0;
+                        const uint32_t fault = throwcatch::CallGuarded(
+                            [&] { ref::CallThis<void>(kE2eDoAi, static_cast<void*>(philAi.data()), p); });
+                        std::fprintf(stderr, "  the image's doAI: fault %08x, throw from %08x\n", unsigned(fault),
+                                     unsigned(throwcatch::g_throwFrom));
+                    }
+                    // Ours stops at a hero chosen a thousand times in the same state: the image's turn must be endless too.
+                    if (std::strstr(turn.failed(), "never moves")) {
+                        g_e2eMovesDiff.clear();
+                        g_e2eBeforeEndTurn = [] { return std::string(); };
+                        uint32_t end = 0;
+                        {
+                            const EndlessWatch watch;
+                            end = throwcatch::CallGuarded(
+                                [&] { ref::CallThis<void>(kE2eDoAi, static_cast<void*>(philAi.data()), p); });
+                        }
+                        if (end == kEndlessTurn) ++g_e2eEndlessTurns;
+                        else
+                            result = "day " + std::to_string(day) + " player " + std::to_string(p) + ": " + turn.failed() +
+                                     ", but the image's turn ended (" + std::to_string(end) + ")";
                     }
                     return h3::play::kStop;
                 }
@@ -6754,6 +8673,7 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     std::swap(game, *beforeEndTurn);
                     return c;
                 };
+                g_e2eRadars = 0;
                 if (!Guarded([&] { ref::CallThis<void>(kE2eDoAi, static_cast<void*>(philAi.data()), p); })) {
                     result = "day " + std::to_string(day) + " player " + std::to_string(p) + ": doAI faulted in the image";
                     return h3::play::kStop;
@@ -6781,9 +8701,13 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                         d = std::string("the RNG after ") + kSteps[k] +
                             (k == 2 ? " (before endTurn: " + (g_e2eMovesDiff.empty() ? std::string("alike") : g_e2eMovesDiff) + ")" : "");
                 g_e2eBeforeEndTurn = nullptr;
+                if (battleStand)
+                    if (std::string b = battleStand->Compare(); !b.empty()) d = b;
                 if (d.empty()) d = CompareDialogs(g_image.dialogs, ours.dialogs);
                 if (d.empty()) d = CompareVisits(g, game.visits);
                 if (d.empty()) d = CompareLogs(g_imageSide.log, side.log);
+
+                if (d.empty()) d = CompareSamples();
                 if (d.empty()) d = CompareAdv(session.adv);
                 if (d.empty() && *At<int32_t>(kHourGlass) != session.hourGlass) d = "hourglass";
                 if (d.empty() && *At<int32_t>(kMoveActive) != session.moveActive) d = "aiHeroMoveActive";
@@ -6795,6 +8719,15 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     if (!d.empty()) d = "g_aiPlayers[" + std::to_string(q) + "]: " + d;
                 }
                 if (d.empty() && g_imageEnds - endsBefore != turn.checkEndGameCalls()) d = "checkEndGame";
+                if (d.empty() && g_e2eRadars != ourRadars)
+                    d = "updateRadar of the steps " + std::to_string(g_e2eRadars) + " vs " + std::to_string(ourRadars);
+                {  // AI-10: the first differing action (step) of the turn, also when a later compare differs first
+                    const std::string sd = CompareSteps(g_e2eImageSteps, ourSteps);
+                    if (!sd.empty()) d = d.empty() ? "per-action trace: " + sd : d + " (per-action trace: " + sd + ")";
+                    g_aiGamesSteps += int(ourSteps.size());
+                    g_e2eStepGame = nullptr;
+                }
+                aiStepRadars += g_e2eRadars;
                 if (d.empty()) {
                     const uint8_t* pe = nmtest::PlayerAt(g, p);
                     const PlayerState& ps = game.players[size_t(p)];
@@ -6807,6 +8740,60 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     ++firstDiff["turn: " + d.substr(0, d.find(':'))];
                 }
                 return result.empty() ? 0 : h3::play::kStop;
+        };
+        // AI-20: the process restart between two days (see AiGamesMode::restartEvery). A fresh process holds the
+        // state outside the save as the startup leaves it (re/notes/ai-20.md): g_aiPlayers zero but their team words
+        // (aiInitialize), the attack bonuses 0.5 (.data), the adventure manager's context, the hourglass,
+        // g_aiHeroMoveActive and the search array new - on our side a new AiSession, on the image's the same values
+        // put into its globals (as at the start of each game here); then the save loaded by both and rand() seeded
+        // alike (the clock's seed of WM_CREATE and the menus' draws stand for any value).
+        auto restart = [&](int32_t day) -> std::string {
+            {
+                const h3::play::AiSession fresh;
+                session.ai = fresh.ai;
+                session.adv = fresh.adv;
+                session.hourGlass = fresh.hourGlass;
+                session.moveActive = fresh.moveActive;
+                session.visibilityBit = fresh.visibilityBit;
+                session.curWatchPlayer = fresh.curWatchPlayer;
+                session.attackComputerBonus = fresh.attackComputerBonus;
+                session.attackHumanBonus = fresh.attackHumanBonus;
+                session.field = fresh.field;
+                session.oneUse = fresh.oneUse;
+                session.search = h3::adv::SearchArray{};
+            }
+            for (int k = 0; k < 8; ++k) PutAi(At<uint8_t>(kAiPlayers) + 0x98 * size_t(k), session.ai[size_t(k)]);
+            *At<float>(kE2eComputerBonus) = session.attackComputerBonus;
+            *At<float>(kE2eHumanBonus) = session.attackHumanBonus;
+            PutAdv(session.adv, 0);
+            *At<int32_t>(kHourGlass) = 0;
+            *At<int32_t>(kMoveActive) = 0;
+            ref::CallThis<void>(kSearchClose, static_cast<void*>(imageSearch.data()));
+            ref::CallThis<void>(kSearchInit, static_cast<void*>(imageSearch.data()));
+            // The process's own state the load keeps (ReloadBoth): as the startup leaves it - the town name pools
+            // whole (TPickRandomTownName(0, 15)) and g_puzzlePiecesRemoved clear.
+            for (h3::game::NameIndex& v : st.game.townNamePools) v = h3::game::MakeNameIndex(0, 15);
+            for (int k = 0; k < h3::game::kTownTypeCount; ++k) {
+                uint8_t* v = At<uint8_t>(nmtest::nm::kNamePools) + 0x18 * k;
+                uint8_t* b = const_cast<uint8_t*>(h3mtest::Ptr(v + 0xc));
+                nmtest::Put32(v + 4, 16);
+                if (b) std::memset(b, 1, 16);
+            }
+            st.game.visits.puzzleRemoved = 0;
+            std::memset(At<uint8_t>(ov::kPiecesRemoved), 0, 6);
+            std::string skip;
+            const uint32_t seed = uint32_t(maps0 * 7717 + day * 131 + 7);
+            const std::string d = e2etest::ReloadBoth(s, g, st, seed, skip);
+            if (!d.empty()) return d;
+            if (!skip.empty()) return "-" + skip;
+            // FULL-CRASH-14: the loaded game goes on with its current player watched, as the application's Game::Run
+            // takes it after a load; game::load GOG 0x4bcda0 sets g_curWatchPlayer and g_mapVisibilityBit alike (the
+            // image's own globals). The fresh session's 0 left a computer's teleport seen by the image only.
+            session.visibilityBit = uint16_t(1u << (st.currentPlayer & 7));
+            session.curWatchPlayer = st.currentPlayer;
+            if (!ai20Start.empty()) Ai20Compare(ai20Start);
+            ++g_aiGamesRestarts;
+            return {};
         };
         hooks.afterDay = [&](int32_t day) -> int {
             // With human players the image's own nextPlayer runs perDay.
@@ -6836,6 +8823,33 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
             }
             ++daysAlike;
             if (day == days) ++gamesAllDays;
+            if (g_aiGames.name) ++g_aiGamesDays;
+            if (g_aiGames.grail) {
+                for (int q = 0; q < 8; ++q)
+                    if (h3::play::TakesTurn(st.game, q))
+                        g_grailCounts.guessDays += h3::adv::PointX(st.game.visits.players[size_t(q)].puzzleGuess) >= 0;
+                const bool gone = !st.game.grail.present;
+                g_grailCounts.found += gone && !grailGone;
+                grailGone = gone;
+            }
+            if (g_aiGames.untilWon) {  // AI-13: the game is decided when at most one player still takes turns
+                int playing = 0;
+                for (int q = 0; q < 8; ++q) playing += h3::play::TakesTurn(st.game, q);
+                if (playing <= 1) {
+                    ++g_aiGamesWon;
+                    ++gamesAllDays;
+                    return h3::play::kStop;
+                }
+            }
+            if (g_aiGames.restartEvery > 0 && day % g_aiGames.restartEvery == 0 && day < days) {
+                // AI-20: the game saved at the end of this day, the process restarted, the save loaded (both sides).
+                const std::string rd = restart(day);
+                if (!rd.empty()) {
+                    result = "day " + std::to_string(day) + " restart: " + rd;
+                    ++firstDiff["restart: " + rd.substr(0, rd.find(':'))];
+                    return h3::play::kStop;
+                }
+            }
             return 0;
         };
         h3::play::LoopResult lr;
@@ -6862,6 +8876,21 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
             td.emptyPlayerName =
                 reinterpret_cast<const char*>(uintptr_t(h3mtest::U32At(At<uint8_t>(ref::Addr{0x4ce820, 0}) + 0x5f)));
             h3::play::TurnHooks tt;
+            std::vector<std::array<int8_t, 8>> ourAutosaves;
+            std::vector<e2ehuman::AutosaveHero> ourAutosaveHeroes;  // L1-04: the hero context at each autosave
+            e2ehuman::TakeAutosaveCountdowns();
+            e2ehuman::TakeAutosaveHeroes();
+            // L2B-B02: doNewTurn's checkDimNextHeroBut, logged as the image's is.
+            tt.nextHeroButton = [&side, &st](h3::adv::HeroContextWorld& hc) {
+                const std::optional<bool> on = h3::adv::NextHeroButtonEnabled(hc, st.currentPlayer);
+                side.log.push_back({kLogDimNextHero, on ? int32_t(*on) : -1, 0, 0, 0, 0});
+            };
+            tt.autosave = [&ourAutosaves, &ourAutosaveHeroes, &st, &session](int32_t) {
+                std::array<int8_t, 8> cd{};
+                for (size_t p = 0; p < 8 && p < st.rest.players.size(); ++p) cd[p] = int8_t(st.rest.players[p].raw[0x3d]);
+                ourAutosaves.push_back(cd);
+                ourAutosaveHeroes.push_back(e2ehuman::OurAutosaveHero(st, session.adv.curHeroMobile));
+            };
             // The image's extendedDialog (ImgExtendedDialog) draws an answer from its script for m_dialogReturn: ours
             // draws one too, or the answers after it (a level-up window's) come from another place in the stream.
             tt.extended = [&ours](const h3::play::RewardDialog& d) {
@@ -6874,8 +8903,10 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 ours.dialogs.push_back(LevelUpRecord(primary, icon1, icon2));
                 return LevelUpAnswer(ours.Answer());
             };
-            th.extendedDialog = [&ours](const std::string& text, const std::vector<std::pair<int32_t, int32_t>>& r) {
+            th.extendedDialog = [&ours](const std::string& text, const std::vector<std::pair<int32_t, int32_t>>& r,
+                                        int32_t timeout) {
                 ours.dialogs.push_back(e2ehuman::ImageRecord({text, r}));
+                ours.dialogs.back().args[3] = timeout;  // the image's record keeps extendedDialog's last argument
                 ours.Answer();
             };
             // nextPlayer's and doNewTurn's messages (the hot seat's "player's turn" window, the death countdown, the
@@ -6885,8 +8916,20 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
             th.messageRecorded = [&ours](const EndGameDialog&) { ours.Answer(); };
             for (int k = 0; k < 8; ++k) data.colors[size_t(k)] = td.playerColors[size_t(k)];
             for (int k = 0; k < 7; ++k) data.resourceNames[size_t(k)] = td.resourceNames[size_t(k)];
+            if (battleStand) {
+                battleStand->Forget();
+                battleStand->host.image = [](const EndGameDialog& e) { g_image.dialogs.push_back(e); };
+                battleStand->host.ours = [&ours](const EndGameDialog& e) { ours.dialogs.push_back(e); };
+                battleStand->host.answer = [&ours] { return ours.Answer(); };
+                battleStand->host.extended = th.extendedDialog;
+                th.blackoutPlayer = td.blackoutPlayer;  // doCombat's "under attack" message of the hot seat
+                th.numHumanPlayers = td.numHumanPlayers;
+                th.humanCombat = [&](const h3::adv::VisitWorld::HumanBattle& in) { return battleStand->Fight(st, data, in); };
+            }
             g_image = Script{};
+            StartImageSamples();
             ours = Script{};
+            StartOurSamples();
             // After a hand-over: the image's nextPlayer, then the dialogs, the current player, the context and the game.
             auto compareHandOver = [&](const char* what, bool gameOver) -> std::string {
                 std::string d;
@@ -6896,7 +8939,44 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 if (d.empty()) d = CompareAdv(session.adv);
                 if (d.empty() && *At<uint8_t>(kVisibilityBit) != uint8_t(session.visibilityBit)) d = "the visibility bit";
                 if (d.empty() && e2ehuman::ImageWatchPlayer() != session.curWatchPlayer) d = "g_curWatchPlayer";
-                if (d.empty() && e2ehuman::Autosaves() != 0) d = "an autosave";
+                if (d.empty()) {
+                    // L2B-B02: doNewTurn's checkDimNextHeroBut (the host logs are not compared at a hand-over; the
+                    // turn's own entries were compared before, so the counts of the button's calls must agree).
+                    auto dims = [](const std::vector<LogEntry>& log) {
+                        std::vector<int32_t> v;  // the button's state per call (1: enabled)
+                        for (const LogEntry& e : log)
+                            if (e[0] == kLogDimNextHero) v.push_back(e[1]);
+                        return v;
+                    };
+                    const std::vector<int32_t> theirs = dims(g_imageSide.log), mine = dims(side.log);
+                    if (theirs != mine) {
+                        d = "L2B-B02: checkDimNextHeroBut's button states";
+                        for (int32_t x : theirs) d += " " + std::to_string(x);
+                        d += " /";
+                        for (int32_t x : mine) d += " " + std::to_string(x);
+                    } else {
+                        for (int32_t x : theirs) ++handOverDims[size_t(x != 0)];
+                    }
+                    auto drop = [](std::vector<LogEntry>& log) {
+                        log.erase(std::remove_if(log.begin(), log.end(),
+                                                 [](const LogEntry& e) { return e[0] == kLogDimNextHero; }),
+                                  log.end());
+                    };
+                    drop(g_imageSide.log);
+                    drop(side.log);
+                }
+                if (d.empty()) {
+                    const std::vector<std::array<int8_t, 8>> img = e2ehuman::TakeAutosaveCountdowns();
+                    if (img != ourAutosaves)
+                        d = "the autosaves (" + std::to_string(img.size()) + " vs " + std::to_string(ourAutosaves.size()) +
+                            ", their death countdowns)";
+                    else if (!img.empty())
+                        ++g_countdownStats["autosaves alike"];
+                    ourAutosaves.clear();
+                    const std::vector<e2ehuman::AutosaveHero> imgHeroes = e2ehuman::TakeAutosaveHeroes();
+                    if (d.empty()) d = e2ehuman::CompareAutosaveHeroes(imgHeroes, ourAutosaveHeroes);
+                    ourAutosaveHeroes.clear();
+                }
                 if (d.empty()) {
                     h3::save::SaveGameState img;
                     savetest::ReadImageGame(g, img);
@@ -6905,7 +8985,9 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     d = run.Compare(false);
                 }
                 g_image = Script{};
+                StartImageSamples();
                 ours = Script{};
+                StartOurSamples();
                 if (d.empty()) return {};
                 ++firstDiff[std::string(what) + ": " + d.substr(0, d.find(':'))];
                 return std::string(what) + " (day " + std::to_string(game.date.day) + " player " +
@@ -7106,6 +9188,10 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                                 for (size_t w = 0; file && w < h3::play::kDwellingTypeRows; ++w) {
                                     int32_t v;
                                     std::memcpy(&v, file + 4 * w, 4);
+#ifdef H3_HD_STAND
+                                    // SoD_SP's four names in the campaign bonuses' pictures lie in rows 66.. .
+                                    if (hdopt::SodSpPictureSlot(h3::play::kDwellingTypeRowsAddress + uint32_t(4 * w))) continue;
+#endif
                                     if (w < td.dwellingTypeRows.size() && v != td.dwellingTypeRows[w])
                                         test::Fail(__FILE__, __LINE__,
                                                    "g_dwellingType's row " + std::to_string(w / 14) + " word " +
@@ -7116,8 +9202,129 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     }
                 }
             }
+            // OORR-Q7-6a (Diff_E2E_NetDays, a stream of its own): one game in four the first turn's local human has
+            // no towns and its death countdown at 0, with another living human; its doNewTurn runs with g_remoteOn
+            // and adventure control on both sides: checkEndGame's playerDead -> handleRemoteDeadPlayerExit GOG
+            // 0x4f4c00 (the image's own; ours h3::net::HandleRemoteDeadPlayerExit over a NetGameState of the stand's
+            // state, as the app's binding) moves g_netLocalGamePos / g_currentPlayer to the next human, whose turn
+            // the rest of doNewTurn starts (DoNewTurn's moved-seat arm). Compared as the first turn, with the
+            // network calls (the dead message, the save transfer, remoteCleanup).
+            bool movedSeat = false, movedSeatExit = false;
+            const int32_t localPosWas = *At<int32_t>(ref::Addr{0x6995a4, 0}), ourLocalPosWas = td.localGamePos;
+            std::unique_ptr<nn::SeatHost> seatHost;
+            std::unique_ptr<h3::net::NetGameState> seatNet;
+            const uint8_t gameModeWas = *At<uint8_t>(nn::kGameMode);
+            const int32_t protocolWas = *At<int32_t>(nn::kMpNetProtocol);
+            const uint8_t followWas = *At<uint8_t>(ref::Addr{0x682a88, 0});  // g_followPlayerMode [GOG 0x682a38]
+            if (net && !probed) {
+                static std::mt19937 seatRng(0x4f4c00u);
+                const int32_t p = st.currentPlayer;
+                const bool pick = seatRng() % 4 == 0;
+                bool other = false;
+                for (int q = 0; q < 8; ++q)
+                    if (q != p && game.players[size_t(q)].human && !game.isDead[size_t(q)]) other = true;
+                if (pick && other && p >= 0 && p < 8 && game.players[size_t(p)].human &&
+                    st.rest.players[size_t(p)].raw[0xe1]) {
+                    movedSeat = true;
+                    // Half the cases this machine's seat is the dead one (getLocalPlayerGamePos: g_localGamePos = p):
+                    // handleRemoteDeadPlayerExit's own arm (the next human, the save transfer, remoteCleanup); the
+                    // others take handlePlayerDead's (the turn's seat moved to the next human, g_playerTurn).
+                    if (seatRng() % 2 == 0) {
+                        *At<int32_t>(ref::Addr{0x6995a4, 0}) = p;  // g_localGamePos
+                        td.localGamePos = p;
+                    }
+                    game.players[size_t(p)].townCount = 0;
+                    game.playerTowns[size_t(p)].count = 0;
+                    st.rest.players[size_t(p)].raw[0x3d] = 0;  // m_deathCountDown
+                    nmtest::PlayerAt(g, p)[0x3e] = 0;
+                    nmtest::PlayerAt(g, p)[0x3d] = 0;
+                    *At<int32_t>(nn::kRemoteOn) = 1;
+                    // g_followPlayerMode 0 as ours models it (the stand's image keeps 1): the moved seat's
+                    // setHeroContext takes the network arm's early return for another machine's human on both sides.
+                    *At<uint8_t>(ref::Addr{0x682a88, 0}) = 0;
+                    td.remoteOn = data.remoteOn = true;
+                    *At<int32_t>(nn::kAdvControl) = 1;
+                    data.adventureControl = true;
+                    nn::Reset();
+                    seatHost = std::make_unique<nn::SeatHost>(game, s.tables);
+                    seatNet = std::make_unique<h3::net::NetGameState>();
+                    // playerDead's map changes (the heroes and towns given up) with adventure control and g_remoteOn:
+                    // sendMapChange GOG 0x482390's transmitRemoteData(change, all, 0, 1), as the app binds it.
+                    // sendMapChange sends only with adventure control and g_remoteOn (both read afresh: the exit
+                    // arm's remoteCleanup clears g_remoteOn before checkEndGame's later deaths give their maps up).
+                    data.sendMapChange = [&data](const std::vector<uint8_t>& m) {
+                        if (!data.adventureControl || !data.remoteOn) return;
+                        nn::g_ours.push_back("transmit to 127 01 " + nb::Hex(m.data(), m.size()));
+                    };
+                    data.victoryNet.remoteDeadPlayerExit = [&](int32_t player, uint8_t show) {
+                        // The session's mirror of the game (Game::NetSync), the seats back after (NetSyncBack).
+                        h3::net::NetGameState& ns = *seatNet;
+                        for (int q = 0; q < 8; ++q) {
+                            std::array<uint8_t, 0x168> rec = st.rest.players[size_t(q)].raw;
+                            h3::play::PutPlayerRecord(game.players[size_t(q)], game.playerTowns[size_t(q)],
+                                                      game.visits.players[size_t(q)], rec);
+                            rec[h3::net::player_field::kIsHuman] = game.players[size_t(q)].human;
+                            std::memcpy(ns.Player(q), rec.data(), rec.size());
+                            ns.playerDisabled[size_t(q)] = int8_t(game.isDead[size_t(q)]);
+                            ns.teams[size_t(q)] = int8_t(game.map.header.raw[0x0d + size_t(q)]);
+                        }
+                        ns.numPlayers = game.playerCount, ns.numDeadPlayers = game.unk1f635;
+                        ns.remoteOn = 1;
+                        ns.netLocalGamePos = ns.currentPlayer = st.currentPlayer;
+                        ns.playerTurn = netOurs.playerTurn;
+                        ns.curPlayerBit = uint8_t(1u << (st.currentPlayer & 7));
+                        ns.localGamePos = td.localGamePos;
+                        ns.mpNetProtocol = td.mpProtocol;
+                        ns.numHumanPlayers = td.numHumanPlayers;
+                        ns.gameOver = st.gameOver;
+                        ns.defeatedAllPlayers = st.defeatedAllPlayers;
+                        ns.thisNetGotAdventureControl = 1;
+                        h3::net::HandleRemoteDeadPlayerExit(ns, *seatHost, player, show);
+                        for (int q = 0; q < 8; ++q) {
+                            game.players[size_t(q)].human = ns.Player(q)[h3::net::player_field::kIsHuman];
+                            game.isDead[size_t(q)] = uint8_t(ns.playerDisabled[size_t(q)]);
+                        }
+                        if (ns.gameOver) st.gameOver = ns.gameOver;
+                        if (ns.defeatedAllPlayers) st.defeatedAllPlayers = ns.defeatedAllPlayers;
+                        if (ns.currentPlayer >= 0 && ns.currentPlayer < 8) st.currentPlayer = ns.currentPlayer;
+                        netOurs.playerTurn = ns.playerTurn;
+                        movedSeatExit = ns.remoteOn == 0;  // the exit arm's remoteCleanup ran
+                        if (movedSeatExit) td.remoteOn = data.remoteOn = false;  // g_remoteOn, as the app's binding
+                        return std::optional<h3::game::VictoryContext::Net::AfterExit>(
+                            {ns.netLocalGamePos, ns.remoteOn != 0, ns.curPlayerBit});
+                    };
+                }
+            }
             if (!probed) e2ehuman::ImageDoNewTurn(g);
             const int start = probed ? h3::play::kStop : h3::play::DoNewTurn(st, td, session, th, tt);
+            if (movedSeat && std::getenv("H3_MAP_TRACE"))
+                std::fprintf(stderr, "  moved seat: exit %d, local %d -> image %d ours %d, current %d\n", int(movedSeatExit),
+                             localPosWas, *At<int32_t>(ref::Addr{0x6995a4, 0}), td.localGamePos, st.currentPlayer);
+            if (movedSeat) {
+                *At<int32_t>(nn::kRemoteOn) = 0;
+                *At<uint8_t>(nn::kGameMode) = gameModeWas;
+                *At<int32_t>(nn::kMpNetProtocol) = protocolWas;
+                *At<uint8_t>(ref::Addr{0x682a88, 0}) = followWas;
+                td.remoteOn = data.remoteOn = false;
+                *At<int32_t>(nn::kAdvControl) = 0;
+                data.adventureControl = false;
+                data.victoryNet.remoteDeadPlayerExit = nullptr;
+                data.sendMapChange = nullptr;
+                *At<int32_t>(ref::Addr{0x6995a4, 0}) = localPosWas;
+                td.localGamePos = ourLocalPosWas;
+                if (seatHost->refused_ || start == kNotReproduced) {
+                    ++nn::g_movedSeatsRefused;
+                } else {
+                    const std::string netDiff = nn::Compare(netOurs, g, game);
+                    if (!netDiff.empty()) {
+                        result = "the moved seat's first turn: " + netDiff;
+                        ++firstDiff["OORR-Q7-6a: network"];
+                    } else {
+                        ++nn::g_movedSeats;
+                        nn::g_movedSeatExits += movedSeatExit;
+                    }
+                }
+            }
             if (hackedTown.town >= 0) {
                 *hackedTown.ours = hackedTown.oursWas;
                 *hackedTown.image = hackedTown.imageWas;
@@ -7126,8 +9333,9 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
             if (probed) {
             } else if (start == kNotReproduced) {
                 result = std::string("-doNewTurn not reproduced: ") + (tt.failed ? tt.failed : "?");
-            } else {
-                result = compareHandOver("the first turn", start == h3::play::kStop);
+            } else if (result.empty()) {
+                result = compareHandOver(movedSeat ? "the moved seat's first turn" : "the first turn",
+                                         start == h3::play::kStop);
                 if (result.empty() && start == h3::play::kStop) ++gamesOver;
             }
             bool oorDone = false;
@@ -7135,19 +9343,29 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 oorDone = true;
                 lr.result = h3::play::kStop;  // the map ends with the probes
                 result = OorProbes(g, st, dc, td, data, session, th, tt, ours, netOurs, compareHandOver, oorNext,
-                                   oorStats, oorValues);
+                                   oorStats, oorValues, [&] {
+                                       ourAutosaves.clear();
+                                       ourAutosaveHeroes.clear();
+                                   });
+                e2ehuman::SetAutosave(false);
+                td.autosave = false;
             }
+            bool imageHandOverFaulted = false;
+            imageNextPlayer = [&]() -> bool {
+                if (net) *At<int32_t>(nn::kRemoteOn) = 1;
+                const bool ran = Guarded([&] { e2ehuman::ImageNextPlayer(g); });
+                if (net) *At<int32_t>(nn::kRemoteOn) = 0;
+                imageHandOverFaulted = !ran;
+                return ran;
+            };
             hooks.afterNextPlayer = [&](bool, bool over) -> int {
                 if (std::getenv("H3_MAP_TRACE")) {
                     std::fprintf(stderr, "  nextPlayer -> %d (date %d/%d/%d) boats %d/%d\n", st.currentPlayer, game.date.day, game.date.week, game.date.month, int(game.map.map.objects.boats.size()), int(h3mtest::Vec(g + 0x4e3b8, 0x28).count));
                     for (const EndGameDialog& e : ours.dialogs) std::fprintf(stderr, "    ours: %d %s\n", e.args[0], e.text.substr(0, 60).c_str());
                 }
-                if (net) *At<int32_t>(nn::kRemoteOn) = 1;
-                const bool ran = Guarded([&] { e2ehuman::ImageNextPlayer(g); });
-                if (net) {
-                    *At<int32_t>(nn::kRemoteOn) = 0;
-                    td.remoteOn = data.remoteOn = false;
-                }
+                const bool ran = imageDayRan ? !imageHandOverFaulted : imageNextPlayer();
+                imageDayRan = false;
+                if (net) td.remoteOn = data.remoteOn = false;
                 if (!ran) {
                     result = "nextPlayer faulted in the image (day " + std::to_string(game.date.day) + ")";
                     return h3::play::kStop;
@@ -7168,14 +9386,41 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 auto inner = hooks.turn;
                 hooks.turn = [&td, &data, inner](int32_t p, int32_t day) {
                     td.remoteOn = data.remoteOn = false;
+                    *At<int32_t>(nn::kRemoteOn) = 0;
                     const int v = inner(p, day);
                     td.remoteOn = data.remoteOn = true;
+                    // The image's too, ours running first: on the HD stand mod::Multiplayer reads it (the options of SoD_SP
+                    // that are off in a network game).
+                    *At<int32_t>(nn::kRemoteOn) = 1;
                     nn::Reset();
                     return v;
                 };
             }
-            if (result.empty() && start == 0 && !oorDone)
+            if (g_countdownMode) {  // GF-VIC-02: the countdown and the autosave option set as a human turn ends
+                auto inner = hooks.turn;
+                hooks.turn = [&, inner](int32_t p, int32_t day) {
+                    const int v = inner(p, day);
+                    static test::Tick<int> turnCount{"turnCount"};
+                    if (v != 0 || p < 0 || p > 7 || !st.game.players[size_t(p)].human) return v;
+                    static const int8_t kValues[5] = {7, 3, 1, 0, -1};
+                    const int n = turnCount++;
+                    const int8_t cd = kValues[n % 5];
+                    const bool autosave = n / 5 % 2 == 0;
+                    nmtest::PlayerAt(g, p)[0x3d] = uint8_t(cd);
+                    st.rest.players[size_t(p)].raw[0x3d] = uint8_t(cd);
+                    e2ehuman::SetAutosave(autosave);
+                    td.autosave = autosave;
+                    ++g_countdownStats["countdown " + std::to_string(cd) + (autosave ? ", autosave" : ", no autosave")];
+                    return v;
+                };
+            }
+            // handlePlayerDead's arm keeps g_remoteOn for the rest of the moved seat's turn in the game, which the stand
+            // does not model past doNewTurn (its human commands run with g_remoteOn off): the map ends with the first
+            // turn's compare. The own arm's remoteCleanup clears g_remoteOn for good, so that game goes on.
+            if (movedSeat && !movedSeatExit && result.empty() && start == 0) lr.result = h3::play::kStop;
+            else if (result.empty() && start == 0 && !oorDone)
                 h3::play::RunGame(st, dc, td, session, th, tt, days, false, hooks, lr);
+            if (net) *At<int32_t>(nn::kRemoteOn) = 0;
             if (result.empty() && probeArmed >= 0) {
                 // Kinds 4 / 5: ours refused in nextPlayer or the next player's doNewTurn; the image's nextPlayer guarded.
                 const std::string name =
@@ -7196,13 +9441,23 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 }
             }
             if (result.empty() && lr.result == kNotReproduced && tt.failed)
-                result = std::string("-") + lr.stopped + " not reproduced: " + tt.failed;
+                result = std::string("-") + lr.stopped + " not reproduced: " + tt.failed +
+                         (std::string(tt.failed) == "perDay" && wc.failedStep ? std::string(" at ") + wc.failedStep : "") +
+                         (g_aiGames.name ? "" : ", day " + std::to_string(game.date.day));
             timeEvents += tt.timeEvents;
             townEvents += tt.townEvents;
             messages += tt.messages;
         }
         if (result.empty() && lr.result == kNotReproduced)
             result = std::string("-") + lr.stopped + " not reproduced" + (lr.perDayStep ? std::string(" at ") + lr.perDayStep : "");
+        // The AI games name the map and day of a refusal of ours (AI-10: a refusal is a failure unless it is a quirk).
+        if (g_aiGames.name && result.find("not reproduced") != std::string::npos)
+            std::printf("  refusal: %s, day %d player %d: %s\n", run.name.c_str(), int(lr.days), int(lr.player),
+                        result.c_str() + 1);
+        if (resourceVariant >= 0 && result.empty() &&
+            (game.date.day != resourceDate.day || game.date.week != resourceDate.week ||
+             game.date.month != resourceDate.month))
+            ++resourceDays[resourceVariant];
         // The local player's Replay at the end of a game that ran all its days (game::playRecordedEvents,
         // h3/adv/event_replay.h): a living player with a hero or a town (a human in the human mode) becomes the
         // current and local one on both sides, with a random walk speed and blackout; game::replayAvailable, then
@@ -7407,6 +9662,25 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 const size_t imageDialogsBefore = g_image.dialogs.size();
                 std::vector<EndGameDialog> ourDeaths;
                 const size_t count = h3::adv::RecordCount(game);
+#ifdef H3_HD_STAND
+                // H3_HD_REPLAY_BIAS (the HD stand only; no draws from the case stream): about one record in five
+                // gets a player byte outside 0..7 on both sides (a hacked save's record), for HD.SoD's replay and
+                // HD.Fix.Crit.ReplayTurn.AI7DaysExpireLose.
+                if (::hdbias::ReplayBias()) {
+                    uint8_t* const* recs = reinterpret_cast<uint8_t* const*>(uintptr_t(h3mtest::U32At(g + 0x4e7ac + 4)));
+                    const size_t imageCount = (h3mtest::U32At(g + 0x4e7ac + 8) - h3mtest::U32At(g + 0x4e7ac + 4)) / 4;
+                    static const uint8_t kOutside[] = {8, 9, 0x7f, 0x80, 0xff};
+                    uint32_t lcg = uint32_t(count) * 2654435761u + uint32_t(p);
+                    for (size_t k = 0; recs && k < count && k < imageCount; ++k) {
+                        lcg = lcg * 1103515245u + 12345u;
+                        if ((lcg >> 16) % 5 != 0) continue;
+                        const uint8_t v = kOutside[(lcg >> 8) % 5];
+                        recs[k][4] = v;
+                        SetRecordPlayerByte(game, k, v);
+                        ++replayContexts[8];
+                    }
+                }
+#endif
                 static const int32_t kInputs[] = {1, 8, 0x20, 0x200, 2, 4, 0x10};
                 for (size_t k = 0; k < count; ++k) g_replayInput.push_back(r() % 9 == 0 ? kInputs[r() % 7] : 0);
                 // Three in four of the replays with a death record are not interrupted: the last record is drawn.
@@ -7416,16 +9690,43 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                 g_replayImagePolls = 0;
                 g_replayImageProcessed = 0;
                 h3::play::AiTurn turn(st, data, session, th, p);
+                // getLocalPlayerGamePos as the image has it: HD.SoD's replay draws by it (the original's by
+                // g_netLocalGamePos).
+                turn.SetLocalGamePos(*At<int32_t>(ref::Addr{0x698a40, 0}),   // g_mpNetProtocol
+                                     *At<int32_t>(ref::Addr{0x6995a4, 0}));  // g_localGamePos
                 const bool imageAvailable = ref::CallThis<uint8_t>(kE2eReplayAvailable, static_cast<void*>(g)) != 0;
                 if (imageAvailable != h3::adv::ReplayAvailable(game, p)) {
                     result = "replay: replayAvailable";
                 } else {
-                    const bool imageRan = Guarded([&] { ref::CallThis<void>(kE2ePlayRecorded, static_cast<void*>(g)); });
+                    bool imageRan = false;
+                    {
+#ifdef H3_HD_STAND
+                        // HD.SoD's replay (HiHook at the entry) calls getEvent and process1WindowsMessage from its
+                        // replay loop (HD_SOD.dll RVA 0x3bb50) as `mov r32, callee; call r32`: those two calls
+                        // redirected while it runs (the original body's are patched above).
+                        std::vector<std::shared_ptr<void>> hdReplay;
+                        if (h3::mod::SodReplay()) {
+                            constexpr uint32_t kHdReplayLoop = 0x3bb50, kHdReplayLoopSize = 0x1b0;
+                            hdReplay = e2ehuman::RedirectHdCalls(kHdReplayLoop, kHdReplayLoopSize, uint32_t(kE2eGetEvent),
+                                                                 reinterpret_cast<const void*>(&E2eReplayGetEvent));
+                            for (auto& t : e2ehuman::RedirectHdCalls(kHdReplayLoop, kHdReplayLoopSize,
+                                                                     uint32_t(kE2eProcessMessage),
+                                                                     reinterpret_cast<const void*>(&E2eReplayProcess)))
+                                hdReplay.push_back(t);
+                            if (hdReplay.size() != 2) {
+                                std::printf("  HD.SoD's replay loop: %d of its 2 calls found%c", int(hdReplay.size()), 10);
+                                std::abort();
+                            }
+                        }
+#endif
+                        imageRan = Guarded([&] { ref::CallThis<void>(kE2ePlayRecorded, static_cast<void*>(g)); });
+                    }
                     h3::adv::ReplayWorld rw;
                     rw.walkSpeed = walk;
                     size_t polls = 0;
                     int processed = 0;
                     rw.getEvent = [&polls] { return ReplayInput(polls++); };
+                    rw.eventKey = [&polls] { return polls ? ReplayKey(polls - 1) : 0; };
                     rw.processMessage = [&processed] { ++processed; };
                     rw.playerDefeated = [&ourDeaths](int32_t player, const std::string& text) {
                         EndGameDialog d;
@@ -7514,6 +9815,15 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         std::printf("  %d human turns (%d moves, %d visits), %d hand-overs (nextPlayer) alike, %d games over; %d timed "
                     "events, %d town events, %d new turn messages\n",
                     humanTurns, humanMoves, humanVisits, handOvers, gamesOver, timeEvents, townEvents, messages);
+    if (battleStand) {
+        const humanbattle::Counts& c = battleStand->counts;
+        std::printf("  battles of a human side fought by quick combat on both sides: %d (image %d; %d steps): the attacker won "
+                    "%d, lost %d, nobody %d; %d in towns, %d against heroes, %d with a human defender; %d retreats, %d "
+                    "surrenders, %d raised creatures\n",
+                    c.fought, c.imageFought, c.steps, c.won, c.lost, c.drawn, c.sieges, c.heroes, c.defended, c.retreats,
+                    c.surrenders, c.raised);
+        if (!spells) NEED_AT_LEAST("human_battles", c.fought, 1);  // the spells' games are too short for one
+    }
     if (humans)
         std::printf("  %d towns of town events unnamed, %d building rewards made\n", g_unnamedTowns, g_buildingEvents);
     if (net)
@@ -7521,6 +9831,12 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
                     "transfers (%d retried after a drop, %d not sent), %d victory messages\n",
                     netGames, remoteHumans, nn::g_timeLimits, nn::g_timeLimitsHit, nn::g_turnUpdates, nn::g_transfers, nn::g_retries,
                     nn::g_failedSends, nn::g_victoryMessages);
+    if (net) {
+        std::printf("  OORR-Q7-6a: %d first turns with the seat moved by handleRemoteDeadPlayerExit compared (%d by its own "
+                    "arm with remoteCleanup, the others by handlePlayerDead; %d refused)\n",
+                    nn::g_movedSeats, nn::g_movedSeatExits, nn::g_movedSeatsRefused);
+        NEED_AT_LEAST("net_moved_seats", nn::g_movedSeats, 1);  // over the parts together
+    }
     if (humans) {
         std::string line = "  human commands alike:";
         for (const auto& e : humanCommands) line += " " + e.first + " " + std::to_string(e.second) + ";";
@@ -7529,12 +9845,17 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         std::printf("  %d digs as the computer's call (processSearch(x, y, z)), %d with a backpack count past 64%c",
                     computerDigs, hackedCountDigs, 10);
         std::printf("  %d Summon Boat casts with the view's corner on the boat put there%c", summonCorners, 10);
+        std::printf("  L2B-B05: %d hero views with g_remoteOn (%d left the handler's popup) of %d%c",
+                    netHeroViews[0] + netHeroViews[1], netHeroViews[1], heroViews, 10);
+        std::printf("  L2B-B02: %d checkDimNextHeroBut calls alike at the hand-overs (%d with the button enabled)%c",
+                    handOverDims[0] + handOverDims[1], handOverDims[1], 10);
         std::printf("  %d Summon Boat casts without a boat put there (%d Summon Boat casts with no boat to bring)%c", noBoatSummons,
                     noBoatAtAll, 10);
         std::printf("  cov22: %d victories set before a human's walk or Town Portal%c", c22Victories, 10);
         std::printf("  cov27: %d doEvent runs on a map event with the current hero -1%c", c27NoHeroEvents, 10);
         std::printf("  cov29: %d walks whose player stopped being the local human at the last step%c", c29Handed, 10);
         std::printf("  %d Scuttle Boat casts with the view's corner on the boat%c", scuttleCorners, 10);
+        std::printf("  SP-21: %d spellbooks built on a magic ground%c", bookOnMagicGround, 10);
         line = "  human spells cast (by spell):";
         for (const auto& e : humanSpells) line += " " + std::to_string(e.first) + ":" + std::to_string(e.second);
         std::printf("%s; %d teleports, %d boats scuttled\n", line.c_str(), humanTeleports, humanScuttled);
@@ -7543,6 +9864,15 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
             for (const auto& e : spellStates) line += " " + e.first + " " + std::to_string(e.second) + ";";
             line += " " + std::to_string(spellBoats) + " boats put next to the heroes";
             std::printf("%s\n", line.c_str());
+            for (const char* a : {"school level 4", "school level 5", "school level 127", "school level -1"})
+                NEED_REACHED(std::string("SP-07 state not drawn: ") + a, spellStates.count(a) != 0);
+            // SP-07: the grid (5120 cases: a game takes every 104th of a shuffle, every 8th under H3_FULL).
+            std::printf("  spell grid: %d cases cast and compared%c", gridCases, 10);
+            NEED_AT_LEAST("spell_grid_cases", gridCases, test::Full() ? 5120 : 450);
+            for (const char* a : {"grid: school level 127", "grid: school level -128", "grid: place 1", "grid: place 4",
+                                  "grid: situation 3", "grid: spell 9", "grid: spell 1", "town portal: movement cost read",
+                                  "town portal: a frame word armed"})
+                NEED_REACHED(std::string("SP-07 grid state not reached: ") + a, spellStates.count(a) != 0);
         }
         line = "  human hero screens: " + std::to_string(humanHeroScreens) + " (" + std::to_string(humanDismissals) +
                " heroes dismissed); clicks:";
@@ -7558,8 +9888,16 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
         for (int v = 0; v < 256; ++v) tried += oorValues[size_t(v)] != 0;
         std::printf("  overlaid players: %d of the values 0..255 tried (%d probes)\n", tried, oorNext);
         for (const auto& e : oorStats) std::printf("  overlaid player: %s: %d\n", e.first.c_str(), e.second);
-        CHECK(tried > 0);
+        NEED_AT_LEAST("overlaid_values_tried", tried, 1);
+        NEED_AT_LEAST("tavern_hero_200_refused", oorStats["GF-GAME-12: a tavern hero id 200 refused"], 1);
+        // L1-04: nextPlayer's overlaid arm autosaving a local human's turn with the hero mobile.
+        NEED_AT_LEAST("overlaid_autosave_mobile",
+                      oorStats["nextPlayer alike, a local human's autosave with the hero mobile (8..255)"], 1);
     }
+    std::printf("  the computers' own digs: %d; turns endless in the image too: %d; boat records' pointers into freed memory "
+                "put right: %d\n", g_realDigs, g_e2eEndlessTurns, nmtest::g_movedBoatPointers - movedBoats);
+    std::printf("  L1-05: %d step updateRadar calls in the computers' turns, alike\n", aiStepRadars);
+    if (!humans) CHECK(aiStepRadars > 0);
     std::printf("  replays at the end of the games: %d alike (%d records, %d drawn, %d interrupted), %d without a player\n",
                 replays, replayRecords, replayDrawn, replayInterrupted, replaySkipped);
     std::printf("  %d player-death records appended before the replays, %d of their dialogs shown alike%s", deathRecords,
@@ -7582,14 +9920,271 @@ void E2eGames(bool humans, bool spells = false, bool probeMode = false, bool net
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     for (const auto& e : firstDiff) std::printf("  first difference: %s: %d\n", e.first.c_str(), e.second);
     std::printf("  %d special rumours sorted the image's uninitialized frame\n", rumourFrames);
-    CHECK(turns > 0 || probeMode || oorMode);
+    if (!humans) {
+        std::printf("  GF-GAME-13: accumulate-resources games (not for computers / for computers / day 0xffff): %d %d %d, "
+                    "a day passed alike: %d %d %d\n", resourceMaps[0], resourceMaps[1], resourceMaps[2], resourceDays[0],
+                    resourceDays[1], resourceDays[2]);
+        if (!g_aiGames.plainGoals)
+            NEED_AT_LEAST("accumulate_resources_days", resourceDays[0] + resourceDays[1] + resourceDays[2], 1);
+    }
+    NEED_AT_LEAST("turns", turns, probeMode || oorMode ? 0 : 1);
     CHECK_EQ(bad, 0);
 }
 
 TEST(Diff_E2E_AiDays) { E2eGames(false); }
-TEST(Diff_E2E_HumanDays) { E2eGames(true); }
+
+// The whole computer games of re/tasks/ai.md (AI-10, AI-13, AI-19) on E2eGames(false): every turn's whole state, the
+// RNG trace of every draw (rng_trace.h) and the per-action trace (E2eStep) compared, the saves after every day.
+namespace aigames {
+struct Mode {
+    explicit Mode(const AiGamesMode& m) { g_aiGames = m, g_aiGamesWon = g_aiGamesDays = g_aiGamesSteps = 0; }
+    ~Mode() {
+        g_aiGames = AiGamesMode{};
+        MapSampleMemory().clear();
+    }
+};
+// The generated maps are played by the reference exe and on the HD stand (h3_hdstand).
+bool GeneratedMaps() {
+#ifdef H3_HD_STAND
+    return true;
+#else
+    return ref::CurrentBuild() == ref::Build::Gog;
+#endif
+}
+// One generated map per request into MapSampleMemory (only this part's: the others stay empty, ForEachMap skips them);
+// a request whose generation fails is retried with another seed (up to 3 times). The count of maps made.
+struct Request {
+    std::string name;
+    h3::rmg::GeneratorRequest request;
+    int32_t seed = 1;
+    std::optional<std::array<int32_t, 8>> chosen;
+};
+int MakeMaps(const std::vector<Request>& requests) {
+    std::vector<MemoryMap>& maps = MapSampleMemory();
+    maps.assign(requests.size(), MemoryMap{});
+    int made = 0;
+    for (size_t i = 0; i < requests.size(); ++i) {
+        const test::PartSpec& part = test::Part();
+        if (part.count > 1 && int(i % size_t(part.count)) != part.index) continue;
+        maps[i].name = requests[i].name;
+        maps[i].chosen = requests[i].chosen;
+        std::string error;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (rmgtest::GenerateMapBytes(requests[i].request, requests[i].seed + attempt * 100003, maps[i].bytes, error)) break;
+            maps[i].bytes.clear();
+        }
+        if (maps[i].bytes.empty()) std::printf("  %s: not generated (%s)\n", requests[i].name.c_str(), error.c_str());
+        else ++made;
+    }
+    return made;
+}
+// A request of `computers` computer players with player 0 (red) fixed as the lobby's human seat (all of them play as
+// computers after newMap): a size of 36 / 72 / 108 / 144, one or two levels, the water content.
+h3::rmg::GeneratorRequest Computers(int computers, int size, int levels, int water) {
+    h3::rmg::GeneratorRequest r;
+    r.width = r.height = size;
+    r.levels = levels;
+    r.waterContent = water;
+    r.humanPlayers = 1;
+    r.humanSeats[0] = true;
+    r.humanTeams = 0;
+    r.computerPlayers = computers - 1;
+    r.computerTeams = 0;
+    return r;
+}
+void Report(const char* what) {
+    std::printf("  %s: %d game days alike, %d computer steps traced alike, %d games decided\n", what, g_aiGamesDays,
+                g_aiGamesSteps, g_aiGamesWon);
+}
+}  // namespace aigames
+
+// AI-10: the computers' games on the sampled test maps, per action: a quarter of the sample not played by
+// Diff_E2E_AiDays (offset 2 of 4; offset 1 and 3: H3_AI_GAMES_OFFSET), 7 days (H3_FULL: every map, 28 days);
+// difficulty = map index % 5 (newmap_stand).
+TEST(Diff_E2E_AiGames) {
+    AiGamesMode m;
+    m.name = "AiGames";
+    m.days = test::Full() ? 28 : 7;
+    m.mapStride = 4;
+    m.mapOffset = std::getenv("H3_AI_GAMES_OFFSET") ? std::atoi(std::getenv("H3_AI_GAMES_OFFSET")) : 2;
+    aigames::Mode mode(m);
+    E2eGames(false);
+    aigames::Report("AI-10 test maps");
+    NEED_AT_LEAST("ai_games_steps", g_aiGamesSteps, 1);
+}
+// AI-20: the restart mode of Diff_E2E_AiGames on the same maps (re/notes/ai-20.md): 7 days with the game saved after
+// days 2, 4 and 6, the process restarted on both sides (AiGamesMode::restartEvery) and the save loaded; every computer
+// action (state, RNG trace, per-action trace) compared with the image's in the same mode, as in continuous play.
+// H3_AI20_GLOBALS=1 also lists the image's writable words a restart's reset and load leave unlike the game's start.
+TEST(Diff_E2E_AiRestart) {
+    AiGamesMode m;
+    m.name = "AiRestart";
+    m.days = 7;
+    m.mapStride = 4;
+    m.mapOffset = std::getenv("H3_AI_GAMES_OFFSET") ? std::atoi(std::getenv("H3_AI_GAMES_OFFSET")) : 2;
+    m.restartEvery = 2;
+    g_aiGamesRestarts = 0;
+    g_ai20Globals.clear();
+    aigames::Mode mode(m);
+    E2eGames(false);
+    aigames::Report("AI-20 restarts");
+    std::printf("  %d restarts (save, fresh process, load) passed alike\n", g_aiGamesRestarts);
+    if (!g_ai20Globals.empty()) {
+        std::printf("  the image's writable words unlike the game's start after a restart: %d\n", int(g_ai20Globals.size()));
+        uint32_t runStart = 0, runEnd = 0;
+        int runCount = 0;
+        auto flush = [&] {
+            if (runCount) std::printf("    %08x..%08x seen %d\n", runStart, runEnd + 3, runCount);
+        };
+        for (const auto& e : g_ai20Globals) {
+            if (runCount && e.first == runEnd + 4) {
+                runEnd = e.first;
+                runCount = std::max(runCount, e.second);
+                continue;
+            }
+            flush();
+            runStart = runEnd = e.first;
+            runCount = e.second;
+        }
+        flush();
+    }
+    NEED_AT_LEAST("ai_restarts", g_aiGamesRestarts, 12);
+}
+// AI-10: the same on generated maps of every size (S, M, L, XL), with and without the underground, the water contents
+// in turn, 2..8 computer players: 4 maps (H3_FULL: 20), 7 days (H3_FULL: 28).
+TEST(Diff_E2E_AiGamesRmg) {
+    if (!aigames::GeneratedMaps()) SKIP("GOG only");
+    std::vector<aigames::Request> requests;
+    const int count = test::Full() ? 20 : 4;
+    static const int kSizes[] = {36, 72, 108, 144};
+    for (int k = 0; k < count; ++k) {
+        aigames::Request q;
+        q.request = aigames::Computers(2 + (k * 3) % 7, kSizes[k % 4], 1 + (k / 2) % 2, (k / 4) % 4);
+        q.seed = 1000 + k;
+        q.name = "rmg #" + std::to_string(k) + " (" + std::to_string(q.request.width) + ", levels " +
+                 std::to_string(q.request.levels) + ", water " + std::to_string(q.request.waterContent) + ", players " +
+                 std::to_string(q.request.computerPlayers + 1) + ")";
+        requests.push_back(q);
+    }
+    AiGamesMode m;
+    m.name = "AiGamesRmg";
+    m.days = test::Full() ? 28 : 7;
+    m.plainGoals = true;
+    aigames::Mode mode(m);
+    const int made = aigames::MakeMaps(requests);
+    std::printf("  %d maps generated\n", made);
+    E2eGames(false);
+    aigames::Report("AI-10 generated maps");
+    NEED_AT_LEAST("ai_games_rmg_days", g_aiGamesDays, 1);
+}
+// The computers' guess of the grail's place and what comes of it: every computer guesses from the first day, walks to its
+// guess, digs and carries the grail home; whole games of the third quarter of the maps, 7 days (H3_E2E_DAYS). The
+// screen's size changes the guess with HD's larger view: on the HD stand also with hires=1,hiresmap=1 at each size.
+TEST(Diff_E2E_AiGrail) {
+    AiGamesMode m;
+    m.name = "AiGrail";
+    m.days = 7;
+    m.mapStride = 4;
+    m.mapOffset = std::getenv("H3_AI_GAMES_OFFSET") ? std::atoi(std::getenv("H3_AI_GAMES_OFFSET")) : 1;
+    m.plainGoals = true;
+    m.grail = true;
+    g_grailCounts = {};
+    aigames::Mode mode(m);
+    E2eGames(false);
+    aigames::Report("the grail's place guessed");
+    const GrailCounts& c = g_grailCounts;
+    std::printf("  %d games on a screen of %d x %d: %d first guesses, %d unlike the 800x600 one (%d: no place at all); %d computer days with a "
+                "place in mind; the grail dug up in %d games\n", c.games, h3::ui::Layout().w, h3::ui::Layout().h, c.guesses,
+                c.otherAtSize, c.noneAtSize, c.guessDays, c.found);
+    CHECK(c.games > 0);
+    // On a large screen most computers have no place at all.
+    if (h3::ui::Layout().Original()) {
+        NEED_AT_LEAST("grail_guess_days", c.guessDays, 1);
+        NEED_AT_LEAST("grails_found", c.found, 1);
+    }
+}
+// AI-13: AI against AI, whole games on generated small and medium maps (seeds 1..20), 2..8
+// computer players, until at most one player is left or day 112 (the sample: seeds 1 and 11, 56 days; H3_E2E_DAYS
+// or H3_FULL: 112).
+TEST(Diff_E2E_AiVsAi) {
+    if (!aigames::GeneratedMaps()) SKIP("GOG only");
+    std::vector<aigames::Request> requests;
+    for (int seed = 1; seed <= 20; ++seed) {
+        if (!test::Full() && seed % 10 != 1) continue;
+        aigames::Request q;
+        q.request = aigames::Computers(2 + seed % 7, seed % 2 ? 36 : 72, 1, h3::rmg::kWaterRandom);
+        q.seed = seed;
+        q.name = "AI vs AI seed " + std::to_string(seed) + " (" + std::to_string(q.request.computerPlayers + 1) +
+                 " players, size " + std::to_string(q.request.width) + ")";
+        requests.push_back(q);
+    }
+    AiGamesMode m;
+    m.name = "AiVsAi";
+    m.days = test::Full() || std::getenv("H3_E2E_DAYS") ? 112 : 56;
+    m.untilWon = true;
+    m.plainGoals = true;
+    aigames::Mode mode(m);
+    const int made = aigames::MakeMaps(requests);
+    std::printf("  %d maps generated\n", made);
+    E2eGames(false);
+    aigames::Report("AI-13");
+    NEED_AT_LEAST("ai_vs_ai_days", g_aiGamesDays, 1);
+}
+// AI-19 (G2): every town type x hero class as the computer: one small generated map per (town 0..8, class 0..17),
+// player 0 with that town (the lobby's town choice) and a hero of that class (the lobby's chosen hero: ids 8 * class
+// .. 8 * class + 7, the class's own heroes), player 1 random, 14 days. Sample: the 18 classes with the town class / 2.
+TEST(Diff_E2E_AiClasses) {
+    if (!aigames::GeneratedMaps()) SKIP("GOG only");
+    std::vector<aigames::Request> requests;
+    for (int town = 0; town < 9; ++town)
+        for (int cls = 0; cls < 18; ++cls) {
+            if (!test::Full() && town != cls / 2) continue;
+            aigames::Request q;
+            q.request = aigames::Computers(2, 36, 1, h3::rmg::kWaterRandom);
+            q.request.townChoices[0] = town;
+            q.seed = 500 + town * 18 + cls;
+            std::array<int32_t, 8> chosen;
+            chosen.fill(-1);
+            chosen[0] = cls * 8 + (town + cls) % 8;
+            q.chosen = chosen;
+            q.name = "town " + std::to_string(town) + " class " + std::to_string(cls) + " (hero " + std::to_string(chosen[0]) + ")";
+            requests.push_back(q);
+        }
+    AiGamesMode m;
+    m.name = "AiClasses";
+    m.days = 14;
+    m.plainGoals = true;
+    aigames::Mode mode(m);
+    const int made = aigames::MakeMaps(requests);
+    std::printf("  %d maps generated\n", made);
+    E2eGames(false);
+    aigames::Report("AI-19");
+    NEED_AT_LEAST("ai_classes_days", g_aiGamesDays, 1);
+}
+TEST_PARTS(Diff_E2E_AiGames);
+TEST_PARTS(Diff_E2E_AiGrail);
+TEST_PARTS(Diff_E2E_AiRestart);
+TEST_PARTS(Diff_E2E_AiGamesRmg);
+TEST_PARTS(Diff_E2E_AiVsAi);
+TEST_PARTS(Diff_E2E_AiClasses);
+// Two eighths of the maps in the sampled run (the usual ones, then the fifth eighth): with the per-test seeds its
+// usual 52 maps gave 859 AI visits and 42 battles against 1060 / 63 before them (the agreed floor: the case
+// volume, never the seed; a fourth day gave 1020 / 49).
+TEST(Diff_E2E_HumanDays) {
+    MapSampleExtra() = 4;
+    struct Off {
+        ~Off() { MapSampleExtra() = 0; }
+    } off;
+    E2eGames(true);
+}
 TEST(Diff_E2E_HumanSpells) { E2eGames(true, true); }
 TEST(Diff_E2E_NetDays) { E2eGames(true, false, false, true); }
+// Split by map across the suite runner's workers (ForEachMap's test::InPart; the final checks are NEED_*).
+TEST_PARTS(Diff_E2E_AiDays);
+TEST_PARTS(Diff_E2E_HumanDays);
+TEST_PARTS(Diff_E2E_HumanSpells);
+TEST_PARTS(Diff_E2E_NetDays);
+TEST_PARTS(Diff_E2E_HumanCheats);
 
 TEST(Diff_E2E_HumanCheats) {
     g_cheatsMode = true;
@@ -7601,10 +10196,30 @@ TEST(Diff_E2E_HumanCheats) {
     std::printf("  menu commands: exit %d, victory or defeat %d, toggles %d, reveal %d, movement or resources %d, army %d, "
                 "skill or artifact %d, spells %d%c", mc[0], mc[1], mc[2], mc[3], mc[4], mc[5], mc[6], mc[7], 10);
     std::printf("  menu commands on a battle's hero: %d%c", e2emenu::g_inBattle, 10);
-    CHECK(mc[3] > 0 && mc[5] > 0 && mc[6] > 0 && mc[7] > 0 && e2emenu::g_inBattle > 0);
-    *reinterpret_cast<uint8_t*>(uintptr_t(e2echeat::kBuildAll)) = 0;
+    NEED_AT_LEAST("menu_reveal", mc[3], 1);
+    NEED_AT_LEAST("menu_army", mc[5], 1);
+    NEED_AT_LEAST("menu_skill_or_artifact", mc[6], 1);
+    NEED_AT_LEAST("menu_spells", mc[7], 1);
+    NEED_AT_LEAST("menu_in_battle", e2emenu::g_inBattle, 1);
+    *At<uint8_t>(e2echeat::kBuildAll) = 0;
     e2echeat::g_buildAllGame = 0;
 }
 TEST(Diff_E2E_HumanCrashProbes) { E2eGames(true, false, true); }
+TEST(Diff_E2E_DeathCountdownAutosave) {
+    g_countdownMode = true;
+    g_countdownStats.clear();
+    E2eGames(true);
+    g_countdownMode = false;
+    e2ehuman::SetAutosave(false);
+    for (const auto& [what, n] : g_countdownStats) std::printf("  %s: %d%c", what.c_str(), n, 10);
+    // Every countdown with and without the autosave, and an autosave compared, over all the parts (NEED_*).
+    for (const int cd : {7, 3, 1, 0, -1})
+        for (const bool autosave : {true, false}) {
+            const std::string what = "countdown " + std::to_string(cd) + (autosave ? ", autosave" : ", no autosave");
+            NEED_REACHED(what, g_countdownStats.count(what) != 0);
+        }
+    NEED_AT_LEAST("autosaves_alike", g_countdownStats["autosaves alike"], 1);
+}
+TEST_PARTS(Diff_E2E_DeathCountdownAutosave);  // split by map like the other E2E games
 // The overlaid player (oor-player block, re/notes/oor-player.md): see OorProbes.
 TEST(Diff_E2E_OorPlayer) { E2eGames(true, false, false, false, true); }

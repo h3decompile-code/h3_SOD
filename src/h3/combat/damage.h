@@ -43,8 +43,11 @@ struct DamageEvents {
 };
 
 // The hero factors (the x87 value each returns: a float, the Armorer one as the double 1 - f).
+// hero::getArcheryFactor GOG 0x4e4160.
 float ArcheryFactor(const game::HeroState& h, const CombatContext& c);
+// hero::getOffenseFactor GOG 0x4e42b0.
 float OffenseFactor(const game::HeroState& h, const CombatContext& c);
+// hero::getDefenseFactor GOG 0x4e4310 (the Armorer factor).
 double ArmorerFactor(const game::HeroState& h, const CombatContext& c);
 // hero::getHeroSpellBonus GOG 0x4e5ff0 (spell, creatureLevel, base): 0 unless the hero's specialty is this spell;
 // nullopt (not reproduced): a creature level outside 0..6 for the table spells, or -1 for the formula (division by
@@ -73,8 +76,10 @@ std::optional<int32_t> AdjustedAttack(const BattleStack& s, const BattleStack* e
 // army::getAdjustedDefense GOG 0x442590 (attacker, defending): 0 when defending in frenzy; behemoths reduce it (40% /
 // 80%); -3 in the moat.
 int32_t AdjustedDefense(const BattleStack& s, const BattleStack* attacker, bool defending, const CombatContext& c);
+// army::getAttackModifier GOG 0x442550 (enemy, shooting).
 std::optional<int32_t> AttackModifier(const BattleStack& s, const BattleStack* enemy, bool shooting,
                                       const CombatContext& c);  // - the creature's table attack
+// army::getDefenseModifier GOG 0x442660.
 std::optional<int32_t> DefenseModifier(const BattleStack& s, const CombatContext& c);  // AdjustedDefense(null, true) - table defense
 
 // army::computeBaseDamage GOG 0x443160 (average): bless (max + bonus), curse (max(min - malus, 1)) or a roll of
@@ -139,6 +144,9 @@ std::string DamagePreviewText(int32_t low, int32_t high);
 // clone, at most the count), the rest is the new healthLost; cancels blind, stone gaze and paralyze. Returns the number
 // killed. nullopt (not reproduced): hit points 0 (division by zero), INT_MIN / -1.
 std::optional<int32_t> ApplyPhysicalDamage(BattleStack& s, int32_t amount);
+// Not the original's: told of each amount before it is taken (tests/replay compares them with the original's); null: nobody listens.
+using DamageObserver = void (*)(const BattleStack& s, int32_t amount);
+extern DamageObserver g_damageObserver;
 // army::cancelIndividualSpell(spell), the common path: nothing for a duration below 1 or spell 47; otherwise the count
 // of active spells is decremented, the duration cleared and the first occurrence leaves the spell queue. false (not
 // ported, nothing changed): the spells with their own undo code (45, 46, 48, 53, 54, 60, 72, 73, 75).

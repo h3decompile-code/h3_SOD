@@ -11,6 +11,7 @@
 #include "difftest/ref_image.h"
 #include "difftest/throw_catch.h"
 #include "difftest/leak_trace.h"
+#include "difftest/rng_trace.h"
 #include "h3/res/loader.h"
 #include "h3/res/lodset.h"
 #include "h3/rmg/zones.h"
@@ -141,7 +142,7 @@ TEST(Diff_RmgZones) {
                                                o.levelPosition.y, o.levelPosition.z, o.scaledSize, ob);
                 if (a != e) d = "zone " + std::to_string(i) + ": " + a + " vs " + e;
             }
-            if (d.empty() && ref::CallCdecl<int>(g::kRand) != mine.Next()) d = "RNG state";
+            if (d.empty() && !rngtrace::SameRng(g::kRand, mine)) d = "RNG state";
             zonesCompared += ours.zones.size();
             if (!d.empty() && bad++ < 5)
                 test::Fail(__FILE__, __LINE__, templates[ti]->name + " " + std::to_string(size) + "x" +

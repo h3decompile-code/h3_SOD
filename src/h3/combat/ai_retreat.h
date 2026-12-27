@@ -38,6 +38,9 @@ struct RetreatWorld {
     // aiGetValueOfArtifact GOG 0x433aa0 (artifact, player) (adv::AiValueOfArtifactForPlayer with the adventure state;
     // nullopt: not reproduced).
     std::function<std::optional<int32_t>(const game::HeroArtifact&, int32_t)> artifactValue;
+    // Fills the fields above for the side whose hero is about to be judged: the original reads them at that moment, and
+    // one step of the battle's loop can hand the turn to the other side first. Empty: they are given as they stand.
+    std::function<void(int32_t side)> prepare;
 };
 
 // failedSiege: the attacker's turn in a siege with the drawbridge up, none of its stacks flying, the catapult or able

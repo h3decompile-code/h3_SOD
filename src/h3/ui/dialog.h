@@ -12,6 +12,7 @@ class DialogBox : public Window {
 public:
     static constexpr int kEdge = 64, kTile = 256;
     DialogBox(Ui& ui, int x, int y, int w, int h, uint32_t type);
+    // TDialogBox::TDialogBox GOG 0x48fe60 (the full-screen frame; setup sizes it later)
     explicit DialogBox(Ui& ui, uint32_t type) : Window(ui, 0, 0, kScreenWidth, kScreenHeight, type) {}
     ~DialogBox() override;
     // The window's size becomes w and h rounded up to 64; the background tiles get ids from 200, then the frame
@@ -34,8 +35,10 @@ public:
     // screen.
     static void CalcDimensions(const char* text, const res::Font& font, int& x, int& y, int& w, int& h);
     // calcDimensions as a virtual (slot 12): setup calls it through the vtable (CAnimatedDlg, CGameTransferDlg).
+    // HD's middle is the whole surface's (patches 1415, 1416): the odd pixel of a surface like 1707x1067 falls as there.
     virtual void CalcDims(const char* text, res::Font& font, int& outX, int& outY, int& w, int& h) {
         CalcDimensions(text, font, outX, outY, w, h);
+        if (!Layout().Original()) outX = Layout().CentredX(w), outY = Layout().CentredY(h);
     }
     TextWidget* textWidget = nullptr;
 };

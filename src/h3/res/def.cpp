@@ -1,12 +1,14 @@
 #include "h3/res/def.h"
 
 #include "h3/res/hsv.h"
+#include "h3/res/pixel.h"
 #include "h3/res/res_types.h"
 
 #include <cstring>
 #include <map>
 
 #include "h3/core/text.h"
+#include "h3/mod/options.h"
 
 namespace h3::res {
 namespace {
@@ -26,11 +28,32 @@ inline uint16_t Ld16(const uint8_t* p) {
     std::memcpy(&v, p, 2);
     return v;
 }
-inline void St16(uint8_t* p, uint16_t v) { std::memcpy(p, &v, 2); }
 
-inline uint16_t Half(uint16_t d, const BlendMasks& m) { return uint16_t((d >> 1) & m.half); }
-inline uint16_t Light(uint16_t d, const BlendMasks& m) { return uint16_t(((d >> 2) & m.quarter) + ((d >> 1) & m.half)); }
-inline uint16_t Blend(uint16_t a, uint16_t d, const BlendMasks& m) { return uint16_t(((a >> 1) & m.half) + ((d >> 1) & m.half)); }
+// What a decoder paints with, in the destination's format: the sprite's colours, a colour argument, the blend masks.
+template <class P>
+struct Paint {
+    const P* colors = nullptr;
+    P color = 0;
+    P half = 0, quarter = 0;
+
+    Paint(const Palette16* pal, const BlendMasks& m, uint16_t color565) : color(FromColor565<P>(color565)) {
+        if (pal) colors = pal->Colors<P>();
+        if constexpr (kDeepPixel<P>) {
+            half = kDeepHalf;
+            quarter = kDeepQuarter;
+        } else {
+            half = P(m.half);
+            quarter = P(m.quarter);
+        }
+    }
+    void Put(uint8_t* p, uint32_t index) const { StorePixel(p, colors[index]); }
+    void PutBlended(uint8_t* p, uint32_t index) const { StorePixel(p, BlendPixels(colors[index], LoadPixel<P>(p), half)); }
+    void PutColor(uint8_t* p) const { StorePixel(p, color); }
+    // HD.True32's DrawAdvObjWithFlagAlpha (HD_TC2.dll 0x02003970) halves the 565 number as if it were a 32-bit pixel.
+    void PutNumberBlended(uint8_t* p, uint16_t number) const { StorePixel(p, BlendPixels(P(number), LoadPixel<P>(p), half)); }
+    void Darken(uint8_t* p) const { StorePixel(p, HalfPixel(LoadPixel<P>(p), half)); }
+    void DarkenLight(uint8_t* p) const { StorePixel(p, LightPixel(LoadPixel<P>(p), half, quarter)); }
+};
 
 // Result of the common clipping (§7.1): column/row inside the non-empty frame rectangle and the destination area.
 struct Clipped {
@@ -107,17 +130,17 @@ void WalkRow(const std::vector<uint8_t>& d, size_t pos, bool fmt1, uint32_t acc,
 
 enum class Layout { Fmt0, Fmt1, Fmt2, Fmt3 };
 
-// Clipping and row-by-row walk in layout lay; op(uint8_t* destination pixel, raw, v).
+// Clipping and row-by-row walk in layout lay; op(uint8_t* destination pixel, raw, v), a pixel is step bytes.
 // Without mirror pixel k of a row goes to column dx+k, with mirror to dx+sw-1-k; with vflip row r goes to dy+sh-1-r.
 template <class Op>
-void Draw(const DefFrame& f, const DefBlit& b, Layout lay, bool mirror, bool vflip, Op&& op) {
+void WalkFrame(const DefFrame& f, const DefBlit& b, Layout lay, bool mirror, bool vflip, int step, Op&& op) {
     Clipped c;
     if (!Clip(f, b, mirror, vflip, c)) return;
     const std::vector<uint8_t>& d = f.data;
     for (int32_t r = 0; r < c.sh; ++r) {
         uint8_t* row = b.dst + intptr_t(vflip ? c.dy + c.sh - 1 - r : c.dy + r) * b.pitch;
         auto px = [&](uint32_t k, bool raw, uint32_t v) {
-            op(row + 2 * intptr_t(mirror ? c.dx + c.sw - 1 - int32_t(k) : c.dx + int32_t(k)), raw, v);
+            op(row + step * intptr_t(mirror ? c.dx + c.sw - 1 - int32_t(k) : c.dx + int32_t(k)), raw, v);
         };
         const uint32_t y = c.y0 + uint32_t(r);
         switch (lay) {
@@ -149,6 +172,18 @@ void Draw(const DefFrame& f, const DefBlit& b, Layout lay, bool mirror, bool vfl
         }
         }
     }
+}
+
+// The walk with the paint of the destination's format: op(paint, destination pixel, raw, v).
+template <class Op>
+void Draw(const DefFrame& f, const DefBlit& b, Layout lay, bool mirror, bool vflip, const Palette16* pal,
+          const BlendMasks& m, uint16_t color, Op&& op) {
+    auto draw = [&](const auto& paint) {
+        WalkFrame(f, b, lay, mirror, vflip, int(sizeof(paint.color)),
+                  [&](uint8_t* p, bool raw, uint32_t v) { op(paint, p, raw, v); });
+    };
+    if (b.deep) draw(Paint<uint32_t>(pal, m, color));
+    else draw(Paint<uint16_t>(pal, m, color));
 }
 
 }  // namespace
@@ -209,7 +244,7 @@ Def::Def(const char* name, uint32_t type, uint32_t width_, uint32_t height_)
 // resource::dispose GOG 0x55d0f0 (the second ref-- leaves 0; the cache node is erased and the sprite deleted).
 void Def::Release(ResourceCache& cache) {
     DropRef();
-    if (Refs() != 0) return;
+    if (Refs() != 0 || cache.keepSprites) return;
     const int n = DefGroupsByType(uint32_t(Type()));
     for (int i = 0; i < n; ++i) {
         if (i >= int(groups.size()) || !groups[i].active) continue;
@@ -275,6 +310,7 @@ bool ValidateDefFrame(const DefFrame& f) {
 
 // The body of ResourceManager::GetSprite GOG 0x55c7b0 after the LOD read; it also ports CSprite::AllocateSeq
 // GOG 0x47baf0 and CSprite::AddFrame GOG 0x47bb60 (inlined per sequence and frame).
+// Inlined here: CSpriteFrame::CSpriteFrame GOG 0x47c2b0 (each frame's fields and the copy of its bytes)
 std::unique_ptr<Def> ParseDef(const uint8_t* data, size_t len, const char* name, const PixelFormat& fmt,
                               ResourceCache* cache, const HsvAdjust* hsv) {
     if (len < sizeof(DefFileHeader)) return nullptr;
@@ -311,8 +347,9 @@ std::unique_ptr<Def> ParseDef(const uint8_t* data, size_t len, const char* name,
             std::memcpy(&fr.off, data + offsets + 4 * size_t(j), 4);
             if (fr.off > len || len - fr.off < sizeof(DefFrameHeader)) return nullptr;
             std::memcpy(&fr.fh, data + fr.off, sizeof(fr.fh));
-            // size == 0: the constructor copies w*h bytes from an empty block; size > len - a clearly corrupt file.
-            if (fr.fh.size == 0 || fr.fh.size > len) return nullptr;
+            // size == 0: the constructor copies w*h bytes from an empty block - none for an empty frame (HD Mod's
+            // tp_sel.def), undefined memory otherwise; size > len - a clearly corrupt file.
+            if ((fr.fh.size == 0 && uint32_t(fr.fh.w) * uint32_t(fr.fh.h) != 0) || fr.fh.size > len) return nullptr;
             gh.frames.push_back(fr);
         }
         hdrs.push_back(std::move(gh));
@@ -323,7 +360,8 @@ std::unique_ptr<Def> ParseDef(const uint8_t* data, size_t len, const char* name,
     std::map<std::string, DefFrame*, KeyLess> own;  // DEF frames outside the cache, by key
     for (const GroupHdr& gh : hdrs) {
         // Inlined here: CSprite::AllocateSeq GOG 0x47baf0 (CSequence::CSequence GOG 0x47b840 with the frame count) and,
-        // per frame, CSprite::AddFrame GOG 0x47bb60 (CSequence::AddFrame GOG 0x47b8a0: frames past the count are dropped).
+        // per frame, CSprite::AddFrame GOG 0x47bb60:
+        // Inlined here: CSequence::AddFrame GOG 0x47b8a0 (frames past the count are dropped).
         DefGroup& grp = def->groups[gh.id];  // AddDefGroup: repeated id - the old group is lost (its frame refs too)
         grp = DefGroup{};
         grp.active = true;
@@ -367,9 +405,8 @@ void DefDrawToPcx16(const DefFrame& f, const DefBlit& b, const Palette16& pal, c
                     bool skipRuns) {
     if (f.comp == 2 || f.comp == 0) { DefDraw02(f, b, pal, m, mirror, false); return; }
     if (f.comp == 3) { DefDraw3(f, b, pal, m, mirror, 0); return; }
-    Draw(f, b, Layout::Fmt1, mirror, false, [&](uint8_t* p, bool raw, uint32_t v) {
-        if (raw) St16(p, pal[v]);
-        else if (!skipRuns) St16(p, pal[v & 0xFF]);
+    Draw(f, b, Layout::Fmt1, mirror, false, &pal, m, 0, [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
+        if (raw || !skipRuns) paint.Put(p, v);
     });
 }
 
@@ -380,16 +417,17 @@ void DefDrawSpecial(const DefFrame& f, const DefBlit& b, const Palette16& pal, c
         if (f.comp == 2 || f.comp == 0) { DefDraw02(f, b, pal, m, mirror, false); return; }
         if (f.comp == 3) { DefDraw3(f, b, pal, m, mirror, color); return; }
     }
-    Draw(f, b, Layout::Fmt1, mirror, false, [&](uint8_t* p, bool raw, uint32_t v) {
+    Draw(f, b, Layout::Fmt1, mirror, false, &pal, m, color, [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
         if (raw) {
-            St16(p, half ? Blend(pal[v], Ld16(p), m) : pal[v]);
+            if (half) paint.PutBlended(p, v);
+            else paint.Put(p, v);
         } else if (color == 0) {
-            if (v == 1 || v == 7) St16(p, Light(Ld16(p), m));
-            else if (v == 4 || v == 6) St16(p, Half(Ld16(p), m));
+            if (v == 1 || v == 7) paint.DarkenLight(p);
+            else if (v == 4 || v == 6) paint.Darken(p);
         } else {
-            if (v == 1) St16(p, Light(Ld16(p), m));
-            else if (v == 4) St16(p, Half(Ld16(p), m));
-            else if (v >= 5 && v <= 7) St16(p, color);
+            if (v == 1) paint.DarkenLight(p);
+            else if (v == 4) paint.Darken(p);
+            else if (v >= 5 && v <= 7) paint.PutColor(p);
         }
     });
 }
@@ -400,8 +438,8 @@ void DefDrawTransparent(const DefFrame& f, const DefBlit& b, const Palette16& pa
     if (!transparent) { DefDrawToPcx16(f, b, pal, m, mirror, true); return; }
     if (f.comp == 2 || f.comp == 0) { DefDraw02(f, b, pal, m, mirror, false); return; }
     if (f.comp == 3) { DefDraw3Half(f, b, pal, m, 0, mirror); return; }
-    Draw(f, b, Layout::Fmt1, mirror, false, [&](uint8_t* p, bool raw, uint32_t v) {
-        if (raw) St16(p, Blend(pal[v], Ld16(p), m));
+    Draw(f, b, Layout::Fmt1, mirror, false, &pal, m, 0, [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
+        if (raw) paint.PutBlended(p, v);
     });
 }
 
@@ -409,23 +447,25 @@ void DefDrawTransparent(const DefFrame& f, const DefBlit& b, const Palette16& pa
 void DefDraw02(const DefFrame& f, const DefBlit& b, const Palette16& pal, const BlendMasks& m, bool mirror, bool vflip) {
     if (f.comp == 1) {
         DefBlit bug = b;
-        bug.sx = b.sw;  // original's bug: srcW is put in place of srcX; vflip is lost
+        // The original's bug: srcW is put in place of srcX (SoD_SP's LoHook 0x47d69f passes srcX); vflip is lost.
+        if (!mod::SodSpLoaded()) bug.sx = b.sw;
         DefDrawToPcx16(f, bug, pal, m, mirror, true);
         return;
     }
     if (f.comp == 3) { DefDraw3(f, b, pal, m, mirror, 0); return; }
-    Draw(f, b, f.comp == 0 ? Layout::Fmt0 : Layout::Fmt2, mirror, vflip, [&](uint8_t* p, bool raw, uint32_t v) {
-        if (raw) St16(p, pal[v]);
+    Draw(f, b, f.comp == 0 ? Layout::Fmt0 : Layout::Fmt2, mirror, vflip, &pal, m, 0,
+         [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
+        if (raw) paint.Put(p, v);
     });
 }
 
 // CSpriteFrame::DrawTileShadow GOG 0x47e820.
 void DefShadow2(const DefFrame& f, const DefBlit& b, const BlendMasks& m, bool mirror, bool vflip) {
     if (f.comp == 0) return;
-    Draw(f, b, Layout::Fmt2, mirror, vflip, [&](uint8_t* p, bool raw, uint32_t v) {
+    Draw(f, b, Layout::Fmt2, mirror, vflip, nullptr, m, 0, [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
         if (raw) return;
-        if (v == 1 || v == 2) St16(p, Light(Ld16(p), m));
-        else if (v == 3 || v == 4) St16(p, Half(Ld16(p), m));
+        if (v == 1 || v == 2) paint.DarkenLight(p);
+        else if (v == 3 || v == 4) paint.Darken(p);
     });
 }
 
@@ -433,32 +473,32 @@ void DefShadow2(const DefFrame& f, const DefBlit& b, const BlendMasks& m, bool m
 void DefDraw3(const DefFrame& f, const DefBlit& b, const Palette16& pal, const BlendMasks& m, bool mirror, uint16_t color) {
     if (f.comp == 1) {
         DefBlit bug = b;
-        bug.sx = b.sw;  // original's bug: srcW is put in place of srcX
+        if (!mod::SodSpLoaded()) bug.sx = b.sw;  // the original's bug: srcW in place of srcX (SoD_SP: 0x47ca04)
         DefDrawSpecial(f, bug, pal, m, mirror, color, false);
         return;
     }
     if (f.comp == 2 || f.comp == 0) { DefDraw02(f, b, pal, m, mirror, false); return; }
-    Draw(f, b, Layout::Fmt3, mirror, false, [&](uint8_t* p, bool raw, uint32_t v) {
-        if (raw) St16(p, pal[v]);
-        else if (v == 5 && color != 0) St16(p, color);
+    Draw(f, b, Layout::Fmt3, mirror, false, &pal, m, color, [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
+        if (raw) paint.Put(p, v);
+        else if (v == 5 && color != 0) paint.PutColor(p);
     });
 }
 
 // CSpriteFrame::DrawAdvObjWithFlagAlpha GOG 0x47d4f0.
 void DefDraw3Half(const DefFrame& f, const DefBlit& b, const Palette16& pal, const BlendMasks& m, uint16_t color,
                   bool mirror) {
-    Draw(f, b, Layout::Fmt3, mirror, false, [&](uint8_t* p, bool raw, uint32_t v) {
-        if (raw) St16(p, Blend(pal[v], Ld16(p), m));
-        else if (v == 5 && color != 0) St16(p, Blend(color, Ld16(p), m));
+    Draw(f, b, Layout::Fmt3, mirror, false, &pal, m, color, [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
+        if (raw) paint.PutBlended(p, v);
+        else if (v == 5 && color != 0) paint.PutNumberBlended(p, color);
     });
 }
 
 // CSpriteFrame::DrawAdvObjShadowImpl GOG 0x47d930.
 void DefShadow3(const DefFrame& f, const DefBlit& b, const BlendMasks& m, bool mirror) {
-    Draw(f, b, Layout::Fmt3, mirror, false, [&](uint8_t* p, bool raw, uint32_t v) {
+    Draw(f, b, Layout::Fmt3, mirror, false, nullptr, m, 0, [&](const auto& paint, uint8_t* p, bool raw, uint32_t v) {
         if (raw) return;
-        if (v == 1) St16(p, Light(Ld16(p), m));
-        else if (v == 4) St16(p, Half(Ld16(p), m));
+        if (v == 1) paint.DarkenLight(p);
+        else if (v == 4) paint.Darken(p);
     });
 }
 

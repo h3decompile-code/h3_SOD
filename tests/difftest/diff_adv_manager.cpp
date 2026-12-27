@@ -12,17 +12,20 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "difftest/advmap_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/hd_plus_watch.h"
 #include "difftest/newmap_stand.h"
 #include "difftest/ref_image.h"
 #include "difftest/throw_catch.h"
 #include "h3/adv/adv_manager.h"
 #include "h3/map/h3m_random.h"
+#include "h3/mod/options.h"
 #include "h3/play/game_state.h"
 #include "h3/res/gzip.h"
 #include "test.h"
@@ -32,44 +35,41 @@ using namespace h3::adv;
 namespace {
 
 namespace am {  // GOG addresses
-constexpr uint32_t kMain = 0x4087b0;
+constexpr uistand::GogAddr kMain = 0x4087b0;
 // Trapped functions.
-constexpr uint32_t kIsExpired = 0x557aa0, kDialogTimeOut = 0x4f6530, kClearDuration = 0x557d60, kNextPlayer = 0x4c6fe0;
-constexpr uint32_t kCheckScreenScroll = 0x419820, kTime = 0x4f82e0, kSwitchMusic = 0x59a1e0, kEnvOrigin = 0x4183d0;
-constexpr uint32_t kRightSelect = 0x402e70, kProcessHover = 0x40e360, kDoAI = 0x525e80, kDoEvent = 0x4aaaa0;
-constexpr uint32_t kWmBroadcast = 0x602370, kCompleteDraw = 0x40f3f0, kWmUpdateScreen = 0x602bd0;
-constexpr uint32_t kProcessMessage = 0x4f7fb0, kSetHeroContext = 0x417b20, kSetTownContext = 0x417830;
-constexpr uint32_t kScreenScroll = 0x4195c0, kValidMove = 0x481be0, kHidePointer = 0x50d540, kMoveHero = 0x4805e0;
-constexpr uint32_t kUpdateHeroLocator = 0x403560, kShowPointer = 0x50d5b0, kStopCursor = 0x47f7d0;
-constexpr uint32_t kMouseCoords = 0x50d500, kUpdBottomView = 0x415de0, kIsMobile = 0x4e5f30, kShowRoute = 0x418dd0;
-constexpr uint32_t kUpdateHeroLocators = 0x4032e0, kHasMobileHero = 0x4bab90, kClearStatus = 0x5fef60;
-constexpr uint32_t kSetStatus = 0x5feed0, kProcessSearch = 0x40ec90, kViewPuzzle = 0x41a7f0, kViewWorld = 0x5fbf90;
-constexpr uint32_t kIsMultiplayer = 0x4cec90, kNormalDialog = 0x4f6570, kVideoPause = 0x5977a0;
-constexpr uint32_t kVideoResume = 0x597850, kSaveGame = 0x418160, kSetPointer = 0x50cca0, kScenInfo = 0x513740;
-constexpr uint32_t kNextTown = 0x4bab40, kDoAdvCommand = 0x407b80, kQuestLog = 0x52e430, kHeroKnob = 0x403220;
-constexpr uint32_t kTownKnob = 0x403280, kNextHero = 0x4baa40, kSleepImage = 0x403cc0, kAdvOptions = 0x41ab00;
-constexpr uint32_t kSysOptions = 0x41ac00, kTrimSounds = 0x41a1e0, kOverview = 0x51e8d0, kDemobilize = 0x417680;
-constexpr uint32_t kTownView = 0x5be210, kRedraw = 0x417420, kFadeScreen = 0x602c50, kCastSpell = 0x41c2f0;
-constexpr uint32_t kElevationImage = 0x403c40, kQuickInfo = 0x4137c0, kHeroQuick = 0x416590, kGarrisonQuick = 0x416f80;
-constexpr uint32_t kTownQuick = 0x4167a0, kMonsterQuick = 0x417150, kUpdateRadar = 0x412c40, kGetEvent = 0x4ec590;
+constexpr uistand::GogAddr kIsExpired = 0x557aa0, kDialogTimeOut = 0x4f6530, kClearDuration = 0x557d60, kNextPlayer = 0x4c6fe0;
+constexpr uistand::GogAddr kCheckScreenScroll = 0x419820, kTime = 0x4f82e0, kSwitchMusic = 0x59a1e0, kEnvOrigin = 0x4183d0;
+constexpr uistand::GogAddr kRightSelect = 0x402e70, kProcessHover = 0x40e360, kDoAI = 0x525e80, kDoEvent = 0x4aaaa0;
+constexpr uistand::GogAddr kWmBroadcast = 0x602370, kCompleteDraw = 0x40f3f0, kWmUpdateScreen = 0x602bd0;
+constexpr uistand::GogAddr kProcessMessage = 0x4f7fb0, kSetHeroContext = 0x417b20, kSetTownContext = 0x417830;
+constexpr uistand::GogAddr kScreenScroll = 0x4195c0, kValidMove = 0x481be0, kHidePointer = 0x50d540, kMoveHero = 0x4805e0;
+constexpr uistand::GogAddr kUpdateHeroLocator = 0x403560, kShowPointer = 0x50d5b0, kStopCursor = 0x47f7d0;
+constexpr uistand::GogAddr kMouseCoords = 0x50d500, kUpdBottomView = 0x415de0, kIsMobile = 0x4e5f30, kShowRoute = 0x418dd0;
+constexpr uistand::GogAddr kUpdateHeroLocators = 0x4032e0, kHasMobileHero = 0x4bab90, kClearStatus = 0x5fef60;
+constexpr uistand::GogAddr kSetStatus = 0x5feed0, kProcessSearch = 0x40ec90, kViewPuzzle = 0x41a7f0, kViewWorld = 0x5fbf90;
+constexpr uistand::GogAddr kIsMultiplayer = 0x4cec90, kNormalDialog = 0x4f6570, kVideoPause = 0x5977a0;
+constexpr uistand::GogAddr kVideoResume = 0x597850, kSaveGame = 0x418160, kSetPointer = 0x50cca0, kScenInfo = 0x513740;
+constexpr uistand::GogAddr kNextTown = 0x4bab40, kDoAdvCommand = 0x407b80, kQuestLog = 0x52e430, kHeroKnob = 0x403220;
+constexpr uistand::GogAddr kTownKnob = 0x403280, kNextHero = 0x4baa40, kSleepImage = 0x403cc0, kAdvOptions = 0x41ab00;
+constexpr uistand::GogAddr kSysOptions = 0x41ac00, kTrimSounds = 0x41a1e0, kOverview = 0x51e8d0, kDemobilize = 0x417680;
+constexpr uistand::GogAddr kTownView = 0x5be210, kRedraw = 0x417420, kFadeScreen = 0x602c50, kCastSpell = 0x41c2f0;
+constexpr uistand::GogAddr kElevationImage = 0x403c40, kQuickInfo = 0x4137c0, kHeroQuick = 0x416590, kGarrisonQuick = 0x416f80;
+constexpr uistand::GogAddr kTownQuick = 0x4167a0, kMonsterQuick = 0x417150, kUpdateRadar = 0x412c40, kGetEvent = 0x4ec590;
 // Globals.
-constexpr uint32_t kGame = 0x6994e8, kGameOver = 0x6972b8, kGameCommand = 0x6976d8, kForceSwitchMusic = 0x699544;
-constexpr uint32_t kNoSound = 0x699290, kMusicVolume = 0x698760, kGoSolo = 0x691209, kSoloPos = 0x69120c;
-constexpr uint32_t kNetLocalGamePos = 0x69cca8, kDebugLevel = 0x6989c8, kAiHeroMoveActive = 0x69ccd4;
-constexpr uint32_t kLowMemory = 0x699560, kShowRouteOption = 0x698774, kMoveReminder = 0x698778;
-constexpr uint32_t kCurWatchPlayer = 0x69778c, kForegroundApp = 0x6783d0, kGeneralText = 0x6a5d5c;
-constexpr uint32_t kSearchArray = 0x699284, kMouseManager = 0x699260, kOverviewAction = 0x6985c0;
-constexpr uint32_t kOverviewTown = 0x69873c, kTerrainMusic = 0x678330, kTileVision = 0x6989f8;
+constexpr uistand::GogAddr kGame = 0x6994e8, kGameOver = 0x6972b8, kGameCommand = 0x6976d8, kForceSwitchMusic = 0x699544;
+constexpr uistand::GogAddr kNoSound = 0x699290, kMusicVolume = 0x698760, kGoSolo = 0x691209, kSoloPos = 0x69120c;
+constexpr uistand::GogAddr kNetLocalGamePos = 0x69cca8, kDebugLevel = 0x6989c8, kAiHeroMoveActive = 0x69ccd4;
+constexpr uistand::GogAddr kLowMemory = 0x699560, kShowRouteOption = 0x698774, kMoveReminder = 0x698778;
+constexpr uistand::GogAddr kCurWatchPlayer = 0x69778c, kForegroundApp = 0x6783d0, kGeneralText = 0x6a5d5c;
+constexpr uistand::GogAddr kSearchArray = 0x699284, kMouseManager = 0x699260, kOverviewAction = 0x6985c0;
+constexpr uistand::GogAddr kOverviewTown = 0x69873c, kTerrainMusic = 0x678330, kTileVision = 0x6989f8;
 // Game object offsets.
 constexpr uint32_t kHeroes = 0x21620, kHeroSize = 0x492, kPlayers = 0x20ad0, kPlayerSize = 0x168, kTowns = 0x21614;
 constexpr uint32_t kTownSize = 0x168, kTutorial = 0x1f69d, kTeams = 0x1f879, kLevels = 0x1fc48;
 constexpr size_t kPathRecord = 0x1e, kCellSize = 0x26;
 }  // namespace am
 
-template <class T>
-T& At(uint32_t a) {
-    return *reinterpret_cast<T*>(static_cast<uintptr_t>(a));
-}
+using uistand::At;
 uint32_t Get32(const uint8_t* p) {
     uint32_t v;
     std::memcpy(&v, p, 4);
@@ -296,6 +296,22 @@ uint8_t __fastcall RElevationImage(void*, void*, int level) {
     Log("setElevationToggleImage", {level});
     return 0;
 }
+// HD's own calls: the bottom panel drawn anew, and the keys it asks Windows for (the message's here).
+void __fastcall RHdDrawPanel(void*, void*, int) { Log("hdDrawPanel"); }
+// What the keys of HD.SoD and HD.Suits open (the call 0x4089dc); each is compared by a test of its own.
+void __cdecl RHdGuild() { Log("hdThievesGuild"); }
+void __stdcall RHdMarket(void*) { Log("hdMarketplace"); }
+void __stdcall RHdMenu(int x, int y) { Log("hdMenu", {x, y}); }
+void __stdcall RHdWear(int suit, const uint8_t* hero, int others) {
+    Log("hdWearSuit", {int((hero - (g_game + am::kHeroes)) / ptrdiff_t(am::kHeroSize)), suit, others == 0});
+}
+void __fastcall RHdHeroPanel(void*, void*, int) {}  // updBottomViewHero: a part of the host's HdWearSuit
+void __cdecl RHdClick() {}                          // so is the click
+int g_hdQualifier = 0;
+int __cdecl RHdKeyDown(int vk) {
+    const int mask = vk == VK_LSHIFT ? h3::ui::kModShift : vk == VK_LCONTROL ? h3::ui::kModControl : h3::ui::kModAlt;
+    return (g_hdQualifier & mask) != 0;
+}
 void __fastcall RQuickInfo(void*, void*, int x, int y, int z) { Log("quickInfo", {x, y, z}); }
 void __fastcall RHeroQuick(void*, void*, int h, int x, int y, int s) { Log("heroQuickView", {h, x, y, s & 0xff}); }
 void __fastcall RGarrisonQuick(void*, void*, int i, int x, int y) { Log("garrisonQuickView", {i, x, y}); }
@@ -382,6 +398,14 @@ public:
     void CompleteDraw(int x, int y, int z, bool force, bool bv) override { Log("completeDraw", {x, y, z, force, bv}); }
     void WmUpdateScreen(int x, int y, int w, int h) override { Log("wmUpdateScreen", {x, y, w, h}); }
     void ProcessMessage() override { Log("process1WindowsMessage"); }
+    void HdDrawPanel() override { Log("hdDrawPanel"); }
+    void HdThievesGuild() override { Log("hdThievesGuild"); }
+    void HdMarketplace() override { Log("hdMarketplace"); }
+    void HdMenu(int x, int y) override { Log("hdMenu", {x, y}); }
+    void HdWearSuit(int32_t hero, int suit, bool keepOthers) override {
+        Log("hdWearSuit", {hero, suit, keepOthers});
+        HdDrawPanel();
+    }
     void Broadcast(int m, int c, int id, int f) override { Log("broadcast", {m, c, id, f}); }
     void WidgetSetStatus(int id, int st) override { Log("widgetSetStatus", {id, st}); }
     void WidgetClearStatus(int id, int st) override { Log("widgetClearStatus", {id, st}); }
@@ -539,7 +563,7 @@ std::array<int32_t, 8> RandomMessage(std::mt19937& r) {
 }  // namespace
 
 TEST(Diff_AdvManagerInput) {
-    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("GOG (or the HD stand) only");
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = test::Sample(h3mtest::MapFiles(gameDir), 4);
     if (maps.empty()) SKIP("no maps");
@@ -551,6 +575,7 @@ TEST(Diff_AdvManagerInput) {
         test::Fail(__FILE__, __LINE__, "the view's DEFs or the stand");
         return;
     }
+    if (!h3::mod::Current().hd.extAdvMgr) h3::ui::SetLongLists(false);  // HD's surface with the original's lists
     // genrltxt.txt as the image's g_generalText (a stand-in object: +0x20 the lines).
     const h3::res::TextFile* general = s.db.texts.File(h3::game::TextFileId::General).res
                                            ? &s.db.texts.File(h3::game::TextFileId::General).res->text
@@ -564,6 +589,11 @@ TEST(Diff_AdvManagerInput) {
     for (const std::string& l : generalLines) g_generalLines.push_back(l.c_str());
     nmtest::Put32(g_generalFake + 0x20, uint32_t(uintptr_t(g_generalLines.data())));
 
+    // An option run on the HD stand: our options must not ask the image's isMultiplayer, which this test records.
+    // SoD_SP's own keys ask it too: the image has its hook on the keys replaced (HdAdv_* compare them).
+    const auto probe = h3::mod::MultiplayerProbe();
+    const h3::mod::Options optionsOfRun = h3::mod::Current();
+    h3::mod::MultiplayerProbe() = nullptr;
     std::vector<std::unique_ptr<advstand::SavedGlobal>> saved;
     for (uint32_t a : {am::kGameOver, am::kGameCommand, am::kForceSwitchMusic, am::kNoSound, am::kMusicVolume,
                        am::kSoloPos, am::kNetLocalGamePos, am::kDebugLevel, am::kAiHeroMoveActive, am::kLowMemory,
@@ -646,6 +676,27 @@ TEST(Diff_AdvManagerInput) {
         jump(am::kMonsterQuick, &RMonsterQuick);
         jump(am::kUpdateRadar, &RUpdateRadar);
         jump(am::kGetEvent, &RGetEvent);
+        if (ref::CurrentBuild() == ref::Build::Eng) {
+            constexpr uint32_t kDrawPanel = 0x402bc0, kHdKeyDownRva = 0x4eb0;  // ENG; in HD_SOD.dll
+            jump(kDrawPanel, &RHdDrawPanel);
+            if (const uint32_t hd = uint32_t(reinterpret_cast<uintptr_t>(GetModuleHandleA("HD_SOD.dll")))) {
+                DWORD protection = 0;
+                VirtualProtect(reinterpret_cast<void*>(uintptr_t(hd + kHdKeyDownRva)), 16, PAGE_EXECUTE_READWRITE, &protection);
+                jump(hd + kHdKeyDownRva, &RHdKeyDown);
+                constexpr uint32_t kGuildRva = 0xcab00, kMarketRva = 0xca980, kMenuRva = 0x1b490, kWearRva = 0xafcd0,
+                                   kClickRva = 0x5a30;
+                const std::pair<uint32_t, const void*> keys[] = {
+                    {kGuildRva, reinterpret_cast<const void*>(&RHdGuild)}, {kMarketRva, reinterpret_cast<const void*>(&RHdMarket)},
+                    {kMenuRva, reinterpret_cast<const void*>(&RHdMenu)},   {kWearRva, reinterpret_cast<const void*>(&RHdWear)},
+                    {kClickRva, reinterpret_cast<const void*>(&RHdClick)}};
+                for (const auto& [rva, to] : keys) {
+                    VirtualProtect(reinterpret_cast<void*>(uintptr_t(hd + rva)), 16, PAGE_EXECUTE_READWRITE, &protection);
+                    patches.push_back(std::make_unique<uistand::BytePatch>(hd + rva, uistand::Jump(hd + rva, to)));
+                }
+                constexpr uint32_t kUpdBottomViewHero = 0x4163b0;  // ENG
+                jump(kUpdBottomViewHero, &RHdHeroPanel);
+            }
+        }
     };
     for (uint32_t& e : g_mouseVtable) e = uint32_t(uintptr_t(&RMouseMain));
     for (uint32_t& e : g_netHandlerVtable) e = uint32_t(uintptr_t(&RCheckHandleNet));
@@ -653,6 +704,7 @@ TEST(Diff_AdvManagerInput) {
     nmtest::Put32(g_mouseFake, uint32_t(uintptr_t(g_mouseVtable)));
     nmtest::Put32(as.refAdvWindow + 0x58, uint32_t(uintptr_t(g_chatEdit)));
 
+    const h3::ui::ScreenLayout& lay = as.world.layout;
     uint8_t* g = s.ls->g;
     g_game = g;
     g_adv = s.adv.data();
@@ -670,6 +722,7 @@ TEST(Diff_AdvManagerInput) {
         const std::string name = maps[mi].filename().string();
         if (const char* only = std::getenv("H3_NEWMAP_ONLY"); only && name.find(only) == std::string::npos) continue;
         patches.clear();
+        h3::mod::Current() = optionsOfRun;
         At<uint32_t>(am::kSearchArray) = imageSearch;
         At<uint32_t>(am::kMouseManager) = imageMouse;
         nmtest::MapRun run(s, session, game, mi, name, gz.Data());
@@ -678,6 +731,7 @@ TEST(Diff_AdvManagerInput) {
             continue;
         }
         ++mapsRun;
+        h3::mod::Current().sodsp.loaded = false;
         as.BindMap(game);
         // playerData::nextTown on the image's own code (before the traps) against ours.
         {
@@ -740,7 +794,8 @@ TEST(Diff_AdvManagerInput) {
         w.terrainMusic = terrainMusic;
         w.general = g_generalLines.data();
         w.generalCount = g_generalLines.size();
-        w.radar = {630, 26, 144, 144};
+        w.radar = {int16_t(630 + lay.dx), 26, 144, 144};
+        std::mt19937 edgeR(uint32_t(mi * 2917 + 41));
         const int perMap = test::Full() ? 600 : 200;
         for (int k = 0; k < perMap && bad < 10; ++k) {
             const std::string where = name + " case " + std::to_string(k);
@@ -811,21 +866,22 @@ TEST(Diff_AdvManagerInput) {
             st.showRoute = r() % 2;
             st.seedingValid = r() % 2;
             st.lastTerrain = Between(r, 0, 9);
-            st.radarOrigin = MakePoint(Between(r, -9, size - 10), Between(r, -8, size - 9), Between(r, 0, levels - 1));
+            st.radarOrigin = MakePoint(Between(r, -lay.viewCX, size - 1 - lay.viewCX), Between(r, -lay.viewCY, size - 1 - lay.viewCY),
+                                       Between(r, 0, levels - 1));
             const int32_t heroForHover = game.players[size_t(local)].currentHero;
             if (heroForHover >= 0 && r() % 2) {
                 const h3::game::HeroState& h = game.heroes[size_t(heroForHover)];
-                st.radarOrigin = MakePoint(h.x - 9, h.y - 8, h.z);
+                st.radarOrigin = MakePoint(h.x - lay.viewCX, h.y - lay.viewCY, h.z);
             }
-            st.lastMapHover = MakePoint(PointX(st.radarOrigin) + Between(r, -1, 19),
-                                        PointY(st.radarOrigin) + Between(r, -1, 18), PointZ(st.radarOrigin));
+            st.lastMapHover = MakePoint(PointX(st.radarOrigin) + Between(r, -1, lay.viewW),
+                                        PointY(st.radarOrigin) + Between(r, -1, lay.viewH + 1), PointZ(st.radarOrigin));
             if (heroForHover >= 0 && r() % 4 == 0) {
                 const h3::game::HeroState& h = game.heroes[size_t(heroForHover)];
                 st.lastMapHover = MakePoint(h.x + Between(r, -1, 1), h.y + Between(r, -1, 1), h.z);
             } else if (!objectCells.empty() && r() % 2) {
                 const uint32_t at = objectCells[r() % objectCells.size()];
                 st.lastMapHover = at;
-                if (r() % 2) st.radarOrigin = MakePoint(PointX(at) - 9, PointY(at) - 8, PointZ(at));
+                if (r() % 2) st.radarOrigin = MakePoint(PointX(at) - lay.viewCX, PointY(at) - lay.viewCY, PointZ(at));
             }
             // A crash case (its own stream, one case in 25 on a map with hero cells): a hacked save's hero cell whose
             // data is -1, left-clicked while the local player's current hero stands on the other level.
@@ -848,7 +904,7 @@ TEST(Diff_AdvManagerInput) {
                     nmtest::Put32(nmtest::PlayerAt(g, local) + 4, uint32_t(hero));
                     const int x = int(crashCell % size_t(size)), y = int(crashCell / size_t(size) % size_t(size));
                     st.lastMapHover = MakePoint(x, y, cz);
-                    st.radarOrigin = MakePoint(x - 9, y - 8, cz);
+                    st.radarOrigin = MakePoint(x - lay.viewCX, y - lay.viewCY, cz);
                     h3::map::MapCell& c = game.map.map.body.cells[crashCell];
                     crashSetup = c.setup;
                     c.setup = 0xffffffffu;
@@ -906,7 +962,7 @@ TEST(Diff_AdvManagerInput) {
                         nmtest::PlayerAt(g, local)[0x3f] = uint8_t(lp.currentTown);
                     }
                     st.lastMapHover = MakePoint(x, y, z);
-                    st.radarOrigin = MakePoint(x - 9, y - 8, z);
+                    st.radarOrigin = MakePoint(x - lay.viewCX, y - lay.viewCY, z);
                     aimRaw = {0x200, 12, 0, 0, 300, 300, 0, 0};
                 }
             }
@@ -925,8 +981,8 @@ TEST(Diff_AdvManagerInput) {
                 tv[size_t(visionAt) * 2 + 1] = uint8_t(v >> 8);
                 reinterpret_cast<uint16_t*>(uintptr_t(At<uint32_t>(am::kTileVision)))[visionAt] = v;
             }
-            st.lastHoverX = Between(r, -1, 19);
-            st.lastHoverY = Between(r, -1, 18);
+            st.lastHoverX = Between(r, -1, lay.viewW);
+            st.lastHoverY = Between(r, -1, lay.viewH + 1);
             st.animCtr = Between(r, 0, 1000);
             st.animCtrPaused = r() % 5 == 0;
             st.cursorFrameCount = Between(r, 0, 5);
@@ -969,9 +1025,20 @@ TEST(Diff_AdvManagerInput) {
                                      size_t(size) + size_t(PointX(st.lastMapHover));
                 pathCells[i * am::kPathRecord + 4] = 1;
             }
-            g_mouseX = Between(r, 0, 799);
-            g_mouseY = Between(r, 0, 599);
+            g_mouseX = Between(r, 0, lay.w - 1);
+            g_mouseY = Between(r, 0, lay.h - 1);
             std::array<int32_t, 8> raw = RandomMessage(r);
+            raw[4] += lay.dx;  // the radar is at the right edge
+            if (raw[0] == 0x200 && raw[1] == 12 && raw[2] == 1 && edgeR() % 2) {  // the radar's edges and corners
+                const auto edge = [&] { return edgeR() % 2 ? Between(edgeR, 0, 22) : 143 - Between(edgeR, 0, 22); };
+                raw[4] = w.radar.x + (edgeR() % 3 ? edge() : Between(edgeR, 0, 143));
+                raw[5] = w.radar.y + (edgeR() % 3 ? edge() : Between(edgeR, 0, 143));
+                raw[3] = 0;
+                ++counts["the radar's edges"];
+            }
+            // The town rows' numbers with HD's long lists (no widget has the original's 32..36 then).
+            if (const int row = h3::ui::AdvLists().TownSlot(raw[2]); raw[0] == 0x200 && row >= 0)
+                raw[2] = h3::ui::Lists().town0 + row;
             w.netMsgHandler = aim == 4;
             if (crashCase) {  // a left click on the map
                 raw = {0x200, 12, 0, 0, 300, 300, 0, 0};
@@ -986,7 +1053,7 @@ TEST(Diff_AdvManagerInput) {
                     const int8_t town = pt.towns[size_t(w.topTown + slot)];
                     game.players[size_t(local)].currentTown = town;
                     nmtest::PlayerAt(g, local)[0x3f] = uint8_t(town);
-                    aimRaw = {0x200, 12, 32 + slot, 0, 700, 300, 0, 0};
+                    aimRaw = {0x200, 12, h3::ui::Lists().town0 + slot, 0, 700, 300, 0, 0};
                     st.animationTimer = g_time + uint32_t(Between(ra, -120, 60));
                 }
                 if (aim <= 3) raw = aimRaw;
@@ -1000,11 +1067,106 @@ TEST(Diff_AdvManagerInput) {
                 nmtest::PlayerAt(g, current)[0xe2] = 1;
                 ++counts["cov22 aimed " + std::to_string(aim)];
             }
+            // ADV-F27 (its own stream, one case in ten without another aimed case): SPACE with the local player's
+            // current hero past the map's edge (a hacked save: x -2, -1, the width or the width + 1, both sides),
+            // the current player a local human. processKeyPress's getCell(heroPoint) takes the invalid-point arm
+            // (GOG 0x408dd4): cell (0,0,0), which is made a trigger (flag 0x1000, both sides) one time in two, so
+            // doEvent(cell 0, the hero's point) runs or the key does nothing. Put back with the case.
+            std::mt19937 rsp(uint32_t(mi * 15485863 + size_t(k) * 32452843 + 27));
+            const int32_t spaceHero = game.players[size_t(local)].currentHero;
+            const bool spaceCase = !crashCase && aim < 0 && spaceHero >= 0 && rsp() % 10 == 0;
+            int16_t spaceX = 0;
+            uint16_t cell0Was = 0, imageCell0Was = 0;
+            uint8_t* imageCell0 = const_cast<uint8_t*>(h3mtest::Ptr(g + 0x1fc40));
+            if (spaceCase) {
+                h3::game::HeroState& h = game.heroes[size_t(spaceHero)];
+                spaceX = h.x;
+                static const int kOff[4] = {-2, -1, 0, 1};
+                const int o = kOff[rsp() % 4];
+                h.x = int16_t(o < 0 ? o : size + o);
+                uint8_t* ih = g + am::kHeroes + size_t(spaceHero) * am::kHeroSize;
+                std::memcpy(ih, &h.x, 2);
+                h3::map::MapCell& c0 = game.map.map.body.cells[0];
+                cell0Was = c0.flags;
+                std::memcpy(&imageCell0Was, imageCell0 + 0x0c, 2);
+                if (rsp() % 2) {
+                    c0.flags = uint16_t(c0.flags | 0x1000);
+                    const uint16_t f = uint16_t(imageCell0Was | 0x1000);
+                    std::memcpy(imageCell0 + 0x0c, &f, 2);
+                }
+                uint8_t* pr = nmtest::PlayerAt(g, current);
+                pr[0xe1] = 1;
+                pr[0xe2] = 1;
+                w.isLocal[size_t(current)] = 1;
+                game.players[size_t(current)].human = 1;
+                raw = {1, 0x39, 0, 0, 700, 300, 0, 0};
+                st.status = 1;
+                w.gameOver = false;
+                g_turnExpired = false;
+                w.turnExpired = false;
+                w.chatHasFocus = false;
+                ++counts[std::string("ADV-F27 SPACE off the map") + ((game.map.map.body.cells[0].flags & 0x1000) ? " (cell 0 a trigger)" : "")];
+            }
+            // The keys of HD.SoD and HD.Suits (their own stream): R, G, B, F5 and the costumes' digits.
+            std::mt19937 rk(uint32_t(mi * 49979687 + size_t(k) * 86028121 + 5));
+            if (ref::CurrentBuild() == ref::Build::Eng && raw[0] == 1 && !crashCase && aim < 0 && !spaceCase && rk() % 2) {
+                static const int kHdKeys[] = {0x13, 0x22, 0x30, 0x3f, 0x02, 0x03, 0x06, 0x0a, 0x0b, 0x0c};
+                static const int kHdQualifiers[] = {0, 0, 0, h3::ui::kModShift, h3::ui::kModControl};
+                raw[1] = kHdKeys[rk() % std::size(kHdKeys)];
+                raw[3] = kHdQualifiers[rk() % std::size(kHdQualifiers)];
+                ++counts["HD's keys"];
+            }
+            // HD+'s Space rule (HD+.MapRules, its handler 0x0109d7e0), a stream of its own: SPACE with the local
+            // player's hero on the entrance of a town: of nobody, of any player; with or without a visiting hero, a
+            // garrison hero, troops. Put back with the case.
+            std::mt19937 rst(uint32_t(mi * 15485863 + size_t(k) * 32452843 + 0x39));
+            const bool townSpace = !crashCase && aim < 0 && !spaceCase && spaceHero >= 0 && !game.towns.empty() &&
+                                   rst() % 12 == 0;
+            const size_t townAt = townSpace ? rst() % game.towns.size() : 0;
+            std::optional<h3::game::TownState> townWas;
+            std::array<int16_t, 3> heroWas{};
+            const auto putTown = [&](const h3::game::TownState& t, const std::array<int16_t, 3>& at) {
+                uint8_t* it = reinterpret_cast<uint8_t*>(uintptr_t(Get32(g + 0x21614))) + townAt * 0x168;
+                it[1] = uint8_t(t.owner);
+                nmtest::Put32(it + 0x0c, uint32_t(t.garrisonHero));
+                nmtest::Put32(it + 0x10, uint32_t(t.visitingHero));
+                for (int i = 0; i < 7; ++i) {
+                    nmtest::Put32(it + 0xe0 + 4 * i, uint32_t(t.garrisonTypes[i]));
+                    nmtest::Put32(it + 0xfc + 4 * i, uint32_t(t.garrisonCounts[i]));
+                }
+                h3::game::HeroState& h = game.heroes[size_t(spaceHero)];
+                h.x = at[0], h.y = at[1], h.z = at[2];
+                std::memcpy(g + am::kHeroes + size_t(spaceHero) * am::kHeroSize, at.data(), 6);
+            };
+            if (townSpace) {
+                h3::game::TownState& t = game.towns[townAt];
+                const h3::game::HeroState& h = game.heroes[size_t(spaceHero)];
+                townWas = t;
+                heroWas = {h.x, h.y, h.z};
+                if (rst() % 4 != 0) t.owner = int8_t(int(rst() % 9) - 1);
+                t.visitingHero = rst() % 4 == 0 ? spaceHero : -1;
+                t.garrisonHero = rst() % 3 == 0 ? int32_t(rst() % 156) : -1;
+                for (int i = 0; i < 7; ++i) t.garrisonTypes[i] = -1, t.garrisonCounts[i] = 0;
+                if (rst() % 2) t.garrisonTypes[rst() % 7] = 3, t.garrisonCounts[rst() % 7] = 5;
+                putTown(t, {uint8_t(t.x), uint8_t(t.y), uint8_t(t.z)});
+                uint8_t* pr = nmtest::PlayerAt(g, current);
+                pr[0xe1] = 1;
+                pr[0xe2] = 1;
+                w.isLocal[size_t(current)] = 1;
+                game.players[size_t(current)].human = 1;
+                raw = {1, 0x39, 0, 0, 700, 300, 0, 0};
+                st.status = 1;
+                w.gameOver = false;
+                g_turnExpired = false;
+                w.turnExpired = false;
+                w.chatHasFocus = false;
+                ++counts["SPACE at a town"];
+            }
             g_events.clear();
             for (int e = Between(r, 0, 6); e > 0; --e) {
                 std::array<int32_t, 8> ev{};
                 ev[0] = r() % 3 == 0 ? 0 : r() % 4 == 0 ? 8 : 4;
-                ev[1] = Between(r, 600, 790);
+                ev[1] = Between(r, 600, 790) + lay.dx;
                 ev[2] = Between(r, 10, 190);
                 ev[4] = ev[1];
                 ev[5] = ev[2];
@@ -1042,6 +1204,17 @@ TEST(Diff_AdvManagerInput) {
             std::array<uint8_t, 8> ourHuman{};
             for (int p = 0; p < 8; ++p) ourHuman[size_t(p)] = game.players[size_t(p)].human;
             auto restore = [&] {
+                if (townSpace) {
+                    game.towns[townAt] = *townWas;
+                    putTown(*townWas, heroWas);
+                }
+                if (spaceCase) {
+                    h3::game::HeroState& h = game.heroes[size_t(spaceHero)];
+                    h.x = spaceX;
+                    std::memcpy(g + am::kHeroes + size_t(spaceHero) * am::kHeroSize, &h.x, 2);
+                    game.map.map.body.cells[0].flags = cell0Was;
+                    std::memcpy(imageCell0 + 0x0c, &imageCell0Was, 2);
+                }
                 if (crashCase) {
                     h3::map::MapCell& c = game.map.map.body.cells[crashCell];
                     c.setup = crashSetup;
@@ -1123,11 +1296,13 @@ TEST(Diff_AdvManagerInput) {
             At<int32_t>(am::kShowRouteOption) = w.showRouteOption;
             At<int32_t>(am::kMoveReminder) = w.moveReminder;
             At<int32_t>(am::kCurWatchPlayer) = w.curWatchPlayer;
+            hdopt::HdPlusWatch();
             g_chatEdit[0x6d] = w.chatHasFocus;
             const uint8_t savedTutorial = g[am::kTutorial];
             g[am::kTutorial] = w.tutorial;
             nmtest::Put32(as.refAdvWindow + 0x64, uint32_t(w.topHero));
             nmtest::Put32(as.refAdvWindow + 0x68, uint32_t(w.topTown));
+            g_hdQualifier = raw[3];
             alignas(4) int32_t imageMsg[8];
             std::memcpy(imageMsg, raw.data(), 32);
             int theirs = 0;
@@ -1162,6 +1337,10 @@ TEST(Diff_AdvManagerInput) {
                 while (i < g_log.size() && i < ourLog.size() && g_log[i] == ourLog[i]) ++i;
                 d = "call " + std::to_string(i) + ": '" + (i < g_log.size() ? g_log[i] : "(end)") + "' / '" +
                     (i < ourLog.size() ? ourLog[i] : "(end)") + "'";
+                if (std::getenv("H3_TRACE")) {
+                    for (const std::string& c : g_log) std::printf("    image: %s\n", c.c_str());
+                    for (const std::string& c : ourLog) std::printf("    ours:  %s\n", c.c_str());
+                }
             } else if (theirs != ours) {
                 d = "result " + std::to_string(theirs) + "/" + std::to_string(ours);
             } else if (imageMsg[0] != msg.id || imageMsg[1] != msg.codeX) {
@@ -1211,14 +1390,16 @@ TEST(Diff_AdvManagerInput) {
     std::printf("%s\n", line.c_str());
     CHECK(mapsRun > 0);
     CHECK(cases > 0);
+    h3::mod::MultiplayerProbe() = probe;
+    h3::mod::Current() = optionsOfRun;
 }
 
 // playerData::init (map::InitPlayerData): the image's on a player record filled with a pattern against ours on the
 // same record (the shared model's fields read from it, the rest kept as the save's record), compared whole: all 0x168
 // bytes but the shipyards' vector, which must be empty on both sides.
 TEST(Diff_PlayerDataInit) {
-    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
-    constexpr uint32_t kInit = 0x4b9e20;
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("GOG (or the HD stand) only");
+    constexpr uistand::GogAddr kInit = 0x4b9e20;
     std::vector<const char*> lines(470, "");
     lines[469] = "Player";
     alignas(4) static uint8_t text[0x40] = {};
@@ -1260,4 +1441,38 @@ TEST(Diff_PlayerDataInit) {
         }
     }
     std::printf("  playerData::init: %d records alike (whole)\n", cases);
+}
+
+// HD+'s patches 0x409c84 and 0x409d68 (Options::Hd::plus): the end-turn button asks for the watched player's mobile heroes,
+// the next-hero button takes the watched player's next hero. The original's on both the player in turn. (HD's own code at
+// the two places: HdPlus_AdvButtons on the HD stand.)
+TEST(HdPlus_AdvButtonsOurs) {
+    const h3::mod::Options saved = h3::mod::Current();
+    static h3::map::NewMapGame game;
+    TestHost host;
+    AdvInputWorld w;
+    w.game = &game;
+    std::vector<const char*> lines(470, "");
+    w.general = lines.data(), w.generalCount = lines.size();
+    for (int plus = 0; plus < 2; ++plus)
+        for (int current = 0; current < 8; ++current)
+            for (int watched = 0; watched < 8; ++watched) {
+                h3::mod::Current().hd.plus = plus != 0;
+                w.currentPlayer = current, w.curWatchPlayer = watched, w.localPlayer = watched;
+                for (const auto& [button, call] : {std::pair<int, const char*>{kAdvEndTurnId, "hasMobileHero"},
+                                                   std::pair<int, const char*>{kAdvNextHeroId, "nextHero"}}) {
+                    AdvInputState s;
+                    g_log.clear();
+                    h3::ui::Message msg;
+                    msg.codeY = button;
+                    uint32_t trigger = 0;
+                    int32_t cell = -1;
+                    ProcessDeSelect(s, w, host, msg, trigger, cell);
+                    const std::string want = std::string(call) + " " + std::to_string(plus ? watched : current) + " ";
+                    const bool found = std::any_of(g_log.begin(), g_log.end(), [&](const std::string& l) { return l.rfind(want, 0) == 0; });
+                    CHECK(found);
+                    if (!found) return void(h3::mod::Current() = saved);
+                }
+            }
+    h3::mod::Current() = saved;
 }

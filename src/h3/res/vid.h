@@ -33,11 +33,14 @@ public:
     bool IsOpen() const { return file_ != nullptr; }
     const std::vector<VidEntry>& Entries() const { return entries_; }
     uint64_t FileSize() const { return fileSize_; }
+    // The path it was opened from: the playback hosts read the entries' streams from it.
+    const std::string& Path() const { return path_; }
     // Entry bounds for our own decoders: [offset, next offset or end of file).
     bool Range(size_t index, uint64_t& begin, uint64_t& end) const;
 
 private:
     std::FILE* file_ = nullptr;
+    std::string path_;
     uint64_t fileSize_ = 0;
     std::vector<VidEntry> entries_;
 };
@@ -53,10 +56,19 @@ public:
     static constexpr int kSlots = 3;
     // loadAnimHeaders GOG 0x598210: (modes 1, 3) data\h3ab_ahd.vid - no file: message box and false; then
     // data\Video.vid - missing: message box and false. Paths are relative to the game directory.
+    // not ported: getDriveArchivePath GOG 0x597d00 - the CD drive's heroes3.vid (platform: the disc's drive from the
+    // registry); the caller opens the disc's archive with OpenDisc (h3_game: DiscFallbackPath's stand-in).
     bool Open(const std::string& gameDir, int mode);
     // The game disc's archive (slot 0; loadAnimHeaders opens it from getDriveArchivePath): h3_game has no disc, the
     // diff tests open a crafted one.
     bool OpenDisc(const std::string& path) { return slots_[0].Open(path); }
+    // The mod line's stand-in for the disc (not the original's behaviour; h3_game's Av opens it): a CD install's
+    // Video.vid lacks the campaign videos the disc's heroes3.vid had. The first existing of
+    // <game>\_HD3_Data\CD Data\heroes3.vid (HD_SOD 0x010141a0: the file's name alone),
+    // <game>\_HD3_Data\CD Data\heroes3\data\heroes3.vid, <game>\_HD3_Data\CD Data\data\heroes3.vid (HD Mod's NoCD
+    // folder: "_HD3_Data\CD Data\%s" over getDriveArchivePath GOG 0x597d00's "<drive>:heroes3\data\heroes3.vid"),
+    // <game>\data\heroes3.vid; empty - none.
+    static std::string DiscFallbackPath(const std::string& gameDir);
     const VidArchive& Slot(int i) const { return slots_[i]; }
     // Lookup of a name with extension (name + ext are copied into char[40]; longer than 39 - overflow in the original,
     // here false): mode 1 - h3ab_ahd.vid first; then Video.vid; then the disc archive; mode 3 - h3ab_ahd.vid last.

@@ -66,7 +66,7 @@ job, phase 4); (c) save/map I/O copying structs, needs field-by-field writing; (
 | N4 | b | net / app | `h3/ui/menu/multiplayer_window.h` / `app/oldmain.cpp:73` `comportInfo` as `uint32_t`; `CreateSerialConnection(.., uint32_t comPortInfo)` | a pointer carried as `uint32_t` (serial / modem connections) |
 | N5 | b | av | `h3/av/video.h:115, 184` `VideoGame::screenData` (`uint32_t`), `ScreenMap`; `app/av.cpp:91` | the screen's pixel pointer kept as a 32-bit integer, the video's destination computed in 32 bits: video playback writes through a cut pointer on x64 |
 | N6 | b | av / app | `h3/av/sound_manager.h:25` `MilesHandle = uint32_t`; `app/app.h:214` `playedSamples` (`uint32_t` resource pointer), `app/app.cpp:778, 786` | sample resources (`SampleResource*`) and Miles handles kept as 32-bit integers |
-| N7 | e | av / app | `app/av_dlls.cpp/.h` (Mss32.dll, Smackw32.dll, binkw32.dll through `LoadLibrary`; their `__stdcall` tables with `uint32_t` handles; `av_dlls.cpp:224-354` reads their structures at fixed 32-bit offsets) | **a 64-bit process cannot load the game's 32-bit DLLs**: no sound, no music, no video on x64. The policy (`sound-video-policy`) allows our own playback code; the choice is ours own decoders (Smacker / Bink 1 / MSS streams) or a 32-bit helper process. Without the DLLs the game runs silent (the smoke test passes). |
+| N7 | e | av / app | `app/av_dlls.cpp/.h` (Mss32.dll, Smackw32.dll, binkw32.dll through `LoadLibrary`; their `__stdcall` tables with `uint32_t` handles; `av_dlls.cpp:224-354` reads their structures at fixed 32-bit offsets) | **a 64-bit process cannot load the game's 32-bit DLLs**: no sound, no music, no video on x64. The policy (`sound-video-policy`) allows our own playback code; decided 2026-11-30: our own code on x64 (own Smacker / Bink 1 decoders and own sound output; no 32-bit helper process). x86 keeps the game's DLLs. Without the DLLs the game runs silent (the smoke test passes). |
 | N8 | a (benign) | app | `app/app.cpp:98` (`LoadMenuA` HMENU), `app/platform.cpp:392` (`GetSubMenu`) | USER handles carried as `uint32_t`; Windows keeps USER handles within 32 significant bits, so this works, but the types should become `uintptr_t` / an opaque handle when the menu bar is touched |
 | N9 | d | tests | `tests/CMakeLists.txt` | `h3_difftest`, `h3_hdstand`, `h3_replay`, `h3_oracle` are x86-only by design (they load the 32-bit exe or compare with the frozen x86 build) - not a blocker, a permanent split |
 
@@ -104,7 +104,7 @@ The model facade's handles (phase 4) are still needed for the extended storage, 
 1. **x64 networking** (N1, N2, N3, N4): `transport::Layout` by pointer size, the connection handles as
    `DPlayConnection*` / an opaque `uintptr_t` through `NetHost`; h3_unit 60/60 on x64; x86 diff tests unchanged
    (net_* and the network E2E). Small, self-contained.
-2. **x64 video and sound** (N5, N6, N7): first the decision on N7 (own decoders vs a 32-bit helper process; the chosen
+2. **x64 video and sound** (N5, N6, N7): N7 decided 2026-11-30: our own decoders and sound output on x64 (the
    sound-video policy), then `screenData` as a pointer and the sample handles as opaque handles. The largest
    block.
 3. **x64 in the routine checks**: build both configurations after every block (like the plan's CI) and run h3_unit
@@ -128,4 +128,63 @@ The model facade's handles (phase 4) are still needed for the extended storage, 
   runs h3_unit and h3_control_smoke on x64 under a watchdog. Documented in `docs/handoff.md` and CLAUDE.md.
 - Result: x64 h3_unit **76/76** (Transport_LocalSession, HostMigration, TcpWrapper pass), h3_control_smoke passes.
   x86: h3_unit 76/76, the three audits pass, sampled suite: see `docs/status.md`.
-- Left: N5-N7 (video / sound, waiting for a decision on the 32-bit DLLs), N8 (benign), N9 (permanent).
+- Left: N5-N7 (video / sound, N7 decided 2026-11-30: our own code on x64), N8 (benign), N9 (permanent).
+  N5-N7: done in block 2 below.
+
+## Block 2 done (2026-11-30): x64 sound and video on our own code (N5, N6, N7)
+
+- **N5 fixed.** `h3::av::VideoHandle` and the new `h3::av::ScreenAddress` are `uintptr_t` (`h3/av/video.h`):
+  `VideoGame::screenData`, `VideoState::bink.screen`, `ScreenMap` (the offset is computed in 32 bits as the original
+  does, then added to the pointer-sized address), `SmackToBuffer` / `BinkCopyToBuffer`'s buffer;
+  `VideoGame::soundDriver`. `app/av.cpp` stores the screen's pixel pointer without a cast to 32 bits.
+- **N6 fixed.** `h3::av::MilesHandle` is `uintptr_t` (`h3/av/sound_manager.h`); `MilesApi::DriverBuffer` /
+  `SetBufferVolume` take a `uintptr_t`; `App::playedSamples` holds `h3::av::Sample2` (the resource pointer and its
+  handle), not two dwords; `res::SampleResource::hsample` (memHSample) is a `uintptr_t`. On x86 all of these are
+  the same 32-bit type as before: the diff tests (`Diff_SoundManager`, `Diff_VideoPlayer`) compile and compare
+  unchanged.
+- **N7 fixed: our own playback on x64** (`app/av_own.h/.cpp`), chosen at build time (`H3_OWN_AV`: always on x64, a
+  CMake option on x86, default off; x86 keeps `app/av_dlls` over the game's DLLs). `app/av.h` picks the backend's
+  three types (`AvLibs`, `AvMiles`, `AvVideo`); the ported sound manager and video player and every call they make
+  are the same on both builds.
+  - The mixer: one waveOut stream in the format the sound manager asks AIL_waveOutOpen for (44100 Hz, 16-bit,
+    stereo), mixed every 20 ms on its own thread (4 buffers queued) from the playing samples, the music stream and
+    the videos' audio, linear resampling, Miles' 0..127 volumes, the H3_AV_MUTE master volume. Why waveOut: the
+    simplest output that works everywhere - no COM, no device enumeration, one call to open; winmm is already
+    linked (timeGetTime). XAudio2 / WASAPI would add COM and a device model for no gain at this latency.
+  - The samples: `app/media/wav` (RIFF WAVE: IMA ADPCM mono / stereo - 1013 of the 1057 sounds of Heroes3.snd -
+    and 8 / 16-bit PCM), sample for sample equal to Windows' own ACM codec (`Media_WavVsAcm`). AIL semantics kept:
+    status DONE / PLAYING / STOPPED, loop count (0: for ever), volume, stop / resume / end.
+  - The music: Media Foundation's source reader (part of Windows: the ID3 tags, VBR, seeking) decodes the MP3 on a
+    decoder thread to about a second ahead; loop counts restart the file seamlessly; AIL_stream_position /
+    set_stream_position count milliseconds (the sound manager only keeps a position and gives it back). A missing
+    file is no stream, as AIL_open_stream answers.
+  - The videos: `app/media/smacker` (SMK2: the four Huffman big trees with their recent-value caches, the block
+    kinds, the palette deltas, the ring frame, the DPCM audio tracks) and `app/media/bink` (revision 'b', the only one
+    in the game's archives, all without audio: the per-row bundles, the nine block kinds, the coefficient coding, the
+    integer inverse DCT, binkw32's YUV to RGB tables). Written from the public format descriptions; the Bink format's
+    constant tables (16 pattern scans, the coefficient scan, the quantizer seeds and factors) read off the game's
+    binkw32.dll. The Smacker audio track goes to a mixer voice; SmackWait / BinkWait pace by the header's rate.
+- **Checked against the DLLs on x86** (`tests/unit/test_media.cpp`, h3_unit): every frame of 7 Smacker videos
+  (with the ring frame back into frame 0) bit-exact in RGB565, as smackw32 draws them (only the decoded blocks: a
+  new palette does not repaint the skipped ones); the YUV planes of 8 Bink videos bit-exact with binkw32's YV12
+  output except defendall.bik (binkw32's 'b' decoder uses a floating-point inverse DCT; the format's integer one
+  rounds a few pixels of detailed blocks the other way, at most 2 levels, under 2% of the pixels), and our RGB565
+  of them bit-exact with binkw32's. `Media_SmackerChecksums` / `Media_BinkChecksums` hold checksums of the first 8
+  frames of 4 + 4 videos recorded from that comparison: the x64 build decodes the same pictures.
+- **An x86 bug found on the way**: `RadVideoApi::BinkDDSurfaceType` returned 4, but this binkw32 numbers RGB565 as
+  3 (4 is a 6-5-5 layout): the x86 h3_game drew the Bink videos in wrong colours. Now 3 (measured, see the test).
+- Not done: Bink audio (none in the game's data), the Smacker / Bink "only the changed area" copy for Bink (we copy
+  the whole frame: binkw32 leaves rare stale pixels where it skips a block), AIL's exact byte positions for MP3s.
+- By hand: `toolsuild_x64.cmd`, then run `buildd\src\h3_game.exe --game <the game folder> --exe <GOG
+  HEROES3.EXE>` (the first run adds `--first-run`: the intro cannot be skipped). The intro video (3DOLogo.smk, with
+  its sound), the main menu's music (MP3\MainMenu.mp3) and its animation (Credits.smk) play. `H3_AV_TRACE=1` logs
+  every music, sample and video call and every 1.7 s the stream's status and position (`--log <file>`).
+- Checks of this block: x86 and x64 build; h3_unit 101/101 on x86, 99/99 on x64 (the new `Media_*` tests: 7 on x86, 5 on x64 - the
+  two DLL comparisons are x86-only); `run_x64_checks.ps1` passed; the three audits pass (the new decoders name their
+  constants: `app/media` is a new module with no unnamed literal); the sampled diff suite on x86: see the commit.
+- Platform split (the architecture rule of 2026-11-30, `docs/architecture-plan.md` 3.11): the sound output and the
+  music decoding sit behind `app/platform/audio.h` (`AudioOutput`: a 16-bit PCM stream fed by a callback;
+  `MusicDecoder`: a music file to 16-bit PCM with seeking; `MusicThread`: a decoder thread's set-up). The Windows
+  implementation is `app/platform/audio_win.cpp` (waveOut, Media Foundation). `app/av_own.cpp` (the mixer, the Miles
+  and video semantics) and `app/media` (the decoders: explicit little-endian reads) use no platform type; `src/h3`
+  gained no Windows use. A port implements `audio.h` only.

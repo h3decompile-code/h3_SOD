@@ -16,6 +16,7 @@
 #include "difftest/h3m_stand.h"
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
+#include "difftest/rng_trace.h"
 #include "h3/ui/screens/visit_windows.h"
 #include "test.h"
 
@@ -48,8 +49,7 @@ struct Rect {
 
 // The image's CRT rand state equals ours: one rand() on both sides.
 bool SameRng(h3::Random& rng) {
-    const int theirs = ref::CallCdecl<int>(ref::GogOf(0x61842c));
-    return theirs == rng.Next();
+    return rngtrace::SameRng(ref::Addr{0x61842c, 0}, rng);
 }
 
 // A message at a point of a rectangle (relative to the window at x0, y0).
@@ -91,7 +91,7 @@ void Gestures(std::mt19937& r, scrstand::Screens& s, int x0, int y0, const std::
 }
 
 namespace rv {  // GOG addresses
-constexpr uint32_t kArmyCtor = 0x551350, kHeroCtor = 0x551460, kDoDialog = 0x4b0a10;
+constexpr uistand::GogAddr kArmyCtor = 0x551350, kHeroCtor = 0x551460, kDoDialog = 0x4b0a10;
 constexpr uint32_t kHeroArmy = 0x91;  // hero +0x91: the armyGroup
 }  // namespace rv
 
@@ -114,7 +114,7 @@ public:
     }
 
 private:
-    uint8_t* at_ = reinterpret_cast<uint8_t*>(uintptr_t(0x415de0));
+    uint8_t* at_ = reinterpret_cast<uint8_t*>(uintptr_t(uistand::ImageAddress(0x415de0)));
     uint8_t saved_[5]{};
 };
 
@@ -198,7 +198,7 @@ TEST(Diff_MapRecruitWindow) {
         s.SyncGame();
         s.Reset(uint32_t(r()));
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(0x61841f), seed);
+        ref::CallCdecl<void>(ref::Addr{0x61841f, 0}, seed);
         rng.Seed(seed);
         // oor-close-hero (a stream of its own): genrltxt.txt with every line empty on both sides (an edited LOD), on most
         // cases with a full army and one in eight of the rest: accepting a creature that cannot join shows the

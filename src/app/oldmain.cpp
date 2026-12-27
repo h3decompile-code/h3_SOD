@@ -5,14 +5,18 @@
 // protocols have no DirectPlay transport in h3_game yet), the intro and playFramedVideo (through the playback host,
 // app/av.h). Not ported: the DirectPlay lobby launch. The tutorial: doNewGame's arm is ported (StartTutorial); a tutorial game itself is played
 // as any map.
+#include <utility>
 #include <cstring>
 
 #include "app/app.h"
 #include "app/av.h"
+#include "app/host_effects.h"
 #include "app/net.h"
 #include "app/win.h"
 #include "h3/ui/menu/high_scores.h"
 #include "h3/ui/menu/multiplayer_window.h"
+#include "h3/ui/sodsp_frames.h"
+#include "h3/ui/sprite.h"
 
 namespace app {
 
@@ -24,10 +28,7 @@ using h3::ui::menu::MainMenu;
 // Bitmap16::Draw of a 16-bit picture onto the screen (g_gameSelectBack->Draw(0, 0, w, h, screen, 0, 0, false)).
 void DrawPicture(App& app, const h3::res::Pcx16Resource* p) {
     if (!p) return;
-    h3::ui::Bitmap16& s = app.ui.Screen();
-    for (int y = 0; y < p->height && y < s.Height(); ++y)
-        std::memcpy(s.Map(0, y), p->pixels.data() + size_t(y) * size_t(p->width),
-                    size_t(std::min(p->width, s.Width())) * 2);
+    h3::ui::DrawPcx16(*p, p->width, p->height, app.ui.Screen(), 0, 0);
 }
 
 struct Backgrounds {
@@ -200,6 +201,45 @@ bool StartTutorial(App& app) {
     return false;
 }
 
+// showCredits: mainmenu.pcx at x 460 before and after creditsWait.
+void ShowCredits(App& app, Backgrounds& b) {
+    const auto drawBack = [&] {
+        if (!b.mainBack) return;
+        h3::ui::DrawPcx16(*b.mainBack, b.mainBack->width, b.mainBack->height, app.ui.Screen(), 460, 0);
+    };
+    app.VideoDrawCurrentFrame();
+    drawBack();
+    const auto& lines = app.data.early.db.texts.File(h3::game::TextFileId::Credits).lines;
+    app.creditsRunning = true;
+    app.lastVideoFrame = app.Time();
+    if (lines.size() >= 2 && lines[0] && lines[1]) h3::ui::menu::CreditsWait(app.menuWorld, lines[0], lines[1]);
+    app.creditsRunning = false;
+    app.VideoDrawCurrentFrame();
+    drawBack();
+}
+
+// The mod version's Options menu (OptionsMenu), until the player goes back; false: the screen has to be made anew first.
+bool DoOptionsMenu(App& app, Backgrounds& b) {
+    using h3::ui::menu::OptionsMenu;
+    for (;;) {
+        DrawPicture(app, b.gameSelectBack);
+        {
+            OptionsMenu w(app.menuWorld);
+            w.DoModal(false);
+        }
+        switch (app.wm->dialogReturn) {
+        case OptionsMenu::kCredits:
+            ShowCredits(app, b);
+            break;
+        case MainMenu::kRebuildScreen:
+            return false;
+        default:
+            app.VideoRestart();
+            return true;
+        }
+    }
+}
+
 // doNewGame 0x4ef0f0 (inlined into oldmain at +0x834).
 bool DoNewGame(App& app, Backgrounds& b) {
     app.lobby.inCampaign = false;
@@ -210,6 +250,7 @@ bool DoNewGame(App& app, Backgrounds& b) {
     bool exitNewGame = false;
     while (!exitNewGame) {
         {
+            app.state.game.tutorial = false;  // the window's constructor 0x4d54c0: "Tutorial" was left again
             GameTypeWindow w(app.menuWorld, false);
             w.DoModal(false);
         }
@@ -221,7 +262,13 @@ bool DoNewGame(App& app, Backgrounds& b) {
             break;
         case GameTypeWindow::kCampaign:
             DrawPicture(app, b.gameSelectBack);
-            if (app.DoCampaignWindow([&] { DrawPicture(app, b.gameSelectBack); })) exitNewGame = true;
+            if (app.DoCampaignWindow([&] { DrawPicture(app, b.gameSelectBack); })) {
+                exitNewGame = true;
+            } else {
+                // `test al,al; jnz; mov [g_inCampaign],al` (GOG 0x4eed09): backing out of the campaigns clears the flag.
+                app.lobby.inCampaign = false;
+                app.state.game.campaign = false;
+            }
             break;
         case GameTypeWindow::kMultiplayer:
             if (RunMultiPlayerWindow(app) && DoSinglePlayerWindow(app)) exitNewGame = true;
@@ -230,7 +277,7 @@ bool DoNewGame(App& app, Backgrounds& b) {
             if (StartTutorial(app)) exitNewGame = true;
             break;
         case GameTypeWindow::kBack:
-            app.VideoRestart();  // videoRestart GOG 0x5972c0
+            app.VideoRestart();  // videoRestart GOG 0x597900
             exitNewGame = true;
             break;
         default:
@@ -262,6 +309,7 @@ bool PickLoadGame(App& app) {
 
 // doLoadGame 0x4f0600: the game type window in its load mode, then the lobby's load mode.
 bool DoLoadGame(App& app, Backgrounds& b) {
+    int quick = std::exchange(app.quickLoad, 0);  // SoD_SP's quick load (0x68c0's hook 0x100068c0)
     app.lobby.inCampaign = false;
     app.state.game.campaign = false;  // g_inCampaign is one global: the game model's flag follows it
     app.lobby.numHumanPlayers = 1;
@@ -269,7 +317,11 @@ bool DoLoadGame(App& app, Backgrounds& b) {
     DrawPicture(app, b.gameSelectBack);
     bool exitLoadGame = false;
     while (!exitLoadGame) {
-        {
+        if (quick) {
+            app.wm->dialogReturn = quick;
+            quick = 0;
+        } else {
+            app.state.game.tutorial = false;  // the window's constructor 0x4d54c0: "Tutorial" was left again
             GameTypeWindow w(app.menuWorld, true);
             w.DoModal(false);
         }
@@ -295,10 +347,15 @@ bool DoLoadGame(App& app, Backgrounds& b) {
             break;
         case GameTypeWindow::kBack:
         case int16_t(h3::ui::kReturnCancel):
-            app.VideoRestart();  // videoRestart GOG 0x5972c0
+            app.VideoRestart();  // videoRestart GOG 0x597900
             exitLoadGame = true;
             break;
         default:
+            break;
+        }
+        if (std::exchange(app.toMainMenu, false)) {
+            app.wm->dialogReturn = GameTypeWindow::kBack;
+            app.VideoRestart();
             break;
         }
         if (!exitLoadGame) {
@@ -335,12 +392,14 @@ static void BinkSpeedTest(App& app) {
 }
 static void PlayIntro(App& app) {
     h3::game::Prefs& p = app.data.early.startup.prefs;
-    if (app.av) {
-        app.HidePointer();
-        if ((p.showIntro || p.firstTimeThrough) && app.av->VideoPlay(28, 0, 0, 800, 600) &&
-            app.av->VideoPlay(29, 0, 0, 800, 600))
-            app.PlayFramedVideo(30, "introrim.pcx");
-    }
+    // videoPlay(id, 0, 0, 800, 600): a host effect with or without the playback host (without one: not played).
+    const auto play = [&app](int32_t id) {
+        constexpr int32_t kWidth = 800, kHeight = 600;
+        app.HostEffect(fx::VideoPlay(id, 0, 0, kWidth, kHeight));
+        return app.av && app.av->VideoPlay(id, 0, 0, kWidth, kHeight);
+    };
+    if (app.av) app.HidePointer();
+    if ((p.showIntro || p.firstTimeThrough) && play(28) && play(29)) app.PlayFramedVideo(30, "introrim.pcx");
     if (p.firstTimeThrough) {
         p.firstTimeThrough = 0;
         app.WritePrefs();
@@ -353,7 +412,8 @@ void App::PlayFramedVideo(int videoId, const char* frameName) {
         Log(std::string("playFramedVideo: no ") + frameName + " (the original draws through NULL)");
 }
 
-int OldMain(App& app) {
+// oldmain's first steps, the viewer's too (App::ViewRecording): the executive with its managers, the menu bar.
+void InitExecutive(App& app) {
     // executive::initSystem GOG 0x4b0910: the input manager is App's (opened with the window), the mouse and window
     // managers join the executive's list.
     {
@@ -375,17 +435,31 @@ int OldMain(App& app) {
         app.executive.InitSystem(host);
     }
     app.KbChangeMenu(app.menuBar.defaultMenu);  // kbChangeMenu(g_dfltMenu) GOG 0x4f8180
+}
+
+int OldMain(App& app) {
+    // not ported: testIfLobbyLaunched GOG 0x555920 and lobbyLaunchConnect GOG 0x555ef0 - the DirectPlay lobby launch
+    // not ported: NewSMapHeader::get GOG 0x4c5e00 - doSinglePlayerWindow's inlined copy: the header's check and
+    // g_mapName are the lobby's (LobbyGame::mapName)
+    InitExecutive(app);
+    // oldmain's palettes (game.pal, Players.pal 565 and 24-bit) are loaded before OldMain, in GameData::Load
+    // (app/game_data.cpp), so this port skips ResourceManager::GetPalette GOG 0x55b3e0 and GetPalette24 GOG 0x55b470.
     // CTurnDuration::start GOG 0x557d90 before the executive loop runs in RunAdventure (app/adventure.cpp, Game::Run).
     h3::ui::WindowManager& wm = *app.wm;
     app.SetPointer(0, 0);
     BinkSpeedTest(app);
-    wm.screen->FillRect(0, 0, 800, 600, 0);
-    wm.UpdateScreen(0, 0, 800, 600);
+    wm.ClearAtStart();
     PlayIntro(app);
     app.ShowPointer(false);
     Backgrounds b(app);
-    bool quit = false;
+    bool quit = false, sodSpFrames = false;
+    bool optionsOpen = false;  // the screen was made anew for the graphics window of the Options menu
     while (!quit) {
+        // SoD_SP adds its frames at the game's start; here also when it was turned on in the menu since.
+        if (!sodSpFrames && h3::mod::SodSpLoaded()) {
+            sodSpFrames = true;
+            h3::ui::AddSodSpFrames(app.data.rc, h3::ui::FindSodSpArchive(app.data.gameDir));
+        }
         b.Load();
         if (app.av) app.av->VideoNextFrame();  // videoNextFrame GOG 0x5976e0
         app.VideoDrawCurrentFrame();
@@ -398,6 +472,8 @@ int OldMain(App& app) {
         if (app.gameCommand != -1 && app.gameCommand != kMainMenuCommand) {
             command = app.gameCommand;
             app.gameCommand = -1;
+        } else if (optionsOpen) {
+            command = MainMenu::kOptions;
         } else {
             MainMenu menu(app.menuWorld);
             menu.DoModal(false);
@@ -406,6 +482,10 @@ int OldMain(App& app) {
         app.Log("main menu: " + std::to_string(command));
         bool play = false;
         switch (command) {
+        case MainMenu::kRebuildScreen:  // the graphics settings' new size or colours: nothing is open here
+            b.Dispose();
+            app.RebuildScreen();
+            continue;
         case MainMenu::kNewGame:
             app.gameReady = false;
             app.loadedGame = false;
@@ -426,26 +506,15 @@ int OldMain(App& app) {
             app.VideoRestart();
             DrawPicture(app, b.mainBack);
             continue;
-        case MainMenu::kCredits: {
-            // showCredits: mainmenu.pcx at x 460 before and after creditsWait.
-            const auto drawBack = [&] {
-                if (!b.mainBack) return;
-                h3::ui::Bitmap16& s = app.ui.Screen();
-                for (int y = 0; y < b.mainBack->height && y < s.Height(); ++y)
-                    for (int x = 0; x < b.mainBack->width && 460 + x < s.Width(); ++x)
-                        *s.Map(460 + x, y) = b.mainBack->pixels[size_t(y) * size_t(b.mainBack->width) + size_t(x)];
-            };
-            app.VideoDrawCurrentFrame();
-            drawBack();
-            const auto& lines = app.data.early.db.texts.File(h3::game::TextFileId::Credits).lines;
-            app.creditsRunning = true;
-            app.lastVideoFrame = app.Time();
-            if (lines.size() >= 2 && lines[0] && lines[1]) h3::ui::menu::CreditsWait(app.menuWorld, lines[0], lines[1]);
-            app.creditsRunning = false;
-            app.VideoDrawCurrentFrame();
-            drawBack();
+        case MainMenu::kCredits:
+            ShowCredits(app, b);
             continue;
-        }
+        case MainMenu::kOptions:
+            optionsOpen = !DoOptionsMenu(app, b);
+            if (!optionsOpen) continue;
+            b.Dispose();
+            app.RebuildScreen();
+            continue;
         case MainMenu::kQuit:
             quit = true;
             break;
@@ -454,24 +523,31 @@ int OldMain(App& app) {
             play = app.RestartGame();
             break;
         default:
+            // Any other command (0x6a, a stray g_gameCommand) falls to runGame with the current game (JA 0x4eec04 ->
+            // 0x4ef80b -> runGame 0x4efc58, DI-Q8-10).
+            play = app.gameReady;
+            if (!play) app.Log("oldmain: command " + std::to_string(command) + " runs runGame without a game");
             break;
         }
         b.Dispose();
         // runGame: the game (a campaign scenario scored already - a won scenario's save loaded - skips it with
         // g_defeatedAllPlayers = g_gameResultCampaignMapScored), then oldmain's end of it; the next campaign scenario
         // goes back to runGame. (play: ours made a game; newMap or loadGame not reproduced leaves none.)
-        // not ported: g_gameInitialized, stopAllSamples, waitForReadyToPlayMsg and the combat type
+        // not ported: g_gameInitialized, waitForReadyToPlayMsg and the combat type
         // message (the network). The progress bar: a scored campaign scenario shows it full (g_progressCount 20,
         // showProgressBar GOG 0x4ed350) and unloads it; otherwise unloadProgressBar GOG 0x4ed450 follows the adventure
-        // manager's open (advManager::open's own incProgressBar ticks are not ported: its resource loading is the map
-        // view's).
+        // manager's open, which shows the bar a last time, full (11 segments of the map's loading, 9 of its own), and
+        // fades it out.
         for (int scoredRuns = 0; play;) {
             bool campaignScored = false;
             wm.colorCyclingOn = 1;
             app.adventureControl = true;  // computeAdvNetControl GOG 0x41a660: no network, the control is ours
+            app.SoundStopAllSamples(true);  // soundManager::stopAllSamples(1) GOG 0x599d90
+            if (app.onRunGame) app.onRunGame();
             if (app.lobby.inCampaign && app.CampaignMapScored()) {
                 app.loadingBar.count = 20;
-                h3::ui::ShowProgressBar(app.ui, app.loadingBar);
+                // (inlined at GOG 0x4efa5e..: HD's hook of the function, its frame around the picture, is not there)
+                h3::ui::ShowProgressBar(app.ui, app.loadingBar, false);
                 app.state.defeatedAllPlayers = 2;  // g_gameResultCampaignMapScored
                 // The lobby's local seats are playerData +0xe1 in the original (Game::Setup copies them into the
                 // game's records when a game runs; a scored scenario runs none).
@@ -479,8 +555,8 @@ int OldMain(App& app) {
                 h3::ui::UnloadProgressBar(app.ui, app.loadingBar);
                 campaignScored = true;
             } else {
-                h3::ui::UnloadProgressBar(app.ui, app.loadingBar);
-                RunAdventure(app);
+                RunAdventure(app);  // unloads the loading bar after advManager::open
+                app.UnloadProgressBar();  // nothing, unless the adventure's setup failed
                 wm.FadeScreen(1, 4, false);  // after the adventure manager is removed
                 // remoteCleanup GOG 0x5544b0 unless the command is restart: its local part (the hot seat ends).
                 if (app.gameCommand != kRestartCommand) app.RemoteCleanupLocal();
@@ -501,26 +577,17 @@ int OldMain(App& app) {
 // --- the high scores ---
 
 namespace {
-constexpr size_t kHighScoreRow = 0x64, kHighScoreBytes = 2 * 11 * kHighScoreRow;  // m_highScores[2][11]
 constexpr int kMonsterObject = 54;
-
-void RowsFromBytes(const std::vector<uint8_t>& b, h3::ui::menu::HighScoreState& st) {
-    for (size_t t = 0; t < 2; ++t)
-        for (size_t i = 0; i < 11; ++i) {
-            const uint8_t* e = b.data() + (t * 11 + i) * kHighScoreRow;
-            h3::ui::menu::HighScoreRow& row = st.rows[t][i];
-            std::memcpy(row.name.data(), e, 41);
-            std::memcpy(row.land.data(), e + 0x29, 41);
-            std::memcpy(&row.score, e + 0x54, 4);
-            std::memcpy(&row.days, e + 0x58, 4);
-            std::memcpy(&row.difficulty, e + 0x5c, 4);
-            row.cheated = e[0x60];
-        }
-}
 }  // namespace
 
 // The text load's resetHighScores, then highScoreManager::open 0x4e90a0 (.\DATA\HiScore.dat: a short file leaves the
 // rest as reset).
+void App::DrawMenuBackground() {
+    h3::res::Pcx16Resource* p = ui.GetBitmap16("GamSelBk.pcx");
+    DrawPicture(*this, p);
+    if (p) ui.Dispose(p);
+}
+
 void App::LoadHighScores() {
     h3::ui::menu::ResetHighScores(data.early.db.texts.highScores, highScores);
     h3::campaign::ScoreExeData layout;
@@ -535,47 +602,27 @@ void App::LoadHighScores() {
     for (const std::string& path : {opt.userDir + "\\DATA\\HiScore.dat", opt.gameDir + "\\DATA\\HiScore.dat"}) {
         FILE* f = std::fopen(path.c_str(), "rb");
         if (!f) continue;
-        std::vector<uint8_t> b(kHighScoreBytes);
-        // The rows as they are so far, so that a short read keeps the rest.
-        for (size_t t = 0; t < 2; ++t)
-            for (size_t i = 0; i < 11; ++i) {
-                uint8_t* e = b.data() + (t * 11 + i) * kHighScoreRow;
-                const h3::ui::menu::HighScoreRow& row = highScores.rows[t][i];
-                std::memcpy(e, row.name.data(), 41);
-                std::memcpy(e + 0x29, row.land.data(), 41);
-                std::memcpy(e + 0x54, &row.score, 4);
-                std::memcpy(e + 0x58, &row.days, 4);
-                std::memcpy(e + 0x5c, &row.difficulty, 4);
-                e[0x60] = row.cheated;
-            }
-        std::fread(b.data(), 1, b.size(), f);
+        std::vector<uint8_t> b(h3::ui::menu::kHighScoreFileBytes);
+        const size_t got = std::fread(b.data(), 1, b.size(), f);
         std::fclose(f);
-        RowsFromBytes(b, highScores);
+        h3::ui::menu::HighScoresFromBytes(b.data(), got, highScores);
         Log("high scores: " + path);
         break;
     }
 }
 
-// writeHighScores: the two tables into the per-user folder's DATA\HiScore.dat (never the game folder).
+// writeHighScores (inlined in addScoreToHighScore and highScoreWindowHandler): the two
+// tables into the per-user folder's DATA\HiScore.dat (never the game folder).
 void App::WriteHighScores() {
-    std::vector<uint8_t> b(kHighScoreBytes, 0);
-    for (size_t t = 0; t < 2; ++t)
-        for (size_t i = 0; i < 11; ++i) {
-            uint8_t* e = b.data() + (t * 11 + i) * kHighScoreRow;
-            const h3::ui::menu::HighScoreRow& row = highScores.rows[t][i];
-            std::memcpy(e, row.name.data(), 41);
-            std::memcpy(e + 0x29, row.land.data(), 41);
-            std::memcpy(e + 0x54, &row.score, 4);
-            std::memcpy(e + 0x58, &row.days, 4);
-            std::memcpy(e + 0x5c, &row.difficulty, 4);
-            e[0x60] = row.cheated;
-        }
+    const auto b = h3::ui::menu::HighScoresToBytes(highScores);
     CreateDirectoryA(opt.userDir.c_str(), nullptr);
     CreateDirectoryA((opt.userDir + "\\DATA").c_str(), nullptr);
     const std::string path = opt.userDir + "\\DATA\\HiScore.dat";
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) {
         Log("writeHighScores: cannot write " + path);
+        // fileError GOG 0x4f3a60 (g_highScoreFileName): genrltxt line 11 with "HiScore.dat" in an OK box.
+        if (const auto a = h3::ui::screens::FileErrorDialog(world.General(11), "HiScore.dat")) RunNormalDialog(*a);
         return;
     }
     std::fwrite(b.data(), 1, b.size(), f);
@@ -592,6 +639,7 @@ std::string App::MonsterImage(int creature) {
     return name;
 }
 
+// highScoreManager::viewHiScore GOG 0x4e9110: the high score window, modal.
 void App::ViewHighScores() {
     h3::ui::menu::HighScoreWindow w(highScoreWorld);
     w.DoModal();

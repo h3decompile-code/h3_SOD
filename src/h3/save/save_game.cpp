@@ -4,10 +4,14 @@
 
 #include "h3/game/spells.h"
 #include "h3/game/victory.h"
+#include "h3/map/map_ids.h"
 #include "h3/map/player_record.h"
+#include "h3/mod/options.h"
+#include "h3/mod/sodsp_state.h"
 #include "h3/save/save_ids.h"
 #include "h3/save/save_io.h"
 #include "h3/save/save_records.h"
+#include "h3/save/sodsp_save.h"
 
 namespace h3::save {
 
@@ -32,10 +36,11 @@ int WriteString16(SaveFile& f, const std::string& s) {
     if (Short(Dword(f, length, 2), 2)) return -1;
     const int16_t len = int16_t(length);
     if (len <= 0) return len < 0 ? -1 : 0;
-    if (length > 0x7fff) return kNotReproduced;  // the strcpy below would overrun the len + 1 buffer
-    // H3Malloc(len + 1) zeroed, strcpy of the C string (stops at an embedded NUL), write(buffer, len).
-    std::vector<uint8_t> buffer(size_t(len) + 1, 0);
+    // H3Malloc(len + 1) zeroed, strcpy of the C string (stops at an embedded NUL), write(buffer, len). A C string
+    // longer than the word (a size above 0x7fff) overruns the heap buffer (GF-IO-12).
     const size_t n = std::strlen(s.c_str());
+    if (n > size_t(len)) return kNotReproduced;
+    std::vector<uint8_t> buffer(size_t(len) + 1, 0);
     std::memcpy(buffer.data(), s.c_str(), n < size_t(len) ? n : size_t(len));
     if (f.Write(buffer.data(), len) < len) return -1;  // a signed compare (JGE)
     return len;
@@ -247,6 +252,7 @@ void SaveVictoryCondition(SaveFile& f, const map::MapHeader& h, uint8_t type) {
 
 int SaveMapHeader(SaveFile& f, const map::MapHeader& h) {
     // ENG 0x4c4bd0 (0x4c4cd0).
+    // Inlined here: _Refcnt GOG 0x45c1d0 - std::string's reference count of the name/description copies (no saved byte)
     if (Short(f.Write(h.raw.data(), 4), 4)) return -1;
     if (Short(Byte(f, h.U8(0x04)), 1)) return -1;
     if (Short(f.Write(h.raw.data() + 0x18, 4), 4)) return -1;
@@ -378,6 +384,8 @@ int SaveSavedGameHeader(SaveFile& f, const SaveGameState& s) {
     if (r == kNotReproduced) return r;
     if (r < 0) return -1;
     if (SaveSetupOptions(f, s.setupOptions) < 0) return -1;
+    // Inlined here: SGameSetupOptions::SGameSetupOptions GOG 0x45ac20 - the local header's defaults, all
+    // replaced by SavedGameHeader::reset's copy of g_game->m_setup.
     Word(f, s.campaign);  // MOVZX CX, byte
     if (s.campaign) SaveCampaign(f, s.campaignInfo);
     // The name's C string copied into a 0x15f-byte stack buffer, written whole.
@@ -514,25 +522,29 @@ constexpr int32_t kElementSize<std::array<uint8_t, 0x10>> = 0x10;
 
 // saveVector 0x4d2ae0 (0x4d2520) (4-byte elements) and 0x4d2b40 (0x4d2580) (16-byte elements): the count as a word,
 // then begin (NULL for a vector without a buffer) with (short)count · size bytes. The elements are encoded field by
-// field; a negative byte count (more than 0x7fff elements) is passed on as the original's (kept as it was).
+// field. 1 written, 0 a failed write. A word of 0x8000..0xffff (count mod 0x10000: a hacked map's 32768 whirlpools,
+// gates or universities) makes the byte count negative: the original hands it to gzwrite as some 4 GB read from the
+// vector's buffer, past its end (an access violation): kNotReproduced (GF-IO-19).
 template <class T>
-bool SaveVector(SaveFile& f, const std::vector<T>& v, bool hasBuffer) {
+int SaveVector(SaveFile& f, const std::vector<T>& v, bool hasBuffer) {
     const size_t count = v.size();
-    if (Short(Dword(f, uint32_t(count), 2), 2)) return false;
+    if (Short(Dword(f, uint32_t(count), 2), 2)) return 0;
     constexpr int32_t elem = kElementSize<T>;
     const int32_t n = int32_t(int16_t(count)) * elem;
+    if (n < 0) return kNotReproduced;
     if (count && n > 0) {
         std::vector<uint8_t> bytes(static_cast<size_t>(n));
         for (int32_t i = 0; i < n / elem; ++i) EncodeElement(v[size_t(i)], bytes.data() + size_t(i) * elem);
-        return !Short(f.Write(bytes.data(), n), uint32_t(n));
+        return Short(f.Write(bytes.data(), n), uint32_t(n)) ? 0 : 1;
     }
     const void* begin = count ? static_cast<const void*>(v.data()) : (hasBuffer ? &count : nullptr);
-    return !Short(f.Write(begin, n), uint32_t(n));
+    return Short(f.Write(begin, n), uint32_t(n)) ? 0 : 1;
 }
 
-// saveObjectVector 0x4d2ba0 (0x4d25e0): the creature banks.
-bool SaveCreatureBanks(SaveFile& f, const std::vector<CreatureBank>& banks) {
-    if (Short(Dword(f, uint32_t(banks.size()), 2), 2)) return false;
+// saveObjectVector 0x4d2ba0 (0x4d25e0): the creature banks. 1, 0 (a failed write) or kNotReproduced (a bank's
+// artifact list of 0x8000.. entries, SaveVector).
+int SaveCreatureBanks(SaveFile& f, const std::vector<CreatureBank>& banks) {
+    if (Short(Dword(f, uint32_t(banks.size()), 2), 2)) return 0;
     const int16_t count = int16_t(banks.size());
     for (int32_t i = 0; i < count; ++i) {
         const CreatureBank& b = banks[size_t(i)];
@@ -540,9 +552,10 @@ bool SaveCreatureBanks(SaveFile& f, const std::vector<CreatureBank>& banks) {
         f.Write(b.raw.data() + 0x38, 0x1c);
         f.Write(b.raw.data() + 0x54, 4);
         f.Write(b.raw.data() + 0x58, 1);
-        if (!SaveVector(f, b.list, b.hasBuffer)) return false;
+        const int r = SaveVector(f, b.list, b.hasBuffer);
+        if (r != 1) return r;
     }
-    return true;
+    return 1;
 }
 
 // type_event_record::save GOG 0x49a600: the player byte (its result is not checked by the classes' saves).
@@ -608,7 +621,10 @@ int SaveRecord(SaveFile& f, const EventRecord& e) {
         Byte(f, e.shroud.player);
         Dword(f, uint32_t(e.shroud.entries.size()), 2);
         const int16_t n = int16_t(e.shroud.entries.size());
-        for (int32_t i = 0; i < n; ++i) {
+        // SoD_SP's direct write 0x49baa2 (`jle` -> `je`): a word count >= 0x8000 enters the loop, whose movsx exit
+        // test then ends it after one change.
+        const int32_t written = mod::SodSpLoaded() && n < 0 ? 1 : n;
+        for (int32_t i = 0; i < written; ++i) {
             const map::ShroudEntry& x = e.shroud.entries[size_t(i)];
             uint8_t v[rec::kShroudEntrySize];
             rec::EncodeShroudEntry(x, v);
@@ -723,6 +739,18 @@ uint8_t EventRecordType(const EventRecord& e) {
 
 int SaveGame(const SaveGameState& s, SaveFile& f) {
     // ENG 0x4be0b0 (0x4be1b0).
+    mod::SodSpBeginSave();  // SoD_SP's game::save hook draws its own rand (the HD stand seeds it: sodsp_state.h)
+    if (!mod::SodSpLoaded()) return SaveGameData(s, f);
+    // SoD_SP's HiHook on game::save (0x4be0b0): its event and the format decided on the game before the save. The
+    // image edits the live game (the event stays appended, mapInfo keeps 0x1f); a later save drops and appends the
+    // event again, so a copy writes the same bytes.
+    SaveGameState t = s;
+    SodSpPrepareSave(t, mod::SodSpSessionState());
+    return SaveGameData(t, f);
+}
+
+int SaveGameData(const SaveGameState& s, SaveFile& f) {
+    // Inlined here: NewSMapHeader::NewSMapHeader GOG 0x45a7a0 (game::save's local SavedGameHeader before its reset)
     int r = SaveSavedGameHeader(f, s);
     if (r == kNotReproduced) return r;
     if (r < 0) return -1;
@@ -791,22 +819,52 @@ int SaveGame(const SaveGameState& s, SaveFile& f) {
     const uint32_t vision = uint32_t((s.map.body.underground + 1) * s.scenario.mapWidth * s.scenario.mapHeight * 2);
     if (vision > s.map.body.tileVision.size()) return kNotReproduced;
     if (Short(f.Write(s.map.body.tileVision.data(), int32_t(vision)), vision)) return -1;
-    for (size_t i = 0; i < 8; ++i)
-        if (!SaveVector(f, s.monolithsTwoWay[i], s.extras.monolithsTwoWayBuffer[i]))
-            return -1;
-    for (size_t i = 0; i < 8; ++i)
-        if (!SaveVector(f, s.monolithsOneWay[i], s.extras.monolithsOneWayBuffer[i]))
-            return -1;
-    SaveVector(f, s.whirlpools, s.extras.whirlpoolsBuffer);
-    SaveVector(f, s.gates.positions, s.extras.gatePositionsBuffer);
-    SaveVector(f, s.gates.exits, s.extras.gateExitsBuffer);
-    SaveVector(f, s.universities, s.extras.universitiesBuffer);
-    SaveCreatureBanks(f, s.creatureBanks);
+    for (size_t i = 0; i < 8; ++i) {
+        r = SaveVector(f, s.monolithsTwoWay[i], s.extras.monolithsTwoWayBuffer[i]);
+        if (r == kNotReproduced) return r;
+        if (!r) return -1;
+    }
+    for (size_t i = 0; i < 8; ++i) {
+        r = SaveVector(f, s.monolithsOneWay[i], s.extras.monolithsOneWayBuffer[i]);
+        if (r == kNotReproduced) return r;
+        if (!r) return -1;
+    }
+    // The rest's results are not checked.
+    if (SaveVector(f, s.whirlpools, s.extras.whirlpoolsBuffer) == kNotReproduced ||
+        SaveVector(f, s.gates.positions, s.extras.gatePositionsBuffer) == kNotReproduced ||
+        SaveVector(f, s.gates.exits, s.extras.gateExitsBuffer) == kNotReproduced ||
+        SaveVector(f, s.universities, s.extras.universitiesBuffer) == kNotReproduced ||
+        SaveCreatureBanks(f, s.creatureBanks) == kNotReproduced)
+        return kNotReproduced;
     r = SaveRecords(f, s.records);
     if (r == kNotReproduced) return r;
     if (!r) return -1;
     if (!s.hdTail.empty()) f.Write(s.hdTail.data(), int32_t(s.hdTail.size()));  // HD+'s block (see hdTail)
     return 0;
+}
+
+bool ReserveRecords(RecordStorage& st, int32_t n) {
+    const uint32_t capacity = st.block ? uint32_t(st.capacity) : 0;  // capacity(): SAR, then JAE (unsigned)
+    if (capacity >= uint32_t(n)) return true;
+    // _Allocate: a negative count allocates nothing (operator new(0)); SHL 2 wraps.
+    const uint32_t bytes = n < 0 ? 0 : uint32_t(n) << 2;
+    if (bytes > map::kHostBlockLimit) return false;
+    st.block = true;
+    st.room = bytes ? int32_t(bytes >> 2) : kEmptyRecordBlockRoom;
+    st.capacity = int32_t(uint32_t(n) << 2) >> 2;  // _End = _First + n * 4 (LEA wraps), read back with SAR
+    return true;
+}
+
+bool PushRecord(RecordStorage& st, uint32_t size) {
+    // (_End - _Last) >> 2: without a block both pointers are NULL.
+    const int32_t left = st.block ? int32_t((uint32_t(st.capacity) << 2) - (size << 2)) >> 2 : 0;
+    if (uint32_t(left) >= 1) return int64_t(size) < int64_t(st.room);
+    // The growth: size + max(size, 1) (insert's count is 1).
+    const uint32_t grown = size + (st.block && size > 1 ? size : 1);
+    if (uint64_t(grown) * 4 > map::kHostBlockLimit) return false;
+    st.block = true;
+    st.capacity = st.room = int32_t(grown);
+    return true;
 }
 
 }  // namespace h3::save

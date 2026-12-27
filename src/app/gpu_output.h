@@ -10,12 +10,14 @@
 // Flush (the message pump) or the next Present, so the game never waits on the vertical blank.
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "app/gpu_layout.h"
 
 namespace app {
 
-// The [Output] section of an ini file (h3_game.ini: Mode, Filter, Fullscreen, VSync, Aspect); missing keys empty.
+// The [Output] section of an ini file (h3_game.ini: Mode, Display, LastFullscreen, Resolution, ColorDepth, Filter,
+// Aspect, VSync, Fps, and the older Fullscreen); missing keys empty.
 OutputArgs ReadOutputIni(const std::string& path);
 
 class GpuOutput {
@@ -33,12 +35,19 @@ public:
     void Present(const void* pixels, int width, int height, int pitch, SurfaceFormat format);
     // A kept frame presented once the swap chain takes it (called from the message pump).
     void Flush();
+    bool Waits() const;  // a picture is with the card and not yet shown
+    bool HasRoom();      // the swap chain takes a picture now
     // The last frame drawn again (WM_PAINT, a resize).
     void Redraw();
     // The client area changed size.
     void Resize(int clientW, int clientH);
+    // The last frame as it stands in the swap chain's buffer, drawn into it once more but not presented: rows of 0xRRGGBB.
+    bool ReadBack(std::vector<uint32_t>& pixels, Size& size);
     void SetFilter(OutputFilter f);
     void SetVsync(bool on);
+
+    // Why HD's filter could not be drawn (the sharp one is, in its place) or the buffer did not take the window's size; empty: it could, or it was told already.
+    std::string TakeFilterError();
 
     // The rectangle of the client area the surface is drawn into, and the surface's size (0 before the first frame).
     Viewport View() const;

@@ -331,6 +331,7 @@ the image's getCategoryStats keeping the first call's incoming array of each per
 values) into the image's frame (its address learnt from the first call) and gives ours the same.
 
 The playable engine needs a choice here later (any array is "a possible original"): not made in this block.
+Made 2026-12-26 (`src/app/new_game.cpp`): eight different values. Equal ones, the zeros used until then, draw a second category each time.
 
 ## The AI refusals, map by map (`Diff_E2E_AiDays`, H3_FULL)
 

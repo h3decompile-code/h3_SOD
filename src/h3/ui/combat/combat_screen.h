@@ -166,9 +166,15 @@ bool LoadCombatScreenTables(const res::ExeImage& exe, const CombatScreenExeData&
 
 // The battle display preferences (configStruct +0x64 show grid, +0x68 show the mouse hex, +0x6c shade level, +0x70
 // army info level, +0x94 combat speed).
+struct CombatScreen;
 struct CombatDisplayPrefs {
     int32_t showGrid = 0, showMouseHex = 0, shadeLevel = 0, armyInfoLevel = 0, speed = 0;
 };
+
+// s_combatSpeedMod[g_config.m_combatSpeed]: the factor of the battle's delays. With SoD_SP loaded its ten speeds (the
+// 18 references to the table moved to SoD_SP.dll +0x5a02c). nullopt: outside the table (indexed unchecked).
+std::optional<float> CombatSpeedFactor(const CombatScreen& s);
+int32_t ShownCombatSpeed(const CombatScreen& s);  // the preference, or the watched replay's
 
 // What the drawing calls outside the battlefield: the combat window's chat line and its six info panels.
 class CombatWindowHost {
@@ -242,13 +248,24 @@ struct CombatScreen {
     int32_t remoteOn = 0;                        // g_remoteOn: safeRandom's network branch (the clock)
     std::function<void()> pollSound;             // pollSound (the host's)
     std::function<void(const char*)> immersion;  // playImmEffect(name, 1) (force feedback; the host's)
-    std::function<void(combat::StackRef, int32_t)> playSample;  // army::playSample(id) (the host's)
-    std::function<int32_t(const char*)> playSound;  // loadPlaySample(name) (the host's; a handle)
-    std::function<void(int32_t)> waitSound;         // waitEndSample(handle, -1)
+    // army::playSample GOG 0x43d540 (id) (the host's)
+    std::function<void(combat::StackRef, int32_t)> playSample;
+    // loadPlaySample GOG 0x59a470 (name) (the host's; a handle)
+    std::function<int32_t(const char*)> playSound;
+    // waitEndSample GOG 0x59a4c0 (handle, -1)
+    std::function<void(int32_t)> waitSound;
+    // launchSample GOG 0x59a590 (name, -1, 3) (the host's; HD.Option.AsyncSounds' attackWall hit sample)
+    std::function<void(const char*)> launchSound;
+    // Block B1 part 1b (HD.UI.Ext.CombatMgr bit 2, ui/combat/hd_hover.h): HD's reach shadow CCNSShd.pcx (HD_SOD
+    // 0x01119d5c, loaded at the first use; HD keeps it for the process, ours per battle) and setupGridForArmy on the
+    // battle's own search for the reach display (the combat manager's).
+    res::Pcx8Resource* hdReachShadow = nullptr;
+    std::function<std::optional<bool>(combat::StackRef)> hdSetupGrid;
     // What the port does not reproduce (reads outside the original's arrays, null pictures it would dereference):
     // counted, the drawing step skipped.
     int32_t refused = 0;
     int32_t refusedAt = 0;  // the source line of the first
+    const char* refusedFile = nullptr;  // ... and its file (h3_game logs both when the battle stops)
 };
 
 // The town whose combat hero picture g_combatHeroSprites[town][sex] the side's hero gets (loadIcons, castSpell's cast
@@ -257,6 +274,15 @@ struct CombatScreen {
 // outside the table, or a class whose picture lies past the 9 x 2 records (its name a string of the exe's data, or a
 // read of run-time memory or a fault: not reproduced on the screen).
 std::optional<int32_t> CombatHeroTown(const CombatScreen& s, const game::HeroState& h);
+// The picture's record by name (QR1-T11a): a town 0..8's from the tables, and for a class whose town lies past the
+// 9 x 2 records the record the original reads there (combat::HeroSpriteRecordRead: a fixed string of the exe - another
+// hero's picture, a spell animation, an obstacle - and its cast words when fixed too). nullopt: no such record (the
+// hero id or sex outside the table, a read of run-time memory or a fault).
+struct CombatHeroSprite {
+    std::string name;
+    std::optional<CombatScreenTables::HeroCast> cast;
+};
+std::optional<CombatHeroSprite> CombatHeroSpriteOf(const CombatScreen& s, const game::HeroState& h);
 // open's bitmaps, then loadIcons (the grid pictures, a siege's walls, the heroes and their flags in the players'
 // colours), the archers' sprites and every stack's (army::loadResources) and obstacle's. A visible battle only.
 void OpenCombatScreen(CombatScreen& s, combat::Battle& b);
@@ -298,6 +324,9 @@ std::optional<bool> MarkAreaHighlights(CombatScreen& s, combat::Battle& b, int32
 void DrawFrame(CombatScreen& s, combat::Battle& b, bool update, bool limitCreatureEffect, bool limitDraw,
                int32_t delay, bool refreshBackground, bool doDelayTil);
 void ComputeMaxExtent(CombatScreen& s, combat::Battle& b);
+// H3.CombatAnimation's times of the stacks' last steps (side * 21 + slot; process-wide, never cleared).
+std::array<uint32_t, combat::kSides * combat::kStacksPerSide>& WaitingStackTimes();
+
 // combatManager::cycleCombatScreen 0x4960d0: one frame of the idle animations - the flags wave, stacks start or go on
 // fidgeting (the game's RNG: random(0, 100) per frame of a fidgeting stack, a random delay before the next), the
 // heroes fidget or react, the obstacles animate, the palette's colours 96..103 and 112..119 cycle - drawn limited to
@@ -339,8 +368,8 @@ bool FlyFrames(CombatScreen& s, combat::Battle& b, combat::StackRef r, int32_t d
 void DoorFrames(CombatScreen& s, combat::Battle& b, bool lower, int32_t* siegeKind);
 bool ResurrectFrames(CombatScreen& s, combat::Battle& b, combat::StackRef r, int32_t effect);
 // A shot (combat_missiles.cpp): combatManager::getMissileStartingPosition 0x469880 (info: the shooter's SMonFrameInfo),
-// shootMissile 0x468220, shootAnimatedMissile 0x467db0 and army::animateMissile 0x43f2c0 (the rays' doBolt is not
-// ported: refused).
+// then ShootMissile, ShootAnimatedMissile and AnimateMissile (each claims its original at its definition; the rays'
+// doBolt is DoBolt, combat_bolts.cpp).
 void MissileStart(const uint8_t* info, int32_t x, int32_t y, int32_t facing, int32_t destX, int32_t destY,
                   const res::Def* missile, int32_t* startX, int32_t* startY, int32_t* armyDir, int32_t* missileFrame);
 bool ShootMissile(CombatScreen& s, combat::Battle& b, int32_t startX, int32_t startY, int32_t destX, int32_t destY,
@@ -369,6 +398,9 @@ bool WallShotFrames(CombatScreen& s, combat::Battle& b, combat::StackRef self, i
 // combatManager::doBolt GOG 0x5a5c20 (combat_bolts.cpp): the bolt with its forks drawn into the screen segment by
 // segment (the game's RNG wanders and forks it), paced by delay times the combat speed; handleResets: the pointer
 // hidden around it and the acting stack's attack sequence run out after it. false: not reproduced.
+// combatManager::resetBoltAngle GOG 0x5a5260's distorted angle (SBolt +0x3c): the angle plus the wobble
+// (2.5 - progress) / 2.0 * ((distortMin + distortMax) / 200), the wobble rounded to a float first.
+float DistortedBoltAngle(float angle, float progress, int32_t distortMin, int32_t distortMax);
 bool DoBolt(CombatScreen& s, combat::Battle& b, Random& rng, bool handleResets, int32_t sourceX, int32_t sourceY,
             int32_t destX, int32_t destY, int32_t splitFrequency, int32_t maxSplitLength, int32_t startThickness,
             int32_t endThickness, int32_t color, int32_t distortMin, int32_t distortMax, int32_t segmentLength,

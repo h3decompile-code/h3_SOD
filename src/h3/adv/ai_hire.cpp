@@ -1,18 +1,23 @@
 #include "h3/adv/ai_hire.h"
+#include "h3/map/game_memory.h"
 #include "h3/map/player_record.h"
 
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 #include "h3/adv/ai_ids.h"
 #include "h3/adv/ai_start_turn.h"
 #include "h3/adv/ai_value.h"
 #include "h3/adv/new_day.h"
 #include "h3/adv/ownership.h"
+#include "h3/core/refusal.h"
 #include "h3/game/town_build.h"
 #include "h3/map/newmap_heroes.h"
 #include "h3/map/newmap_recruits.h"
 #include "h3/game/hero_skills.h"
+#include "h3/game/player_did.h"
+#include "h3/mod/hd_invite.h"
 
 namespace h3::adv {
 
@@ -31,6 +36,29 @@ constexpr int32_t kVictoryBuildGrail = 4, kGrailVictoryValue = 5000000;
 constexpr uint16_t kEntrance = 0x1000;
 constexpr int32_t kHeroLimits[5] = {2, 3, 4, 5, 6};     // g_heroLimits 0x660518
 constexpr int32_t kGlobalLimits[5] = {8, 11, 14, 17, 20};  // g_globalLimits 0x66052c
+constexpr uint32_t kHeroLimitsVa = 0x660518, kGlobalLimitsVa = 0x66052c;
+constexpr uint32_t kAttackComputerBonusVa = 0x6604f8, kAttackHumanBonusVa = 0x6604fc;
+constexpr int32_t kDifficultyCount = 5;
+
+// table[difficulty] as the original reads it (no bound): the table inside 0..4, else the exe word at
+// tableVa + 4 * difficulty (HireWorld::limitsData; the attack bonuses live); nullopt where that is not known.
+std::optional<int32_t> LimitAt(const int32_t* table, uint32_t tableVa, int32_t difficulty, const HireWorld& w) {
+    if (difficulty >= 0 && difficulty < kDifficultyCount) return table[difficulty];
+    const uint32_t va = uint32_t(int64_t(tableVa) + int64_t(sizeof(int32_t)) * difficulty);
+    int32_t v = 0;
+    if (va == kAttackComputerBonusVa && w.attackComputerBonus) {
+        std::memcpy(&v, w.attackComputerBonus, sizeof v);
+        return v;
+    }
+    if (va == kAttackHumanBonusVa && w.attackHumanBonus) {
+        std::memcpy(&v, w.attackHumanBonus, sizeof v);
+        return v;
+    }
+    const int64_t off = int64_t(va) - int64_t(kHireLimitsWindowVa);
+    if (off < 0 || off + int64_t(sizeof v) > int64_t(w.limitsData.size())) return std::nullopt;
+    std::memcpy(&v, w.limitsData.data() + off, sizeof v);
+    return v;
+}
 
 int32_t Ftol(double v) { return int32_t(int64_t(std::trunc(v))); }
 int32_t Add(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
@@ -88,6 +116,8 @@ game::OwnerTowns OwnerTownsOf(const map::NewMapGame& g, int32_t owner) {
 
 // totalArtifactValue(candidate, player): aiGetValueOfArtifact of the 64 backpack entries and the 19 body slots.
 std::optional<int32_t> TotalArtifactValue(const HeroState& h, int32_t player, AiArtifactWorld& aw) {
+    // Inlined here: aiGetEquipValue GOG 0x4339e0 (GOG inlines an aiGetValueOfArtifact here; ours calls
+    // AiValueOfArtifactForPlayer, which calls AiEquipValue per hero)
     int32_t total = 0;
     for (int k = 0; k < game::kBackpackSize; ++k) {
         const std::optional<int32_t> v = AiValueOfArtifactForPlayer({h.backpack[k].id, -1}, player, aw);
@@ -105,8 +135,11 @@ std::optional<int32_t> TotalArtifactValue(const HeroState& h, int32_t player, Ai
 // town::getArmy as a copy. nullopt: a garrison hero past the heroes.
 std::optional<AiArmy> TownArmy(const map::NewMapGame& g, const TownState& t) {
     AiArmy a;
-    if (t.garrisonHero != -1) {
-        if (t.garrisonHero < 0 || size_t(t.garrisonHero) >= g.heroes.size()) return std::nullopt;
+    // Inlined here: town::getArmy GOG 0x5c1460
+    // town::getArmy GOG 0x5c1460: `m_garrisonHeroId < 0` takes the garrison, so a hacked id <= -2 too (AI-F07); an id
+    // past the heroes reads past the array (not reproduced).
+    if (t.garrisonHero >= 0) {
+        if (size_t(t.garrisonHero) >= g.heroes.size()) return std::nullopt;
         const HeroState& h = g.heroes[size_t(t.garrisonHero)];
         for (int i = 0; i < kAiArmySlots; ++i) {
             a.types[size_t(i)] = h.armyTypes[i];
@@ -132,39 +165,43 @@ bool IsInPatrolRadius(const HeroState& h, uint32_t point) {
 
 std::optional<int32_t> MarkDestinations(DestinationWorld& w, SearchArray& s, int hero, int32_t maxDistance,
                                         std::vector<uint16_t>& friendlyDistances, int32_t type) {
+    // Inlined here: advManager::getCell GOG 0x412bd0 (Cells::AdvCell)
     map::NewMapGame& g = *w.game;
     const Cells c{w};
     HeroState* h = HeroById(g, hero);
-    if (!h) return std::nullopt;
+    if (!h) return H3_REFUSED;
     const int32_t movement = h->movement;
     const uint32_t start = MakePoint(h->x, h->y, h->z);
     int32_t danger = 0;
     if (s.dangerMap) {
         const int64_t i = (int64_t(PointZ(start)) * c.H() + PointY(start)) * c.W() + PointX(start);
-        if (i < 0 || i >= int64_t(s.dangerMap->size())) return std::nullopt;
+        if (i < 0 || i >= int64_t(s.dangerMap->size())) return H3_REFUSED;
         danger = (*s.dangerMap)[size_t(i)];
     }
     SearchFlags flags;
+    // host: animateBottomView - TAdventureMapWindow::animateBottomView GOG 0x402b90 (0) before each seedPosition
+    if (w.animateBottomView) w.animateBottomView();
     if (SeedPosition(s, *w.sw, hero, start, MakePoint(-1, -1, -1), maxDistance, uint8_t((h->flags >> kHeroFlagInBoatShift) & 1), type,
                      movement, 0, flags) != 0)
-        return std::nullopt;
+        return H3_REFUSED;
     const int32_t current = w.sw->currentPlayer;
-    if (current < 0 || current >= map::kPlayerCount) return std::nullopt;
+    if (current < 0 || current >= map::kPlayerCount) return H3_REFUSED;
     const map::PlayerState& cp = g.players[size_t(current)];
     SearchArray friendly;
     for (int i = 0; i < cp.heroCount; ++i) {
         // heroes[i] unchecked: a hacked count reads the record's next fields (map::PlayerHeroAt).
         const std::optional<int32_t> slot = map::PlayerHeroAt(cp.heroes, current, i);
-        if (!slot) return std::nullopt;
+        if (!slot) return H3_REFUSED;
         const int32_t id = *slot;
         if (id == hero) continue;
         HeroState* f = HeroById(g, id);
-        if (!f) return std::nullopt;  // -1: NULL
+        if (!f) return H3_REFUSED;  // -1: NULL
         const PathCell* fc = Cells::Record(s, c, MakePoint(f->x, f->y, f->z));
-        if (!fc) return std::nullopt;
+        if (!fc) return H3_REFUSED;
         if (!(fc->flags & kCellReached)) continue;
         uint32_t point = MakePoint(f->destX, f->destY, f->destZ);
         uint16_t extra;
+        // Inlined here: type_point::isValid GOG 0x4b1330 (Cells::Valid)
         if (!c.Valid(point)) {
             point = MakePoint(f->x, f->y, f->z);
             extra = 0;
@@ -173,18 +210,19 @@ std::optional<int32_t> MarkDestinations(DestinationWorld& w, SearchArray& s, int
             extra = int32_t(extra) > f->movement ? 0 : uint16_t(extra - uint16_t(f->movement));
         }
         const map::MapCell* target = c.AdvCell(point);
-        if (!target) return std::nullopt;
+        if (!target) return H3_REFUSED;
         const int32_t points = f->maxMovement;
+        if (w.animateBottomView) w.animateBottomView();
         if (SeedPosition(friendly, *w.sw, id, point, MakePoint(-1, -1, -1), points, uint8_t(target->terrain == 8), 2,
                          points, 0, flags) != 0)
-            return std::nullopt;
+            return H3_REFUSED;
         for (size_t j = friendly.fresh.size(); j-- != 0;) {
             const uint32_t index = friendly.fresh[j];
-            if (index >= friendly.cells.size()) return std::nullopt;
+            if (index >= friendly.cells.size()) return H3_REFUSED;
             const PathCell& v = friendly.cells[index];
             if (!IsInPatrolRadius(*f, v.pos)) continue;
             const int64_t k = c.Flat(v.pos);
-            if (k < 0 || k >= int64_t(friendlyDistances.size())) return std::nullopt;
+            if (k < 0 || k >= int64_t(friendlyDistances.size())) return H3_REFUSED;
             const uint16_t cost = uint16_t(v.cost + extra);
             if (cost < friendlyDistances[size_t(k)]) friendlyDistances[size_t(k)] = cost;
         }
@@ -195,12 +233,15 @@ std::optional<int32_t> MarkDestinations(DestinationWorld& w, SearchArray& s, int
 std::optional<int32_t> FindAllDestinations(DestinationWorld& w, SearchArray& s, int hero,
                                            std::vector<HeroDestination>& destinations, int32_t maxDistance,
                                            bool hiringHero, bool allowSpells, bool exploreMode) {
+    // Inlined here: advManager::getCell GOG 0x412bd0 (Cells::AdvCell)
+    // Inlined here: getMapExtra GOG 0x4f79b0 (Cells::Seen: the cell's vision bits)
     map::NewMapGame& g = *w.game;
     const Cells c{w};
     const int32_t levels = int32_t(g.map.map.body.underground) + 1;
     std::vector<uint16_t> friendly(size_t(int64_t(levels) * c.W() * c.H()), 0xffff);
+    // not ported: checkDoMain GOG 0x5242d0 - the UI pump (window messages, sound polling), no game state
     const std::optional<int32_t> danger = MarkDestinations(w, s, hero, maxDistance, friendly, allowSpells ? 4 : 5);
-    if (!danger) return std::nullopt;
+    if (!danger) return H3_REFUSED;
     HeroState& h = g.heroes[size_t(hero)];
     bool protecting = false;
     const int32_t townId = TownIdAt(g, h.x, h.y, h.z);
@@ -213,24 +254,27 @@ std::optional<int32_t> FindAllDestinations(DestinationWorld& w, SearchArray& s, 
     const uint32_t here = MakePoint(h.x, h.y, h.z);
     for (size_t j = s.fresh.size(); j-- != 0;) {
         const uint32_t index = s.fresh[j];
-        if (index >= s.cells.size()) return std::nullopt;
+        if (index >= s.cells.size()) return H3_REFUSED;
         const PathCell& cell = s.cells[index];
         if (!allowSpells && cell.cost < cell.order) continue;
         const map::MapCell* mc = c.AdvCell(cell.pos);
-        if (!mc) return std::nullopt;
+        if (!mc) return H3_REFUSED;
         if (!(mc->flags & kEntrance)) {
             const std::optional<bool> seen = c.Seen(cell.pos);
-            if (!seen) return std::nullopt;
+            if (!seen) return H3_REFUSED;
             if (*seen || currentTowns == 0) continue;
         }
         if (!IsInPatrolRadius(h, cell.pos)) continue;
+        // host: animateBottomView - TAdventureMapWindow::animateBottomView GOG 0x402b90 (0), then checkDoMain
+        if (w.animateBottomView) w.animateBottomView();
         HeroDestination d;
         if (protecting) {
             if (mc->objectType != kHeroObject) continue;
             const HeroState* other = HeroById(g, int32_t(mc->setup));
-            if (!other) return std::nullopt;
+            if (!other) return H3_REFUSED;
             if (other->owner >= 0 && h.owner >= 0) {
-                if (other->owner >= map::kPlayerCount || h.owner >= map::kPlayerCount) return std::nullopt;
+                // [owner + game + 0x1f879] for both (GOG 0x42efbd..0x42efdb), unchecked: an owner of 8..127 reads
+                // mapInfo's bytes after the 8 teams (DI-Q8-6, BT-Q8-8).
                 if (g.map.header.U8(0x0d + size_t(other->owner)) == g.map.header.U8(0x0d + size_t(h.owner))) continue;
             }
             if (int32_t(cell.cost) > h.movement) continue;
@@ -238,20 +282,20 @@ std::optional<int32_t> FindAllDestinations(DestinationWorld& w, SearchArray& s, 
         }
         d.point = cell.pos;
         if (SamePoint(d.point, here)) continue;
-        if (mc->objectType < 0 || mc->objectType >= kAiObjectTypeCount) return std::nullopt;
+        if (mc->objectType < 0 || mc->objectType >= kAiObjectTypeCount) return H3_REFUSED;
         if ((*w.oneUseEvents)[size_t(mc->objectType)]) {
             const int64_t k = c.Flat(d.point);
-            if (k < 0 || k >= int64_t(friendly.size())) return std::nullopt;
+            if (k < 0 || k >= int64_t(friendly.size())) return H3_REFUSED;
             if (int32_t(cell.cost) > int32_t(friendly[size_t(k)])) continue;
         }
         d.moveCost = hiringHero ? 10000 : cell.order;
         const std::optional<bool> seen = c.Seen(d.point);
-        if (!seen) return std::nullopt;
+        if (!seen) return H3_REFUSED;
         if (!*seen && currentTowns > 0) {
             d.value = exploreMode ? 100000 : 100;
         } else {
             const std::optional<int32_t> v = AiValueOfEvent(h, d.point, d.moveCost, *w.events);
-            if (!v) return std::nullopt;
+            if (!v) return H3_REFUSED;
             d.value = *v;
             if (d.value <= 0 && (d.value != 0 || *danger >= 0)) continue;
         }
@@ -259,31 +303,32 @@ std::optional<int32_t> FindAllDestinations(DestinationWorld& w, SearchArray& s, 
     }
     if (protecting) return danger;
     // checkHolyGrail.
-    if (h.owner < 0 || h.owner >= map::kPlayerCount) return std::nullopt;
+    if (h.owner < 0 || h.owner >= map::kPlayerCount) return H3_REFUSED;
     const uint32_t guess = w.events->players[size_t(h.owner)].puzzleGuess;
     if (Sx10(guess) < 0) return danger;
     HeroDestination d;
     d.point = guess & kPointMask;
     const PathCell* gc = Cells::Record(s, c, d.point);
-    if (!gc) return std::nullopt;
+    if (!gc) return H3_REFUSED;
     if (!(gc->flags & kCellReached)) return danger;
+    // Inlined here: NewfullMap::zCell GOG 0x408770 (Cells::MapCell)
     const map::MapCell* mc = c.MapCell(d.point);
-    if (!mc) return std::nullopt;
+    if (!mc) return H3_REFUSED;
     if (mc->objectType == kHeroObject && (mc->flags & kEntrance) && int32_t(mc->setup) != h.id) return danger;
     if (!IsInPatrolRadius(h, d.point)) return danger;
     d.moveCost = gc->cost;
     const int64_t k = c.Flat(d.point);
-    if (k < 0 || k >= int64_t(friendly.size())) return std::nullopt;
+    if (k < 0 || k >= int64_t(friendly.size())) return H3_REFUSED;
     if (d.moveCost > int32_t(friendly[size_t(k)])) return danger;
     if (int8_t(g.map.header.U8(0x30)) == kVictoryBuildGrail) {
         d.value = kGrailVictoryValue;
     } else {
         const std::optional<int32_t> v = AiValueOfArtifactForPlayer({kGrail, -1}, h.owner, *w.artifacts);
-        if (!v) return std::nullopt;
+        if (!v) return H3_REFUSED;
         d.value = *v;
     }
     const std::optional<int32_t> mobility = game::CalcMaxMovement(h, *w.tables, *w.heroWorld);
-    if (!mobility) return std::nullopt;
+    if (!mobility) return H3_REFUSED;
     const int32_t reach = Add(*mobility, h.movement);
     if (d.moveCost < reach) d.moveCost = reach;
     if (d.value > 0) destinations.push_back(d);
@@ -307,8 +352,12 @@ int ReplaceRecruit(map::NewMapGame& g, int32_t player, int32_t slot, HireWorld& 
     rw.tutorial = g.tutorial;
     rw.day = g.date.week;
     const game::HeroWorld hw = map::HeroWorldOf(g, w.buy->own->rus);
+    const auto& own = *w.buy->own;
+    const int32_t invited = mod::HdInvitedRecruit(player, own.localGamePos ? own.localGamePos() : own.localPlayer);
     const std::optional<int32_t> id =
-        map::GetNewHeroId(player, otherClass, false, map::kHeroClassCount, g.heroes, g.map.scenario, rw, t, hw, g.rng);
+        invited != mod::HdInviteState::kNobody
+            ? std::optional<int32_t>(invited)
+            : map::GetNewHeroId(player, otherClass, false, map::kHeroClassCount, g.heroes, g.map.scenario, rw, t, hw, g.rng);
     if (!id) return kNotReproduced;
     recruits[size_t(slot)] = *id;
     if (*id == -1) return 0;
@@ -322,12 +371,17 @@ int ReplaceRecruit(map::NewMapGame& g, int32_t player, int32_t slot, HireWorld& 
 }
 
 int TownHire(map::NewMapGame& g, int32_t town, int32_t hero, int32_t player, HireWorld& w) {
+    const game::Doing doing(game::Did::kHireHero, hero, town);
     if (town < 0 || size_t(town) >= g.towns.size() || player < 0 || player >= map::kPlayerCount) return kNotReproduced;
-    HeroState* h = HeroById(g, hero);
-    if (!h) return kNotReproduced;
+    // The record's own id (newHero->m_id, +0x1a) is all town::hire reads of the record. ADV-F11a: a recruit id past the
+    // 156 records (a hacked save's tavern slot) reads it over the game's tail (map::HeroRecordI32; 156: the
+    // availability bytes); -1 is getHero's NULL.
+    const HeroState* h = HeroById(g, hero);
+    const std::optional<int32_t> recordId = h ? std::optional<int32_t>(h->id) : map::HeroRecordI32(g, hero, 0x1a);
+    if (!recordId) return kNotReproduced;
     map::PlayerState& p = g.players[size_t(player)];
     int32_t slot = 0;
-    while (slot < model::kTavernHeroSlots && p.tavernHeroes[size_t(slot)] != h->id) ++slot;
+    while (slot < model::kTavernHeroSlots && p.tavernHeroes[size_t(slot)] != *recordId) ++slot;
     p.resources[kGold] = Sub(p.resources[kGold], w.heroGoldCost);
     const TownState& t = g.towns[size_t(town)];
     OwnershipContext& oc = *w.buy->own;
@@ -344,8 +398,8 @@ int TownHire(map::NewMapGame& g, int32_t town, int32_t hero, int32_t player, Hir
     // Inlined here: town::placeInMap GOG 0x5c13b0 and hero::placeInMap GOG 0x4d7900 as PlaceHeroInPlay does them (the
     // placement's context is kept for town::giveSpells). The hero placed is the record's own id (newHero->m_id), not
     // the record: a hacked record's -1 is getHero's NULL (the original faults), another id places that hero.
-    if (h->id < 0 || size_t(h->id) >= g.heroes.size()) return kNotReproduced;
-    const int r = map::PlaceHero(h->id, player, MakePoint(t.x, t.y, t.z), true, hp);
+    if (*recordId < 0 || size_t(*recordId) >= g.heroes.size()) return kNotReproduced;
+    const int r = map::PlaceHero(*recordId, player, MakePoint(t.x, t.y, t.z), true, hp);
     for (const map::ShowHeroRecord& sr : records) {  // game::recordShowHero during play
         map::PlayRecord pr;
         pr.kind = map::PlayRecord::kShowHero;
@@ -353,11 +407,13 @@ int TownHire(map::NewMapGame& g, int32_t town, int32_t hero, int32_t player, Hir
         g.playRecords.push_back(pr);
     }
     if (r != 0) return kNotReproduced;
+    game::HeroLooks(g.heroes[size_t(*recordId)]);
     if (map::GiveTownSpells(t, -1, hp) != 0) return kNotReproduced;
     return ReplaceRecruit(g, player, slot, w);
 }
 
 int MapHire(map::NewMapGame& g, int32_t hero, int32_t player, uint32_t point, HireWorld& w) {
+    const game::Doing doing(game::Did::kHireHero, hero);
     if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     HeroState* h = HeroById(g, hero);
     if (!h) return kNotReproduced;
@@ -371,6 +427,7 @@ int MapHire(map::NewMapGame& g, int32_t hero, int32_t player, uint32_t point, Hi
 }
 
 std::optional<int32_t> ValueOfHiring(map::NewMapGame& g, int32_t town, int32_t candidate, SearchArray& s, HireWorld& w) {
+    // Inlined here: advManager::getCell GOG 0x412bd0 (Cells::AdvCell)
     TownState& t = g.towns[size_t(town)];
     const int32_t playerId = t.owner;
     if (playerId < 0 || playerId >= map::kPlayerCount) return std::nullopt;
@@ -386,6 +443,7 @@ std::optional<int32_t> ValueOfHiring(map::NewMapGame& g, int32_t town, int32_t c
     std::optional<AiArmy> townArmy = TownArmy(g, t);
     if (!townArmy) return std::nullopt;
     AiCreatureSwapper purchaser;
+    // Inlined here: type_AI_creature_purchaser::set GOG 0x42d1b0 (the town constructor's set, AiPurchaserForTown)
     if (!AiPurchaserForTown(purchaser, playerId, int8_t(t.type), t.recruits, *tables.constants)) return std::nullopt;
     cand->aiExperienceEffectiveness = 0;
     cand->owner = int8_t(playerId);
@@ -394,7 +452,7 @@ std::optional<int32_t> ValueOfHiring(map::NewMapGame& g, int32_t town, int32_t c
     std::copy(t.recruits, t.recruits + kAiTownCreatureLevels, population);
     player.resources[kGold] = Sub(player.resources[kGold], w.heroGoldCost);
     std::optional<bool> aa = game::WearsArtifact(*cand, kAngelicAlliance, tables);
-    if (!*aa) aa = HasGivenArtifact(g, playerId, kAngelicAlliance, tables);
+    if (aa && !*aa) aa = HasGivenArtifact(g, playerId, kAngelicAlliance, tables);
     auto restore = [&] {
         cand->owner = -1;
         for (int i = 0; i < kAiArmySlots; ++i) {
@@ -491,6 +549,7 @@ std::optional<int32_t> ValueOfHiring(map::NewMapGame& g, int32_t town, int32_t c
 int ConsiderHiring(map::NewMapGame& g, int32_t playerId, int32_t candidate, HireWorld& w) {
     if (playerId < 0 || playerId >= map::kPlayerCount) return kNotReproduced;
     map::PlayerState& player = g.players[size_t(playerId)];
+    // Inlined here: game::getHero GOG 0x4317d0 (HeroById)
     const HeroState* cand = HeroById(g, candidate);
     if (!cand) return kNotReproduced;
     const game::HeroTables& tables = *w.buy->own->tables;
@@ -506,6 +565,7 @@ int ConsiderHiring(map::NewMapGame& g, int32_t playerId, int32_t candidate, Hire
         for (int r = 0; r < kAiResourceCount; ++r)
             total = Ftol(double(cr.cost[r]) * player.aiResourceValue[size_t(r)] * troops + double(total));
     }
+    // Inlined here: searchArray::searchArray GOG 0x4b1370 (SearchArray)
     SearchArray search;
     int32_t bestValue = Ftol(double(player.heroCount) * player.aiResourceValue[kGold] * double(w.heroGoldCost));
     if (bestValue > total && player.resources[kGold] < player.heroCount * w.heroGoldCost) return 0;
@@ -559,12 +619,20 @@ int HireHeroes(map::NewMapGame& g, int32_t team, HireWorld& w) {
     const map::PlayerState& player = g.players[size_t(team)];
     if (player.heroCount >= kMaxHeroesPerPlayer) return 0;
     if (player.resources[kGold] < w.heroGoldCost) return 0;
-    if (g.difficulty < 0 || g.difficulty > 4) return kNotReproduced;
-    if (player.heroCount >= kHeroLimits[g.difficulty]) return 0;
+    const std::optional<int32_t> heroLimit = LimitAt(kHeroLimits, kHeroLimitsVa, g.difficulty, w);
+    if (!heroLimit) return kNotReproduced;
+    if (player.heroCount >= *heroLimit) return 0;
+    // Inlined here: game::isHuman GOG 0x4ce940 (PlayerState::human)
+    // Inlined here: game::getHero GOG 0x4317d0 (aiGetValueOfArtifact's loop over the player's heroes:
+    // AiValueOfArtifactForPlayer)
     int32_t globalHeroes = 0;
     for (int p = 0; p < map::kPlayerCount; ++p)
         if (!g.isDead[size_t(p)] && !g.players[size_t(p)].human) globalHeroes += g.players[size_t(p)].heroCount;
-    if (player.heroCount > 0 && globalHeroes >= kGlobalLimits[g.difficulty]) return 0;
+    if (player.heroCount > 0) {
+        const std::optional<int32_t> globalLimit = LimitAt(kGlobalLimits, kGlobalLimitsVa, g.difficulty, w);
+        if (!globalLimit) return kNotReproduced;
+        if (globalHeroes >= *globalLimit) return 0;
+    }
     const int32_t firstId = player.tavernHeroes[0], secondId = player.tavernHeroes[1];
     const HeroState* first = nullptr;
     const HeroState* second = nullptr;

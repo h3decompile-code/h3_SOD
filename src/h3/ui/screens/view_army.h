@@ -14,6 +14,7 @@
 // The hover latch g_lastViewArmyHoverId 0x68c660 outlives the window (ScreenWorld::viewArmyHover).
 #include <array>
 #include <string>
+#include <utility>
 
 #include "h3/combat/battle.h"
 #include "h3/combat/morale_luck.h"
@@ -78,14 +79,21 @@ private:
     void CreateOk();
     void CreateUpgrade();
     void CreateDismiss();
-    void CreateAbility(const char* text);
+    void CreateAbility(const char* text, bool rus = false);
     void CreateRollover();
     void AddAll();
+    void SodSpExplain(int id);  // SoD_SP: a left click on the morale or the luck
     // convertID2HelpID GOG 0x5f46c0.
     static int HelpId(int id);
     // g_viewArmyHelp[helpId] (Help.txt's "View Army" block; 15 reads past the table: minename.txt's lines 0 and 1).
     const char* Help(int helpId, bool rclick) const;
 };
+
+// HD.SoD's HiHook on viewArmy 0x4c6910 (HD_SOD 0x0103be50, no setting), before it: an army of the town's visiting or
+// garrison hero shown without him gets him; a hero's stack can be dismissed only when he is the local player's and has
+// another. No hero: nothing changes.
+void HdViewArmyArguments(const std::vector<game::HeroState>& heroes, const town::ArmyRef& group, const game::TownState* town,
+                         int localPlayer, const game::HeroState*& hero, bool& showDismiss);
 
 // game::viewArmy GOG 0x4c6c50 (group, iarmy, hero, town, x, y, showDismiss, isQuickView): the upgrade the window
 // offers (h3/town/upgrade.h ViewArmyUpgrade), the Angelic Alliance of the town's owner, else of the hero's owner (or
@@ -102,5 +110,8 @@ void ViewCreature(ScreenWorld& world, int creature, int x, int y, bool showOk, b
 // casts the stack's spell: initiateSpell(faerieDragonSpell, 1), and a pending move (nextAction 1) becomes a cast 10).
 bool ViewBattleArmy(ScreenWorld& world, const combat::Battle& b, combat::StackRef stack, int refX, int refY,
                     bool quickView, const combat::CombatContext& c, const combat::LuckMoraleWorld& towns);
+// The window's place, from the corner of the centred 800x600; on a larger screen it goes as far as the screen
+// reaches (HD_SOD 0x010393e0).
+std::pair<int, int> BattleArmyPlace(int refX, int refY);
 
 }  // namespace h3::ui::screens

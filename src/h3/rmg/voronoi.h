@@ -42,7 +42,7 @@ struct HalfEdge {
 
 class Voronoi {
 public:
-    // The bounding square (-200,-200)..(400,400) split by a diagonal.
+    // TRmgVoronoi::TRmgVoronoi GOG 0x5fd010: the bounding square (-200,-200)..(400,400) split by a diagonal.
     Voronoi();
     HalfEdge* CreateEdge(Point first, Zone* firstZone, Point second, Zone* secondZone);
     HalfEdge* ConnectEdges(HalfEdge* first, HalfEdge* second);

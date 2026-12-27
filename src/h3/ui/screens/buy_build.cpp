@@ -37,22 +37,23 @@ BuyBuildWindow::BuyBuildWindow(ScreenWorld& w, int x, int y, int building)
     Ui& u = *w.ui;
     const game::TownState& t = w.Town();
     const char* name = BuildingName(w.db->texts, t.type, buildingId);
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 1, "TPuBuild.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 1, "TPuBuild.pcx", kPictureBorder));
     Own(std::make_unique<IconWidget>(u, 124, 49, 150, 70, 2, kBuildingPictures[t.type % 9], buildingId, 0, false, 0,
                                      IconWidget::kPlain));
     w.G(Fmt(w.General(kTextBuild), name));
-    Own(std::make_unique<TextWidget>(u, 0, 20, width, 30, w.gText.c_str(), "bigfont.fnt", 7, 3, 1, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 0, 20, width, 30, w.gText.c_str(), "bigfont.fnt", 7, 3, 1, 0, kTextKind));
     const std::string info = BuildingInfo(w, t, buildingId, false, false);
-    Own(std::make_unique<TextWidget>(u, 32, 134, 332, 70, info.c_str(), "medfont.fnt", 1, 4, 5, 0, 8));
-    rolloverText = Own(std::make_unique<TextWidget>(u, 32, 215, 332, 70, "", "smalfont.fnt", 1, kRollover, 5, 0, 8));
-    Own(std::make_unique<BitmapBorder>(u, 7, 494, 381, 19, kStatusBorder, "StatBar.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 7, 494, 381, 19, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, 8));
-    Own(std::make_unique<BitmapBorder>(u, 44, 445, 66, 32, 8, "Box64x30.pcx", 0x800));
-    Own(std::make_unique<Button>(u, 45, 446, 64, 30, kBuy, "iBUY30.def", 0, 1, true, 28, 2));
-    Own(std::make_unique<BitmapBorder>(u, 289, 445, 66, 32, 9, "Box64x30.pcx", 0x800));
-    Own(std::make_unique<Button>(u, 290, 446, 64, 30, kCancel, "iCancel.def", 0, 1, true, 1, 2));
+    Own(std::make_unique<TextWidget>(u, 32, 134, 332, 70, info.c_str(), "medfont.fnt", 1, 4, 5, 0, kTextKind));
+    rolloverText = Own(std::make_unique<TextWidget>(u, 32, 215, 332, 70, "", "smalfont.fnt", 1, kRollover, 5, 0, kTextKind));
+    Own(std::make_unique<BitmapBorder>(u, 7, 494, 381, 19, kStatusBorder, "StatBar.pcx", kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, 7, 494, 381, 19, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, kTextKind));
+    Own(std::make_unique<BitmapBorder>(u, 44, 445, 66, 32, 8, "Box64x30.pcx", kPictureBorder));
+    Own(std::make_unique<Button>(u, 45, 446, 64, 30, kBuy, "iBUY30.def", 0, 1, true, 28, kButtonStyle));
+    Own(std::make_unique<BitmapBorder>(u, 289, 445, 66, 32, 9, "Box64x30.pcx", kPictureBorder));
+    Own(std::make_unique<Button>(u, 290, 446, 64, 30, kCancel, "iCancel.def", 0, 1, true, 1, kButtonStyle));
     for (Widget* wd : widgets) AddWidget(wd, -1);
-    if ((w.remoteOn && !w.LocalHuman(w.currentPlayer)) || t.owner != w.NetLocalPlayer()) GetWidget(kBuy)->Enable(false);
+    if ((w.remoteOn && !w.LocalHuman(w.currentPlayer)) || t.owner != w.NetLocalPlayer() || w.lookOnly)
+        GetWidget(kBuy)->Enable(false);
     SetPrerequisiteText(t, buildingId);
 }
 
@@ -112,7 +113,7 @@ void BuyBuildWindow::SetPrerequisiteText(const game::TownState& t, int building)
             return;
         }
     }
-    // town::canBuildDock GOG 0x5bf4e0 on the viewed town: a boat site.
+    // Inlined here: town::canBuildDock GOG 0x5bf4e0 on the viewed town (boatX != the no-dock value).
     if (building == kDock && world.Town().boatX == game::kNoDock) {
         rolloverText->SetText(HallInfo(world, kTextNoDock));
         return;
@@ -163,6 +164,7 @@ int BuyBuildWindow::WindowHandler(Message& msg) {
 // townManager::buyBuild GOG 0x5d5f30. TBuyBuildWindow::~TBuyBuildWindow GOG 0x5d5b70 at the end (the widgets the
 // window owns).
 int RunBuyBuild(ScreenWorld& w, int building, bool infoOnly, bool quickView) {
+    const ScreenWorld::OwnRefusals own(w);
     static const int kX[7][7] = {{164, 0, 0, 0, 0, 0, 0},       {124, 204, 0, 0, 0, 0, 0},
                                  {84, 164, 244, 0, 0, 0, 0},     {44, 124, 204, 284, 0, 0, 0},
                                  {84, 164, 244, 124, 204, 0, 0}, {84, 164, 244, 84, 164, 244, 0},
@@ -186,6 +188,7 @@ int RunBuyBuild(ScreenWorld& w, int building, bool infoOnly, bool quickView) {
         msg.id = kMsgWidget;
         msg.codeX = kCmdSetPlayerColors;
         msg.codeY = 1;
+        // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (the screen world's localPlayer)
         msg.extra = w.localPlayer;
         window.BroadcastMessage(msg);
         res::Def* icon = u.GetSprite("Resource.def");
@@ -196,7 +199,7 @@ int RunBuyBuild(ScreenWorld& w, int building, bool infoOnly, bool quickView) {
             const std::string amount = std::to_string(cost->amounts[size_t(i)]);
             w.G(amount);
             TextWidget* text = window.Own(
-                std::make_unique<TextWidget>(u, x, y + 40, 68, 20, amount.c_str(), "smalfont.fnt", 1, -1, 1, 0, 8));
+                std::make_unique<TextWidget>(u, x, y + 40, 68, 20, amount.c_str(), "smalfont.fnt", 1, -1, 1, 0, kTextKind));
             window.AddWidget(text, -1);
             IconWidget* ic = window.Own(std::make_unique<IconWidget>(u, x + 18, y, iconWidth, 32, -1, "Resource.def",
                                                                      cost->types[size_t(i)], 0, false, 0,

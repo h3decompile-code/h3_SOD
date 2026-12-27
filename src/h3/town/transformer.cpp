@@ -33,6 +33,7 @@ void MoveAll(ArmyRef source, ArmyRef dest) {
         if (source.types[i] == -1) continue;
         const int destIndex = dest.types[i] != -1 ? -1 : i;
         game::AddStack(dest.types, dest.counts, source.types[i], source.counts[i], destIndex);
+        // Inlined here: armyGroup::dismiss GOG 0x44ab60 (the source slot: type -1, count 0).
         source.types[i] = -1;
         source.counts[i] = 0;
     }
@@ -56,6 +57,10 @@ std::optional<ArmyRef> TransformerArmy(map::NewMapGame& g, game::TownState& t, b
 }
 
 void TransformerClick(Transformer& t, int32_t side, int32_t slot, bool rightClick) {
+    // ui only: TQuickTownWindow::quickWindowWait GOG 0x530d30 - the right click's creature window, the skeleton
+    // window's (ui::screens::SkeletonWindow) after this returns.
+    // ui only: the inlined updateButtons' armyGroup::hasCreatures GOG 0x4496a0 (the all-creatures button) is
+    // ui::screens::SkeletonWindow::UpdateButtons, called by the window after this.
     const int32_t type = t.Side(side).types[slot];
     if (rightClick || (slot == t.selectedIndex && side == t.selectedGroup)) return;  // the creature's window
     if (t.selectedGroup < 0) {
@@ -66,6 +71,7 @@ void TransformerClick(Transformer& t, int32_t side, int32_t slot, bool rightClic
     ArmyRef s = t.Side(side), sel = t.Side(t.selectedGroup);
     if (type == sel.types[t.selectedIndex]) {
         game::AddStack(s.types, s.counts, type, sel.counts[t.selectedIndex], slot);
+        // Inlined here: armyGroup::dismiss GOG 0x44ab60 (the selected slot: type -1, count 0).
         sel.types[t.selectedIndex] = -1;
         sel.counts[t.selectedIndex] = 0;
     } else {
@@ -79,7 +85,10 @@ void TransformerClick(Transformer& t, int32_t side, int32_t slot, bool rightClic
     t.selectedIndex = -1;
 }
 
-void TransformerAll(Transformer& t) { MoveAll(t.Side(0), t.Side(1)); }
+void TransformerAll(Transformer& t) {
+    // ui only: the inlined updateButtons' armyGroup::hasCreatures GOG 0x4496a0 is SkeletonWindow::UpdateButtons.
+    MoveAll(t.Side(0), t.Side(1));
+}
 
 void TransformerExit(Transformer& t) { MoveAll(t.Side(1), t.Side(0)); }
 
@@ -95,6 +104,7 @@ std::optional<int32_t> DeathCreatureAt(const game::HeroTables* tables, int32_t t
 }
 
 bool TransformerSacrifice(Transformer& t, const game::HeroTables* tables) {
+    // ui only: the inlined updateButtons' armyGroup::hasCreatures GOG 0x4496a0 is SkeletonWindow::UpdateButtons.
     std::array<int32_t, game::kArmySlotCount> death{};
     for (size_t i = 0; i < t.types.size(); ++i) {
         if (t.types[i] == -1) continue;

@@ -21,15 +21,22 @@ namespace h3::ui::menu {
 // The rows of each high score table (m_highScores[2][11]).
 constexpr int kHighScoreRows = 11;
 
+// The tables (0 the campaigns', 1 the scenarios') and HighScoreRec's alignment gaps.
+constexpr size_t kHighScoreTables = 2, kHighScorePad52Bytes = 2, kHighScorePad61Bytes = 3;
+
 // highScoreManager::HighScoreRec (0x64).
 struct HighScoreRow {
     std::array<char, 41> name{};  // +0x00
     std::array<char, 41> land{};  // +0x29
+    std::array<uint8_t, kHighScorePad52Bytes> pad52{};  // +0x52: alignment, kept as HiScore.dat had it (the file is read and written raw)
     int32_t score = 0;            // +0x54
     int32_t days = 0;             // +0x58
     int32_t difficulty = 0;       // +0x5c
     uint8_t cheated = 0;          // +0x60
+    std::array<uint8_t, kHighScorePad61Bytes> pad61{};  // +0x61: alignment, kept likewise
 };
+constexpr size_t kHighScoreRowBytes = 0x64;
+constexpr size_t kHighScoreFileBytes = kHighScoreTables * kHighScoreRows * kHighScoreRowBytes;  // sizeof m_highScores
 
 // highScoreManager (g_highScoreManager 0x6993cc): m_highScores[2][11] at +0x38 (0 the campaigns', 1 the scenarios'),
 // m_highScoreType +0x8d0; g_highScoreRanks 0x67f1f4: the row added last in each table (highlighted), -1 none.
@@ -38,6 +45,11 @@ struct HighScoreState {
     int32_t type = 1;
     std::array<int, 2> ranks{-1, -1};
 };
+
+// m_highScores as bytes: highScoreManager::open 0x4e90a0 reads DATA\HiScore.dat straight into the array (a short file
+// leaves the rest as it was), writeHighScores writes the whole array (padding bytes included).
+void HighScoresFromBytes(const uint8_t* bytes, size_t size, HighScoreState& state);
+std::array<uint8_t, kHighScoreFileBytes> HighScoresToBytes(const HighScoreState& state);
 
 struct HighScoreWorld {
     MenuWorld* menu = nullptr;

@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "h3/core/crt.h"
+#include "h3/core/refusal.h"
 #include "h3/game/hero_level.h"
 #include "h3/mod/options.h"
 
@@ -173,8 +174,47 @@ bool FitsSlot(const HeroState& h, int artifact, int slot, const HeroTables& t) {
 
 }  // namespace
 
-// hero::equipArtifact(art, slot): slot -1 takes the first slot that fits.
+namespace {
+struct LookEntry {
+    const HeroLook* owner;
+    std::function<void(const HeroState&)> look;
+};
+std::vector<LookEntry>& Looks() {
+    static std::vector<LookEntry> looks;
+    return looks;
+}
+constexpr int kScouting = content::Raw(content::SecondarySkill::Scouting);
+constexpr int32_t kSpeculum = content::Raw(content::ArtifactId::Speculum);
+constexpr int32_t kSpyglass = content::Raw(content::ArtifactId::Spyglass);
+}  // namespace
+
+HeroLook::HeroLook(std::function<void(const HeroState&)> look) { Looks().push_back({this, std::move(look)}); }
+HeroLook::~HeroLook() {
+    std::vector<LookEntry>& all = Looks();
+    all.erase(std::remove_if(all.begin(), all.end(), [this](const LookEntry& e) { return e.owner == this; }), all.end());
+}
+
+void HeroLooks(const HeroState& h) {
+    constexpr int kSideLimit = 0x100, kLevelLimit = 3;  // as unsigned words
+    if (!mod::HdMapRules() || Looks().empty() || h.owner < 0 || h.owner >= kPlayerCount) return;
+    if (uint16_t(h.x) >= kSideLimit || uint16_t(h.y) >= kSideLimit || uint16_t(h.z) >= kLevelLimit) return;
+    Looks().back().look(h);
+}
+
+void LookThrough(const HeroState& h, int32_t artifact) {
+    if (artifact == kSpeculum || artifact == kSpyglass) HeroLooks(h);
+}
+
+static bool PutOnArtifact(HeroState& h, const HeroArtifact& art, int slot, const HeroTables& t, const HeroWorld& w);
+
 bool EquipArtifact(HeroState& h, const HeroArtifact& art, int slot, const HeroTables& t, const HeroWorld& w) {
+    const bool worn = PutOnArtifact(h, art, slot, t, w);
+    if (worn) LookThrough(h, art.id);
+    return worn;
+}
+
+// hero::equipArtifact(art, slot): slot -1 takes the first slot that fits.
+static bool PutOnArtifact(HeroState& h, const HeroArtifact& art, int slot, const HeroTables& t, const HeroWorld& w) {
     if (slot == -1) {
         for (slot = 0; slot < kArtifactSlotCount; ++slot)
             if (CanPlaceArtifact(h, art.id, slot, t, w)) break;
@@ -182,7 +222,11 @@ bool EquipArtifact(HeroState& h, const HeroArtifact& art, int slot, const HeroTa
     } else if (!CanPlaceArtifact(h, art.id, slot, t, w)) {
         return false;
     }
-    h.bodyArtifacts[slot] = art;
+    // SoD_SP (LoHook 0x4e2ccb, handler 0x10015660): the head (0) and slot 3 keep their second dword (only the id).
+    if (mod::SodSpArtifactSlotKeepsExtra(slot, h.bodyArtifacts[slot].extra, art.extra))
+        h.bodyArtifacts[slot].id = art.id;
+    else
+        h.bodyArtifacts[slot] = art;
     if (art.id == kTitansThunder && h.bodyArtifacts[kSpellbookSlot].id == -1)  // Titan's Thunder brings a spellbook
         EquipArtifact(h, HeroArtifact{kSpellbook, -1}, kSpellbookSlot, t, w);
     const ArtifactInfo& info = Art(t, art.id);
@@ -253,6 +297,79 @@ void HeroFromBytes(const uint8_t* in, HeroState& h) {
 }
 
 namespace {
+struct HeroByteRef {
+    size_t hero;
+    uint32_t at;
+};
+std::optional<HeroByteRef> HeroByteAt(const std::vector<HeroState>& heroes, const HeroState& h, int64_t off) {
+    const int64_t base = int64_t(&h - heroes.data());
+    if (base < 0 || size_t(base) >= heroes.size()) return std::nullopt;
+    const int64_t size = int64_t(kHeroStateSize);
+    const int64_t total = base * size + off;
+    if (total < 0 || total >= int64_t(heroes.size()) * size) return std::nullopt;
+    const HeroByteRef r{size_t(total / size), uint32_t(total % size)};
+    constexpr uint32_t kBiographyBytes = 16;  // VC6 std::string
+    if (r.at >= kHeroBiographyOffset && r.at < kHeroBiographyOffset + kBiographyBytes) return std::nullopt;
+    return r;
+}
+}  // namespace
+
+std::optional<uint8_t> HeroRecordByte(const std::vector<HeroState>& heroes, const HeroState& h, int64_t off) {
+    const std::optional<HeroByteRef> r = HeroByteAt(heroes, h, off);
+    if (!r) return std::nullopt;
+    std::array<uint8_t, kHeroStateSize> raw{};
+    HeroToBytes(heroes[r->hero], raw.data());
+    return raw[r->at];
+}
+
+bool SetHeroRecordByte(std::vector<HeroState>& heroes, const HeroState& h, int64_t off, uint8_t v) {
+    const std::optional<HeroByteRef> r = HeroByteAt(heroes, h, off);
+    if (!r) return false;
+    std::array<uint8_t, kHeroStateSize> raw{};
+    HeroToBytes(heroes[r->hero], raw.data());
+    raw[r->at] = v;
+    HeroFromBytes(raw.data(), heroes[r->hero]);
+    return true;
+}
+
+bool GiveSecondarySkillRaw(std::vector<HeroState>& heroes, const HeroState& h, int32_t skill, int32_t levels) {
+    constexpr int64_t kLevels = 0xc9, kOrder = 0xe5, kCount = 0x101;
+    constexpr int kCountBytes = int(sizeof(int32_t)), kByteBits = 8;
+    constexpr int8_t kTopLevel = 3;  // expert
+    const int64_t at = kLevels + skill;
+    const auto count = [&]() -> std::optional<int32_t> {
+        uint32_t v = 0;
+        for (int k = 0; k < kCountBytes; ++k) {
+            const std::optional<uint8_t> b = HeroRecordByte(heroes, h, kCount + k);
+            if (!b) return std::nullopt;
+            v |= uint32_t(*b) << (kByteBits * k);
+        }
+        return int32_t(v);
+    };
+    const std::optional<uint8_t> level = HeroRecordByte(heroes, h, at);
+    if (!level) return false;
+    if (int8_t(*level) > 0) {
+        if (!SetHeroRecordByte(heroes, h, at, uint8_t(*level + uint8_t(levels)))) return false;
+    } else {
+        const std::optional<int32_t> n = count();
+        if (!n) return false;
+        if (*n < kMaxSecondarySkills) {
+            if (!SetHeroRecordByte(heroes, h, at, uint8_t(levels))) return false;
+            const std::optional<uint8_t> low = HeroRecordByte(heroes, h, kCount);
+            if (!low || !SetHeroRecordByte(heroes, h, kOrder + skill, uint8_t(*low + 1))) return false;
+            const std::optional<int32_t> n2 = count();
+            if (!n2) return false;
+            for (int k = 0; k < kCountBytes; ++k)
+                if (!SetHeroRecordByte(heroes, h, kCount + k, uint8_t(uint32_t(*n2 + 1) >> (kByteBits * k)))) return false;
+        }
+    }
+    const std::optional<uint8_t> now = HeroRecordByte(heroes, h, at);
+    if (!now) return false;
+    if (int8_t(*now) > kTopLevel && !SetHeroRecordByte(heroes, h, at, uint8_t(kTopLevel))) return false;
+    return true;
+}
+
+namespace {
 
 // The bytes from +0x23 up to the first NUL before the biography; known = a NUL was found.
 std::string NameBytes(const HeroState& h, bool& known) {
@@ -319,6 +436,7 @@ int LearnSecondarySkill(HeroState& h, int skill, int increase) {
         ++h.secSkillCount;
     }
     if (level > kExpert) level = kExpert;
+    if (skill == kScouting && level > old) HeroLooks(h);
     return level - old;
 }
 
@@ -438,6 +556,44 @@ bool CanPlaceArtifact(const HeroState& h, int artifact, int slot, const HeroTabl
     }
 }
 
+namespace {
+constexpr int64_t kAvailableSpellsOffset = 0x430;  // hero::m_availableSpells
+
+// Whether the port models the scroll spell byte at +off: in the contiguous records when the hero is in them (not a
+// biography's std::string), else (a stand-alone hero) inside its own record but its biography.
+bool ScrollSpellByteModelled(const HeroState& h, const HeroTables& t, int64_t off) {
+    const bool inRecords = t.records && &h >= t.records->data() && &h < t.records->data() + t.records->size();
+    if (inRecords) return HeroRecordByte(*t.records, h, off).has_value();
+    if (off < 0 || off >= int64_t(kHeroStateSize)) return false;
+    return off < int64_t(kHeroBiographyOffset) || off >= int64_t(kHeroBiographyOffset + kHeroBiographySize);
+}
+
+// A scroll spell's byte at +off: through the contiguous records when the hero is in them, else (a stand-alone hero)
+// only inside its own record, as the original's write lands there (e.g. spell -1: +0x42f, learnedSpells[69]).
+bool SetScrollSpellByte(HeroState& h, const HeroTables& t, int64_t off) {
+    if (t.records && SetHeroRecordByte(*t.records, h, off, 1)) return true;
+    // Outside the contiguous records: the game object's byte there (m_heroes at kGameHeroes).
+    if (t.records && t.gameByte) {
+        const int64_t base = int64_t(&h - t.records->data());
+        if (base >= 0 && size_t(base) < t.records->size()) {
+            const int64_t size = int64_t(kHeroStateSize);
+            const int64_t at = base * size + off;
+            if (at < 0 || at >= int64_t(t.records->size()) * size) return t.gameByte(int64_t(kGameHeroes) + at, 1);
+        }
+    }
+    if (!ScrollSpellByteModelled(h, t, off)) return false;
+    std::array<uint8_t, kHeroStateSize> raw{};
+    HeroToBytes(h, raw.data());
+    raw[size_t(off)] = 1;
+    HeroFromBytes(raw.data(), h);
+    return true;
+}
+}  // namespace
+
+bool ScrollSpellModelled(const HeroState& h, const HeroTables& t, int32_t spell) {
+    return (spell >= 0 && spell < kHeroSpellCount) || ScrollSpellByteModelled(h, t, kAvailableSpellsOffset + spell);
+}
+
 void UpdateAvailableSpells(HeroState& h, const HeroTables& t) {
     std::memcpy(h.availableSpells, h.learnedSpells, sizeof h.availableSpells);
     auto grant = [&](int artifact) {
@@ -447,7 +603,12 @@ void UpdateAvailableSpells(HeroState& h, const HeroTables& t) {
     for (const HeroArtifact& a : h.bodyArtifacts) {
         if (a.id == -1) continue;
         if (a.id == kSpellScroll) {
-            h.availableSpells[a.extra] = 1;
+            // m_availableSpells[artifact.extra] = 1, unchecked: a hacked scroll's spell past 0..69 writes the byte at
+            // +0x430 + spell of the contiguous records (ADV-F09); outside them (or without them) the port refuses.
+            if (a.extra >= 0 && a.extra < kHeroSpellCount)
+                h.availableSpells[a.extra] = 1;
+            else if (!SetScrollSpellByte(h, t, kAvailableSpellsOffset + int64_t(a.extra)))
+                refusal::Note(__FILE__, __LINE__);
             continue;
         }
         const ArtifactInfo& info = Art(t, a.id);
@@ -514,7 +675,7 @@ std::optional<int32_t> CalcMaxMovement(const HeroState& h, const HeroTables& t, 
             base += uint32_t(int32_t(uint32_t(int32_t(h.level)) * uint32_t(mv.sea[0])) / 20);
         total = base;
         if (h.owner != -1) {
-            // game::mineTypesOwned(owner, 100): the owner's lighthouses.
+            // Inlined here: game::mineTypesOwned GOG 0x4bae70 (owner, 100): the owner's lighthouses.
             uint32_t lighthouses = 0;
             for (const HeroWorld::Mine& m : w.mines)
                 if (m.owner == h.owner && m.type == kMineLighthouse) ++lighthouses;
@@ -568,6 +729,7 @@ std::optional<int32_t> CalcMaxMovement(const HeroState& h, const HeroTables& t, 
     }
     // Computer players 0..5 (sic) above difficulty 2.
     if (h.owner >= 0 && h.owner < 6 && !w.players[size_t(h.owner)].isHuman && w.difficulty > 2) {
+        // Inlined here: game::isHuman GOG 0x4ce940 (the owner is 0..5 here)
         total += 75;
         if (w.players[size_t(h.owner)].aiType == 2) total += 50;
     }

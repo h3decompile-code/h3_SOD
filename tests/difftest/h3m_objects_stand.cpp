@@ -623,19 +623,20 @@ std::string CompareLibraryIndex(const ObjectLibrary& ours, const uint8_t* fm) {
 }
 
 // Compares our header with the image's NewSMapHeader at hdr; returns an empty string or the first difference.
+bool HeaderPointerByte(size_t off) {
+    if (off >= 0x20 && off < 0x30) return true;     // vector<int> of placeholders
+    if (off >= 0x2C0 && off < 0x2F0) return true;   // map and strings
+    if (off >= kSlotOffset && off < kSlotOffset + 8 * kSlotSize) {
+        const size_t in = (off - kSlotOffset) % kSlotSize;
+        if (in >= 0x34) return true;                // vector of slot heroes (+ allocator byte)
+    }
+    return false;
+}
+
 std::string CompareHeader(const MapHeader& h, const uint8_t* hdr) {
-    auto skip = [](size_t off) {
-        if (off >= 0x20 && off < 0x30) return true;     // vector<int> of placeholders
-        if (off >= 0x2C0 && off < 0x2F0) return true;   // map and strings
-        if (off >= kSlotOffset && off < kSlotOffset + 8 * kSlotSize) {
-            const size_t in = (off - kSlotOffset) % kSlotSize;
-            if (in >= 0x34) return true;                // vector of slot heroes (+ allocator byte)
-        }
-        return false;
-    };
     for (size_t off = 0; off < kHeaderSize; ++off)
-        if (!skip(off) && h.raw[off] != hdr[off]) return "byte +" + std::to_string(off);
-    if (VcStr(hdr + 0x2D0) != h.name) return "name";
+        if (!HeaderPointerByte(off) && h.raw[off] != hdr[off]) return "byte +" + std::to_string(off);
+    if (VcStr(hdr + 0x2D0) != h.name) return "name '" + VcStr(hdr + 0x2D0) + "' vs '" + h.name + "'";
     if (VcStr(hdr + 0x2E0) != h.description) return "description";
     {
         const uint8_t *b = Ptr(hdr + 0x24), *e = Ptr(hdr + 0x28);
@@ -722,7 +723,17 @@ std::string CompareScenario(const ScenarioState& s, const uint8_t* g, bool heroe
 
 // Our events against the image's list at NewfullMap+0x80 (every field the reader writes; +2F is padding).
 std::string CompareEvents(const std::vector<TimedEvent>& ours, const uint8_t* fm) {
-    const size_t n = Vec(fm + 0x80, 0x34).count;
+    size_t n = Vec(fm + 0x80, 0x34).count;
+#ifdef H3_HD_STAND
+    // SoD_SP keeps its settings in a last event that never comes (h3/save/sodsp_save.h): the day games on the stand
+    // start without ours, so the image has one more.
+    if (n == ours.size() + 1) {
+        constexpr uint16_t kPeriod = 0x493;  // SoD_SP's own test (0x1001a6e0)
+        const uint8_t* last = Ptr(fm + 0x84) + (n - 1) * 0x34;
+        const uint16_t firstDay = uint16_t(last[0x30] | last[0x31] << 8), period = uint16_t(last[0x32] | last[0x33] << 8);
+        if (!last[0x2C] && !last[0x2D] && !last[0x2E] && firstDay == 0 && (period == 0 || period >= kPeriod)) --n;
+    }
+#endif
     if (n != ours.size()) return "event count " + std::to_string(n) + " vs " + std::to_string(ours.size());
     const uint8_t* b = Ptr(fm + 0x84);
     for (size_t i = 0; i < n; ++i) {

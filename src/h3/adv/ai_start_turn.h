@@ -30,7 +30,7 @@ namespace h3::adv {
 std::optional<bool> HasGivenArtifact(const map::NewMapGame& g, int32_t player, int32_t artifact,
                                      const game::HeroTables& t);
 
-// type_garrison_purchaser(player).markTown(town): the town's recruits bought into its army (town::getArmy: the garrison
+// type_garrison_purchaser::markTown GOG 0x428580 (player, town): the town's recruits bought into its army (town::getArmy: the garrison
 // hero's, else the town's own) with the player's resources, trading allowed, morale 3, no adjacent army, without
 // subtracting the cost; the recruits left are written back. 0 or kNotReproduced (a town or player outside the
 // arrays, a town type past 8, the purchase's refusals: the state is then partly changed). w.tradeResources is used for

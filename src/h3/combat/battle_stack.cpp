@@ -1,4 +1,5 @@
 #include "h3/combat/battle_stack.h"
+#include "h3/core/refusal.h"
 
 #include <cmath>
 #include <cstring>
@@ -177,7 +178,7 @@ void StatsFromBytes(const uint8_t* in, CreatureStats& s) {
 std::optional<CreatureStats> CreatureStatsAt(const CombatContext& c, int32_t type) {
     if (type >= 0 && size_t(type) < c.creatures->size()) return (*c.creatures)[size_t(type)];
     const uint8_t* row = c.tables ? game::CreatureRowAt(*c.tables, type) : nullptr;
-    if (!row) return std::nullopt;
+    if (!row) return H3_REFUSED;
     CreatureStats out;
     StatsFromBytes(row, out);
     return out;
@@ -280,7 +281,23 @@ CombatExeData CombatExeData::Rus() {
     return d;
 }
 
+std::optional<int32_t> SpellBonusAt(const CombatConstants& k, bool slayer, int32_t level) {
+    constexpr int32_t kLevels = 7;
+    if (level >= 0 && level < kLevels) return slayer ? k.spellBonusB[level] : k.spellBonusA[level];
+    if (!k.exe) return std::nullopt;
+    // The 32-bit wrap as the asm's.
+    const uint32_t va = (slayer ? k.spellBonusBVa : k.spellBonusAVa) + uint32_t(level) * uint32_t(sizeof(int32_t));
+    const uint8_t* p = k.exe->AtReadOnly(va, 4);
+    if (!p) return std::nullopt;
+    int32_t v = 0;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+
 bool LoadCombatConstants(const res::ExeImage& exe, const CombatExeData& d, CombatConstants& out) {
+    out.exe = &exe;
+    out.spellBonusAVa = d.spellBonusA;
+    out.spellBonusBVa = d.spellBonusB;
     auto read = [&](uint32_t va, void* dst, size_t size) {
         const uint8_t* p = exe.At(va, size);
         if (!p) return false;
@@ -354,7 +371,7 @@ std::optional<bool> ApplyCreatureStatBonuses(const game::HeroState& h, int32_t c
     }
     // akCreatureTypeTraits[creature] unchecked (UI round 22: a type outside the table reads the exe's row).
     const std::optional<CreatureStats> traits = CreatureStatsAt(c, creature);
-    if (!traits) return std::nullopt;
+    if (!traits) return H3_REFUSED;
     if (spec.type == Raw(SpecialtyType::CreatureLevel) || spec.type == Raw(SpecialtyType::StaticCreature)) {
         int32_t bonus = spec.bonusId;
         bool match = creature == bonus;
@@ -367,7 +384,7 @@ std::optional<bool> ApplyCreatureStatBonuses(const game::HeroState& h, int32_t c
         }
         if (match) {
             if (spec.type == Raw(SpecialtyType::CreatureLevel)) {
-                if (info.level + 1 == 0) return std::nullopt;  // IDIV by zero
+                if (info.level + 1 == 0) return H3_REFUSED;  // IDIV by zero
                 const double factor = double(int32_t(h.level) / (info.level + 1)) * kAttackStep;
                 const CreatureStats& base = *traits;
                 info.attack = Ftol(std::ceil(double(base.attack) * factor) + double(info.attack));
@@ -389,11 +406,11 @@ std::optional<bool> ApplyCreatureStatBonuses(const game::HeroState& h, int32_t c
     }
     if (!(info.flags & kSiegeWeapon)) {
         const std::optional<int32_t> speed = CombatSpeedBonus(h, c);
-        if (!speed) return std::nullopt;
+        if (!speed) return H3_REFUSED;
         info.speed += *speed;
     }
     const std::optional<int32_t> hp = HitPointBonus(h, creature, c);
-    if (!hp) return std::nullopt;
+    if (!hp) return H3_REFUSED;
     info.hitPoints += *hp;
     return true;
 }
@@ -403,7 +420,7 @@ std::optional<int32_t> CombatSpeedBonus(const game::HeroState& h, const CombatCo
     if (Wears(h, ArtifactId::NecklaceOfSwiftness, c)) ++bonus;
     if (Wears(h, ArtifactId::RingOfTheWayfarer, c)) ++bonus;
     if (Wears(h, ArtifactId::CapeOfVelocity, c)) bonus += 2;
-    if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return std::nullopt;
+    if (h.id < 0 || size_t(h.id) >= c.tables->specialties->size()) return H3_REFUSED;
     if ((*c.tables->specialties)[size_t(h.id)].type == Raw(SpecialtyType::Speed)) bonus += 2;
     return bonus;
 }
@@ -414,7 +431,7 @@ std::optional<int32_t> HitPointBonus(const game::HeroState& h, int32_t creature,
     if (Wears(h, ArtifactId::RingOfLife, c)) ++bonus;
     if (Wears(h, ArtifactId::VialOfLifeblood, c)) bonus += 2;
     const std::optional<CreatureStats> traits = CreatureStatsAt(c, creature);  // the exe's row past the table
-    if (!traits) return std::nullopt;
+    if (!traits) return H3_REFUSED;
     if ((traits->flags & kAlive) && Wears(h, ArtifactId::ElixirOfLife, c)) bonus += traits->hitPoints / 4;
     return bonus;
 }
@@ -422,6 +439,7 @@ std::optional<int32_t> HitPointBonus(const game::HeroState& h, int32_t creature,
 // army::initClean 0x43d2e0 (0x43db60): the resource handles are released (resources[3..10] are the 8 sounds) and
 // cleared, the spells, the deque and the clone link reset, the time stamp taken.
 void InitCleanStack(BattleStack& s, uint32_t now) {
+    // Inlined here: GameTime::get GOG 0x4f82e0 (the callers' read, passed as now: the view's clock when shown)
     for (int k = kFirstSoundResource; k < kStackResources; ++k) s.resources[k] = 0;
     s.cloneDuration = -1;
     s.activeSpellCount = 0;
@@ -453,17 +471,17 @@ std::optional<bool> InitializeStack(BattleStack& s, int32_t type, int32_t count,
     // *traits = akCreatureTypeTraits[type] (unchecked: a type outside the table copies the exe's row, UI round 22);
     // game::getAlignment (inlined): -1 for the AB creatures 0x70..0x73 in RoE, else the row's town.
     const std::optional<CreatureStats> traits = CreatureStatsAt(c, type);
-    if (!traits) return std::nullopt;
+    if (!traits) return H3_REFUSED;
     s.info = *traits;
     s.info.town = c.mapKind == 0 && type >= Raw(CreatureId::AirElemental) && type <= Raw(CreatureId::WaterElemental)
                       ? -1
                       : traits->town;
-    if (hero && !ApplyCreatureStatBonuses(*hero, type, s.info, c)) return std::nullopt;
+    if (hero && !ApplyCreatureStatBonuses(*hero, type, s.info, c)) return H3_REFUSED;
     const BattleField& f = *c.field;
     if (f.specialTerrain == kSpecialCursedGround) {
         s.onNativeTerrain = 0;
     } else {
-        if (s.info.town < Raw(TownType::Neutral) || s.info.town > Raw(TownType::Conflux)) return std::nullopt;
+        if (s.info.town < Raw(TownType::Neutral) || s.info.town > Raw(TownType::Conflux)) return H3_REFUSED;
         s.onNativeTerrain = c.constants->nativeTerrain[s.info.town + 1] == f.landType ? 1 : 0;
     }
     if (s.onNativeTerrain) {
@@ -499,7 +517,7 @@ std::optional<bool> InitializeStack(BattleStack& s, int32_t type, int32_t count,
 std::optional<bool> InitStack(BattleStack& s, int32_t type, int32_t count, const game::HeroState* hero, int32_t side,
                               int32_t sideIndex, int32_t position, int32_t slotIndex, uint32_t now, BattleField& field,
                               const CombatContext& c) {
-    if (!InitializeStack(s, type, count, hero, side, sideIndex, position, now, c)) return std::nullopt;
+    if (!InitializeStack(s, type, count, hero, side, sideIndex, position, now, c)) return H3_REFUSED;
     if (s.position >= 0 && s.position < kHexCount) {
         const size_t p = size_t(s.position);
         field.cellSide[p] = int8_t(s.side);
@@ -507,13 +525,14 @@ std::optional<bool> InitStack(BattleStack& s, int32_t type, int32_t count, const
         field.cellSecondHex[p] = -1;
         if (s.info.flags & kDoubleWide) {
             const int32_t second = s.position + (s.orientation != 0 ? 1 : -1);
-            if (second < 0 || second >= kHexCount) return std::nullopt;  // written outside the grid
+            if (second < 0 || second >= kHexCount) return H3_REFUSED;  // written outside the grid
             field.cellSide[size_t(second)] = int8_t(s.side);
             field.cellIndex[size_t(second)] = int8_t(s.sideIndex);
             field.cellSecondHex[size_t(second)] = s.orientation != 0 ? 1 : 0;
             field.cellSecondHex[p] = s.orientation == 0 ? 1 : 0;
         }
-        // army::addAura GOG 0x43ea70 is the caller's.
+        // not called here: army::addAura GOG 0x43ea70 - by design: both callers (Deploy, the summon) call AddAura
+        // right after InitStack; the retaliation count set first here reads nothing addAura writes.
     }
     s.slotIndex = slotIndex;
     s.retaliations = 1;
@@ -528,6 +547,7 @@ std::optional<bool> InitStack(BattleStack& s, int32_t type, int32_t count, const
 void SetLuck(BattleStack& s, const game::HeroState* hero, std::optional<int32_t> groupLuck,
              const game::HeroState* enemyHero, int32_t specialTerrain, const CombatContext& c) {
     int32_t luck = 0;
+    // Inlined here: armyGroup::getLuck GOG 0x44b2d0 (the caller's GroupLuck, UpdateArmyLuckAndMorale: groupLuck)
     if (specialTerrain != kSpecialCursedGround && !(hero && Wears(*hero, ArtifactId::HourglassOfTheEvilHour, c)) &&
         !(enemyHero && Wears(*enemyHero, ArtifactId::HourglassOfTheEvilHour, c))) {
         if (groupLuck) luck = *groupLuck;
@@ -545,6 +565,7 @@ void SetLuck(BattleStack& s, const game::HeroState* hero, std::optional<int32_t>
 void SetMorale(BattleStack& s, const game::HeroState* hero, std::optional<int32_t> groupMorale,
                const game::HeroState* enemyHero, int32_t specialTerrain, const CombatContext& c) {
     int32_t morale = 0;
+    // Inlined here: armyGroup::getMorale GOG 0x44ae60 (the caller's GroupMorale, UpdateArmyLuckAndMorale: groupMorale)
     if (specialTerrain != kSpecialCursedGround && !(s.info.flags & kNoMorale)) {
         if (groupMorale) morale = *groupMorale;
         if (s.spellDuration[kSpellMirth] != 0) morale += s.mirth;

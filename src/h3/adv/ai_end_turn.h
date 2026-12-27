@@ -49,7 +49,8 @@ int PurchaseBuildings(AiTurnContext& c, int32_t player);
 // positive, at most half the difference to the recipient's stock, at most the stock − 10000 gold / − 20, minus the
 // reserve, then 0 below 1000 gold / 5, 0 below 5 · the recipient's stock, not negative. A computer recipient
 // recalculates its demand and gets at most its shortage (demand − supply); a human one gets the surplus and, when it plays
-// here, its window (AiTurnContext::giftDialog; network messages are not modelled). 0 or kNotReproduced (a player outside 0..7, calculateDemand's refusals).
+// here, its windows (AiTurnContext::giftDialog), or, playing elsewhere, the network messages (AiTurnContext::transmit).
+// 0 or kNotReproduced (a player outside 0..7, calculateDemand's refusals).
 int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient);
 
 // What endTurn reads besides the AI context.

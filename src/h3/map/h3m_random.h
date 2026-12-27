@@ -103,12 +103,17 @@ struct RandomObjectsContext {
     // a hero cell is not reproduced.
     std::vector<game::HeroState>* heroes = nullptr;
     std::function<int(game::HeroState& hero, bool obscure)> heroCell;
+    // initRandomArtifacts' unchecked write (GF-GAME-09): an artifact cell's subtype outside 0..143 marks the game byte
+    // game+0x4e224 + subtype (GameTailByte over `scenario` and `tail`). Unset: not reproduced.
+    ScenarioState* scenario = nullptr;
+    ScenarioTail tail;
 };
 
 // game::initRandomArtifacts 0x4c0760 (0x4c0860): randomArtifacts := artifactBanned, then every entrance cell (flag
-// 0x1000) of an artifact (type 5) marks its subtype — levels, then columns, then rows inside the map size. false (not
-// reproduced): a subtype outside 0..143 (the original writes elsewhere into the game object) or a cell outside the
-// cell array.
+// 0x1000) of an artifact (type 5) marks its subtype — levels, then columns, then rows inside the map size. A subtype
+// outside 0..143 (MOVSX of the cell's word, GOG 0x4c0b22) writes 1 into the game byte there (GF-GAME-09: the hero
+// pools below, artifactBanned and the visit bytes above, through GameTailByte). false (not reproduced): such a byte
+// ctx.scenario / ctx.tail do not hold (the hero records, the vectors' heap pointers) or a cell outside the cell array.
 bool InitRandomArtifacts(const RandomObjectsContext& ctx);
 
 // H3Main::GetRandomArtifactOfLevel 0x4c9190 (0x4c9290)(level): level is a mask of artifact classes (2 treasure,
@@ -128,13 +133,16 @@ std::optional<int32_t> RandomMonster(int32_t minLevel, int32_t maxLevel, const R
 
 // NewmapCell::getMapObject 0x4fd220 (0x4fcf40): the cell's object type, or for a boat (8) / hero (34) the type of the
 // cell under it (0 when it obscures none: the boat's flag, the hero's +0x06). nullopt: a boat or hero index past its
-// list, or a hero without `heroes`.
+// list, or a hero without `heroes`. ADV-F11a: with `scenario`, a hero cell's id past `heroes` reads the record over the
+// game's tail (156: +0x06 and +0x0c of game+0x4df18.., GameTailByte; a byte not held: nullopt).
 std::optional<int32_t> CellObjectType(const MapCell& c, const MapObjects& s,
-                                      const std::vector<game::HeroState>* heroes = nullptr);
+                                      const std::vector<game::HeroState>* heroes = nullptr,
+                                      ScenarioState* scenario = nullptr, const ScenarioTail& tail = {});
 // NewmapCell::getMapExtraInfo 0x4fd280 (0x4fcfa0): the cell's object data, or for a boat / hero the data saved under
 // it. nullopt as CellObjectType.
 std::optional<uint32_t> CellObjectData(const MapCell& c, const MapObjects& s,
-                                       const std::vector<game::HeroState>* heroes = nullptr);
+                                       const std::vector<game::HeroState>* heroes = nullptr,
+                                       ScenarioState* scenario = nullptr, const ScenarioTail& tail = {});
 
 // H3Main::RefreshMapItemAppearance 0x4c9650 (0x4c9750)(cell): the object drawn in the cell gets a new template — a copy
 // of its template appended to the map's templates — named after the cell's new object (artifact "ava%04d.def" of the

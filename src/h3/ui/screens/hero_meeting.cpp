@@ -11,6 +11,9 @@
 #include "h3/game/hero_skills.h"
 #include "h3/game/victory.h"
 #include "h3/map/newmap_tail.h"
+#include "h3/map/overlaid_player.h"
+#include "h3/mod/options.h"
+#include "h3/ui/hd_spell_scroll.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui::screens {
@@ -21,6 +24,7 @@ using game::HeroState;
 using namespace hero_screen_ids;  // Art, the flags and counts (hero_screen.h)
 constexpr int kNone = -1, kSpellbook = Raw(Art::Spellbook), kArmageddonsBlade = Raw(Art::ArmageddonsBlade);
 constexpr int kSlotWarMachine4 = 16, kSlotSpellbook = 17;
+constexpr int kBackpackShown = 5;  // the cells of each hero's backpack
 constexpr int kDialog = 1, kQuickDialog = 4;
 constexpr int kAccept = 0x7805;
 constexpr int kExecutive = kMsgExecutiveId;
@@ -53,53 +57,55 @@ std::string Sprintf(const char* format, ...) {
 const char* HeroScreenText(const ScreenWorld& w, int line) { return TextLine(w.db->texts, game::TextFileId::HeroScreen, line); }
 }  // namespace
 
-// ---- CGameChatEdit ----
+// ---- CSwapManagerChatEdit ----
 
-int GameChatEdit::OnKeyPress(Message& msg) {
-    if (activated) {
-        world.Refuse(__LINE__);  // the chat line (CChatEdit::onKeyPress, sending) is not reproduced
-        return 0;
-    }
-    if (static_cast<unsigned char>(CharPressed(msg)) == kKeyTab) {
-        // activate: the line takes the focus and draws itself.
-        activated = true;
-        SetFocus(true);
-        parent->SetFocus(id);
-        Draw();
-        Draw();
-        ui.wm->UpdateScreen(x + parent->x, y + parent->y, width, height);
-        return 1;
-    }
-    return 0;
+GameChatEdit::GameChatEdit(ScreenWorld& world, int x, int y, int w, int h, int textSize, const char* text,
+                           const char* font, int color, uint32_t justification, const char* background,
+                           int backgroundFrame, int id, int style, int readType, int insetX, int insetY)
+    : advmap::ChatEdit(*world.ui, x, y, w, h, textSize, text, font, color, justification, background, backgroundFrame,
+                       id, style, readType, insetX, insetY),
+      world(world) {
+    // CSwapManagerChatEdit::sendChat GOG 0x5ae370: ::sendChat(text, toWho), then sendChatCleanup.
+    sendChat = [](advmap::ChatEdit& edit, const char* text, int toWho) {
+        ScreenWorld& w = static_cast<GameChatEdit&>(edit).world;
+        if (w.sendChat)
+            w.sendChat(text, toWho);
+        else
+            w.Refuse(__LINE__);  // no host for ::sendChat
+        edit.SendChatCleanup();
+    };
 }
 
 // ---- TSwapWindow ----
 
-SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) : Window(*w.ui, 0, 0, 800, 600, 1) {
+// TSwapWindow::TSwapWindow GOG 0x5aaa80
+SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) : Window(*w.ui, 0, 0, 800, 600, 1) { if (HdHeroMeeting(*w.ui)) { HdMakeWidgets(w, heroes, trade); return; }
     Ui& u = *w.ui;
     const bool sod = w.game->mapKind == 2;
+    hdLook = kHdPopup;  // type 0x1e (ENG 0x5aadaf)
+    const char* status = u.HdPictureAnySize("TStatBar.pcx", "hd_tstat.pcx");
     auto icon = [&](int x, int y, int wd, int h, int id, const char* def, int frame) {
         Own(std::make_unique<IconWidget>(u, x, y, wd, h, id, def, frame, 0, false, 0, 0x10));
     };
     auto text = [&](int x, int y, int wd, int h, const char* font, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x, y, wd, h, nullptr, font, 1, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x, y, wd, h, nullptr, font, 1, id, justify, 0, kTextKind));
     };
     auto button = [&](int x, int y, int wd, int h, int id, const char* def, bool end, int hotkey) {
-        Own(std::make_unique<Button>(u, x, y, wd, h, id, def, 0, 1, end, hotkey, 2));
+        Own(std::make_unique<Button>(u, x, y, wd, h, id, def, 0, 1, end, hotkey, kButtonStyle));
     };
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, sod ? "trade2.pcx" : "trade.pcx", 0x800));
-    auto chat = std::make_unique<TextWidget>(u, 0x145, 0xfa, 0x94, 0x132, nullptr, "smalfont.fnt", 13, 0x12d, 8, 0, 8);
-    auto edit = std::make_unique<GameChatEdit>(w, 4, 0x242, 0x2d4, 0x12, 0x7f, "", "smalfont.fnt", 4, 0, "TStatBar.pcx",
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, width, height, 0, sod ? "trade2.pcx" : "trade.pcx", kPictureBorder));
+    auto chat = std::make_unique<TextWidget>(u, 0x145, 0xfa, 0x94, 0x132, nullptr, "smalfont.fnt", 13, 0x12d, 8, 0, kTextKind);
+    auto edit = std::make_unique<GameChatEdit>(w, HdStatusLine::kX, HdStatusLine::kY, HdStatusLine::kMeetingW, HdStatusLine::kH, 0x7f, "", "smalfont.fnt", 4, 0, status,
                                                0, 0x12c, 0x100, 0, 7, 5);
     std::unique_ptr<Button> receive;
     if (w.remoteOn && trade && trade->humanPlayerTrade) {
-        leftArrow = Own(std::make_unique<BitmapBorder>(u, 0x16e, 0xfa, 0x43, 0x10f, 0, "trarrowl.pcx", 0x800));
-        rightArrow = Own(std::make_unique<BitmapBorder>(u, 0x16e, 0xfa, 0x43, 0x10f, 0, "trarrowr.pcx", 0x800));
-        receive = std::make_unique<Button>(u, 0x15f, 0xbd, 0x62, 0x30, kReceiveFromAlly, "trrecb.def", 0, 1, false, 0, 2);
+        leftArrow = Own(std::make_unique<BitmapBorder>(u, 0x16e, 0xfa, 0x43, 0x10f, 0, "trarrowl.pcx", kPictureBorder));
+        rightArrow = Own(std::make_unique<BitmapBorder>(u, 0x16e, 0xfa, 0x43, 0x10f, 0, "trarrowr.pcx", kPictureBorder));
+        receive = std::make_unique<Button>(u, 0x15f, 0xbd, 0x62, 0x30, kReceiveFromAlly, "trrecb.def", 0, 1, false, 0, kButtonStyle);
         receiveButton = receive.get();
         UpdateArrows(*trade);
     } else if (w.game->heroes[size_t(heroes[1])].owner != w.localPlayer) {
-        Own(std::make_unique<BitmapBorder>(u, 0x16e, 0xfa, 0x43, 0x10f, 0, "trarrowr.pcx", 0x800));
+        Own(std::make_unique<BitmapBorder>(u, 0x16e, 0xfa, 0x43, 0x10f, 0, "trarrowr.pcx", kPictureBorder));
     }
     chatText = Own(std::move(chat));
     for (int i = 0; i < 4; ++i) icon(0x180, 0x11 + 0x24 * i, 0x20, 0x20, 0x73 + i, "pskil32.def", i);
@@ -129,8 +135,8 @@ SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) 
     button(0x2e4, 0x84, 0x30, 0x1e, kRefreshRight, "tsbtns.def", false, 0);
     button(0x1dd, 0x203, 0x16, 0x2e, kBackpackRightL, "hsbtns3.def", false, 0);
     button(0x2da, 0x203, 0x16, 0x2e, kBackpackRightR, "hsbtns5.def", false, 0);
-    Own(std::make_unique<BitmapBorder>(u, 0x101, 0x0d, 0x3a, 0x40, 1, nullptr, 0x800));
-    Own(std::make_unique<BitmapBorder>(u, 0x1e5, 0x0d, 0x3a, 0x40, 2, nullptr, 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0x101, 0x0d, 0x3a, 0x40, 1, nullptr, kPictureBorder));
+    Own(std::make_unique<BitmapBorder>(u, 0x1e5, 0x0d, 0x3a, 0x40, 2, nullptr, kPictureBorder));
     for (int i = 0; i < 7; ++i) icon(0x45 + 0x24 * i, 0x83, 0x20, 0x20, 0x0d + i, "cprsmall.def", 0);
     for (int i = 0; i < game::kArmySlotCount; ++i) text(0x46 + 0x24 * i, 0x99, 0x1d, 0x14, "tiny.fnt", 0x41 + i, 2);
     for (int i = 0; i < 7; ++i) icon(0x1e7 + 0x24 * i, 0x83, 0x20, 0x20, 0x14 + i, "cprsmall.def", 0);
@@ -149,7 +155,7 @@ SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) 
     for (int i = 0; i < 10; ++i)
         icon((i < 5 ? 0x44 : 0x1f4) + 0x2e * (i % 5), 0x203, 0x2c, 0x2c, kLeftBackpack0 + i, "artifact.def", 0);
     for (int i = 0; i < 16; ++i) icon((i < 8 ? 0x1e : 0x1e4) + 0x24 * (i % 8), 0x57, 0x20, 0x20, kSkill0 + i, "secsk32.def", 0);
-    Own(std::make_unique<BitmapBorder>(u, 4, 0x242, 0x2d4, 0x12, kStatusBorder, "TStatBar.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, HdStatusLine::kX, HdStatusLine::kY, HdStatusLine::kMeetingW, HdStatusLine::kH, kStatusBorder, status, kPictureBorder));
     text(4, 0x242, 0x2d4, 0x12, "smalfont.fnt", kStatusText, 1);
     button(0x2dc, 0x237, 0x40, 0x1e, kTradeDone, "iOkay.def", true, 0x1c);
     chatEdit = Own(std::move(edit));
@@ -160,8 +166,9 @@ SwapWindow::SwapWindow(ScreenWorld& w, const int heroes[2], SwapManager* trade) 
 // TSwapWindow::updateArrows GOG 0x5ae430 (widget::show / hide: SET_STATUS / CLEAR_STATUS of active and drawn). Inlined
 // here: swapManager::isLeftHero (game::getLocalPlayerGamePos GOG 0x4cea20: world.localPlayer).
 void SwapWindow::UpdateArrows(SwapManager& m) {
-    if (!leftArrow || !rightArrow) return;
     const bool left = m.IsLeftHero();
+    if (hd) HdEnableGiving(0, left), HdEnableGiving(1, !left);  // 0x010302a0: also in a meeting without the arrows
+    if (!leftArrow || !rightArrow) return;
     BitmapBorder* shown = m.givingToAlly ? (left ? rightArrow : leftArrow) : (left ? leftArrow : rightArrow);
     BitmapBorder* hidden = shown == leftArrow ? rightArrow : leftArrow;
     hidden->SendMessage(kCmdClearStatus, kStActive | kStDrawn);
@@ -177,7 +184,8 @@ void SwapWindow::UpdateArrows(SwapManager& m) {
 SwapManager::SwapManager(ScreenWorld& w, HeroScreenState& s, int left, int right) : world(w), state(s), heroes{left, right} {
     givingToAlly = true;
     humanPlayerTrade = false;
-    const auto human = [&](int owner) {  // game::isHuman GOG 0x4ce940: a position outside 0..7 asks player 0
+    // Inlined here: game::isHuman GOG 0x4ce940 (a position outside 0..7 asks player 0).
+    const auto human = [&](int owner) {
         return world.game->players[size_t(owner < 0 || owner >= 8 ? 0 : owner)].human != 0;
     };
     if (world.remoteOn && H(0).owner != H(1).owner && human(H(0).owner) && human(H(1).owner)) {
@@ -201,6 +209,7 @@ void SwapManager::Dialog(const std::string& text, int type, int res1, int extra1
 bool SwapManager::CanModHero(int side) const {
     // Hot seat (g_mpNetProtocol == MP_HOTSEAT): the hero's owner on the local seat's team (game::onSameTeam GOG
     // 0x5296d0: the map header's teams; false for a negative player).
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
     if (world.hotseat) return game::OnSameTeam(*world.game, H(side).owner, world.localPlayer);
     if (humanPlayerTrade && !givingToAlly) return false;
     return H(side).owner == world.localPlayer;
@@ -338,13 +347,17 @@ void SwapManager::Reset() {
 
 void SwapManager::DrawSwapWin() {
     parent->DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
-    world.ui->wm->UpdateScreen(0, 0, 800, 600);
+    world.ui->wm->UpdateScreen();
 }
 
 int SwapManager::Open() {
+    // not ported: CDPlayHeroes::getNetMsgHandler GOG 0x5537a0 (the network handler swap; the trade messages reach SwapManager's handlers directly)
+    // not ported: CNetMsgHandler::CNetMsgHandler GOG 0x5577f0 - the swapped-in handler's base (the same swap)
     state.dragged.id = kNone;
     parent = std::make_unique<SwapWindow>(world, heroes, this);
+    parent->state = &state;
     Reset();
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
     parent->BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, world.localPlayer);
     parent->BroadcastMessage(kMsgWidget, kCmdSetStatus, kRefreshLeft, kStDimmedNoDraw);
     parent->BroadcastMessage(kMsgWidget, kCmdSetStatus, kRefreshRight, kStDimmedNoDraw);
@@ -367,11 +380,19 @@ int SwapManager::Open() {
         setText(side + 87, G(Sprintf(world.General(kTextNameLevelClass), Name(h).c_str(), int(h.level), HeroClassName(world, h).c_str())));
         setText(side + 81, G(h.experience < 10000 ? Sprintf("%d", h.experience) : Sprintf("%dk", h.experience / 1000)));
         setText(side + 83, G(Sprintf("%d", int(h.spellPoints))));
-        parent->BroadcastMessage(kMsgWidget, kCmdSetIconFrame, side + 105, h.id);
+        const int specialtyIcon = side + kText27Left;  // the specialty's icon (its rollover is hero screen text 27)
+        parent->BroadcastMessage(kMsgWidget, kCmdSetIconFrame, specialtyIcon, h.id);
+        CheckIconFrame(world, *parent, specialtyIcon);  // QR-Q8-7: un32.def has 156 frames, a save's hero id 156..255
         for (int k = 0; k < 8; ++k) {
             if (k < h.secSkillCount) {
                 const int skill = game::NthSecondarySkill(h, k);
-                parent->BroadcastMessage(kMsgWidget, kCmdSetIconFrame, side * 8 + k + kSkill0, h.secSkill[skill] + 3 * skill + 2);
+                // getNthSS's -1 (a hacked skill count): getSecondarySkill(-1) is byte +0xc8 (SkillMinus1Level).
+                const int level = skill < 0 ? SkillMinus1Level(h) : h.secSkill[skill];
+                const int frame = level + 3 * skill + 2;
+                parent->BroadcastMessage(kMsgWidget, kCmdSetIconFrame, side * 8 + k + kSkill0, frame);
+                // A frame below 0 indexes the frame vector before its start (as setupHeroView's); past 86 past its end.
+                if (frame < 0) world.Refuse(__LINE__);
+                CheckIconFrame(world, *parent, side * 8 + k + kSkill0);
             } else {
                 parent->BroadcastMessage(kMsgWidget, kCmdClearStatus, side * 8 + k + kSkill0, kStDrawn);
             }
@@ -379,6 +400,7 @@ int SwapManager::Open() {
     }
     UpdateBackpack(0);
     UpdateBackpack(1);
+    // host: AdvButtons - advManager::disableButtons GOG 0x41a2e0
     world.host->AdvButtons(false);
     Update();
     world.ui->wm->AddWindow(parent.get(), -1, true);
@@ -388,12 +410,20 @@ int SwapManager::Open() {
         world.ui->host->KbChangeMenu(menus ? menus->defaultMenu : 0);
     }
     border = world.ui->GetBitmap816("TradeSel.pcx");
-    world.ui->wm->UpdateScreen(0, 0, 800, 600);
+    world.ui->wm->UpdateScreen();
     world.host->SetPointer(0, 0);
     status = 1;
-    // The meeting's own message handler while it is open (CDPlayHeroes::setNetMsgHandler GOG 0x553770: the session's
-    // handler is the host's; this one copies its popup state).
-    if (world.netHost && world.netHost->HasDPlay()) netHandler = std::make_unique<SwapNetMsgHandler>(*this);
+    // The meeting's own message handler while it is open: m_previousNetMsgHandler = getNetMsgHandler GOG 0x5537a0,
+    // then CDPlayHeroes::setNetMsgHandler GOG 0x553770 installs the new one, which copies the old one's popup latch
+    // and parked abort (CNetMsgHandler::copy GOG 0x555150, when both exist). The popups and boxes opened inside the
+    // meeting reach it through world.netPump, which asks the session's current handler.
+    if (world.netHost && world.netHost->HasDPlay()) {
+        netHandler = std::make_unique<SwapNetMsgHandler>(*this);
+        if (void** slot = world.netHost->SessionHandlerSlot()) {
+            previousNetMsgHandler = static_cast<net::NetMsgHandlerBase*>(*slot);
+            net::SetSessionNetMsgHandler(slot, netHandler.get());
+        }
+    }
     return 0;
 }
 
@@ -418,11 +448,20 @@ void SwapManager::Close() {
     world.ui->wm->RemoveWindow(parent.get());
     parent.reset();
     status = 0;
-    netHandler.reset();  // the session's previous handler back (the host's)
+    // swapManager::close: setNetMsgHandler(m_previousNetMsgHandler) copies the swap handler's latch and parked abort
+    // back into the previous handler, then the swap handler is deleted.
+    if (netHandler) {
+        if (void** slot = world.netHost->SessionHandlerSlot()) net::SetSessionNetMsgHandler(slot, previousNetMsgHandler);
+        previousNetMsgHandler = nullptr;
+    }
+    // delete m_netMsgHandler: ~CNetMsgHandler GOG 0x5578d0 detaches it only when it is still the session's.
+    if (netHandler && world.netHost)
+        net::DestroySessionNetMsgHandler(world.netHost->SessionHandlerSlot(), *netHandler);
+    netHandler.reset();
     world.host->AdvButtons(true);
 }
 
-void SwapManager::DrawSelector() {
+void SwapManager::DrawSelector() { if (parent->hd) return HdDrawSelector();
     if (sourceHero == -1 || sourceSlot == -1) return;
     Bitmap16& screen = world.ui->Screen();
     auto draw = [&](int dx, int dy) {
@@ -462,7 +501,35 @@ void SwapManager::UpdateArtifactWidget(int id, int artifact) {
     }
 }
 
+// HD.UI.Ext.SpellScroll: the icon widget `id` shows the scroll's spell (null: artifact.def again).
+void SwapManager::HdScrollPicture(int id, const HeroArtifact* scroll) {
+    auto* icon = dynamic_cast<IconWidget*>(parent->GetWidget(id));
+    if (!icon) return;  // no fifth miscellaneous slot on an older map: HD skips the widget
+    if (scroll) HdShowSpellScroll(icon, scroll->extra);
+    else HdHideSpellScroll(icon);
+}
+
 void SwapManager::UpdateSlot(int side, int slot) {
+    if (!mod::Current().hd.spellScroll) return UpdateSlotOriginal(side, slot);
+    // HD_SOD 0x0103a1d0 (HiHook 0x5af290): both of the slot's widgets get artifact.def back before the original; after
+    // it a scroll shows its spell where the artifact shows: the highlight widget when the held artifact fits the slot.
+    const int own = side * game::kArtifactSlotCount + slot + kLeftArtifact0;
+    const int highlight = side * game::kArtifactSlotCount + slot + kHighlight0;
+    HdScrollPicture(highlight, nullptr), HdScrollPicture(own, nullptr);
+    UpdateSlotOriginal(side, slot);
+    const HeroArtifact& a = H(side).bodyArtifacts[slot];
+    if (a.id != kHdSpellScroll) return;
+    bool fits = false;
+    if (state.dragged.id != kNone) {
+        const std::optional<bool> ok =
+            adv::CanReplaceArtifactInSlot(H(side), state.dragged.id, slot, *world.heroTables, world.HeroWorld());
+        if (!ok) world.Refuse(__LINE__);
+        fits = ok.value_or(false);
+    }
+    HdScrollPicture(fits ? highlight : own, &a);
+}
+
+void SwapManager::UpdateSlotOriginal(int side, int slot) {
     HeroState& h = H(side);
     int artifact = h.bodyArtifacts[slot].id;
     if (artifact == kNone) {
@@ -502,6 +569,19 @@ void SwapManager::UpdateAllSlots() {
 }
 
 void SwapManager::UpdateBackpack(int side) {
+    // HD_SOD 0x0103a0d0 (HiHook 0x5af4e0): the five widgets get artifact.def back, then a scroll shows its spell.
+    const bool scrolls = mod::Current().hd.spellScroll;
+    const int first = kBackpackShown * side + kLeftBackpack0;
+    if (scrolls)
+        for (int i = 0; i < kBackpackShown; ++i) HdScrollPicture(first + i, nullptr);
+    UpdateBackpackOriginal(side);
+    if (!scrolls) return;
+    const HeroState& h = H(side);
+    for (int i = 0; i < kBackpackShown; ++i)
+        if (h.backpack[i].id == kHdSpellScroll) HdScrollPicture(first + i, &h.backpack[i]);
+}
+
+void SwapManager::UpdateBackpackOriginal(int side) {
     const HeroState& h = H(side);
     for (int i = 0; i < 5; ++i) UpdateArtifactWidget(5 * side + i + kLeftBackpack0, h.backpack[i].id);
     const bool more = game::LastBackpackIndex(h) + 1 > 5;
@@ -567,7 +647,7 @@ void SwapManager::HandleMonster(int side, int slot, bool rightMouse, bool shift)
             selectionPending = 0;
             sourceSlot = slot;
             destinationSlot = -1;
-            if (H(sourceHero).owner == world.localPlayer) {
+            if (H(sourceHero).owner == world.NetLocalPlayer()) {  // g_netLocalGamePos (asm GOG 0x5af3c0)
                 world.ui->wm->BroadcastMessage(kMsgWidget, kCmdClearStatus, kRefreshLeft, kStUpdate | kStDimmed);
                 world.ui->wm->BroadcastMessage(kMsgWidget, kCmdClearStatus, kRefreshRight, kStUpdate | kStDimmed);
             }
@@ -582,10 +662,11 @@ void SwapManager::HandleMonster(int side, int slot, bool rightMouse, bool shift)
         // viewMon
         int armies = 0;
         for (int k = 0; k < game::kArmySlotCount; ++k) armies += H(sourceHero).armyTypes[k] != -1;
+        // Inlined here: armyGroup::getNumArmies GOG 0x44acc0
         world.host->ViewArmyOf({H(sourceHero).armyTypes, H(sourceHero).armyCounts}, destinationSlot, heroes[sourceHero],
                                -1, 0x77, 0x14, armies > 1, false);
         Other();
-    } else if (H(sourceHero).owner == world.localPlayer) {
+    } else if (H(sourceHero).owner == world.NetLocalPlayer()) {  // g_netLocalGamePos (asm GOG 0x5af470)
         const int dest = H(destinationHero).armyTypes[destinationSlot];
         if ((splitArmyMode || shift) && (dest == -1 || dest == H(sourceHero).armyTypes[sourceSlot])) {
             splitArmyMode = 0;
@@ -600,10 +681,11 @@ void SwapManager::HandleMonster(int side, int slot, bool rightMouse, bool shift)
     Reset();
 }
 
-void SwapManager::SwapMons() {
+void SwapManager::SwapMons() { if (parent->hd && HdSwapMons()) return;
     HeroState& src = H(sourceHero);
     HeroState& dst = H(destinationHero);
     auto armies = [](const HeroState& h) {
+        // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (the source's stack count)
         int n = 0;
         for (int k = 0; k < 7; ++k) n += h.armyTypes[k] != -1;
         return n;
@@ -631,16 +713,18 @@ void SwapManager::HandleArtifactClick(int side, int slot, bool rightClick) {
         if (old.id == kNone) return;
         if (rightClick) {
             if (old.id == kSpellbook) {
-                Dialog(world.General(kTextCannotBeTraded), 4, -1, 0, 28);
+                Dialog(world.General(kTextCannotBeTraded), 4, -1, 0, world.InfoBoxY());
                 return;
             }
+            // Inlined here: hero::showDisassembleArtifactDialog GOG 0x4d9b30 (the combination's question and split)
+            // Inlined here: hero::showAssembleArtifactDialog GOG 0x4d9cc0 (a part's question and assembly)
             if (world.game->mapKind >= kMapKindSod) {
                 const game::ArtifactInfo& info = (*t.artifacts)[size_t(old.id)];
                 if (info.comboIndex != -1) {
                     NormalDialogArgs a;
                     a.text = ArtifactDescription(world, HeroArtifact{old.id, -1}) + "\n\n" + world.General(kTextDisassemblyPrompt);
                     a.type = 2;
-                    a.y = 28;
+                    a.y = world.InfoBoxY();
                     if (world.host->NormalDialog(a) == kAccept) {
                         if (!game::DisassembleCombination(h, slot, t, hw)) world.Refuse(__LINE__);
                         Update();
@@ -657,7 +741,7 @@ void SwapManager::HandleArtifactClick(int side, int slot, bool rightClick) {
                         a.text = ArtifactDescription(world, HeroArtifact{old.id, -1}) + "\n\n" +
                                  Format1(world.General(kTextAssemblyPrompt), (*t.artifacts)[size_t(assembled)].name.c_str());
                         a.type = 2;
-                        a.y = 28;
+                        a.y = world.InfoBoxY();
                         a.res1 = 8;
                         a.extra1 = assembled;
                         if (world.host->NormalDialog(a) == kAccept) {
@@ -672,7 +756,7 @@ void SwapManager::HandleArtifactClick(int side, int slot, bool rightClick) {
             NormalDialogArgs a;
             a.text = ArtifactDescription(world, old);
             a.type = kQuickDialog;
-            a.y = 28;
+            a.y = world.InfoBoxY();
             if (old.id == 1) {
                 a.res1 = 9;
                 a.extra1 = old.extra;
@@ -707,13 +791,9 @@ void SwapManager::HandleArtifactClick(int side, int slot, bool rightClick) {
     }
     auto offer = [&] {
         if (world.game->mapKind < kMapKindSod) return;
-        uint32_t& bits = world.game->players[size_t(h.owner)].combinations;
-        if (h.owner < 0 || h.owner >= game::kPlayerCount) {
-            world.Refuse(__LINE__);
-            return;
-        }
-        const int r = game::OfferCombinationAssembly(
-            h, slot, bits,
+        // The owner byte unchecked, as in the hero screen (map::OfferOwnerCombinationAssembly).
+        const int r = map::OfferOwnerCombinationAssembly(
+            *world.game, h, slot,
             [&](int32_t assembled) {
                 NormalDialogArgs a;
                 a.text = Format1(world.General(kTextAssemblyPrompt), (*t.artifacts)[size_t(assembled)].name.c_str());
@@ -752,7 +832,7 @@ void SwapManager::HandleBackpackClick(int side, int index, bool rightClick) {
                 NormalDialogArgs a;
                 a.text = ArtifactDescription(world, old);
                 a.type = kQuickDialog;
-                a.y = 28;
+                a.y = world.InfoBoxY();
                 if (old.id == 1) {
                     a.res1 = 9;
                     a.extra1 = old.extra;
@@ -768,6 +848,7 @@ void SwapManager::HandleBackpackClick(int side, int index, bool rightClick) {
         }
     } else if (!rightClick) {
         if (!PutInBackpack(h, state.dragged, index)) {
+            // Inlined here: hero::getBackpackError GOG 0x4e2ed0 (the full backpack's line, else the artifact's format)
             Dialog(int8_t(h.backpackCount) >= game::kBackpackSize
                        ? std::string(world.General(kTextBackpackFull))
                        : Format1(world.General(kTextBackpackFormat), (*world.heroTables->artifacts)[size_t(state.dragged.id)].name.c_str()),
@@ -782,6 +863,7 @@ void SwapManager::HandleBackpackClick(int side, int index, bool rightClick) {
 }
 
 void SwapManager::OnWidgetDeselect(Message& msg, int& exitFlag) {
+    // Inlined here: swapManager::isLeftHero GOG 0x5b1380 (IsLeftHero)
     switch (msg.codeY) {
     case kBackpackLeftL:
         game::RotateBackpackLeft(H(0));
@@ -808,10 +890,10 @@ void SwapManager::OnWidgetDeselect(Message& msg, int& exitFlag) {
         SendHeroUpdate();
         break;
     case kQuestLeft:
-        if (IsLeftHero()) world.host->QuestLog(world.localPlayer), Other();
+        if (IsLeftHero()) world.host->QuestLog(world.NetLocalPlayer()), Other();  // doQuestLog(g_netLocalGamePos)
         break;
     case kQuestRight:
-        if (IsRightHero()) world.host->QuestLog(world.localPlayer), Other();
+        if (IsRightHero()) world.host->QuestLog(world.NetLocalPlayer()), Other();
         break;
     case kRefreshLeft:
     case kRefreshRight:
@@ -841,8 +923,15 @@ void SwapManager::SetRolloverText(int codeY) {
         const HeroState& h = H(side);
         if (nth >= h.secSkillCount) return std::string();
         const int s = game::NthSecondarySkill(h, nth);
-        return Sprintf(HeroScreenText(world, 21), TextLine(world.db->texts, game::TextFileId::SkillLevelNames, h.secSkill[s] - 1),
-                       world.db->secondarySkills[size_t(s)].name.c_str());
+        // TH-C1: g_secondarySkillLevels[level - 1] with the signed level byte, unchecked (SkillLevelNameAt), and
+        // getNthSS's -1 for a hacked skill count: record -1 of the skill table (byte +0xc8, SkillMinus1Field).
+        const std::optional<std::string> level = SkillLevelNameAt(world, s < 0 ? SkillMinus1Level(h) : h.secSkill[s], true);
+        const std::string* name = s < 0 ? SkillMinus1Field(world, 0) : &world.db->secondarySkills[size_t(s)].name;
+        if (!level || !name) {
+            world.Refuse(__LINE__);
+            return std::string();
+        }
+        return Sprintf(HeroScreenText(world, 21), level->c_str(), name->c_str());
     };
     if (codeY >= kStat115 && codeY < kStat115 + 4) {
         text = primary(codeY - kStat115);
@@ -894,10 +983,21 @@ void SwapManager::SetRolloverText(int codeY) {
     m.text = text.c_str();
     parent->BroadcastMessage(m);
     parent->DrawWindow(false, kStatusBorder, kStatusText);
-    world.ui->wm->UpdateScreen(4, 0x242, 0x2d4, 0x12);
+    if (parent->hd) parent->HdShow(kStatusBorder); else world.ui->wm->UpdateScreen(4, 0x242, 0x2d4, 0x12);
 }
 
-int SwapManager::Main(Message& msg) {
+bool SodSpEatsSwapClick(const Message& msg, const game::HeroState* left, const game::HeroState* right) {
+    if (!mod::SodSpLoaded() || msg.id != kMsgWidget || (msg.codeX != kEvSelect && msg.codeX != kEvDeselect)) return false;
+    constexpr int kLeftMarks = 0x1ae, kRightMarks = 0x1b8;
+    const auto empty = [&](const game::HeroState* hero, int first) {
+        const int slot = msg.codeY - first;
+        return slot >= 0 && slot < game::kArmySlotCount && hero && hero->armyCounts[slot] < 1;
+    };
+    if (empty(left, kLeftMarks) || empty(right, kRightMarks)) return true;
+    return msg.qualifier == (kModShift | kModControl) && (empty(left, kLeftArmy0) || empty(right, kRightArmy0));
+}
+
+int SwapManager::MainOriginal(Message& msg) {
     int exitFlag = 0;
     const bool rightMouse = (msg.qualifier & kModRight) != 0;
     const bool shift = (msg.qualifier & kModShiftKeys) != 0;
@@ -911,7 +1011,13 @@ int SwapManager::Main(Message& msg) {
         if (!netHandler || !world.net) {
             world.Refuse(__LINE__);  // m_netMsgHandler is null without a session: a null read
         } else {
-            netHandler->CheckHandleNet(*world.net, *world.netHost, 0, nullptr);
+            // m_netMsgHandler->checkHandleNet(0, 0): with a popup pump (the game's) through it - the session's
+            // current handler, this one while the meeting is open, over the session's synchronised mirror (GF-F09);
+            // without one (the stands) directly.
+            if (world.netPump)
+                world.netPump->CheckHandleNet(0, nullptr);
+            else
+                netHandler->CheckHandleNet(*world.net, *world.netHost, 0, nullptr);
             if (netHandler->exitRequested) {
                 if (IsLeftHero()) Transmit(world, net::kRsTradeRequestDone, OtherOwner());
                 exitFlag = 1;
@@ -1000,20 +1106,22 @@ int SwapManager::Main(Message& msg) {
                 }
             } else if (id == kText27Left || id == kText27Left + 1) {
                 if (!dragging) {
-                    if (!SpecialtyShortText(world, H(id - kText27Left)))
-                        world.Refuse(__LINE__);  // g_heroSpecificAbilities[id]'s text past the table
+                    // swapManager::main reads only the description (QR1-T8).
+                    if (const char* text = SpecialtyDescriptionText(world, H(id - kText27Left)))
+                        Dialog(G(text), quick());
                     else
-                        Dialog(G((*world.heroTables->specialties)[size_t(H(id - kText27Left).id)].description), quick());
+                        world.Refuse(__LINE__);  // g_heroSpecificAbilities[id]'s description past the table
                 }
             } else if ((id >= kLeftPrimary0 && id < kLeftPrimary0 + game::kPrimarySkillCount) || (id >= kRightPrimary0 && id < kRightPrimary0 + game::kPrimarySkillCount) ||
                        (id >= kStat115 && id < kStat115 + game::kPrimarySkillCount)) {
                 if (!dragging) {
                     const int side = id >= kRightPrimary0 ? 1 : 0;
                     const int stat = id >= kStat115 ? id - kStat115 : id >= kRightPrimary0 ? id - kRightPrimary0 : id - kLeftPrimary0;
+                    // Inlined here: hero::viewStat GOG 0x4d9990 (the stat's box: its gStatDesc line, icon and value)
                     NormalDialogArgs a;
                     a.text = ArrayText(world.db->texts, 0, stat);
                     a.type = quick();
-                    a.y = 28;
+                    a.y = world.InfoBoxY();
                     a.res1 = stat + 31;
                     a.extra1 = int(uint16_t(PrimarySkill(H(side), stat))) | 0x10000;
                     world.host->NormalDialog(a);
@@ -1037,6 +1145,14 @@ int SwapManager::Main(Message& msg) {
         SetRolloverText(msg.codeY);
         break;
     }
+    // g_chatMan.chatChanged() (changed || chatKilled) or hasOldChat(): the lines into the window's chat text (the
+    // old ones killed, 20 lines), then onChatUpdate (inlined): drawSwapWin and update.
+    if (advmap::ChatManager* chat = world.chat; chat && world.chatHost &&
+        (chat->changed || chat->chatKilled || chat->HasOldChat(*world.chatHost))) {
+        chat->UpdateWidget(parent->chatText, true, 20, *world.chatHost);
+        DrawSwapWin();
+        Update();
+    }
     if (exitFlag == 1) {
         msg.id = kExecutive;
         msg.codeX = kExecReturnResult;
@@ -1047,7 +1163,7 @@ int SwapManager::Main(Message& msg) {
 
 void RunHeroSwap(ScreenWorld& world, HeroScreenState& state, int leftHero, int rightHero, int& splitArmyMode) {
     SwapManager manager(world, state, leftHero, rightHero);
-    manager.splitArmyMode = splitArmyMode;
+    manager.splitArmyMode = splitArmyMode; const HdMouseScope mouse(world.ui->input, HdHeroMeeting(*world.ui));
     ExecutiveDialog(world, manager);
     splitArmyMode = manager.splitArmyMode;
 }

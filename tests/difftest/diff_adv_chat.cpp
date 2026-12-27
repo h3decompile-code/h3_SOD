@@ -515,3 +515,130 @@ TEST(Diff_AdvChat) {
     CHECK(pings > 0);
     CHECK_EQ(bad, 0);
 }
+
+// GF-NET-02: what sendChat transmits in a network game. The image's sendChat (g_remoteOn on, a stand-in g_dPlay) with
+// CDPlayHeroes::sendIt GOG 0x5533d0 recording the message from its subtype on (the header's from / dpidFrom are the
+// transmission's stamp) and the recipient's dpid; the chat manager's addChat / systemMsg are no-ops (Diff_AdvChat
+// covers them). Ours: SendChat's transmitChat / transmitPing building ChatMsgBytes / PingMsgBytes, sent as
+// transmitRemoteData sends them (ALL: dpid 0; a seat: its record's dpid, none when 0). Recipients ALL and each seat
+// (human or not, a dpid or 0); texts the ping command, empty, 1, 60, 126, 127, 200, 255, 300 bytes with '%' signs. A
+// wire text of 127 bytes or more is not compared (m_text[127] is the stack's: strlen runs on), nor a whisper of 256
+// and more (sprintf overflows transformedChat).
+namespace ct {
+constexpr uint32_t kSendIt = 0x5533d0, kGameTime = 0x4f82e0, kRemoteOn = 0x69954c;
+constexpr uint32_t kPingTime = 0x00abcdef;
+std::vector<std::string> g_wire;
+uint8_t __fastcall ImgSendIt(void*, void*, const uint8_t* msg, uint32_t dpidTo, int32_t guaranteed) {
+    uint32_t size = 0;
+    std::memcpy(&size, msg + 12, 4);
+    std::string b;
+    for (uint32_t i = 8; i < size && i < 0x200; ++i) b += std::to_string(msg[i]) + ",";
+    g_wire.push_back(b + " to " + std::to_string(dpidTo) + " " + std::to_string(guaranteed & 0xff));
+    return 1;
+}
+void __cdecl ImgNoChat(void*, const char*) {}
+uint32_t __cdecl ImgTime() { return kPingTime; }
+}  // namespace ct
+
+TEST(Diff_AdvChatTransmit) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    uistand::Stand& st = s.st;
+    Trace trace;
+    g_trace = &trace;
+    for (int p = 0; p < 8; ++p) trace.names[p] = "Name" + std::to_string(p);
+    st.Patch(ct::kSendIt, uistand::Jump(ct::kSendIt, reinterpret_cast<const void*>(&ct::ImgSendIt)));
+    st.Patch(cg::kAddChat, uistand::Jump(cg::kAddChat, reinterpret_cast<const void*>(&ct::ImgNoChat)));
+    st.Patch(cg::kSystemMsg, uistand::Jump(cg::kSystemMsg, reinterpret_cast<const void*>(&ct::ImgNoChat)));
+    st.Patch(ct::kGameTime, uistand::Jump(ct::kGameTime, reinterpret_cast<const void*>(&ct::ImgTime)));
+    st.Patch(cg::kGetPlayerName, uistand::Jump(cg::kGetPlayerName, reinterpret_cast<const void*>(&RecPlayerName)));
+    alignas(4) static uint8_t fakeDPlay[0x400];
+    std::memset(fakeDPlay, 0, sizeof fakeDPlay);
+    st.SetGlobal(cg::kDPlay, uint32_t(uintptr_t(fakeDPlay)));
+    st.SetGlobal(ct::kRemoteOn, 1);
+    st.SetGlobal(cg::kSoundManager, uint32_t(uintptr_t(g_soundMgr)));
+    st.SetGlobal(cg::kAdvManager, 0);
+
+    ChatHost host;
+    host.time = [] { return ct::kPingTime; };
+    host.samplePlaying = [](uint32_t) { return false; };
+    host.memorySample = [](int) { return 1u; };
+    host.turnClose = [](uint32_t) { return false; };
+    host.displayBlocked = [] { return false; };
+    s.Reset(1);
+    const int local = 0;
+    s.SetPlayers(local, local, local);
+    uint8_t* players = s.refGame + scrstand::g::kGamePlayers;
+    std::vector<std::string> texts;
+    texts.push_back(s.world.General(73));  // the ping command
+    for (const size_t n : {0u, 1u, 60u, 126u, 127u, 200u, 255u, 300u}) {
+        std::string t;
+        for (size_t i = 0; i < n; ++i) t += i % 17 == 5 ? '%' : char('a' + i % 26);
+        texts.push_back(t);
+    }
+    int cases = 0, bad = 0, sent = 0, undefinedCases = 0, noDpid = 0;
+    for (int toWho = -1; toWho < 8; ++toWho)
+        for (int variant = 0; variant < (toWho < 0 ? 1 : 3); ++variant)
+            for (const std::string& text : texts) {
+                const int to = toWho < 0 ? ChatEdit::kToAll : toWho;
+                for (int p = 0; p < 8; ++p) {
+                    uint8_t* rec = players + scrstand::g::kPlayerSize * p;
+                    rec[0xe2] = uint8_t(p == to ? variant != 1 : p % 2);
+                    const uint32_t dpid = p == to && variant == 2 ? 0u : uint32_t(0x5000 + p);
+                    std::memcpy(rec + 0xc8, &dpid, 4);
+                    std::memset(rec + 0xcc, 0, 21);
+                    std::memcpy(rec + 0xcc, "Rec", 3);
+                }
+                ChatManager mine(20);
+                ChatWorld w;
+                w.chat = &mine;
+                w.host = &host;
+                w.playerName = [&](int p) { return trace.names[(p >= 8 || p < 0) ? 0 : p]; };
+                w.playerHuman = [&](int p) { return players[scrstand::g::kPlayerSize * p + 0xe2] != 0; };
+                w.recordName = [](int) { return std::string("Rec"); };
+                w.localPlayer = local;
+                w.pingCommand = s.world.General(73);
+                w.pingPlayer = s.world.General(74);
+                w.pingAll = s.world.General(75);
+                w.whisperWire = s.world.General(474);
+                w.whisperLine = s.world.General(475);
+                std::vector<std::string> ours;
+                std::string wireText;
+                auto send = [&](const std::vector<uint8_t>& m, int who) {
+                    uint32_t dpid = 0;
+                    if (who != ChatEdit::kToAll) {
+                        std::memcpy(&dpid, players + scrstand::g::kPlayerSize * who + 0xc8, 4);
+                        if (!dpid) return;  // transmitRemoteData: a seat without a dpid gets nothing
+                    }
+                    uint32_t size = 0;
+                    std::memcpy(&size, m.data() + 12, 4);
+                    std::string b;
+                    for (uint32_t i = 8; i < size && i < m.size(); ++i) b += std::to_string(m[i]) + ",";
+                    ours.push_back(b + " to " + std::to_string(dpid) + " 0");
+                };
+                w.transmitChat = [&](const std::string& t, int who) {
+                    wireText = t;
+                    send(ChatMsgBytes(t), who);
+                };
+                w.transmitPing = [&](uint32_t time, int who) { send(PingMsgBytes(time), who); };
+                SendChat(w, text.c_str(), to);
+                ++cases;
+                if (wireText.size() >= 127 || mine.undefined) {
+                    ++undefinedCases;
+                    continue;
+                }
+                ct::g_wire.clear();
+                ref::CallFast<void>(cg::kSendChat, text.c_str(), to);
+                if (ours.empty() && to != ChatEdit::kToAll) ++noDpid;
+                sent += int(ct::g_wire.size());
+                if (ct::g_wire != ours && bad++ < 8)
+                    test::Fail(__FILE__, __LINE__, "to " + std::to_string(to) + " variant " + std::to_string(variant) + " text " +
+                                                       std::to_string(text.size()) + ": " +
+                                                       (ct::g_wire.empty() ? std::string("-") : ct::g_wire[0]) + " vs " +
+                                                       (ours.empty() ? std::string("-") : ours[0]));
+            }
+    std::printf("  %d cases: %d sent, %d to a seat without a dpid, %d not compared (127+ wire bytes, overflow)\n", cases,
+                sent, noDpid, undefinedCases);
+    CHECK_EQ(bad, 0);
+    CHECK(sent > 0 && noDpid > 0);
+}

@@ -1,4 +1,5 @@
 #include "h3/combat/human.h"
+#include "h3/core/refusal.h"
 
 #include <cstdlib>
 #include <utility>
@@ -67,15 +68,18 @@ constexpr Limits kLeftHero{0, 16, 57, 127}, kRightHero{741, 16, 799, 127}, kMain
 
 }  // namespace
 
-std::optional<bool> DialogAnswers::Ask(int32_t textId) {
+std::optional<bool> DialogAnswers::Ask(int32_t textId, int32_t side, int32_t value) {
     shown.push_back(textId);
-    if (next >= answers.size()) return std::nullopt;
-    return answers[next++] != 0;
+    if (next < answers.size()) return answers[next++] != 0;
+    if (ask) return ask(textId, side, value);
+    return H3_REFUSED;
 }
 
 std::optional<bool> IsComputerAction(const Battle& b, StackRef stack) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
+    // Inlined here: game::isHuman GOG 0x4ce940 (b.notAi: setupCombat's copy of the side's player flag)
     if (b.field.hidden) return true;
-    if (stack.Null() || stack.Bad()) return std::nullopt;
+    if (stack.Null() || stack.Bad()) return H3_REFUSED;
     const BattleStack& s = b.At(stack);
     const CombatOptions& o = b.options;
     const game::HeroState* owner = Controller(s, b.field);
@@ -91,14 +95,14 @@ std::optional<bool> IsComputerAction(const Battle& b, StackRef stack) {
     case kCatapult:
         if (b.tacticsPhase) return false;
         if (b.autoCombat && o.catapult) return true;
-        if (!owner) return std::nullopt;  // the skill of a null hero
+        if (!owner) return H3_REFUSED;  // the skill of a null hero
         if (owner->secSkill[kBallisticsSkill] == 0) return true;
         if (solo) return true;
         break;
     case kFirstAidTent:
         if (b.tacticsPhase) return false;
         if (b.autoCombat && o.firstAidTent) return true;
-        if (!owner) return std::nullopt;
+        if (!owner) return H3_REFUSED;
         if (owner->secSkill[kFirstAidSkill] == 0) return true;
         if (solo) return true;
         break;
@@ -108,18 +112,20 @@ std::optional<bool> IsComputerAction(const Battle& b, StackRef stack) {
         break;
     }
     const int32_t side = ControllingSide(s);
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     // player == -1 || !game::isHuman(player): setupCombat filled +0x54a4 from the same players.
     return b.playerIds[size_t(side)] == -1 || !b.notAi[size_t(side)];
 }
 
 std::optional<bool> IsComputerAction(const Battle& b) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (b.field.hidden) return true;
-    if (!ValidSlot(b.currentMonSide, b.currentMonIndex)) return std::nullopt;
+    if (!ValidSlot(b.currentMonSide, b.currentMonIndex)) return H3_REFUSED;
     return IsComputerAction(b, StackRef{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)});
 }
 
 bool CheckChangeSelector(Battle& b) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (b.field.hidden || !ValidSlot(b.currentMonSide, b.currentMonIndex)) return true;
     const StackRef cur{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
     if (b.activeStack == cur) return true;
@@ -136,12 +142,15 @@ bool CheckChangeSelector(Battle& b) {
 
 std::optional<bool> GetControl(Battle& b, CombatSearch& s, const RetreatWorld& w, const PathConstants& k,
                                const CombatContext& c, Random& rng) {
+    // Inlined here: game::isHuman GOG 0x4ce940 (b.notAi: setupCombat's copy of the side's player flag)
+    // Inlined here: game::isLocalHuman GOG 0x4ce970 (b.localHuman)
     b.lastCellIndex = -1;
     b.lastCommand = kNoLastCommand;
+    // host: ControlStart — inputManager::flush GOG 0x4ec570 (the app's controlStart, unless auto combat or go solo)
     if (Shown(b)) b.view->ControlStart();
-    if (!CheckChangeSelector(b)) return std::nullopt;
+    if (!CheckChangeSelector(b)) return H3_REFUSED;
     const int32_t side = b.currentActiveSide;
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     const auto human = [&](int32_t k) { return b.playerIds[size_t(k)] >= 0 && b.notAi[size_t(k)] != 0; };
     // game::isHuman of the sides' players (+0x54a4 holds it for each side's player) and isLocalHuman (+0x54a6).
     if (b.options.network && b.playerIds[0] != -1 && b.playerIds[1] != -1 && human(1) &&
@@ -155,7 +164,11 @@ std::optional<bool> GetControl(Battle& b, CombatSearch& s, const RetreatWorld& w
     return DoSpellAi(b, s, w, k, c, rng);
 }
 
+// ui only: TCombatWindow::clearCombatMessages GOG 0x472bf0, inputManager::forceMouseMove GOG 0x4ecc00 (a human side)
+// ui only: and mouseManager::setPointer GOG 0x50cca0 (6, COMBAT_SET; else) - BattleView::MouseReset (app/combat.cpp).
 void ResetMouse(Battle& b) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
+    // Inlined here: game::isHuman GOG 0x4ce940 (b.notAi: setupCombat's copy of the side's player flag)
     if (b.field.hidden) return;
     const int32_t side = b.currentActiveSide;
     if (side < 0 || side > 1) return;
@@ -200,19 +213,14 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
         // m_cells[hex].hasArmy() (m_armySide >= 0; hexcells of 0x70 bytes from combatManager +0x1c4, the side at
         // +0x18) past the 187 cells, i.e. a byte of the stacks' array (army[2][21] at +0x54cc): stack [0][5]'s bytes
         // for these four (uitest8: ours refused).
-        if (hex < 0 || hex > kHexUpperTower) return std::nullopt;
-        constexpr uint32_t kCellsOffset = 0x1c4, kCellSize = 0x70, kCellArmySide = 0x18;
-        const uint32_t at = kCellsOffset + uint32_t(hex) * kCellSize + kCellArmySide;
-        if (at < kStacksOffset) return std::nullopt;  // the combat manager's own fields: not modelled here
-        const uint32_t flat = (at - kStacksOffset) / uint32_t(kBattleStackSize);
-        if (flat >= uint32_t(kSides) * uint32_t(kStacksPerSide)) return std::nullopt;
-        uint8_t bytes[kBattleStackSize] = {};
-        StackToBytes(b.stacks[flat / uint32_t(kStacksPerSide)][flat % uint32_t(kStacksPerSide)], bytes);
-        const int8_t armySide = int8_t(bytes[(at - kStacksOffset) % uint32_t(kBattleStackSize)]);
-        return armySide >= 0 ? kCommandViewArmy : kCommandHover;  // hexcell::hasArmy
+        if (hex < 0 || hex > kHexUpperTower) return H3_REFUSED;
+        constexpr uint32_t kCellArmySide = 0x18;
+        const std::optional<uint8_t> armySide = OffGridCellByte(b, hex, kCellArmySide);
+        if (!armySide) return H3_REFUSED;  // the combat manager's own fields: not modelled here
+        return int8_t(*armySide) >= 0 ? kCommandViewArmy : kCommandHover;  // hexcell::hasArmy
     }
     const int32_t side = b.currentActiveSide;
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     if (hex == kHexDefenderHero) {
         if (!b.field.heroes[1]) return kCommandNone;
         return side == 1 ? kCommandSpellBook : kCommandViewOtherHero;
@@ -221,7 +229,7 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
         if (!b.field.heroes[0]) return kCommandNone;
         return side == 0 ? kCommandSpellBook : kCommandViewOtherHero;
     }
-    if (!ValidSlot(b.currentMonSide, b.currentMonIndex)) return std::nullopt;
+    if (!ValidSlot(b.currentMonSide, b.currentMonIndex)) return H3_REFUSED;
     const StackRef self{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
     BattleStack& cur = b.At(self);
     auto tower = [&](int32_t wall) -> std::optional<int32_t> {
@@ -239,18 +247,18 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
     cur.targetIndex = -1;
     if (b.field.cellSide[size_t(hex)] >= 0 && cur.type != kCatapult) {
         const StackRef t = CellStack(b, hex);
-        if (t.Bad()) return std::nullopt;
+        if (t.Bad()) return H3_REFUSED;
         const BattleStack& target = b.At(t);
         const int32_t targetSide = target.side;  // getOwningSide
         if (b.tacticsPhase || t == self) return kCommandViewArmy;
         if (cur.type == kFaerieDragon) {
             const std::optional<bool> can = CreatureCanCastAt(b, self, hex, c);
-            if (!can) return std::nullopt;
+            if (!can) return H3_REFUSED;
             if (*can) return kCommandCreatureSpell;
         }
         if (targetSide == side) {
             const std::optional<bool> can = CreatureCanCastAt(b, self, hex, c);
-            if (!can) return std::nullopt;
+            if (!can) return H3_REFUSED;
             if (*can) return kCommandCreatureSpell;
             if (cur.type == kFirstAidTent && target.healthLost > 0 && !(target.info.flags & kSiegeWeapon))
                 return kCommandFirstAid;
@@ -259,7 +267,7 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
         cur.targetSide = b.field.cellSide[size_t(hex)];
         cur.targetIndex = b.field.cellIndex[size_t(hex)];
         const std::optional<bool> shoots = CanShoot(b, self, StackRef{}, c);
-        if (!shoots) return std::nullopt;
+        if (!shoots) return H3_REFUSED;
         if (*shoots) {
             if (cur.type == kArrowTower) return kCommandShoot;
             if (ShotThroughWall(cur, cur.position, hex, c) || ShotNotOptimal(cur, target, c))
@@ -275,7 +283,7 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
         } else {
             path = ValidPath(b, s, self, hex, k);
         }
-        if (!path) return std::nullopt;
+        if (!path) return H3_REFUSED;
         if (*path) return cur.type == kBallista ? kCommandShoot : kCommandAttack;
         cur.targetSide = -1;
         cur.targetIndex = -1;
@@ -285,7 +293,7 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
     // only one that comes here with a stack) is viewed.
     if (mod::SodSpLoaded() && b.field.cellSide[size_t(hex)] >= 0) {
         const StackRef t = CellStack(b, hex);
-        if (t.Bad()) return std::nullopt;
+        if (t.Bad()) return H3_REFUSED;
         if (b.At(t).side == side) {
             mod::NoteChange("SoD_SP loaded: getCommand own stack");
             return kCommandViewArmy;
@@ -304,13 +312,13 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
     }
     if (!b.tacticsPhase && (cur.type == kArchangel || cur.type == kPitLord) && cur.info.spellCharges > 0) {
         const std::optional<bool> raise = CreatureCanCastAt(b, self, hex, c);  // canCastResurrect(hex)
-        if (!raise) return std::nullopt;
+        if (!raise) return H3_REFUSED;
         if (*raise) return kCommandCreatureSpell;
     }
     if (!b.tacticsPhase || !OutsidePlacement(b, cur.side, hex)) {
         const std::optional<bool> seeded =
             SeedCombatPosition(b, s, self, side, cur.info.speed, b.tacticsPhase != 0, -1, k, c);
-        if (!seeded) return std::nullopt;
+        if (!seeded) return H3_REFUSED;
         if (b.availableLeft[size_t(hex)] || b.availableRight[size_t(hex)])
             return (cur.info.flags & kFlyingFlag) ? kCommandFly : kCommandWalk;
     }
@@ -320,16 +328,17 @@ std::optional<int32_t> GetCommand(Battle& b, CombatSearch& s, int32_t hex, const
 
 std::optional<bool> SetCombatDirections(Battle& b, CombatSearch& s, int32_t hex, const PathConstants& k,
                                         const CombatContext& c) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (IsComputerAction: b.field.hidden)
     const std::optional<bool> computer = IsComputerAction(b);
-    if (!computer) return std::nullopt;
+    if (!computer) return H3_REFUSED;
     if (*computer) return false;
-    if (!OnField(hex)) return std::nullopt;  // the adjacency table read past its end
+    if (!OnField(hex)) return H3_REFUSED;  // the adjacency table read past its end
     const StackRef self{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
     BattleStack& cur = b.At(self);
     const int32_t oldSide = cur.targetSide, oldSlot = cur.targetIndex;
     cur.targetSide = -1;
     cur.targetIndex = -1;
-    if (!SeedCombatPosition(b, s, self, b.currentActiveSide, StackSpeed(cur), false, -1, k, c)) return std::nullopt;
+    if (!SeedCombatPosition(b, s, self, b.currentActiveSide, StackSpeed(cur), false, -1, k, c)) return H3_REFUSED;
     auto& dirs = b.combatDirections;
     for (int i = 0; i < kAttackAngles; ++i) {
         dirs[0][size_t(i)] = 0;
@@ -338,14 +347,22 @@ std::optional<bool> SetCombatDirections(Battle& b, CombatSearch& s, int32_t hex,
     const bool wide = (cur.info.flags & kDoubleWide) != 0;
     // A cell the stack can attack from: reached, fits, not the moat (nor its tail).
     auto usable = [&](int32_t at) -> std::optional<bool> {
-        if (!OnField(at)) return std::nullopt;  // the squares or the moat bytes read outside
+        if (at == -1 || at == kHexCount) {
+            // A two-hex stack's second hex one past either end (first hex 0 facing right, 186 facing left): the asm
+            // (GOG 0x474844..0x474868) reads squares[at].validMove, manager +0x19e (gridShade[151]) or +0x53de
+            // (heroReaction[2]). Zero: just not a cell to attack from; otherwise canFit and the moat read further out.
+            const uint8_t validMove = at < 0 ? b.gridShade[151] : b.heroReaction[2];
+            if (validMove == 0) return false;
+            return H3_REFUSED;
+        }
+        if (!OnField(at)) return H3_REFUSED;  // the squares or the moat bytes read outside
         if (!b.availableLeft[size_t(at)]) return false;
         const std::optional<bool> fits = CanFit(b, self, at);
-        if (!fits) return std::nullopt;
+        if (!fits) return H3_REFUSED;
         if (!*fits || s.moat[size_t(at)]) return false;
         if (wide) {
             const int32_t tail = at + OffsetToFront(cur);
-            if (!OnField(tail)) return std::nullopt;
+            if (!OnField(tail)) return H3_REFUSED;
             if (s.moat[size_t(tail)]) return false;
         }
         return true;
@@ -355,7 +372,7 @@ std::optional<bool> SetCombatDirections(Battle& b, CombatSearch& s, int32_t hex,
         int32_t firstHex = Neighbour(b, hex, targetIndex);
         if (!OnField(firstHex)) continue;
         std::optional<bool> first = usable(firstHex);
-        if (!first) return std::nullopt;
+        if (!first) return H3_REFUSED;
         bool firstValid = *first;
         int32_t group = (targetIndex + 3) % kHexDirections;
         if (firstValid) {
@@ -365,7 +382,7 @@ std::optional<bool> SetCombatDirections(Battle& b, CombatSearch& s, int32_t hex,
         if (!wide) continue;
         int32_t secondHex = firstHex - OffsetToFront(cur);
         const std::optional<bool> second = usable(secondHex);
-        if (!second) return std::nullopt;
+        if (!second) return H3_REFUSED;
         bool secondValid = *second;
         if (!firstValid && !secondValid) continue;
         dirs[0][size_t(angle)] = group + 7;
@@ -411,9 +428,11 @@ std::optional<bool> SetCombatDirections(Battle& b, CombatSearch& s, int32_t hex,
     return true;
 }
 
+// drawing only: mouseManager::setPointer GOG 0x50cca0 (the direction's attack pointer: the screen's)
 std::optional<bool> CheckSetMouseDirection(Battle& b, int32_t x, int32_t y, int32_t hex) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (IsComputerAction: b.field.hidden)
     const std::optional<bool> computer = IsComputerAction(b);
-    if (!computer) return std::nullopt;
+    if (!computer) return H3_REFUSED;
     if (*computer) return false;
     const int32_t row = hex / kHexColumns;
     int32_t dx = x - (hex % kHexColumns - 1) * kHexPixelWidth - kColumnOneLeft;
@@ -445,13 +464,23 @@ std::optional<bool> CheckSetMouseDirection(Battle& b, int32_t x, int32_t y, int3
     return true;  // mouseManager::setPointer: drawing
 }
 
+// ui only: the spell book, towers and army arms run in the screen's CombatManager::ProcessCombatMsg:
+// ui only: TCombatHeroSubWindow::unShow GOG 0x46ce70, TCombatCreatureSubWindow::unShow GOG 0x46df80,
+// ui only: mouseManager::setPointer GOG 0x50cca0; resetMouse's TCombatWindow::clearCombatMessages GOG 0x472bf0 and
+// ui only: inputManager::forceMouseMove GOG 0x4ecc00 (BattleView::MouseReset).
+// ui only: combatManager::viewSpells GOG 0x59e900 (the book arm), hexcell::getArmy GOG 0x4e7170 (the view-army arm's
+// ui only: stack): both in the screen's CombatManager::ProcessCombatMsg.
+// ui only: normalDialog GOG 0x4f6570 - the book arm's "one spell a round" box (CombatManager::ProcessCombatMsg's).
 std::optional<bool> DoCommand(Battle& b, int32_t command) {
-    if (!ValidSlot(b.currentMonSide, b.currentMonIndex)) return std::nullopt;
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (ResetMouse: b.field.hidden)
+    // Inlined here: game::isHuman GOG 0x4ce940 (ResetMouse: b.notAi)
+    // ui only: combatManager::viewArmy GOG 0x468860 — the screen's CombatManager runs the view-army arm itself (world_.viewArmy)
+    if (!ValidSlot(b.currentMonSide, b.currentMonIndex)) return H3_REFUSED;
     const BattleStack& cur = b.At(StackRef{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)});
     switch (command) {
     case kCommandWalk:
     case kCommandFly:
-        if (!OnField(b.lastCellIndex)) return std::nullopt;
+        if (!OnField(b.lastCellIndex)) return H3_REFUSED;
         b.nextAction = kActionWalk;
         b.nextActionGridIndex = b.lastCellIndex;
         if ((cur.info.flags & kDoubleWide) && b.availableRight[size_t(b.lastCellIndex)])
@@ -475,9 +504,13 @@ std::optional<bool> DoCommand(Battle& b, int32_t command) {
         b.nextActionExtra = b.lastMoveToIndex;
         break;
     case kCommandSpellBook:
+        // not called here: combatManager::initiateSpell GOG 0x59ec50 - by design: the window's select handler
+        // (CombatManager::ProcessCombatMsg) runs the book, the already-cast check and CombatManager::InitiateSpell.
         if (b.tacticsPhase) break;
-        return std::nullopt;  // the spell book and the target: CastHeroSpell
+        return H3_REFUSED;  // the spell book and the target: CastHeroSpell
     case kCommandViewTowers:
+        // ui only: combatManager::viewCastleBallista GOG 0x47a380 - the window's select handler shows it
+        // (CombatManager::ViewCastleBallista).
         ResetMouse(b);  // viewCastleBallista: a window
         break;
     case kCommandViewArmy:
@@ -503,21 +536,21 @@ std::optional<bool> DoCommand(Battle& b, int32_t command) {
 std::optional<bool> ClickCell(Battle& b, CombatSearch& s, int32_t x, int32_t y, const PathConstants& k,
                               const CombatContext& c) {
     const std::optional<bool> computer = IsComputerAction(b);
-    if (!computer) return std::nullopt;
+    if (!computer) return H3_REFUSED;
     if ((b.autoCombat || b.options.goSolo) && *computer) return true;
     const int32_t hex = GridIndex(x, y);
     if (hex == b.lastCellIndex && hex != -1) {
-        if (b.combatCommand == kCommandAttack && !CheckSetMouseDirection(b, x, y, hex)) return std::nullopt;
+        if (b.combatCommand == kCommandAttack && !CheckSetMouseDirection(b, x, y, hex)) return H3_REFUSED;
     } else {
         b.lastCellIndex = hex;
         b.lastCommand = kNoLastCommand;
         const std::optional<int32_t> command = GetCommand(b, s, hex, k, c);
-        if (!command) return std::nullopt;
+        if (!command) return H3_REFUSED;
         b.combatCommand = *command;
         b.lastAttackCursor = 6;
         if (b.combatCommand == kCommandAttack) {
-            if (!SetCombatDirections(b, s, hex, k, c)) return std::nullopt;
-            if (!CheckSetMouseDirection(b, x, y, hex)) return std::nullopt;
+            if (!SetCombatDirections(b, s, hex, k, c)) return H3_REFUSED;
+            if (!CheckSetMouseDirection(b, x, y, hex)) return H3_REFUSED;
         }
     }
     b.lastCommand = b.combatCommand;  // the hint line follows the command
@@ -580,8 +613,12 @@ std::optional<int32_t> TargetLoop(const SpellClicks& clicks, size_t& next, Targe
     if (clicks.dialog) {  // the screen's dialog: its handler took a cell it checked (the same checks), or cancelled
         const std::optional<int32_t> hex = clicks.dialog(kind);
         if (!hex || *hex == -1) return hex;
+        // The wall dialog's cell (g_castWallIndexToCastOn) is never reset: a click without a move onto another cell
+        // takes the cell of an earlier cast as it is, checked or not then, and castSpell gets it (parity P4: ours had
+        // checked it again and refused, which ended the battle).
+        if (kind == TargetDialog::kWall) return hex;
         const std::optional<bool> ok = valid(*hex);
-        if (!ok || !*ok) return std::nullopt;
+        if (!ok || !*ok) return H3_REFUSED;
         return hex;
     }
     int32_t held = -1;
@@ -590,12 +627,12 @@ std::optional<int32_t> TargetLoop(const SpellClicks& clicks, size_t& next, Targe
         if (hex == -1) return -1;
         if (hex != held) {
             const std::optional<bool> ok = valid(hex);
-            if (!ok) return std::nullopt;
+            if (!ok) return H3_REFUSED;
             held = *ok ? hex : -1;
         }
         if (held != -1) return held;
     }
-    return std::nullopt;
+    return H3_REFUSED;
 }
 
 // The two-click casts' handlers (heroWindowManager::doDialog's message handlers; their held cells are statics reset
@@ -639,7 +676,7 @@ std::optional<int32_t> HandleCastSacrifice(const Battle& b, int32_t mastery, int
         const std::optional<bool> ok = ValidSpellTarget(b, kSacrifice, mastery, hex, side, false, 0, c);
         if (!ok || !*ok) return ok;
         const StackRef t = CellStack(b, hex);
-        if (t.Bad()) return std::nullopt;
+        if (t.Bad()) return H3_REFUSED;
         return t != beneficiary;
     });
 }
@@ -650,6 +687,7 @@ std::optional<int32_t> HandleCastSacrifice(const Battle& b, int32_t mastery, int
 // the area highlight (+0x4f1) cleared and the stack marked for a redraw when it was set. false: a redraw mark outside
 // the arrays.
 bool ClearAreaHighlights(Battle& b) {
+    // Inlined here: army::setInsideAreaEffect GOG 0x43efe0 with 0 (no pose for 0; MarkRedraw is markCreatureEffect).
     for (int side = 0; side < kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)] && i < kStacksPerSide; ++i) {
             BattleStack& s = b.stacks[size_t(side)][size_t(i)];
@@ -663,11 +701,11 @@ bool ClearAreaHighlights(Battle& b) {
 
 std::optional<bool> SpellBookOpens(const Battle& b, DialogAnswers* log, const CombatContext& c) {
     const int32_t side = b.currentActiveSide;
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     const game::HeroState* hero = b.field.heroes[size_t(side)];
     if (!hero) return false;
     if (b.spellsCast[size_t(side)] && !b.debugFlags[0]) return false;
-    if (!log) return std::nullopt;
+    if (!log) return H3_REFUSED;
     if (b.antiMagicGarrison) {
         log->Tell(kTextGarrisonNoMagic);
         return false;
@@ -686,12 +724,16 @@ int32_t SpellBlockerHero(const Battle& b, bool recantersCloak, const CombatConte
     return -1;
 }
 
+// ui only: TSpellbookWindow GOG 0x59bdf0, heroWindow::doModal GOG 0x5ff460 and ~TSpellbookWindow GOG 0x59c8f0 - the
+// ui only: screen's CombatManager::ViewSpellBook shows the book (this models the choice).
+// ui only: normalDialog GOG 0x4f6570 - the refusals' boxes (the garrison, the Orb, the level limits): log->Tell records
+// ui only: them for the caller, which shows them.
 std::optional<int32_t> ViewSpells(const Battle& b, int32_t chosen, DialogAnswers* log, const CombatContext& c) {
     const std::optional<bool> opens = SpellBookOpens(b, log, c);
-    if (!opens) return std::nullopt;
+    if (!opens) return H3_REFUSED;
     if (!*opens) return -1;
     if (chosen == -1) return -1;  // the book closed
-    if (chosen < 0 || size_t(chosen) >= c.spells->size()) return std::nullopt;
+    if (chosen < 0 || size_t(chosen) >= c.spells->size()) return H3_REFUSED;
     const int32_t level = (*c.spells)[size_t(chosen)].level;
     if (level > kCursedGroundMaxLevel && b.field.specialTerrain == kCursedGround) {
         log->Tell(kTextCursedGroundLevel);
@@ -708,11 +750,13 @@ std::optional<int32_t> ViewSpells(const Battle& b, int32_t chosen, DialogAnswers
 
 std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, const SpellClicks& clicks,
                                   DialogAnswers* log, const CombatContext& c, Random& rng) {
+    // Inlined here: TPickANumber::TPickANumber GOG 0x50c6e0 (the Magic Mirror's drawn list below)
+    // Inlined here: TPickANumber::pick GOG 0x50c740 (the Magic Mirror's draw below)
     const int32_t side = b.currentActiveSide;
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     if (b.spellsCast[size_t(side)] && !b.debugFlags[0]) return false;
     if (spell == -1) return false;
-    if (spell < 0 || spell >= kSpellSlots || !log) return std::nullopt;
+    if (spell < 0 || spell >= kSpellSlots || !log) return H3_REFUSED;
     b.nextAction = 0;
     b.nextActionExtra = b.nextActionGridIndex = b.nextActionGridIndex2 = -1;
     const game::HeroState* hero = b.field.heroes[size_t(side)];
@@ -720,7 +764,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
     // terrain's schools answer before the hero is read (uitest21); otherwise the original reads the null hero.
     const std::optional<int32_t> level = hero ? adv::SpellExpertise(*hero, spell, b.field.specialTerrain, *c.tables)
                                               : adv::SpellExpertiseWithoutHero(spell, b.field.specialTerrain, *c.tables);
-    if (!level) return std::nullopt;
+    if (!level) return H3_REFUSED;
     const int32_t mastery = *level;
     // updateSpellTarget GOG 0x59f700 reads the level again, 0 (none) without a hero (0x59f748), and takes the creature
     // flag from the order (10).
@@ -738,15 +782,15 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
         if (hex < 0 || hex >= kHexCount) return false;  // validHex inside validSpellTarget (and the edge columns)
         if (hex % kHexColumns == 0 || hex % kHexColumns == kHexColumns - 1) return false;
         const std::optional<bool> ok = ValidSpellTarget(b, spell, hoverMastery, hex, side, true, b.nextAction == 10, c);
-        if (!ok) return std::nullopt;
+        if (!ok) return H3_REFUSED;
         if (!*ok) return false;
         if (spell != kChainLightning) return true;
         const StackRef t = CellStack(b, hex);
-        if (t.Bad()) return std::nullopt;
+        if (t.Bad()) return H3_REFUSED;
         return t.Null() || b.At(t).side != side;
     };
     auto cancelled = [&](const std::optional<int32_t>& cell) -> std::optional<bool> {
-        if (!cell) return std::nullopt;
+        if (!cell) return H3_REFUSED;
         if (*cell == -1) b.nextAction = 0;
         return true;
     };
@@ -780,7 +824,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
         b.nextActionExtra = spell;
         const std::optional<int32_t> cell = TargetLoop(clicks, next, TargetDialog::kArea, spellCell);
         if (cell && *cell != -1) b.nextActionGridIndex = *cell;
-        if (cell && !ClearAreaHighlights(b)) return std::nullopt;
+        if (cell && !ClearAreaHighlights(b)) return H3_REFUSED;
         return cancelled(cell);
     }
     case kForceField:
@@ -794,18 +838,18 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
     }
     case kTeleport: {
         const std::optional<bool> any = hasTarget(true);
-        if (!any) return std::nullopt;
+        if (!any) return H3_REFUSED;
         if (!*any) {
             log->Tell(kTextNoValidTarget);
             return true;
         }
         order1();
         const std::optional<int32_t> cell = HandleCastTeleport(b, mastery, side, clicks, next, c);
-        if (!cell) return std::nullopt;
+        if (!cell) return H3_REFUSED;
         if (*cell == -1) return cancelled(cell);
         b.nextActionGridIndex = *cell;
         const StackRef source = CellStack(b, *cell);
-        if (source.Bad() || source.Null()) return std::nullopt;
+        if (source.Bad() || source.Null()) return H3_REFUSED;
         const std::optional<int32_t> dest = HandleGetTeleportDestination(b, source, clicks, next, c);
         if (dest && *dest != -1) b.nextActionGridIndex2 = *dest;
         return cancelled(dest);
@@ -813,7 +857,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
     case kSacrifice: {
         for (bool first : {true, false}) {
             const std::optional<bool> any = hasTarget(first);
-            if (!any) return std::nullopt;
+            if (!any) return H3_REFUSED;
             if (!*any) {
                 log->Tell(kTextNoValidTarget);
                 return true;
@@ -821,11 +865,11 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
         }
         order1();
         const std::optional<int32_t> raised = HandleSacrificeBeneficiary(b, mastery, side, clicks, next, c);
-        if (!raised) return std::nullopt;
+        if (!raised) return H3_REFUSED;
         if (*raised == -1) return cancelled(raised);
         b.nextActionGridIndex = *raised;
         const StackRef beneficiary = CellStack(b, *raised);
-        if (beneficiary.Bad()) return std::nullopt;
+        if (beneficiary.Bad()) return H3_REFUSED;
         const std::optional<int32_t> victim = HandleCastSacrifice(b, mastery, side, beneficiary, clicks, next, c);
         if (victim && *victim != -1) b.nextActionGridIndex2 = *victim;
         return cancelled(victim);
@@ -837,7 +881,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
             return true;
         }
         const std::optional<bool> any = hasTarget(true);
-        if (!any) return std::nullopt;
+        if (!any) return H3_REFUSED;
         if (!*any) {
             log->Tell(spell == kRemoveObstacle ? kTextWillNotAffect : kTextNoValidTarget);
             return true;
@@ -845,7 +889,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
         order1();
         const std::optional<int32_t> cell = TargetLoop(clicks, next, TargetDialog::kCastSpell, spellCell);
         if (cell && *cell != -1) b.nextActionGridIndex = *cell;
-        if (cell && !ClearAreaHighlights(b)) return std::nullopt;
+        if (cell && !ClearAreaHighlights(b)) return H3_REFUSED;
         return cancelled(cell);
     }
     default:
@@ -865,7 +909,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
     }
     if (!AimedSpell(spell)) return true;
     const std::optional<bool> any = HasValidSpellTarget(b, spell, mastery, side, true, 0, c);
-    if (!any) return std::nullopt;
+    if (!any) return H3_REFUSED;
     if (!*any) {
         log->Tell(kTextNoValidTarget);
         return true;
@@ -874,12 +918,12 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
     b.nextActionExtra = spell;
     if (!SingleTarget((*c.spells)[size_t(spell)], mastery)) return true;
     const std::optional<int32_t> cell = TargetLoop(clicks, next, TargetDialog::kSingleArmy, spellCell);
-    if (!cell || !ClearAreaHighlights(b)) return std::nullopt;
+    if (!cell || !ClearAreaHighlights(b)) return H3_REFUSED;
     if (*cell == -1) return cancelled(cell);
     b.nextActionGridIndex = *cell;
     // The enemy's Magic Mirror may turn the spell onto a random stack of the caster's.
     const std::optional<StackRef> target = FindSpellTarget(b, spell, side, *cell, true, 0, c);
-    if (!target) return std::nullopt;
+    if (!target) return H3_REFUSED;
     if (target->Null() || spell == kDispel) return true;
     const BattleStack& t = b.At(*target);
     if (t.side == side || (t.info.flags & kStackGone)) return true;
@@ -893,6 +937,7 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
             picked = -1;
             break;
         }
+        // rng: GOG 0x50c761 (TPickANumber::pick)
         int32_t skip = rng.Range(0, left - 1);
         size_t idx = 0;
         for (;; ++idx) {
@@ -907,7 +952,14 @@ std::optional<bool> InitiateSpell(Battle& b, int32_t spell, bool creatureSpell, 
         const BattleStack& s = b.stacks[size_t(side)][idx];
         if (!(s.info.flags & kStackGone) && s.type != kArrowTower) break;
     }
-    if (picked < 0) return std::nullopt;  // army[side][-1]: a read before the array
+    if (picked < 0) {
+        // No stack left to pick: the original reads army[side][-1].position unchecked (GOG 0x59ef0d..0x59ef8b). For side
+        // 1 that is side 0's last slot (army[0][20]); for side 0 a combatManager field before the armies, not modelled:
+        // refused (DI-Q8-9).
+        if (side != 1) return H3_REFUSED;
+        b.nextActionGridIndex2 = b.stacks[0][kStacksPerSide - 1].position;
+        return true;
+    }
     b.nextActionGridIndex2 = b.stacks[size_t(side)][size_t(picked)].position;
     return true;
 }
@@ -924,7 +976,7 @@ bool FinishCreaturePlacement(Battle& b) {
 std::optional<ButtonEffect> PressButton(Battle& b, int32_t button, ButtonInputs& in, const CombatContext& c) {
     if (!b.thisNetHasControl) return ButtonEffect::None;
     const int32_t side = b.currentActiveSide;
-    if (side < 0 || side > 1) return std::nullopt;
+    if (side < 0 || side > 1) return H3_REFUSED;
     switch (button) {
     case kButtonAutoCombat:
         b.autoCombat = !b.autoCombat;
@@ -939,11 +991,11 @@ std::optional<ButtonEffect> PressButton(Battle& b, int32_t button, ButtonInputs&
             if (in.answers) in.answers->Tell(kTextNoHeroForSpell);
             return ButtonEffect::None;
         }
-        return std::nullopt;  // the spell book and the target: CastHeroSpell
+        return H3_REFUSED;  // the spell book and the target: CastHeroSpell
     case kButtonRetreat: {
-        if (!in.answers) return std::nullopt;
+        if (!in.answers) return H3_REFUSED;
         const std::optional<bool> yes = in.answers->Ask(kTextRetreatPrompt);
-        if (!yes) return std::nullopt;
+        if (!yes) return H3_REFUSED;
         if (*yes) b.nextAction = kActionRetreat;
         ResetMouse(b);
         return ButtonEffect::None;
@@ -951,15 +1003,15 @@ std::optional<ButtonEffect> PressButton(Battle& b, int32_t button, ButtonInputs&
     case kButtonSurrender: {
         // doSurrender: the cost (the side's hero's factor), the offer names the other hero.
         if (!in.answers || !in.surrenderCost || !b.field.heroes[size_t(side)] || !b.field.heroes[size_t(1 - side)])
-            return std::nullopt;
+            return H3_REFUSED;
         const std::optional<int32_t> cost = SurrenderCost(b, c);
-        if (!cost) return std::nullopt;
+        if (!cost) return H3_REFUSED;
         *in.surrenderCost = *cost;
         const std::optional<bool> yes = in.answers->Ask(kTextSurrenderOffer);
-        if (!yes) return std::nullopt;
+        if (!yes) return H3_REFUSED;
         if (*yes) {
             const int32_t player = b.playerIds[size_t(side)];
-            if (!in.gold || player < 0 || player > kLastPlayer) return std::nullopt;
+            if (!in.gold || player < 0 || player > kLastPlayer) return H3_REFUSED;
             if ((*in.gold)[size_t(player)] < *in.surrenderCost) {
                 in.answers->Tell(kTextNotEnoughGold);
             } else {

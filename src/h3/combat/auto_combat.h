@@ -5,6 +5,7 @@
 //  - type_AI_combat_data::type_AI_combat_data 0x423ee0 with checkWallArcheryPenalty 0x424790,
 //    initializeCreatures 0x424120 (the VC6 sort of the monsters by value), adjustArmy 0x424880, getFastestSpeed
 //    0x424960;
+//    (NewmapCell::getSpecialTerrain GOG 0x4fce20 left out: its callers pass the cell's special terrain, cellSpecial)
 //  - the spells: type_monster_data::getEnchantmentValue 0x423c80, getResurrectionValue 0x423d00, getSpellDamage
 //    0x423de0, takeDamage 0x423ea0; type_AI_combat_data::getNextChainLightningTarget 0x4249d0, getAreaValue 0x424bf0,
 //    getDamageSpellValue 0x424d20, castChainLightning 0x424fb0, castAreaEffect 0x425100, castDamageSpell 0x425260,
@@ -70,7 +71,7 @@ struct AiCombatData {
     int16_t wallSpeedLimit = 0;         // +0x32
 };
 
-// The constructor: the wall penalty (the enemy town's fort / citadel / castle, lifted by Earthquake, the speed limit
+// type_AI_combat_data::type_AI_combat_data GOG 0x423ee0: the wall penalty (the enemy town's fort / citadel / castle, lifted by Earthquake, the speed limit
 // lowered by Ballistics to at least 2, at most 4), the hero's mana, casting (a spellbook, no Orb of Inhibition on
 // either hero; anti-magic garrisons and — before SoD — cursed ground forbid it), the magic terrain of the cell's
 // special terrain (cellSpecial; -1: no cell), and the monsters (initializeCreatures). nullopt: not reproduced (a

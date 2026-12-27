@@ -2,6 +2,7 @@
 
 #include "h3/game/game_ids.h"
 #include "h3/map/h3m_header.h"
+#include "h3/map/map_ids.h"
 
 namespace h3::map {
 
@@ -49,7 +50,22 @@ int ReadTimedEvents(MapFile& f, std::vector<TimedEvent>& events, int32_t version
     const int r = f.Read(&count, 4);
     if (Short(r, 4)) return -1;
     if (r < 0) return kNotReproduced;
-    if (count > 0x100000) return kNotReproduced;
+    // GF-IO-26: the resize allocates count * 0x34 bytes (TTimedEvent) through VC6's insert; a block within
+    // kHostBlockLimit is given (the 64 MB the image's heap always gave, GF-IO-04b) and the events are read until the data
+    // ends (-1). Past it the allocation may fail or the size wrap (count >= 0x80000000 asks operator new(0)) and the
+    // fill write past it: unknown. A count above 0x100000 is read event by event (the same result: such a list fails at
+    // its first short read unless the file holds it) so that ours does not build the whole list first.
+    if (!HostAllocates(count, kImageTimedEventSize)) return kNotReproduced;
+    if (count > 0x100000) {
+        events.clear();
+        for (uint32_t i = 0; i < count; ++i) {
+            events.emplace_back();
+            const int res = ReadTimedEvent(f, events.back(), version, filePointer);
+            if (res == kNotReproduced) return res;
+            if (res < 0) return -1;
+        }
+        return 0;
+    }
     events.resize(count);  // insert(end, n − size, prototype) or erase(begin + n, end)
     for (TimedEvent& e : events) {  // the size is re-read on every iteration; Read does not change it
         const int res = ReadTimedEvent(f, e, version, filePointer);

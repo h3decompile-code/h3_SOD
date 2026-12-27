@@ -8,6 +8,8 @@
 //
 // One object lives through the game: the markets' globals (g_marketHero, ...) outlive the windows, and the Trading
 // Post keeps the hero of the market opened before it.
+#include <functional>
+
 #include "h3/adv/object_visit.h"
 #include "h3/town/market.h"
 #include "h3/town/recruit.h"
@@ -34,11 +36,18 @@ public:
     int MapTavern(int32_t& hired) override;
     // The entry point's settings, then doMarket (RunMarket).
     int Market(MarketKind kind, int32_t hero, int32_t blackMarket) override;
+    // HD's marketplace from the adventure map (town_screen.h HdMarketplace).
+    int HdMarket();
     town::Market& MarketState() { return market_; }
-    // RunHeroSwap with the hero screens' state and g_splitArmyMode kept here.
+    // RunHeroSwap with the hero screens' state and g_splitArmyMode kept here, then redrawAdvScreen(1, 0).
     int HeroSwap(int32_t left, int32_t right) override;
     HeroScreenState& HeroState() { return heroState_; }
+    int& SplitArmyMode() { return splitArmyMode_; }
+    // The Den of Thieves' window (RunThievesGuild), then redrawAdvScreen(1, 0).
     int ThievesGuild(int32_t numGuilds) override;
+    // advManager::redrawAdvScreen(1, 0) GOG 0x417420 after heroSwap's window and the Den of Thieves' (L1-09): the
+    // adventure screen is the host's. Null: not drawn.
+    std::function<void()> redrawAdvScreen;
     // doEventGarrison and doMonsterJoinDialog's two forms over townManager's fields kept here.
     int Garrison(int32_t hero, int32_t garrison) override;
     int MonsterJoin(int32_t hero, map::Army& army, bool leaveGuards) override;
@@ -46,9 +55,17 @@ public:
     GarrisonManager& GarrisonState() { return garrison_; }
     int HillFort(int32_t hero) override;
     int University(int32_t hero, int32_t university) override;
-    // TPuzzleWindow with updatePuzzle(1), updatePuzzle(0) with obelisks (the board under it is not drawn), doModal.
-    // The pieces' tables are set by SetPuzzleTables (unset: refused).
-    int Puzzle(int32_t puzzle, uint64_t removed, bool obelisks) override;
+    // advManager::viewPuzzle GOG 0x41a7f0 around TPuzzleWindow: `opened`, updatePuzzle(1), the gems,
+    // updateScreen(0, 0, 800, 600); with obelisks saveFizzleSourceX(8, 8, 592, 544), `board` (getPuzzleOrigin),
+    // puzzleDraw (the host's), Colorize(8, 8, 592, 544, 0.625, 0), updatePuzzle(0), the gems, then fizzleForwardX(...,
+    // 220) unless all 48 pieces are still on (releaseFizzleSource); doModal. The pieces' tables are set by
+    // SetPuzzleTables (unset: refused).
+    int Puzzle(int32_t puzzle, uint64_t removed, bool obelisks, const std::function<void()>& opened,
+               const std::function<uint32_t()>& board) override;
+    // The adventure manager's part of viewPuzzle: drawAdventureMapGems GOG 0x40f2f0 and puzzleDraw(origin x, y, z)
+    // (completeDraw with g_drawingPuzzle and the grail's mark). Null: not drawn.
+    std::function<void()> drawAdventureMapGems;
+    std::function<void(int x, int y, int z)> puzzleDraw;
     void SetPuzzleTables(const adv::PuzzleTables* tables) { puzzles_ = tables; }
     // The mouse set to the adventure pointers, then RunSacrifice.
     int Sacrifice(int32_t hero, int32_t player, const std::function<bool(int32_t amount)>& giveExperience) override;

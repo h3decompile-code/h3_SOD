@@ -1,4 +1,4 @@
-// The adventure map view's control code (h3/ui/advmap/adv_control.h, GOG only), on the test maps after newMap:
+// The adventure map view's control code (h3/ui/advmap/adv_control.h, GOG and the HD stand), on the test maps after newMap:
 // showRoute / hideRoute, screenScroll, checkScreenScroll and redrawAdvScreen of the image against the port's. The
 // image's pathfinder calls are trapped - seedTo does nothing, searchArray::buildPath returns the case's result over a
 // stand-in search whose path holds the case's directions, getTerrainCost is the case's cost function - and so are the
@@ -29,17 +29,18 @@ using namespace h3::ui::advmap;
 namespace {
 
 namespace c {  // GOG addresses
-constexpr uint32_t kShowRoute = 0x418dd0, kHideRoute = 0x419300, kScreenScroll = 0x4195c0, kCheckScroll = 0x419820;
-constexpr uint32_t kRedraw = 0x417420;
-constexpr uint32_t kSeedTo = 0x4194a0, kBuildPath = 0x56a0d0, kTerrainCost = 0x4b18c0, kBroadcast = 0x602370;
-constexpr uint32_t kSetPointer = 0x50cca0, kMouseCoords = 0x50d500, kDemobilize = 0x417680, kIsLocalHuman = 0x4bad80;
-constexpr uint32_t kSearchArray = 0x699284, kMouseManager = 0x699260, kScrollSpeed = 0x69878c;
-constexpr uint32_t kLastScroll = 0x691674, kPlayerPalette = 0x6aaca8, kDebugLevel = 0x6989c8, kAiMoveActive = 0x69ccd4;
-constexpr uint32_t kUpdateButtons = 0x403f60, kHeroLocators = 0x4032e0, kTownLocators = 0x403420;
-constexpr uint32_t kQuestLog = 0x4039b0, kResourceDisplay = 0x403f00, kHighlight = 0x4038c0;
-constexpr uint32_t kInitialOrigin = 0x419990, kMobilize = 0x4175e0, kElevation = 0x403c40, kAmbientMusic = 0x59a1e0;
-constexpr uint32_t kEnvironmentOrigin = 0x4183d0, kHasMobileHero = 0x4bab90, kWidgetClear = 0x5fef60;
-constexpr uint32_t kWidgetSet = 0x5feed0, kTerrainMusic = 0x678330;
+constexpr advstand::g::GogAddr kShowRoute = 0x418dd0, kHideRoute = 0x419300, kScreenScroll = 0x4195c0, kCheckScroll = 0x419820;
+constexpr advstand::g::GogAddr kRedraw = 0x417420;
+constexpr advstand::g::GogAddr kSeedTo = 0x4194a0, kBuildPath = 0x56a0d0, kTerrainCost = 0x4b18c0, kBroadcast = 0x602370;
+constexpr advstand::g::GogAddr kSetPointer = 0x50cca0, kMouseCoords = 0x50d500, kDemobilize = 0x417680, kIsLocalHuman = 0x4bad80;
+constexpr advstand::g::GogAddr kSearchArray = 0x699284, kMouseManager = 0x699260, kScrollSpeed = 0x69878c;
+constexpr advstand::g::GogAddr kLastScroll = 0x691674, kPlayerPalette = 0x6aaca8, kDebugLevel = 0x6989c8, kAiMoveActive = 0x69ccd4;
+constexpr advstand::g::GogAddr kUpdateButtons = 0x403f60, kHeroLocators = 0x4032e0, kTownLocators = 0x403420;
+constexpr advstand::g::GogAddr kQuestLog = 0x4039b0, kResourceDisplay = 0x403f00, kHighlight = 0x4038c0;
+constexpr advstand::g::GogAddr kInitialOrigin = 0x419990, kMobilize = 0x4175e0, kElevation = 0x403c40, kAmbientMusic = 0x59a1e0;
+constexpr advstand::g::GogAddr kEnvironmentOrigin = 0x4183d0, kHasMobileHero = 0x4bab90, kWidgetClear = 0x5fef60;
+constexpr advstand::g::GogAddr kAnimateMove = 0x480380, kDelayTil = 0x4f82f0, kWalkSpeed = 0x698758;
+constexpr advstand::g::GogAddr kWidgetSet = 0x5feed0, kTerrainMusic = 0x678330;
 }  // namespace c
 
 template <class T>
@@ -145,17 +146,22 @@ uint8_t __fastcall RefHasMobile(void*, void*) { return g_case.mobileHero ? 1 : 0
 void __fastcall RefWidgetClear(void*, void*, int id, int) { g_ref.buttons.push_back(id * 2); }
 void __fastcall RefWidgetSet(void*, void*, int id, int) { g_ref.buttons.push_back(id * 2 + 1); }
 
-std::string FirstDiff(const std::vector<uint16_t>& a, const std::vector<uint16_t>& b) {
-    for (size_t i = 0; i < a.size(); ++i)
-        if (a[i] != b[i])
-            return "pixel (" + std::to_string(i % 800) + ", " + std::to_string(i / 800) + ")";
-    return "";
+std::vector<uint32_t> g_refDelays;
+void __fastcall RefDelayTil(uint32_t time, void*) { g_refDelays.push_back(time); }
+uint32_t Sum(const std::vector<uint16_t>& screen) {
+    uint32_t sum = 2166136261u;
+    if (uistand::g_surface.deep) {  // without the pixels' unused high byte
+        for (size_t i = 0; i < screen.size(); ++i) sum = (sum ^ (i % 2 ? screen[i] & 0xffu : screen[i])) * 16777619u;
+        return sum;
+    }
+    for (const uint16_t p : screen) sum = (sum ^ p) * 16777619u;
+    return sum;
 }
 
 }  // namespace
 
 TEST(Diff_AdvMapControl) {
-    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("GOG (or the HD stand) only");
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
     if (maps.empty()) SKIP("no maps");
@@ -288,7 +294,8 @@ TEST(Diff_AdvMapControl) {
             w.inViewWorld = 0;
             as.WriteWorld(w);
             AdvMapView v;
-            v.radarOrigin = Point::Make(Between(r, -9, w.mapWidth - 10), Between(r, -8, w.mapHeight - 9),
+            v.radarOrigin = Point::Make(Between(r, -w.layout.viewCX, w.mapWidth - 1 - w.layout.viewCX),
+                                        Between(r, -w.layout.viewCY, w.mapHeight - 1 - w.layout.viewCY),
                                         Between(r, 0, cw.levels - 1));
             v.animCtr = Between(r, 0, 1000);
             v.showRoute = r() % 2;
@@ -306,11 +313,11 @@ TEST(Diff_AdvMapControl) {
             const int len = Between(r, 0, 14);
             for (int i = 0; i < len; ++i) g_case.path.push_back(Between(r, 0, 7));
             g_case.buildResult = r() % 5 == 0 ? 0 : len;
-            g_case.mouseX = r() % 2 ? Between(r, -5, 30) : Between(r, 770, 805);
-            g_case.mouseY = r() % 2 ? Between(r, -5, 30) : Between(r, 570, 605);
-            if (r() % 4 == 0) g_case.mouseY = Between(r, 0, 599);
+            g_case.mouseX = r() % 2 ? Between(r, -5, 30) : Between(r, w.layout.w - 30, w.layout.w + 5);
+            g_case.mouseY = r() % 2 ? Between(r, -5, 30) : Between(r, w.layout.h - 30, w.layout.h + 5);
+            if (r() % 4 == 0) g_case.mouseY = Between(r, 0, w.layout.h - 1);
             for (uint16_t& e : playerPalette) e = uint16_t(r());
-            std::memcpy(refPlayerPalette + 0x1c, playerPalette.data(), 0x200);
+            advstand::WritePalette(refPlayerPalette, playerPalette);
             // 0 showRoute, 1 hideRoute, 2 screenScroll, 3 checkScreenScroll, 4 redraw, 5 setInitialMapOrigin
             const int op = Between(r, 0, 5);
             g_case.mobileHero = r() % 2;
@@ -338,6 +345,17 @@ TEST(Diff_AdvMapControl) {
                                             v.radarOrigin.z);
                 as.WriteWorld(w);
                 ++counts["uitest9: setInitialMapOrigin with the origin off the map"];
+            }
+            // A scroll next to the map's edges on half its cases (their own stream): the view's first and last places, where
+            // a limit of one cell more or less shows.
+            if ((op == 2 || op == 3) && originR() % 2) {
+                constexpr int kNear = 6;
+                const int cx = w.layout.viewCX, cy = w.layout.viewCY;
+                v.radarOrigin.x = originR() % 2 ? Between(originR, -cx, kNear - cx)
+                                                : Between(originR, w.mapWidth - 1 - cx - kNear, w.mapWidth - 1 - cx);
+                v.radarOrigin.y = originR() % 2 ? Between(originR, -cy, kNear - cy)
+                                                : Between(originR, w.mapHeight - 1 - cy - kNear, w.mapHeight - 1 - cy);
+                ++counts["a scroll next to the map's edges"];
             }
             w.currentPlayer = p;
             InitialOriginState myInit, theirInit;
@@ -506,7 +524,7 @@ TEST(Diff_AdvMapControl) {
                 d = "the clock reads";
             else if (theirs.animCtr != mine.animCtr || theirs.heroLogoShowing != mine.heroLogoShowing)
                 d = "the animation tick or the logo";
-            else if (std::string px = FirstDiff(as.myScreen, as.refScreen); !px.empty())
+            else if (std::string px = advstand::ScreenDifference(as.myScreen, as.refScreen); !px.empty())
                 d = "the screen at " + px;
             else if (as.myUpdates != advstand::Stand::refUpdates)
                 d = "the update rectangles";
@@ -516,4 +534,254 @@ TEST(Diff_AdvMapControl) {
     std::printf("  advmap control: %d maps\n", mapsRun);
     for (const auto& [why, n] : counts) std::printf("    %s: %d\n", why.c_str(), n);
     CHECK(mapsRun > 0);
+}
+
+// advManager::animateMove GOG 0x480380: a hero of the map walks one cell in every direction and at every walk speed.
+// The image moves its hero, sets the origin and draws the frames; ours is adv::AnimateMove's origin (the hero's cell in
+// the view's centre) and WalkFrames. Compared: every frame as it is shown (the screen's sum, the update's rectangle, the
+// pause) and the last screen pixel by pixel.
+namespace {
+// A hero's cell on both sides, put back at the end.
+class HeroPlace {
+public:
+    HeroPlace(h3::game::HeroState& h, uint8_t* image) : h_(h), image_(image), x_(h.x), y_(h.y) {}
+    ~HeroPlace() { Move(x_, y_); }
+    HeroPlace(const HeroPlace&) = delete;
+    HeroPlace& operator=(const HeroPlace&) = delete;
+    void Move(int x, int y) const {
+        h_.x = int16_t(x), h_.y = int16_t(y);
+        const int16_t at[2] = {int16_t(x), int16_t(y)};
+        std::memcpy(image_, at, sizeof at);
+    }
+
+private:
+    h3::game::HeroState& h_;
+    uint8_t* image_;
+    int x_, y_;
+};
+// The cells around a point explored by everybody on both sides, put back at the end.
+class ExploredCells {
+public:
+    ExploredCells(h3::map::NewMapGame& game, int x, int y, int z, bool on) : ours_(game.map.map.body.tileVision) {
+        if (!on) return;
+        image_ = *h3mtest::At<uint8_t*>(h3mtest::a::kTileVision);
+        was_ = ours_;
+        constexpr int kAround = 4, kCellBytes = 2;
+        const int size = game.map.map.body.size;
+        for (int cy = std::max(0, y - kAround); cy <= std::min(size - 1, y + kAround); ++cy)
+            for (int cx = std::max(0, x - kAround); cx <= std::min(size - 1, x + kAround); ++cx)
+                ours_[size_t((int64_t(z) * size + cy) * size + cx) * kCellBytes] = 0xff;
+        std::memcpy(image_, ours_.data(), ours_.size());
+    }
+    ~ExploredCells() {
+        if (!On()) return;
+        ours_ = was_;
+        std::memcpy(image_, ours_.data(), ours_.size());
+    }
+    ExploredCells(const ExploredCells&) = delete;
+    ExploredCells& operator=(const ExploredCells&) = delete;
+    bool On() const { return image_ != nullptr; }
+
+private:
+    std::vector<uint8_t>& ours_;
+    std::vector<uint8_t> was_;
+    uint8_t* image_ = nullptr;
+};
+// The beach flag of a cell on both sides, put back at the end (a boat there has no froth).
+class BeachCell {
+public:
+    BeachCell(h3::map::NewMapGame& game, uint8_t* g, int x, int y, int z, bool on) {
+        h3::map::MapBody& body = game.map.map.body;
+        const size_t i = size_t((int64_t(z) * body.size + y) * body.size + x);
+        if (!on || i >= body.cells.size()) return;
+        cell_ = &body.cells[i];
+        image_ = const_cast<uint8_t*>(h3mtest::Ptr(g + h3mtest::o::kFullMap + 0xD0)) + i * h3::map::kCellSize + kFlagsAt;
+        was_ = cell_->flags;
+        Put(decltype(was_)(was_ | kBeach));
+    }
+    ~BeachCell() {
+        if (cell_) Put(was_);
+    }
+    BeachCell(const BeachCell&) = delete;
+    BeachCell& operator=(const BeachCell&) = delete;
+
+private:
+    static constexpr size_t kFlagsAt = 0x0c;
+    static constexpr uint32_t kBeach = 0x200;
+    using Flags = decltype(h3::map::MapCell::flags);
+    void Put(Flags f) const {
+        cell_->flags = f;
+        std::memcpy(image_, &f, sizeof f);
+    }
+    h3::map::MapCell* cell_ = nullptr;
+    uint8_t* image_ = nullptr;
+    Flags was_ = 0;
+};
+}  // namespace
+
+TEST(Diff_AdvMapWalk) {
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("GOG (or the HD stand) only");
+    const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(test::OriginalDir());
+    if (maps.empty()) SKIP("no maps");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    nmtest::Session session(s);
+    advstand::Stand as(s);
+    if (!as.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the view's DEFs or the stand");
+        return;
+    }
+    const uistand::BytePatch delay(c::kDelayTil, uistand::Jump(c::kDelayTil, reinterpret_cast<const void*>(&RefDelayTil)));
+    const advstand::SavedGlobal savedSpeed(c::kWalkSpeed, 8);
+    std::vector<uint32_t> mySums, refSums, myDelays;
+    struct ShownReset {
+        ~ShownReset() { advstand::Stand::refShown = nullptr; }
+    } reset;
+    advstand::Stand::refShown = [&] { refSums.push_back(Sum(as.refScreen)); };
+    const auto recorded = as.world.updateScreen;
+    as.world.updateScreen = [&](int x, int y, int w, int h) {
+        recorded(x, y, w, h);
+        mySums.push_back(Sum(as.myScreen));
+    };
+    uint8_t* g = s.ls->g;
+    h3::map::NewMapGame game;
+    int bad = 0, mapsRun = 0, walks = 0, skipped = 0, undefined = 0, edges = 0, boats = 0;
+    size_t frames = 0;
+    auto fail = [&](const std::string& what) {
+        if (bad++ < 10) test::Fail(__FILE__, __LINE__, what);
+    };
+    for (size_t mi = 0; mi < maps.size() && bad < 10; ++mi) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[mi].string())) continue;
+        const std::string name = maps[mi].filename().string();
+        if (const char* only = std::getenv("H3_NEWMAP_ONLY"); only && name.find(only) == std::string::npos) continue;
+        nmtest::MapRun run(s, session, game, mi, name, gz.Data());
+        if (run.Run() != nmtest::MapRun::kRan || !run.Compare(false).empty()) {
+            ++skipped;
+            continue;
+        }
+        as.BindMap(game);
+        AdvMapWorld& w = as.world;
+        std::vector<int32_t> mapHeroes;
+        for (const h3::game::HeroState& h : game.heroes)
+            if (h.z >= 0 && h.owner >= 0 && h.owner < 8) mapHeroes.push_back(h.id);
+        if (mapHeroes.empty()) continue;
+        ++mapsRun;
+        std::mt19937 r(uint32_t(mi * 6151 + 7));
+        const size_t cells = size_t(game.map.map.body.underground ? 2 : 1) * size_t(w.mapWidth) * size_t(w.mapHeight);
+        std::vector<uint16_t> route(cells);
+        for (uint16_t& a : route) a = r() % 9 == 0 ? uint16_t(Between(r, 1, 40)) : 0;
+        const int cases = test::Full() ? 20 : 5;
+        for (int k = 0; k < cases && bad < 10; ++k) {
+            static const int kDx[8] = {0, 1, 1, 1, 0, -1, -1, -1}, kDy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+            int dir = Between(r, 0, 7);
+            const int speed = Between(r, 0, 4), p = Between(r, 0, 7);
+            const int32_t hero = mapHeroes[r() % mapHeroes.size()];
+            h3::game::HeroState& h = game.heroes[size_t(hero)];
+            const HeroPlace place(h, nmtest::HeroAt(g, hero));
+            // Half of the walks at the map's edges (drawCursorAlpha cuts its picture there), a third in a boat.
+            if (r() % 2) {
+                const auto edge = [&](int size) { return r() % 2 ? Between(r, 0, 3) : size - 1 - Between(r, 0, 3); };
+                const int x = r() % 3 ? edge(w.mapWidth) : Between(r, 0, w.mapWidth - 1);
+                const int y = r() % 3 ? edge(w.mapHeight) : Between(r, 0, w.mapHeight - 1);
+                while (x - kDx[dir] < 0 || x - kDx[dir] >= w.mapWidth || y - kDy[dir] < 0 || y - kDy[dir] >= w.mapHeight)
+                    dir = Between(r, 0, 7);
+                place.Move(x, y);
+                ++edges;
+            }
+            const advstand::BoatHero boat(game, g, {hero}, r);
+            boats += boat.On();
+            // Two boats in three sail east or west: only there the boats' shadow reaches the third column of the row above.
+            if (const int side = r() % 2 ? 2 : 6;
+                boat.On() && r() % 3 && h.x - kDx[side] >= 0 && h.x - kDx[side] < w.mapWidth)
+                dir = side;
+            // Half of the boats beside a beach: without the froth, which covers that shadow everywhere else.
+            const BeachCell beach(game, g, h.x, h.y, h.z, boat.On() && r() % 2);
+            const std::string where = name + " case " + std::to_string(k) + " (direction " + std::to_string(dir) +
+                                      ", speed " + std::to_string(speed) +
+                                      (boat.On() ? ", in a boat" : "") + ", cell " + std::to_string(h.x) + ", " +
+                                      std::to_string(h.y) + ")";
+            w.localPlayer = w.currentPlayer = p;
+            w.currentHero = w.localHero = hero;
+            w.currentPlayerHuman = game.players[size_t(p)].human != 0;
+            w.visibilityBit = uint8_t(1u << (r() % 8));
+            w.completeDrawEnabled = 1;
+            w.completeDrawAllCells = r() % 4 == 0;
+            // A boat on an explored part of the map: the heroes' own pictures have no shadow in their upper cell, the
+            // boats' have, and unexplored cells cover it.
+            const ExploredCells explored(game, h.x, h.y, h.z, boat.On() && r() % 4);
+            if (explored.On()) w.completeDrawAllCells = 0;
+            w.drawingPuzzle = w.specialHideCursor = w.inViewWorld = 0;
+            as.WriteWorld(w);
+            uint8_t* player = nmtest::PlayerAt(g, p);
+            nmtest::Put32(player + 4, uint32_t(hero));
+            game.players[size_t(p)].currentHero = hero;
+            At<uint32_t>(advstand::g::kCurrentPlayer) = uint32_t(uintptr_t(player));
+            for (int q = 0; q < 2; ++q) At<int32_t>(c::kWalkSpeed + 4 * q) = speed;
+            AdvMapView v;
+            v.radarOrigin = Point::Make(Between(r, 0, w.mapWidth - 1), Between(r, 0, w.mapHeight - 1), 0);
+            v.animCtr = Between(r, 0, 1000);
+            v.showRoute = r() % 2;
+            v.routeArray = route.data();
+            v.routeCount = route.size();
+            v.drawCursor = 1;
+            v.cursorFrameCount = Between(r, 0, 7);
+            const uint32_t clock0 = uint32_t(r());
+
+            as.Reset(uint32_t(r()));
+            mySums.clear(), refSums.clear(), myDelays.clear(), g_refDelays.clear();
+            AdvMapView mine = v;
+            mine.radarOrigin = Point::Make(h.x - w.layout.viewCX, h.y - w.layout.viewCY, h.z);
+            uistand::g_clock = clock0;
+            WalkHost host;
+            host.time = [] { return uistand::ClockTime(); };
+            host.delayTil = [&](uint32_t t) { myDelays.push_back(t); };
+            WalkFrames(mine, w, host, speed, dir, kDx[dir], kDy[dir]);
+            if (mine.undefined) {
+                ++undefined;
+                continue;
+            }
+            as.WriteView(v);
+            uistand::g_clock = clock0;
+            uint8_t* he = nmtest::HeroAt(g, hero);
+            const int16_t from[2] = {int16_t(h.x - kDx[dir]), int16_t(h.y - kDy[dir])};
+            std::memcpy(he, from, 4);
+            const bool ran = Guarded([&] {
+                ref::CallThis<void>(c::kAnimateMove, static_cast<void*>(s.adv.data()), static_cast<void*>(he), dir,
+                                    kDx[dir], kDy[dir]);
+            });
+            const int16_t to[2] = {int16_t(h.x), int16_t(h.y)};
+            const bool moved = std::memcmp(he, to, 4) == 0;
+            std::memcpy(he, to, 4);
+            if (!ran) {
+                fail(where + ": the image's animateMove faulted");
+                continue;
+            }
+            ++walks;
+            frames += refSums.size();
+            AdvMapView theirs = v;
+            as.ReadView(theirs);
+            const Point origin = UnpackPoint(Get32(s.adv.data() + 0xe4));
+            std::string d;
+            if (!moved)
+                d = "the hero's cell";
+            else if (origin.x != mine.radarOrigin.x || origin.y != mine.radarOrigin.y || origin.z != mine.radarOrigin.z)
+                d = "the origin " + std::to_string(origin.x) + ", " + std::to_string(origin.y) + "/" +
+                    std::to_string(mine.radarOrigin.x) + ", " + std::to_string(mine.radarOrigin.y);
+            else if (as.myUpdates != advstand::Stand::refUpdates)
+                d = "the update rectangles";
+            else if (g_refDelays != myDelays)
+                d = "the pauses";
+            else if (std::string px = advstand::ScreenDifference(as.myScreen, as.refScreen); !px.empty())
+                d = "the last frame at " + px;
+            else if (refSums != mySums)
+                d = "a frame before the last";
+            else if (theirs.cursorFrameCount != mine.cursorFrameCount || s.adv.data()[0x390] != mine.heroMoving)
+                d = "the cursor's frame or the moving flag";
+            if (!d.empty()) fail(where + ": " + d);
+        }
+    }
+    std::printf("  advmap walk: %d maps (%d skipped), %d steps of %d frames, %d at the map's edges, %d in a boat; not run "
+                "(outside the DEFs): %d\n", mapsRun, skipped, walks, int(frames), edges, boats, undefined);
+    CHECK(walks > 0);
 }

@@ -1,4 +1,6 @@
 #include "h3/ui/combat/combat_results.h"
+#include "h3/mod/options.h"
+#include "h3/combat/spell_effects.h"
 
 #include <cstdio>
 #include <cstring>
@@ -51,7 +53,7 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
     // Inlined here: heroWindow::heroWindow 0x5fe9f0 (Window), bitmapBorder::bitmapBorder 0x4502d0,
     // textWidget::textWidget 0x5bc280, iconWidget::iconWidget 0x4ea720, button::button 0x455ef0 (our widget classes);
     // m_widgets' growth 0x404140, 0x48d940, 0x54d120 (vector insert) and memError 0x4f42c0 (std::vector).
-    // game::getLocalPlayerGamePos 0x4cea20: the inputs' localPlayer.
+    // Inlined here: game::getLocalPlayerGamePos 0x4cea20 (the inputs' localPlayer, computed by the caller).
     const game::GameDatabase& db = *in.db;
     const combat::Battle& b = *in.battle;
     auto general = [&db](int32_t line) { return screens::TextLine(db.texts, game::TextFileId::General, line); };
@@ -100,9 +102,15 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
         }
         return *name == 0 ? std::string() : in.tables->exe->CString(uint32_t(*name));
     };
+    // akHeroTraits[picture].m_large_portrait_name unchecked: past the 163 rows (a picture byte of a hacked map or save)
+    // a 0 dword draws no portrait (bitmapBorder without a name, QR1-T1). Refused: a pointer names a resource
+    // GetBitmap816 does not find, and default.pcx is smaller than the 58 x 64 border, so the draw reads past its heap
+    // buffer (the image faulted at Bitmap816::Draw 0x44fd1f); any other value faults reading the name.
     auto heroPortrait = [&](const game::HeroState& h) -> const char* {
+        const game::PortraitRef p = game::HeroPortraitAt(db, h.picture, true);
+        if (p.kind == game::PortraitKind::Null) return nullptr;
         if (h.picture >= db.heroPortraits.size()) {
-            refused = true;  // akHeroTraits[portrait] past the table
+            refused = true;
             return nullptr;
         }
         return game::HeroPortraitName(db, h.picture, true);
@@ -200,6 +208,12 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
         for (int i = 0; i < combat::kSideStacks; ++i) {
             const combat::BattleStack& s = b.stacks[size_t(side)][size_t(i)];
             const int32_t amount = s.startCount - s.count;
+            // SoD_SP's RealKills (LoHook 0x4708f7): no clones and summoned stacks among the losses, in single player.
+            if ((s.info.flags & (combat::kClone | combat::kSummoned)) && !mod::Multiplayer() &&
+                mod::SodSp(&mod::Options::SodSp::realKills)) {
+                mod::NoteChange("RealKills");
+                continue;
+            }
             if (s.type == kNoCreature || amount <= 0) continue;
             int row = 0;
             while (row < rows[side] && lossTypes[side][row] != s.type) ++row;
@@ -223,7 +237,10 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
             const int x0 = firstX + 42 * row;
             Own(std::make_unique<IconWidget>(u, x0, rowY, 32, 32, kBackground, "cprsmall.def",
                                              lossTypes[side][row] + kPortraitFrameBias, 0, false, 0, 0x10));
-            std::snprintf(buf, sizeof buf, "%d", int(lossCounts[side][row]));
+            // SoD_SP loaded (LoHook 0x470d82): more than 9999 in thousands.
+            const int32_t lost = lossCounts[side][row];
+            const bool thousands = lost > 9999 && mod::SodSpLoaded();
+            std::snprintf(buf, sizeof buf, thousands ? "%dk" : "%d", int(thousands ? lost / 1000 : lost));
             Own(std::make_unique<TextWidget>(u, x0 - 5, rowY + 38, 32, 32, buf, "smalfont.fnt", kPrimary, kBackground, 1,
                                              0, 8));
         }
@@ -233,8 +250,17 @@ CombatResultsWindow::CombatResultsWindow(Ui& u, const CombatResultsInputs& in)
     Button* accept = Own(std::make_unique<Button>(u, 385, 507, 64, 30, kAccept, "iOkay.def", 0, 1, false, 0, 2));
     accept->SetHotkey(kAcceptKey);
     accept->SetHotkey(kCloseKey);
+    if (!in.replayQuestion.empty()) {  // HD's HiHook 0x46fe20 (0x010895b0), after the original's constructor
+        constexpr int kRowY = 506, kRowHeight = 32, kQuestionX = 92, kQuestionWidth = 286;
+        constexpr int kFrameX = 20, kFrameWidth = 66, kButtonX = kFrameX + 1, kButtonY = kRowY + 1, kButtonWidth = 64, kButtonHeight = 30;
+        const size_t first = widgets.size();
+        Own(std::make_unique<TextWidget>(u, kQuestionX, kRowY, kQuestionWidth, kRowHeight, in.replayQuestion.c_str(), "medfont.fnt", kPrimary, 0, 5, 0,
+                                         8));
+        Own(std::make_unique<BitmapBorder>(u, kFrameX, kRowY, kFrameWidth, kRowHeight, 0, "Box64x30.pcx", 0x800));
+        Own(std::make_unique<Button>(u, kButtonX, kButtonY, kButtonWidth, kButtonHeight, kReplay, "iCANCEL.def", 0, 1, true, kCloseKey, 2));
+        for (size_t i = first; in.watched && i < widgets.size(); ++i) widgets[i]->status &= ~kStDrawn, unseen_.push_back(widgets[i]);
+    }
     for (Widget* wd : widgets) AddWidget(wd, -1);
-    // videoOpen GOG 0x597570
     if (in_.videoOpen) in_.videoOpen(videoId);
 }
 
@@ -248,8 +274,15 @@ int CombatResultsWindow::Open(int newPriority, bool update) {
     const int result = Window::Open(newPriority, false);  // heroWindow::open 0x5feae0
     DrawWindow(false, kAllWidgetsLow, kAllWidgetsHigh);
     ui.host->VideoDrawCurrentFrame();
-    if (update) ui.wm->UpdateScreen();
+    if (update) ui.wm->UpdateFull(0, 0, Layout().w, Layout().h);  // HD patches the limits (0x47167a, 0x47167f)
     return result;
+}
+
+void CombatResultsWindow::ShowReplay() {
+    if (unseen_.empty()) return;
+    for (Widget* w : unseen_) w->status |= kStDrawn;
+    unseen_.clear();
+    DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
 }
 
 // TCombatResultsWindow::close GOG 0x471b50 (videoClose GOG 0x5975f0)
@@ -267,7 +300,8 @@ int CombatResultsWindow::ResultsHandler(Message& msg) {
     bool exit = false;
     w.ui.host->PollSound();
     if (msg.id != kMsgKeyDown && msg.id == kMsgWidget && msg.codeX == kEvDeselect && msg.codeY == kAccept) exit = true;
-    if (w.dialogDeadline > 0 && w.ui.IsPast(w.dialogDeadline)) {  // GameTime::get 0x4f82e0
+    // Inlined here: GameTime::get GOG 0x4f82e0 (GameTime::isPast: Ui::IsPast over Ui::Time)
+    if (w.dialogDeadline > 0 && w.ui.IsPast(w.dialogDeadline)) {
         msg.codeY = kAccept;
         exit = true;
     }

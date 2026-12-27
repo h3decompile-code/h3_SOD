@@ -32,18 +32,18 @@ using namespace h3::ui::advmap;
 namespace {
 
 namespace aw {  // GOG addresses
-constexpr uint32_t kCtor = 0x401510, kDtor = 0x402b10, kAnimateBottom = 0x402b90, kDrawBottom = 0x402bc0;
-constexpr uint32_t kRightSelect = 0x402e70, kHover = 0x403010, kHeroKnob = 0x403220, kTownKnob = 0x403280;
-constexpr uint32_t kHeroLocators = 0x4032e0, kTownLocators = 0x403420, kHeroLocator = 0x403560, kTownLocator = 0x4037a0;
-constexpr uint32_t kHighlight = 0x4038c0, kQuestLog = 0x4039b0, kSleepButton = 0x403ba0, kSpellButton = 0x403bf0;
-constexpr uint32_t kElevation = 0x403c40, kSleepImage = 0x403cc0, kResourceDisplay = 0x403f00, kChatText = 0x403f20;
-constexpr uint32_t kButtons = 0x403f60, kDrawWindow = 0x5ff020, kUpdateScreen = 0x602bd0;
-constexpr uint32_t kUpdBottomView = 0x415de0, kBvResMsg = 0x416060, kBvMessage = 0x416210, kOverride = 0x415d60;
-constexpr uint32_t kHeroQuickView = 0x416590, kTownQuickView = 0x4167a0, kLaunchSample = 0x59a590;
-constexpr uint32_t kLastHover = 0x65f228, kLastLevel = 0x65f234, kLastImage = 0x65f240;
-constexpr uint32_t kBroadcast = 0x5fede0, kSendChat = 0x5547c0, kCheatCode = 0x402450;
-constexpr uint32_t kGoSolo = 0x691209, kSoloPos = 0x69120c, kVisibilityBit = 0x69ccbc, kConfig = 0x698758;
-constexpr uint32_t kCompleteDrawAllCells = 0x699538, kAdvManager = 0x699268;
+constexpr uistand::GogAddr kCtor = 0x401510, kDtor = 0x402b10, kAnimateBottom = 0x402b90, kDrawBottom = 0x402bc0;
+constexpr uistand::GogAddr kRightSelect = 0x402e70, kHover = 0x403010, kHeroKnob = 0x403220, kTownKnob = 0x403280;
+constexpr uistand::GogAddr kHeroLocators = 0x4032e0, kTownLocators = 0x403420, kHeroLocator = 0x403560, kTownLocator = 0x4037a0;
+constexpr uistand::GogAddr kHighlight = 0x4038c0, kQuestLog = 0x4039b0, kSleepButton = 0x403ba0, kSpellButton = 0x403bf0;
+constexpr uistand::GogAddr kElevation = 0x403c40, kSleepImage = 0x403cc0, kResourceDisplay = 0x403f00, kChatText = 0x403f20;
+constexpr uistand::GogAddr kButtons = 0x403f60, kDrawWindow = 0x5ff020, kUpdateScreen = 0x602bd0;
+constexpr uistand::GogAddr kUpdBottomView = 0x415de0, kBvResMsg = 0x416060, kBvMessage = 0x416210, kOverride = 0x415d60;
+constexpr uistand::GogAddr kHeroQuickView = 0x416590, kTownQuickView = 0x4167a0, kLaunchSample = 0x59a590;
+constexpr uistand::GogAddr kLastHover = 0x65f228, kLastLevel = 0x65f234, kLastImage = 0x65f240;
+constexpr uistand::GogAddr kBroadcast = 0x5fede0, kSendChat = 0x5547c0, kCheatCode = 0x402450;
+constexpr uistand::GogAddr kGoSolo = 0x691209, kSoloPos = 0x69120c, kVisibilityBit = 0x69ccbc, kConfig = 0x698758;
+constexpr uistand::GogAddr kCompleteDrawAllCells = 0x699538, kAdvManager = 0x699268;
 constexpr uint32_t kGameTeams = 0x1f879, kGameDead = 0x1f636;
 }  // namespace aw
 
@@ -61,6 +61,19 @@ void Trace(const char* what, int a = 0, int b = 0) {
 }
 
 scrstand::Screens* g_s = nullptr;
+// The screens' comparison and, on a surface of HD's (whole pictures there), the rectangles of the screen updates too.
+std::string Same(scrstand::Screens& s) {
+    std::string d = s.Compare();
+    if (!d.empty() || !uistand::g_surface.picture) return d;
+    const std::vector<uistand::Blit>&image = s.st.refBlits, &ours = s.st.host.blits;
+    const auto text = [](const std::vector<uistand::Blit>& v, size_t i) {
+        if (i >= v.size()) return std::string("none");
+        return std::to_string(v[i].l) + "," + std::to_string(v[i].t) + "-" + std::to_string(v[i].r) + "," + std::to_string(v[i].b);
+    };
+    for (size_t i = 0; i < image.size() || i < ours.size(); ++i)
+        if (text(image, i) != text(ours, i)) return "screen update " + std::to_string(i) + ": image " + text(image, i) + ", ours " + text(ours, i);
+    return d;
+}
 std::string Fmt(const char* f, int a, int b = 0, int c = 0, int d = 0) {
     char buf[96];
     std::snprintf(buf, sizeof buf, f, a, b, c, d);
@@ -176,9 +189,9 @@ TEST(Diff_AdvWindow) {
     st.Patch(aw::kLaunchSample, uistand::Jump(aw::kLaunchSample, reinterpret_cast<const void*>(&RecLaunchSample)));
     ref::HookImport("KERNEL32.dll", "ExitProcess", reinterpret_cast<const void*>(&RefExitProcess));
     // The game's fonts (g_tinyFont, g_smallFont, g_mediumFont: the bottom views' measurements, the help popups' size).
-    st.SetGlobal(0x698a04, uint32_t(uintptr_t(uistand::Stand::RefGetFont("tiny.fnt"))));
-    st.SetGlobal(0x698a08, uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));
-    st.SetGlobal(0x698a0c, uint32_t(uintptr_t(uistand::Stand::RefGetFont("medfont.fnt"))));
+    st.SetGlobal(uistand::GogAddr(0x698a04), uint32_t(uintptr_t(uistand::Stand::RefGetFont("tiny.fnt"))));
+    st.SetGlobal(uistand::GogAddr(0x698a08), uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));
+    st.SetGlobal(uistand::GogAddr(0x698a0c), uint32_t(uintptr_t(uistand::Stand::RefGetFont("medfont.fnt"))));
     Host host;
     host.s = &s;
     queststand::Texts questTexts;
@@ -326,13 +339,15 @@ TEST(Diff_AdvWindow) {
         Trace("ref built");
         Wr32(refAdv.data(), 0x44, uint32_t(uintptr_t(rw)));
         ref::CallThis<void>(aw::kDrawWindow, rw, 1, kAllWidgetsLow, kAllWidgetsHigh);
-        ref::CallThis<void>(aw::kUpdateScreen, static_cast<void*>(st.refWm), 0, 0, 800, 600);
+        const uistand::Surface& surface = uistand::g_surface;  // the window is the whole screen's (HD: of any size)
+        const int updateW = surface.picture ? surface.w : 800, updateH = surface.picture ? surface.h : 600;
+        ref::CallThis<void>(aw::kUpdateScreen, static_cast<void*>(st.refWm), 0, 0, updateW, updateH);
         Trace("ref drawn");
         auto mine = std::make_unique<AdvWindow>(w);
         Trace("mine built");
         mine->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
-        st.wm->UpdateScreen();
-        std::string d = s.Compare();
+        st.wm->UpdateFull(0, 0, updateW, updateH);
+        std::string d = Same(s);
         const int steps = Between(r, 8, 40);
         for (int k = 0; k < steps && d.empty() && !s.Refused(); ++k) {
             if (r() % 3 == 0) uistand::g_clock += uint32_t(Between(r, 0, 6000));
@@ -432,7 +447,7 @@ TEST(Diff_AdvWindow) {
                 }
                 if (r() % 5 == 0) uistand::At<int32_t>(aw::kLastHover) = w.lastHover = -2;
                 bool ra = false;
-                runRef([&] { ra = ref::CallThis<uint8_t>(aw::kHover, rw, hx, hy) != 0; });
+                runRef([&] { ra = ref::CallThis<uint8_t>(uistand::CalledAt(0x40eb47, aw::kHover), rw, hx, hy) != 0; });  // (HD.TE's movement points)
                 if (ra != mine->ProcessHover(hx, hy)) d = "hover result";
                 ++hovers;
                 if (!mine->rolloverTextWidget->text.empty()) ++texts;
@@ -440,14 +455,20 @@ TEST(Diff_AdvWindow) {
             }
             case 17: {
                 const int id = r() % 3 ? int(r() % 44) : (r() % 2 ? 200 : Between(r, 1000, 1016));
+                // The movement bar of an empty row: HD.TE's handler (0x010bd8a0) shows the bytes before the heroes. The bar
+                // is not active then, so no click finds it.
+                if (surface.picture)
+                    if (const Widget* bar = mine->GetWidget(id); bar && !(bar->status & kStActive) &&
+                                                                 Lists().HeroSlot(id) >= 0)
+                        break;
                 uistand::RefMessage m;
                 m.id = kMsgMouseMove;
                 m.codeX = kEvRightSelect;
                 m.codeY = id;
                 bool ra = false;
                 const size_t callsBefore = s.host.calls.size(), dialogsBefore = s.host.dialogs.size();
-                runRef([&] { ra = ref::CallThis<uint8_t>(aw::kRightSelect, rw, static_cast<void*>(&m)) != 0; });
-                if (ra != mine->ProcessRightSelect(id)) d = "right select result";
+                runRef([&] { ra = ref::CallThis<uint8_t>(uistand::CalledAt(0x408955, aw::kRightSelect), rw, static_cast<void*>(&m)) != 0; });
+                if (ra != mine->ProcessRightSelect(id)) d = "right select result of " + std::to_string(id) + ": " + std::to_string(ra);
                 if (s.host.calls.size() > callsBefore) ++quicks;
                 if (s.host.dialogs.size() > dialogsBefore) ++popups;
                 break;
@@ -488,6 +509,17 @@ TEST(Diff_AdvWindow) {
                     runRef([&] { ref::CallThis<void>(aw::kBvMessage, static_cast<void*>(refAdv.data()), text.c_str()); });
                     BvMessage(bv, *mine, text.c_str());
                 }
+                // bvMessage's own time is -1, already past: its view is never seen. Shown here with a time of its own.
+                if (uistand::g_clock != refEnd) d = "clock reads (message)";
+                constexpr int kShownFor = 3000;
+                const uint32_t shownAt = uistand::g_clock;
+                ref::CallThis<void>(aw::kOverride, static_cast<void*>(refAdv.data()), int(BottomViewState::kMessage), kShownFor);
+                ref::CallThis<void>(aw::kUpdBottomView, static_cast<void*>(refAdv.data()), 1, 1, 1);
+                refEnd = uistand::g_clock;
+                uistand::g_clock = shownAt;
+                OverrideBottomView(bv, mine->world, BottomViewState::kMessage, kShownFor);
+                UpdBottomView(bv, *mine, true, true, true);
+                if (bv.type >= 0 && bv.type < 9) ++views[bv.type];
                 break;
             }
             case 22: {
@@ -530,7 +562,7 @@ TEST(Diff_AdvWindow) {
                                       uistand::At<uint8_t>(aw::kVisibilityBit) != visibility))
                         d = "gosolo state";
                     if (d.empty() && uistand::g_clock != refEnd) d = "clock reads (keys)";
-                    if (d.empty()) d = s.Compare();
+                    if (d.empty()) d = Same(s);
                     ++keyPresses;
                     if (!s.host.calls.empty() && s.host.calls.back().compare(0, 5, "chat ") == 0 && s.host.calls.size() != lastChatCalls)
                         ++chatsSent, lastChatCalls = s.host.calls.size();
@@ -551,7 +583,7 @@ TEST(Diff_AdvWindow) {
             ++ops;
             if (s.Refused()) break;
             if (d.empty() && uistand::g_clock != refEnd) d = "clock reads";
-            if (d.empty()) d = s.Compare();
+            if (d.empty()) d = Same(s);
             if (d.empty() && (Rd<int32_t>(refWin.data(), 0x64) != mine->topHero || Rd<int32_t>(refWin.data(), 0x68) != mine->topTown))
                 d = "top hero/town " + std::to_string(Rd<int32_t>(refWin.data(), 0x64)) + "/" +
                     std::to_string(Rd<int32_t>(refWin.data(), 0x68)) + " vs " + std::to_string(mine->topHero) + "/" +
@@ -586,10 +618,10 @@ TEST(Diff_AdvWindow) {
                     m.codeX = kEvRightSelect;
                     m.codeY = id;
                     const uint32_t c1 = uistand::g_clock;
-                    const bool ra = ref::CallThis<uint8_t>(aw::kRightSelect, rw, static_cast<void*>(&m)) != 0;
+                    const bool ra = ref::CallThis<uint8_t>(uistand::CalledAt(0x408955, aw::kRightSelect), rw, static_cast<void*>(&m)) != 0;
                     xEnd = uistand::g_clock;
                     uistand::g_clock = c1;
-                    if (ra != mine->ProcessRightSelect(id)) d = "right select result";
+                    if (ra != mine->ProcessRightSelect(id)) d = "right select result of " + std::to_string(id) + ": " + std::to_string(ra);
                     ++helpIds[id == 200 ? 0 : id - 1000];
                     break;
                 }
@@ -612,7 +644,7 @@ TEST(Diff_AdvWindow) {
                         mine->AnimateBottomView(xb != 0);
                         ++animations;
                         if (uistand::g_clock != e1) d = "clock reads (animation burst)";
-                        if (d.empty()) d = s.Compare();
+                        if (d.empty()) d = Same(s);
                         if (s.Refused()) break;
                     }
                     xEnd = uistand::g_clock;
@@ -646,7 +678,7 @@ TEST(Diff_AdvWindow) {
                 }
                 if (!s.Refused()) {
                     if (d.empty() && uistand::g_clock != xEnd) d = "clock reads";
-                    if (d.empty()) d = s.Compare();
+                    if (d.empty()) d = Same(s);
                     if (d.empty() && (Rd<int32_t>(refAdv.data(), 0x394) != bv.type || Rd<int32_t>(refAdv.data(), 0x398) != bv.override_ ||
                                       Rd<uint32_t>(refAdv.data(), 0x39c) != bv.deadline))
                         d = "bottom view state";

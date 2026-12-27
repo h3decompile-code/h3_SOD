@@ -4,13 +4,16 @@
 // (screen_stand.h) with the same synthetic input; the screens, the update rectangles, the message boxes, the other
 // windows' calls (the creature window, the hero screen, the split window, redrawAdvScreen), the heroes, the armies and
 // the resources after the window closes are compared. Also the university, the puzzle and the Altar of Sacrifice.
+#include <numeric>
 #include <windows.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <array>
 #include <bitset>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -18,12 +21,25 @@
 #include "difftest/blank_text.h"
 #include "difftest/h3m_stand.h"
 #include "difftest/screen_stand.h"
+#include "h3/game/hero_level.h"
+#include "h3/game/heroes.h"
+#include "h3/game/town_past.h"
+#include "h3/mod/options.h"
 #include "h3/ui/screens/garrison_window.h"
 #include "h3/ui/screens/hill_fort.h"
 #include "h3/ui/screens/puzzle_window.h"
 #include "h3/ui/screens/sacrifice_window.h"
 #include "h3/ui/screens/university_window.h"
 #include "test.h"
+
+// The i-th cell of a sampled walk over a grid of factors: a golden-ratio stride prime to the grid, so that a run of
+// consecutive i meets every factor's values and their pairs (a stride near a multiple of a factor's product does not:
+// 7919 is -1 modulo 720 and 7920 = 9 x 44 x 20).
+static int GoldenCell(int64_t i, int grid) {
+    int m = int(grid * 0.6180339887);
+    while (std::gcd(m, grid) != 1) ++m;
+    return int(i * m % grid);
+}
 
 using namespace h3::ui;
 using namespace h3::ui::screens;
@@ -62,8 +78,10 @@ Message At(int x0, int y0, const Rect& t, int px, int py, int id, int qualifier 
 }
 
 // GOG addresses.
-constexpr uint32_t kDoEventGarrison = 0x5d1130, kJoinByType = 0x5d11d0, kJoinByArmy = 0x5d12b0;
-constexpr uint32_t kRedrawAdvScreen = 0x417420;
+// The reads past the exe's tables are modelled on the GOG image: the HD stand's image has other data there.
+bool PastTables() { return ref::CurrentBuild() == ref::Build::Gog; }
+constexpr uistand::GogAddr kDoEventGarrison = 0x5d1130, kJoinByType = 0x5d11d0, kJoinByArmy = 0x5d12b0;
+constexpr uistand::GogAddr kRedrawAdvScreen = 0x417420;
 constexpr uint32_t kHeroArmy = 0x91;
 
 // advManager::redrawAdvScreen(update, forceSaveBorder): recorded among the image's other windows' calls.
@@ -285,7 +303,7 @@ TEST(Diff_MapGarrisonWindow) {
 }
 
 namespace {
-constexpr uint32_t kHillFortCtor = 0x4e75f0, kHillFortDtor = 0x4e7e10, kHillFortModal = 0x4e7e90,
+constexpr uistand::GogAddr kHillFortCtor = 0x4e75f0, kHillFortDtor = 0x4e7e10, kHillFortModal = 0x4e7e90,
                    kCenterWindow = 0x5ff240, kHillFortHover = 0x67f184;
 }  // namespace
 
@@ -293,6 +311,25 @@ constexpr uint32_t kHillFortCtor = 0x4e75f0, kHillFortDtor = 0x4e7e10, kHillFort
 // of one, counts up to thousands), the current player's resources around the costs; hovers, the creatures' windows
 // (left and right clicks on the portraits and counts), the hero's portrait, the upgrade buttons and "upgrade all",
 // then OK; the army and the resources after.
+namespace {
+// A creature type past the table (or below it) whose akCreatureTypeTraits row ours reads (QR1-T9): its town and
+// level pass recalculate's flat g_dwellingType reads and its plural name pointer lies in the image; -1 if none was
+// found in a few tries.
+int32_t PastFortType(const scrstand::PortData& d, std::mt19937& r) {
+    for (int tries = 0; tries < 200; ++tries) {
+        const int32_t type = r() % 3 == 0 ? -int32_t(2 + r() % 4000) : int32_t(150 + r() % 30000);
+        const std::optional<int32_t> town = h3::game::CreatureRowI32(d.heroTables, type, 0),
+                                     level = h3::game::CreatureRowI32(d.heroTables, type, 4),
+                                     plural = h3::game::CreatureRowI32(d.heroTables, type, 0x18);
+        if (!town || !level || !plural || !d.exe.At(uint32_t(*plural), 1)) continue;
+        if (*town == -1) return type;
+        const int64_t flat = int64_t(*town) * 14 + *level;
+        if (flat >= 0 && flat + 7 < 9 * 14) return type;
+    }
+    return -1;
+}
+}  // namespace
+
 TEST(Diff_MapHillFortWindow) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
@@ -301,8 +338,8 @@ TEST(Diff_MapHillFortWindow) {
     HillFortMemory memory;  // g_hillFortHoverId: it persists across the cases on both sides
     s.st.SetGlobal(kHillFortHover, uint32_t(-1));
     // g_calligraphicFont (game::init loads it; the window measures the counts' row with it).
-    s.st.SetGlobal(0x698a14, uint32_t(uintptr_t(uistand::Stand::RefGetFont("Calli10R.fnt"))));
-    int bad = 0, cases = 0, refused = 0, upgraded = 0, dialogs = 0;
+    s.st.SetGlobal(uistand::GogAddr(0x698a14), uint32_t(uintptr_t(uistand::Stand::RefGetFont("Calli10R.fnt"))));
+    int bad = 0, cases = 0, refused = 0, upgraded = 0, dialogs = 0, pastTypes = 0;
     const int n = test::Cases(300);
     for (int c = 0; c < n && bad < 8; ++c) {
         h3::map::NewMapGame& g = s.game;
@@ -321,6 +358,16 @@ TEST(Diff_MapHillFortWindow) {
         for (int k = 0; k < 7; ++k) {
             h.armyTypes[k] = r() % 4 == 0 ? -1 : scrstand::RealCreature(s.port, int(r() % 150));
             h.armyCounts[k] = h.armyTypes[k] == -1 ? 0 : int32_t(r() % 6 == 0 ? 1 : r() % 8 == 0 ? r() % 5000 : 1 + r() % 60);
+            // QR1-T9: now and then a type past the creature table whose row ours knows (its town / level pass the
+            // dwelling read and its plural name pointer lies in the image).
+            if (r() % 10 == 0) {
+                const int32_t past = PastFortType(s.port, r);
+                if (past != -1 && PastTables()) {
+                    h.armyTypes[k] = past;
+                    h.armyCounts[k] = 1 + int32_t(r() % 60);
+                    ++pastTypes;
+                }
+            }
         }
         const int current = r() % 5 == 0 ? int(r() % 8) : local;
         g.players[size_t(current)].currentHero = hero;
@@ -404,13 +451,15 @@ TEST(Diff_MapHillFortWindow) {
         }
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
-    std::printf("  %d windows (%d not reproduced), %d with upgrades, %d message boxes\n", cases, refused, upgraded, dialogs);
+    std::printf("  %d windows (%d not reproduced), %d with upgrades, %d message boxes; %d slots past the creature "
+                "table\n",
+                cases, refused, upgraded, dialogs, pastTypes);
     CHECK(upgraded > 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
-constexpr uint32_t kUniversityCtor = 0x5ef500, kUniversityModal = 0x5f0a20, kUniversityDelete = 0x5f0760;
+constexpr uistand::GogAddr kUniversityCtor = 0x5ef500, kUniversityModal = 0x5f0a20, kUniversityDelete = 0x5f0760;
 }  // namespace
 
 // The university's window (the map's and the Conflux's picture): a random hero (its class, skills known, eight skills
@@ -423,6 +472,37 @@ TEST(Diff_MapUniversityWindow) {
     std::mt19937 r(9393);
     int bad = 0, cases = 0, refused = 0, bought = 0, dialogs = 0, blankCases = 0;
     const int n = test::Cases(300);
+    // QR-F-8: the memory the university reads past its tables, as the running image holds it. The class rows and the
+    // static data after them (game::HeroClassTableByte), byte for byte where ours models it; akSSkillTraits' records
+    // -1..71 (SkillTraitsCell): each modelled dword's string (or zero) against the image's.
+    {
+        constexpr uistand::GogAddr kClassTable = 0x67d868, kSkillTraits = 0x698cf0;
+        int classBytes = 0, classDiffer = 0, cells = 0, cellsDiffer = 0;
+        for (int64_t off = 0; off < h3::game::kHeroClassTailEnd; ++off) {
+            const std::optional<uint8_t> ours = h3::game::HeroClassTableByte(s.world.db->heroClasses, off);
+            if (!ours) continue;
+            ++classBytes;
+            const uint8_t theirs = *reinterpret_cast<const uint8_t*>(uintptr_t(kClassTable + uint32_t(off)));
+            if (theirs != *ours && classDiffer++ < 4)
+                test::Fail(__FILE__, __LINE__, "class table byte +" + std::to_string(off));
+        }
+        for (int skill = PastTables() ? -1 : 0; skill < (PastTables() ? 72 : int(h3::game::kSecondarySkillCount)); ++skill)
+            for (int field = 0; field < 4; ++field) {
+                const std::optional<const char*> ours = SkillTraitsCell(*s.world.db, skill, field);
+                if (!ours) continue;
+                ++cells;
+                const char* theirs = *reinterpret_cast<const char* const*>(
+                    uintptr_t(kSkillTraits + uint32_t(16 * skill + 4 * field)));
+                const bool same = (!theirs || !*ours) ? theirs == *ours : std::strcmp(theirs, *ours) == 0;
+                if (!same && cellsDiffer++ < 4)
+                    test::Fail(__FILE__, __LINE__,
+                               "skill record " + std::to_string(skill) + " field " + std::to_string(field));
+            }
+        std::printf("  QR-F-8: %d class table bytes (%d differ), %d skill record cells (%d differ)\n", classBytes,
+                    classDiffer, cells, cellsDiffer);
+        CHECK(classBytes > 0 && cells > 0);
+    }
+    int q8Cases = 0, q8Compared = 0;
     for (int c = 0; c < n && bad < 8; ++c) {
         h3::map::NewMapGame& g = s.game;
         g.players = {};
@@ -445,6 +525,19 @@ TEST(Diff_MapUniversityWindow) {
         }
         std::array<int32_t, 4> skills{};
         for (auto& sk : skills) sk = int32_t(r() % h3::game::kSecondarySkillCount);
+        // QR-F-8 (a stream of its own): a third of the cases offer skills past the table (-1, the hero / class names'
+        // records 28..71, the class rows' name bytes 44..47 that stay refusals where the chance is read) to classes
+        // 0..17. Not -2 or 72: the image faults there (a negative frame; skillClick's setText of the unknown dword
+        // after heroClassStrings, GOG 0x5f0c72), so ours refuses them without a case.
+        static std::mt19937 q8(0x5f0790);
+        const bool q8Case = q8() % 3 == 0 && PastTables();
+        if (q8Case) {
+            static const int32_t kPast[] = {-1, 28, 33, 40, 44, 47, 50, 56, 60, 66, 67, 70, 71};
+            for (auto& sk : skills)
+                if (q8() % 4 != 0) sk = kPast[q8() % std::size(kPast)];
+            if (q8() % 3 == 0) h.heroClass = int32_t(q8() % 2 ? 17 : 0);
+            ++q8Cases;
+        }
         const bool town = r() % 4 == 0;
         s.world.playerIsLocal = {};
         s.world.playerIsLocal[size_t(local)] = 1;
@@ -533,6 +626,7 @@ TEST(Diff_MapUniversityWindow) {
             ++refused;
             continue;
         }
+        q8Compared += q8Case;
         if (!d.empty() && std::getenv("H3_TRACE")) {
             for (const auto& a : s.refDialogs) std::fprintf(stderr, "  ref dialog %d %d %d: %.60s\n", a.type, a.res1, a.extra1, a.text.c_str());
             for (const auto& a : s.host.dialogs) std::fprintf(stderr, "  my  dialog %d %d %d: %.60s\n", a.type, a.res1, a.extra1, a.text.c_str());
@@ -542,14 +636,156 @@ TEST(Diff_MapUniversityWindow) {
     std::printf("  %d windows (%d not reproduced), %d with skills bought, %d message boxes\n", cases, refused, bought,
                 dialogs);
     std::printf("  oor-close-hero: %d windows with genrltxt.txt's lines empty\n", blankCases);
+    std::printf("  QR-F-8: %d windows with skills or classes past the tables (%d compared)\n", q8Cases, q8Compared);
+    CHECK(q8Compared > 0 || !PastTables());
     CHECK(blankCases > 0);
     CHECK(bought > 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
-constexpr uint32_t kPuzzleCtor = 0x52c1e0, kPuzzleDelete = 0x52c570, kPuzzleUpdate = 0x52c6c0;
-constexpr uint32_t kPiecesRemoved = 0x6976e8, kStopAllSamples = 0x599d90;
+constexpr uistand::GogAddr kInitMagicSkills = 0x5d2d80;  // thiscall type_university::initializeMagicSkills()
+}  // namespace
+
+// TH-F1: the Conflux's Magic University in the town screen (townManager::doUniversity GOG 0x5d2da0: the window at the
+// constructor's place, no centreWindow, the four schools of initializeMagicSkills, the Conflux picture). Our App opens
+// it through RunTownUniversity. Cases: a hero with fewer than eight skills buys one (gold 2000+), the same without the
+// gold, and a hero with eight skills; plus random clicks on more seeds.
+TEST(Diff_TownUniversity) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    g_screens = &s;
+    // The image's school list.
+    std::array<int32_t, 4> imageSkills{};
+    ref::CallThis<void*>(kInitMagicSkills, static_cast<void*>(imageSkills.data()));
+    CHECK(imageSkills == TownUniversitySkills());
+    std::mt19937 r(0x5d2da0);
+    int bad = 0, cases = 0, refused = 0, bought = 0;
+    const int n = 3 + test::Cases(24);
+    for (int c = 0; c < n && bad < 8; ++c) {
+        h3::map::NewMapGame& g = s.game;
+        g.players = {};
+        g.playerTowns = {};
+        g.towns.clear();
+        const int local = int(r() % 8);
+        // Case 0: buys (gold 2000+, < 8 skills); case 1: 1999 gold; case 2: eight skills; then random.
+        const int kind = c < 3 ? c : int(r() % 3);
+        for (auto& p : g.players) p.resources[6] = int32_t(kind == 1 ? 1999 : 2000 + r() % 7000);
+        const int hero = int(r() % h3::game::kHeroCount);
+        h3::game::HeroState& h = g.heroes[size_t(hero)];
+        h.owner = int8_t(local);
+        h.heroClass = int32_t(r() % h3::game::kHeroClassCount);
+        for (auto& v : h.secSkill) v = 0;
+        h.secSkillCount = 0;
+        const int known = kind == 2 ? 8 : int(r() % 8);
+        while (h.secSkillCount < known) {
+            const int sk = int(r() % h3::game::kSecondarySkillCount);
+            if (sk >= 14 && sk <= 17 && kind != 2 && r() % 2) continue;  // keep some schools to buy
+            if (h.secSkill[sk]) continue;
+            h.secSkill[sk] = int8_t(1 + r() % 3);
+            h.secSkillPosition[sk] = int8_t(++h.secSkillCount);
+        }
+        s.world.playerIsLocal = {};
+        s.world.playerIsLocal[size_t(local)] = 1;
+        g.players[size_t(local)].human = 1;
+        s.SetPlayers(local, local, local);
+        s.SyncGame();
+        s.Reset(uint32_t(r()));
+
+        const int x0 = 135, y0 = 206;  // the constructor's place (no centreWindow in doUniversity)
+        const std::vector<Rect> skillRects = {{54, 234, 44, 44}, {158, 234, 44, 44}, {261, 234, 44, 44}, {365, 234, 44, 44}};
+        const Rect buy{148, 300, 64, 32};
+        Message lost;
+        lost.id = kMsgMouseMove;
+        s.Post(lost);
+        // A school not owned, if any (else the first): click it, then the purchase button.
+        int pick = 0;
+        for (int k = 0; k < 4; ++k)
+            if (!h.secSkill[size_t(imageSkills[size_t(k)])]) {
+                pick = k;
+                break;
+            }
+        if (c >= 3 && r() % 3 == 0) pick = int(r() % 4);
+        for (int e : {kMsgMouseMove, kMsgLeftDown, kMsgLeftUp}) s.Post(At(x0, y0, skillRects[size_t(pick)], 20, 20, e));
+        for (int e : {kMsgMouseMove, kMsgLeftDown, kMsgLeftUp}) s.Post(At(x0, y0, buy, 30, 15, e));
+        for (int k = 0; k < 8; ++k) s.Answer(0x7801);
+        s.escapeWhenDone = true;
+
+        const uint32_t clock0 = uint32_t(r());
+        uistand::g_clock = clock0;
+        std::vector<uint8_t> window(0x200, 0);
+        std::array<int32_t, 4> university = imageSkills;
+        if (!Guarded([&] {
+                void* w = window.data();
+                ref::CallThis<void*>(kUniversityCtor, w, static_cast<void*>(s.RefHero(hero)),
+                                     static_cast<void*>(university.data()), 1);
+                ref::CallThis<void>(kUniversityModal, w, 0);
+                ref::CallThis<void*>(kUniversityDelete, w, 0);
+            })) {
+            test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": the image faulted");
+            break;
+        }
+        uistand::g_clock = clock0;
+        const int32_t gold0 = g.players[size_t(local)].resources[6];
+        const int count0 = h.secSkillCount;
+        RunTownUniversity(s.world, hero);
+
+        std::string d = s.Compare();
+        // Debugging (H3_BLIT_SHOTS + H3_PROBE_OUT): the first differing blit's pixels - count, box, a few values - and
+        // both screens as uni<case>_ref/_my.ppm.
+        if (!d.empty() && std::getenv("H3_PROBE_OUT") && d.find(" #") != std::string::npos) {
+            const size_t k = size_t(std::atoi(d.c_str() + d.find(" #") + 2));
+            if (k < s.st.refShots.size() && k < s.st.myShots.size()) {
+                const std::vector<uint16_t>& a = s.st.refShots[k];
+                const std::vector<uint16_t>& b = s.st.myShots[k];
+                int n = 0, l = 800, t = 600, rr = -1, bb = -1;
+                for (size_t px = 0; px < a.size() && px < b.size(); ++px)
+                    if (a[px] != b[px]) {
+                        if (n < 6) std::printf("  px %d,%d: %04x vs %04x\n", int(px % 800), int(px / 800), a[px], b[px]);
+                        ++n;
+                        const int x = int(px % 800), y = int(px / 800);
+                        l = std::min(l, x), t = std::min(t, y), rr = std::max(rr, x), bb = std::max(bb, y);
+                    }
+                std::printf("  case %d blit %zu: %d pixels differ in %d,%d..%d,%d\n", c, k, n, l, t, rr, bb);
+                for (int side = 0; side < 2; ++side)
+                    if (FILE* f = std::fopen((std::string(std::getenv("H3_PROBE_OUT")) + "/uni" + std::to_string(c) +
+                                              (side ? "_my.ppm" : "_ref.ppm")).c_str(), "wb")) {
+                        std::fprintf(f, "P6 800 600 255\n");
+                        for (uint16_t px : side ? b : a) {
+                            const uint8_t rgb[3] = {uint8_t((px >> 11) << 3), uint8_t(((px >> 5) & 63) << 2),
+                                                    uint8_t((px & 31) << 3)};
+                            std::fwrite(rgb, 1, 3, f);
+                        }
+                        std::fclose(f);
+                    }
+            }
+        }
+        if (d.empty()) d = s.CompareHeroes();
+        for (int p = 0; p < 8 && d.empty(); ++p) {
+            const uint8_t* pl = s.refGame + scrstand::g::kGamePlayers + scrstand::g::kPlayerSize * p;
+            if (h3mtest::U32At(pl + 0x9c + 4 * 6) != uint32_t(g.players[size_t(p)].resources[6]))
+                d = "gold of player " + std::to_string(p);
+        }
+        const bool paid = g.players[size_t(local)].resources[6] != gold0;
+        bought += paid;
+        if (d.empty() && c == 0 && (!paid || h.secSkillCount != count0 + 1)) d = "the purchase case bought nothing";
+        if (d.empty() && (c == 1 || c == 2) && paid) d = "bought without the gold or with eight skills";
+        ++cases;
+        if (s.Refused()) {
+            ++refused;
+            if (bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": not reproduced");
+            continue;
+        }
+        if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
+    }
+    std::printf("  %d town university windows (%d not reproduced), %d with a school bought\n", cases, refused, bought);
+    CHECK(bought > 0);
+    CHECK_EQ(bad, 0);
+}
+
+namespace {
+constexpr uistand::GogAddr kPuzzleCtor = 0x52c1e0, kPuzzleDelete = 0x52c570, kPuzzleUpdate = 0x52c6c0;
+constexpr uistand::GogAddr kPiecesRemoved = 0x6976e8, kStopAllSamples = 0x599d90;
 
 // soundManager::stopAllSamples(fade) (thiscall, one argument): a no-op while the test runs.
 class StopSamplesPatch {
@@ -686,8 +922,8 @@ constexpr int kAltarSlots[19][2] = {{143, 18},  {202, 230}, {143, 68}, {17, 57},
                                     {244, 172}, {149, 283}, {17, 131}, {33, 181},  {49, 232},  {65, 283},  {198, 18},
                                     {244, 18},  {244, 64},  {244, 110}, {244, 299}, {15, 283}};
 constexpr int kAltarRows[5][3] = {{314, 50, 5}, {314, 120, 5}, {314, 190, 5}, {314, 260, 5}, {395, 330, 2}};
-constexpr uint32_t kSacrificeCtor = 0x55fdd0, kSacrificeModal = 0x5653b0, kSacrificeDelete = 0x560350;
-constexpr uint32_t kGiveExperience = 0x4e33b0;
+constexpr uistand::GogAddr kSacrificeCtor = 0x55fdd0, kSacrificeModal = 0x5653b0, kSacrificeDelete = 0x560350;
+constexpr uistand::GogAddr kGiveExperience = 0x4e33b0;
 
 // hero::giveExperience(amount, check, capWindow) (thiscall, three arguments): recorded among the other windows' calls.
 int __fastcall RecGiveExperience(const uint8_t* he, void*, int amount, int check, int cap) {
@@ -719,7 +955,7 @@ private:
     uint8_t* at_;
     uint8_t saved_[5]{};
 };
-constexpr uint32_t kCreatureClickCenter = 0x565334;
+constexpr uistand::GogAddr kCreatureClickCenter = 0x565334;
 
 class GiveExperiencePatch {
 public:
@@ -758,6 +994,9 @@ TEST(Diff_MapSacrificeWindow) {
     CallSitePatch noCenter(kCreatureClickCenter, reinterpret_cast<const void*>(&NoCenterWindow));
     std::mt19937 r(9595);
     int bad = 0, cases = 0, refused = 0, given = 0, creatureMode = 0, changed = 0, rightReleaseCases = 0;
+    int pastTraitCases = 0, pastTraitCompared = 0, pastTraitRefused = 0, pastClassCases = 0, pastClassCompared = 0;
+    int blankCases = 0;
+    int boundaryCases = 0, topCases = 0;  // TH-G9
     const int n = test::Cases(300);
     for (int c = 0; c < n && bad < 8; ++c) {
         h3::map::NewMapGame& g = s.game;
@@ -778,9 +1017,23 @@ TEST(Diff_MapSacrificeWindow) {
         const std::optional<int32_t> base = h3::game::ExperienceForLevel(h.level, s.port.levelConstants);
         const std::optional<int32_t> next = h3::game::ExperienceForLevel(h.level + 1, s.port.levelConstants);
         h.experience = base && next ? Between(r, *base, *next - 1) : 0;
+        // TH-G9, a stream of its own: one case in three with the experience on a level's boundary (the level's own
+        // threshold, one or two points short of the next) or near the top (a level 70..88 with the experience a few
+        // points under 2^31: a hacked save past the experience table).
+        static std::mt19937 boundary(0x56a9e5u);
+        const int boundaryPick = int(boundary() % 9);
+        if (boundaryPick < 2 && base && next) {
+            h.experience = boundaryPick == 0 ? *base : *next - Between(boundary, 1, 2);
+            ++boundaryCases;
+        } else if (boundaryPick == 2) {
+            h.level = int16_t(Between(boundary, 70, 88));
+            h.experience = 0x7fffffff - Between(boundary, 0, 5000);
+            ++topCases;
+        }
         if (r() % 2) {
-            h.secSkill[1] = int8_t(Between(r, 1, 3));  // Learning
-            h.secSkillPosition[1] = 1;
+            // Learning is skill 21 (index 1, Archery, before TH-G9: the factor was never above 1)
+            h.secSkill[21] = int8_t(Between(r, 1, 3));
+            h.secSkillPosition[21] = 1;
             h.secSkillCount = 1;
         }
         for (int k = 0; k < 7; ++k) {
@@ -798,6 +1051,11 @@ TEST(Diff_MapSacrificeWindow) {
             if (a.id == 2) continue;  // the Grail
             h3::game::EquipArtifact(h, a, -1, s.port.heroTables, hw);
         }
+        // HD.UI.Ext.SpellScroll (the stand's run with the setting on), a stream of its own: scrolls worn by the hero.
+        static std::mt19937 scrolls(0x562ad0);
+        if (h3::mod::Current().hd.spellScroll)
+            for (int k = int(scrolls() % 3); k > 0; --k)
+                h3::game::EquipArtifact(h, h3::game::HeroArtifact{1, int32_t(scrolls() % 70)}, -1, s.port.heroTables, hw);
         const int pack = r() % 10 == 0 ? 64 : Between(r, 0, 9);
         for (int k = 0; k < pack; ++k) {
             h3::game::HeroArtifact a;
@@ -805,6 +1063,29 @@ TEST(Diff_MapSacrificeWindow) {
             a.extra = -1;
             if (r() % 10 == 0) a.id = 1, a.extra = int32_t(r() % 70);
             h3::game::AddToBackpack(h, a);
+        }
+        // QR-F-1 / QR-F-11, a stream of its own: on a quarter of the cases artifacts 144 and 145 (a hacked save,
+        // past akArtifactTraits into the slot table; artifact.def has their frames) in the backpack.
+        static std::mt19937 pastTraits(0x144145);
+        if (pastTraits() % 4 == 0 && PastTables()) {
+            const int count = Between(pastTraits, 1, 3);
+            for (int k = 0; k < count && int8_t(h.backpackCount) < 64; ++k) {
+                h3::game::HeroArtifact a;
+                a.id = int32_t(144 + pastTraits() % 2);
+                a.extra = -1;
+                h3::game::AddToBackpack(h, a);
+            }
+            ++pastTraitCases;
+        }
+        // QR-F-2, a stream of its own: on a sixth of the cases a hero class past the table (a hacked save): 18, the
+        // portrait-name literals 19..99 (both modes open), or a refused row (-8..-1, 100..120: run-time memory).
+        static std::mt19937 pastClass(0x18c1a55);
+        const int pastClassPick = int(pastClass() % 6);
+        if (pastClassPick == 0 && PastTables()) {
+            const int kind = int(pastClass() % 6);
+            h.heroClass = kind == 0 ? 18 : kind < 5 ? Between(pastClass, 19, 99)
+                                     : int32_t(pastClass() % 2 ? -Between(pastClass, 1, 8) : Between(pastClass, 100, 120));
+            ++pastClassCases;
         }
         // uitest12, a stream of its own: on a fifth of the cases with six or more backpack artifacts, holes (-1) in the
         // backpack below its last artifact (a hacked save: hero::rotateBackpack keeps them, the scrolled slots show
@@ -816,6 +1097,21 @@ TEST(Diff_MapSacrificeWindow) {
             for (int k = 0; k + 1 < int8_t(h.backpackCount); ++k)
                 if (holes() % 2) h.backpack[k] = {-1, -1};
         const int rightReleases = holes() % 3 == 0 ? Between(holes, 1, 4) : 0;
+        // OORU-F-3 / OORU-F-4, a stream of its own: one case in four with genrltxt.txt's lines all empty on both sides
+        // (an edited LOD, set after the stand's reset): the creature offering's experience text and both frames' help
+        // (updateCreatureOffering's c_str arms, GOG 0x562fb8, 0x5630d0, 0x5630e9) and the full backpack's error
+        // (backpackClick, 0x56387f) come from the formatString of an empty line, a string without a buffer. Half of
+        // them fill the backpack to 64 (an artifact taken from the doll then has nowhere to go there).
+        static std::mt19937 blankStream(0x562fb8);
+        const bool blankCase = blankStream() % 4 == 0;
+        const bool blankFull = blankCase && blankStream() % 2 == 0;
+        if (blankFull)
+            while (int8_t(h.backpackCount) < 64) {
+                h3::game::HeroArtifact a;
+                a.id = int32_t(7 + blankStream() % 134);
+                a.extra = -1;
+                h3::game::AddToBackpack(h, a);
+            }
         g.heroes[size_t(hero)] = h;
         s.world.playerIsLocal = {};
         s.world.playerIsLocal[size_t(local)] = 1;
@@ -824,6 +1120,8 @@ TEST(Diff_MapSacrificeWindow) {
         s.host.magicTerrain = r() % 3 == 0 ? int(r() % 11) : -1;
         s.SyncGame();
         s.Reset(uint32_t(r()));
+        blanktext::BlankGeneralText blank(const_cast<h3::game::GameDatabase*>(s.world.db)->texts, blankCase);
+        blankCases += blank.On();
         s.world.refused = false;
         const int player = r() % 4 == 0 ? int(r() % 8) : local;
 
@@ -848,6 +1146,16 @@ TEST(Diff_MapSacrificeWindow) {
         Message lost;
         lost.id = kMsgMouseMove;
         s.Post(lost);
+        if (blankFull)  // OORU-F-4: the first worn artifact picked up, then put on the full backpack's first slot
+            for (int k = 0; k < 13; ++k)
+                if (h.bodyArtifacts[k].id != -1) {
+                    for (const Rect& t : {doll[size_t(k)], doll[19]}) {
+                        s.Post(At(x0, y0, t, 20, 20, kMsgMouseMove));
+                        s.Post(At(x0, y0, t, 20, 20, kMsgLeftDown));
+                        s.Post(At(x0, y0, t, 20, 20, kMsgLeftUp));
+                    }
+                    break;
+                }
         if (holed)  // both backpack arrows clicked (the holes scrolled into the slots)
             for (int i = 0; i < 4; ++i) {
                 const Rect& t = buttons[size_t(i % 2)];
@@ -940,6 +1248,17 @@ TEST(Diff_MapSacrificeWindow) {
             return true;
         });
         s.generator = nullptr;
+        bool past = false;
+        for (int k = 0; k < 64; ++k) past |= before.backpack[k].id == 144 || before.backpack[k].id == 145;
+        if (past && s.Refused()) {
+            // The image faults once 144 or 145 is picked up: hero::canReplaceArtifactInSlot (0x4e2840) reads the slot
+            // class (+8) out of the slot table's name pointer and indexes g_artifactSlotMasks with it. Ours refuses
+            // there; the image is not run.
+            ++cases;
+            ++refused;
+            ++pastTraitRefused;
+            continue;
+        }
         uistand::g_clock = clock0;
         std::vector<uint8_t> window(0x300, 0);
         if (!Guarded([&] {
@@ -954,8 +1273,8 @@ TEST(Diff_MapSacrificeWindow) {
         }
         s.escapeKey = kKeyEscape;
         for (const std::string& call : s.host.calls) given += call.rfind("giveExperience", 0) == 0;
-        const auto& classes = s.port.db.heroClasses;
-        creatureMode += classes[size_t(h.heroClass)].town >= 3 && classes[size_t(h.heroClass)].town <= 5;
+        const std::optional<int32_t> classTown = h3::game::HeroClassTownAt(s.port.heroTables, h.heroClass);
+        creatureMode += classTown && *classTown >= 3 && *classTown <= 5;
         changed += std::memcmp(before.bodyArtifacts, g.heroes[size_t(hero)].bodyArtifacts, sizeof before.bodyArtifacts) != 0 ||
                    before.backpackCount != g.heroes[size_t(hero)].backpackCount;
 
@@ -973,11 +1292,235 @@ TEST(Diff_MapSacrificeWindow) {
             for (const auto& a : s.host.calls) std::fprintf(stderr, "  my  call %s\n", a.c_str());
         }
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
+        pastTraitCompared += past;
+        pastClassCompared += h.heroClass < 0 || h.heroClass >= 18;
     }
     std::printf("  %d windows (%d not reproduced, %d of the creature mode), %d with the artifacts moved, %d sacrifices, %d "
-                "with the buttons clicked with the right button held\n",
-                cases, refused, creatureMode, changed, given, rightReleaseCases);
+                "with the buttons clicked with the right button held; %d with artifacts 144/145 (%d compared, %d refused: the image faults)\n",
+                cases, refused, creatureMode, changed, given, rightReleaseCases, pastTraitCases, pastTraitCompared,
+                pastTraitRefused);
+    std::printf("  QR-F-2: %d with a hero class past the table (%d compared)\n", pastClassCases, pastClassCompared);
+    std::printf("  OORU-F-3/4: %d windows with genrltxt.txt's lines empty\n", blankCases);
+    std::printf("  TH-G9: %d heroes on a level's experience boundary, %d near 2^31\n", boundaryCases, topCases);
+    CHECK(boundaryCases > 0 && topCases > 0);
+    CHECK(blankCases > 0);
+    CHECK(pastTraitCompared > 0 || !PastTables());
+    CHECK(pastClassCompared > 0 || !PastTables());
     CHECK(given > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// TH-G9: the Altar of Sacrifice over a grid with fixed click scripts: the script {all artifacts (the backpack) and
+// sacrifice; one backpack artifact put on the altar and sacrificed; one worn artifact likewise; all creatures and
+// sacrifice; one stack (of several) at its maximum and sacrificed; the hero's last stack at its maximum (getMaxAmount
+// keeps one creature: with a count of 1 nothing is offered) and sacrificed} x Learning 0..3 x the Learning specialty
+// or not x the experience {inside the level, the level's threshold, one and two short of the next, a level 70..88 a
+// few points under 2^31} x the level {1, 5, 12, 25} x the artifact class (treasure, minor, major, relic: the
+// artifacts offered) or the creature level and count (1, 2, 30, 5000) = 3840 cases, every 12th unless H3_FULL (every
+// 2nd). The artifact scripts take a hero of an artifact-mode class (towns 0, 1, 2), the creature scripts one of the
+// Inferno or Necropolis. Compared as Diff_MapSacrificeWindow: the screens, the dialogs, hero::giveExperience's
+// amount recorded on both sides, the hero after the window; a last stack of one creature counted apart.
+TEST(Diff_MapSacrificeGrid) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    g_screens = &s;
+    GiveExperiencePatch giveExperience;
+    CallSitePatch noCenter(kCreatureClickCenter, reinterpret_cast<const void*>(&NoCenterWindow));
+    // Heroes with the Learning specialty and without; artifacts by class (+0x0c: 2 treasure, 4 minor, 8 major, 16
+    // relic), not combinations, not the Grail, the spellbook or the war machines.
+    std::vector<int> learners, others;
+    for (int id = 0; id < h3::game::kHeroCount; ++id) {
+        const h3::game::HeroSpecialty& sp = (*s.port.heroTables.specialties)[size_t(id)];
+        (sp.type == 0 && sp.bonusId == 1 ? learners : others).push_back(id);
+    }
+    std::array<std::vector<int32_t>, 4> byClass;
+    for (int32_t a = 7; a < 129; ++a) {
+        const int32_t cls = (*s.port.heroTables.artifacts)[size_t(a)].artClass;
+        const int k = cls == 2 ? 0 : cls == 4 ? 1 : cls == 8 ? 2 : cls == 16 ? 3 : -1;
+        if (k >= 0) byClass[size_t(k)].push_back(a);
+    }
+    if (learners.empty()) test::Fail(__FILE__, __LINE__, "no hero with the Learning specialty");
+    for (const auto& v : byClass)
+        if (v.empty()) test::Fail(__FILE__, __LINE__, "an artifact class without artifacts");
+    if (learners.empty() || byClass[0].empty() || byClass[1].empty() || byClass[2].empty() || byClass[3].empty()) return;
+    constexpr int kGrid = 6 * 4 * 2 * 5 * 4 * 4;
+    const int step = test::Full() ? 2 : 12;
+    static const int kLevels[4] = {1, 5, 12, 25};
+    static const int32_t kStackCounts[4] = {1, 2, 30, 5000};
+    std::mt19937 r(0x56a9e6);
+    int bad = 0, cases = 0, refused = 0, given = 0, lastOne = 0, lastOneGiven = 0;
+    std::array<int, 6> byScript{};
+    for (int i = 0; i * step < kGrid && bad < 8; ++i) {
+        const int c = GoldenCell(i, kGrid);
+        const int script = c % 6, learning = c / 6 % 4, levelKind = c / 48 % 5, levelIndex = c / 240 % 4,
+                  variant = c / 960 % 4;
+        const bool specialty = c / 24 % 2 != 0;
+        h3::map::NewMapGame& g = s.game;
+        g.mapKind = 2;
+        g.players = {};
+        g.playerTowns = {};
+        g.towns.clear();
+        const int local = int(r() % 8);
+        const std::vector<int>& pool = specialty ? learners : others;
+        const int hero = pool[r() % pool.size()];
+        const h3::game::HeroWorld hw = h3::map::HeroWorldOf(g, false);
+        h3::game::HeroState h;
+        h.id = hero;
+        h.owner = int8_t(local);
+        const bool creatures = script >= 3;
+        // Classes 2t and 2t + 1 belong to town t.
+        h.heroClass = creatures ? int32_t(6 + r() % 4) : int32_t(r() % 6);
+        std::strncpy(h.name, s.port.db.heroes[size_t(hero)].name.c_str(), sizeof h.name - 1);
+        h.level = int16_t(kLevels[levelIndex]);
+        const std::optional<int32_t> base = h3::game::ExperienceForLevel(h.level, s.port.levelConstants);
+        const std::optional<int32_t> next = h3::game::ExperienceForLevel(h.level + 1, s.port.levelConstants);
+        if (!base || !next) {
+            test::Fail(__FILE__, __LINE__, "the experience table");
+            return;
+        }
+        h.experience = levelKind == 0   ? Between(r, *base, *next - 1)
+                       : levelKind == 1 ? *base
+                       : levelKind == 2 ? *next - 1
+                       : levelKind == 3 ? *next - 2
+                                        : 0x7fffffff - Between(r, 0, 5000);
+        if (levelKind == 4) h.level = int16_t(Between(r, 70, 88));
+        if (learning > 0) {
+            h.secSkill[21] = int8_t(learning);  // Learning
+            h.secSkillPosition[21] = 1;
+            h.secSkillCount = 1;
+        }
+        // The army: several stacks, or (the last-stack script) one stack of the variant's count.
+        const int32_t stackCount = kStackCounts[variant];
+        for (int k = 0; k < 7; ++k) {
+            h.armyTypes[k] = script == 5 && k > 0 ? -1 : scrstand::RealCreature(s.port, int(r() % h3::game::kCreatureCount));
+            h.armyCounts[k] = h.armyTypes[k] == -1 ? 0 : (k == 0 ? stackCount : Between(r, 1, 50));
+        }
+        // The artifacts: worn ones and backpack ones of the variant's class.
+        const std::vector<int32_t>& arts = byClass[size_t(variant)];
+        for (int k = 0; k < 4; ++k)
+            h3::game::EquipArtifact(h, {arts[r() % arts.size()], -1}, -1, s.port.heroTables, hw);
+        for (int k = 0, n = Between(r, 1, 6); k < n; ++k) h3::game::AddToBackpack(h, {arts[r() % arts.size()], -1});
+        g.heroes[size_t(hero)] = h;
+        s.world.playerIsLocal = {};
+        s.world.playerIsLocal[size_t(local)] = 1;
+        g.players[size_t(local)].human = 1;
+        s.SetPlayers(local, local, local);
+        s.host.magicTerrain = -1;
+        s.SyncGame();
+        s.Reset(uint32_t(r()));
+        s.world.refused = false;
+        const int x0 = (800 - 600) / 2, y0 = (600 - 593) / 2;
+        auto click = [&](const Rect& t) {
+            s.Post(At(x0, y0, t, t.w / 2, t.h / 2, kMsgMouseMove));
+            s.Post(At(x0, y0, t, t.w / 2, t.h / 2, kMsgLeftDown));
+            s.Post(At(x0, y0, t, t.w / 2, t.h / 2, kMsgLeftUp));
+        };
+        const Rect altarFirst{kAltarRows[0][0], kAltarRows[0][1], 44, 44}, backpackFirst{43, 352, 44, 44},
+            emptyOrMax{146, 520, 64, 32}, all{392, 520, 64, 32}, sacrifice{269, 520, 64, 32}, ok{515, 520, 64, 30};
+        Message lost;
+        lost.id = kMsgMouseMove;
+        s.Post(lost);
+        int wornSlot = -1;
+        for (int k = 0; k < 19 && wornSlot < 0; ++k)
+            if (k != 13 && k != 14 && k != 15 && k != 16 && h.bodyArtifacts[k].id >= 7) wornSlot = k;
+        const int stackSlot = script == 5 ? 0 : int(r() % 7);
+        const Rect stack{45 + 83 * (stackSlot % 3), 109 + 98 * (stackSlot / 3), 58, 64};
+        const Rect stackSix{128, 305, 58, 64};
+        switch (script) {
+        case 0: click(all); break;
+        case 1: click(backpackFirst); click(altarFirst); break;
+        case 2:
+            if (wornSlot >= 0) {
+                click({kAltarSlots[wornSlot][0], kAltarSlots[wornSlot][1], 44, 44});
+                click(altarFirst);
+            }
+            break;
+        case 3: click(all); break;
+        default: click(stackSlot == 6 ? stackSix : stack); click(emptyOrMax); break;
+        }
+        click(sacrifice);
+        click(ok);
+        for (int k = 0; k < 12; ++k) s.Answer(0x7801);
+        s.escapeWhenDone = true;
+        s.escapeKey = 28;
+        const uint32_t clock0 = uint32_t(r());
+        uistand::g_clock = clock0;
+        s.host.calls.clear();
+        RunSacrifice(s.world, hero, local, [&](int id, int amount) {
+            char buf[96];
+            std::snprintf(buf, sizeof buf, "giveExperience %d %d 1 1", g.heroes[size_t(id)].id, amount);
+            s.host.calls.push_back(buf);
+            return true;
+        });
+        uistand::g_clock = clock0;
+        std::vector<uint8_t> window(0x300, 0);
+        if (!Guarded([&] {
+                void* w = window.data();
+                ref::CallThis<void*>(kSacrificeCtor, w, static_cast<void*>(s.RefHero(hero)), local);
+                ref::CallThis<void>(kCenterWindow, w, -1, -1);
+                ref::CallThis<void>(kSacrificeModal, w, 0);
+                ref::CallThis<void*>(kSacrificeDelete, w, 0);
+            })) {
+            test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": the image faulted");
+            break;
+        }
+        s.escapeKey = kKeyEscape;
+        int gave = 0;
+        for (const std::string& call : s.host.calls) gave += call.rfind("giveExperience", 0) == 0;
+        std::string d = s.Compare();
+        if (d.empty()) d = s.CompareHeroes();
+        ++cases;
+        if (s.Refused()) {
+            ++refused;
+            continue;
+        }
+        ++byScript[size_t(script)];
+        given += gave;
+        if (script == 5 && stackCount == 1) {
+            ++lastOne;
+            lastOneGiven += gave;
+        }
+        // Debugging (H3_BLIT_SHOTS + H3_PROBE_OUT): the screens at the first blit that differs, the differing pixels'
+        // box.
+        if (!d.empty() && bad == 0 && std::getenv("H3_PROBE_OUT") && d.find(" #") != std::string::npos) {
+            const size_t k = size_t(std::atoi(d.c_str() + d.find(" #") + 2));
+            if (k < s.st.refShots.size() && k < s.st.myShots.size()) {
+                const std::vector<uint16_t>& a = s.st.refShots[k];
+                const std::vector<uint16_t>& b = s.st.myShots[k];
+                int n = 0, l = 800, t = 600, rr = -1, bb = -1;
+                for (size_t px = 0; px < a.size() && px < b.size(); ++px)
+                    if (a[px] != b[px]) {
+                        ++n;
+                        const int x = int(px % 800), y = int(px / 800);
+                        l = std::min(l, x), t = std::min(t, y), rr = std::max(rr, x), bb = std::max(bb, y);
+                    }
+                std::printf("  case %d blit %zu: %d pixels differ in %d,%d..%d,%d\n", c, k, n, l, t, rr, bb);
+                for (const auto& [name, v] : {std::pair<const char*, const std::vector<uint16_t>*>{"sac_ref.ppm", &a},
+                                              {"sac_my.ppm", &b}})
+                    if (FILE* f = std::fopen((std::string(std::getenv("H3_PROBE_OUT")) + "/" + name).c_str(), "wb")) {
+                        std::fprintf(f, "P6 800 600 255\n");
+                        for (uint16_t px : *v) {
+                            const uint8_t rgb[3] = {uint8_t((px >> 11) << 3), uint8_t(((px >> 5) & 63) << 2),
+                                                    uint8_t((px & 31) << 3)};
+                            std::fwrite(rgb, 1, 3, f);
+                        }
+                        std::fclose(f);
+                    }
+            }
+        }
+        if (!d.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " (script " + std::to_string(script) +
+                                               ", Learning " + std::to_string(learning) +
+                                               (specialty ? " specialty" : "") + ", experience " +
+                                               std::to_string(levelKind) + ", level " + std::to_string(h.level) +
+                                               ", variant " + std::to_string(variant) + "): " + d);
+    }
+    std::printf("  %d windows of %d (%d not reproduced), by script %d/%d/%d/%d/%d/%d, %d sacrifices; %d last stacks of "
+                "one creature (%d sacrificed)\n",
+                cases, (kGrid + step - 1) / step, refused, byScript[0], byScript[1], byScript[2], byScript[3],
+                byScript[4], byScript[5], given, lastOne, lastOneGiven);
+    CHECK(given > 0);
+    CHECK_EQ(lastOneGiven, 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -1193,13 +1736,13 @@ TEST(Diff_MapSacrificeExitReturn) {
                 std::memcpy(at, held, sizeof held);
                 uint8_t msg[0x20] = {};
                 if (how == 0) {
-                    ref::CallThis<int>(0x565430, w, static_cast<void*>(msg));
+                    ref::CallThis<int>(uistand::GogAddr(0x565430), w, static_cast<void*>(msg));
                 } else {
                     const int32_t deselect = 13;
                     std::memcpy(msg + 4, &deselect, 4);
                     const uint32_t self = uint32_t(uintptr_t(w));
                     std::memcpy(msg + 0x1c, &self, 4);
-                    ref::CallFast<int>(how == 1 ? 0x564a80u : 0x564910u, static_cast<void*>(msg), 0);
+                    ref::CallFast<int>(uistand::GogAddr(how == 1 ? 0x564a80u : 0x564910u), static_cast<void*>(msg), 0);
                 }
                 ref::CallThis<void*>(kSacrificeDelete, w, 0);
             })) {

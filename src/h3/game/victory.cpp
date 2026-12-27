@@ -1,4 +1,6 @@
 #include "h3/game/victory.h"
+#include "h3/map/game_memory.h"
+#include "h3/mod/hd_sod.h"
 #include "h3/map/player_record.h"
 
 #include <cstdio>
@@ -50,6 +52,7 @@ constexpr int32_t kOrbOfTheFirmament = Raw(A::OrbOfTheFirmament), kOrbOfDrivingR
                   kAngelicAlliance = Raw(A::AngelicAlliance), kVampiresCowl = Raw(A::VampiresCowl),
                   kDeadMansBoots = Raw(A::DeadMansBoots);
 constexpr uint8_t kTavernPool = 0x40, kUnavailable = 0xff;
+constexpr int64_t kGameHeroAvailability = 0x4df18;  // m_heroAvailability[156], the offset GameTailByte takes
 
 int8_t Team(const MapHeader& h, int32_t p) { return int8_t(h.U8(kTeams + size_t(p))); }
 
@@ -64,6 +67,7 @@ bool SamePoint(int32_t x1, int32_t y1, int32_t z1, int32_t x2, int32_t y2, int32
 int32_t Sext(int32_t v, int bits) { return int32_t(uint32_t(v) << (32 - bits)) >> (32 - bits); }
 
 bool HasArtifact(const HeroState& h, int32_t artifact) {
+    // Inlined here: hero::hasArtifact GOG 0x4d91b0 (the 19 body slots, then the 64 backpack slots)
     for (const HeroArtifact& a : h.bodyArtifacts)
         if (a.id == artifact) return true;
     for (const HeroArtifact& a : h.backpack)
@@ -194,8 +198,10 @@ int DwellingBonus(NewMapGame& g, const map::Dwelling& d, int32_t delta, const Vi
 
 // hero::obscureCell after restoreCell: the hero back on its cell (the position's other bits kept).
 bool ObscureHeroCell(NewMapGame& g, HeroState& h) {
+    // Inlined here: type_obscuring_object::obscureCell GOG 0x4d75d0 (HERO and the hero's id at its location)
     if (h.isVisible) return true;
     map::MapBody& body = g.map.map.body;
+    if (mod::HdCellOutside(h.x, h.y, h.z, body)) return true;  // HD.SoD's guard 0x4d7840
     const uint32_t p = (h.mixedPosition & ~0x3c0f03ffu) | (uint32_t(h.x) & 0x3ff) | (uint32_t(h.y) & 0x3ff) << 16 |
                        (uint32_t(h.z) & 0xf) << 26;
     const int32_t x = Sext(int32_t(p & 0x3ff), 10), y = Sext(int32_t(p >> 16 & 0x3ff), 10), z = Sext(int32_t(p >> 26 & 0xf), 4);
@@ -285,6 +291,7 @@ constexpr int32_t kToAll = 0x7f;  // NET_MESSAGE_RECIPIENT_ALL
 // sendPlayerWon (kb.cpp, inlined at each displayVCWinLoss site): CPlayerWonMsg (0x64: the winner at +0x14, the map's
 // victory condition at +0x18) to every player, the game over.
 void SendPlayerWon(NewMapGame& g, VictoryContext& c) {
+    // Inlined here: VictoryConditionStruct::VictoryConditionStruct GOG 0x4bc340 (CPlayerWonMsg's member, default-built, then the map's condition copied over it)
     if (!c.remoteOn) return;
     const MapHeader& h = g.map.header;
     std::vector<uint8_t> m = NetMessage(kRsPlayerWon, 0x64);
@@ -553,6 +560,7 @@ int CheckForArtifactWin(NewMapGame& g, const VictoryContext& c) {
     if ((camp == 7 && map == 1) || (camp == 18 && (map == 8 || map == 9))) {
         const map::PlayerState* p = CurrentPlayer(g, c);
         if (!p) return kNotReproduced;  // g_currentPlayer->isHuman() through NULL
+        // Inlined here: playerData::isHuman GOG 0x4bada0
         if (!p->human) return 0;
         std::vector<int32_t> pieces;
         if (camp == 7) pieces = {0x0b, 0x11, 0x1d};       // Sword of Hellfire, Shield of the Damned, Breastplate of Brimstone
@@ -616,18 +624,21 @@ int CheckForTotalCreatures(NewMapGame& g, const VictoryContext& c) {
     const int32_t creature = h.I32(kVCreature);
     int32_t total = 0;
     for (int i = 0; i < p.heroCount; ++i) {
-        const HeroState* hero = SlotHero(g, p, CurrentIndex(c), i);
-        if (!hero) return kNotReproduced;
-        total += CreatureTotal(hero->armyTypes, hero->armyCounts, creature);
+        // ADV-F11a: an id past the 156 records reads the game's tail (map::HeroRecordArmy); -1 is NULL.
+        const std::optional<int32_t> id = map::PlayerHeroAt(p.heroes, CurrentIndex(c), i);
+        int32_t types[kArmySlotCount], counts[kArmySlotCount];
+        if (!id || !map::HeroRecordArmy(g, *id, types, counts)) return kNotReproduced;
+        total += CreatureTotal(types, counts, creature);
     }
     const map::PlayerTowns& pt = g.playerTowns[size_t(CurrentIndex(c))];
     for (int i = 0; i < pt.count; ++i) {
         const TownState* t = SlotTown(g, pt, CurrentIndex(c), i);
         if (!t) return kNotReproduced;
         if (t->garrisonHero >= 0) {  // town::getArmy: the garrison hero's
-            const HeroState* gh = ListHero(g, t->garrisonHero);
-            if (!gh) return kNotReproduced;
-            total += CreatureTotal(gh->armyTypes, gh->armyCounts, creature);
+        // Inlined here: town::getArmy GOG 0x5c1460
+            int32_t types[kArmySlotCount], counts[kArmySlotCount];
+            if (!map::HeroRecordArmy(g, t->garrisonHero, types, counts)) return kNotReproduced;
+            total += CreatureTotal(types, counts, creature);
         } else {
             total += CreatureTotal(t->garrisonTypes, t->garrisonCounts, creature);
         }
@@ -644,8 +655,19 @@ int CheckForTotalResources(NewMapGame& g, const VictoryContext& c) {
     if (!alive) return kNotReproduced;
     if (!*alive || !HumanAllyOrComputer(g, c)) return 0;
     const int32_t r = h.I32(kVResource);
-    if (r < 0 || r >= 7) return kNotReproduced;
-    if (CurrentPlayer(g, c)->resources[size_t(r)] < h.I32(kVResourceAmount)) return 0;
+    int32_t have = 0;
+    if (r >= 0 && r < int32_t(kResourceCount)) {
+        have = CurrentPlayer(g, c)->resources[size_t(r)];
+    } else {
+        // GF-VIC-05: m_resources[r] (playerData +0x9c) read unchecked: the record's other fields (7..10 the visit
+        // flags, 11 the dpid, ...), past it the next players' records; the shipyards' vector and the memory outside
+        // the eight records are refused.
+        const std::optional<int32_t> v =
+            map::PlayerRecordDword(CurrentIndex(c), int64_t(map::kRecordResources) + int64_t(sizeof(int32_t)) * r);
+        if (!v) return kNotReproduced;
+        have = *v;
+    }
+    if (have < h.I32(kVResourceAmount)) return 0;
     Win(h, c.own->localPlayer);
     return 1;
 }
@@ -953,6 +975,7 @@ bool TeamHasHuman(const model::Game& g, int32_t team) {
 }
 
 int32_t EnemyCount(const model::Game& g, int32_t pos) {
+    // Inlined here: game::getTeam GOG 0x4a5960 (TeamOf: getTeamMask's mask of the position's team; 0 off the board)
     const bool inGame = g.IsPlayer(pos);
     const int32_t team = inGame ? g.TeamOf(pos) : 0;
     int32_t enemies = 0;
@@ -986,6 +1009,7 @@ bool IsLocalHuman(const NewMapGame& g, int32_t p, const VictoryContext& c) {
 }
 
 int32_t LocalPlayerGamePos(const NewMapGame& g, const VictoryContext& c) {
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (this file's LocalPlayerGamePos)
     if (c.mpProtocol != 3) return c.localGamePos;
     const int32_t pos = c.own->localPlayer;
     const model::Game m = Model(g);
@@ -993,6 +1017,13 @@ int32_t LocalPlayerGamePos(const NewMapGame& g, const VictoryContext& c) {
     for (int32_t i = m.PlayerCount() - 1; i >= 0; --i)
         if (m.PlayerAt(i).IsHuman()) return i;
     return 0;
+}
+
+std::optional<std::string> LocalPlayerName(NewMapGame& g, const VictoryContext& c) {
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20.
+    const int32_t pos = LocalPlayerGamePos(g, c);
+    if (pos < 0 || size_t(pos) >= g.players.size()) return std::nullopt;
+    return PlayerDataName(g.players[size_t(pos)], c);
 }
 
 // getNextHumanPlayer GOG 0x4f4ba0 (the seats modulo the player count: 8 in a classic game).
@@ -1070,9 +1101,18 @@ std::string PlayerDataName(map::PlayerState& ps, const VictoryContext& c) {
     }
     if (colour) {
         const int8_t owner = ps.owner;
-        const std::string& s = owner >= 0 && owner < kPlayerCount ? c.playerColors[size_t(owner)] : c.emptyPlayerName;
-        const size_t n = std::min(s.size() + 1, ps.name.size());
-        std::memcpy(name, s.c_str(), n);
+        if (owner >= 0 && owner < kPlayerCount) {
+            const std::string& s = c.playerColors[size_t(owner)];
+            if (s.size() + 1 > ps.name.size()) {
+                // strcpy(m_name, g_colors[m_color]) is unbounded: a colour name of 21 characters or more (a modded
+                // text table) runs past m_name[21] into the record's next fields, which are not modelled as bytes.
+                c.playerNameRefused = true;
+            } else {
+                std::memcpy(name, s.c_str(), s.size() + 1);
+            }
+        } else {
+            c.playerNameRefused = true;  // g_colors[owner] past the eight pointers (GF-GAME-11)
+        }
     }
     if (name[0] >= 'a' && name[0] <= 'z') name[0] = char(name[0] - 'a' + 'A');
     return std::string(name, strnlen(name, ps.name.size()));
@@ -1200,25 +1240,39 @@ int PlayerDead(NewMapGame& g, int32_t player, VictoryContext& c) {
         if (int8_t(g.map.map.objects.garrisons[i].owner) == player && ClaimGarrisonInPlay(g, int32_t(i), -1, c) != 0)
             return kNotReproduced;
     map::PlayerState& p = g.players[size_t(player)];
-    // A hacked count above 8: the removals (hero::deallocate's list shift) write the record's next fields: not
-    // reproduced.
-    if (p.heroCount > 8) return kNotReproduced;
+    // `for (i = m_numHeroes - 1; i >= 0; --i) getHero(m_heroes[i])->deallocate(1, 0)`: a hacked count above 8 reads
+    // the record's next fields as ids (map::PlayerHeroAt, re-read each step: deallocate shifts the list) and
+    // deallocate's shift writes them (ADV-F10, HeroListShift in ownership.h).
     for (int i = p.heroCount - 1; i >= 0; --i) {
-        const int32_t id = p.heroes[size_t(i)];
+        const std::optional<int32_t> slot = map::PlayerHeroAt(p.heroes, player, i);
+        if (!slot) return kNotReproduced;
+        const int32_t id = *slot;
         if (id < 0 || size_t(id) >= g.heroes.size()) return kNotReproduced;  // hero::deallocate on NULL
         if (adv::DeallocateHero(g, id, true, false, *c.own) != 0) return kNotReproduced;
     }
     for (const int32_t id : p.tavernHeroes) {
         if (id == -1) continue;
-        if (id < 0 || id >= kHeroCount) return kNotReproduced;
-        uint8_t& available = g.map.scenario.heroOwner[size_t(id)];
-        if (available == kTavernPool) available = kUnavailable;
+        // m_heroAvailability[id] (game+0x4df18) at a raw index (MC-Q8-5): past the 156 bytes the game's next fields
+        // (map::GameTailByte); below them (a negative id) the fields before, which the port does not hold: refused.
+        uint8_t* available = id >= 0 && id < kHeroCount
+                                 ? &g.map.scenario.heroOwner[size_t(id)]
+                                 : map::GameTailByte(g.map.scenario, map::ScenarioTail{&g.randomArtifacts, &g.visits},
+                                                     kGameHeroAvailability + int64_t(id));
+        if (!available) return kNotReproduced;
+        if (*available == kTavernPool) *available = kUnavailable;
     }
     // The network: a human's seat leaves the game (handleRemoteDeadPlayerExit GOG 0x4f4c00); a computer's death is a
     // map change for the others (CMCDeadPlayer, 0x18 bytes: the player at +0x14; sendMapChange GOG 0x482390).
     if (c.remoteOn) {
         if (IsHuman(g, player)) {
-            if (c.net.remoteDeadPlayerExit) c.net.remoteDeadPlayerExit(player, 0);
+            // host: remoteDeadPlayerExit — handleRemoteDeadPlayerExit GOG 0x4f4c00 (g_netLocalGamePos may move to
+            // the next human: the callers' later reads see the new seat)
+            if (c.net.remoteDeadPlayerExit)
+                if (const std::optional<VictoryContext::Net::AfterExit> after = c.net.remoteDeadPlayerExit(player, 0)) {
+                    c.own->localPlayer = after->netLocalGamePos;
+                    c.remoteOn = after->remoteOn;
+                    c.curPlayerBitAfterExit = after->curPlayerBit;
+                }
         } else {
             std::vector<uint8_t> m = NetMessage(kRsDeadPlayer, 0x18);
             Put32(m, 0x14, player);
@@ -1238,10 +1292,11 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
         EndGameState& s;
         ~Unlatch() { s.inCheckEndGame = 0; }
     } unlatch{s};
-    const int32_t local = c.own->localPlayer;
+    // g_netLocalGamePos is read afresh at every check: playerDead can move the seat (handleRemoteDeadPlayerExit).
+    auto local = [&c] { return c.own->localPlayer; };
     // checkPlayerLoss: the solo seat taken over for the check.
     bool tookSeat = false;
-    if (s.goSolo && local == s.soloPos) {
+    if (s.goSolo && local() == s.soloPos) {
         if (!Model(g).IsPlayer(s.soloPos)) return kNotReproduced;
         if (!s.isLocal[size_t(s.soloPos)]) {
             g.players[size_t(s.soloPos)].human = 1;
@@ -1271,7 +1326,7 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
             }
         } else if (step != LossStep::Alive) {
             if (step == LossStep::CountdownStarts) {
-                if (IsLocalHuman(g, i, c) && i == local) {
+                if (IsLocalHuman(g, i, c) && i == local()) {
                     const std::string* t = Text(c, 7);
                     if (!t) return kNotReproduced;
                     Dialog(c, Format(*t, GetPlayerName(g, i, c).c_str()), {1, -1, -1, 10, i, -1, 0, -1, 0, -1, 0});
@@ -1280,7 +1335,7 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
             } else if (step == LossStep::CountdownExpired) {
                 if (PlayerDead(g, i, c) != 0) return kNotReproduced;
                 std::string text;
-                if (IsLocalHuman(g, i, c) && i == local) {
+                if (IsLocalHuman(g, i, c) && i == local()) {
                     const std::string* t = Text(c, 8);
                     if (!t) return kNotReproduced;
                     text = Format(*t, GetPlayerName(g, i, c).c_str());
@@ -1296,17 +1351,21 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
             countdown = StepCountdown(step, countdown);
         }
     }
-    if (s.goSolo && local == s.soloPos && tookSeat) {
+    if (s.goSolo && local() == s.soloPos && tookSeat) {
         g.players[size_t(s.soloPos)].human = 0;
         s.isLocal[size_t(s.soloPos)] = 0;
     }
     const int32_t enemies = EnemyCount(mg, LocalPlayerGamePos(g, c));
+    // The solo seat's takeover is g_currentPlayer's (m_isLocal, m_isHuman), which is not the local player during
+    // another player's turn (GF-VIC-03, kb.cpp checkEndGame).
     bool tookCurrent = false;
-    if (s.goSolo && local == s.soloPos) {
-        map::PlayerState* cur = CurrentPlayer(g, c);
+    map::PlayerState* cur = nullptr;
+    if (s.goSolo && local() == s.soloPos) {
+        cur = CurrentPlayer(g, c);
         if (!cur) return kNotReproduced;  // g_currentPlayer->isLocal through NULL
-        if (!s.isLocal[size_t(local)]) {
-            s.isLocal[size_t(local)] = 1;
+        const size_t ci = size_t(CurrentIndex(c));
+        if (!s.isLocal[ci]) {
+            s.isLocal[ci] = 1;
             tookCurrent = true;
             cur->human = 1;
         }
@@ -1359,9 +1418,9 @@ int CheckEndGame(NewMapGame& g, int32_t forceWin, VictoryContext& c) {
         s.gameOver = 1;
         return 0;
     }
-    if (!s.gameOver && s.goSolo && local == s.soloPos && tookCurrent) {
-        s.isLocal[size_t(local)] = 0;
-        g.players[size_t(local)].human = 0;
+    if (!s.gameOver && s.goSolo && local() == s.soloPos && tookCurrent) {
+        s.isLocal[size_t(CurrentIndex(c))] = 0;
+        cur->human = 0;
     }
     return 0;
 }

@@ -1,8 +1,13 @@
 #include "h3/adv/garrison.h"
 
+#include <cstring>
+#include <vector>
+
 #include "h3/adv/hero_context.h"
 #include "h3/adv/hero_magic.h"
 #include "h3/adv/pathfinder.h"
+#include "h3/map/game_memory.h"
+#include "h3/map/overlaid_player.h"
 
 namespace h3::adv {
 
@@ -29,34 +34,6 @@ void RecordHideHero(map::NewMapGame& g, const HeroState& h, int8_t newOwner, uin
     r.oldOwner = h.owner;
     r.garrison = garrison;
     g.playRecords.push_back(r);
-}
-
-// The hero out of a player's list (playerData::findHero, the shift, the last entry -1, the count) and the current
-// hero -1 when it was this one (the local player's: the advManager latches cleared); the two functions differ in the
-// order of the count and the last entry only.
-bool RemoveFromList(map::PlayerState& p, int32_t id, int32_t owner, const OwnershipContext& c) {
-    // A hacked count outside 1..8: the original writes the record's next fields (the shift past +0x28, the last entry
-    // m_heroes[count - 1] past or before the list): not reproduced.
-    if (p.heroCount < 1 || p.heroCount > 8) return false;
-    int found = -1;
-    if (id != -1)
-        for (int i = 0; i < p.heroCount; ++i)
-            if (p.heroes[size_t(i)] == id) {
-                found = i;
-                break;
-            }
-    if (found < 0) return false;  // the shift would start at the current hero (+0x04)
-    for (int i = found; i < p.heroCount - 1; ++i) p.heroes[size_t(i)] = p.heroes[size_t(i) + 1];
-    p.heroes[size_t(p.heroCount) - 1] = -1;
-    if (p.currentHero == id) {
-        p.currentHero = -1;
-        if (c.adv && c.localPlayer == owner) {  // the advManager's cursor and mobility latches
-            c.adv->drawCursor = 0;
-            c.adv->curHeroMobile = 0;
-        }
-    }
-    --p.heroCount;
-    return true;
 }
 
 }  // namespace
@@ -120,6 +97,48 @@ bool ArmyMerge(int32_t types[game::kArmySlotCount], int32_t counts[game::kArmySl
     return true;
 }
 
+namespace {
+
+// playerData::addGarrisonHero's list part (GOG 0x4ba074..0x4ba106) for a count outside 0..8 (ADV-F10): findHero
+// (skipped for id -1: found -1), restoreCell, the shift from `found` (HeroListShift: -1 starts at the current hero's
+// slot), the current hero (+0x04) read after it and cleared when it is the hero, then the count byte decremented. Each
+// access through map::GameMemory in that order.
+std::optional<int> HackedListFound(map::NewMapGame& g, int32_t player, const HeroState& h) {
+    if (h.id == -1) return -1;
+    return FindHeroInRecord(g, player, h.id);
+}
+
+bool HackedListRemovePossible(map::NewMapGame& g, int32_t player, const HeroState& h) {
+    const std::optional<int> found = HackedListFound(g, player, h);
+    if (!found || !HeroListShiftWritable(g, player, *found)) return false;
+    const map::GameMemory m(g);
+    const int64_t record = map::GameMemory::PlayerOffset(player);
+    return m.Writable(record + map::player_field::kCurrentHero, int64_t(sizeof(int32_t))) &&
+           m.Writable(record + map::player_field::kHeroCount, 1);
+}
+
+bool HackedListRemove(map::NewMapGame& g, int32_t player, HeroState& h, const OwnershipContext& c) {
+    const std::optional<int> found = HackedListFound(g, player, h);
+    if (!found) return false;
+    if (!RestoreHeroCell(g, h)) return false;
+    HeroListShift(g, player, *found);
+    map::GameMemory m(g);
+    const int64_t record = map::GameMemory::PlayerOffset(player);
+    const int64_t current = record + map::player_field::kCurrentHero;
+    if (*m.I32(current) == h.id) {
+        m.PutI32(current, -1);
+        if (c.adv && c.localPlayer == h.owner) {
+            c.adv->drawCursor = 0;
+            c.adv->curHeroMobile = 0;
+        }
+    }
+    const int64_t countAt = record + map::player_field::kHeroCount;
+    m.PutU8(countAt, uint8_t(*m.U8(countAt) - 1));
+    return true;
+}
+
+}  // namespace
+
 int AddGarrisonHero(map::NewMapGame& g, int32_t player, int32_t town, const OwnershipContext& c, uint8_t& result) {
     result = 0;
     if (player < 0 || player >= map::kPlayerCount || town < 0 || size_t(town) >= g.towns.size()) return kNotReproduced;
@@ -127,12 +146,25 @@ int AddGarrisonHero(map::NewMapGame& g, int32_t player, int32_t town, const Owne
     if (t.visitingHero < 0 || t.garrisonHero >= 0) return 0;
     HeroState* h = HeroAt(g, t.visitingHero);
     if (!h) return kNotReproduced;
+    {
+        const int8_t n = g.players[size_t(player)].heroCount;
+        if ((n < 0 || n > 8) && !HackedListRemovePossible(g, player, *h)) return kNotReproduced;
+    }
+    // Inlined here: town::getArmy GOG 0x5c1460 (no garrison hero here: the town's garrison).
     if (!ArmyMerge(h->armyTypes, h->armyCounts, t.garrisonTypes, t.garrisonCounts)) return 0;
     RecordHideHero(g, *h, h->owner, 0, c);
+    SendHideHero(h->id, c);  // if (g_remoteOn) CMCHideHero (sendMapChange sends only with g_remoteOn anyway)
     map::PlayerState& p = g.players[size_t(player)];
-    // the original writes the record's next fields (the shift and m_heroes[count - 1] past +0x28 for a hacked count
-    // above 8, before +0x04 for a negative one): not reproduced
-    if (p.heroCount < 0 || p.heroCount > 8) return kNotReproduced;
+    // ADV-F10: a hacked count above 8 or negative: the shift and m_heroes[count - 1] = -1 write the record's next
+    // fields (past +0x28) or the ones before the list (+0x04, +0x00, the previous record): over the game object's
+    // bytes (GameMemory), checked whole before the first change above.
+    if (p.heroCount < 0 || p.heroCount > 8) {
+        if (!HackedListRemove(g, player, *h, c)) return kNotReproduced;
+        t.garrisonHero = h->id;
+        t.visitingHero = -1;
+        result = 1;
+        return 0;
+    }
     int found = -1;
     if (h->id != -1)
         for (int i = 0; i < p.heroCount; ++i)
@@ -169,15 +201,33 @@ int SwapHeroes(map::NewMapGame& g, int32_t town, int32_t currentPlayer, const Ow
     if (!garrison || !visitor) return kNotReproduced;
     std::swap(t.garrisonHero, t.visitingHero);
     map::PlayerState& p = g.players[size_t(currentPlayer)];
-    bool listed = false;
-    // A count outside 1..8 ends in RemoveFromList's refusal (the original writes the record's next fields: not
-    // reproduced), so the hacked lists are not read here.
-    if (p.heroCount >= 1 && p.heroCount <= 8)
-        for (int i = 0; i < p.heroCount; ++i) listed |= p.heroes[size_t(i)] == visitor->id;
-    if (!listed) return kNotReproduced;
+    // A count outside 0..8: the original writes the record's next fields (the shift past +0x28, the last entry before
+    // +0x04): not reproduced (ADV-F10).
+    if (p.heroCount < 0 || p.heroCount > 8) return kNotReproduced;
+    // Inlined here: playerData::findHero GOG 0x4ba9e0 (-1 for a visitor the current player does not list: an ally's
+    // hero, a hacked save; QR-Q8-3).
+    int found = -1;
+    for (int i = 0; i < p.heroCount; ++i)
+        if (p.heroes[size_t(i)] == visitor->id) {
+            found = i;
+            break;
+        }
     RecordHideHero(g, *visitor, visitor->owner, 0, c);
     if (!RestoreHeroCell(g, *visitor)) return kNotReproduced;
-    if (!RemoveFromList(p, visitor->id, visitor->owner, c)) return kNotReproduced;
+    SendHideHero(visitor->id, c);  // town::swapHeroes GOG 0x5be450's CMCHideHero after restoreCell
+    // The shift from the found index (0x5be512..0x5be51e): from -1 the slot before the list is the current hero
+    // (+0x04, m_heroes[-1]), which takes heroes[0]; then the count down and m_heroes[count] = -1 (count 0: +0x04 again).
+    auto slot = [&p](int i) -> int32_t& { return i < 0 ? p.currentHero : p.heroes[size_t(i)]; };
+    for (int i = found; i < p.heroCount - 1; ++i) slot(i) = slot(i + 1);
+    --p.heroCount;
+    slot(p.heroCount) = -1;
+    if (p.currentHero == visitor->id) {  // reads +0x04 as the shift left it
+        p.currentHero = -1;
+        if (c.adv && c.localPlayer == visitor->owner) {
+            c.adv->drawCursor = 0;
+            c.adv->curHeroMobile = 0;
+        }
+    }
     return PlaceHeroInPlay(g, garrison->id, t.owner, MakePoint(t.x, t.y, t.z), false, c);
 }
 
@@ -200,6 +250,23 @@ int CreateBoat(map::NewMapGame& g, int32_t x, int32_t y, int32_t z, int32_t owne
     if (id == -1) return 0;
     map::Boat& b = boats[size_t(id)];
     if (!isRemoteMove) {
+        // CMCBuildBoat (RS_BUILD_BOAT 0x421, 0x1c bytes: the type_point at +0x14 - x 10 bits, y 10 bits at 16, z 4 bits
+        // at 26; the bits past them are the constructor's stack, 0 here -, g_netLocalGamePos at +0x18, not the owner)
+        // through sendMapChange GOG 0x482390 (GF-NETSTUB-4).
+        if (c.sendMapChange) {
+            constexpr int32_t kRsBuildBoat = 0x421, kBuildBoatSize = 0x1c;
+            constexpr size_t kPointX = 0x14, kPointYZ = 0x16, kPlayerAt = 0x18;
+            std::vector<uint8_t> m(kBuildBoatSize, 0);
+            const int32_t header[5] = {-1, 0, kRsBuildBoat, kBuildBoatSize, 0};
+            std::memcpy(m.data(), header, sizeof header);
+            const uint16_t px = uint16_t(x & 0x3ff), pyz = uint16_t((y & 0x3ff) | (z & 0xf) << 10);
+            std::memcpy(m.data() + kPointX, &px, sizeof px);
+            std::memcpy(m.data() + kPointYZ, &pyz, sizeof pyz);
+            const int32_t player = c.localPlayer;
+            std::memcpy(m.data() + kPlayerAt, &player, sizeof player);
+            c.sendMapChange(m);
+        }
+        // Inlined here: game::recordShowBoat GOG 0x49c900
         map::PlayRecord r;
         r.kind = map::PlayRecord::kShowBoat;
         r.player = uint8_t(c.localPlayer);
@@ -213,7 +280,8 @@ int CreateBoat(map::NewMapGame& g, int32_t x, int32_t y, int32_t z, int32_t owne
         r.boat.fresh = boats.size() != before;
         g.playRecords.push_back(r);
     }
-    b.x = b.y = b.z = 0xffff;  // type_obscuring_object::initialize
+    // Inlined here: type_obscuring_object::initialize GOG 0x4d74d0 (the next five lines)
+    b.x = b.y = b.z = 0xffff;
     b.obscuring = 0;
     b.cellObjectType = 0;
     b.cellEntrance = 0;
@@ -228,7 +296,7 @@ int CreateBoat(map::NewMapGame& g, int32_t x, int32_t y, int32_t z, int32_t owne
     b.owner = uint8_t(owner);
     b.hero = -1;
     b.unknown24 = 0;
-    return map::ObscureCell(b, kBoatObject, uint32_t(id & 0xff), g.map.map.body) ? 0 : kNotReproduced;
+    return map::ObscureCell(b, kBoatObject, uint32_t(id & 0xff), g.map.map.body, &g.towns) ? 0 : kNotReproduced;
 }
 
 }  // namespace h3::adv

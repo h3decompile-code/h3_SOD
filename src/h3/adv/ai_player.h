@@ -79,13 +79,29 @@ struct AiTurnContext {
     int depth = 0;                                // TradeResources' recursion through buyBuilding
     int trades = 0;                               // doResourceTrade calls with a marketplace (statistics)
     const char* failedStep = nullptr;             // the step that was not reproduced (diagnostics)
-    // makeGift's two extendedDialog windows for a human recipient who plays here: the gift (request false: the
+    // makeGift's two extendedDialog GOG 0x4f7690 windows for a human recipient who plays here: the gift (request false: the
     // (resource, amount) pairs given; GENERAL_TEXT_AI_GIFT_RECEIVED_FORMAT with the giver's colour, g_aiPlayers'
     // team), then, when the giver is short of some resources, its request ((resource, 0) pairs; the single or multiple
-    // resource request text). Unset: none.
+    // resource request text). timeout: extendedDialog's last argument (the request's 15000 ms when the turn timer is
+    // on, else 0; BT2-A3). Unset: none.
     std::function<void(int32_t recipient, int32_t team, const std::vector<std::pair<int32_t, int32_t>>& list,
-                       bool request)>
+                       bool request, int32_t timeout)>
         giftDialog;
+    // g_turnDuration.isOn() (CTurnDuration::isOn GOG 0x557a80 on 0x69d630); unset: off.
+    std::function<bool()> turnTimerOn;
+    // makeGift to a human recipient who does not play here, with g_remoteOn (AI-F05): CGiftMsg (0x20 bytes: the giver
+    // g_netLocalGamePos (localPlayer) +0x14, the resource +0x18, the amount +0x1c) per resource given, then
+    // CGiftRequestMsg (0x1c: the giver, the resource) per resource it is short of, each with
+    // transmitRemoteData(&msg, recipient, 0, 1) (transmit: the whole message). isLocalHuman unset: every human
+    // recipient plays here (no messages).
+    bool remoteOn = false;
+    std::function<bool(int32_t player)> isLocalHuman;
+    std::function<void(const std::vector<uint8_t>& msg, int32_t toWho)> transmit;
+    // endTurn's last step (GOG 0x42902b..0x4290d4): for every resource the player holds below 0 (0..6 in order), a
+    // line formatString("Warning!  AI player has %i %s.\n", amount, g_resourceNames[resource]) (the exe's string at
+    // GOG 0x660838); the lines joined are shown with normalDialog(text, 1, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0) GOG
+    // 0x4f6570 for any player. The (resource, amount) pairs; unset: nothing shown.
+    std::function<void(const std::vector<std::pair<int32_t, int32_t>>& negative)> resourceWarning;
 };
 
 // type_AI_player::tradeResources(cost, number) 0x42a470 of g_aiPlayers[player]: checkTradeSupply 0x42a2b0 (the

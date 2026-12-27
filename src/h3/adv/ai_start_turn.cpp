@@ -26,6 +26,7 @@ std::optional<bool> HasGivenArtifact(const map::NewMapGame& g, int32_t player, i
 
 int GarrisonPurchase(map::NewMapGame& g, int32_t player, int32_t town, const game::HeroTables& t,
                      const AiCreatureWorld& w) {
+    // covers: type_creature_source::type_creature_source GOG 0x4286b0 via AiPurchaserForTown -> MakeCreatureSource
     if (town < 0 || size_t(town) >= g.towns.size()) return kNotReproduced;
     if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     TownState& tn = g.towns[size_t(town)];
@@ -34,11 +35,11 @@ int GarrisonPurchase(map::NewMapGame& g, int32_t player, int32_t town, const gam
     const std::optional<bool> aa = HasGivenArtifact(g, player, kAngelicAlliance, t);
     if (!aa) return kNotReproduced;
     p.subtractCostMode = 0;
-    // town::getArmy.
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the town's)
     HeroState* hero = nullptr;
     AiArmy army;
-    if (tn.garrisonHero != -1) {
-        if (tn.garrisonHero < 0 || size_t(tn.garrisonHero) >= g.heroes.size()) return kNotReproduced;
+    if (tn.garrisonHero >= 0) {  // `m_garrisonHeroId < 0` takes the garrison (a hacked id <= -2 too: AI-F07)
+        if (size_t(tn.garrisonHero) >= g.heroes.size()) return kNotReproduced;
         hero = &g.heroes[size_t(tn.garrisonHero)];
         for (int i = 0; i < kAiArmySlots; ++i) {
             army.types[size_t(i)] = hero->armyTypes[i];
@@ -83,8 +84,12 @@ SearchWorld PlaySearchWorld(map::NewMapGame& g, const std::vector<game::ObjectTy
     for (size_t i = 0; i < sw.heroOwner.size(); ++i) sw.heroOwner[i] = int8_t(g.map.scenario.heroOwner[i]);
     sw.keymasters = keymasters;
     sw.visits = &g.visits;
+    sw.header = &g.map.header;
+    sw.scenario = &g.map.scenario;
+    sw.randomArtifacts = &g.randomArtifacts;
     sw.playerBit = playerBit;
     sw.currentPlayer = currentPlayer;
+    if (currentPlayer >= 0 && currentPlayer < map::kPlayerCount) sw.currentHero = &g.players[size_t(currentPlayer)].currentHero;
     sw.oneWayExits = g.lists.monolithsOneWay;
     sw.twoWay = g.lists.monolithsTwoWay;
     sw.whirlpools = g.lists.whirlpools;
@@ -94,13 +99,14 @@ SearchWorld PlaySearchWorld(map::NewMapGame& g, const std::vector<game::ObjectTy
 
 std::optional<bool> CanTakeTown(const HeroState& hero, const TownState& town, const map::NewMapGame& g,
                                 const combat::CombatContext& c) {
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the town's)
     AiArmy attacking, defending;
     for (int i = 0; i < kAiArmySlots; ++i) {
         attacking.types[size_t(i)] = hero.armyTypes[i];
         attacking.counts[size_t(i)] = hero.armyCounts[i];
     }
-    if (town.garrisonHero != -1) {  // town::getArmy
-        if (town.garrisonHero < 0 || size_t(town.garrisonHero) >= g.heroes.size()) return std::nullopt;
+    if (town.garrisonHero >= 0) {  // town::getArmy: `m_garrisonHeroId < 0` takes the garrison (AI-F07)
+        if (size_t(town.garrisonHero) >= g.heroes.size()) return std::nullopt;
         const HeroState& gh = g.heroes[size_t(town.garrisonHero)];
         for (int i = 0; i < kAiArmySlots; ++i) {
             defending.types[size_t(i)] = gh.armyTypes[i];
@@ -230,6 +236,7 @@ int AiStartTurn(map::NewMapGame& g, int32_t player, StartTurnWorld& w) {
     };
     if (CheckTowns(g, player, *w.checks) != 0) return kNotReproduced;
     if (!CalculateReserve(ai, w.turn->world) || !CalculateDemand(ai, w.turn->world)) return kNotReproduced;
+    // Inlined here: playerData::guessGrailLocation GOG 0x4bae50 (aiAttemptPuzzleGuess, the guess kept in w.puzzleGuess)
     const std::optional<uint32_t> guess = AiAttemptPuzzleGuess(player, g, *w.puzzle, g.rng);
     if (!guess) return kNotReproduced;
     w.puzzleGuess = *guess;

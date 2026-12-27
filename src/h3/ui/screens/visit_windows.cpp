@@ -1,5 +1,7 @@
 #include "h3/ui/screens/visit_windows.h"
 
+#include <optional>
+
 #include "h3/ui/screens/hero_meeting.h"
 #include "h3/ui/screens/market_window.h"
 #include "h3/ui/screens/recruit_window.h"
@@ -26,6 +28,7 @@ int ScreenVisitWindows::Recruit(const adv::RecruitRequest& r) {
         rw.game = &g;
         rw.localPlayer = world_.localPlayer;
         rw.currentPlayer = world_.currentPlayer;
+        rw.watchPlayer = world_.watchPlayer;
         game::HeroState& h = g.heroes[size_t(r.hero)];
         const town::ArmyRef army = r.overHero ? town::ArmyRef{} : town::ArmyRef{h.armyTypes, h.armyCounts};
         std::optional<town::RecruitUnit> u =
@@ -67,11 +70,24 @@ int ScreenVisitWindows::Market(MarketKind kind, int32_t hero, int32_t blackMarke
     });
 }
 
+int ScreenVisitWindows::HdMarket() {
+    return Run([&] {
+        town::MarketWorld mw = mw_;
+        mw.game = world_.game;
+        mw.localPlayer = world_.localPlayer;
+        mw.currentPlayer = world_.currentPlayer;
+        HdMarketplace(world_, market_, mw, nullptr);
+        return true;
+    });
+}
+
 int ScreenVisitWindows::HeroSwap(int32_t left, int32_t right) {
     return Run([&] {
         const size_t n = world_.game->heroes.size();
         if (left < 0 || right < 0 || size_t(left) >= n || size_t(right) >= n) return false;
         RunHeroSwap(world_, heroState_, left, right, splitArmyMode_);
+        // host: redrawAdvScreen — advManager::redrawAdvScreen GOG 0x417420 (1, 0), heroSwap's end
+        if (redrawAdvScreen) redrawAdvScreen();
         return true;
     });
 }
@@ -127,14 +143,47 @@ int ScreenVisitWindows::University(int32_t hero, int32_t university) {
     });
 }
 
-int ScreenVisitWindows::Puzzle(int32_t puzzle, uint64_t removed, bool obelisks) {
+int ScreenVisitWindows::Puzzle(int32_t puzzle, uint64_t removed, bool obelisks, const std::function<void()>& opened,
+                               const std::function<uint32_t()>& board) {
     return Run([&] {
         if (!puzzles_) return false;
         world_.host->SetPointer(0, 1);  // mouseManager::ADVENTURE_SET
-        const std::bitset<adv::kPuzzlePieces> board(removed);
-        PuzzleWindow window(world_, *puzzles_, board, puzzle);
+        const std::bitset<adv::kPuzzlePieces> pieces(removed);
+        // an 800x600 window that draws before it opens; HD's stands on the whole surface
+        std::optional<WindowManager::CentredScope> centred;
+        std::optional<WindowManager::CanvasScope> whole;
+        if (world_.ui->hd)
+            whole.emplace(world_.ui->wm, true);
+        else
+            centred.emplace(*world_.ui->wm);
+        PuzzleWindow window(world_, *puzzles_, pieces, puzzle);
+        if (opened) opened();  // loadPlaySample("Obelisk.wav")
         window.UpdatePuzzle(true);
-        if (obelisks) window.UpdatePuzzle(false);
+        const ScreenLayout& l = Layout();
+        if (world_.ui->hd) {
+            world_.ui->wm->UpdateScreen(0, 0, l.w, l.h);  // HD: without the gems (0x41a7ec), the surface (0x41a7fa)
+        } else {
+            if (drawAdventureMapGems) drawAdventureMapGems();
+            world_.ui->wm->UpdateScreen(window.x, window.y, window.width, window.height);
+        }
+        if (obelisks) {
+            // The board: the map's terrain at the puzzle's origin under the pieces, colorized and fizzled in.
+            constexpr int kW = 592, kH = 544;
+            const int fizzleTime = world_.ui->hd ? ScreenLayout::kHdPuzzleFizzle : ScreenLayout::kPuzzleFizzle;
+            const int kX = window.x + 8, kY = window.y + 8;
+            world_.ui->wm->SaveFizzleSourceX(kX, kY, kW, kH);
+            const uint32_t o = board ? board() : 0;  // game::getPuzzleOrigin
+            // The point's fields as viewPuzzle unpacks them: x and y 10-bit, z 4-bit, signed.
+            auto field = [](uint32_t v, int bits) { return int(int32_t(v << (32 - bits)) >> (32 - bits)); };
+            if (puzzleDraw) puzzleDraw(field(o, 10), field(o >> 16, 10), field(o >> 26, 4));
+            world_.ui->Screen().Colorize(kX, kY, kW, kH, 0.625f, 0.0f);
+            const int onBoard = window.UpdatePuzzle(false);
+            if (drawAdventureMapGems) drawAdventureMapGems();
+            if (onBoard != adv::kPuzzlePieces)
+                world_.ui->wm->FizzleForwardX(kX, kY, kW, kH, fizzleTime);
+            else
+                world_.ui->wm->ReleaseFizzleSource();
+        }
         window.DoModal(false);
         return true;
     });
@@ -153,6 +202,8 @@ int ScreenVisitWindows::Sacrifice(int32_t hero, int32_t player, const std::funct
 int ScreenVisitWindows::ThievesGuild(int32_t numGuilds) {
     return Run([&] {
         RunThievesGuild(world_, numGuilds);
+        // host: redrawAdvScreen — advManager::redrawAdvScreen GOG 0x417420 (1, 0) after the Den of Thieves' window
+        if (redrawAdvScreen) redrawAdvScreen();
         return true;
     });
 }

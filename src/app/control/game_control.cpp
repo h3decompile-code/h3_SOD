@@ -4,18 +4,24 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <typeinfo>
 
 #include "app/app.h"
+#include "app/recorder.h"
 #include "app/control/image_file.h"
+#include "app/control/play_control.h"
 #include "h3/game/game_unsaved.h"
 #include "h3/content/text.h"
 
 namespace app::control {
 
 namespace {
+constexpr int kScan1 = 0x02, kScan0 = 0x0b, kScanQ = 0x10, kScanA = 0x1e, kScanZ = 0x2c, kScanF1 = 0x3b;  // the keyboard's rows begin
+constexpr int kDwellings = 7;      // of a town, each upgraded once
+constexpr int kNoPlace = 1000;     // a skill the hero's screen has no place for: after all others
 // Readable names of small fixed enumerations (presentation only; the numbers are always given too).
 const char* const kTerrainNames[] = {"dirt", "sand", "grass", "snow", "swamp", "rough", "subterranean", "lava", "water",
                                      "rock"};
@@ -51,11 +57,11 @@ int ScanCode(const Json& key) {
     static const char* const kLetters3 = "zxcvbnm";    // 0x2c..0x32
     if (k.size() == 1) {
         const char c = k[0];
-        if (const char* at = std::strchr(kLetters, c)) return 0x10 + int(at - kLetters);
-        if (const char* at = std::strchr(kLetters2, c)) return 0x1e + int(at - kLetters2);
-        if (const char* at = std::strchr(kLetters3, c)) return 0x2c + int(at - kLetters3);
-        if (c >= '1' && c <= '9') return 0x02 + (c - '1');
-        if (c == '0') return 0x0b;
+        if (const char* at = std::strchr(kLetters, c)) return kScanQ + int(at - kLetters);
+        if (const char* at = std::strchr(kLetters2, c)) return kScanA + int(at - kLetters2);
+        if (const char* at = std::strchr(kLetters3, c)) return kScanZ + int(at - kLetters3);
+        if (c >= '1' && c <= '9') return kScan1 + (c - '1');
+        if (c == '0') return kScan0;
     }
     static const std::pair<const char*, int> kNamed[] = {
         {"esc", 0x01},   {"escape", 0x01}, {"enter", 0x1c}, {"return", 0x1c}, {"space", 0x39},
@@ -67,7 +73,9 @@ int ScanCode(const Json& key) {
         if (k == n.first) return n.second;
     if (k.size() >= 2 && k[0] == 'f') {
         const int f = std::atoi(k.c_str() + 1);
-        if (f >= 1 && f <= 10) return 0x3b + f - 1;
+        if (f >= 1 && f <= 10) return kScanF1 + f - 1;
+        constexpr int kF11 = 11, kF12 = 12, kScanF11 = 0x57;  // F11 and F12 do not follow F10's code
+        if (f == kF11 || f == kF12) return kScanF11 + f - kF11;
     }
     return -1;
 }
@@ -76,9 +84,18 @@ int ScanCode(const Json& key) {
 GameControl::GameControl(App& app) : app_(app) {
     RegisterQueries();
     RegisterCommands();
+    PlayControl::Host host;
+    host.text = [this](const std::string& s) { return Text(s); };
+    host.screen = [this] { return ScreenName(); };
+    host.waiting = [this] { return WaitingForInput(); };
+    host.scanCode = [](const Json& key) { return ScanCode(key); };
+    play_ = std::make_unique<PlayControl>(app_, api_, events_, std::move(host));
 }
 
-GameControl::~GameControl() { Stop(); }
+GameControl::~GameControl() {
+    app_.platform.shown = nullptr;
+    Stop();
+}
 
 bool GameControl::Start(const std::string& pipeName, std::string* error) {
     if (!pipe_.Start(pipeName, error)) return false;
@@ -98,6 +115,13 @@ bool GameControl::Start(const std::string& pipeName, std::string* error) {
         d["text"] = Text(a.text);
         d["type"] = a.type;
         events_.Add("dialog_opened", std::move(d));
+    };
+    auto battleLog = app_.onBattleLog;
+    app_.onBattleLog = [this, battleLog](const std::string& text) {
+        if (battleLog) battleLog(text);
+        Json d = Json::Object();
+        d["text"] = Text(text);
+        events_.Add("battle_log", std::move(d));
     };
     auto extended = app_.onExtendedDialog;
     app_.onExtendedDialog = [this, extended](const std::string& text,
@@ -160,6 +184,7 @@ void GameControl::Service() {
     serving_ = true;
     try {
         TrackEvents();
+        play_->Service();
         pipe_.Service([this](const std::string& line) { return api_.HandleLine(line); });
     } catch (...) {
         serving_ = false;
@@ -254,7 +279,7 @@ Json GameControl::HeroDetail(int id) const {
     std::vector<Skill> skills;
     for (int s = 0; s < h3::game::kSecondarySkillCount; ++s)
         if (h.secSkill[s] != 0 || h.secSkillPosition[s] != 0)
-            skills.push_back({h.secSkillPosition[s] > 0 ? int(h.secSkillPosition[s]) : 1000 + s, s, int(h.secSkill[s])});
+            skills.push_back({h.secSkillPosition[s] > 0 ? int(h.secSkillPosition[s]) : kNoPlace + s, s, int(h.secSkill[s])});
     std::sort(skills.begin(), skills.end(), [](const Skill& a, const Skill& b) { return a.position < b.position; });
     Json& sec = r["secondary"] = Json::Array();
     for (const Skill& s : skills) {
@@ -262,7 +287,7 @@ Json GameControl::HeroDetail(int id) const {
         e["skill"] = s.skill;
         e["name"] = Text(app_.SkillName(s.skill));
         e["level"] = s.level;
-        e["position"] = s.position < 1000 ? s.position : 0;
+        e["position"] = s.position < kNoPlace ? s.position : 0;
         sec.Push(std::move(e));
     }
     r["secondaryCount"] = h.secSkillCount;
@@ -305,7 +330,7 @@ Json GameControl::TownSummary(int id) const {
     r["id"] = id;
     r["name"] = Text(t.name);
     r["type"] = int(t.type);
-    if (t.type < 9) r["typeName"] = kTownTypeNames[t.type];
+    if (t.type < h3::game::kTownTypeCount) r["typeName"] = kTownTypeNames[t.type];
     r["owner"] = int(t.owner);
     Json& pos = r["position"] = Json::Array();
     pos.Push(int(t.x));
@@ -327,7 +352,7 @@ Json GameControl::TownDetail(int id) const {
             if (!(bits >> b & 1)) continue;
             Json e = Json::Object();
             e["building"] = b;
-            if (t.type < 9 && b < h3::game::kBuildingCount) e["name"] = Text(app_.BuildingName(t.type, b));
+            if (t.type < h3::game::kTownTypeCount && b < h3::game::kBuildingCount) e["name"] = Text(app_.BuildingName(t.type, b));
             list.Push(std::move(e));
         }
         return list;
@@ -338,11 +363,11 @@ Json GameControl::TownDetail(int id) const {
     r["garrison"] = ArmyJson(t.garrisonTypes, t.garrisonCounts);
     // The creatures to recruit by dwelling level (0..6) and upgraded (7..13), as the town's creature table names them.
     Json& recruits = r["recruits"] = Json::Array();
-    for (int k = 0; k < 14; ++k) {
+    for (int k = 0; k < 2 * kDwellings; ++k) {
         Json e = Json::Object();
-        e["level"] = k % 7;
-        e["upgraded"] = k >= 7;
-        if (t.type < 9) {
+        e["level"] = k % kDwellings;
+        e["upgraded"] = k >= kDwellings;
+        if (t.type < h3::game::kTownTypeCount) {
             const int creature = app_.data.heroConstants.creatureUpgrades[t.type * 14 + k];
             e["creature"] = creature;
             e["name"] = Text(app_.ArmyName(creature, 2));
@@ -386,6 +411,8 @@ Json GameControl::PlayersJson() const {
             res[kResourceKeys[k]] = ps.resources[size_t(k)];
             inc[kResourceKeys[k]] = ps.income[size_t(k)];
         }
+        Json& tavern = e["tavern"] = Json::Array();
+        for (const int32_t hero : ps.tavernHeroes) tavern.Push(int(hero));
         Json& heroes = e["heroes"] = Json::Array();
         for (int i = 0; i < std::min<int>(ps.heroCount, 8); ++i) heroes.Push(ps.heroes[size_t(i)]);
         e["currentHero"] = ps.currentHero;
@@ -590,11 +617,23 @@ void GameControl::RegisterQueries() {
             if (format.empty()) throw ApiError{kInvalidParams, h3::content::CoreText("control.error.needFormat")};
         }
         app_.platform.Refresh();  // the presented frame with the pointer, as the script's shot takes it
-        const std::vector<uint16_t>& frame = app_.platform.Frame();
-        const int w = Platform::kWidth, h = Platform::kHeight;
-        if (frame.size() < size_t(w) * size_t(h))
+        const h3::ui::Bitmap16& frame = app_.platform.Frame();
+        int w = app_.platform.Width(), h = app_.platform.Height();
+        if (!frame.Bytes(0, 0))
             throw ApiError{kNotAvailable, h3::content::CoreText("control.error.noFrame")};
-        const std::vector<uint8_t> rgb = Rgb565ToRgb(frame.data(), w, h);
+        std::vector<uint8_t> rgb;
+        if (p.Has("output") && p.Find("output")->AsBool()) {
+            std::vector<uint32_t> pixels;
+            Size size;
+            if (!app_.platform.PresentedPicture(pixels, size))
+                throw ApiError{kNotAvailable, h3::content::CoreText("control.error.noFrame")};
+            rgb.reserve(pixels.size() * h3::res::kRgbBytes);
+            for (const uint32_t c : pixels)
+                for (const int shift : {h3::res::kDeepRedShift, h3::res::kDeepGreenShift, 0}) rgb.push_back(uint8_t(c >> shift));
+            w = size.w, h = size.h;
+        } else {
+            rgb = SurfaceToRgb(frame);
+        }
         const std::vector<uint8_t> bytes = format == "png" ? EncodePng(rgb, w, h) : EncodeBmp(rgb, w, h);
         if (!WriteFileBytes(path, bytes))
             throw ApiError{kInternalError, h3::content::CoreText("control.error.cannotWrite", {{"path", path}})};
@@ -604,6 +643,72 @@ void GameControl::RegisterQueries() {
         r["width"] = w;
         r["height"] = h;
         r["bytes"] = static_cast<unsigned>(bytes.size());
+        return r;
+    });
+    api_.Register("ui.record", [this](const Json& p) {
+        const std::string folder = p.Find("folder")->AsString();
+        Json r = Json::Object();
+        r["frames"] = recordedFrames_;
+        app_.platform.shown = nullptr;
+        if (folder.empty()) return r;
+        recordedFrames_ = 0;
+        app_.platform.shown = [this, folder, last = std::vector<uint8_t>()]() mutable {
+            const h3::ui::Bitmap16& frame = app_.platform.Frame();
+            std::vector<uint8_t> rgb = SurfaceToRgb(frame);
+            if (rgb == last) return;
+            constexpr size_t kNameRoom = 24;
+            char name[kNameRoom];
+            std::snprintf(name, sizeof name, "\\f%05u.bmp", recordedFrames_);
+            if (WriteFileBytes(folder + name, EncodeBmp(rgb, frame.Width(), frame.Height()))) ++recordedFrames_;
+            last = std::move(rgb);
+        };
+        return r;
+    });
+    const auto recording = [this]() -> replay::Tape& {
+        if (!app_.recorder || !app_.recorder->Recording()) throw ApiError{kNotAvailable, h3::content::CoreText("control.error.noRecording")};
+        return app_.recorder->File();
+    };
+    api_.Register("replay.branches", [this, recording](const Json&) {
+        replay::Tape& tape = recording();
+        const uint32_t tip = tape.Tip();
+        Json r = Json::Object(), list = Json::Array();
+        r["file"] = Text(tape.File().Path());
+        r["bytes"] = double(tape.File().Size());
+        for (const replay::Branch& b : replay::Branches(tape.File(), tip)) {
+            Json j = Json::Object();
+            j["id"] = b.save.id, j["name"] = Text(b.save.name), j["day"] = b.save.day, j["time"] = double(b.save.time);
+            j["steps"] = b.steps, j["bytes"] = double(b.own), j["current"] = b.current;
+            list.Push(std::move(j));
+        }
+        r["branches"] = std::move(list);
+        return r;
+    });
+    api_.Register("replay.clean", [this, recording](const Json& p) {
+        replay::Tape& tape = recording();
+        const Json *remove = p.Find("remove"), *keep = p.Find("keep"), *dry = p.Find("dryRun");
+        if (!remove == !keep) throw ApiError{kInvalidParams, h3::content::CoreText("control.error.removeOrKeep")};
+        std::vector<uint32_t> named, left;
+        const Json& ids = remove ? *remove : *keep;
+        for (size_t i = 0; i < ids.Size(); ++i) named.push_back(uint32_t(ids.At(i).AsInt()));
+        const uint32_t tip = tape.Tip();
+        const replay::Store& file = tape.File();
+        std::string error;
+        if (remove) {
+            if (!replay::Without(file, named, tip, left, &error))
+                throw ApiError{kInvalidParams, h3::content::CoreText("control.error.branchNeeded", {{"id", error}})};
+        } else {
+            for (const uint32_t id : named)
+                if (const replay::Block* b = file.Find(id); !b || b->type != replay::BlockType::kSave)
+                    throw ApiError{kInvalidParams, h3::content::CoreText("control.error.branchNeeded", {{"id", int(id)}})};
+            left = named;
+        }
+        Json r = Json::Object();
+        r["frees"] = double(replay::FreedBy(file, left, tip));
+        r["savesLeft"] = unsigned(left.size());
+        const bool really = dry && !dry->AsBool();
+        r["done"] = really;
+        if (really && !tape.Keep(left, &error)) throw ApiError{kInternalError, h3::content::CoreText("control.error.cannotWrite", {{"path", Text(error)}})};
+        r["bytes"] = double(tape.File().Size());
         return r;
     });
     api_.Register("events.poll", [this](const Json& p) {
@@ -625,7 +730,12 @@ void GameControl::RegisterCommands() {
     api_.Register("input.click", [queue](const Json& p) {
         ScriptStep s;
         const Json* b = p.Find("button");
-        s.kind = b && b->AsString() == "right" ? ScriptStep::kRightClick : ScriptStep::kClick;
+        const bool right = b && b->AsString() == "right";
+        s.kind = right ? ScriptStep::kRightClick : ScriptStep::kClick;
+        if (const Json* press = p.Find("press"); right && press && press->AsString() != "click")
+            s.kind = press->AsString() == "down" ? ScriptStep::kRightDown : ScriptStep::kRightUp;
+        else if (!right && press && press->AsString() == "double")
+            s.kind = ScriptStep::kDoubleClick;
         s.x = ParamInt(p, "x", 0);
         s.y = ParamInt(p, "y", 0);
         return queue(s);
@@ -645,6 +755,21 @@ void GameControl::RegisterCommands() {
         ScriptStep s;
         s.kind = ScriptStep::kKey;
         s.x = code;
+        return queue(s);
+    });
+    api_.Register("input.hold", [queue](const Json& p) {
+        ScriptStep s;
+        s.kind = ScriptStep::kHold;
+        for (const Json& key : p.Find("keys")->Elements()) {
+            const std::string k = key.IsString() ? key.AsString() : "";
+            constexpr int kShift = 1, kCtrl = 4, kAlt = 0x20;  // Platform::Qualifiers
+            if (k == "shift") s.x |= kShift;
+            else if (k == "ctrl") s.x |= kCtrl;
+            else if (k == "alt") s.x |= kAlt;
+            else if (k.size() == 1 && std::isalpha(static_cast<unsigned char>(k[0])) && !s.y)
+                s.y = std::toupper(static_cast<unsigned char>(k[0]));  // a letter's virtual key is its capital
+            else throw ApiError{kInvalidParams, h3::content::CoreText("control.error.unknownKey", {{"key", key.Dump()}})};
+        }
         return queue(s);
     });
     api_.Register("input.wait", [queue](const Json& p) {

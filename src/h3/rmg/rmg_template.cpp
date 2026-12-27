@@ -44,6 +44,7 @@ int ToLower(char c) {
     return v >= 'A' && v <= 'Z' ? v + ('a' - 'A') : v;
 }
 
+// readRmgTemplateZones GOG 0x538480: the zone rows of one template.
 void ReadZones(const res::TextTable& sheet, Template& t, size_t firstRow, size_t endRow, int32_t humans,
                int32_t computers, int32_t mapVersion) {
     for (size_t row = firstRow; row < endRow; ++row) {
@@ -158,6 +159,7 @@ bool Template::HasPlayerSlots(int32_t humanPlayers, int32_t computerPlayers) con
 }
 
 std::vector<std::unique_ptr<Template>> LoadTemplates(const res::TextTable& sheet, const TemplateRequest& request) {
+    // Inlined here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 (rmg.txt, loaded once: the caller passes data.rmgTxt)
     std::vector<std::unique_ptr<Template>> out;
     int32_t mapSize = request.width * request.height * request.levels / 1296;
     if (request.waterContent == kWaterIslands) mapSize = std::max(mapSize / 2, 1);

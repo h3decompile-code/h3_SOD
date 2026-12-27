@@ -1,5 +1,6 @@
 #include "h3/campaign/campaign_file.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "h3/campaign/gz_inflate_buf.h"
@@ -155,6 +156,7 @@ bool ReadBonus(map::MapFile& f, Bonus& b) {
     }
 }
 
+// TCampaignStartBonusOption::read GOG 0x485190 (with the other options' reads): the option's data by its type.
 bool ReadStartOption(map::MapFile& f, StartOption& o) {
     switch (o.type) {
     case kStartOptionBonus: {  // TCampaignStartBonusOption::read
@@ -217,19 +219,34 @@ int StreamBufFile::Read(void* data, int size) { return buffer_.Read(data, size);
 // TCampaignBonus::setTown GOG 0x485d80: the base's slot, kept by every bonus but the building one: nothing.
 bool SetBonusTownBase(Bonus&, int32_t) { return true; }
 
-// TCampaignBuildingBonus::setTown GOG 0x4847e0: m_town = town, m_building = g_eventBuildingIds[town][m_building].
-// false: the table read outside its 9 x 41 entries (not reproduced).
+}  // namespace
+
+// TCampaignBuildingBonus::setTown GOG 0x4847e0: m_town = town, m_building = g_eventBuildingIds[town][m_building],
+// both indexes unchecked (GF-CAMP-03): the flat index over the exe's words around the table. false: a word outside
+// the exe's initialized data (the .bss, or past the main town types a byte gives; not reproduced).
 bool SetBuildingBonusTown(Bonus& b, int32_t town, const CampaignConstants& k) {
-    if (town < 0 || town >= kTownTypeCount || b.value < 0 || b.value >= kEventBuildingCount) return false;
+    int32_t building = 0;
+    if (town >= 0 && town < kTownTypeCount && b.value >= 0 && b.value < kEventBuildingCount) {
+        building = k.eventBuildings[size_t(town)][size_t(b.value)];
+    } else {
+        const int64_t flat = int64_t(town) * kEventBuildingCount + b.value - kEventBuildingFlatFirst;
+        if (flat < 0 || uint64_t(flat) >= k.eventBuildingsFlat.size()) return false;
+        building = k.eventBuildingsFlat[size_t(flat)];
+    }
     b.town = town;
-    b.value = k.eventBuildings[size_t(town)][size_t(b.value)];
+    b.value = building;
     return true;
 }
+
+namespace {
 
 // TCampaignStartBonusOption::setTown GOG 0x4853c0: every bonus's setTown (virtual) with the main town type of the
 // option's player slot in the map header. false: not reproduced (a player past the 8 slots, the building table).
 bool SetStartOptionTown(StartOption& o, const map::MapHeader& h, const CampaignConstants& k) {
-    if (o.player < 0 || o.player > kLastPlayer) return false;  // the slot array read past 8
+    // The slot array read past 8 (the header's containers, the game object after it): the value only matters to a
+    // building bonus (the others' setTown does nothing), so only an option with one is refused (GF-CAMP-10).
+    const bool building = std::any_of(o.bonuses.begin(), o.bonuses.end(), [](const Bonus& b) { return b.type == kBonusBuilding; });
+    if (o.player < 0 || o.player > kLastPlayer) return !building;
     const int32_t town = h.I32(map::kSlotOffset + map::kSlotSize * size_t(o.player) + 0x10);
     for (Bonus& b : o.bonuses) {
         const bool ok = b.type == kBonusBuilding ? SetBuildingBonusTown(b, town, k) : SetBonusTownBase(b, town);
@@ -240,9 +257,13 @@ bool SetStartOptionTown(StartOption& o, const map::MapHeader& h, const CampaignC
 
 // The header block's reads in CampaignHeaderStruct::load GOG 0x488880 (version, region map, name, description,
 // variable difficulty, music, the scenario records). false: not reproduced; a version below 4 sets the file error.
+// by design: ResourceManager::PointToBitmapResource GOG 0x55cfe0, GetBitmapResourceSize GOG 0x55d070 and
+// ReadFromBitmapResource GOG 0x55d0d0 (load's LOD source when maps\ has no file) are App::CampaignFile's, which hands
+// the bytes in (LoadCampaign's `file`).
 bool ReadCampaignHeader(map::MapFile& f, const LoadContext& ctx, Campaign& c) {
     if (!GetValue(f, c.version)) return false;
     if (c.version < kVersionRoe) {
+        // Inlined here: freeData GOG 0x4887e0 (memory only: the stream and the bytes are the caller's vector)
         c.fileError = kFileVersionUnsupported;
         return true;
     }
@@ -262,7 +283,9 @@ bool ReadCampaignHeader(map::MapFile& f, const LoadContext& ctx, Campaign& c) {
         if (!GetValue(f, music)) return false;
         c.music = music;
     }
-    if (c.regionMap >= kCampaignMapCount) return false;  // g_campaignMapTraits read past its 21 entries
+    // g_campaignMapTraits[byte].m_numRegions, unchecked: a byte of 21..255 reads the .data words after the table (in
+    // 3.2 file names: counts of 120 or above 10^9), and readScenario's prerequisite read of (n + 7) / 8 bytes into a
+    // 4-byte int then overruns the stack (ReadScenario's refusal) - GF-CAMP-02.
     const int32_t n = ctx.constants->numRegions[size_t(c.regionMap)];
     for (int32_t i = 0; i < n; ++i) {
         Scenario s;
@@ -311,7 +334,9 @@ Campaign::Campaign() {}
 // not ported: freeData GOG 0x4887e0 — memory only (the file's bytes are the caller's vector).
 // Inlined here: FUN_0054cdb0 GOG 0x54cdb0 (the scenario vector's teardown: std::vector).
 Campaign::~Campaign() {
-    scenarios.clear();  // clearScenarios: ScenarioStruct::~ScenarioStruct GOG 0x485fe0 for each (Scenario::~Scenario)
+    // Inlined here: clearScenarios' ScenarioStruct::~ScenarioStruct GOG 0x485fe0 for each (Scenario::~Scenario, run by
+    // the vector's clear).
+    scenarios.clear();
 }
 
 int32_t NumMaps(const Campaign& c) {
@@ -322,7 +347,7 @@ int32_t NumMaps(const Campaign& c) {
 }
 
 bool LoadCampaignConstants(const res::ExeImage& exe, const CampaignExeData& d, CampaignConstants& out) {
-    for (int i = 0; i < kCampaignMapCount; ++i) {
+    for (int i = 0; i < kRegionByteCount; ++i) {
         const uint8_t* p = exe.At(d.mapTraits + uint32_t(i) * 0x10 + 8, 4);
         if (!p) return false;
         std::memcpy(&out.numRegions[size_t(i)], p, 4);
@@ -330,9 +355,19 @@ bool LoadCampaignConstants(const res::ExeImage& exe, const CampaignExeData& d, C
     const uint8_t* e = exe.At(d.eventBuildings, sizeof out.eventBuildings);
     if (!e) return false;
     std::memcpy(out.eventBuildings.data(), e, sizeof out.eventBuildings);
+    out.eventBuildingsFlat.clear();
+    for (int32_t i = kEventBuildingFlatFirst; i <= kEventBuildingFlatLast; ++i) {
+        constexpr int32_t kWord = int32_t(sizeof(int32_t));
+        const uint8_t* w = exe.At(d.eventBuildings + uint32_t(i * kWord), kWord);
+        if (!w) break;
+        int32_t v = 0;
+        std::memcpy(&v, w, kWord);
+        out.eventBuildingsFlat.push_back(v);
+    }
     return true;
 }
 
+// TCampaignBrief::ScenarioStruct::read GOG 0x487e40: one scenario record (false: a short read or an overrun).
 bool ReadScenario(map::MapFile& f, int32_t numScenarios, int32_t version, Scenario& s) {
     if (!GetString(f, s.name)) return false;
     if (!GetValue(f, s.mapDataSize)) return false;
@@ -365,6 +400,7 @@ bool ReadScenario(map::MapFile& f, int32_t numScenarios, int32_t version, Scenar
     }
     uint8_t type = 0;
     if (!GetValue(f, type)) return false;
+    // Inlined here: TCampaignStartHeroOption::TCampaignStartHeroOption GOG 0x4883d0 (StartOption's initializers)
     s.options = StartOption{};
     s.options.type = type >= kStartOptionBonus && type <= kStartOptionHero ? type : 0;
     return ReadStartOption(f, s.options);
@@ -387,21 +423,28 @@ std::optional<Campaign> LoadCampaign(const std::vector<uint8_t>& file, const Loa
     if (!memberEnd) return std::nullopt;
     const int32_t n = int32_t(c.scenarios.size());
     int64_t mapOffset = int64_t(*memberEnd);
-    map::MapHeader mapHeader;  // one header for every scenario, as the original's local
+    map::MapHeader mapHeader;  // one header for every scenario, as the original's local (not the game's: GF-IO-15)
     for (int32_t i = 0; i < n; ++i) {
         Scenario& s = c.scenarios[size_t(i)];
         s.offset = int32_t(mapOffset);
         if (!s.HasMap()) continue;
         mapOffset += s.mapDataSize;
         // loadMapHeader GOG 0x487d30: the stream sought to the offset, a new inflater there (gzip or raw bytes),
-        // NewSMapHeader::read(file, which).
-        if (s.offset < 0 || size_t(s.offset) > file.size()) return std::nullopt;  // a seek past the end
+        // NewSMapHeader::read(file, which). Its result is ignored (0x488d7b, DI-Q8-5): a header that fails to read
+        // (cut short, a version the reader rejects) stays as far as it was read, the earlier scenario's fields past
+        // that point. Refused only where the read does not return normally: the inflater's TDataError (a seek past
+        // the file's end throws it from GOG 0x4d61db, uncaught: the game ends), the header's unsafe reads.
+        if (s.offset < 0 || size_t(s.offset) > file.size()) return std::nullopt;
         GzInflateBuf inflater(file.data() + s.offset, file.size() - size_t(s.offset));
         StreamBufFile m(inflater);
         map::HeaderReadContext hc = ctx.header;
         hc.campaignMapArg = i;
-        if (map::ReadMapHeader(m, mapHeader, hc) != 0 || inflater.Refused()) return std::nullopt;
+        const int read = map::ReadMapHeader(m, mapHeader, hc);
+        if (read == map::kHeaderRefused || read == map::kHeaderRefusedUnsafe || inflater.Refused()) return std::nullopt;
         // applyCampaignMapHeader: the options' towns, the placeholders, the crossover hero counts.
+        // getStartOptions()->setTown(&mapHeader) is a virtual call on m_options, NULL for an option type 0 or above 3
+        // (ScenarioStruct::read's default arm): the original faults there (GF-CAMP-01).
+        if (s.options.type == kStartOptionNone) return std::nullopt;
         if (s.options.type == kStartOptionBonus && !SetStartOptionTown(s.options, mapHeader, *ctx.constants)) return std::nullopt;
         s.placeholders = mapHeader.placeholders;
         for (size_t p = 0; p < game::kPlayerCount; ++p)

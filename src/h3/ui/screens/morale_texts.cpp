@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "h3/map/player_record.h"
+#include "h3/mod/options.h"
 #include "h3/game/hero_state.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/screens/screen.h"
@@ -52,15 +53,16 @@ bool IsMember(const int32_t* types, int32_t creature) {
     return false;
 }
 
-// The owner's first town of the type with the Grail (hasBuilding(26, true)). nullopt: an owner past the 8 players, a
+// The owner's first town of the type with the Grail (hasBuilding(26, true)). nullopt: an owner whose record is unknown, a
 // town entry -1 (a null town) or past the towns, or a slot past the list that is unknown memory (a hacked count reads
 // the record's next fields: map::PlayerTownAt).
 std::optional<bool> OwnsGrailTown(const HeroState& h, uint8_t type, const LuckMoraleWorld& w) {
     if (h.owner < 0) return false;
-    if (h.owner >= 8) return std::nullopt;
-    const LuckMoraleWorld::Player& p = w.players[size_t(h.owner)];
-    for (int i = 0; i < p.townsCount; ++i) {
-        const std::optional<int8_t> slot = map::PlayerTownAt(p.towns, h.owner, i);
+    // An owner 8..127 (QR1-T12a): m_players[owner] over the hero records (combat::OwnerTownCount / OwnerTownAt).
+    const std::optional<int8_t> count = combat::OwnerTownCount(w, h.owner);
+    if (!count) return std::nullopt;
+    for (int i = 0; i < *count; ++i) {
+        const std::optional<int8_t> slot = combat::OwnerTownAt(w, h.owner, i);
         if (!slot) return std::nullopt;
         const int8_t idx = *slot;
         if (idx < 0 || size_t(idx) >= w.towns.size()) return std::nullopt;
@@ -368,7 +370,7 @@ std::optional<std::string> GroupLuckDescription(int32_t creature, int32_t luck, 
         result += *s;
     }
     if (creature == kHalfling && current < 1) {
-        const std::optional<std::string> s = FormatString("%s are always lucky", t.armyName(creature, 2));
+        const std::optional<std::string> s = FormatString(mod::ExeTexts().alwaysLucky.c_str(), t.armyName(creature, 2));
         if (!s) return std::nullopt;
         result += *s;
         current = 1;

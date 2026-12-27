@@ -29,10 +29,19 @@ namespace h3::ui::menu {
 
 // TCampaignMapTraits (g_campaignMapTraits 0x663538, 21 x 0x10: +4 the background, +8 the regions, +0xc the regions'
 // TRegionTraits, 0x6c each: +4 x, +8 y, +0xc / +0x2c / +0x4c the enabled / selected / conquered pictures by colour).
+// TCampaignMapTraits::TRegionTraits (0x6c bytes): +0x00 the name, +0x04 / +0x08 the offset, +0x0c enabled[8], +0x2c
+// selected[8], +0x4c conquered[8] (picture names).
 struct CampaignRegionTraits {
+    std::optional<std::string> name;  // +0x00 (NULL in the exe: nullopt; camptext.txt's line after startup)
     int32_t x = 0, y = 0;
     std::array<std::string, 8> enabled, selected, conquered;
 };
+// The picture name at dword `index` of region record `region` (base + colour: the brief reads +0x0c / +0x2c / +0x4c +
+// colour * 4 with no check of the colour, CV-F01; past the record the next records' dwords); nullptr where that dword
+// is past the campaign map's records or not a string (a record's x and y). A null pointer (a record's name before
+// initializeCampaignMapTraitsTable) makes a border without a picture, as bitmapBorder does.
+std::optional<const char*> RegionPicture(const std::vector<CampaignRegionTraits>& regions, size_t region, int64_t index);
+constexpr int64_t kRegionEnabledDword = 3, kRegionSelectedDword = 11, kRegionConqueredDword = 19;
 struct CampaignMapTraits {
     std::string image;
     std::vector<CampaignRegionTraits> regions;
@@ -49,6 +58,10 @@ struct CampaignBriefTables {
     std::array<bool, 163> heroNameSet{};  // the exe's name pointer is not null
 };
 bool LoadCampaignBriefTables(const res::ExeImage& exe, const CampaignBriefExeData& d, CampaignBriefTables& out);
+// initializeCampaignMapTraitsTable (GOG 0x45dee0, run at startup) points every region record's name at its line of
+// camptext.txt (GameTexts::campaign.scenarios): the names a negative colour's picture reads (CV-F01).
+constexpr size_t kCampaignMapCount = 21;  // g_campaignMapTraits
+void SetCampaignRegionNames(CampaignBriefTables& t, const std::array<std::vector<std::string>, kCampaignMapCount>& names);
 
 // The start option's choice as the briefing shows it.
 struct StartChoiceIcon {
@@ -62,6 +75,9 @@ struct StartChoiceIcon {
 // its entries).
 std::optional<StartChoiceIcon> CampaignBonusIcon(const campaign::Bonus& b, const CampaignBriefTables& t);
 std::optional<std::string> CampaignBonusText(const campaign::Bonus& b, screens::ScreenWorld& sw);
+// SkillLevelNameCell / SkillNameCell (QR1-T2) live in screens/screen.h.
+using screens::SkillLevelNameCell;
+using screens::SkillNameCell;
 std::optional<std::string> CampaignHeroOptionIcon(const campaign::StartOption& o, int which,
                                                   const CampaignBriefTables& t);
 std::optional<std::string> CampaignHeroOptionText(const campaign::StartOption& o, int which, screens::ScreenWorld& sw,
@@ -129,6 +145,18 @@ public:
         kChoiceHighlight1 = 229, kChoiceBorder1 = 232, kDifficulty1 = 235, kDecrease = 240, kIncrease = 241,
         kChooseBonus = 242, kBegin = 0x7802, kCancel = 0x7801
     };
+    // The window on HD's larger screens (TakeHdPlace): its size, the campaign map's width, the texts' border and the
+    // map's three.
+    static constexpr int kHdWidth = 0x317, kHdHeight = 600, kHdMapWidth = 0x200;
+    struct HdBand {
+        const char* name;
+        int x, y, w, h;
+    };
+    static constexpr HdBand kHdSide = {"campbr_r.pcx", 456, 0, 0x14f, 600};
+    static constexpr HdBand kHdBands[3] = {
+        {"campbr_u.pcx", 0, 0, 0x1d2, 0x12}, {"campbr_l.pcx", 0, 0, 0x12, 600}, {"campbr_d.pcx", 0, 0x246, 0x1d2, 0x12}};
+    // The z-buffer's cell under the mouse: 800 cells a row whatever the window's width.
+    static constexpr int64_t ZCell(int mouseX, int mouseY, int x, int y) { return int64_t(mouseY - y) * kScreenWidth + (mouseX - x); }
     CampaignBrief(CampaignBriefWorld& world, bool newCampaign, bool viewFromGame);
     ~CampaignBrief() override;
     void DoModal(bool fadeIn = false) override;
@@ -147,6 +175,8 @@ public:
     std::vector<CampaignScenarioPreview> scenarios;
     int selectedScenario = 0;
     std::vector<uint16_t> zBuffer;
+    void TakeHdPlace();
+    BitmapBorder* border = nullptr;  // campbrf.pcx
     std::array<ColoredBorderFrame*, 3> bonusBorders{};
     std::array<BitmapBorder*, 3> bonusBitmaps{};
     std::array<IconWidget*, 3> bonusSprites{};
@@ -167,6 +197,7 @@ public:
     };
     std::unique_ptr<GameBackup> gameBackup;
     bool ready = false;        // g_campaignBriefReady 0x694de0
+    bool built = false;        // the constructor ran to its end (no refusal on the way)
     int flashLeft = 0;         // g_campaignBriefFlashLeft 0x694dec
     uint32_t flashTime = 0;    // g_campaignBriefFlashTime 0x694db0
     std::vector<std::string> bonusTexts;  // the choices' right-click texts (setHelpText with a copy)

@@ -19,7 +19,8 @@ constexpr int kGzTrailerSize = 8;  // CRC32 and ISIZE
 
 // TGzInflateBuf::TGzInflateBuf GOG 0x4d6050.
 GzInflateBuf::GzInflateBuf(const uint8_t* data, size_t len) : src_(data), len_(len), in_(kWindow), out_(kWindow) {
-    // Not modelled: the windows' new[] failing (TAllocationFailure, TRuntimeError::TRuntimeError GOG 0x49a0c0).
+    // not ported: TRuntimeError::TRuntimeError GOG 0x49a0c0 - the TAllocationFailure thrown when a window's new[]
+    // fails (here std::vector's bad_alloc; a 512-byte allocation, never reached in play).
     z_.next_in = in_.data();
     z_.avail_in = 0;
     z_.next_out = out_.data();
@@ -120,7 +121,7 @@ bool GzInflateBuf::Underflow() {
             if (ok_) {
                 if (inflating_) {
                     const int result = res::zlib::Inflate(&z_, res::zlib::kSyncFlush);
-                    // Z_MEM_ERROR (TAllocationFailure::TAllocationFailure GOG 0x4d6b80) is not modelled.
+                    // not ported: TAllocationFailure::TAllocationFailure GOG 0x4d6b80 - Z_MEM_ERROR, an allocation failure only.
                     if (result == res::zlib::kDataError) return false;  // TDataError
                     if (result == res::zlib::kStreamEnd) {
                         res::zlib::InflateEnd(&z_);

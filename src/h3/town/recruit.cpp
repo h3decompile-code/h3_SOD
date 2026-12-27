@@ -6,7 +6,9 @@
 #include "h3/adv/new_week.h"
 #include "h3/game/game_ids.h"
 #include "h3/game/hero_level.h"
+#include "h3/game/player_did.h"
 #include "h3/game/town_data.h"
+#include "h3/mod/hdplus.h"
 
 namespace h3::town {
 
@@ -88,6 +90,7 @@ bool CanJoin(const ArmyRef& a, int32_t type) {
     return false;
 }
 
+// armyGroup::getNumArmies GOG 0x44acc0: the slots with a type other than -1.
 int32_t NumArmies(const ArmyRef& a) {
     int32_t n = 0;
     for (int i = 0; i < game::kArmySlotCount; ++i) n += a.types[i] != -1;
@@ -127,6 +130,10 @@ std::optional<RecruitUnit> TownRecruit(const RecruitWorld& w, int32_t town, int3
     }
     if (!UpdateCost(u, w)) return std::nullopt;
     return u;
+}
+
+void HdPlusTownPortal(RecruitUnit& u, const RecruitWorld& w, int32_t town) {
+    if (mod::Current().hd.plus) u.viewOnly = uint8_t(int32_t(w.game->towns[size_t(town)].owner) != w.localPlayer);
 }
 
 std::optional<RecruitUnit> PortalRecruit(const RecruitWorld& w, int32_t town, bool& none) {
@@ -169,6 +176,8 @@ std::optional<RecruitUnit> ArmyRecruit(const RecruitWorld& w, const ArmyRef& arm
     u.hero = hero;
     u.army = army;
     u.armyIsTownGarrison = uint8_t(isGarrison);
+    // not ported: baseManager::baseManager GOG 0x44d530 - recruitUnit's manager base (the executive's list is h3/ui)
+    // Inlined here: GameTime::get GOG 0x4f82e0 (g_timers[0] = now + 100: set by the caller, ScreenVisitWindows::Recruit)
     u.monsterType = types[0];
     u.numAvail = stocks[0];
     u.selected = 0;
@@ -190,8 +199,10 @@ int Update(RecruitUnit& u, const RecruitWorld& w, int32_t slot) {
         const int16_t n = int16_t(1 - int(adv::HasArtifact(*h, SiegeArtifact(u.monsterType))));
         *u.numAvail = n < 0 ? 0 : n;
     }
-    if (w.currentPlayer < 0 || w.currentPlayer >= map::kPlayerCount) return kNotReproduced;
-    const map::PlayerState& p = w.game->players[size_t(w.currentPlayer)];
+    // HD+ (0x55097e): the watched player's resources.
+    const int32_t payer = w.watchPlayer < 0 ? w.currentPlayer : mod::ShownPlayer(w.currentPlayer, w.watchPlayer);
+    if (payer < 0 || payer >= map::kPlayerCount) return kNotReproduced;
+    const map::PlayerState& p = w.game->players[size_t(payer)];
     if (u.goldPerTroop == 0) return kNotReproduced;
     const int32_t byGold = p.resources[kGoldResource] / u.goldPerTroop;
     if (u.altResource != -1) {
@@ -232,6 +243,7 @@ std::optional<AcceptResult> Accept(RecruitUnit& u, const RecruitWorld& w) {
     if (u.numberToBuy == 0 && u.monTypes[1] == -1) return AcceptResult::Closed;
     const std::optional<CreatureCost> c = Creature(w, u.monsterType);
     if (!c) return std::nullopt;
+    const game::Doing doing(c->flags & kSiegeWeapon ? game::Did::kBuyMachine : game::Did::kRecruit, u.hero);
     if (c->flags & kSiegeWeapon) {
         game::HeroState* h = HeroOf(w, u.hero);
         if (!h) return std::nullopt;

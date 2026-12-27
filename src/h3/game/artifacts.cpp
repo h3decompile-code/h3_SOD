@@ -146,6 +146,9 @@ bool LoadArtifactSlots(const res::TextTable& table, std::vector<ArtifactSlot>& s
     return true;
 }
 
+// InitializeArtifactTraitsTable GOG 0x44cd50 with the spreadsheets loaded by the caller (game database: Traits ->
+// LoadTextTable for artraits.txt, freed, then artslots.txt; a missing file is a null table here):
+// not ported here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 (the caller loads both tables).
 bool LoadArtifactTables(const res::ExeImage& exe, const ArtifactExeData& data, const res::TextTable* artraits,
                         const res::TextTable* artslots, std::vector<ArtifactInfo>& arts, std::vector<ArtifactSlot>& slots) {
     if (!artraits || !LoadArtifactTraits(exe, data, *artraits, arts)) return false;

@@ -31,9 +31,12 @@ constexpr int kHeroClassCount = 18;
 // Conflux classes 16, 17 (unless forced) on SoD maps in resource mode 2 when other classes are left and the town is not
 // Conflux, without excludeClass when other heroes are left, and with preferNative only the town's own classes if they
 // have weight —, unless forcedClass (< 18) has weight; then the n-th such hero of the class, n = Range(1, count).
-// −1 if no hero is free. nullopt: a player outside −1..7 (bitset::test throws; in RUS also −1 when a hero is free:
-// that build has no test for −1), a town type outside −1..8, a hero class
-// outside 0..17 or a forced class above 18 (stack indices past the arrays).
+// −1 if no hero is free (whatever the player). Unchecked values as the image's frame holds them (GF-GAME-05): any town
+// type (the class table's bytes), hero classes 18..36 (counted into the weights or the total), a forced class -1
+// (weights[-1] is counts[17]) or 19 (the game pointer: always taken). nullopt: a player outside −1..7 with a free hero
+// (bitset::test throws; in RUS also −1: that build has no test for −1), a table byte not modelled, a hero class below
+// 0 or past 36, an excluded class below 0, a forced class below -1 or past 19, or forced -1 taken (the caller's
+// saved registers, the game pointer and the caller's frame).
 std::optional<int32_t> GetNewHeroId(int32_t player, int32_t excludeClass, bool preferNative, int32_t forcedClass,
                                     const std::vector<game::HeroState>& heroes, const ScenarioState& sc,
                                     const RecruitWorld& rw, const game::HeroTables& t, const game::HeroWorld& w,

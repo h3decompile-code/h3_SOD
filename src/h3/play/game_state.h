@@ -18,10 +18,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "h3/game/victory.h"
 #include "h3/map/newmap.h"
+#include "h3/map/player_record.h"
 #include "h3/res/loader.h"
 #include "h3/save/load_game.h"
 #include "h3/save/save_game.h"
@@ -44,12 +46,34 @@ struct GameState {
 // (0), one per object of the new map.
 void ResetObjectExtras(GameState& st);
 
+// GF-IO-26: after game::newMap, the records it pushed into m_eventRecords (clearEventRecords keeps the block: the shroud
+// and show-hero records) against the game object's block (rest.recordStorage); the play records learn the block's state.
+// kNotReproduced: the block is poisoned (an earlier load's negative record count) and newMap pushed past its room - the
+// original's heap is corrupt from there on.
+int NewMapRecords(GameState& st);
+
 // playerData (0x168) as the shared model holds it: PlayerState (h3m_random.h), PlayerTowns (town_setup.h) and the
 // visits' fields (VisitState::Player): written over the record's bytes (the others stay).
 void PutPlayerRecord(const map::PlayerState& p, const map::PlayerTowns& t, const adv::VisitState::Player& v,
                      std::array<uint8_t, 0x168>& raw);
 void GetPlayerRecord(const std::array<uint8_t, 0x168>& raw, map::PlayerState& p, map::PlayerTowns& t,
                      adv::VisitState::Player& v);
+
+// The state's eight records (`rest`'s playerData bytes with the model's fields over them, PutPlayerRecord) as the
+// process's record source and sink (map/player_record.h) while it lives; the previous ones back after. Game::Setup
+// registers the same for play; newMap and the campaign's placement use this one (ADV-F10a: a 49th town or a ninth
+// hero of one colour appends over the record's next bytes, as the lobby's playerData::init left them).
+class ScopedStateRecords {
+public:
+    explicit ScopedStateRecords(GameState& st);
+    ~ScopedStateRecords();
+    ScopedStateRecords(const ScopedStateRecords&) = delete;
+    ScopedStateRecords& operator=(const ScopedStateRecords&) = delete;
+
+private:
+    map::PlayerRecordSource savedSource_;
+    map::PlayerRecordSink savedSink_;
+};
 
 // The saved game of the state: `rest` with every field the shared model owns written from `game` (the event records
 // in their order: newMap's shroud records, its show-hero records, then the play records). false: a record names a
@@ -74,6 +98,10 @@ void SetSetupOptions(GameState& st, const std::array<uint8_t, 0x1cc>& setup);
 // not held by the state (the adventure's session starts with the latter 0).
 void ApplyOrigData(const map::OrigData& d, GameState& st);
 
+// g_grailOwner GOG 0x69950c as the score reads it (getBaseMapScore 0x4f3e30): an int the state keeps as its byte
+// (game::load's readValue<char>, setupOrigData's -1, processSearch's g_netLocalGamePos): sign-extended.
+inline int32_t GrailOwner(const GameState& st) { return int32_t(int8_t(st.g69955c)); }
+
 // The death countdowns a turn's checks changed (EndGameState::deathCountDown) back into playerData +0x3d of the
 // saved game's records (the shared model does not own the byte yet).
 void KeepDeathCountdowns(GameState& st, const game::EndGameState& es);
@@ -81,6 +109,9 @@ void KeepDeathCountdowns(GameState& st, const game::EndGameState& es);
 // What NewfullMap::loadMapObjects (GOG 0x504b70) sets up besides the saved data: the library's index of the loaded
 // templates (rebuildObjectTypeIndex; setObjectType finds templates through it) and the templates' sprites
 // (ResourceManager::GetSprite). Null: not set up.
+// not called here: NewfullMap::loadObjectType GOG 0x503f00 and loadObject GOG 0x5036d0 — the reads are
+// save::ReadFullMap's (save_read.cpp: LoadObjectType, LoadObject), run inside LoadGame before AfterLoad.
+// not called here: random GOG 0x50b230 - loadMapObjects' random(0, 255) draws are src/app/new_game's (GOG 0x504fda).
 struct MapResources {
     map::ObjectLibrary* library = nullptr;
     res::ResourceContext* sprites = nullptr;
@@ -89,14 +120,27 @@ struct MapResources {
 // game::load of a saved file (gzip) into the state: LoadGameFile on the state's saved game, then FromSaveState, then
 // the map's resources. The result of LoadGameFile (0, −1, kNotReproduced), or kNotReproduced when FromSaveState or
 // the sprites refuse.
-int LoadIntoState(const uint8_t* file, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr = {});
+// A load that fails (-1) leaves the state as it was; `partial` (optional) then gets the saved game as the read left
+// it (GF-IO-27: the original's game object after its failed game::load, for GoOnAfterFailedLoad).
+int LoadIntoState(const uint8_t* file, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr = {},
+                  save::SaveGameState* partial = nullptr);
 
 // The same from a saved game's plain (decompressed) data: LoadGame instead of LoadGameFile.
-int LoadSaveData(const uint8_t* data, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr = {});
+int LoadSaveData(const uint8_t* data, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr = {},
+                 save::SaveGameState* partial = nullptr);
+
+// GF-IO-27: game::loadGame (GOG 0x4bf330) ignores game::load's result, so after a load that failed (-1) the game goes
+// on with what the read left in the game object. The partial saved game into the state: FromSaveState and the map's
+// resources as after a whole load, but game::load returned before its tail - setupShipyards, setupAdjacentMons and
+// aiExamineMap did not run - so the players' shipyards and the terrain statistics stay the previous game's. 0, or
+// kNotReproduced when FromSaveState or the sprites refuse.
+int GoOnAfterFailedLoad(const save::SaveGameState& partial, const save::LoadContext& ctx, GameState& st,
+                        const MapResources& mr = {});
 
 // NewfullMap::loadMapObjects' sprites: ResourceManager::GetSprite of every template's DEF, then the DEFs held before
 // released (old: the list before the load; a NULL entry is refused — the original disposes through it).
-int LoadTemplateSprites(map::MapObjects& o, const std::vector<res::Def*>& old, res::ResourceContext& rc);
+int LoadTemplateSprites(map::MapObjects& o, const std::vector<res::Def*>& old, res::ResourceContext& rc,
+                        const std::function<void()>& progress = {});
 
 // game::save of the state through f. The result of SaveGame, or kNotReproduced when ToSaveState refuses.
 int SaveFromState(const GameState& st, save::SaveFile& f);

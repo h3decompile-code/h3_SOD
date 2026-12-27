@@ -460,6 +460,7 @@ public:
 void ToImage(const NetGameState& s, Image& im, const Host& h) {
     for (int i = 0; i < kNumPlayers; ++i) std::memcpy(im.Player(i), s.players[size_t(i)].data(), kPlayerRecordSize);
     std::memcpy(im.game + kDisabled, s.playerDisabled.data(), 8);
+    im.game[kDisabled - 2] = s.numPlayers, im.game[kDisabled - 1] = s.numDeadPlayers;
     std::memcpy(im.game + kDay, &s.day, 2), std::memcpy(im.game + kDay + 2, &s.week, 2),
         std::memcpy(im.game + kDay + 4, &s.month, 2);
     im.game[kIsCheater] = s.isCheater;
@@ -520,6 +521,9 @@ NetGameState FromImage(Image& im, const NetGameState& like) {
     NetGameState s = like;
     for (int i = 0; i < kNumPlayers; ++i) std::memcpy(s.players[size_t(i)].data(), im.Player(i), kPlayerRecordSize);
     std::memcpy(s.playerDisabled.data(), im.game + kDisabled, 8);
+    s.numPlayers = im.game[kDisabled - 2], s.numDeadPlayers = im.game[kDisabled - 1];
+    std::memcpy(&s.day, im.game + kDay, 2), std::memcpy(&s.week, im.game + kDay + 2, 2),
+        std::memcpy(&s.month, im.game + kDay + 4, 2);
     s.remoteOn = At<int32_t>(kRemoteOn);
     s.gameMode = At<uint8_t>(kGameMode);
     s.followPlayerMode = At<uint8_t>(kFollowPlayerMode);
@@ -573,6 +577,7 @@ std::vector<std::string> Diff(const NetGameState& a, const NetGameState& b) {
 #define CMP(f) \
     if (a.f != b.f) out.push_back(#f " " + N(int64_t(a.f)) + "/" + N(int64_t(b.f)));
     for (int i = 0; i < 8; ++i) CMP(playerDisabled[size_t(i)]);
+    CMP(numPlayers) CMP(numDeadPlayers) CMP(day) CMP(week) CMP(month)
     CMP(remoteOn) CMP(gameMode) CMP(followPlayerMode) CMP(weMoved) CMP(thisNetPlayerInfo.dpid)
     CMP(thisNetPlayerInfo.version) CMP(netLocalGamePos) CMP(playerTurn) CMP(currentPlayer) CMP(curPlayerBit)
     CMP(curWatchPlayer) CMP(mapVisibilityBit) CMP(playerDrop) CMP(defeatedAllPlayers) CMP(gameOver) CMP(normalVictory)
@@ -1048,6 +1053,16 @@ TEST(Diff_NetGame) {
     if (At<uint32_t>(kAdvHandlerVt + 12) != 0x405e30) fail("CAdvMgrNetMsgHandler vtable slot 3");
 
     std::mt19937 rng(0x405e30u);
+    // GF-NET-OOR-1: a peer's player position outside 0..7 (RS_TURN_UPDATE, RS_PLAYER_DEAD, handlePlayerDead) one time
+    // in four, from its own stream: the disabled flags' neighbours (-2, -1, 8..13), past them, and overlaid records.
+    std::mt19937 oorStream(0x556780u);
+    auto oorPos = [&oorStream](int32_t inRange) {
+        static const int32_t kOor[] = {-3, -2, -1, 8, 9, 10, 11, 12, 13, 14, 20, 40};
+        if (oorStream() % 4) return inRange;
+        return kOor[oorStream() % (sizeof kOor / sizeof kOor[0])];
+    };
+    int oorRefused = 0, oorRan = 0;
+    std::map<int, int> netEvents;  // GF-NET-09: kind * 100 + event
     auto r = [&](int n) { return n <= 0 ? 0 : int(rng() % uint32_t(n)); };
     std::map<int, int> ran;
     const int kKinds = 25;
@@ -1153,7 +1168,8 @@ TEST(Diff_NetGame) {
             std::memcpy(b.data(), &h, sizeof h);
             auto put = [&](int at, int32_t v) { std::memcpy(&b[size_t(at)], &v, 4); };
             switch (sub) {
-            case kRsTurnUpdate: case kRsPlayerDead: case kRsNormalWin: put(0x14, r(8)); break;
+            case kRsTurnUpdate: case kRsPlayerDead: put(0x14, oorPos(r(8))); break;
+            case kRsNormalWin: put(0x14, r(8)); break;
             case kRsPlayerDropped: put(0x14, r(2) ? int32_t(ids[r(9)]) : r(8)); break;
             case kRsPlayerDropUpdate: put(0x14, int32_t(ids[r(9)])); break;
             case kRsCombatType: put(0x14, r(3)); break;
@@ -1196,9 +1212,24 @@ TEST(Diff_NetGame) {
         auto anySub = [&]() { return kSubs[r(int(sizeof kSubs / sizeof kSubs[0]))]; };
         // The case's parameters (drawn once for both sides).
         std::vector<uint8_t> arg = makeMsg(anySub());
+        // GF-NET-07: one message in six handed straight to a handler (kinds 5..7, 9, 10, 12: no queue copies it by
+        // its size) says a size below its payload's (the header alone, one byte more, the first field, ...): the
+        // handlers read their fields whatever the size says (the buffer behind is the same zeroed bytes on both
+        // sides), from their own stream.
+        static std::mt19937 sizeStream(0x512e00u);
+        if (round == 0) sizeStream.seed(0x512e00u);
+        if ((kind == 5 || kind == 6 || kind == 7 || kind == 9 || kind == 10 || kind == 12) && sizeStream() % 6 == 0) {
+            static const uint32_t kSizes[] = {0x14, 0x15, 0x18, 0x1b, 0x1c, 0x20, 0x30};
+            const uint32_t sz = kSizes[sizeStream() % 7];
+            if (sz < arg.size()) {
+                reinterpret_cast<NetMsg*>(arg.data())->size = sz;
+                ++ran[102];
+            }
+        }
         if (r(3)) sc.msgs.push_back(makeMsg(anySub()));
         const uint8_t inPopup = uint8_t(r(3) == 0), latch = uint8_t(r(2)), parked = uint8_t(r(4) == 0);
         int32_t pos = r(8);
+        if (kind == 4 || kind == 8) pos = oorPos(pos);
         const int32_t flag = r(2), mpType = r(4);
         const uint32_t dpid = r(4) ? ids[r(9)] : 0xffffffffu;
         const uint32_t dlgStart = g_clock - uint32_t(r(6000)), dlgLast = g_clock - uint32_t(r(2000));
@@ -1225,6 +1256,37 @@ TEST(Diff_NetGame) {
         const int op = r(5);
         // The game's network paths run with a session (g_dPlay is not checked); so does a lobby launch's connect.
         if (kind < 20 || (kind == 24 && !s.mPlayer)) sc.hasDPlay = 1;
+        // GF-NET-09: the protocol's events at each phase, by turns from their own stream - the own turn / another
+        // player's turn (kind 11: the adventure handler), the ready wait (16), the level-up wait (17), the remote
+        // battle wait (18) - x {a seat's drop: the awaited / this machine's / another seat's / an unknown dpid; the
+        // session lost; this machine made the host; RS_PLAYER_DEAD / WON / LOST and the normal win for a seat; a
+        // ping; an unknown subtype; the same message twice}. One case in three of those kinds.
+        static std::mt19937 eventStream(0x556430u);
+        if (round == 0) eventStream.seed(0x556430u);
+        int netEvent = -1;
+        if ((kind == 11 || (kind >= 16 && kind <= 18)) && eventStream() % 3 == 0) netEvent = int(eventStream() % 13);
+        auto eventMsg = [&]() {
+            static const int32_t kEventSubs[] = {kRsPlayerDropped, kRsPlayerDropped, kRsPlayerDropped, kRsPlayerDropped,
+                                                 kRsSessionLost,  kRsSetAsHost,     kRsPlayerDead,    kRsPlayerWon,
+                                                 kRsPlayerLost,   kRsNormalWin,     kRsPing,          1234,
+                                                 kRsReadyToPlay};
+            std::vector<uint8_t> m = makeMsg(kEventSubs[netEvent]);
+            NetMsg* h = reinterpret_cast<NetMsg*>(m.data());
+            if (netEvent == 0) h->dpidFrom = s.Dpid(pos);                          // the awaited seat
+            if (netEvent == 1) h->dpidFrom = s.Dpid(s.localGamePos);               // this machine's own seat
+            if (netEvent == 2) h->dpidFrom = s.Dpid((pos + 1 + int32_t(eventStream() % 7)) % 8);  // another seat
+            if (netEvent == 3) h->dpidFrom = 0xdead0000u + eventStream() % 0x100;  // a dpid no seat has
+            if (netEvent >= 6 && netEvent <= 9) {
+                const int32_t seat = int32_t(eventStream() % 8);
+                std::memcpy(&m[0x14], &seat, 4);
+            }
+            ++netEvents[kind * 100 + netEvent];
+            return m;
+        };
+        if (kind == 11 && netEvent >= 0) {
+            arg = eventMsg();
+            if (netEvent == 12 && !parked) sc.msgs.push_front(arg);  // twice
+        }
         if (kind == 11 && !parked) sc.msgs.push_front(arg);
         // The waits for one player (the level-ups, the remote battle): one time in three that player's drop (its
         // seat's dpid: getGamePosFromDPID names the awaited seat).
@@ -1237,6 +1299,21 @@ TEST(Diff_NetGame) {
             arg = makeMsg(r(2) ? kRsSetAsHost : kRsPlayerDropped);
             if (reinterpret_cast<NetMsg*>(arg.data())->subType == kRsPlayerDropped)
                 reinterpret_cast<NetMsg*>(arg.data())->dpidFrom = s.Dpid((pos + 1 + r(7)) % 8);
+        }
+        // GF-NET-12: every other ready wait gets a CReadyToPlayMsg whose m_from is outside 0..7 (m_playerReady[from]
+        // written unchecked: the dialog's m_startTime / m_lastMsg, its handler, past the object), from its own stream.
+        static const int32_t kStrayFrom[] = {-0x18, -0x15, -0x14, -0x11, -0x10, -1, 8, 9, 127};
+        int32_t strayFrom = INT32_MIN;
+        if (kind == 16 && (uint32_t(round) * 2654435761u >> 7) % 2 == 0) {
+            NetMsg* m = reinterpret_cast<NetMsg*>(arg.data());
+            m->subType = kRsReadyToPlay;
+            strayFrom = kStrayFrom[(uint32_t(round) * 40503u >> 3) % (sizeof kStrayFrom / sizeof kStrayFrom[0])];
+            m->from = strayFrom;
+            ++ran[101];
+        }
+        if (kind >= 16 && kind <= 18 && netEvent >= 0 && strayFrom == INT32_MIN) {
+            arg = eventMsg();
+            if (netEvent == 12) sc.msgs.push_front(arg);  // the same message twice
         }
         if (kind >= 16 && kind <= 18) sc.msgs.push_front(arg);
         // handleRemoteDeadPlayerExit with no human seat left to take the turn (net-leftovers): this machine's own
@@ -1355,6 +1432,11 @@ TEST(Diff_NetGame) {
         std::memcpy(theirVictory.data(), im.game + kVictory, 0x4c);
         std::array<uint8_t, 8> theirReady;
         std::memcpy(theirReady.data(), dlg + 0x90, 8);
+        uint32_t theirStart = 0, theirLast = 0;
+        std::memcpy(&theirStart, dlg + 0x78, 4), std::memcpy(&theirLast, dlg + 0x7c, 4);
+        // a stray write the port does not model: the byte the image set (the buffer was zeroed)
+        const bool theirStray = strayFrom != INT32_MIN && (strayFrom < -0x18 || strayFrom >= -0x10) &&
+                                dlg[0x90 + strayFrom] == 1;
         const uint8_t theirDropped = dlg[0x8c];
         if (const uint32_t abortMsg = *reinterpret_cast<uint32_t*>(handler + 8)) {
             std::memcpy(&theirKept, reinterpret_cast<const uint8_t*>(uintptr_t(abortMsg)) + 8, 4);
@@ -1367,6 +1449,13 @@ TEST(Diff_NetGame) {
         g_log.clear();
         NetGameState ours = s;
         host.s = &ours;
+        // The records the original lays over the game object for a position outside 0..7: the image's hero records
+        // (as map::OverlaidPlayer gives them in the game); the rest unknown.
+        ours.overlaidRecordByte = [&host](int32_t p, uint32_t off) -> std::optional<uint8_t> {
+            const int64_t at = int64_t(kPlayers) + int64_t(p) * kPlayerRecordSize + off - int64_t(kHeroes);
+            if (at < 0 || at >= int64_t(host.heroes.size())) return std::nullopt;
+            return host.heroes[size_t(at)];
+        };
         NetMsg* own = NewMsg(uint32_t(arg.size()));
         std::memcpy(own, arg.data(), arg.size());
         bool ownFreed = false;
@@ -1447,6 +1536,28 @@ TEST(Diff_NetGame) {
         if (!ownFreed) DestroyMsg(own);
         const std::string where = "kind " + N(kind) + " round " + N(round) + " sub " +
                                   N(reinterpret_cast<const NetMsg*>(arg.data())->subType);
+        // A refused step (GF-NET-OOR-1: a position outside 0..7 over unknown bytes, or the defeat dialog's flag frame)
+        // leaves the state as it was; the image ran on over memory the port does not hold.
+        if (!ours.refused.empty()) {
+            ++oorRefused;
+            NetGameState before = s;
+            before.refused = ours.refused;
+            // (a handler's queue may have run other messages first: the direct calls only)
+            const std::vector<std::string> d = kind == 4 || kind == 8 ? Diff(before, ours) : std::vector<std::string>{};
+            if (!d.empty()) fail(where + ": refused (" + ours.refused + ") after a change: " + d[0]);
+            if (ours.refused.find("player") == std::string::npos) fail(where + ": refused: " + ours.refused);
+            ++ran[kind];
+            continue;
+        }
+        {
+            const NetMsg* hm = reinterpret_cast<const NetMsg*>(arg.data());
+            int32_t at = 0;
+            std::memcpy(&at, arg.data() + 0x14, 4);
+            if (((kind == 4 || kind == 8) && (pos < 0 || pos >= 8)) ||
+                (kind >= 10 && kind <= 11 && (hm->subType == kRsTurnUpdate || hm->subType == kRsPlayerDead) &&
+                 (at < 0 || at >= 8)))
+                ++oorRan;
+        }
         if (theirLog != g_log) {
             size_t k = 0;
             while (k < theirLog.size() && k < g_log.size() && theirLog[k] == g_log[k]) ++k;
@@ -1468,12 +1579,26 @@ TEST(Diff_NetGame) {
         if (theirDPlay != host.dplay) fail(where + ": g_dPlay");
         if (kind == 5 && std::memcmp(theirVictory.data(), host.victory.data(), 0x4c) != 0) fail(where + ": victory");
         if (kind == 16 && theirReady != ourReady) fail(where + ": ready");
+        if (kind == 16 && (theirStart != wr.startTime || theirLast != wr.lastMsg))
+            fail(where + ": the wait's times " + N(int64_t(theirStart)) + "/" + N(int64_t(wr.startTime)) + " " +
+                 N(int64_t(theirLast)) + "/" + N(int64_t(wr.lastMsg)));
+        if (kind == 16 && theirStray != (wr.strayReadyFrom != INT32_MIN)) fail(where + ": the stray ready flag");
         if (kind == 17 && theirDropped != ourDropped) fail(where + ": dropped");
         ++ran[kind];
         if (std::getenv("H3_NETGAME_TRACE")) std::fputs("end\n", stderr), std::fflush(stderr);
     }
+    std::printf("    GF-NET-OOR-1: positions outside 0..7 compared %d, refused %d\n", oorRan, oorRefused);
+    if (oorRan == 0) fail("no position outside 0..7 compared");
     std::printf("    Diff_NetGame:");
     for (auto& [k, n] : ran) std::printf(" %d:%d", k, n);
     std::printf("\n");
+    NEED_AT_LEAST("short_size_messages", ran[102], 1);  // GF-NET-07
+    {  // GF-NET-09: every event at every phase
+        int pairs = 0;
+        for (int k : {11, 16, 17, 18})
+            for (int e = 0; e < 13; ++e) pairs += netEvents[k * 100 + e] > 0;
+        std::printf("    GF-NET-09: %d of 52 (phase, event) pairs met\n", pairs);
+        NEED_AT_LEAST("phase_event_pairs", pairs, 52);
+    }
     g_image = nullptr;
 }

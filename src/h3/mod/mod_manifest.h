@@ -105,6 +105,11 @@ struct OptionDecl {
     Visibility visibility = Visibility::kNormal;
     bool lockable = false;
     bool midGame = false;
+    // The option's own ModDecl::keepMidGame: a switch the mod itself turns in play and writes to its ini.
+    bool keepMidGame = false;
+    // Listed but not finished ("in development"): never in force (Effective: the default) and not changeable; the
+    // stored value is kept for when the option is finished.
+    bool inDevelopment = false;
     OptValue def;
     std::optional<OptValue> disabledValue;
     int sinceVersion = 1;
@@ -185,7 +190,21 @@ struct ModDecl {
     std::string author;
     std::string defaultLanguage = "en";
     bool clientOnly = false;    // network "client-only"
+    // How it stands to recordings of a game: nothing of the game's state in it; repeated exactly from the same inputs. Nothing said and
+    // not client-only: no recording while it is on.
+    enum class Recordings { kUnsaid, kNone, kSupported } recordings = Recordings::kUnsaid;
     bool needsRestart = false;  // the mod cannot be switched on or off without a restart (section 14.3)
+    // The game's own option groups (h3/mod/builtin_options.h: SoD_SP, HD Mod) declared as packages: listed first, not
+    // switched by the global "Mods on", and off until the player turns them on (default = the original game).
+    bool builtin = false;
+    bool defaultEnabled = true;
+    // Alone it changes nothing for other players and for a saved game: it is no reason to ask a network game's players for
+    // the same mods, nor to add our data to a save. Where that is done for another mod, it is named with it.
+    bool selfContained = false;
+    bool hdPack = false;  // a folder of HD Mod's packs (h3/mod/hd_packs.h)
+    // A change during a game is the player's setting too (SoD_SP and HD Mod know one value per option, their ini's): it goes to
+    // the stored value with the game's copy. Without it a mid-game change ends with the game.
+    bool keepMidGame = false;
     std::string logic;
     std::vector<Dependency> dependencies;
     int settingsVersion = 1;

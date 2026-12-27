@@ -20,14 +20,18 @@
 #include <memory>
 #include <vector>
 
+#include "difftest/hd_picture.h"
 #include "difftest/human_stand.h"
 #include "difftest/throw_catch.h"
 #include "h3/combat/battle_loop.h"
+#include "h3/combat/hd_quick_finish.h"
 #include "h3/combat/siege.h"
+#include "h3/mod/options.h"
 #include "h3/ui/combat/combat_manager.h"
 #include "h3/ui/combat/combat_options.h"
 #include "h3/ui/combat/combat_view.h"
 #include "h3/ui/combat/combat_window.h"
+#include "h3/ui/combat/sodsp_hints.h"
 #include "h3/ui/sprite.h"
 #include "test.h"
 
@@ -39,20 +43,20 @@ namespace combat_input {
 namespace {
 
 namespace ci {  // GOG addresses
-constexpr uint32_t kProcessCombatMsg = 0x474d80;  // thiscall (message&) -> int
-constexpr uint32_t kWindowCtor = 0x4721d0, kWindowDtor = 0x472900, kDrawWindow = 0x4732f0;
-constexpr uint32_t kViewArmy = 0x468860;            // thiscall (army*, int quick), ret 8
+constexpr uistand::GogAddr kProcessCombatMsg = 0x474d80;  // thiscall (message&) -> int
+constexpr uistand::GogAddr kWindowCtor = 0x4721d0, kWindowDtor = 0x472900, kDrawWindow = 0x4732f0;
+constexpr uistand::GogAddr kViewArmy = 0x468860;            // thiscall (army*, int quick), ret 8
 // viewSpells' book (the spell book's own tests build it): the constructor's, doModal(0)'s and the destructor's calls.
-constexpr uint32_t kSpellbookCtorCall = 0x59ea09, kSpellbookModalCall = 0x59ea1d, kSpellbookDtorCall = 0x59ea2f;
-constexpr uint32_t kSoundManager = 0x6993c4;  // TCombatOptionsWindow's constructor reads its DirectSound flag
-constexpr uint32_t kOptionsModalCall = 0x4686e0;    // combatSystemOptions' TCombatOptionsWindow::doModal() call
-constexpr uint32_t kWritePrefs = 0x50c1b0;          // the registry (the installed game's options): not written
-constexpr uint32_t kUpdateGrid = 0x493930;          // thiscall (postGridIsClean, setupGrid) -> int
-constexpr uint32_t kSetCombatGrid = 0x479fc0;       // thiscall (showEntireGrid, showMouseHex, gridLevel, u8 drawItNow)
-constexpr uint32_t kSmallFont = 0x698a08, kLocalGamePos = 0x699554;
+constexpr uistand::GogAddr kSpellbookCtorCall = 0x59ea09, kSpellbookModalCall = 0x59ea1d, kSpellbookDtorCall = 0x59ea2f;
+constexpr uistand::GogAddr kSoundManager = 0x6993c4;  // TCombatOptionsWindow's constructor reads its DirectSound flag
+constexpr uistand::GogAddr kOptionsModalCall = 0x4686e0;    // combatSystemOptions' TCombatOptionsWindow::doModal() call
+constexpr uistand::GogAddr kWritePrefs = 0x50c1b0;          // the registry (the installed game's options): not written
+constexpr uistand::GogAddr kUpdateGrid = 0x493930;          // thiscall (postGridIsClean, setupGrid) -> int
+constexpr uistand::GogAddr kSetCombatGrid = 0x479fc0;       // thiscall (showEntireGrid, showMouseHex, gridLevel, u8 drawItNow)
+constexpr uistand::GogAddr kSmallFont = 0x698a08;
 constexpr uint32_t kWindowSize = 0x8c;
 // initializeHelpText's tables and g_helpText (0x6a7518): its stores lie in [0x6a52c8, 0x6a7ec0).
-constexpr uint32_t kHelpTablesFrom = 0x6a5200, kHelpTablesTo = 0x6a7f00;
+constexpr uistand::GogAddr kHelpTablesFrom = 0x6a52c8, kHelpTablesTo = 0x6a7f00;
 }  // namespace ci
 // The words of that range initializeHelpText changed (offset, the value before): put back by Release. Only those: the
 // range also holds other text tables' globals the test's resources may reload meanwhile.
@@ -62,6 +66,10 @@ std::vector<std::pair<uint32_t, uint32_t>> g_helpWords;
 std::vector<std::string> g_refCalls;
 int32_t g_bookReturn = -1;
 void __fastcall RefViewArmy(uint8_t* cm, void*, uint8_t* army, int quick) {
+    if (!army) {  // hexcell::getArmy of an empty cell
+        g_refCalls.push_back("viewArmy null " + std::to_string(quick));
+        return;
+    }
     const uint32_t flat = uint32_t((army - cm - kStacksOffset) / kBattleStackSize);
     g_refCalls.push_back("viewArmy " + std::to_string(flat / kStacksPerSide) + "/" + std::to_string(flat % kStacksPerSide) +
                          " " + std::to_string(quick));
@@ -80,20 +88,21 @@ uint8_t g_soundManager[0x200] = {};
 // end of the placement, a dropped player (CCombatMainMsg's action is not sent: it would play the action). The image's
 // getRemoteData(1, 0) hands over the step's message, destroyMsg, receiveChat and handleCombatPlayerDrop (the battle
 // goes on) are logged; ours is h3::combat::LoopNet.
-constexpr uint32_t kMain = 0x4740d0;              // thiscall combatManager::main(message&) -> int
-constexpr uint32_t kGetRemoteData = 0x554400;     // fastcall (u8 remove, u8* wasCompressed) -> CNetMsg*
-constexpr uint32_t kDestroyMsg = 0x555910;        // thiscall CNetMsg::destroy... (the CMessageKill's delete)
-constexpr uint32_t kReceiveChat = 0x554a20;       // fastcall (char* text, int fromWho)
-constexpr uint32_t kHandlePlayerDrop = 0x47a500;  // thiscall combatManager::handleCombatPlayerDrop(dpid, message&)
-constexpr uint32_t kTimers = 0x698998;            // g_timers[]
-constexpr uint32_t kProcessingAction = 0x6989ec;  // g_processingCombatAction
-constexpr uint32_t kChatChanged = 0x69d7c4, kChatKilled = 0x69d7d4;  // g_chatMan (0x69d7b0) +0x14, +0x24
+constexpr uistand::GogAddr kMain = 0x4740d0;              // thiscall combatManager::main(message&) -> int
+constexpr uistand::GogAddr kGetRemoteData = 0x554400;     // fastcall (u8 remove, u8* wasCompressed) -> CNetMsg*
+constexpr uistand::GogAddr kDestroyMsg = 0x555910;        // thiscall CNetMsg::destroy... (the CMessageKill's delete)
+constexpr uistand::GogAddr kReceiveChat = 0x554a20;       // fastcall (char* text, int fromWho)
+constexpr uistand::GogAddr kHandlePlayerDrop = 0x47a500;  // thiscall combatManager::handleCombatPlayerDrop(dpid, message&)
+constexpr uistand::GogAddr kTimers = 0x698998;            // g_timers[]
+constexpr uistand::GogAddr kProcessingAction = 0x6989ec;  // g_processingCombatAction
+constexpr uistand::GogAddr kChatChanged = 0x69d7c4, kChatKilled = 0x69d7d4;  // g_chatMan (0x69d7b0) +0x14, +0x24
 // uitest8: the network battle's own sends and the auto-combat / solo seat flags.
-constexpr uint32_t kTransmit = 0x5545f0;          // fastcall transmitRemoteData(CNetMsg*, int dest, u8, u8) -> bool
-constexpr uint32_t kSetAbortPopup = 0x557910;     // thiscall CNetMsgHandler::setAbortPopupMsg(CNetMsg*)
-constexpr uint32_t kGoSolo = 0x691209;            // g_goSolo (byte)
-constexpr uint32_t kRemoteOn = 0x69954c;          // g_remoteOn
-constexpr uint32_t kControlNetPos = 0x69773c;     // g_combatControlNetPos[2]
+constexpr uistand::GogAddr kTransmit = 0x5545f0;          // fastcall transmitRemoteData(CNetMsg*, int dest, u8, u8) -> bool
+constexpr uistand::GogAddr kSetAbortPopup = 0x557910;     // thiscall CNetMsgHandler::setAbortPopupMsg(CNetMsg*)
+constexpr uistand::GogAddr kCombatMessage = 0x472e90;    // thiscall TCombatWindow::combatMessage(text, keep, priority)
+constexpr uistand::GogAddr kGoSolo = 0x691209;            // g_goSolo (byte)
+constexpr uistand::GogAddr kRemoteOn = 0x69954c;          // g_remoteOn
+constexpr uistand::GogAddr kControlNetPos = 0x69773c;     // g_combatControlNetPos[2]
 constexpr int32_t kNetPos[2] = {3, 6};            // the two seats the stand gives the sides in a network battle
 alignas(4) uint8_t g_netMsg[0x80] = {};
 bool g_netPending = false;
@@ -124,6 +133,68 @@ int __fastcall RefTransmit(const uint8_t* msg, int dest, int, int) {
     return 1;
 }
 
+// The line combatManager::combatMessage(command) gives the window: the text argument of its last call. g_text holds the
+// game's own line only; on the HD stand SoD_SP's hook of that call (ENG 0x492e4f) passes its own text (the kills instead
+// of the closing bracket).
+std::string g_refHint;
+bool g_refHintShown = false;
+uint32_t g_combatMessageBody = 0;  // the entry past its first instructions
+void __stdcall NoteHint(const char* text) {
+    g_refHint = text ? text : "";
+    g_refHintShown = true;
+}
+__declspec(naked) void CombatMessageNoted() {
+    __asm {
+        push ecx
+        mov eax, [esp + 8]
+        push eax
+        call NoteHint
+        pop ecx
+        push ebp  // the entry's first five bytes
+        mov ebp, esp
+        push -1
+        jmp dword ptr [g_combatMessageBody]
+    }
+}
+// The same where a mod's jump stands at the entry (SoD_SP's panels on a larger screen): on to the mod's handler.
+__declspec(naked) void HookedCombatMessageNoted() {
+    __asm {
+        push ecx
+        mov eax, [esp + 8]
+        push eax
+        call NoteHint
+        pop ecx
+        jmp dword ptr [g_combatMessageBody]
+    }
+}
+// TCombatWindow::combatMessage noted and run, for a scope.
+class HintRecorder {
+public:
+    HintRecorder() {
+        g_refHint.clear();
+        g_refHintShown = false;
+        static const uint8_t kEntry[5] = {0x55, 0x8b, 0xec, 0x6a, 0xff};
+        const uint32_t at = kCombatMessage;
+        constexpr uint8_t kJump = 0xe9;
+        if (*reinterpret_cast<const uint8_t*>(uintptr_t(at)) == kJump) {
+            int32_t rel;
+            std::memcpy(&rel, reinterpret_cast<const void*>(uintptr_t(at + 1)), sizeof rel);
+            g_combatMessageBody = at + 5 + uint32_t(rel);
+            patch_ = std::make_unique<uistand::BytePatch>(at, uistand::Jump(at, reinterpret_cast<const void*>(&HookedCombatMessageNoted)));
+            return;
+        }
+        if (std::memcmp(reinterpret_cast<const void*>(uintptr_t(at)), kEntry, sizeof kEntry) != 0) {
+            test::Fail(__FILE__, __LINE__, "TCombatWindow::combatMessage's entry is not the original's");
+            return;
+        }
+        g_combatMessageBody = at + 5;
+        patch_ = std::make_unique<uistand::BytePatch>(at, uistand::Jump(at, reinterpret_cast<const void*>(&CombatMessageNoted)));
+    }
+
+private:
+    std::unique_ptr<uistand::BytePatch> patch_;
+};
+
 std::vector<uint8_t> CallTo(uint32_t at, const void* target) {
     const int32_t rel = int32_t(uint32_t(uintptr_t(target)) - (at + 5));
     std::vector<uint8_t> b(5, 0xe8);
@@ -134,12 +205,119 @@ std::vector<uint8_t> CallTo(uint32_t at, const void* target) {
 void* g_fonts[3] = {};  // g_smallFont, g_medFont, g_bigFont (references taken by Arm)
 struct Totals {
     int cases = 0, messages = 0, refused = 0, moves = 0, keys = 0, rights = 0, buttons = 0, selects = 0;
+    int obstacleMoves = 0, obstacleLines = 0;  // CMB-F02: moves onto an obstacle with "show blocked hexes" on; lines
     int panels = 0, calls = 0, dialogs = 0, grids = 0, mainBattles = 0, netMessages = 0, chatSteps = 0;
-    int autoCombat = 0, goSolo = 0, network = 0, controlMain = 0, actionsSkipped = 0, dropped = 0, sends = 0;
+    int autoCombat = 0, goSolo = 0, network = 0, controlMain = 0, actionsSkipped = 0, fewMoves = 0, packFaults = 0, heroFaults = 0, dropped = 0, sends = 0;
     int towerActs = 0, towerMain = 0, catapultActs = 0, resets = 0;
     int hints = 0, hintsOutOfRange = 0;  // uitest11: combatMessage(command) called directly
     int dragonKeys = 0, dragonDialogs = 0, dragonCast = 0, dragonNoHero = 0;  // uitest21: F with its target dialog
+    int hypnotizedDragons = 0;  // COV-4
+    int humanTents = 0;         // COV-4: a human's first aid tent acting (its hero with First Aid)
+    int noShotHints = 0;  // COV-4: the no-command hint of a shooter with no shots and a target
 } g_t;
+
+// The image's main. On a screen wider than 955 HD's handler 0x01048ec0 goes around it, whatever the option says; its hook
+// shares the address with others, so it is not kept in the image: the same calls of the image's hero panels are made
+// here (HdCombat_HeroInfo compares the handler itself with CombatManager::Main's rule). The whole-picture runs keep all
+// of HD's hooks, that handler with them.
+void HdMain(uint8_t* cm, uint8_t* rw, uistand::RefMessage& rm, bool hd, uint16_t (&mana)[2]) {
+    using h3::ui::HdHeroInfo;
+    hd = hd && !hdpicture::Asked() && h3::ui::Layout().w > HdHeroInfo::kWiderThan;
+    const bool key = rm.id == h3::ui::kMsgKeyDown;
+    const bool stays = hd && h3::mod::Current().hd.alwaysHeroInfo && int32_t(U32At(reinterpret_cast<const uint8_t*>(uintptr_t(0x698818)))) != 0;
+    for (int side = 0; hd && !key && stays && side < 2; ++side) {
+        const uint32_t hero = U32At(cm + 0x53cc + 4 * side);
+        uint8_t* panel = reinterpret_cast<uint8_t*>(uintptr_t(U32At(rw + 0x74 + 4 * side)));
+        if (!hero || int32_t(U32At(reinterpret_cast<const uint8_t*>(uintptr_t(0x6987cc)))) != 0) continue;
+        uint16_t now = 0;
+        std::memcpy(&now, reinterpret_cast<const uint8_t*>(uintptr_t(hero)) + 0x18, 2);
+        if (mana[side] != now) panel[0x58] = 0;
+        mana[side] = now;
+        if (panel[0x58]) continue;
+        ref::CallThis<void>(ref::Addr{0x46c760, 0} /* GOG 0x46cc10 */, Vp(panel), hero, U32At(cm + 0x53cc + 4 * (1 - side)),
+                            uint32_t(int32_t(U32At(cm + 0x53c0)) == 2));
+        ref::CallThis<void>(ref::Addr{0x46c940, 0}, Vp(panel));
+    }
+    ref::CallThis<int32_t>(kMain, Vp(cm), &rm);
+    for (int side = 0; hd && key && side < 2; ++side)  // (HD's unShow leaves them while they stay)
+        ref::CallThis<void>(ref::Addr{0x46c9c0, 0}, Vp(reinterpret_cast<void*>(uintptr_t(U32At(rw + 0x74 + 4 * side)))));
+}
+
+// SoD_SP's hint line of an attack (0x1000ba96) reads the flags of the acting stack without a check: a stand's battle with
+// none faults there, a game has one. Ours keeps the game's line (sodsp_hints.cpp). True: this was that fault; the damage
+// range it leaves for the next hint is taken away on both sides.
+bool FaultInAttackHint() {
+    constexpr uint32_t kReadsActingStack = 0xba96, kDamageHigh = 0x69a28;
+    uint8_t* dll = reinterpret_cast<uint8_t*>(GetModuleHandleA("SoD_SP.dll"));
+    if (!dll || throwcatch::g_faultAt != uint32_t(uintptr_t(dll)) + kReadsActingStack) return false;
+    std::memset(dll + kDamageHigh, 0, 2 * sizeof(int32_t));
+    h3::ui::SodSpDamage() = {};
+    return true;
+}
+
+// A side without a hero, on HD's stand: SoD_SP's line of a spell's target (0x1000bbe0) reads the hero's bonus (0x4e59d0) and
+// faults; the game's own hint of a ballista's attack reads the hero's attack (0x4435e6), in a battle no game has: the machine
+// comes with a hero.
+bool FaultWithoutHero(const h3::combat::Battle& b) {
+    if (!GetModuleHandleA("HD_SOD.dll") || (b.field.heroes[0] && b.field.heroes[1])) return false;
+    constexpr uint32_t kSpellBonus = 0x4e5a02, kBallista = 0x4435e6;
+    return throwcatch::g_faultAt == kBallista || (h3::mod::SodSpLoaded() && throwcatch::g_faultAt == kSpellBonus);
+}
+
+// SoD_SP's hint of a damage spell calls getSpellDamageBonus (0x4e59d0) for the casting side's hero: without one it reads
+// the artifacts at 0x12d. Ours leaves the hint as it was (sodsp_hints.cpp).
+bool FaultInSpellHint() {
+    constexpr uint32_t kReadsArtifacts = 0x4e5a02;
+    return GetModuleHandleA("SoD_SP.dll") && throwcatch::g_faultAt == kReadsArtifacts;
+}
+
+// SoD_SP's queue as each side shows it: the first cell that differs, for the report beside the pixels.
+std::string QueueDifference(const uint8_t* cm, const h3::ui::SodSpPanels& ours) {
+    constexpr uint32_t kCells = 0x6768c, kCellSize = 0x14;  // SoD_SP.dll: the stack, the round, the player
+    const uint8_t* dll = reinterpret_cast<const uint8_t*>(GetModuleHandleA("SoD_SP.dll"));
+    if (!dll || !ours.set.queue) return "";
+    for (size_t i = 0; i < ours.Cells().size(); ++i) {
+        const uint8_t* cell = dll + kCells + i * kCellSize;
+        const uint32_t stack = U32At(cell);
+        const int n = stack ? int((stack - uint32_t(uintptr_t(cm + kStacksOffset))) / kBattleStackSize) : -1;
+        const h3::ui::QueueCell& c = ours.Cells()[i];
+        const int mine = c.stack.Null() ? -1 : c.stack.side * kStacksPerSide + c.stack.index;
+        if (n != mine || int32_t(U32At(cell + 4)) != c.round || int32_t(U32At(cell + 8)) != c.player)
+            return "queue cell " + std::to_string(i) + ": stack " + std::to_string(n) + " round " + std::to_string(int32_t(U32At(cell + 4))) +
+                   " player " + std::to_string(int32_t(U32At(cell + 8))) + " / " + std::to_string(mine) + " " + std::to_string(c.round) +
+                   " " + std::to_string(c.player) + " ";
+    }
+    return "";
+}
+
+// HD.TE's hover statics (HD_SOD.dll, HdCombatHover) outlive a battle on both sides. A step ours refused did not run in the
+// image, so each case starts them anew, alike.
+struct HdHoverStatics {
+    HdHoverStatics() {
+        h3::combat::HdCombatHoverState() = h3::combat::HdCombatHover{};
+        uint8_t* dll = reinterpret_cast<uint8_t*>(GetModuleHandleA("HD_SOD.dll"));
+        if (!dll) return;
+        const auto put = [&](uint32_t rva, int32_t v) { std::memcpy(dll + rva, &v, sizeof v); };
+        put(0x119da4, 0);   // the stack whose reach is shown
+        put(0x119db0, 0);   // Ctrl or Shift down
+        put(0x119aac, 0);   // the key was Ctrl
+        put(0x114944, 1);   // the reach may be drawn
+        put(0x114914, -1);  // the last attack cursor and its hex
+        put(0x11491c, -1);
+    }
+    // The attack shadow's statics after a step: HD's and ours, "" when alike.
+    static std::string Difference() {
+        const uint8_t* dll = reinterpret_cast<const uint8_t*>(GetModuleHandleA("HD_SOD.dll"));
+        if (!dll) return "";
+        int32_t cursor, hex;
+        std::memcpy(&cursor, dll + 0x114914, sizeof cursor);
+        std::memcpy(&hex, dll + 0x11491c, sizeof hex);
+        const h3::combat::HdCombatHover& h = h3::combat::HdCombatHoverState();
+        if (cursor == h.lastCursor && hex == h.lastHex) return "";
+        return "attack shadow " + std::to_string(cursor) + ", " + std::to_string(hex) + " / " +
+               std::to_string(h.lastCursor) + ", " + std::to_string(h.lastHex) + " ";
+    }
+};
 
 // Debugging (H3_INPUT_WATCH=<combat manager offset>): a hardware write watch on that byte while the image's
 // processCombatMsg runs; each write prints the writer's address.
@@ -213,8 +391,8 @@ void MyDialogFeed() {
     g_myDialogScript.pop_front();
 }
 // The target handlers' file statics (h3::ui::CombatManager::TargetStatics), the image's addresses in that order.
-constexpr uint32_t kTargetStatics[] = {0x688324, 0x688328, 0x68832c, 0x688330, 0x688334, 0x688338, 0x68831c, 0x688320};
-constexpr uint32_t kSacrificeBeneficiaryValid = 0x6a3cd4, kSacrificeValid = 0x6a3cd8;
+constexpr uistand::GogAddr kTargetStatics[] = {0x688324, 0x688328, 0x68832c, 0x688330, 0x688334, 0x688338, 0x68831c, 0x688320};
+constexpr uistand::GogAddr kSacrificeBeneficiaryValid = 0x6a3cd4, kSacrificeValid = 0x6a3cd8;
 std::vector<int32_t> StaticsOf(const h3::ui::CombatManager::TargetStatics& t) {
     return {t.castSpellIndex, t.castWallIndex, t.teleportArmyHex, t.teleportPreviousHex, t.teleportHoverHex,
             t.teleportDestinationHex, t.sacrificeBeneficiaryLastIndex, t.sacrificeLastIndex,
@@ -246,14 +424,14 @@ void Arm(uistand::Stand& st) {
     // combatManager's screen rectangles getGridIndex reads (their static initialisers do not run in the stand).
     for (int q = 0; q < 4; ++q)
         for (int k = 0; k < 4; ++k)
-            st.SetGlobal(ref::GogOf(human_stand::hc::kLimits[q].eng) + 4 * uint32_t(k),
+            st.SetGlobal(uint32_t(ref::Addr{human_stand::hc::kLimits[q].eng, 0}) + 4 * uint32_t(k),
                          uint32_t(human_stand::hc::kLimitValues[q][k]));
     // Help.txt's tables (processRightSelect's popups): initializeHelpText GOG 0x5b98b0. The tables point into the
     // Help.txt spreadsheet, which the stand's resources outlive only for this test: they are saved before and put back
     // by Release (a later test's TCombatWindow read the stale pointers into the freed sheet and faulted, 2026-11-14).
     std::vector<uint32_t> before((ci::kHelpTablesTo - ci::kHelpTablesFrom) / 4);
     std::memcpy(before.data(), reinterpret_cast<const void*>(uintptr_t(ci::kHelpTablesFrom)), before.size() * 4);
-    ref::CallCdecl<uint8_t>(0x5b98b0);
+    ref::CallCdecl<uint8_t>(ref::Addr{0x5b9c20, 0} /* GOG 0x5b98b0 */);
     g_helpWords.clear();
     const uint32_t* now = reinterpret_cast<const uint32_t*>(uintptr_t(ci::kHelpTablesFrom));
     for (size_t k = 0; k < before.size(); ++k)
@@ -278,6 +456,9 @@ void Release() {
 }
 
 void Report() {
+    if (g_t.fewMoves) std::printf("    SoD_SP's queue with fewer moves than it reads: %d battles not compared further\n", g_t.fewMoves);
+    if (g_t.heroFaults) std::printf("    a hint that reads the hero of a side without one: %d battles\n", g_t.heroFaults);
+    if (g_t.packFaults) std::printf("    SoD_SP's hint of an attack without an acting stack: %d battles\n", g_t.packFaults);
     std::printf("    input: %d battles, %d messages (moves %d, keys %d, right clicks %d, buttons %d, selects %d, "
                 "setCombatGrid %d), %d refused; panels shown %d, windows %d, dialogs %d; %d battles through main with "
                 "%d network messages; %d steps with the chat changed\n",
@@ -290,10 +471,14 @@ void Report() {
     std::printf("    input (uitest8): an arrow tower acting in %d battles (%d through main), the catapult in %d\n",
                 g_t.towerActs, g_t.towerMain, g_t.catapultActs);
     std::printf("    input (uitest8): resetMouse called directly %d times\n", g_t.resets);
+    std::printf("    input (CMB-F02): moves onto an obstacle with \"show blocked hexes\" on %d, the obstacle's line shown %d\n",
+                g_t.obstacleMoves, g_t.obstacleLines);
     std::printf("    input (uitest11): combatMessage(command) called directly %d times (%d with a stack of a type outside "
-                "0..150)\n", g_t.hints, g_t.hintsOutOfRange);
+                "0..150; COV-4: %d no-command hints of a shooter with no shots and a target)\n", g_t.hints,
+                g_t.hintsOutOfRange, g_t.noShotHints);
     std::printf("    input (uitest21): F for a faerie dragon %d times (%d of a side without a hero), %d target dialogs "
-                "compared, %d ending in the cast\n", g_t.dragonKeys, g_t.dragonNoHero, g_t.dragonDialogs, g_t.dragonCast);
+                "compared, %d ending in the cast; COV-4: %d hypnotized dragons, %d human tents\n", g_t.dragonKeys,
+                g_t.dragonNoHero, g_t.dragonDialogs, g_t.dragonCast, g_t.hypnotizedDragons, g_t.humanTents);
 }
 
 void Prepare(std::mt19937& r, World& w, h3::ui::CombatScreen& scr) {
@@ -380,6 +565,20 @@ void Prepare(std::mt19937& r, World& w, h3::ui::CombatScreen& scr) {
     // any), and half of the times a side's first dragon acts (its F: initiateSpell's target dialog), with a spell left;
     // a side without a hero then on the magic plains half of the times (getSpellLevel of the null hero answers expert
     // there; updateSpellTarget's level is none, 0x59f748).
+    // COV-4 (a stream of its own, seeded from a copy of the stream): in one battle in four the faerie dragons are
+    // hypnotized (Hypnotize, +0x288): chooseFaerieDragonSpell on the screen then reads the other side's view
+    // (GOG 0x4475ab).
+    {
+        std::mt19937 rc = r;
+        std::mt19937 rh(rc() ^ 0x4475abu);
+        if (rh() % 4 == 0)
+            for (auto& sideStacks : b.stacks)
+                for (BattleStack& x : sideStacks)
+                    if (x.type == 0x86 && x.count > 0) {
+                        x.spellDuration[60] = int32_t(1 + rh() % 3);
+                        ++g_t.hypnotizedDragons;
+                    }
+    }
     static const int32_t kLottery[][2] = {{16, 22}, {17, 22}, {21, 21}, {15, 10}, {20, 10}, {19, 5}, {23, 5}, {22, 5}};
     for (auto& sideStacks : b.stacks)
         for (BattleStack& x : sideStacks) {
@@ -406,6 +605,39 @@ void Prepare(std::mt19937& r, World& w, h3::ui::CombatScreen& scr) {
             if (!w.hasHero[size_t(b.currentActiveSide)] && rx() % 2) b.field.specialTerrain = 1;
             break;
         }
+    }
+    // COV-4 (a stream of its own, seeded from a copy of the stream): in one battle in four a side's first aid tent
+    // acts for a human player whose hero has First Aid, with a hurt stack beside it: main's automateFirstAidTent
+    // leaves the turn to the player (GOG 0x473f9e..0x473fec).
+    {
+        std::mt19937 rc = r;
+        rc.discard(2);
+        std::mt19937 rt(rc() ^ 0x473f9eu);
+        if (rt() % 4 == 0)
+            for (int sd = 0; sd < 2; ++sd) {
+                int32_t tent = -1, hurt = -1;
+                for (int32_t i = 0; i < b.stackCount[size_t(sd)]; ++i) {
+                    const BattleStack& x = b.stacks[size_t(sd)][size_t(i)];
+                    if (x.count <= 0 || (x.info.flags & (kStackGone | 0x200000u))) continue;
+                    if (x.type == 0x93 && tent < 0) tent = i;
+                    else if (x.type != 0x93 && !(x.info.flags & kSiegeWeapon) && x.info.hitPoints > 1 && hurt < 0) hurt = i;
+                }
+                if (tent < 0 || hurt < 0 || !w.hasHero[size_t(sd)] || ControllingSide(b.stacks[size_t(sd)][size_t(tent)]) != sd)
+                    continue;
+                BattleStack& h = b.stacks[size_t(sd)][size_t(hurt)];
+                h.healthLost = int32_t(1 + rt() % uint32_t(h.info.hitPoints - 1));
+                w.heroes[size_t(sd)].secSkill[27] = uint8_t(1 + rt() % 3);  // First Aid
+                b.currentMonSide = b.currentActiveSide = sd;
+                b.currentMonIndex = tent;
+                b.tacticsPhase = 0;
+                b.notAi[size_t(sd)] = 1;
+                if (b.playerIds[0] == b.playerIds[1]) b.notAi = {1, 1};  // one player's flag
+                b.autoCombat = 0;
+                b.options.goSolo = 0;
+                b.thisNetHasControl = 1;
+                ++g_t.humanTents;
+                break;
+            }
     }
 }
 
@@ -441,7 +673,12 @@ void Steps(Case& c) {
     refGoSolo = b.options.goSolo;
     refRemoteOn = b.options.network ? 1 : 0;
     Put32(cm + 0x132c4, uint32_t(b.autoCombat));  // m_autoCombatOn (not in SerializeBattle: other stands set it alone)
-    uint8_t* refConfig = reinterpret_cast<uint8_t*>(uintptr_t(0x698758));
+    uint8_t* refConfig = reinterpret_cast<uint8_t*>(uintptr_t(uistand::ImageAddress(0x698758)));
+    const bool sodSpPanels = hdpicture::Asked() && h3::mod::SodSpLoaded();
+    if (sodSpPanels && !hdpicture::SodSpQueueDefined(cm)) {
+        ++g_t.fewMoves;
+        return;
+    }
     uint8_t autoOptionsWere[0x14];
     std::memcpy(autoOptionsWere, refConfig + 0x3c, sizeof autoOptionsWere);
     Put32(refConfig + 0x3c, uint32_t(b.options.autoCreatures));
@@ -454,7 +691,7 @@ void Steps(Case& c) {
     g_t.network += b.options.network != 0;
     if (b.options.network) refNetPos[0] = kNetPos[0], refNetPos[1] = kNetPos[1];
 
-    Put32(reinterpret_cast<uint8_t*>(uintptr_t(0x698758)) + 0x70, uint32_t(scr.prefs.armyInfoLevel));  // g_config
+    Put32(reinterpret_cast<uint8_t*>(uintptr_t(uistand::ImageAddress(0x698758))) + 0x70, uint32_t(scr.prefs.armyInfoLevel));  // g_config
     // The players have no towns (the morale and luck of the hero panels read the players' towns).
     LuckMoraleWorld lw;
     lw.masks = &s.masks;
@@ -468,6 +705,10 @@ void Steps(Case& c) {
     for (int k = 0; k < 2; ++k) {
         const int32_t player = b.playerIds[size_t(k)];
         b.localHuman[size_t(k)] = player >= 0 && player < 8 ? s.Game()[ca::kPlayers + size_t(player) * ca::kPlayerSize + 0xe1] : 0;
+        // HD asks the player's record itself (playerData::isLocalHuman: +0xe1 local and +0xe2 human), as the battle's copy
+        // is made in the game.
+        if (hdpicture::Asked() && player >= 0 && player < 8 && !s.Game()[ca::kPlayers + size_t(player) * ca::kPlayerSize + 0xe2])
+            b.localHuman[size_t(k)] = 0;
         cm[0x54a6 + size_t(k)] = b.localHuman[size_t(k)];
     }
     std::array<int32_t, 8> gold{};
@@ -479,13 +720,22 @@ void Steps(Case& c) {
     // The windows: the image's at +0x132fc, ours with the link the screen draws the panels through.
     const bool placement = b.tacticsPhase != 0;
     uint8_t* rw = ImageNew(ci::kWindowSize);
-    ref::CallThis<void*>(ci::kWindowCtor, Vp(rw), uint32_t(placement));
+    uistand::MakeImageBattleWindow(st.refScreen, rw, uint32_t(placement));
     Put32(cm + 0x132fc, uint32_t(uintptr_t(rw)));
     h3::ui::CombatWindowWorld cw;
     cw.texts = &s.db.texts;
     cw.panelPlayer = b.playerIds[size_t(b.currentActiveSide)];
-    cw.localPlayer = *reinterpret_cast<int32_t*>(uintptr_t(ci::kLocalGamePos));
+    // game::getLocalPlayerGamePos GOG 0x4cea20: in the hot seat the current or the last human player.
+    cw.localPlayer = ref::CallThis<int32_t>(ref::Addr{0x4ce6e0, 0}, Vp(s.Game()));
     cw.bothHuman = b.notAi[0] && b.notAi[1];
+    cw.infoLevel = [&scr] { return scr.prefs.armyInfoLevel; };
+    if (sodSpPanels) {  // its panels beside the field, as the game asks for them
+        static const bool sprites = hdpicture::LoadSodSpBattleSprites();
+        CHECK(sprites);
+        hdpicture::OpenSodSpBattlePanels();
+        cw.panels = h3::ui::SodSpPanelSet::Of(st.ui, b);
+        cw.sodSpArchive = hdpicture::SodSpArchive();
+    }
     std::vector<std::string> myHelp;
     cw.rightClickHelp = [&myHelp](const char* text, int, int) { myHelp.push_back(text ? text : ""); };
     // uitest14: g_chatMan's two flags drawFrame reads (CChatManager::chatChanged: m_changed +0x14, m_chatKilled
@@ -494,11 +744,21 @@ void Steps(Case& c) {
     h3::ui::advmap::ChatManager chat;
     chat.changed = 0;
     cw.chat = &chat;
+    const std::vector<uint16_t> before = st.myScreen;
     auto window = std::make_unique<h3::ui::CombatWindow>(st.ui, cw, placement);
+    if (uistand::g_surface.Large()) st.myScreen = before;  // as the image's (MakeImageBattleWindow)
     h3::ui::CombatWindowLink link(*window);
     scr.window = &link;
     ref::CallThis<void>(ci::kDrawWindow, Vp(rw), 1u, h3::ui::kAllWidgetsLow, h3::ui::kAllWidgetsHigh);
     window->DrawWindow(true, h3::ui::kAllWidgetsLow, h3::ui::kAllWidgetsHigh);
+    if (window->panels) {  // as the game opens the battle
+        window->panels->RefreshQueue(b);
+        window->panels->DrawQuick();
+    }
+    if (uistand::g_surface.Large() || hdpicture::Asked()) {  // HD's window type (0x5e): the image's shows the window twice
+        st.refBlits.clear();
+        st.host.blits.clear();
+    }
 
     // Ours: the view, the loop's inputs and the manager's world.
     h3::ui::CombatView view(scr, b, s.db);
@@ -571,7 +831,7 @@ void Steps(Case& c) {
     // combatSystemOptions' window: built and destroyed as the image's is (its modal loop is the options test's).
     mw.optionsWindow = [&](int32_t side) {
         myCalls.push_back("options");
-        h3::game::Config cfg = *reinterpret_cast<const h3::game::Config*>(uintptr_t(0x698758));
+        h3::game::Config cfg = *reinterpret_cast<const h3::game::Config*>(uintptr_t(uistand::ImageAddress(0x698758)));
         h3::ui::CombatOptionsInputs oi;
         oi.config = &cfg;
         oi.texts = &s.db.texts;
@@ -581,6 +841,10 @@ void Steps(Case& c) {
     };
     mw.setPointer = [&](int32_t frame, int32_t set) { myPointers.push_back(frame | (set << 16)); };
     mw.viewArmy = [&](StackRef ref, bool quick) {
+        if (ref.Null()) {
+            myCalls.push_back("viewArmy null " + std::to_string(quick ? 1 : 0));
+            return;
+        }
         myCalls.push_back("viewArmy " + std::to_string(ref.side) + "/" + std::to_string(ref.index) + " " +
                           std::to_string(quick ? 1 : 0));
     };
@@ -626,7 +890,7 @@ void Steps(Case& c) {
         }
         return false;
     };
-    const uint32_t flushInput = ref::GogOf(0x4ec640);
+    const uint32_t flushInput = uint32_t(ref::Addr{0x4ec640, 0});
     // The network's main (see kMain): a battle the other machine controls, from its own stream; since uitest8 also a
     // third of the battles this machine controls (the automatic turns, the auto combat's interruption, berserk; a step
     // where ours plays an action ends the case before the image runs it: its animations are not the stand's).
@@ -701,6 +965,8 @@ void Steps(Case& c) {
         netPatches.push_back(std::make_unique<uistand::BytePatch>(
             kHandlePlayerDrop, uistand::Jump(kHandlePlayerDrop, reinterpret_cast<const void*>(&RefPlayerDrop))));
     }
+    uint16_t hdMana[2] = {};
+    const HdHoverStatics hover;
     for (int step = 0; step < 14 && !refused; ++step) {
         h3::ui::Message m{};
         int32_t x = 0, y = 0;
@@ -784,6 +1050,23 @@ void Steps(Case& c) {
                 }
                 if (!cells.empty() && rp() % 2) human_stand::PointIn(rp, cells[rp() % cells.size()], x, y);
             }
+            // CMB-F02 (a stream of its own): with the cheat menu's "show blocked hexes" on, two moves in three onto a
+            // blocked cell with an obstacle and no stack - processCombatMsg's obstacle line (GOG 0x4757ed), which
+            // consumes the move.
+            if (at < 12 && b.debugFlags[2]) {
+                std::mt19937 rd(uint32_t(c.it) * 0x4757edu + uint32_t(step) * 31u + 2u);
+                if (rd() % 3 != 0) {
+                    std::vector<int32_t> cells;
+                    for (int32_t i = 0; i < kHexCount; ++i)
+                        if ((b.field.obstacleBits[size_t(i)] & 2) && b.obstacleIndex[size_t(i)] != -1 &&
+                            h3::combat::CellStack(b, i).Null())
+                            cells.push_back(i);
+                    if (!cells.empty()) {
+                        human_stand::PointIn(rd, cells[rd() % cells.size()], x, y);
+                        ++g_t.obstacleMoves;
+                    }
+                }
+            }
             m.id = h3::ui::kMsgMouseMove;
             m.mouseX = x;
             m.mouseY = y;
@@ -862,7 +1145,10 @@ void Steps(Case& c) {
             const int32_t curType = cs.type;
             const bool caster = curType == 0x0d || curType == 0x33 || curType == 0x5b;
             const bool oor = rh() % 2 != 0;
+            // Not with SoD_SP's queue: a step may draw its cells again, and the pack draws the portrait of any type.
+            const bool poison = !window->panels || !window->panels->set.cells;
             auto outOfRange = [&](StackRef t) {
+                if (!poison) return;
                 hintTypes.emplace_back(t, b.At(t).type);
                 const int32_t type = kOutOfRange[rh() % 9];
                 b.At(t).type = type;
@@ -874,6 +1160,7 @@ void Steps(Case& c) {
             // 0x492ca0).
             std::mt19937 rw23(uint32_t(c.it) * 2246822519u + uint32_t(step) * 3266489917u + 0x492a76u);
             auto pastTable = [&](StackRef t) {
+                if (!poison) return;
                 hintTypes.emplace_back(t, b.At(t).type);
                 const int32_t type = int32_t(151 + rw23() % 31);
                 b.At(t).type = type;
@@ -898,8 +1185,27 @@ void Steps(Case& c) {
                 Put32(curImage + 0x34, 0x5bu);
                 genie = true;
             }
+            // COV-4 (a stream of its own, per case and step): the "no shots left" line of the no-command hint
+            // (combatMessage GOG 0x49290f): the acting stack a shooter with no shots and a target of the other side.
+            std::mt19937 rc4(uint32_t(c.it) * 0x49290fu + uint32_t(step) * 0x9e3779b9u + 4u);
             switch (hintCmd) {
             case kCommandNone:
+                if (rc4() % 2 == 0) {
+                    const StackRef t = PickStack(rc4, b, 1 - cur.side);
+                    if (!t.Null()) {
+                        cs.info.flags |= kShooter;
+                        cs.info.shots = 0;
+                        cs.targetSide = t.side;
+                        cs.targetIndex = t.index;
+                        Put32(curImage + 0x84, cs.info.flags);
+                        Put32(curImage + 0xd8, 0u);
+                        Put32(curImage + 0x10, uint32_t(t.side));
+                        Put32(curImage + 0x14, uint32_t(t.index));
+                        ++g_t.noShotHints;
+                    }
+                }
+                if (oor && !caster) outOfRange(cur);
+                break;
             case kCommandWalk:
             case kCommandFly:
                 if (oor && !caster) outOfRange(cur);
@@ -1081,8 +1387,8 @@ void Steps(Case& c) {
         if (tracing)
             std::fprintf(stderr, "    [input] %s: tactics %d control %d side %d mon %d/%d image quick %d computer %d auto %d\n",
                          op.c_str(), b.tacticsPhase, b.thisNetHasControl, b.currentActiveSide, b.currentMonSide,
-                         b.currentMonIndex, int(ref::CallThis<uint8_t>(0x46a4a0, Vp(cm))),
-                         int(ref::CallThis<uint8_t>(0x474bf0, Vp(cm), Vp(s.Stack(b.currentMonSide & 1, b.currentMonIndex)))),
+                         b.currentMonIndex, int(ref::CallThis<uint8_t>(ref::Addr{0x46a080, 0} /* GOG 0x46a4a0 */, Vp(cm))),
+                         int(ref::CallThis<uint8_t>(ref::Addr{0x474520, 0} /* GOG 0x474bf0 */, Vp(cm), Vp(s.Stack(b.currentMonSide & 1, b.currentMonIndex)))),
                          I32(cm + 0x132c4));
         // main only while no action is chosen and the other machine has the control, outside the placement: an action
         // chosen (or taken by the computer once nextArmy hands the control over) would play with its animations, and
@@ -1161,6 +1467,11 @@ void Steps(Case& c) {
             manager.Main(m);
         else
             manager.ProcessMessage(m);
+        // CMB-F02: the moves that put the obstacle's debug line into ours' status bar (combatMessage(text, 0, 0): the
+        // rollover, compared with the image's window).
+        if (m.id == h3::ui::kMsgMouseMove && window->bar && window->bar->rollover &&
+            window->bar->rollover->text.rfind("Obstacle name: ", 0) == 0)
+            ++g_t.obstacleLines;
         if (manager.failed) {
             refused = true;
             refusal = manager.failure;
@@ -1184,10 +1495,18 @@ void Steps(Case& c) {
             st.host.pump = nullptr;
             break;
         }
+        if (sodSpPanels && !hdpicture::SodSpQueueDefined(cm)) {
+            ++g_t.fewMoves;
+            refused = true;
+            refusal = "SoD_SP's queue has fewer moves than it reads";
+            st.refPump = nullptr;
+            st.host.pump = nullptr;
+            break;
+        }
         const uint32_t cMine = uistand::g_clock;
         uistand::g_clock = c0;
         uistand::RefMessage rm = uistand::ToRef(sent, 0);
-        std::memcpy(reinterpret_cast<char*>(uintptr_t(0x6973d8)), hintBefore.c_str(),
+        std::memcpy(reinterpret_cast<char*>(uintptr_t(uistand::ImageAddress(0x6973d8))), hintBefore.c_str(),
                     std::min<size_t>(hintBefore.size() + 1, 768));
         if (const char* wv = std::getenv("H3_INPUT_WATCH")) g_watch = uintptr_t(cm) + std::strtoul(wv, nullptr, 16);
         Watch(true);
@@ -1197,15 +1516,35 @@ void Steps(Case& c) {
             if (directGrid)
                 ref::CallThis<void>(ci::kSetCombatGrid, Vp(cm), grid[0], grid[1], grid[2], uint32_t(grid[3]));
             else if (directReset)
-                ref::CallThis<void>(0x478890, Vp(cm));  // combatManager::resetMouse
-            else if (hintCmd >= 0)
-                ref::CallThis<void>(0x492840, Vp(cm), hintCmd);  // combatManager::combatMessage(command)
+                ref::CallThis<void>(ref::Addr{0x4781c0, 0} /* GOG 0x478890 */, Vp(cm));  // combatManager::resetMouse
+            else if (hintCmd >= 0) {
+                HintRecorder recorder;
+                ref::CallThis<void>(ref::Addr{0x4923c0, 0} /* GOG 0x492840 */, Vp(cm), hintCmd);  // combatManager::combatMessage(command)
+            }
             else if (mainStep)
-                ref::CallThis<int32_t>(kMain, Vp(cm), &rm);
+                HdMain(cm, rw, rm, st.ui.hd != nullptr, hdMana);
             else
                 ref::CallThis<int32_t>(ci::kProcessCombatMsg, Vp(cm), &rm);
         });
         Watch(false);
+        const bool spellHint = refFault && FaultInSpellHint();
+        if (spellHint || (refFault && b.activeStack.Null() && FaultInAttackHint())) {
+            ++g_t.packFaults;
+            refused = true;
+            refusal = spellHint ? "SoD_SP's hint of a spell reads the hero, there is none"
+                                : "SoD_SP's hint of an attack reads the acting stack, there is none";
+            st.refPump = nullptr;
+            st.host.pump = nullptr;
+            break;
+        }
+        if (refFault && FaultWithoutHero(b)) {
+            ++g_t.heroFaults;
+            refused = true;
+            refusal = "a hint reads the hero of a side that has none";
+            st.refPump = nullptr;
+            st.host.pump = nullptr;
+            break;
+        }
         if (refFault) {
             std::string sprites;
             for (int sd = 0; sd < 2; ++sd)
@@ -1217,7 +1556,9 @@ void Steps(Case& c) {
                 }
             char code[16];
             std::snprintf(code, sizeof code, "%08x", unsigned(refFault));
-            test::Fail(__FILE__, __LINE__, "the image faulted (" + std::string(code) + ")" + where + ", stacks without a sprite:" + sprites);
+            char at[24];
+            std::snprintf(at, sizeof at, " at %08x", unsigned(throwcatch::g_faultAt));
+            test::Fail(__FILE__, __LINE__, "the image faulted (" + std::string(code) + at + ")" + where + ", stacks without a sprite:" + sprites);
             st.refPump = nullptr;
             st.host.pump = nullptr;
             break;
@@ -1229,10 +1570,11 @@ void Steps(Case& c) {
                          b.tacticsPhase, I32(rw + 0x64), window->messageCount, I32(rw + 0x68), window->messageStart,
                          int((U32At(rw + 0x5c) - U32At(rw + 0x58)) / 4), int(window->messages.size()), U32At(cm + 0x132fc) == uint32_t(uintptr_t(rw)) ? U32At(rw + 0x70) : 0xdeadu);
         std::string d;
-        if (hintCmd >= 0) {  // g_text (0x6973d8) as the image formatted it; the stacks' types back
-            const char* refText = reinterpret_cast<const char*>(uintptr_t(0x6973d8));
-            if (!myHintShown || myHint != refText)
-                d += "combatMessage [" + std::string(refText) + "] / [" + myHint + "] ";
+        if (sodSpPanels && window->panels) d += QueueDifference(cm, *window->panels);
+        if (hintCmd >= 0) {  // the line the window got; the stacks' types back
+            if (myHintShown != g_refHintShown || myHint != g_refHint)
+                d += "combatMessage " + std::to_string(g_refHintShown) + "/" + std::to_string(myHintShown) + " [" + g_refHint +
+                     "] / [" + myHint + "] ";
             for (auto it = hintTypes.rbegin(); it != hintTypes.rend(); ++it) {
                 b.At(it->first).type = it->second;
                 Put32(s.Stack(it->first) + 0x34, uint32_t(it->second));
@@ -1266,8 +1608,9 @@ void Steps(Case& c) {
                      std::to_string(g_myDialogEscapes) + " ";
         }
         if (!SameRng(rng)) d += "rng ";
+        if (hdpicture::Asked()) d += HdHoverStatics::Difference();
         {  // g_config's combat grid options (+0x64 grid, +0x68 mouse hex, +0x6c shade) and ours
-            const uint8_t* config = reinterpret_cast<const uint8_t*>(uintptr_t(0x698758));
+            const uint8_t* config = reinterpret_cast<const uint8_t*>(uintptr_t(uistand::ImageAddress(0x698758)));
             if (I32(config + 0x64) != scr.prefs.showGrid || I32(config + 0x68) != scr.prefs.showMouseHex ||
                 I32(config + 0x6c) != scr.prefs.shadeLevel)
                 d += "grid options ";
@@ -1358,7 +1701,7 @@ void Steps(Case& c) {
             }
             for (const std::string& t : window->messages) std::fprintf(stderr, "    [log] ours: %s\n", t.c_str());
         }
-        if (st.refScreen != st.myScreen) {
+        if (uistand::DifferentPixels(st.refScreen, st.myScreen).count) {
             d += "screen ";
             if (const char* dump = std::getenv("H3_INPUT_DUMP")) {  // debugging: both screens as raw 565
                 for (int k = 0; k < 2; ++k) {
@@ -1374,7 +1717,7 @@ void Steps(Case& c) {
         if (!d.empty() && std::getenv("H3_SCREEN_TRACE") && b.currentMonSide >= 0 && b.currentMonSide < 2 &&
             b.currentMonIndex >= 0 && b.currentMonIndex < kStacksPerSide) {  // debugging: both sides' isComputerAction
             const std::optional<bool> mine = IsComputerAction(b);
-            const uint8_t theirs = ref::CallThis<uint8_t>(0x474bf0, Vp(cm), Vp(s.Stack(b.currentMonSide, b.currentMonIndex)));
+            const uint8_t theirs = ref::CallThis<uint8_t>(ref::Addr{0x474520, 0} /* GOG 0x474bf0 */, Vp(cm), Vp(s.Stack(b.currentMonSide, b.currentMonIndex)));
             std::fprintf(stderr, "    [input] computer %d/%d control %d/%d auto %d/%d solo %d/%d players %d %d human %d %d/%d %d\n",
                          int(theirs), mine ? int(*mine) : -1, I32(cm + 0x132b4), b.thisNetHasControl, I32(cm + 0x132c4),
                          b.autoCombat, *reinterpret_cast<uint8_t*>(uintptr_t(kGoSolo)), b.options.goSolo, b.playerIds[0],
@@ -1410,6 +1753,7 @@ void Steps(Case& c) {
     *reinterpret_cast<uint8_t*>(uintptr_t(kChatKilled)) = 0;
     scr.window = nullptr;
     window.reset();
+    if (sodSpPanels) hdpicture::ForgetSodSpBattlePanels();
     Put32(cm + 0x132fc, 0);
     ref::CallThis<void>(ci::kWindowDtor, Vp(rw));
     ref::CallCdecl<void>(ca::kFree, Vp(rw));

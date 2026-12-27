@@ -8,7 +8,12 @@
 #include <intrin.h>
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
 #include <set>
 #include <utility>
 #include <vector>
@@ -74,8 +79,16 @@ __declspec(noinline) inline int LogFile::Read(void* buf, int n) {
 // Read sites already cut: (site, callers). Shared by the loads of one test so each site is cut once per caller chain.
 using Seen = std::set<std::pair<uint32_t, uint32_t>>;
 
+// H3_CUT_ALL=1 (GF-IO-07): the cut tests take every map and every save (and every save version).
+inline bool CutAll() {
+    const char* v = std::getenv("H3_CUT_ALL");
+    return v && *v && *v != '0';
+}
+
 // The cut positions: the start of the first read (asking at least one byte) of each site with each caller chain, at
 // most `perSite` per site; sorted, without duplicates and without `size` itself (a cut there is the whole file).
+// GF-IO-07: the first read of each site is also cut inside - after 1..3 bytes of a multi-byte read (a length or a
+// value read short) and in the middle of a read of 8 bytes or more (a string's or a block's body).
 inline std::vector<size_t> CutPositions(const std::vector<ReadAt>& log, size_t size, Seen& seen, size_t perSite = 8) {
     std::vector<std::pair<uint32_t, size_t>> perSiteCount;
     std::set<size_t> cuts;
@@ -88,10 +101,119 @@ inline std::vector<size_t> CutPositions(const std::vector<ReadAt>& log, size_t s
                 perSiteCount.push_back({r.site, 0});
                 count = &perSiteCount.back().second;
             }
+            if (*count == 0) {
+                for (int k = 1; k <= 3 && k < r.n; ++k)
+                    if (r.pos + size_t(k) < size) cuts.insert(r.pos + size_t(k));
+                if (r.n >= 8 && r.pos + size_t(r.n / 2) < size) cuts.insert(r.pos + size_t(r.n / 2));
+            }
             if ((*count)++ < perSite) cuts.insert(r.pos);
         }
     }
     return std::vector<size_t>(cuts.begin(), cuts.end());
+}
+
+// A changed file: `erase` bytes at `pos` replaced by `insert` (GF-IO-06 / GF-IO-08 / GF-IO-09).
+struct Mutation {
+    size_t pos = 0;
+    size_t erase = 0;
+    std::vector<uint8_t> insert;
+    std::string what;
+    std::vector<uint8_t> Apply(const std::vector<uint8_t>& data) const {
+        std::vector<uint8_t> out(data.begin(), data.begin() + std::ptrdiff_t(pos));
+        out.insert(out.end(), insert.begin(), insert.end());
+        out.insert(out.end(), data.begin() + std::ptrdiff_t(std::min(data.size(), pos + erase)), data.end());
+        return out;
+    }
+};
+
+inline std::string Hex(uint32_t v) {
+    char b[16];
+    std::snprintf(b, sizeof b, "0x%x", v);
+    return b;
+}
+
+// GF-IO-06 / GF-IO-09 (b): the value ladders of a field by its width - 1 byte {0, 1, 2, 7, 8, 0x7f, 0x80, 0xfe, 0xff},
+// 2 bytes {0, 1, 0x7fff, 0x8000, 0xffff}, 4 bytes (counts, lengths, ids) {0, 1, 2, 0xffff, 0x10000, 0x7fffffff,
+// 0x80000000, 0xffffffff}.
+inline const std::vector<uint32_t>& Ladder(int width) {
+    static const std::vector<uint32_t> k1 = {0, 1, 2, 7, 8, 0x7f, 0x80, 0xfe, 0xff};
+    static const std::vector<uint32_t> k2 = {0, 1, 0x7fff, 0x8000, 0xffff};
+    static const std::vector<uint32_t> k4 = {0, 1, 2, 0xffff, 0x10000, 0x7fffffff, 0x80000000u, 0xffffffffu};
+    return width == 1 ? k1 : width == 2 ? k2 : k4;
+}
+
+// The value mutations: the first read of 1, 2 or 4 bytes of each site with each caller chain (not in `seen` yet)
+// gets every value of its ladder that differs from the file's (the bytes overwritten in place). `keep(i)` picks the
+// mutations taken (the sample); a site's chain is entered in `seen` either way.
+template <class Keep>
+inline std::vector<Mutation> ValueMutations(const std::vector<ReadAt>& log, const std::vector<uint8_t>& data, Seen& seen,
+                                            Keep keep) {
+    std::vector<Mutation> out;
+    size_t index = 0;
+    for (const ReadAt& r : log) {
+        if ((r.n != 1 && r.n != 2 && r.n != 4) || r.pos + size_t(r.n) > data.size()) continue;
+        if (!seen.insert({r.site, r.callers}).second) continue;
+        uint32_t old = 0;
+        std::memcpy(&old, data.data() + r.pos, size_t(r.n));
+        for (uint32_t v : Ladder(r.n)) {
+            if (v == old || !keep(index++)) continue;
+            Mutation m;
+            m.pos = r.pos;
+            m.erase = size_t(r.n);
+            m.insert.resize(size_t(r.n));
+            std::memcpy(m.insert.data(), &v, size_t(r.n));
+            m.what = "site " + Hex(r.site) + " at " + std::to_string(r.pos) + " (" + std::to_string(r.n) + " bytes) = " + Hex(v);
+            out.push_back(std::move(m));
+        }
+    }
+    return out;
+}
+
+// GF-IO-08: the string length ladder {0, 1, 15, 16, 31, 32, 127, 128, 255, 256, 0x7fff, 0xfffe, 0xffff, 0x10000}.
+inline const std::vector<uint32_t>& StringLengths() {
+    static const std::vector<uint32_t> k = {0, 1, 15, 16, 31, 32, 127, 128, 255, 256, 0x7fff, 0xfffe, 0xffff, 0x10000};
+    return k;
+}
+
+// The string fields of a log: a read of `lenWidth` bytes (the length) followed at once by a read of that many bytes
+// from the next position (the body; a length of 0 has no body read and is not recognised). Each site chain (of the
+// length's read) once; its length and body replaced by every length of the ladder that fits the width (a 2-byte
+// length: up to 0xffff), with the body by turns ASCII or high bytes (0x80..0xff) and with or without a NUL at
+// len / 2: 4 variants of each length kept by `keep(i)`.
+template <class Keep>
+inline std::vector<Mutation> StringMutations(const std::vector<ReadAt>& log, const std::vector<uint8_t>& data, int lenWidth,
+                                             Seen& seen, Keep keep) {
+    std::vector<Mutation> out;
+    size_t index = 0;
+    for (size_t i = 0; i + 1 < log.size(); ++i) {
+        const ReadAt& r = log[i];
+        const ReadAt& b = log[i + 1];
+        if (r.n != lenWidth || r.pos + size_t(lenWidth) > data.size()) continue;
+        uint32_t len = 0;
+        std::memcpy(&len, data.data() + r.pos, size_t(lenWidth));
+        if (len == 0 || b.pos != r.pos + size_t(lenWidth) || uint32_t(b.n) != len || b.pos + len > data.size()) continue;
+        if (!seen.insert({r.site, r.callers}).second) continue;
+        for (uint32_t L : StringLengths()) {
+            if (lenWidth == 2 && L > 0xffff) continue;
+            for (int variant = 0; variant < 4; ++variant) {
+                if (!keep(index++)) continue;
+                const bool high = variant & 1, nul = (variant & 2) != 0;
+                if (L == 0 && variant) continue;
+                Mutation m;
+                m.pos = r.pos;
+                m.erase = size_t(lenWidth) + len;
+                m.insert.resize(size_t(lenWidth) + L);
+                std::memcpy(m.insert.data(), &L, size_t(lenWidth));
+                for (uint32_t k = 0; k < L; ++k)
+                    m.insert[size_t(lenWidth) + k] = uint8_t(high ? 0x80 + (k * 37 + 11) % 0x80 : 'a' + (k * 7) % 26);
+                if (nul && L > 0) m.insert[size_t(lenWidth) + L / 2] = 0;
+                m.what = "string at " + std::to_string(r.pos) + " (site " + Hex(r.site) + ", was " + std::to_string(len) +
+                         ") = " + std::to_string(L) + (high ? " high" : " ascii") + (nul ? " NUL" : "");
+                out.push_back(std::move(m));
+            }
+        }
+    }
+    return out;
 }
 
 // Distinct sites in a log.

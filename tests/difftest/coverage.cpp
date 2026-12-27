@@ -16,12 +16,15 @@ namespace {
 constexpr uint32_t kBase = 0x400000;
 constexpr uint32_t kSpan = 0x300000;  // >= the image's size (ref_image.cpp kReserveSize)
 
-enum : uint8_t { kNone = 0, kArmed = 1, kHit = 2, kDisarmed = 3 };
+// kRefusedHit: reached only in segments where ours refused, and armed again (Segment).
+enum : uint8_t { kNone = 0, kArmed = 1, kHit = 2, kDisarmed = 3, kRefusedHit = 4 };
 
 bool g_active = false;
 std::vector<uint8_t> g_state;    // per byte of the image: kNone or the block's state
 std::vector<uint8_t> g_orig;     // the original byte of an armed block start
 std::vector<uint16_t> g_test;    // the first test that reached it (index + 1 into g_tests)
+std::vector<uint8_t> g_compared; // 1: reached in a segment without a refusal of ours
+std::vector<uint32_t> g_pending; // the blocks reached in the current segment (offsets)
 std::vector<const char*> g_tests;
 const char* g_lastName = nullptr;
 uint16_t g_lastIndex = 0;
@@ -44,6 +47,14 @@ uint16_t TestIndex() {
     return g_lastIndex;
 }
 
+// A block reached (its byte restored by the caller): the first time, or again after a refused segment.
+void Reached(uint32_t i) {
+    if (g_state[i] != kArmed && g_state[i] != kRefusedHit) return;
+    g_state[i] = kHit;
+    g_test[i] = TestIndex();
+    g_pending.push_back(i);
+}
+
 LONG CALLBACK OnBreakpoint(EXCEPTION_POINTERS* e) {
     if (e->ExceptionRecord->ExceptionCode != EXCEPTION_BREAKPOINT) return EXCEPTION_CONTINUE_SEARCH;
     const uint32_t at = uint32_t(uintptr_t(e->ExceptionRecord->ExceptionAddress));
@@ -53,10 +64,7 @@ LONG CALLBACK OnBreakpoint(EXCEPTION_POINTERS* e) {
     EnterCriticalSection(&g_lock);
     uint8_t* p = reinterpret_cast<uint8_t*>(uintptr_t(at));
     if (*p == 0xCC) *p = g_orig[i];  // a patch that saved the int3 may have put it back: restore it again
-    if (g_state[i] == kArmed) {
-        g_state[i] = kHit;
-        g_test[i] = TestIndex();
-    }
+    Reached(i);
     LeaveCriticalSection(&g_lock);
     e->ContextRecord->Eip = at;  // resume at the restored instruction
     return EXCEPTION_CONTINUE_EXECUTION;
@@ -86,6 +94,7 @@ bool Install(const std::string& blocksPath, std::string& err) {
     g_state.assign(kSpan, kNone);
     g_orig.assign(kSpan, 0);
     g_test.assign(kSpan, 0);
+    g_compared.assign(kSpan, 0);
     InitializeCriticalSection(&g_lock);
     // The image's sections: arm only inside executable ones.
     auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(uintptr_t(kBase));
@@ -158,11 +167,29 @@ void Visit(uint32_t at) {
     EnterCriticalSection(&g_lock);
     uint8_t* p = reinterpret_cast<uint8_t*>(uintptr_t(at));
     if (*p == 0xCC) *p = g_orig[i];
-    if (g_state[i] == kArmed) {
-        g_state[i] = kHit;
-        g_test[i] = TestIndex();
-    }
+    Reached(i);
     LeaveCriticalSection(&g_lock);
+}
+
+void Segment(bool refused) {
+    if (!g_active) return;
+    EnterCriticalSection(&g_lock);
+    bool armed = false;
+    for (const uint32_t i : g_pending) {
+        if (!refused) {
+            g_compared[i] = 1;
+        } else if (!g_compared[i] && g_state[i] == kHit) {
+            g_state[i] = kRefusedHit;
+            uint8_t* p = reinterpret_cast<uint8_t*>(uintptr_t(kBase + i));
+            if (*p == g_orig[i]) {  // a patch over it keeps its bytes (the block stays reached, not compared)
+                *p = 0xCC;
+                armed = true;
+            }
+        }
+    }
+    g_pending.clear();
+    LeaveCriticalSection(&g_lock);
+    if (armed) FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
 }
 
 void Rearm(uint32_t at, size_t n) {
@@ -183,13 +210,15 @@ void Flush(bool quiet) {
     if (!g_active || g_out.empty()) return;
     std::FILE* f = std::fopen(g_out.c_str(), "w");
     if (!f) return;
-    std::fprintf(f, "block,test\n");
-    size_t hit = 0, armed = 0, disarmed = 0;
+    std::fprintf(f, "block,test,compared\n");
+    size_t hit = 0, armed = 0, disarmed = 0, compared = 0;
     for (uint32_t i = 0; i < kSpan; ++i) {
-        if (g_state[i] == kHit) {
+        if (g_state[i] == kHit || g_state[i] == kRefusedHit) {
             ++hit;
+            compared += g_compared[i];
             const uint16_t t = g_test[i];
-            std::fprintf(f, "0x%08x,%s\n", kBase + i, t && t <= g_tests.size() ? g_tests[t - 1] : "?");
+            std::fprintf(f, "0x%08x,%s,%d\n", kBase + i, t && t <= g_tests.size() ? g_tests[t - 1] : "?",
+                         int(g_compared[i]));
         } else if (g_state[i] == kDisarmed) {
             ++disarmed;
             std::fprintf(f, "0x%08x,!disarmed\n", kBase + i);
@@ -198,7 +227,9 @@ void Flush(bool quiet) {
         }
     }
     std::fclose(f);
-    if (!quiet) std::printf("[coverage] %zu blocks reached, %zu not, %zu disarmed: %s\n", hit, armed, disarmed, g_out.c_str());
+    if (!quiet)
+        std::printf("[coverage] %zu blocks reached (%zu compared), %zu not, %zu disarmed: %s\n", hit, compared, armed,
+                    disarmed, g_out.c_str());
 }
 
 }  // namespace cov

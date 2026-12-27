@@ -1,4 +1,5 @@
 #include "h3/combat/spell_effects.h"
+#include "h3/core/refusal.h"
 
 #include <cstring>
 
@@ -454,7 +455,7 @@ std::optional<float> SpellWorkChanceOf(int32_t spell, int32_t creature, const ga
     if (creature >= 0 && size_t(creature) < c.creatures->size())
         return SpellWorkChance(spell, creature, caster, owner, c);
     const uint8_t* row = c.tables ? game::CreatureRowAt(*c.tables, creature) : nullptr;
-    if (!row) return std::nullopt;
+    if (!row) return H3_REFUSED;
     uint32_t flags;
     int32_t damageHigh;
     std::memcpy(&flags, row + 0x10, 4);
@@ -465,14 +466,14 @@ std::optional<float> SpellWorkChanceOf(int32_t spell, int32_t creature, const ga
 // combatManager::spellCastWorkChance 0x5a83a0 (0x5a84e0).
 std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t side, StackRef target, bool p5, bool p6,
                                      const CombatContext& c, int32_t creatureSpell) {
-    if (side < 0 || side > 1 || !ValidRef(target) || spell < 0 || spell >= kSpellSlots) return std::nullopt;
+    if (side < 0 || side > 1 || !ValidRef(target) || spell < 0 || spell >= kSpellSlots) return H3_REFUSED;
     const BattleStack& t = b.At(target);
     const game::HeroState* caster = b.field.heroes[size_t(side)];
     const game::HeroState* owner = Controller(t, b.field);
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
-    // getSpellLevel of the side's hero (a null read without one).
+    // getSpellLevel of the side's hero, or of none.
     auto mastery = [&](int32_t s) -> std::optional<int32_t> {
-        if (!caster) return std::nullopt;
+        if (!caster) return adv::SpellExpertiseWithoutHero(s, b.field.specialTerrain, *c.tables);
         return adv::SpellExpertise(*caster, s, b.field.specialTerrain, *c.tables);
     };
     if (b.field.specialTerrain == kSpecialCursedGround && sp.level > 1) return 0.0;
@@ -482,7 +483,7 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
     if (spell == kSpellDispel) {
         if (owner && Wears(*owner, ArtifactId::SphereOfPermanence, c)) return 0.0;
         const std::optional<int32_t> m = mastery(kSpellDispel);
-        if (!m) return std::nullopt;
+        if (!m) return H3_REFUSED;
         if (*m < Raw(SecondarySkillLevel::Advanced) && t.side != side) return 0.0;
         if (*m < Raw(SecondarySkillLevel::Expert)) {
             for (int32_t i = kFirstCombatSpell; i < kSpellSlots; ++i)
@@ -513,10 +514,11 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
     case kSpellHypnotize: {
         const std::optional<int32_t> m = mastery(kSpellHypnotize);
         const std::optional<int32_t> effect = m ? MasteryEffect(c, kSpellHypnotize, *m) : std::nullopt;
-        if (!effect) return std::nullopt;
+        if (!effect) return H3_REFUSED;
         int32_t value = b.spellPower[size_t(side)] * sp.power + *effect;
+        if (!caster) return H3_REFUSED;  // getHeroSpellBonus reads the null hero, with HD+ too
         const std::optional<int32_t> bonus = HeroSpellBonus(*caster, kSpellHypnotize, t.info.level, value, c);
-        if (!bonus) return std::nullopt;
+        if (!bonus) return H3_REFUSED;
         value += *bonus;
         if (t.spellDuration[Raw(SpellId::MagicMirror)] != 0 || t.info.hitPoints * t.count > value) return 0.0;
         break;
@@ -531,7 +533,7 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
         if ((t.info.flags & kClone) || t.cloneId != -1) return 0.0;
         const std::optional<int32_t> m = mastery(kSpellClone);
         const std::optional<int32_t> effect = m ? MasteryEffect(c, kSpellClone, *m) : std::nullopt;
-        if (!effect) return std::nullopt;
+        if (!effect) return H3_REFUSED;
         if (t.info.level + 1 > *effect) return 0.0;
         break;
     }
@@ -540,16 +542,17 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
         int32_t value;
         if (creatureSpell == 1) {
             const StackRef cur{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
-            if (!ValidRef(cur)) return std::nullopt;
+            if (!ValidRef(cur)) return H3_REFUSED;
             const BattleStack& a = b.At(cur);
             value = a.count * (a.type == Raw(CreatureId::Archangel) ? 100 : 50);
         } else {
             const std::optional<int32_t> m = mastery(spell);
             const std::optional<int32_t> effect = m ? MasteryEffect(c, spell, *m) : std::nullopt;
-            if (!effect) return std::nullopt;
+            if (!effect) return H3_REFUSED;
             value = b.spellPower[size_t(side)] * sp.power + *effect;
+            if (!caster) return H3_REFUSED;  // getHeroSpellBonus reads the null hero, with HD+ too
             const std::optional<int32_t> bonus = HeroSpellBonus(*caster, spell, t.info.level, value, c);
-            if (!bonus) return std::nullopt;
+            if (!bonus) return H3_REFUSED;
             value += *bonus;
         }
         if (t.count >= t.startCount || t.info.hitPoints > value) return 0.0;
@@ -568,7 +571,7 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
     }
     // A type past the table reads the exe's data there (SpellWorkChanceOf); unknown memory: refused.
     const std::optional<float> chance = SpellWorkChanceOf(spell, t.type, caster, owner, c);
-    if (!chance) return std::nullopt;
+    if (!chance) return H3_REFUSED;
     if (sp.target < 1 && !b.Links(target).auraSources.empty()) return double(*chance) * double(kAuraFactor);
     return double(*chance);
 }
@@ -576,15 +579,15 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
 std::optional<bool> ValidSpellTarget(const Battle& b, int32_t spell, int32_t side, StackRef target, bool first,
                                      const CombatContext& c, int32_t creatureSpell) {
     const std::optional<double> chance = CastWorkChance(b, spell, side, target, false, first, c, creatureSpell);
-    if (!chance) return std::nullopt;
+    if (!chance) return H3_REFUSED;
     return *chance > 0.0;
 }
 
 // combatManager::spellCastWorks [ShouldCastSpellAfterHit] 0x5a8950 (0x5a8a90).
 std::optional<bool> SpellCastWorks(const Battle& b, int32_t spell, int32_t side, StackRef target,
                                    const CombatContext& c, Random& rng) {
-    const std::optional<double> chance = CastWorkChance(b, spell, side, target, true, true, c);
-    if (!chance) return std::nullopt;
+    const std::optional<double> chance = CastWorkChance(b, spell, side, target, true, true, c, 1);
+    if (!chance) return H3_REFUSED;
     const int32_t v = Ftol(*chance * double(kChanceScale));
     return rng.Range(1, kPercentMax) <= v;
 }

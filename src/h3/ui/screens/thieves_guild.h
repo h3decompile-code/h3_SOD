@@ -22,6 +22,8 @@ public:
     };
     ThievesGuildWindow(ScreenWorld& world, int numGuilds);
     int WindowHandler(Message& msg) override;
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
     void SetupThievesGuild(int thievesGuilds);
 
     std::array<int, game::kPlayerCount> owners{};  // +0x60
@@ -48,6 +50,10 @@ int NumThievesGuilds(const ScreenWorld& world, int player);
 // ComputeDailyGold refuses. sortStats: descending, by swaps (the first of equal values keeps its place).
 bool CategoryStats(const ScreenWorld& world, int category, std::array<int32_t, game::kPlayerCount>& value,
                    std::array<int8_t, game::kPlayerCount>& index);
+// One player's value of getCategoryStats for category 0..8 (any index: m_players[i] unchecked, players outside 0..7
+// read from the overlaid record; their m_playerDisabled byte is the game's): -1 for a disabled player. nullopt: not
+// reproduced (a byte not held, a hero or town id the original turns into NULL or reads past the arrays).
+std::optional<int32_t> PlayerCategoryStat(const ScreenWorld& world, int category, int player);
 void SortStats(const ScreenWorld& world, std::array<int32_t, game::kPlayerCount>& value,
                std::array<int8_t, game::kPlayerCount>& index);
 

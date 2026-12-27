@@ -1,14 +1,18 @@
 #include "h3/ui/screens/thieves_guild.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
+#include "h3/map/game_memory.h"
+#include "h3/map/overlaid_player.h"
 #include "h3/map/player_record.h"
 #include "h3/adv/ai_equip.h"
 #include "h3/adv/economy.h"
 #include "h3/core/crt.h"
 #include "h3/game/hero_skills.h"
 #include "h3/game/town_data.h"
+#include "h3/mod/options.h"
 #include "h3/town/recruit.h"
 #include "h3/ui/screens/hero_screen.h"
 
@@ -30,18 +34,29 @@ constexpr int kFlagY[8][8] = {{1, 0, 0, 0, 0, 0, 0, 0}, {1, 1, 0, 0, 0, 0, 0, 0}
                               {1, 1, 1, 1, 0, 0, 0, 0}, {1, 1, 1, 1, 5, 0, 0, 0}, {1, 1, 1, 1, 5, 5, 0, 0},
                               {1, 1, 1, 1, 5, 5, 5, 0}, {1, 1, 1, 1, 5, 5, 5, 5}};
 
+// akCreatureTypeTraits[type].AI_value (+0x40) as the original reads it unchecked: the table's for 0..149, else the
+// exe-image row (game::CreatureRowI32: rows -8..-1 and past the table are static data); unknown memory refuses.
+int32_t CreatureAiValue(const ScreenWorld& w, int32_t type) {
+    const std::vector<game::CreatureInfo>& cr = *w.heroTables->creatures;
+    if (type >= 0 && size_t(type) < cr.size()) return cr[size_t(type)].aiValue;
+    const std::optional<int32_t> v = game::CreatureRowI32(*w.heroTables, type, game::kCreatureRowAiValue);
+    if (!v) w.Refuse(__LINE__);  // a row in writable or unmapped memory
+    return v.value_or(0);
+}
+
 // armyGroup::getAIValue (the sum wraps as the original's long).
 int32_t ArmyAiValue(const ScreenWorld& w, const int32_t* types, const int32_t* counts) {
     uint32_t v = 0;
     for (int i = 0; i < game::kArmySlotCount; ++i)
-        if (types[i] != -1) v += uint32_t((*w.heroTables->creatures)[size_t(types[i])].aiValue) * uint32_t(counts[i]);
-    return int32_t(v);
+        if (types[i] != -1) v += uint32_t(CreatureAiValue(w, types[i])) * uint32_t(counts[i]);
+    return mod::QcOverflowArmyValue(int32_t(v));  // a real call of the exe at every use (SoD_SP's QCoverflow)
 }
 
 // aiApproximateStrength GOG 0x427650 (hero): the army's AI value times hero::getCombatValueModifier (floats),
 // truncated.
 int32_t HeroStrength(const ScreenWorld& w, const game::HeroState& h) {
     const int32_t value = ArmyAiValue(w, h.armyTypes, h.armyCounts);
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (ArmyAiValue)
     return Ftol(double(float(value)) * double(adv::CombatValueModifier(h)));
 }
 
@@ -72,7 +87,10 @@ void Send(Window& win, int codeX, int codeY, int extra, const char* text = nullp
 }
 }  // namespace
 
-int32_t AiApproximateStrength(const ScreenWorld& w, const game::HeroState& h) { return HeroStrength(w, h); }
+int32_t AiApproximateStrength(const ScreenWorld& w, const game::HeroState& h) {
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (ArmyAiValue, through HeroStrength)
+    return HeroStrength(w, h);
+}
 
 int NumThievesGuilds(const ScreenWorld& w, int player) {
     int count = 0;
@@ -90,74 +108,131 @@ int NumThievesGuilds(const ScreenWorld& w, int player) {
     return count;
 }
 
-bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, game::kPlayerCount>& value, std::array<int8_t, game::kPlayerCount>& index) {
+namespace {
+// m_players[i] read unchecked: 0..7 from the model, other indices from the overlaid record (map::GameMemory; players 8
+// and 9 of a save's m_numPlayers 9 / 10 lie on m_towns' vector and hero 0, OORR-Q7-5). nullopt: a byte not held.
+std::optional<int32_t> RecordI32(const ScreenWorld& w, int i, uint32_t at) {
+    return map::GameMemory(*w.game).I32(map::GameMemory::PlayerOffset(i) + at);
+}
+std::optional<int32_t> HeroCountOf(const ScreenWorld& w, int i) {
+    if (!map::IsOverlaid(i)) return w.game->players[size_t(i)].heroCount;
+    const std::optional<int8_t> n = map::GameMemory(*w.game).I8(map::GameMemory::PlayerOffset(i) + map::player_field::kHeroCount);
+    if (!n) return std::nullopt;
+    return int32_t(*n);
+}
+std::optional<int32_t> AnyListHero(const ScreenWorld& w, int i, int k) {
+    if (!map::IsOverlaid(i)) return ListHero(w, i, k);
+    const std::optional<int32_t> id = RecordI32(w, i, map::player_field::kHeroes + 4 * uint32_t(k));
+    if (!id || *id < 0 || size_t(*id) >= w.game->heroes.size()) return std::nullopt;
+    return id;
+}
+std::optional<int32_t> AnyListTown(const ScreenWorld& w, int i, int k) {
+    if (!map::IsOverlaid(i)) return ListTown(w, i, k);
+    const std::optional<int8_t> id = map::AnyPlayerTownAt(*w.game, i, k);
+    if (!id || *id < 0 || size_t(*id) >= w.game->towns.size()) return std::nullopt;
+    return int32_t(*id);
+}
+}  // namespace
+
+std::optional<int32_t> PlayerCategoryStat(const ScreenWorld& w, int category, int i) {
     map::NewMapGame& g = *w.game;
-    for (int i = 0; i < int8_t(g.playerCount); ++i) {
+    // m_playerDisabled[i]: for 8 and 9 the date's day word (game+0x1f63e).
+    const std::optional<uint8_t> dead =
+        map::IsOverlaid(i) ? map::GameMemory(g).U8(map::game_offset::kPlayerDisabled + i) : std::optional<uint8_t>(g.isDead[size_t(i)]);
+    if (!dead) return std::nullopt;
+    if (*dead) return -1;
+    auto resource = [&](int k) -> std::optional<int32_t> {
+        if (!map::IsOverlaid(i)) return g.players[size_t(i)].resources[size_t(k)];
+        return RecordI32(w, i, map::player_field::kResources + 4 * uint32_t(k));
+    };
+    switch (category) {
+    case kCatTowns: {
+        int32_t total = 0;
+        for (const game::TownState& t : g.towns) total += t.owner == i;
+        return total;
+    }
+    case kCatHeroes: return HeroCountOf(w, i);
+    case kCatGold: return resource(kGold);
+    case kCatWoodOre: {
+        const std::optional<int32_t> ore = resource(kOre), wood = resource(kWood);
+        if (!ore || !wood) return std::nullopt;
+        return int32_t(uint32_t(*ore) + uint32_t(*wood));
+    }
+    case kCatRareResources: {
+        uint32_t total = 0;
+        for (int k : {kGems, kCrystal, kSulfur, kMercury}) {
+            const std::optional<int32_t> v = resource(k);
+            if (!v) return std::nullopt;
+            total += uint32_t(*v);
+        }
+        return int32_t(total);
+    }
+    case kCatObelisks: {
+        // Inlined here: getNumObelisks GOG 0x4baba0 ((1 << i), x86: i & 31, against the sign-extended flag byte, so
+        // players 8..31 count the bytes with bit 7 set).
+        int32_t found = 0;
+        for (uint8_t flags : g.visits.obelisks) found += (int32_t(int8_t(flags)) & int32_t(1u << (uint32_t(i) & 31))) != 0;
+        return found;
+    }
+    case kCatArtifacts: {
+        const std::optional<int32_t> n = HeroCountOf(w, i);
+        if (!n) return std::nullopt;
+        uint32_t total = 0;
+        for (int h = 0; h < *n; ++h) {
+            const std::optional<int32_t> id = AnyListHero(w, i, h);
+            if (!id) return std::nullopt;
+            const game::HeroState& hero = HeroAt(w, *id);
+            total += uint32_t(game::BackpackArtifactCount(hero, true) + game::EquippedArtifactCount(hero, true));
+        }
+        return int32_t(total);
+    }
+    case kCatStrength: {
+        const std::optional<int32_t> n = HeroCountOf(w, i);
+        const std::optional<int8_t> towns =
+            map::IsOverlaid(i) ? map::AnyPlayerTownCount(g, i) : std::optional<int8_t>(g.players[size_t(i)].townCount);
+        if (!n) return std::nullopt;
+        uint32_t strength = 0;
+        for (int h = 0; h < *n; ++h) {
+            const std::optional<int32_t> id = AnyListHero(w, i, h);
+            if (!id) return std::nullopt;
+            strength += uint32_t(HeroStrength(w, HeroAt(w, *id)));
+        }
+        if (!towns) return std::nullopt;
+        for (int t = 0; t < *towns; ++t) {
+            const std::optional<int32_t> id = AnyListTown(w, i, t);
+            if (!id) return std::nullopt;
+            game::TownState& town = g.towns[size_t(*id)];
+            const std::optional<town::ArmyRef> army = town::TownArmy(g, town);
+            if (!army) return std::nullopt;
+            bool guarded = town.visitingHero >= 0;
+            // Inlined here: town::hasGarrison GOG 0x5bdfe0
+            for (int k = 0; k < game::kArmySlotCount && !guarded; ++k) guarded = army->types[k] != -1;
+            // Inlined here: aiApproximateStrength GOG 0x427690 (no hero: the town army's AI value, ArmyAiValue)
+            if (guarded) strength += uint32_t(ArmyAiValue(w, army->types, army->counts));
+        }
+        return int32_t(strength);
+    }
+    case kCatIncome: {
+        adv::EconomyContext ec = adv::EconomyOf(g, w.heroTables->specialties);
+        return adv::ComputeDailyGold(i, true, ec);
+    }
+    }
+    return std::nullopt;  // no case: the value stays what the caller's array held
+}
+
+bool CategoryStats(const ScreenWorld& w, int category, std::array<int32_t, game::kPlayerCount>& value, std::array<int8_t, game::kPlayerCount>& index) {
+    const int count = int8_t(w.game->playerCount);
+    // More than 8 players write past the window's arrays of 8 (its frame): not reproduced.
+    if (count > game::kPlayerCount) return false;
+    for (int i = 0; i < count; ++i) {
         index[size_t(i)] = int8_t(i);
-        if (g.isDead[size_t(i)]) {
-            value[size_t(i)] = -1;
+        if (category < kCatTowns || category > kCatIncome) {
+            if (w.game->isDead[size_t(i)]) value[size_t(i)] = -1;
             continue;
         }
-        const map::PlayerState& p = g.players[size_t(i)];
-        switch (category) {
-        case kCatTowns: {
-            int32_t total = 0;
-            for (const game::TownState& t : g.towns) total += t.owner == i;
-            value[size_t(i)] = total;
-            break;
-        }
-        case kCatHeroes: value[size_t(i)] = p.heroCount; break;
-        case kCatGold: value[size_t(i)] = p.resources[kGold]; break;
-        case kCatWoodOre: value[size_t(i)] = int32_t(uint32_t(p.resources[kOre]) + uint32_t(p.resources[kWood])); break;
-        case kCatRareResources:
-            value[size_t(i)] = int32_t(uint32_t(p.resources[kGems]) + uint32_t(p.resources[kCrystal]) + uint32_t(p.resources[kSulfur]) +
-                                       uint32_t(p.resources[kMercury]));
-            break;
-        case kCatObelisks: {
-            int32_t found = 0;
-            for (uint8_t flags : g.visits.obelisks) found += (flags & (1 << i)) != 0;
-            value[size_t(i)] = found;
-            break;
-        }
-        case kCatArtifacts: {
-            uint32_t total = 0;
-            for (int h = 0; h < p.heroCount; ++h) {
-                const std::optional<int32_t> id = ListHero(w, i, h);
-                if (!id) return false;
-                const game::HeroState& hero = HeroAt(w, *id);
-                total += uint32_t(game::BackpackArtifactCount(hero, true) + game::EquippedArtifactCount(hero, true));
-            }
-            value[size_t(i)] = int32_t(total);
-            break;
-        }
-        case kCatStrength: {
-            uint32_t strength = 0;
-            for (int h = 0; h < p.heroCount; ++h) {
-                const std::optional<int32_t> id = ListHero(w, i, h);
-                if (!id) return false;
-                strength += uint32_t(HeroStrength(w, HeroAt(w, *id)));
-            }
-            for (int t = 0; t < p.townCount; ++t) {
-                const std::optional<int32_t> id = ListTown(w, i, t);
-                if (!id) return false;
-                game::TownState& town = g.towns[size_t(*id)];
-                const std::optional<town::ArmyRef> army = town::TownArmy(g, town);
-                if (!army) return false;
-                bool guarded = town.visitingHero >= 0;
-                for (int k = 0; k < game::kArmySlotCount && !guarded; ++k) guarded = army->types[k] != -1;
-                if (guarded) strength += uint32_t(ArmyAiValue(w, army->types, army->counts));
-            }
-            value[size_t(i)] = int32_t(strength);
-            break;
-        }
-        case kCatIncome: {
-            adv::EconomyContext ec = adv::EconomyOf(g, w.heroTables->specialties);
-            const std::optional<int32_t> gold = adv::ComputeDailyGold(i, true, ec);
-            if (!gold) return false;
-            value[size_t(i)] = *gold;
-            break;
-        }
-        }
+        const std::optional<int32_t> v = PlayerCategoryStat(w, category, i);
+        if (!v) return false;
+        value[size_t(i)] = *v;
     }
     return true;
 }
@@ -172,26 +247,38 @@ void SortStats(const ScreenWorld& w, std::array<int32_t, game::kPlayerCount>& va
             }
 }
 
+// TThievesGuildWindow::TThievesGuildWindow GOG 0x5c8190
 ThievesGuildWindow::ThievesGuildWindow(ScreenWorld& w, int numGuilds) : AdvPopup(w, 0, 0, 800, 600, 2) {
+    mouseOutside = true;
     Ui& u = *w.ui;
-    BitmapBorder* back = Own(std::make_unique<BitmapBorder>(u, 0, 0, 800, 600, 0, "TPRank.pcx", 0x800));
+    const bool hd = u.HdScreens();
+    if (hd) {  // HD_SOD 0x01044cd0..0x01044e20: type 0x1e, off the centre
+        fullScreen = true;
+        x = Layout().GuildX(), y = Layout().GuildY();
+        hdLook = kHdPopup;
+    }
+    BitmapBorder* back =
+        Own(std::make_unique<BitmapBorder>(u, 0, 0, 800, 600, 0, u.HdPicture("TPRank.pcx", "hd_tpran.pcx"), kPictureBorder));
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (w.localPlayer, host-supplied).
     back->SetPlayerColors(w.localPlayer);
     for (int k = 0; k < 7; ++k)
         Own(std::make_unique<IconWidget>(u, 317 + 66 * k, 7, 66, 540, kStrip0 + k, "PRStrips.def", k, 0, false, 0,
                                          IconWidget::kPlain));
     for (int k = 0; k < game::kPlayerCount; ++k)
-        Own(std::make_unique<BitmapBorder>(u, 253 + 66 * k, 334, 62, 109, kFlag0 + k, "PRRed.pcx", 0x800));
+        Own(std::make_unique<BitmapBorder>(u, 253 + 66 * k, 334, 62, 109, kFlag0 + k, "PRRed.pcx", kPictureBorder));
     for (int k = 0; k < game::kPlayerCount; ++k)
-        Own(std::make_unique<TextWidget>(u, 253 + 66 * k, 12, 62, 30, nullptr, "bigfont.fnt", 7, kHeading0 + k, 1, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 253 + 66 * k, 12, 62, 30, nullptr, "bigfont.fnt", 7, kHeading0 + k, 1, 0, kTextKind));
     static const int kRowY[9] = {42, 74, 106, 138, 170, 202, 234, 266, 299};
     for (int k = 0; k < 9; ++k)
-        Own(std::make_unique<TextWidget>(u, 26, kRowY[k], 224, 30, nullptr, "medfont.fnt", 7, 604 + k, 1, 0, 8));
+        Own(std::make_unique<TextWidget>(u, 26, kRowY[k], 224, 30, nullptr, "medfont.fnt", 7, 604 + k, 1, 0, kTextKind));
     static const int kLowY[3] = {392, 450, 500};
     for (int k = 0; k < 3; ++k)
-        Own(std::make_unique<TextWidget>(u, 26, kLowY[k], 224, 30, nullptr, "medfont.fnt", 7, 620 + k, 1, 0, 8));
-    Own(std::make_unique<BitmapBorder>(u, 9, 556, 734, 18, kStatusBorder, "TStatBar.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 9, 556, 734, 18, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, 8));
-    Button* exit = Own(std::make_unique<Button>(u, 747, 556, 48, 40, kExit, "TPMage1.def", 0, 1, true, 28, 2));
+        Own(std::make_unique<TextWidget>(u, 26, kLowY[k], 224, 30, nullptr, "medfont.fnt", 7, 620 + k, 1, 0, kTextKind));
+    const int statusX = hd ? HdStatusLine::kX : 9, statusY = hd ? HdStatusLine::kY : 556;
+    Own(std::make_unique<BitmapBorder>(u, statusX, statusY, 734, 18, kStatusBorder, u.HdPicture("TStatBar.pcx", "hd_tstat.pcx"),
+                                       kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, statusX, statusY, 734, 18, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, kTextKind));
+    Button* exit = Own(std::make_unique<Button>(u, 747, 556, 48, 40, kExit, "TPMage1.def", 0, 1, true, 28, kButtonStyle));
     exit->SetHotkey(1);
     for (Widget* wd : widgets) AddWidget(wd, -1);
     SetWinText(w, *this, 14);
@@ -203,6 +290,7 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
     Ui& u = *w.ui;
     map::NewMapGame& g = *w.game;
     const game::GameTexts& tx = w.db->texts;
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (w.localPlayer, host-supplied).
     const int gamePos = w.localPlayer;
     if (thievesGuilds == -1) thievesGuilds = NumThievesGuilds(w, gamePos);
     int numCategories;
@@ -282,14 +370,16 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
             if (bestHero != -1) {
                 heroOf[size_t(column)] = HeroAt(w, bestHero).id;
                 // A hero record whose id is -1: getHero(-1) is NULL and its portrait read faults (GOG 0x5de0f9).
-                if (heroOf[size_t(column)] < 0) {
+                // An id past the heroes array (156.., a hacked save) reads past the game's hero records: the
+                // portrait index there is heap or unmapped (QR-1 verdicts, re/notes/q7-asm-qr.md), refused.
+                if (heroOf[size_t(column)] < 0 || size_t(heroOf[size_t(column)]) >= g.heroes.size()) {
                     w.Refuse(__LINE__);
                     return;
                 }
                 const game::HeroState& portrait = HeroAt(w, heroOf[size_t(column)]);
                 AddWidget(Own(std::make_unique<BitmapBorder>(
                               u, 66 * column + 0x104, 0x168, 0x30, 0x20, kHero0 + column,
-                              w.Portrait(portrait.picture, false), 0x800)),
+                              w.Portrait(portrait.picture, false), kPictureBorder)),
                           -1);
             }
             if (thievesGuilds >= 2) {
@@ -297,7 +387,7 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
                     const game::HeroState& h = HeroAt(w, bestHero);
                     AddWidget(Own(std::make_unique<TextWidget>(u, 66 * column + 0x102, 0x18c, 0x35, 0x2c,
                                                                w.General(kTextPrimaryAbbreviations), "tiny.fnt", 1,
-                                                               -1, 0, 0, 8)),
+                                                               -1, 0, 0, kTextKind)),
                               -1);
                     static const int kSkillY[4] = {0x18c, 0x197, 0x1a2, 0x1ad};
                     static const int kSkillId[4] = {kRankA0, kRankB0, kRankC0, 30};
@@ -305,7 +395,7 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
                         w.G(std::to_string(PrimarySkill(h, s)));
                         AddWidget(Own(std::make_unique<TextWidget>(u, 66 * column + 0x102, kSkillY[s], 0x35, 0x14,
                                                                    w.gText.c_str(), "tiny.fnt", 1, column + kSkillId[s],
-                                                                   2, 0, 8)),
+                                                                   2, 0, kTextKind)),
                                   -1);
                     }
                 }
@@ -316,16 +406,17 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
                     }
                     w.G(ArrayText(tx, kArrayPersonality, p.aiType));
                     AddWidget(Own(std::make_unique<TextWidget>(u, 66 * column + 0xfb, 0x1c4, 0x42, 0x14, w.gText.c_str(),
-                                                               "smalfont.fnt", 1, -1, 1, 0, 8)),
+                                                               "smalfont.fnt", 1, -1, 1, 0, kTextKind)),
                               -1);
                     if (thievesGuilds >= 4) {
                         int bestCreature = -1, bestValue = 0;
-                        const auto& cr = *w.heroTables->creatures;
                         auto scan = [&](const int32_t* types, const int32_t* counts) {
                             for (int slot = 0; slot < 7; ++slot) {
-                                if (types[slot] != -1 && counts[slot] > 0 && cr[size_t(types[slot])].aiValue > bestValue) {
+                                if (types[slot] == -1 || counts[slot] <= 0) continue;
+                                const int32_t value = CreatureAiValue(w, types[slot]);  // the exe row past the table
+                                if (value > bestValue) {
                                     bestCreature = types[slot];
-                                    bestValue = cr[size_t(types[slot])].aiValue;
+                                    bestValue = value;
                                     std::copy(types, types + game::kArmySlotCount, creatureArmy[size_t(column)].begin());
                                     std::copy(counts, counts + game::kArmySlotCount, creatureArmy[size_t(column)].begin() + game::kArmySlotCount);
                                     creatureSlot[size_t(column)] = slot;
@@ -358,6 +449,12 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
                             const game::HeroState& h = HeroAt(w, *id);
                             scan(h.armyTypes, h.armyCounts);
                         }
+                        // A best creature outside the table draws TwCrPort.def frame type+2 past its 151 frames: the
+                        // original reads heap memory there (re/notes/q7-gameflow-bt.md, block 0x5c9858).
+                        if (bestCreature != -1 && (bestCreature < 0 || size_t(bestCreature) >= w.heroTables->creatures->size())) {
+                            w.Refuse(__LINE__);
+                            return;
+                        }
                         if (bestCreature != -1)
                             AddWidget(Own(std::make_unique<IconWidget>(u, 66 * column + 0xff, 0x1de, 0x3a, 0x40,
                                                                        kCreature0 + column, "twcrport.def",
@@ -370,7 +467,7 @@ void ThievesGuildWindow::SetupThievesGuild(int thievesGuilds) {
         }
         ++playerIndex;
     }
-    bank = std::make_unique<ResourceDisplay>(w, this, true);
+    bank = std::make_unique<ResourceDisplay>(w, this, true, ResourceDisplay::HdBar::kNone);
     bank->Update(false, false);
 }
 
@@ -394,7 +491,7 @@ void ThievesGuildWindow::SetRolloverText(int codeY) {
     world.G(text);
     Send(*this, kCmdSetText, kStatusText, 0, world.gText.c_str());
     DrawWindow(false, kStatusBorder, kStatusText);
-    ui.wm->UpdateScreen(x + 8, y + 0x22c, 0x2e0, 0x12);
+    ui.wm->UpdateScreen(x + 8, y + (ui.HdScreens() ? HdStatusLine::kY : 0x22c), 0x2e0, 0x12);
 }
 
 int ThievesGuildWindow::WindowHandler(Message& msg) {
@@ -439,9 +536,17 @@ int ThievesGuildWindow::WindowHandler(Message& msg) {
 }
 
 void RunThievesGuild(ScreenWorld& world, int numGuilds) {
+    const ScreenWorld::OwnRefusals own(world);
     ThievesGuildWindow window(world, numGuilds);
     if (world.refused) return;
     window.DoModal(false);
 }
+
+// HD's window stands in the map's middle and takes the mouse of the whole screen.
+Window::Whose ThievesGuildWindow::OriginalPlace(int& px, int& py) const {
+    px = std::clamp(px - x, 0, width - 1), py = std::clamp(py - y, 0, height - 1);
+    return Whose::kMoved;
+}
+void ThievesGuildWindow::PlaceHere(int& px, int& py) const { px += x, py += y; }
 
 }  // namespace h3::ui::screens

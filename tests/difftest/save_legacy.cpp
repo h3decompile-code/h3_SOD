@@ -531,31 +531,38 @@ void Records(Out& o, const SaveGameState& s) {
 
 }  // namespace
 
+LegacyCampaignHack& LegacyHack() {
+    static LegacyCampaignHack h;
+    return h;
+}
+
 // The fixed legacy campaign record (SCampaign::load below version 28, 0x66a9 bytes) made from the campaign block: the
 // campaign number taken modulo 7 and at most 4 scenarios (the scenario index table holds 7 x 4), the crossover pools'
 // first 8 heroes in the old 0x462-byte layout (their first 18 worn artifacts; the 19th slot the loader reads is the
-// first backpack entry), the assigned heroes as bytes; the other old fields zero.
+// first backpack entry), the assigned heroes as bytes; the other old fields zero. LegacyHack() changes the next ones.
 std::vector<uint8_t> LegacyCampaignRecord(const CampaignInfo& c) {
+    const LegacyCampaignHack& hack = LegacyHack();
     std::vector<uint8_t> b(0x66a9, 0);
     auto put32 = [&](size_t at, int32_t v) { std::memcpy(&b[at], &v, 4); };
     auto put16 = [&](size_t at, int32_t v) {
         const int16_t w = int16_t(v);
         std::memcpy(&b[at], &w, 2);
     };
-    const int32_t campaign = ((c.bigCampaignIndex % 7) + 7) % 7;
+    const int32_t campaign = hack.rawCampaignSet ? hack.rawCampaign : ((c.bigCampaignIndex % 7) + 7) % 7;
     b[0] = c.mapIndex;
     b[1] = uint8_t(campaign);
     b[2] = c.cheater;
     b[3] = c.avgScoreAbove350;
-    const size_t n = std::min<size_t>(c.scenarios.size(), 4);
+    const size_t n = hack.scenarios >= 0 ? size_t(hack.scenarios) : std::min<size_t>(c.scenarios.size(), 4);
     put32(5, int32_t(n));
     const std::string name = c.text.substr(0, 60);
     std::memcpy(&b[9], name.c_str(), name.size());
-    for (size_t i = 0; i < n; ++i) {
-        const size_t at = size_t(campaign) * 32 + i;
-        b[0x6e + at] = c.scenarios[i].b00;
-        put16(0x16e + 2 * at, c.scenarios[i].i04);
-        put16(0x36e + 2 * at, c.scenarios[i].i08);
+    for (size_t i = 0; i < n && i < c.scenarios.size(); ++i) {
+        const int64_t at = int64_t(campaign) * 32 + int64_t(i);
+        if (at < -0x6e || 0x36e + 2 * at + 2 > int64_t(b.size())) continue;  // (the reader refuses those)
+        b[size_t(0x6e + at)] = c.scenarios[i].b00;
+        put16(size_t(0x16e + 2 * at), c.scenarios[i].i04);
+        put16(size_t(0x36e + 2 * at), c.scenarios[i].i08);
     }
     std::memcpy(&b[0x56e], c.b24.data(), 8);
     put32(0x576, c.i10);
@@ -600,6 +607,18 @@ std::vector<uint8_t> LegacyCampaignRecord(const CampaignInfo& c) {
         }
     }
     for (size_t i = 0; i < 8 && i < c.i6c.size(); ++i) b[0x66a1 + i] = uint8_t(c.i6c[i]);
+    if (hack.scrollSet && b[0x669f] > 0) {  // SP-24: misc slot 1 (9) of the first pool's first hero
+        constexpr size_t kMisc1 = 0x207f + 0x129 + 8 * 9;
+        constexpr int32_t kSpellScroll = 1;
+        const auto put = [&](size_t at, int32_t v) { for (int i = 0; i < 4; ++i) b[at + size_t(i)] = uint8_t(uint32_t(v) >> (8 * i)); };
+        put(kMisc1, kSpellScroll);
+        put(kMisc1 + 4, hack.scrollSpell);
+    }
+    if (hack.longName > 0 && b[0x669f] > 0) {  // the first pool's first hero: letters, then a NUL
+        const size_t o = 0x207f + 0x1f;
+        for (int32_t k = 0; k < hack.longName && o + size_t(k) + 1 < b.size(); ++k) b[o + size_t(k)] = uint8_t('a' + k % 26);
+        if (o + size_t(hack.longName) < b.size()) b[o + size_t(hack.longName)] = 0;
+    }
     return b;
 }
 

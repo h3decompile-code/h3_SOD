@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "h3/adv/ai_ids.h"
+#include "h3/adv/adv_step.h"
 #include "h3/adv/ai_turn.h"
 #include "h3/adv/garrison.h"
 #include "h3/adv/hero_magic.h"
@@ -15,6 +16,7 @@
 #include "h3/combat/auto_combat.h"
 #include "h3/game/town_build.h"
 #include "h3/mod/options.h"
+#include "h3/mod/sodsp_fusion.h"
 
 namespace h3::adv {
 
@@ -92,7 +94,7 @@ struct Map {
             bad = true;
             return false;
         }
-        return (*sw.types)[size_t(type)].cannotEnter != 0;
+        return mod::BlocksLanding(type, (*sw.types)[size_t(type)].cannotEnter) != 0;
     }
 };
 
@@ -270,6 +272,8 @@ map::PlayerState* CurrentPlayer(MoveWorld& w) {
 }  // namespace
 
 int AiMarkDangerZones(MoveWorld& w, int hero, std::vector<int32_t>& dangerZones) {
+    // not ported: checkDoMain GOG 0x5242d0 - the UI pump of the inlined markDangerZones (window messages, sound
+    // polling), no game state
     map::NewMapGame& g = *w.dest->game;
     if (hero < 0 || size_t(hero) >= g.heroes.size()) return kNotReproduced;
     const HeroState& h = g.heroes[size_t(hero)];
@@ -321,6 +325,8 @@ int AiMarkDangerZones(MoveWorld& w, int hero, std::vector<int32_t>& dangerZones)
 
 std::optional<int32_t> NetValueOfLocation(MoveWorld& w, const HeroState& h, HeroDestination& destination,
                                           const std::vector<int32_t>& strategicMap, PathCell* pathCell) {
+    // Inlined here: advManager::getCell GOG 0x412bd0 (Map::AdvCell)
+    // Inlined here: getMapExtra GOG 0x4f79b0 (Map::Vision)
     Map m{*w.dest->sw};
     uint32_t point = destination.point;
     const map::MapCell* cell = m.AdvCell(point);
@@ -365,6 +371,13 @@ std::optional<int32_t> NetValueOfLocation(MoveWorld& w, const HeroState& h, Hero
 
 std::optional<int32_t> AiChooseDestination(MoveWorld& w, int hero, int32_t maxDistance, HeroDestination& bestPoint,
                                            int32_t& bestRawValue, bool allowSpells, bool exploreMode) {
+    // Inlined here: NewfullMap::zCell GOG 0x408770 and game::getCell GOG 0x42ed80 (the map cell, also UnblockLith's)
+    // Inlined here: type_obscuring_object::getLocation GOG 0x42ec70 (the record's own point)
+    // Inlined here: type_point::type_point GOG 0x4192b0 (MakePoint), type_point::operator== GOG 0x42ec20
+    // Inlined here: searchArray::getCell GOG 0x42ecc0 (the search record of a point)
+    // Inlined here: game::getTown GOG 0x42ba30 (TownAt), type_point::isValid GOG 0x4b1330
+    // Inlined here: advManager::getCell GOG 0x412bd0 (Map::AdvCell)
+    // Inlined here: getMapExtra GOG 0x4f79b0 (Map::Vision)
     map::NewMapGame& g = *w.dest->game;
     if (hero < 0 || size_t(hero) >= g.heroes.size()) return std::nullopt;
     HeroState& h = g.heroes[size_t(hero)];
@@ -401,6 +414,8 @@ std::optional<int32_t> AiChooseDestination(MoveWorld& w, int hero, int32_t maxDi
         local.x1 = x + 6 < m.W() ? x + 6 : m.W();
         local.y1 = y + 6 < m.H() ? y + 6 : m.H();
         SearchFlags flags;
+        // host: animateBottomView - TAdventureMapWindow::animateBottomView GOG 0x402b90 (0) (the inlined markStrategicMap)
+        if (w.dest->animateBottomView) w.dest->animateBottomView();
         const int seeded = SeedPosition(local, sw, hero, pt.point, MakePoint(-1, -1, -1), 500,
                                         uint8_t(cell->terrain == kWaterTerrain), 1, 59999, 0, flags);
         if (seeded != 0) {
@@ -478,6 +493,8 @@ std::optional<int32_t> AiChooseDestination(MoveWorld& w, int hero, int32_t maxDi
         } else if (*candidateRaw < 0) {
             isNearby = 0;
         }
+        // host: animateBottomView - TAdventureMapWindow::animateBottomView GOG 0x402b90 (0) for each candidate
+        if (w.dest->animateBottomView) w.dest->animateBottomView();
         if (point.value == 0 && value <= rawValue) continue;
         if (!point.isCritical && ((bestPoint.value == 0 && point.value == 0) || (bestPoint.value > 0 && point.value > 0))) {
             if (!bestPoint.isNearby) {
@@ -615,6 +632,7 @@ std::optional<bool> CellIsTrigger(const map::NewMapGame& g, const map::MapCell& 
 
 
 int AiBuildShip(MoveWorld& w, int hero, int32_t x, int32_t y, int32_t z) {
+    // Inlined here: hero::belongsToHuman GOG 0x4d9050 (owner >= 0 and the owner's human flag)
     map::NewMapGame& g = *w.dest->game;
     const HeroState* h = HeroAt(g, hero);
     if (!h || h->owner >= map::kPlayerCount) return kNotReproduced;
@@ -816,6 +834,20 @@ int AttemptStep(MoveWorld& w, int hero, const PathCell& pc, bool standEnd, bool 
     HeroState* hp = HeroAt(g, hero);
     if (!hp) return kNotReproduced;
     HeroState& h = *hp;
+    // considerHidingMouse (inlined, GOG 0x42fc5f..0x42fcaa): a visible pointer is hidden, under a complete draw, when
+    // the step is shown (getMoveShowIt with the cell's direction).
+    if (w.pointerVisible && w.pointerVisible()) {
+        if (!w.context) return kNotReproduced;
+        const std::optional<bool> shown = GetMoveShowIt(*w.context, h, int32_t((pc.flags >> 12) & 0xf));
+        if (!shown) return kNotReproduced;
+        if (*shown) {
+            int32_t& draw = w.context->adv->completeDrawEnabled;
+            const int32_t saved = draw;
+            draw = 1;
+            if (w.hidePointer) w.hidePointer();
+            draw = saved;
+        }
+    }
     Map m{*w.dest->sw};
     uint32_t trigger = pc.pos;
     map::MapCell* cell = m.Cell(trigger);
@@ -881,6 +913,9 @@ int AttemptStep(MoveWorld& w, int hero, const PathCell& pc, bool standEnd, bool 
 }
 
 int AiAttemptMove(MoveWorld& w, int hero, HeroDestination& bestPoint, int32_t& bestRawValue, bool exploreMode) {
+    // Inlined here: NewfullMap::zCell GOG 0x408770 (the start-at-trigger cell)
+    // Inlined here: type_point::type_point GOG 0x4192b0 (HeroPoint / MakePoint)
+    // Inlined here: game::getTown GOG 0x42ba30 (CheckGatePurchase's TownAt)
     map::NewMapGame& g = *w.dest->game;
     HeroState* hp = HeroAt(g, hero);
     const int32_t current = w.dest->sw->currentPlayer;
@@ -978,6 +1013,7 @@ int AiAttemptMove(MoveWorld& w, int hero, HeroDestination& bestPoint, int32_t& b
 }
 
 int AiMoveHeroToDestination(MoveWorld& w, int hero, bool isLastHero, bool& exploreMode) {
+    // Inlined here: getMapExtra GOG 0x4f79b0 (the vision bits of a cell)
     map::NewMapGame& g = *w.dest->game;
     HeroState* hp = HeroAt(g, hero);
     map::PlayerState* cur = CurrentPlayer(w);
@@ -987,7 +1023,13 @@ int AiMoveHeroToDestination(MoveWorld& w, int hero, bool isLastHero, bool& explo
     int32_t maximumDistance = 32000;
     if (h.destX < 0) h.unk43 = 0;
     HeroDestination destination;
-    destination.point = 0x3ff;  // x -1; the rest of the original's record is not read before it is chosen
+    // `OR word [EBP-0x28]` with the x field (x -1): y and z are the previous inner moveHero's (MoveWorld::lastDestinationPoint).
+    destination.point = w.lastDestinationPoint | kPointXMask;
+    struct KeepSlot {  // the slot as this call leaves it, on every return
+        uint32_t& to;
+        const HeroDestination& d;
+        ~KeepSlot() { to = d.point; }
+    } keepSlot{w.lastDestinationPoint, destination};
     destination.isNearby = 0;
     int32_t rawValue = 0;
     int32_t maxDistance = 1000;
@@ -1030,6 +1072,7 @@ int AiMoveHeroToDestination(MoveWorld& w, int hero, bool isLastHero, bool& explo
     w.aiHeroMoveActive = 1;
     if (AiAttemptMove(w, hero, destination, rawValue, exploreMode) != 0) return kNotReproduced;
     if (unvisited && exploreMode && (m.Vision(original) & bit)) {
+        // Inlined here: type_AI_player::resetMagusHutValue GOG 0x429ab0 (g_aiPlayers[g_netLocalGamePos])
         const int32_t local = w.dest->events->localPlayer;
         if (m.bad || !w.ai || local < 0 || local >= map::kPlayerCount) return kNotReproduced;
         AiPlayerState& ai = (*w.ai)[size_t(local)];
@@ -1052,10 +1095,15 @@ int AiMoveHeroToDestination(MoveWorld& w, int hero, bool isLastHero, bool& explo
 }
 
 int AiMoveHero(MoveWorld& w, int hero, std::vector<int32_t>& dangerZones, bool isLastHero, bool& exploreMode) {
+    // Inlined here: NewfullMap::zCell GOG 0x408770 and game::getCell GOG 0x42ed80 (markShipyards / clearShipyards:
+    // MarkShipyards, FlagShipyardCells)
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (ArmyAiValue)
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army)
     map::NewMapGame& g = *w.dest->game;
     HeroState* hp = HeroAt(g, hero);
     if (!hp) return kNotReproduced;
     HeroState& h = *hp;
+    const bool pointerWasVisible = w.pointerVisible && w.pointerVisible();  // mouseManager::isVis, first
     const int32_t owner = h.owner;  // the player's record is taken here
     {
         const int32_t town = TownIdAt(g, h.x, h.y, h.z);
@@ -1065,15 +1113,17 @@ int AiMoveHero(MoveWorld& w, int hero, std::vector<int32_t>& dangerZones, bool i
         h.movement = 0;
         return 0;
     }
-    if (w.gameOver) return 0;
+    if (w.GameOver()) return 0;
     w.aiHeroMoveActive = 0;
+    // host: animateBottomView - TAdventureMapWindow::animateBottomView GOG 0x402b90 (0)
+    if (w.dest->animateBottomView) w.dest->animateBottomView();
     if (h.movement > 0) {
         if (w.context) {  // g_completeDrawEnabled: no blackout (and no network play) and the hero seen by the local team
             int32_t draw = 0;
             if (!w.context->adv->blackoutComputer) {
                 const std::optional<bool> seen = SeenAround(*w.context, h.x, h.y, h.z);
                 if (!seen) return kNotReproduced;
-                draw = *seen ? 1 : 0;
+                draw = *seen ? ShownAt(*w.context, h.x, h.y, h.z) : 0;
             }
             w.context->adv->completeDrawEnabled = draw;
         }
@@ -1129,6 +1179,15 @@ int AiMoveHero(MoveWorld& w, int hero, std::vector<int32_t>& dangerZones, bool i
                 }
             }
         }
+    }
+    // restoreMouse (inlined, GOG 0x526770..0x5267a1): a pointer visible at the start and hidden now is shown again
+    // under a complete draw (the patrol's and the game over's early returns skip it, as in the original).
+    if (pointerWasVisible && !w.pointerVisible()) {
+        int32_t* draw = w.context ? &w.context->adv->completeDrawEnabled : nullptr;
+        const int32_t saved = draw ? *draw : 0;
+        if (draw) *draw = 1;
+        if (w.showPointer) w.showPointer();
+        if (draw) *draw = saved;
     }
     return 0;
 }
@@ -1218,24 +1277,56 @@ int MoveAllHeroes(MoveWorld& w, int32_t player, std::vector<int32_t>& dangerZone
         if (repeats >= 1000) return Refuse(w, "a hero that never moves (the original loops)");
         if (AiMoveHero(w, hero, dangerZones, isLastHero != 0, exploreMode) != 0) return kNotReproduced;
         if (moves) ++*moves;
-        if (w.gameOver) break;
+        if (w.GameOver()) break;
     }
     return Call(w.host->demobilize, false, true);
 }
 
 }  // namespace
 
+namespace {
+int DoAiTurn(MoveWorld& w, int32_t player, AiTurnSteps& steps, int* moves);
+}  // namespace
+
 int DoAi(MoveWorld& w, int32_t player, AiTurnSteps& steps, int* moves) {
+    // covers: armyGroup::getCreatureTotal GOG 0x44ada0 via DoAiTurn -> MoveAllHeroes -> AiMoveHero -> CreatureTotal
+    const int r = DoAiTurn(w, player, steps, moves);
+    if (r == kNotReproduced) return r;
+    // Inlined here: game::checkHeroConsistency (a debug check with no effect in the retail build)
+    // host: turnEndPointer - mouseManager::showPointer GOG 0x50d5b0 (1) at doAI's end (ADV-F44)
+    if (w.turnEndPointer) w.turnEndPointer();
+    return r;
+}
+
+namespace {
+int DoAiTurn(MoveWorld& w, int32_t player, AiTurnSteps& steps, int* moves) {
+    // steps.startTurn / turnVars / endTurn are the host's (play/ai_turn.cpp binds them to AiStartTurn, getTurnAIVars,
+    // AiEndTurn):
+    // host: steps.startTurn — type_AI_player::startTurn GOG 0x4297c0
+    // host: steps.turnVars — philAI::getTurnAIVars GOG 0x527960
+    // host: steps.endTurn — type_AI_player::endTurn GOG 0x428dd0
+    // GOG's doAI also calls
+
+    // host: steps.bottomView - advManager::updBottomView GOG 0x415de0
+    // host: steps.turnVars - philAI::getTurnAIVars GOG 0x527960
+    // Inlined here: game::getTown GOG 0x42ba30 and game::getHero GOG 0x4317d0 (DetermineHeroToMove's TownAt / HeroAt)
     // steps.startTurn / turnVars / endTurn are the host's type_AI_player::startTurn GOG 0x4297c0, getTurnAIVars and
     // type_AI_player::endTurn GOG 0x428dd0 (play/ai_turn.cpp binds them). GOG's doAI also calls
     // town::removeGarrisonHero GOG 0x5be390 itself (determineHeroToMove's garrison arm, inlined there): MoveAllHeroes'
     // DetermineHeroToMove does it.
-    if (w.gameOver || (w.limitPlayer && player != w.limitPlayer)) return 0;
+    // pollSound (the host's), then updBottomView(0, 1, 1) whatever follows (parity P2 finding F16).
+    if (steps.pollSound) steps.pollSound();
+    if (steps.bottomView) steps.bottomView();
+    if (w.GameOver() || (w.limitPlayer && player != w.limitPlayer)) return 0;
     map::NewMapGame& g = *w.dest->game;
     const SearchWorld& sw = *w.dest->sw;
     std::vector<int32_t> dangerZones(size_t(g.map.map.body.underground + 1) * size_t(sw.mapWidth) *
                                      size_t(sw.mapHeight));
     w.dangerUninitialized = true;  // new long[]: not cleared until a hero other than the current one moves
+    if (w.uninitializedDanger) {   // ADV-F43: the block's old bytes from the host
+        if (!w.uninitializedDanger(dangerZones)) return Refuse(w, "the danger map");
+        w.dangerUninitialized = false;
+    }
     if (Call(steps.startTurn) != 0 || Call(steps.turnVars) != 0) return kNotReproduced;
     w.hourGlass = 0;  // getTurnAIVars clears g_curHourGlassPhase (and g_sandAnim, not modelled)
     const map::PlayerState* cur = CurrentPlayer(w);
@@ -1245,5 +1336,6 @@ int DoAi(MoveWorld& w, int32_t player, AiTurnSteps& steps, int* moves) {
     if (Call(steps.endTurn) != 0) return kNotReproduced;
     return MoveAllHeroes(w, player, dangerZones, moves);
 }
+}  // namespace
 
 }  // namespace h3::adv

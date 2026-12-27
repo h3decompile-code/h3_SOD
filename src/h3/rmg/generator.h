@@ -27,6 +27,7 @@
 #include "h3/game/heroes.h"
 #include "h3/game/spells.h"
 #include "h3/map/h3m_library.h"
+#include "h3/rmg/hd_setup.h"
 #include "h3/res/text.h"
 #include "h3/rmg/rmg_ids.h"
 #include "h3/rmg/zones.h"
@@ -142,6 +143,7 @@ struct GeneratorRequest {
     int32_t waterContent = kWaterRandom;
     int32_t monsterStrength = 0;
     int32_t mapVersion = kMapSod;
+    HdMapSetup hd;  // ours: not in the original's 0x50 bytes
 };
 
 enum class GenerateResult : int32_t { Ok = 0, OpenFailed = 1, WriteFailed = 2, GenerationFailed = 3 };
@@ -158,6 +160,18 @@ enum class Stage : int32_t {
     PlaceSeerHutForArtifact, PlaceQuestGroupForSeerHut, CreateGuard, AddGuardForKeyTent, PlaceQuestGroupForKeyTent
 };
 using Checkpoint = std::function<void(const Generator&, Stage, int32_t value)>;
+
+// type_random_map_generator::selectPrisonHero 0x54b100 over a generator's disabled heroes: with `excluded` null the
+// original (rand() % available over the first 128 / 145 heroes by the map version, chosen from the top), otherwise
+// HD.Fix.RMG.StartingHeroInPrison's replacement (HiHook 0x54b5f0, HD_SOD 0x01034790): the heroes 0..155 neither
+// disabled nor excluded, Range(0, n - 1) (no draw for one), chosen from the bottom. The chosen hero is disabled; -1
+// when none is left.
+int32_t SelectPrisonHeroFrom(uint8_t (&disabled)[kRmgHeroCount], int32_t mapVersion, Random& rng,
+                             const uint8_t* excluded);
+// generateToFile's LoHook 0x54c4db (HD_SOD 0x010348c0): the prison exclusion from the lobby's record (the starting
+// hero of each seat, -1 none). A record value outside 0..155 other than -1 writes outside HD's array: left out here
+// (not reproducible; the HD stand never draws one). Returns how many such values were met.
+int32_t PrisonExclusionFrom(const std::array<int32_t, kRmgPlayerCount>& record, uint8_t (&excluded)[kRmgHeroCount]);
 
 // generateToFile 0x54bf60 with `seed` as the value time() returns; `out` gets every byte writeMap writes (the
 // stream TGzFile compresses). The request's player counts change as in the original.
@@ -193,6 +207,10 @@ struct TreasureGroup {
     TreasureGroup();
 };
 
+// The skills a random map's witch huts may teach, a bit per skill: the original's, or HD+'s (without Navigation and
+// Leadership) with mod::HdMapRules.
+uint32_t WitchHutSkills();
+
 // The .h3m stream writeMap produces (TAbstractFile::write of each field, little-endian).
 struct Writer {
     std::vector<uint8_t>& out;
@@ -216,6 +234,11 @@ struct Writer {
         Bytes(packed.data(), packed.size());
     }
 };
+
+// writeMapHeader's "<player> town choice is <town>" (player 0..7, choice != -1): the original's name is the player's
+// index; with SoD_SP loaded the choice's (mod::Options::SodSp::loaded). NotReproduced: a choice whose low byte is not
+// 0..8 with SoD_SP (the table read past its nine names).
+const char* TownChoiceName(int32_t player, int32_t choice);
 
 class Generator : public ZoneLayout {
 public:
@@ -255,17 +278,19 @@ public:
     Random& rng;
     const Checkpoint* checkpoint = nullptr;
     int32_t randomSeed = 0;
+    HdMapSetup hd;
     std::array<std::vector<Prototype*>, kRmgObjectTypeCount> prototypes;
     std::vector<PlacementRule> placementRules;
     std::vector<Object*> objects;
     uint8_t fixedHumanPlayers[kRmgPlayerCount]{};
-    int32_t nextObjectId = 1;
     int32_t humanPlayerCount = 0, humanTeamCount = 0, computerPlayerCount = 0, computerTeamCount = 0;
     int32_t nextSeerHutPrototypeIndex = 0;
     int32_t nextKeyTentColor = 0;  // never set by the constructor (stack memory in the original)
     int32_t primaryTownZoneCount = 0;
     int32_t primaryTownZoneCountsByAlignment[kRmgTownTypeCount]{};
     uint8_t disabledHeroes[kRmgHeroCount]{};
+    // HD.Fix.RMG.StartingHeroInPrison: the seats' starting heroes, kept out of the prisons (PrisonExclusionFrom).
+    uint8_t prisonExcluded[kRmgHeroCount]{};
     uint8_t usedQuestArtifacts[kRmgArtifactCount]{};
     bool questArtifactPoolLow = false;
     int32_t monsterStrength = 0;
@@ -290,7 +315,7 @@ private:
     const game::CreatureInfo& Creature(int32_t c) const;
     Zone& ZoneAt(int32_t index);
     // getMapItem on a path predecessor: off the map the original follows whatever memory is there.
-    MapCell& Walk(const MapPosition& p);
+    MapCell& Walk(const MapPosition& p, const char* site);
     void Note(Stage stage, int32_t value) const {
         if (checkpoint) (*checkpoint)(*this, stage, value);
     }

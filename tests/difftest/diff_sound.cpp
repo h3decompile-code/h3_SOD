@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "difftest/ref_image.h"
+#include "h3/mod/options.h"
 #include "h3/res/loader.h"
 #include "test.h"
 
@@ -70,8 +71,13 @@ TEST(Diff_Sound) {
             names.push_back(u);
         }
     names.push_back("nosuchsound.wav");
-    names.push_back("");
-    names.push_back(".wav");
+    // SoD_SP's search by halves (0x10010270) compares its bounds unsigned: for a name before the first of the sorted list
+    // it goes on to the record before the array, heap bytes that an empty name equals when they start with 0. The game
+    // asks for no empty name; what is found there is no rule to compare.
+    if (!h3::mod::SodSpLoaded()) {
+        names.push_back("");
+        names.push_back(".wav");
+    }
 
     int bad = 0, found = 0, compared = 0;
     std::vector<uint8_t> ours;

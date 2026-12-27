@@ -31,9 +31,10 @@ enum ChatSample : int { kChatNoSample = 0, kChatSample = 1, kChatDrop = 2, kChat
 
 struct ChatHost {
     std::function<uint32_t()> time;  // GameTime::get
-    // soundManager::getSampleInfo(handle, SAMPLE_INFO_PLAYING) and memorySample(sample) (with m_playSounds forced on
-    // around it): the handle of the playing sample.
+    // soundManager::getSampleInfo GOG 0x59a030 (handle, SAMPLE_INFO_PLAYING): whether the chat's sample still plays.
     std::function<bool(uint32_t handle)> samplePlaying;
+    // soundManager::memorySample GOG 0x59a210 (sample) with m_playSounds forced on around it: the handle of the
+    // playing sample.
     std::function<uint32_t(int sample)> memorySample;
     // turnDurationMsg's display test: g_turnDuration.isClose(59000) (inlined), and whether the adventure manager is suspended
     // or a network popup is up.
@@ -121,6 +122,7 @@ using SendChatFn = std::function<void(ChatEdit& edit, const char* text, int toWh
 class ChatEdit : public TextEntry {
 public:
     static constexpr int kToAll = 0x7f;
+    // CChatEdit::CChatEdit GOG 0x5541a0: the text entry with nothing activated.
     ChatEdit(Ui& ui, int x, int y, int w, int h, int textSize, const char* text, const char* font, int color,
              uint32_t justification, const char* backgroundIcon, int backgroundFrame, int id, int style, int readType,
              int insetX, int insetY)
@@ -161,6 +163,15 @@ struct ChatWorld {
     std::function<void(uint32_t time, int toWho)> transmitPing;
 };
 void SendChat(const ChatWorld& w, const char* chatString, int toWho);
+
+// The messages sendChat hands to transmitRemoteData (GF-NET-02), as their bytes (the header's from / dpidFrom stay -1 / 0:
+// the transmission stamps them). CChatMsg(text) (RS_CHAT_MSG 1004, 0x94 bytes): strncpy(m_text, text, 127), m_size =
+// strlen(m_text) + 0x15 - a text of 127 bytes or more leaves m_text[127] the stack's (ours 0: the wire then holds 127
+// bytes of it). CPingMsg(time, RS_PING 1072): 0x18 bytes, the time at +0x14.
+constexpr int32_t kRsChatMsg = 1004, kRsPingMsg = 1072;
+constexpr uint32_t kChatMsgTextSize = 128, kPingMsgSize = 0x18;
+std::vector<uint8_t> ChatMsgBytes(const std::string& text);
+std::vector<uint8_t> PingMsgBytes(uint32_t time);
 void ReceiveChat(const ChatWorld& w, const char* chatString, int fromPlayer);
 
 }  // namespace h3::ui::advmap

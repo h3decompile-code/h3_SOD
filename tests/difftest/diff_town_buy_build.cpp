@@ -18,6 +18,7 @@
 #include "difftest/coverage.h"
 #include "difftest/h3m_stand.h"
 #include "difftest/screen_stand.h"
+#include "h3/adv/town_buy.h"
 #include "h3/town/town_rules.h"
 #include "h3/town/town_services.h"
 #include "h3/ui/screens/buy_build.h"
@@ -26,11 +27,11 @@
 using namespace h3::ui;
 
 namespace {
-constexpr uint32_t kBuyBuild = 0x5d5f30;      // thiscall townManager::buyBuild(building, infoOnly, quickView) -> int
+constexpr uistand::GogAddr kBuyBuild = 0x5d5f30;      // thiscall townManager::buyBuild(building, infoOnly, quickView) -> int
 constexpr uint32_t kObjToBuild = 0x1b8;       // townManager::m_objToBuild
 constexpr uint32_t kStablesBonusEng = 0x698ae4;
-constexpr uint32_t kDPlayPtr = 0x69d808;             // g_dPlay
-constexpr uint32_t kPauseHandlerVtable = 0x640f04;  // CNetMsgHandlerPause
+constexpr uistand::GogAddr kDPlayPtr = 0x69d808;             // g_dPlay
+constexpr uistand::GogAddr kPauseHandlerVtable = 0x640f04;  // CNetMsgHandlerPause
 // Ours: CNetMsgHandlerPause's behaviour (h3/net NetMsgHandlerPause: checkHandleNet does nothing).
 class PausePump : public h3::ui::screens::NetPopupPump {
 public:
@@ -126,7 +127,7 @@ TEST(Diff_TownBuyBuild) {
         h3::adv::TownBuyContext buy;
         buy.own = &own;
         buy.costs = &s.port.db.buildingCosts;
-        buy.stablesBonus = uistand::At<int32_t>(ref::GogOf(kStablesBonusEng));
+        buy.stablesBonus = uistand::At<int32_t>(ref::Addr{kStablesBonusEng, 0});
         for (auto& p : g.players)
             for (auto& v : p.resources) v = Between(r, 0, 40);
         const std::optional<h3::town::CostList> cost =
@@ -205,7 +206,7 @@ TEST(Diff_TownBuyBuild) {
         s.world.netPump = remote ? &myPump : nullptr;
         myPump.inPopup = pumpLatch;
         if (trace) std::fprintf(stderr, "  ours\n");
-        const int ours = h3::ui::screens::RunBuyBuild(s.world, b, infoOnly, quickView);
+        const int ours = s.AfterRefusal([&] { return h3::ui::screens::RunBuyBuild(s.world, b, infoOnly, quickView); });
         s.escapeAlsoRightUp = false;
         s.world.remoteOn = false;
         s.world.netPump = nullptr;
@@ -249,4 +250,45 @@ TEST(Diff_TownBuyBuild) {
     std::printf("  %d tutorial Castle dwelling 2 cases\n", tutorialCases);
     CHECK(bought > 0);
     CHECK_EQ(bad, 0);
+}
+
+// TH-F16: town::buildBuilding's library arm of a Tower whose stored mage level is above 5 (a hacked save): the
+// original's inlined setSpellsAvailable reads the guild table past its five levels, scans past the spells array and
+// writes past guildSpells into the town's name (its heap string): ours refuses there (the image is not run). Levels
+// 0..5 go on past that point (the control: their refusal, if any, is elsewhere and the same for every level).
+TEST(Diff_TownLibraryMageLevel) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    h3::adv::OwnershipContext own;
+    own.tables = &s.port.heroTables;
+    own.townConstants = &s.port.townConstants;
+    own.checkEndGame = [] { return 0; };
+    h3::adv::TownBuyContext buy;
+    buy.own = &own;
+    buy.costs = &s.port.db.buildingCosts;
+    buy.convertObject = [](int32_t) { return 0; };
+    constexpr int kTower = 2, kLibrary = 22;
+    int refusedPast = 0, past = 0, inRange = 0, inRangeRefused = 0;
+    for (const int level : {0, 1, 3, 5, 6, 7, 20, 64, 127}) {
+        h3::game::TownState t;
+        t.type = kTower;
+        t.owner = 0;
+        t.mageLevel = int8_t(level);
+        t.built = t.builtIncluded = h3::game::BuildingBit(0) | h3::game::BuildingBit(10);
+        for (auto& row : t.spells)
+            for (auto& v : row) v = -1;
+        s.game.towns.assign(1, t);
+        const int ret = h3::adv::BuildBuilding(s.game, 0, kLibrary, false, false, buy);
+        if (level > 5) {
+            ++past;
+            refusedPast += ret == h3::map::kNotReproduced;
+        } else {
+            ++inRange;
+            inRangeRefused += ret == h3::map::kNotReproduced;
+        }
+    }
+    std::printf("  TH-F16: %d of %d mage levels past 5 refused; %d of %d levels 0..5 refused (elsewhere)\n", refusedPast,
+                past, inRangeRefused, inRange);
+    CHECK_EQ(refusedPast, past);
+    CHECK_EQ(inRangeRefused, 0);
 }

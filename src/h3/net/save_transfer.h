@@ -79,6 +79,13 @@ public:
     virtual void HandlePlayerDrop(uint32_t dpid) = 0;      // handlePlayerDrop GOG 0x556430
     virtual void DPlayHandlePlayerDrop(uint32_t dpid) = 0;  // CDPlayHeroes::handlePlayerDrop GOG 0x553580
     virtual void RemoteCleanup() = 0;                // remoteCleanup GOG 0x5544b0
+    // A write of the original into the game object past its 8 player records: playerData::clearNetInfo on
+    // m_players[127] (a broadcast's drop) writes game +0x2bd68.. (hero 36's backpack). n bytes at game + offset;
+    // false: the host does not hold them (the transfer refuses).
+    virtual bool WriteGameBytes(uint32_t offset, const uint8_t* bytes, size_t n) {
+        (void)offset, (void)bytes, (void)n;
+        return false;
+    }
 };
 
 // The game's globals the transfer reads and writes besides NetGameState.
@@ -87,8 +94,9 @@ struct SaveTransferWorld {
 };
 
 // game::transmitSaveGame GOG 0x4cafd0: 1 sent, 0 failed (a file, a dropped receiver). nullopt: refused (a save of no
-// bytes divides by zero, a broadcast's drop clears player 127's record, the diff overruns its buffer, the gzip file
-// that does not open leaves the written count undefined).
+// bytes divides by zero, a broadcast's drop clears player 127's record where the host does not hold the game's bytes
+// (WriteGameBytes), the diff overruns its buffer, the gzip file that does not open leaves the written count
+// undefined).
 std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTransferHost& t,
                                         const SaveTransferWorld& w, int32_t toWho, int32_t thisPlayerDead, bool inGame,
                                         bool makeOrig);
@@ -96,5 +104,11 @@ std::optional<int32_t> TransmitSaveGame(NetGameState& s, NetGameHost& h, SaveTra
 // that does not apply, the gzip file that does not open).
 std::optional<int32_t> ReceiveSaveGame(NetGameState& s, NetGameHost& h, SaveTransferHost& t, int32_t fileSize,
                                        int32_t fullGameCrc, int32_t fromWho, uint8_t inGame, uint8_t isDiff);
+
+// The corner video's place in a game (CGameTransferSmack::setup's x and y): the original's (622, 403); with
+// HD.UI.HiRezCore (HD.SoD's patches ENG 0x4cb06d / 0x4cbb79 and, under its long lists, 0x4cb068 / 0x4cbb74) the x
+// follows the screen's growth and the y is 0x1d3, 64 lower, under the long lists.
+int SaveTransferVideoX();
+int SaveTransferVideoY();
 
 }  // namespace h3::net

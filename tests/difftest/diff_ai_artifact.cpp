@@ -2,10 +2,14 @@
 // the effect table against the one the image builds, then aiGetValueOfArtifact (both forms), aiGetEquipValue and
 // aiGetSpellValue on random players, heroes, towns and a small map.
 #include "difftest/ai_artifact_stand.h"
+#include "difftest/hd_army_bias.h"
 #include "difftest/combat_stand.h"
 #include "difftest/h3m_objects_stand.h"
+#include "difftest/ui_stand.h"
+#include "h3/mod/hdplus.h"
 #include "h3/adv/ai_artifact.h"
 #include "h3/adv/hero_magic.h"
+#include "h3/game/artifacts.h"
 
 using namespace combat_stand;
 using h3::adv::AiArtifactWorld;
@@ -25,8 +29,8 @@ constexpr ref::Addr kAdvManager = {0x6992b8, 0x6982e0};
 constexpr uint32_t kHeroes = 0x21620, kVictory = 0x1f89c, kTownSize = 0x168;
 constexpr int kMapSize = 4, kTownCount = 6, kUsedHeroes = 12;
 
-// The getValue (vtable slot 1) of each effect kind (GOG = ENG addresses; the range map has gaps here).
-constexpr uint32_t kGetValue[h3::adv::kEffectKindCount] = {
+// The getValue (vtable slot 1) of each effect kind (GOG addresses).
+constexpr uistand::GogAddr kGetValue[h3::adv::kEffectKindCount] = {
     0x4325a0, 0x4325e0, 0x432610, 0x432780, 0x4327f0, 0x432510, 0x432640, 0x432560, 0x4326e0, 0x432720, 0x432860,
     0x432890, 0x432c20, 0x432a50, 0x432b20, 0x432ba0, 0x432d20, 0x432d70, 0x432f90, 0x4330b0, 0x433130, 0x4333a0,
     0x433520, 0x433580};
@@ -70,6 +74,7 @@ HeroState MakeHero(std::mt19937& r, int32_t id, int8_t owner) {
         h.armyTypes[i] = empty ? -1 : int32_t(r() % 145);
         h.armyCounts[i] = empty ? 0 : int32_t(r() % 5 ? 1 + r() % 80 : 1 + r() % 3000);
     }
+    hdbias::BiasArmy(h.armyTypes, h.armyCounts, 7, r, true);  // the HD stand's H3_HD_ARMY_BIAS (QCoverflow)
     for (h3::game::HeroArtifact& a : h.bodyArtifacts) {
         if (a.id == 1) a.extra = int32_t(r() % 70);
         if (a.id >= 0 && r() % 5 == 0) a = PickArtifact(r);
@@ -158,7 +163,7 @@ TEST(Diff_AiArtifactEffects) {
             const ArtifactEffect& e = mine[k];
             ++effects;
             kinds.insert(e.kind);
-            bool same = fn == kGetValue[e.kind];  // the same address in GOG and ENG
+            bool same = fn == uint32_t(kGetValue[e.kind]);
             if (HasA(e.kind)) same = same && int32_t(U32At(obj + 4)) == e.a;
             if (HasB(e.kind)) same = same && int32_t(U32At(obj + 8)) == e.b;
             if (!same && bad++ < 8)
@@ -185,6 +190,14 @@ TEST(Diff_AiArtifactValue) {
         return;
     }
     ref::CallCdecl<void>(kInitEffects);
+#ifdef H3_HD_STAND
+    // wzx_HW's HiHook 0x4e2c70 (HD+.MapRules) shows the map around a hero that puts on the Speculum or the Spyglass: this
+    // test's map is a few cells of its own without visibility, so the image runs the original entry (push ebp; mov
+    // ebp, esp; sub esp, 14h). The look itself: Diff_AiEquipArtifacts, HdMapRules_*.
+    std::unique_ptr<uistand::BytePatch> noLook;
+    if (h3::mod::HdMapRules())
+        noLook = std::make_unique<uistand::BytePatch>(0x4e2c70, std::vector<uint8_t>{0x55, 0x8b, 0xec, 0x83, 0xec, 0x14});
+#endif
     uint8_t* g = s.Game();
     uint8_t* fm = g + h3mtest::o::kFullMap;
     // Saved and restored: the heroes, players, towns, victory, map kind, full map, the AI players, the map size.
@@ -228,7 +241,7 @@ TEST(Diff_AiArtifactValue) {
     std::mt19937 r(5150);
     Counter player, single, equip, spell, heroes;
     int refused = 0, aboveFloor = 0, exactGrowth = 0, victory = 0, scrolls = 0, machines = 0, replaced = 0;
-    int negative = 0, onMap = 0;
+    int negative = 0, onMap = 0, oddTypes = 0, oddRefused = 0, cloakCases = 0, cloakRefused = 0;
     for (int it = 0; it < test::Cases(12000); ++it) {
         const int32_t mapKind = int32_t(r() % 3);
         Put32(g + ca::kMapKind, uint32_t(mapKind));
@@ -396,12 +409,32 @@ TEST(Diff_AiArtifactValue) {
             h.z = ts[k].place.z;
             PutHero(image, h);
         }
+        // BT-Q8-7: one army slot of a type past the creature table (the shooter bonus, Angelic Alliance and Elixir of
+        // Life read its row unchecked: town, flags, AI_value); ours reads the exe's rows or refuses unknown memory.
+        bool odd = false;
+        if (op == 1 && r() % 6 == 0) {
+            static const int32_t kOddTypes[] = {150, 151, 160, 181, 200, -2, -8, -50, 555, 600};
+            static const int kOddKinds[] = {h3::adv::kEffectShooterBonus, h3::adv::kEffectAngelicAlliance,
+                                            h3::adv::kEffectElixirOfLife};
+            const int kind = kOddKinds[r() % 3];
+            for (int a = 0; a < h3::game::kArtifactCount && !odd; ++a)
+                for (const ArtifactEffect& e : effects[size_t(a)])
+                    if (e.kind == kind) {
+                        art = {a, -1};
+                        odd = true;
+                        break;
+                    }
+            h.armyTypes[r() % 7] = kOddTypes[r() % (sizeof kOddTypes / sizeof kOddTypes[0])];
+            PutHero(image, h);
+        }
         if (op == 1) {
             const std::optional<int32_t> ours = h3::adv::AiValueOfArtifact(art, h, equipped, exact, w);
             if (!ours) {
                 ++refused;
+                oddRefused += odd;
                 continue;
             }
+            oddTypes += odd;
             const int32_t theirs = ref::CallFast<int32_t>(kValueOf, static_cast<void*>(image), uint32_t(equipped),
                                                           art.id, art.extra, uint32_t(exact));
             negative += *ours < 0;
@@ -411,12 +444,47 @@ TEST(Diff_AiArtifactValue) {
                     exactGrowth += e.kind == h3::adv::kEffectCreatureGrowth;
             single.Check(*ours == theirs, where + " value " + Str(art.id) + ": " + Str(*ours) + " vs " + Str(theirs));
         } else if (op == 2) {
+            // BT-Q8-6 / QR-Q8-2: the Cloak of the Undead King with a Necromancy byte outside 0..3 (the default arm's
+            // creature is the caller's equipped dword: 0 where no slot takes the cloak, a pre-SoD ENG map or slot 0x12
+            // occupied), sometimes with the cape slot and slot 0x12 filled.
+            bool cloakNow = false;
+            if (r() % 5 == 0) {
+                const std::vector<h3::game::ArtifactInfo>& arts = *s.tables.artifacts;
+                int32_t cloak = -1;
+                for (int a = 0; a < h3::game::kArtifactCount && cloak < 0; ++a)
+                    for (const ArtifactEffect& e : effects[size_t(a)])
+                        if (e.kind == h3::adv::kEffectUndeadKingCloak) cloak = a;
+                if (cloak >= 0) {
+                    art = {cloak, -1};
+                    static const int8_t kLevels[] = {4, 5, -1, 127, -128, 0, 3};
+                    h.secSkill[12] = kLevels[r() % 7];  // Necromancy
+                    if (r() % 2) {
+                        auto plain = [&](int32_t a) {
+                            return a != cloak && arts[size_t(a)].comboIndex == -1 && arts[size_t(a)].partOfCombo == -1 &&
+                                   !arts[size_t(a)].disabled;
+                        };
+                        const uint32_t capeMask = h3::game::kArtifactSlotMasks[arts[size_t(cloak)].position];
+                        for (int slot = 0; slot < h3::game::kArtifactSlotCount; ++slot) {
+                            if (!((capeMask >> slot) & 1) && slot != 18) continue;
+                            for (int a = 7; a < 128; ++a)
+                                if (plain(a) && ((h3::game::kArtifactSlotMasks[arts[size_t(a)].position] >> slot) & 1)) {
+                                    h.bodyArtifacts[slot] = {a, -1};
+                                    break;
+                                }
+                        }
+                    }
+                    PutHero(image, h);
+                    cloakNow = true;
+                }
+            }
             const std::optional<int32_t> raw = h3::adv::AiValueOfArtifact(art, h, false, exact, w);
             const std::optional<int32_t> ours = h3::adv::AiEquipValue(art, h, exact, w);
             if (!ours || !raw) {
                 ++refused;
+                cloakRefused += cloakNow;
                 continue;
             }
+            cloakCases += cloakNow;
             replaced += *ours < (*raw < 0 ? 0 : *raw);
             const int32_t theirs = ref::CallFast<int32_t>(kEquipValue, static_cast<void*>(image), uint32_t(exact),
                                                           art.id, art.extra);
@@ -447,8 +515,12 @@ TEST(Diff_AiArtifactValue) {
                 "%d), spell %d; scrolls %d, war machines %d, heroes on the map %d, refused %d\n",
                 player.runs, aboveFloor, single.runs, negative, victory, exactGrowth, equip.runs, replaced, spell.runs,
                 scrolls, machines, onMap, refused);
+    std::printf("  BT-Q8-7: armies with a type past the table %d compared, %d refused; BT-Q8-6 cloak cases %d compared, %d "
+                "refused\n",
+                oddTypes, oddRefused, cloakCases, cloakRefused);
     for (const Counter* k : {&player, &single, &equip, &spell, &heroes}) CHECK_EQ(k->bad, 0);
     CHECK(aboveFloor > 0 && victory > 0 && exactGrowth > 0 && replaced > 0 && scrolls > 0 && machines > 0 && onMap > 0);
+    CHECK(oddTypes > 0);
 }
 
 // aiShutDown (AiShutDown in h3/adv/ai_artifact): the image's effect table freed (every type_artifact_effect deleted

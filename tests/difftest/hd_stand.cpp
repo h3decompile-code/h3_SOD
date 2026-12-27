@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <tuple>
 #include <set>
 #include <sstream>
 
@@ -120,6 +121,28 @@ long WINAPI NoTaskDialogIndirect(const void*, int* button, int* radio, BOOL* che
 LONG WINAPI StandFilter(EXCEPTION_POINTERS* e) {
     std::fprintf(stderr, "[hd] unhandled exception %08lx at %08x: the stand ends the process (no crash reporter)\n",
                  e->ExceptionRecord->ExceptionCode, unsigned(uintptr_t(e->ExceptionRecord->ExceptionAddress)));
+    // Its module and the callers by the frame pointers.
+    const auto place = [](uint32_t at) {
+        HMODULE module = nullptr;
+        char path[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<const char*>(uintptr_t(at)), &module))
+            GetModuleFileNameA(module, path, MAX_PATH);
+        const char* name = std::strrchr(path, '\\');
+        std::fprintf(stderr, "[hd]   %08x %s+0x%x\n", at, name ? name + 1 : path, at - uint32_t(uintptr_t(module)));
+    };
+    using Query = long(__stdcall*)(HANDLE, int, void*, unsigned long, unsigned long*);
+    constexpr int kThreadStartAddress = 9;  // ThreadQuerySetWin32StartAddress
+    uint32_t start = 0;
+    if (const auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationThread")))
+        query(GetCurrentThread(), kThreadStartAddress, &start, sizeof start, nullptr);
+    std::fprintf(stderr, "[hd]   the thread began at:\n");
+    place(start);
+    std::fprintf(stderr, "[hd]   the callers:\n");
+    place(uint32_t(e->ContextRecord->Eip));
+    uint32_t frame = uint32_t(e->ContextRecord->Ebp), pair[2];
+    for (int k = 0; k < 40 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<void*>(uintptr_t(frame)), pair, 8, nullptr); ++k)
+        place(pair[1]), frame = pair[0];
     std::fflush(stderr);
     std::fflush(stdout);
     TerminateProcess(GetCurrentProcess(), 3);
@@ -470,6 +493,47 @@ struct Injection {
     std::string options;  // the option column of every row at the address (space-separated)
 };
 std::vector<Injection> g_injections;
+// SoD_SP's own writes into the exe at load (re/patchmap/sodsp_direct_writes.csv), recorded and switched like the
+// injections, after them. Injection::hd holds the bytes after LoadHd, `sodsp` SoD_SP's bytes as its installers write
+// them in the game (from the list's write column; empty where the value is computed at run time or the write is a
+// jump to a naked stub: not modelled).
+struct DirectSite : Injection {
+    std::vector<uint8_t> sodsp;
+};
+std::vector<DirectSite> g_directWrites;
+int g_directWritesInForce = 0;
+
+// The list's write column for a site of `size` bytes: "[0xADDR] = VALUE" items separated by "; ", each as wide as the
+// distance to the next item inside the site (the last: the rest of the site). Items outside the site are ignored; a
+// value that is not a number (computed at run time) or a jump ("jmp 0x...") leaves the site not modelled (empty).
+std::vector<uint8_t> ParseDirectWrite(uint32_t site, int size, const std::string& write) {
+    std::vector<std::pair<uint32_t, std::string>> items;
+    size_t at = 0;
+    while (at < write.size()) {
+        size_t end = write.find("; ", at);
+        if (end == std::string::npos) end = write.size();
+        const std::string item = write.substr(at, end - at);
+        at = end + 2;
+        if (item.size() < 3 || item[0] != '[') return {};
+        const size_t close = item.find(']'), eq = item.find(" = ");
+        if (close == std::string::npos || eq == std::string::npos) return {};
+        const uint32_t a = uint32_t(std::strtoul(item.c_str() + 1, nullptr, 16));
+        if (a < site || a >= site + uint32_t(size)) continue;
+        items.push_back({a, item.substr(eq + 3)});
+    }
+    if (items.empty() || items[0].first != site) return {};
+    std::vector<uint8_t> out(size_t(size), 0);
+    for (size_t i = 0; i < items.size(); ++i) {
+        const uint32_t next = i + 1 < items.size() ? items[i + 1].first : site + uint32_t(size);
+        const std::string& v = items[i].second;
+        char* end = nullptr;
+        const unsigned long long value = std::strtoull(v.c_str(), &end, 0);
+        if (v.empty() || *end != 0 || next <= items[i].first || next - items[i].first > 8) return {};
+        for (uint32_t k = 0; k < next - items[i].first; ++k)
+            out[items[i].first - site + k] = uint8_t(value >> (8 * k));
+    }
+    return out;
+}
 
 void WriteBytes(uint32_t address, const std::vector<uint8_t>& bytes) {
     uint8_t* p = reinterpret_cast<uint8_t*>(uintptr_t(address));
@@ -479,10 +543,36 @@ void WriteBytes(uint32_t address, const std::vector<uint8_t>& bytes) {
     VirtualProtect(p, bytes.size(), old, &old);
     FlushInstructionCache(GetCurrentProcess(), p, bytes.size());
 }
+// Writes a direct-write site's bytes except those under an injection that is in HD's state (kept, or never undone):
+// in the game those bytes are the injection's (the module loaded later wrote over SoD_SP's), and a partly overwritten
+// jump would run garbage.
+using Ranges = std::vector<std::pair<uint32_t, uint32_t>>;  // [begin, end)
+void WriteBytesOutside(uint32_t address, const std::vector<uint8_t>& bytes, const Ranges& covered) {
+    for (size_t i = 0; i < bytes.size();) {
+        const uint32_t a = address + uint32_t(i);
+        bool in = false;
+        for (const auto& [b, e] : covered) in = in || (a >= b && a < e);
+        if (in) {
+            ++i;
+            continue;
+        }
+        size_t j = i + 1;
+        for (; j < bytes.size(); ++j) {
+            const uint32_t aj = address + uint32_t(j);
+            bool inj = false;
+            for (const auto& [b, e] : covered) inj = inj || (aj >= b && aj < e);
+            if (inj) break;
+        }
+        WriteBytes(a, std::vector<uint8_t>(bytes.begin() + i, bytes.begin() + j));
+        i = j;
+    }
+}
 }  // namespace
 
-int SnapshotPatches(const std::string& patchCsv, const std::string& exePath) {
+int SnapshotPatches(const std::string& patchCsv, const std::string& exePath, const std::string& directWritesCsv) {
     g_injections.clear();
+    g_directWrites.clear();
+    g_directWritesInForce = 0;
     std::ifstream f(exePath, std::ios::binary);
     std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (file.size() < 0x1000) return 0;
@@ -554,20 +644,150 @@ int SnapshotPatches(const std::string& patchCsv, const std::string& exePath) {
         }
         if (in.original != in.hd) g_injections.push_back(std::move(in));
     }
+    // The stand's own hooks the reference install has not (its patcher_x86 dump has 2 sites more than
+    // re/patchmap/hd_injections.csv, which comes from the reference dump): wzx_HW's HiHook on hero::fly (it left the
+    // image's mana and flight level unchanged: Diff_Pathfinder_Magic's fly cases, HD-S5's AI Fly in Jedi Strikes Back)
+    // and H3.TextColor's LoHook 0x601bcf. Undone like an injection.
+    for (const auto& [a, size, module] : {std::tuple<uint32_t, uint32_t, const char*>{0x4e5c10u, 6u, "wzx_HW.stand"},
+                                          std::tuple<uint32_t, uint32_t, const char*>{0x601bcfu, 6u, "H3.TextColor.stand"}}) {
+        Injection in;
+        in.address = a;
+        in.undo = true;
+        in.options = std::string(" ") + module + " ";
+        bool inFile = true;
+        for (uint32_t i = 0; i < size; ++i) {
+            uint8_t b = 0;
+            if (!fileByte(a + i, b)) inFile = false;
+            in.original.push_back(b);
+            in.hd.push_back(*reinterpret_cast<const uint8_t*>(uintptr_t(a + i)));
+        }
+        if (inFile && in.original != in.hd) g_injections.push_back(std::move(in));
+    }
+    // SoD_SP's direct writes: every row (eng,size,original,write,stub,stub_options,installer), whether in force or not
+    // (the naked stubs' sites keep the file's bytes on the stand); options = the stub_options column, "SoD_SP.loaded"
+    // for the unconditional ones.
+    if (!directWritesCsv.empty()) {
+        std::ifstream dw(directWritesCsv);
+        std::getline(dw, line);  // header
+        while (std::getline(dw, line)) {
+            std::vector<std::string> cols;
+            std::stringstream ss(line);
+            for (std::string c; std::getline(ss, c, ',');) cols.push_back(c);
+            if (cols.size() < 2) continue;
+            const uint32_t a = uint32_t(std::strtoul(cols[0].c_str(), nullptr, 16));
+            const int size = std::atoi(cols[1].c_str());
+            if (a < 0x401000 || a >= 0x6ad000 || size <= 0) continue;
+            bool seen = false;
+            for (const DirectSite& d : g_directWrites) seen |= d.address == a;
+            if (seen) continue;  // a site several installers write (the same bytes)
+            DirectSite in;
+            in.address = a;
+            in.undo = true;
+            in.options = " " + (cols.size() > 5 && !cols[5].empty() ? cols[5] : std::string("SoD_SP.loaded")) + " ";
+            if (cols.size() > 3) in.sodsp = ParseDirectWrite(a, size, cols[3]);
+            bool inFile = true;
+            for (int i = 0; i < size; ++i) {
+                uint8_t b = 0;
+                if (!fileByte(a + uint32_t(i), b)) inFile = false;
+                in.original.push_back(b);
+                in.hd.push_back(*reinterpret_cast<const uint8_t*>(uintptr_t(a + uint32_t(i))));
+            }
+            if (!inFile) continue;
+            if (in.original != in.hd) ++g_directWritesInForce;
+            g_directWrites.push_back(std::move(in));
+        }
+    }
+    // H3_HD_ADD=0x..=n,0x..=n: another wrong value than H3_HD_DROP's, HD's number (1, 2 or 4 bytes) plus n: a comparison
+    // whose original number gives the same result (a clip's limit) shows itself with a larger one.
+    std::stringstream words(std::getenv("H3_HD_ADD") ? std::getenv("H3_HD_ADD") : "");
+    for (std::string word; std::getline(words, word, ',');) {
+        const size_t eq = word.find('=');
+        const uint32_t at = uint32_t(std::strtoul(word.c_str(), nullptr, 16));
+        for (Injection& in : g_injections) {
+            if (in.address != at || eq == std::string::npos || in.hd.size() > 4) continue;
+            uint32_t v = 0;
+            std::memcpy(&v, in.hd.data(), in.hd.size());
+            v += uint32_t(std::atoi(word.c_str() + eq + 1));
+            std::memcpy(in.hd.data(), &v, in.hd.size());
+        }
+    }
     return int(g_injections.size());
 }
 
-int UseOriginal(const std::vector<uint32_t>& keep) {
+int DirectWriteCount(int* inForce) {
+    if (inForce) *inForce = g_directWritesInForce;
+    return int(g_directWrites.size());
+}
+
+std::vector<DirectWrite> DirectWrites() {
+    std::vector<DirectWrite> out;
+    for (const DirectSite& in : g_directWrites) {
+        std::string option = in.options.substr(1, in.options.size() - 2);
+        out.push_back({in.address, in.original, in.hd, in.sodsp, option});
+    }
+    return out;
+}
+
+std::vector<uint32_t> DirectWritesOf(const std::string& option) {
+    std::vector<uint32_t> out;
+    for (const DirectSite& in : g_directWrites)
+        if (in.options.find(" " + option + " ") != std::string::npos) out.push_back(in.address);
+    return out;
+}
+
+// H3_HD_DROP=0x..,0x..: injections left out, to see which test notices.
+const std::vector<uint32_t>& Dropped() {
+    static const std::vector<uint32_t> dropped = [] {
+        std::vector<uint32_t> list;
+        const char* text = std::getenv("H3_HD_DROP");
+        std::stringstream words(text ? text : "");
+        for (std::string word; std::getline(words, word, ',');) list.push_back(uint32_t(std::strtoul(word.c_str(), nullptr, 16)));
+        return list;
+    }();
+    return dropped;
+}
+
+int UseOriginal(const std::vector<uint32_t>& kept) {
+    std::vector<uint32_t> keep;
+    for (uint32_t a : kept)
+        if (std::find(Dropped().begin(), Dropped().end(), a) == Dropped().end()) keep.push_back(a);
     for (const Injection& in : g_injections)
         if (in.undo) WriteBytes(in.address, in.original);
+    // The injections in HD's state after this call: never undone, or kept.
+    Ranges hdState;
+    for (const Injection& in : g_injections) {
+        bool kept = !in.undo;
+        for (uint32_t a : keep) kept = kept || a == in.address;
+        if (kept) hdState.push_back({in.address, in.address + uint32_t(in.hd.size())});
+    }
+    for (const DirectSite& in : g_directWrites) WriteBytesOutside(in.address, in.original, hdState);
     int found = 0;
-    for (uint32_t a : keep)
+    for (uint32_t a : keep) {
+        bool hit = false;
         for (const Injection& in : g_injections)
             if (in.address == a) {
                 WriteBytes(in.address, in.hd);
-                ++found;
+                hit = true;
                 break;
             }
+        // A kept direct write gets SoD_SP's bytes as in the game (the stand's SoD_SP could not write them).
+        for (const DirectSite& in : g_directWrites)
+            if (in.address == a && !in.sodsp.empty()) {
+                WriteBytesOutside(in.address, in.sodsp, hdState);
+                hit = true;
+                break;
+            }
+        if (!hit) std::printf("[hd] kept but not in the stand: 0x%x\n", a);
+        found += hit;
+    }
+    // H3_HD_UNKEPT=<path>: the injections this run leaves undone, with their modules and settings.
+    if (const char* path = std::getenv("H3_HD_UNKEPT"))
+        if (FILE* f = std::fopen(path, "w")) {
+            for (const Injection& in : g_injections)
+                if (in.undo && std::find(keep.begin(), keep.end(), in.address) == keep.end())
+                    std::fprintf(f, "0x%x\t%s\n", in.address, in.options.c_str());
+            std::fclose(f);
+        }
     return found;
 }
 
@@ -579,7 +799,12 @@ std::vector<uint32_t> InjectionsOf(const std::string& option) {
 }
 
 void UseHd() {
-    for (const Injection& in : g_injections) WriteBytes(in.address, in.hd);
+    const std::vector<uint32_t>& dropped = Dropped();
+    for (const Injection& in : g_injections) {
+        const bool out = std::find(dropped.begin(), dropped.end(), in.address) != dropped.end();
+        WriteBytes(in.address, out ? in.original : in.hd);
+    }
+    for (const DirectSite& in : g_directWrites) WriteBytes(in.address, in.hd);
 }
 
 std::vector<std::pair<uint32_t, uint32_t>> InjectionJumps() {
@@ -638,6 +863,62 @@ void PrintDwords(FILE* f, uint32_t at, int count) {
     std::fprintf(f, "\n");
 }
 }  // namespace
+
+namespace {
+// patcher_x86's Patch: the virtual methods used here (all stdcall, the object first).
+enum PatchMethod { kPatchOwner = 2, kPatchApplied = 4, kPatchApplyInsert = 6, kPatchUndo = 7, kPatchBefore = 9 };
+template <typename R, typename... A>
+R CallPatch(void* patch, PatchMethod method, A... args) {
+    return reinterpret_cast<R(__stdcall*)(void*, A...)>((*reinterpret_cast<void***>(patch))[method])(patch, args...);
+}
+void RecordHdBytes() {
+    for (Injection& in : g_injections) {
+        const uint8_t* at = reinterpret_cast<const uint8_t*>(uintptr_t(in.address));
+        in.hd.assign(at, at + in.hd.size());
+    }
+}
+}  // namespace
+
+WithoutOwner::WithoutOwner(const char* owner, const std::vector<uint32_t>& only) {
+    HMODULE m = GetModuleHandleA("patcher_x86.dll");
+    auto get = m ? reinterpret_cast<void*(__stdcall*)()>(GetProcAddress(m, "_GetPatcherX86@0")) : nullptr;
+    void* patcher = get ? get() : nullptr;
+    if (!patcher) return;
+    auto last = reinterpret_cast<void*(__stdcall*)(void*, uint32_t)>((*reinterpret_cast<void***>(patcher))[2]);
+    for (const Injection& in : g_injections) {
+        if (!only.empty() && std::find(only.begin(), only.end(), in.address) == only.end()) continue;
+        std::vector<void*> chain;
+        bool others = false;
+        for (void* p = last(patcher, in.address); p; p = CallPatch<void*>(p, kPatchBefore)) {
+            const char* name = CallPatch<const char*>(p, kPatchOwner);
+            if (name && !std::strcmp(name, owner)) chain.push_back(p);
+            else others = true;
+        }
+        if (!others) continue;  // its own address: OriginalWith leaves it out
+        for (void* p : chain)
+            if (CallPatch<int>(p, kPatchApplied)) undone_.push_back({p, CallPatch<int>(p, kPatchUndo)});
+    }
+    RecordHdBytes();
+}
+
+WithoutOwner::~WithoutOwner() {
+    for (size_t i = undone_.size(); i-- > 0;) CallPatch<int>(undone_[i].first, kPatchApplyInsert, undone_[i].second);
+    if (!undone_.empty()) RecordHdBytes();
+}
+
+std::vector<std::string> ChainOwners(uint32_t address) {
+    std::vector<std::string> owners;
+    HMODULE m = GetModuleHandleA("patcher_x86.dll");
+    auto get = m ? reinterpret_cast<void*(__stdcall*)()>(GetProcAddress(m, "_GetPatcherX86@0")) : nullptr;
+    void* patcher = get ? get() : nullptr;
+    if (!patcher) return owners;
+    auto last = reinterpret_cast<void*(__stdcall*)(void*, uint32_t)>((*reinterpret_cast<void***>(patcher))[2]);
+    for (void* p = last(patcher, address); p; p = CallPatch<void*>(p, kPatchBefore)) {
+        const char* name = CallPatch<const char*>(p, kPatchOwner);
+        owners.push_back(name ? name : "");
+    }
+    return owners;
+}
 
 int DumpPatchObjects(const std::string& path) {
     HMODULE m = GetModuleHandleA("patcher_x86.dll");

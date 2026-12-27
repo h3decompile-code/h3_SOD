@@ -8,8 +8,10 @@
 #include <array>
 #include <cstdarg>
 #include <functional>
+#include <optional>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -130,6 +132,21 @@ public:
     virtual int32_t PlaySound(const std::string& name) = 0;
     virtual void WaitSound(int32_t sound) = 0;
     virtual void LaunchSound(const std::string& name) = 0;
+    virtual void StopAllSamples() {}  // soundManager::stopAllSamples(0) (HD.TE's, see StopSoundsBefore)
+    // A sample resource played by memorySample: ResourceManager::GetSample(name) once (OpenSoundResource), then per
+    // use g_soundManager->memorySample(resource) (PlayResourceSound, a handle) and waitSample(handle, -1)
+    // (WaitResourceSound); ResourceManager::Dispose(resource) after (CloseSoundResource). Land Mine's and Quicksand's
+    // placements (castSpell GOG 0x5a0140's arms). The defaults fall back on loadPlaySample.
+    virtual void OpenSoundResource(const std::string& name) { (void)name; }
+    virtual int32_t PlayResourceSound(const std::string& name) { return PlaySound(name); }
+    virtual void WaitResourceSound(int32_t sound) { WaitSound(sound); }
+    virtual void CloseSoundResource(const std::string& name) { (void)name; }
+    // The name a null sample pointer passes (akSpellTraits[spell].m_sample 0: Land Mine's, Quicksand's): launchSample
+    // returns at once on it; the host records it as a null name.
+    static const std::string& NullSoundName() {
+        static const std::string kNull(1, '\0');
+        return kNull;
+    }
     virtual std::string SpellSound(int32_t spell) = 0;
 
     // combatManager::powEffect(effect, resetLimitCreature): the frames before the post-pow spells and the deaths (the
@@ -181,6 +198,8 @@ public:
         return true;
     }
     virtual void ShowPointer() {}
+    // mouseManager::hidePointer GOG 0x50d540 (Chain Lightning hides the pointer while its bolts run).
+    virtual void HidePointer() {}
     // castSpell's widgetSetStatus(0x7d8, 0x4008) on the combat window: a human hero's spell button dimmed after the
     // cast (unless m_debugNoSpellLimit).
     virtual void SpellButtonDimmed() {}
@@ -273,6 +292,68 @@ inline std::string FormatGameText(const char* format, ...) {
     std::vsnprintf(buffer, sizeof buffer, format, args);
     va_end(args);
     return buffer;
+}
+
+// sprintf(format, record->field) where the record pointer is null: the original passes the field's offset as the
+// address (m_heroes[side]->m_name of no hero: 0x23). The format decides what that does: no conversion prints the text
+// alone, one int-sized numeric conversion prints the address as a number; a string conversion (%s) reads the
+// address and faults, as do %n and the conversions that read more than the one argument: nullopt there.
+inline std::optional<std::string> FormatNullRecordField(const char* format, uint32_t address) {
+    int conversions = 0;
+    bool numeric = true;
+    for (const char* p = format; *p; ++p) {
+        if (*p != '%') continue;
+        ++p;
+        if (*p == '%') continue;
+        while (*p && std::strchr("-+ #0", *p)) ++p;
+        if (*p == '*') return std::nullopt;  // the width read from the arguments
+        while (*p >= '0' && *p <= '9') ++p;
+        if (*p == '.') {
+            ++p;
+            if (*p == '*') return std::nullopt;
+            while (*p >= '0' && *p <= '9') ++p;
+        }
+        while (*p && std::strchr("hlwLI", *p)) {
+            if (*p == 'L' || (*p == 'l' && p[1] == 'l') || (*p == 'I' && p[1] == '6')) return std::nullopt;  // 8 bytes
+            ++p;
+        }
+        if (!*p) break;
+        ++conversions;
+        if (!std::strchr("cCdiouxXp", *p)) numeric = false;
+    }
+    if (conversions > 1 || !numeric) return std::nullopt;
+    return FormatGameText(format, address);
+}
+
+// sprintf(format, record->field, s1, s2) where the record pointer is null: the first conversion gets the field's offset
+// as the address (as FormatNullRecordField), the next ones the strings. A first conversion that reads a string or more
+// than the one argument faults in the original: nullopt; so does a later one that is not a string (ours does not
+// model what the original prints for a string pointer read as a number) or one past the strings given.
+inline std::optional<std::string> FormatNullRecordFirst(const char* format, uint32_t address, const char* s1,
+                                                        const char* s2 = nullptr) {
+    int conversions = 0;
+    const int strings = s2 ? 2 : 1;
+    for (const char* p = format; *p; ++p) {
+        if (*p != '%') continue;
+        ++p;
+        if (*p == '%') continue;
+        while (*p && std::strchr("-+ #0", *p)) ++p;
+        if (*p == '*') return std::nullopt;
+        while (*p >= '0' && *p <= '9') ++p;
+        if (*p == '.') {
+            ++p;
+            if (*p == '*') return std::nullopt;
+            while (*p >= '0' && *p <= '9') ++p;
+        }
+        while (*p && std::strchr("hlwLI", *p)) {
+            if (*p == 'L' || (*p == 'l' && p[1] == 'l') || (*p == 'I' && p[1] == '6')) return std::nullopt;
+            ++p;
+        }
+        if (!*p) break;
+        if (conversions == 0 ? !std::strchr("cCdiouxXp", *p) : (*p != 's' || conversions > strings)) return std::nullopt;
+        ++conversions;
+    }
+    return FormatGameText(format, address, s1, s2 ? s2 : "");
 }
 
 // The logic runs: a hidden battle, or a visible one with its view (the parts whose drawing is not ported yet run as in

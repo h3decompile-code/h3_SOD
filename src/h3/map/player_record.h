@@ -30,7 +30,9 @@ using PlayerRecordBytes = std::array<uint8_t, kPlayerRecordSize>;
 
 constexpr uint32_t kRecordHeroList = 0x08;     // heroes[8], int32
 constexpr uint32_t kRecordTownList = 0x40;     // townIds[48], int8
-constexpr uint32_t kRecordShipyards = 0x8c;    // VC6 vector<type_point>: allocator byte + _First, _Last, _End
+constexpr uint32_t kRecordShipyards = 0x8c;
+constexpr uint32_t kRecordIsHuman = 0xe2;     // the player's human flag byte (net_game.h player_field::kIsHuman)
+constexpr uint32_t kRecordResources = kRecordShipyards + 0x10;  // m_resources[7], int32 (after the vector)    // VC6 vector<type_point>: allocator byte + _First, _Last, _End
 constexpr int kHeroListSize = 8, kTownListSize = 48;
 // The slots a loop can read before it reaches the shipyards' vector: hero 0..32, town 0..75.
 constexpr int kHeroSlotsReadable = int(kRecordShipyards - kRecordHeroList) / 4;  // 33
@@ -54,6 +56,37 @@ private:
     PlayerRecordSource previous_;
 };
 
+// The writes into the records (ADV-F10: a hacked count makes the original write past a list into the record's next
+// fields): the whole record of player 0..7 written back - the model's fields taken from it, the other bytes kept as the
+// record's own. false: not held (the write is refused). Registered with the source by the same owner.
+using PlayerRecordSink = std::function<bool(int player, const PlayerRecordBytes& record)>;
+const PlayerRecordSink& CurrentPlayerRecordSink();
+void SetPlayerRecordSink(PlayerRecordSink sink);
+class ScopedPlayerRecordSink {
+public:
+    explicit ScopedPlayerRecordSink(PlayerRecordSink sink);
+    ~ScopedPlayerRecordSink();
+    ScopedPlayerRecordSink(const ScopedPlayerRecordSink&) = delete;
+    ScopedPlayerRecordSink& operator=(const ScopedPlayerRecordSink&) = delete;
+
+private:
+    PlayerRecordSink previous_;
+};
+// Whether player p's record can be read and written back (0..7, a source and a sink).
+bool PlayerRecordWritable(int player);
+// One byte of player p's record (0..7, any offset inside the record) through the source and the sink; false: not
+// writable (the caller refuses before its first change).
+bool PutPlayerRecordByte(int player, uint32_t off, uint8_t v);
+
+// `list[count] = value; ++count` past the model's list (ADV-F10a: newMap's game::claimTown and hero placement, the
+// campaign's placement - a map with 49+ towns or 9+ heroes of one colour): the element (elemSize bytes, little-endian)
+// at listOff + count * elemSize of player p's record, then the count byte at countOff re-read and incremented, through
+// the record source and sink. Only inside the record before the shipyards' vector (a hero count 8..32 writes the
+// tavern heroes, +0x30, the AI type, the puzzle, the town count and the town ids; a town count 48..75 the row past the
+// 48 slots and the placement help). RecordAppendWritable is the pre-check before the step's first change.
+bool RecordAppendWritable(int player, uint32_t listOff, uint32_t elemSize, int count);
+bool RecordAppend(int player, uint32_t listOff, uint32_t elemSize, int count, uint32_t countOff, int32_t value);
+
 // Hero slot k / town slot k of a record (any k: negative slots read the fields before the list); nullopt outside
 // +0x00..+0x8b (the shipyards' vector and past: unknown memory, or another record).
 std::optional<int32_t> HeroSlotInRecord(const PlayerRecordBytes& record, int k);
@@ -76,5 +109,10 @@ inline std::optional<int8_t> PlayerTownAt(const std::array<int8_t, 48>& towns, i
 // no loop.
 bool PlayerHeroesReadable(int player, int count);
 bool PlayerTownsReadable(int player, int count);
+
+// The dword at byte `off` of player `player`'s record read unchecked (off may run past the record: the eight records
+// are contiguous, so it lands in another player's record). nullopt: outside players 0..7, in a record's shipyards'
+// vector (heap pointers), straddling two records, or no record source.
+std::optional<int32_t> PlayerRecordDword(int player, int64_t off);
 
 }  // namespace h3::map

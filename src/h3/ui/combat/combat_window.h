@@ -7,11 +7,12 @@
 //    convertID2HelpID), handleWidgetHover 0x472b80 (with setRollover), clearCombatMessages 0x472bf0, showMessages
 //    0x472c30, scrollRollover 0x472db0, scrollUp 0x472df0, scrollDown 0x472e40, combatMessage 0x472e90,
 //    endPlacementPhase 0x4731f0, drawChatText 0x473290, drawWindow 0x4732f0 (with drawChatEdit), onChatActivate;
-//    CCombatChatEdit: onKeyPress 0x472600, onEscape 0x4727f0, updateScreen 0x472850 (sendChat 0x4726b0 is the host's);
+//    CCombatChatEdit: onKeyPress 0x472600, onEscape 0x4727f0, updateScreen 0x472850 (sendChat 0x4726b0 is the host's:
+//    world.sendChat, see CombatChatEdit's constructor);
 //  - type_combat_sub_window 0x46b610 / 0x46bbb0 / disableAllButtons 0x46bf90, TCombatControlSubWindow 0x46bc30 /
 //    0x46bed0 / setRollover 0x46bf50, TCombatPlacementSubWindow 0x46c050 / 0x46c210 / disableAllButtons 0x46c290;
-//  - TCombatHeroSubWindow 0x46c370 / 0x46cba0, update 0x46cc10, show 0x46cdf0, unShow 0x46ce70;
-//  - TCombatCreatureSubWindow 0x46ceb0 / 0x46dbc0, update 0x46dc30, show 0x46df00, unShow 0x46df80.
+//  - TCombatHeroSubWindow 0x46c370 / 0x46cba0 and TCombatCreatureSubWindow 0x46ceb0 / 0x46dbc0 (their update, show
+//    and unShow: the addresses sit on our functions, the two panels' methods share the names).
 // The panels' values (a hero's skills, morale, luck and mana; a stack's adjusted attack and defense, morale, luck,
 // count and spells) come from the battle's logic through HeroPanelValues / CreaturePanelValues.
 #include <cstdint>
@@ -27,6 +28,7 @@
 #include "h3/game/texts.h"
 #include "h3/ui/advmap/adv_chat.h"
 #include "h3/ui/combat/combat_screen.h"
+#include "h3/ui/combat/sodsp_panels.h"
 #include "h3/ui/widgets.h"
 #include "h3/ui/window.h"
 
@@ -61,16 +63,49 @@ struct CombatWindowWorld {
     advmap::ChatManager* chat = nullptr;  // g_chatMan (drawChatText); null: no chat drawn
     const advmap::ChatHost* chatHost = nullptr;
     advmap::SendChatFn sendChat;    // CCombatChatEdit::sendChat (the cheat codes, the network)
-    // normalDialog(text, 4, x, y, ...) of a right click (processRightSelect): the text and the box's position.
+    // normalDialog(text, 4, x, y, ...) of a right click (processRightSelect): the text; the host centres the box by
+    // getQuickviewSize GOG 0x4f62a0 (x and y are passed as -1).
     std::function<void(const char* text, int x, int y)> rightClickHelp;
+    // g_config's combat information level (0: off). Unset: 0.
+    std::function<int32_t()> infoLevel;
+    // SoD_SP's panels beside the battle and its archive with their pictures (SoD_SP.lod).
+    SodSpPanelSet panels;
+    std::string sodSpArchive;
+
+    // HD.UI.Battle.ShowAlwaysHeroInfo in force: unShow (HiHook 0x46c9c0, HD_SOD 0x01048e70) leaves the hero panels.
+    bool HeroInfoStays() const;
+};
+
+// HD's main handler of the same setting (HD_SOD 0x01048ec0), before the original main on every message but a key: a
+// panel is updated and shown when it is not, or when the hero's mana has changed since the last message.
+struct HdHeroInfo {
+    uint32_t mana[2] = {};  // 0x020cbba4, 0x020cbba8
+    static constexpr int kWiderThan = 0x3bb;  // HD installs both hooks on a screen wider than this
+    static constexpr int kKeyI = 0x17;
+    // shown: the panel's flag, cleared here when the mana changed. True: update and show it.
+    bool Refresh(int side, uint16_t manaNow, bool& shown, bool stays);
 };
 
 class CombatWindow;
 
+// The bar's picture and places: the original's; HD.Fix.Cosmetic's (its 22 patches of the bars' constructors); the
+// pictures of HD's taller bar (HD.UI.Ext.CombatMgr bit 1), 66 lines high.
+struct CombatBarLook {
+    const char* control;
+    const char* placement;
+    int buttonY;
+    int surrenderX, retreatX, optionsX, autoX, spellX, waitX, defendX;
+    int logX, logY;
+    int scrollX, scrollUpY, scrollDownY;
+    bool tall;
+
+    static CombatBarLook Of(const Ui& ui);
+};
+
 // type_combat_sub_window: the bottom bar (0, 556, 800 x 44) with its background and the seven command buttons.
 class CombatBarSubWindow : public SubWindow {
 public:
-    CombatBarSubWindow(Ui& ui, CombatWindow& parent, const char* background);
+    CombatBarSubWindow(Ui& ui, CombatWindow& parent, const CombatBarLook& look, const char* background);
     virtual ~CombatBarSubWindow();
     virtual void SetRollover(const char* text) { (void)text; }
     virtual void DisableAllButtons();
@@ -92,7 +127,7 @@ protected:
 // TCombatControlSubWindow: the bar with the rollover line (the combat log) and its two scroll buttons.
 class CombatControlSubWindow : public CombatBarSubWindow {
 public:
-    CombatControlSubWindow(Ui& ui, CombatWindow& parent);
+    CombatControlSubWindow(Ui& ui, CombatWindow& parent, const CombatBarLook& look);
     void SetRollover(const char* text) override;
     FuncButton* logUp = nullptr;
     FuncButton* logDown = nullptr;
@@ -101,7 +136,7 @@ public:
 // TCombatPlacementSubWindow: the tactics phase's bar (wait, end of the placement).
 class CombatPlacementSubWindow : public CombatBarSubWindow {
 public:
-    CombatPlacementSubWindow(Ui& ui, CombatWindow& parent);
+    CombatPlacementSubWindow(Ui& ui, CombatWindow& parent, const CombatBarLook& look);
     void DisableAllButtons() override;
 };
 
@@ -122,6 +157,7 @@ struct CreaturePanelValues {
     int32_t morale = 0, luck = 0;  // clamped
     int32_t count = 0;              // the count override, else the count
     std::vector<int32_t> spells;    // the active spells in casting order (the deque)
+    std::vector<int32_t> durations;  // theirs in rounds (SoD_SP loaded)
 };
 
 // TCombatCreatureSubWindow::update's reads of a stack: canShoot(0), getAdjustedAttack(0, canShoot) (a shooter shows the
@@ -131,11 +167,21 @@ struct CreaturePanelValues {
 std::optional<CreaturePanelValues> CreaturePanelValuesOf(const combat::Battle& b, combat::StackRef r, int32_t ownerPlayer,
                                                          int32_t localPlayer, const combat::CombatContext& c);
 // TCombatHeroSubWindow::update GOG 0x46cc10's reads of the side's hero: the owner's colours, the large portrait,
-// hero::getPrimarySkill 0x5bde40 of the four skills (at most 99; at least 0 for attack and defense, 1 for the others),
+// hero::getPrimarySkill of the four skills (at most 99; at least 0 for attack and defense, 1 for the others),
 // getMorale / getLuck(the other hero, on cursed ground, clamped), the mana and getMaxMana. nullopt: no hero, or what
 // the logic refuses.
 std::optional<HeroPanelValues> HeroPanelValuesOf(const combat::Battle& b, int32_t side, const combat::CombatContext& c,
                                                  const combat::LuckMoraleWorld& w, const game::GameDatabase& db);
+
+// The side panels' texts, morale and luck icons and the hero's spell points: the original's places, the Russian
+// MegaPack's (SUPER_RUS.DLL, 0x46c079..0x46d040): wider lines for its longer words.
+struct PanelPlaces {
+    int textX, textW, iconX, manaY, manaH;
+};
+inline constexpr PanelPlaces kPanelPlaces[2] = {{9, 60, 47, 165, 30}, {7, 65, 51, 162, 36}};
+// The Russian exe's (RUS 0x46cb61, 0x46cb65): the "spell points" label takes two lines, the number is the third. With
+// the English height the number is cut off.
+inline constexpr PanelPlaces kPanelPlacesRus = {9, 60, 47, 162, 35};
 
 class CombatHeroSubWindow : public SubWindow {
 public:
@@ -144,7 +190,10 @@ public:
     void Update(const HeroPanelValues& v);
     void Show();
     void UnShow();
+    void TakeOut();  // of the open window, before it goes
     bool shown = false;
+    bool owed = false;  // CombatWindow::ShowOwedPanels
+    HeroPanelValues values;
 
 private:
     Ui& ui_;
@@ -164,10 +213,14 @@ public:
     void Update(const CreaturePanelValues& v);
     void Show();
     void UnShow();
+    void TakeOut();
+    bool owed = false;
+    CreaturePanelValues values;
     // The portrait (m_creatureIcon; the full-stat panel only, else null).
     IconWidget* Portrait() const { return icon_; }
     bool shown = false;
     int viewLevel = 1;
+    std::string durationText;  // what SoD_SP's hook left in g_text: the last icon's duration
 
 private:
     Ui& ui_;
@@ -179,6 +232,7 @@ private:
     IconWidget *morale_ = nullptr, *luck_ = nullptr;
     static constexpr int kShownSpells = 3;  // the last spells cast on the stack
     IconWidget* spells_[kShownSpells] = {};
+    TextWidget* durations_[kShownSpells] = {};  // SoD_SP loaded: "x<rounds>" over each
     TextWidget* spellText_ = nullptr;
 };
 
@@ -210,10 +264,27 @@ public:
     // seconds and it is not urgent) or a line of the log (a '\n' splits it in two when the joined line would wrap).
     void CombatMessage(const char* text, bool keep, bool priority);
     void EndPlacementPhase();
+    // The surface has another size (not the original's): the panels beside the field where they stand on it, with world.panels as they are to be
+    // now. After the field and the window were drawn: those that were shown are shown again.
+    void Resized();
+    std::vector<Part> PartsBeside() const override;
+    void ShowOwedPanels();
     void DrawChatText(bool update);
     void DrawChatEdit(bool update);
     void OnChatActivate(bool active);
 
+    // HD's hint line under the taller bar (HD_SOD's 0x116b00): the passing hints go there and the log keeps its two
+    // lines. Null: the original's bar.
+    static constexpr int kCreaturePanels = 4;
+    static constexpr int kHintId = 7000;
+    BitmapBackedTextWidget* hint = nullptr;
+    void SetHint(const char* text);
+    // The log's lines as a button that opens the log's window (HD_SOD 0x010cd170..0x010cda60). x, y: a click in the
+    // window's coordinates. PressLog: the click is on it (drawn pressed); ReleaseLog: let go on it.
+    bool PressLog(int mouseX, int mouseY);
+    bool ReleaseLog(int mouseX, int mouseY);
+
+    const CombatBarLook look;
     CombatWindowWorld& world;
     CombatChatEdit* chatEdit = nullptr;   // +0x4c
     TextWidget* chatWidget = nullptr;     // +0x50
@@ -223,7 +294,25 @@ public:
     uint32_t messageTime = 0;             // +0x6c
     std::unique_ptr<CombatBarSubWindow> bar;  // +0x70
     std::unique_ptr<CombatHeroSubWindow> heroPanels[combat::kSides];
-    std::unique_ptr<CombatCreatureSubWindow> creaturePanels[4];
+    std::unique_ptr<CombatCreatureSubWindow> creaturePanels[kCreaturePanels];
+    std::unique_ptr<SodSpPanels> panels;  // null: neither of them
+
+private:
+    void MakePanels();
+    bool OverLog(int mouseX, int mouseY);
+    std::unique_ptr<Bitmap16> underLog_;  // the log's lines on the screen while they are pressed
+};
+
+// HD's window with the whole battle log (HD_SOD 0x010211d0): scrolled to its end, closed by its button, Enter or Esc.
+class CombatLogWindow : public Window {
+public:
+    CombatLogWindow(Ui& ui, const std::vector<std::string>& lines, int localPlayer);
+    int HandleMessage(Message& msg) override;
+    static bool Closes(Message& msg);  // the message that ends the window, turned into the dialog's end
+    TextScroller* text = nullptr;
+
+private:
+    bool scrolled_ = false;
 };
 
 // combatManager::getControl GOG 0x4782d0's buttons (with the window and its bar): for the computer's turn in auto

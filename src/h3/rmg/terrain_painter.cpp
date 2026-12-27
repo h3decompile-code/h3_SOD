@@ -180,6 +180,7 @@ int32_t SelectTransitionFrame(int32_t terrain, int32_t transition, bool& flipX, 
     return PatternSelectTransitionFrame(r, transition, oldFrame, rng);
 }
 
+// getRmgTerrainNeighbourKind GOG 0x5b3e40.
 int32_t NeighbourKind(int32_t terrain, int32_t neighbour) {
     if (terrain == neighbour || terrain == kTerrainSand) return kNoEdge;
     const Rules& rules = TheRules();
@@ -289,11 +290,15 @@ void BuildTileNeighbourMask(int32_t width, int32_t height, int32_t x, int32_t y,
     else if (x == width - 1) exists[SE] = exists[NE] = exists[E] = 0;
 }
 
+// TTerrainPlacementOp::TTerrainPlacementOp GOG 0x5b7250 (with its TRmgTerrainPainter): the brush over the map.
 TerrainPainter::TerrainPainter(TerrainMap* map, int32_t terrain, int32_t strength, Random& rng)
     : map_(map), paintTerrain_(terrain), strength_(strength), size_(map->Size()), rng_(rng) {
+    // Inlined here: TRmgTerrainPainter::TRmgTerrainPainter GOG 0x5b45f0 (one class here: the members above)
+    // not ported: TRuntimeError::TRuntimeError GOG 0x49a0c0 - TAllocationFailure's throw on a failed new
     cells_.resize(size_t(size_.x) * size_.y);
 }
 
+// TTerrainPlacementOp::~TTerrainPlacementOp GOG 0x5b72f0 (deletes its painter: ~TRmgTerrainPainter's finish)
 TerrainPainter::~TerrainPainter() { Finish(); }
 
 // TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 (point, index): the map's tile packed into the cell (terrain
@@ -330,7 +335,9 @@ void TerrainPainter::SetTile(const TilePoint& p, const TerrainTile& tile) {
     c.flipY = tile.flipY;
 }
 
+// TRmgTerrainPainter::getTransitionStrength GOG 0x5b6fd0
 int32_t TerrainPainter::TransitionStrength(const TilePoint& p, int32_t terrain) {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Terrain -> Cell -> InitializePackedCell
     uint32_t strength = uint32_t(strength_);
     auto probe = [&](TilePoint q) {
         if (Terrain(q) == terrain && IsSpecialFrame(terrain, Frame(q))) strength >>= 1;
@@ -362,6 +369,8 @@ void TerrainPainter::PaintRectangle(uint32_t x, uint32_t y, uint32_t width, uint
 }
 
 void TerrainPainter::PaintPoint(const TilePoint& p) {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Terrain -> Cell -> InitializePackedCell
+    // Inlined here: operator< GOG 0x5b8ca0 (the point sets' order, y then x unsigned: Less)
     {
         const int32_t frame = SelectBaseFrame(p, paintTerrain_, -1);
         SetTile(p, {paintTerrain_, frame, false, false});
@@ -401,6 +410,7 @@ void TerrainPainter::PaintPoint(const TilePoint& p) {
 }
 
 void TerrainPainter::QueueOtherTerrainNeighbours(const TilePoint& p) {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Terrain -> Cell -> InitializePackedCell
     const Rules& rules = TheRules();
     if (p.y > 0 && Terrain({p.x, p.y - 1}) != paintTerrain_) otherTerrainPoints_.insert({p.x, p.y - 1});
     else if (p.y < size_.y - 1 && Terrain({p.x, p.y + 1}) != paintTerrain_) otherTerrainPoints_.insert({p.x, p.y + 1});
@@ -424,6 +434,7 @@ bool TerrainPainter::NeedsTerrainRepair(const TilePoint& p) {
 }
 
 void TerrainPainter::RepairTerrainPoint(const TilePoint& p) {
+    // Inlined here: TPoint<unsigned_int>::TPoint<unsigned_int> GOG 0x5b76b0 (the neighbour points: TilePoint{x, y})
     if (IsVerticalGap(p)) {
         const TilePoint up{p.x, p.y - 1}, down{p.x, p.y + 1};
         if (!NeedsTerrainRepair(up) &&
@@ -488,15 +499,18 @@ void TerrainPainter::RepairTerrainPoint(const TilePoint& p) {
 // TRmgTerrainPainter::wouldBeInvalidHoriz GOG 0x5b6320 (isHorizontalGap in older homm3-decomp); the one-argument
 // form (upstream isInvalidHoriz) passes the cell's own terrain.
 bool TerrainPainter::IsHorizontalGap(const TilePoint& p, int32_t terrain) {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Terrain -> Cell -> InitializePackedCell
     return p.x > 0 && p.x < size_.x - 1 && Terrain({p.x - 1, p.y}) != terrain && Terrain({p.x + 1, p.y}) != terrain;
 }
 
 // TRmgTerrainPainter::wouldBeInvalidVert GOG 0x5b6430 (isVerticalGap in older homm3-decomp).
 bool TerrainPainter::IsVerticalGap(const TilePoint& p, int32_t terrain) {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Terrain -> Cell -> InitializePackedCell
     return p.y > 0 && p.y < size_.y - 1 && Terrain({p.x, p.y - 1}) != terrain && Terrain({p.x, p.y + 1}) != terrain;
 }
 
 void TerrainPainter::BuildMatchingNeighbourMask(const TilePoint& p, bool* m) {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Terrain -> Cell -> InitializePackedCell
     const int32_t terrain = Terrain(p);
     const uint32_t north = p.y > 0 ? p.y - 1 : p.y, south = p.y < size_.y - 1 ? p.y + 1 : p.y;
     const uint32_t west = p.x > 0 ? p.x - 1 : p.x, east = p.x < size_.x - 1 ? p.x + 1 : p.x;
@@ -571,6 +585,7 @@ bool TerrainPainter::HasDifferentOuterAxisNeighbour(const TilePoint& p, bool fli
 }
 
 void TerrainPainter::PaintTransitions() {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Terrain -> Cell -> InitializePackedCell
     const uint32_t w = size_.x, h = size_.y;
     std::vector<uint8_t> edges(size_t(w) * h);
     auto bump = [&](uint32_t x1, uint32_t y1, uint32_t x2, uint32_t y2) {
@@ -652,6 +667,7 @@ void TerrainPainter::Finish() {
 }
 
 int32_t TerrainPainter::ChangeTerrain(int32_t terrain, int32_t strength) {
+    // covers: TRmgTerrainPainter::initializePackedCell GOG 0x5b3dd0 via Finish -> PaintTransitions -> Terrain -> Cell -> InitializePackedCell
     const int32_t previous = paintTerrain_;
     Finish();
     paintTerrain_ = terrain;

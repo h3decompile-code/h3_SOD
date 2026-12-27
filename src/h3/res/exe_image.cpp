@@ -39,10 +39,17 @@ bool ExeImage::Open(const std::string& path) {
     std::vector<Section> secs;
     for (uint32_t i = 0; i < nsec; ++i) {
         const size_t o = size_t(pe) + 24 + optSize + 40 * i;
-        uint32_t va, rawSize, rawOff, flags;
-        if (!Read(f, o + 12, va) || !Read(f, o + 16, rawSize) || !Read(f, o + 20, rawOff) || !Read(f, o + 36, flags))
+        // IMAGE_SECTION_HEADER: VirtualSize, VirtualAddress, SizeOfRawData, PointerToRawData, Characteristics.
+        constexpr size_t kVirtualSize = 8, kVirtualAddress = 12, kRawSize = 16, kRawOffset = 20, kFlags = 36;
+        uint32_t virtualSize, va, rawSize, rawOff, flags;
+        if (!Read(f, o + kVirtualSize, virtualSize) || !Read(f, o + kVirtualAddress, va) || !Read(f, o + kRawSize, rawSize) ||
+            !Read(f, o + kRawOffset, rawOff) || !Read(f, o + kFlags, flags))
             return false;
         if (rawOff > f.size() || f.size() - rawOff < rawSize) return false;
+        // The loader copies min(raw, virtual) bytes of a section; the rest of its pages are zero in memory (the file's
+        // padding after the virtual size, e.g. GOG .text 0x639612..0x63a000, is not what the running exe holds).
+        if (virtualSize && virtualSize < rawSize)
+            std::memset(f.data() + rawOff + virtualSize, 0, rawSize - virtualSize);
         secs.push_back({imageBase + va, rawSize, rawOff, flags});
     }
     file_ = std::move(f);

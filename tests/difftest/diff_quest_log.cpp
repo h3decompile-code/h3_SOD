@@ -30,7 +30,7 @@ using namespace h3::ui::screens;
 
 namespace {
 namespace ql {  // GOG addresses
-constexpr uint32_t kDoQuestLog = 0x52e430;
+constexpr uistand::GogAddr kDoQuestLog = 0x52e430;
 using queststand::kGuards;
 using queststand::kHuts;
 }  // namespace ql
@@ -126,7 +126,7 @@ TEST(Diff_MapQuestLogQuests) {
     Put32(nameVector.data() + 4, uint32_t(uintptr_t(nameStrings.data())));
     Put32(nameVector.data() + 8, uint32_t(uintptr_t(nameStrings.data() + nameStrings.size())));
     Put32(nameVector.data() + 12, uint32_t(uintptr_t(nameStrings.data() + nameStrings.size())));
-    s.st.SetGlobal(0x69fab8, uint32_t(uintptr_t(nameVector.data())));
+    s.st.SetGlobal(uistand::GogAddr(0x69fab8), uint32_t(uintptr_t(nameVector.data())));
     // The out-of-range recheck (re/notes/oor-recheck-advmap.md): an edited seerhut.txt whose log formats (m_text4 of
     // every quest type, variant and column set) are empty, on both sides for one case in six (its own stream): the
     // listed quests' log lines are empty (TQuestLogWindow::updateQuestLocator's arms of an empty line). Ours from a
@@ -228,7 +228,7 @@ TEST(Diff_MapQuestLogQuests) {
             for (uint32_t base : {0x69f0e8u, 0x69e728u})
                 for (uint32_t v = 0; v < 3; ++v)
                     for (uint32_t type = 1; type <= 9; ++type) {
-                        uint8_t* str = reinterpret_cast<uint8_t*>(uintptr_t(base + 0x340 * v + 0x50 * type + 0x40));
+                        uint8_t* str = reinterpret_cast<uint8_t*>(uintptr_t(uistand::ImageAddress(base) + 0x340 * v + 0x50 * type + 0x40));
                         std::array<uint8_t, 16> bytes;
                         std::memcpy(bytes.data(), str, 16);
                         editedLog.saved.push_back({str, bytes});
@@ -292,6 +292,14 @@ TEST(Diff_MapQuestLogQuests) {
                 s.Post(m);
                 m.id = kMsgRightUp;
                 s.Post(m);
+            }
+        }
+        if (c % 4 == 3) {  // Escape: nothing in the original's window, the exit button's key with HD+ (wzx_HW, 0x52dda0)
+            Message k;
+            k.codeX = kKeyEscape;
+            for (int id : {kMsgKeyDown, kMsgKeyUp}) {
+                k.id = id;
+                s.Post(k);
             }
         }
         s.escapeWhenDone = true;

@@ -2,11 +2,13 @@
 // (GOG addresses at each function).
 #include "h3/ui/menu/lobby_net.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "h3/core/text.h"
 #include "h3/game/creatures.h"
+#include "h3/mod/hdplus.h"
 #include "h3/save/save_read.h"
 #include "h3/ui/menu/lobby.h"
 #include "h3/ui/normal_dialog.h"
@@ -181,28 +183,38 @@ LobbyMsg BuildGameHeaderInfoMsg(uint8_t flag, int32_t number, const SelectionHea
     return m;
 }
 
-// CGameHeaderInfoMsg::read GOG 0x577880 inside t_complex_net_message::readMessage GOG 0x512e00.
+// CGameHeaderInfoMsg::read GOG 0x577880 inside t_complex_net_message::readMessage GOG 0x512e00. The memory file's
+// read (t_memory_file::read GOG 0x512b30) copies what is left of a field cut short and advances past it, and nothing
+// tests the fields' reads or the map header's result: a cut message leaves the fields after the cut as the row's
+// constructor made them and the cut field partly read. A cut flag or number leaves the read's local as the stack had
+// it (the row's list and index then the stack's): refused.
 int ReadGameHeaderInfoMsg(const LobbyMsg& msg, uint8_t& flag, int32_t& number, SelectionHeader& row, size_t* savedAt) {
     const uint8_t* d = msg.bytes.data();
     const size_t size = msg.bytes.size();
     size_t pos = 0x14;
-    auto get = [&](void* to, size_t n) {
-        if (pos + n > size) return false;
-        std::memcpy(to, d + pos, n);
-        pos += n;
-        return true;
+    auto get = [&](void* to, size_t n) {  // t_memory_file::read GOG 0x512b30: clamped to the bytes left
+        const size_t k = pos >= size ? 0 : std::min(n, size - pos);
+        if (k) std::memcpy(to, d + pos, k);
+        pos += k;
+        return k == n;
     };
     uint8_t f = 0;
-    if (!get(&f, 1)) return -1;
+    if (!get(&f, 1)) return save::kNotReproduced;
     flag = f != 0;
-    if (!get(&number, 4)) return -1;
+    if (!get(&number, 4)) return save::kNotReproduced;
     int r = save::LoadMapHeaderAt(d, size, pos, row.header, 42);
     row.loadedHeader = true;
-    if (r != 0) return r;
-    if (!get(row.setup.data(), row.setup.size()) || !get(row.wasHuman.data(), 0x20) ||
-        !get(row.heroAvailability.data(), row.heroAvailability.size()) || !get(row.title.data(), row.title.size()) ||
-        !get(row.description.data(), row.description.size()) || !get(&row.fileTime, 8))
-        return -1;
+    if (r == save::kNotReproduced) return r;
+    // Every field is read in order, whatever the one before gave.
+    bool whole = get(row.setup.data(), row.setup.size());
+    whole = get(row.wasHuman.data(), 0x20) && whole;
+    whole = get(row.heroAvailability.data(), row.heroAvailability.size()) && whole;
+    whole = get(row.title.data(), row.title.size()) && whole;
+    whole = get(row.description.data(), row.description.size()) && whole;
+    whole = get(&row.fileTime, 8) && whole;
+    // A cut before the saved header: its load reads nothing (SavedGameHeader::load fails at its first read) and the
+    // row keeps the constructor's.
+    if (r != 0 || !whole) return -1;
     if (savedAt) *savedAt = pos;
     save::SaveGameState s;
     save::LoadReadContext c;
@@ -246,9 +258,10 @@ void NewPlayerUpdateProc::RequestConfirmation() {
 // guaranteed.
 void NewPlayerUpdateProc::HandleRequests() {
     // Inlined here: SGameSetupOptions::SGameSetupOptions GOG 0x45ac20, SavedGameHeader::SavedGameHeader GOG 0x4bc0e0,
-    // NewSMapHeader::NewSMapHeader GOG 0x45a7a0, GameSelectionHeadersStruct::operator= GOG 0x578440 (SelectionHeader),
-    // CGameHeaderInfoMsg GOG 0x579060 with t_complex_net_message GOG 0x512c50, CGameHeaderInfoMsg::write GOG 0x577950
-    // and sendToDPID GOG 0x512c80 (BuildGameHeaderInfoMsg).
+    // inlined: NewSMapHeader::NewSMapHeader GOG 0x45a7a0, GameSelectionHeadersStruct::operator= GOG 0x578440,
+    // Inlined here: CGameHeaderInfoMsg GOG 0x579060, CGameHeaderInfoMsg::write GOG 0x577950 (BuildGameHeaderInfoMsg)
+    // Inlined here: t_complex_net_message::t_complex_net_message GOG 0x512c50 (BuildGameHeaderInfoMsg's message)
+    // Inlined here: t_complex_net_message::sendToDPID GOG 0x512c80 (SendRow's Transmit(m, dpid, compressed, guaranteed))
     if (requests.empty()) return;
     for (const HeaderRequest& q : requests) SendRow(q.flag, q.number);
     requests.clear();
@@ -268,10 +281,13 @@ void NewPlayerUpdateProc::SendRow(uint8_t flag, int number) {
 // CNewPlayerUpdateProc::tick GOG 0x578a90: every 75 ms up to five rows (CMapFileNameMsg: the file name, the towns and
 // the file's time; a saved game's row is the whole header, CGameHeaderInfoMsg), then the confirmation request.
 void NewPlayerUpdateProc::Tick() {
+    // host: Time — GameTime::get GOG 0x4f82e0 (LobbyNetHost::Time / ElapsedSince: the app's clock)
     // Inlined here: GameSelectionHeadersStruct GOG 0x578e00 / operator= GOG 0x578440 (SelectionHeader), CGameHeaderInfoMsg
-    // GOG 0x579060 and sendToDPID GOG 0x512c80 (SendRow).
+    // Inlined here: CGameHeaderInfoMsg GOG 0x579060 (SendRow's BuildGameHeaderInfoMsg)
+    // Inlined here: t_complex_net_message::t_complex_net_message GOG 0x512c50 (SendRow's BuildGameHeaderInfoMsg)
+    // Inlined here: t_complex_net_message::sendToDPID GOG 0x512c80 (SendRow's Transmit(m, dpid, compressed, guaranteed))
     LobbyNetHost& n = *lobby.lw.net;
-    if (n.ElapsedSince(lastSendTime) < 75) return;
+    if (mod::WaitsStill(uint32_t(n.ElapsedSince(lastSendTime)), 75)) return;
     if (size_t(nextHeader) < lobby.headersA.size()) {
         for (int i = 0; i < 5; ++i) {
             if (lobby.loadMode) {
@@ -340,6 +356,7 @@ void MapListUpdate::Go() {
 
 // t_map_list_update::tick GOG 0x577de0.
 void MapListUpdate::Tick() {
+    // host: Time — GameTime::get GOG 0x4f82e0 (LobbyNetHost::Time / ElapsedSince: the app's clock)
     LobbyNetHost& n = *lobby.lw.net;
     if (n.ElapsedSince(lastSendTime) < 75) return;
     if (size_t(nextHeader) < lobby.transferHeaders.size()) {
@@ -464,6 +481,8 @@ LobbyChatEdit::LobbyChatEdit(Ui& ui, LobbyWindow& w)
     : advmap::ChatEdit(ui, 415, 259, 334, 16, 127, "", "smalfont.fnt", kWhite, 0, "ircentry.pcx", 0, kWidgetChatEditId,
                        0x100, 0, 7, 5),
       lobby(w) {
+    // Inlined here: CChatEdit::CChatEdit GOG 0x5541a0 (the base initializer above; GOG inlines this class's
+    // constructor into TSingleSelectionWindow's)
     // CSingleSelectionChatEdit::sendChat GOG 0x57cc00: to everyone through the window.
     sendChat = [](advmap::ChatEdit& e, const char* text, int) {
         static_cast<LobbyChatEdit&>(e).lobby.SendChat(kNetBroadcastDpid, text);
@@ -543,9 +562,23 @@ int HostWaitDialog::HandleMessage(Message& msg) {
 // TSingleSelectionWindow::handleNetMsg GOG 0x5887a0. 1: the window ends (cancel: with the cancel return).
 bool LobbyWindow::HandleNetMsg(LobbyMsg& msg, bool& cancel) {
     // Inlined here: message::message GOG 0x589190, t_map_list_update GOG 0x589240 and t_complex_net_message GOG 0x512c20
-    // (LobbyMsg, MapListUpdate); sRand GOG 0x50c5f0 and CAnimatedDlg GOG 0x554a50 / 0x554ab0 (HostWaitDialog).
+    // (LobbyMsg, MapListUpdate).
+    // Inlined here: sRand GOG 0x50c5f0, CAnimatedDlg GOG 0x554a50 / ~CAnimatedDlg GOG 0x554ab0 (HostWaitDialog).
+    // not needed: destroyMsg GOG 0x555910 — only frees the message's memory; LobbyMsg's vector owns the bytes.
+    // Inlined here: t_complex_net_message::readMessage GOG 0x512e00 (onNewMapHeaderInfo's, expanded here:
+    // OnNewMapHeaderInfo's read).
+
+    // Inlined here: FUN_00404df0 GOG 0x404df0 (CLogFile::log: empty in retail, nothing to do).
+    // Inlined here: GameTime::get GOG 0x4f82e0 (Ui::Time: CHostWaitDlg::wait's seed, HostWaitDialog::Wait).
+    // Inlined here: NewSMapHeader::NewSMapHeader GOG 0x45a7a0 (the resized rows: SelectionHeader's MapHeader).
+    // host: ShutDown - shutDown GOG 0x4f3690 (a lost session: LobbyNetHost::ShutDown).
     screens::ScreenWorld& sw = lw.Screens();
     LobbyNetHost& n = *lw.net;
+    switch (HandleHdNetMsg(msg)) {
+    case HdNet::kPass: break;
+    case HdNet::kTaken: return false;
+    case HdNet::kLeave: cancel = true; return true;
+    }
     if (!receivedMaps) {
         switch (msg.SubType()) {
         case kRsGameTransmitInit:
@@ -595,7 +628,10 @@ bool LobbyWindow::HandleNetMsg(LobbyMsg& msg, bool& cancel) {
         Dialog(sw, sw.General(kTextRemoteSessionDestroyed));
         n.ShutDown();
         break;
-    case kRsPlayerDropped: OnPlayerDroppedMsg(msg); break;
+    case kRsPlayerDropped:
+        OnPlayerDroppedMsg(msg);
+        if (HdSetupOn() && IsHost()) AfterHdPlayerDropped();
+        break;
     case kRsSetAsHost:
         if (n.NoCdRom()) {
             n.RemoteCleanup();  // remoteCleanup GOG 0x5544b0: also the single protocol
@@ -622,12 +658,18 @@ bool LobbyWindow::HandleNetMsg(LobbyMsg& msg, bool& cancel) {
             return true;
         }
         break;
-    case kRsGameHeaderInfoInitEx: {  // onGameHeaderInfoInitMsgEx GOG 0x58a780
+    case kRsGameHeaderInfoInitEx: {  // Inlined here: TSingleSelectionWindow::onGameHeaderInfoInitMsgEx GOG 0x58a780
         receivedMaps = false;
         receivingMaps = true;
         const int count = msg.I32(0x14);
-        transferHeaders.assign(size_t(count < 0 ? 0 : count), SelectionHeader());
-        selectionHeaders.assign(size_t(count < 0 ? 0 : count), SelectionHeader());
+        // Both vectors resized to the count as unsigned: a negative count is a huge allocation that fails in the
+        // original (MC-Q8-6): refused, not clamped.
+        if (count < 0) {
+            sw.Refuse(__LINE__);
+            break;
+        }
+        transferHeaders.assign(size_t(count), SelectionHeader());
+        selectionHeaders.assign(size_t(count), SelectionHeader());
         for (SelectionHeader& h : transferHeaders) h.setup[setup::kFileInitialized] = 0;
         break;
     }
@@ -694,7 +736,7 @@ bool LobbyWindow::HandleNetMsg(LobbyMsg& msg, bool& cancel) {
         OnBadVersionMsg(msg);
         cancel = true;
         return true;
-    case kRsSetupPing: {  // onPingMsg GOG 0x5894d0: CPingResponseMsg with the request's time
+    case kRsSetupPing: {  // Inlined here: TSingleSelectionWindow::onPingMsg GOG 0x5894d0: CPingResponseMsg with the request's time
         LobbyMsg m(kRsSetupPingResponse, 0x18);
         m.Put32(0x14, msg.I32(0x14));
         Transmit(m, msg.DpidFrom(), false, true);
@@ -743,13 +785,20 @@ bool LobbyWindow::CheckMissingHeaders(uint32_t dpidHost) {
 void LobbyWindow::OnMapFileNameMsg(const LobbyMsg& msg) {
     // Inlined here: SGameSetupOptions::SGameSetupOptions GOG 0x45ac20, SavedGameHeader::SavedGameHeader GOG 0x4bc0e0,
     // GameSelectionHeadersStruct::operator= GOG 0x578440 (SelectionHeader).
+    // Inlined here: NewSMapHeader::NewSMapHeader GOG 0x45a7a0 (the temporary SelectionHeader's MapHeader constructor).
     if (headersA.empty() && transferHeaders.empty()) return;
     if (headersA.empty()) return;  // m_headersA.size() == 0
     if (!receivingMaps) return;
     const uint8_t flag = msg.U8(0x14);
     const int number = msg.I32(0x18);
-    char fileName[0x41] = {};
-    std::memcpy(fileName, msg.bytes.data() + 0x1c, 0x40);
+    // GF-F01: access() (0x5897a5) and getHeader (0x58984d) take msg+0x1c as a C string: a name with no NUL in its 64
+    // bytes runs on into the town types (+0x5c) and the file time (+0x7c) up to the first zero byte. With no zero up
+    // to the message's end the original reads past the received buffer: refused.
+    constexpr size_t kNameAt = 0x1c;
+    if (msg.bytes.size() <= kNameAt) return lw.Screens().Refuse(__LINE__);
+    const auto nameEnd = std::find(msg.bytes.begin() + std::ptrdiff_t(kNameAt), msg.bytes.end(), uint8_t(0));
+    if (nameEnd == msg.bytes.end()) return lw.Screens().Refuse(__LINE__);
+    const std::string fileName(msg.bytes.begin() + std::ptrdiff_t(kNameAt), nameEnd);
     const std::string dir = randomMapMode ? "random_maps" : (loadMode || saveMode) ? "games" : "maps";
     auto request = [&] {
         LobbyMsg m(kRsMapHeaderRequest, 0x1c);
@@ -758,9 +807,9 @@ void LobbyWindow::OnMapFileNameMsg(const LobbyMsg& msg) {
         Transmit(m, msg.DpidFrom(), false, true);
     };
     uint64_t time = 0;
-    if (!lw.host->FileTime(dir, fileName, time)) return request();
+    if (!lw.host->FileTime(dir, fileName.c_str(), time)) return request();
     SelectionHeader temp;
-    GetHeader(dir, fileName, temp);
+    GetHeader(dir, fileName.c_str(), temp);
     uint64_t wire;
     std::memcpy(&wire, msg.bytes.data() + 0x7c, 8);
     if (temp.fileTime != wire) return request();
@@ -780,8 +829,8 @@ void LobbyWindow::OnMapFileNameMsg(const LobbyMsg& msg) {
 // the chat told, the window redrawn.
 void LobbyWindow::OnPlayerDroppedMsg(const LobbyMsg& msg) {
     LobbyPlayer* player = GetPlayer(msg.DpidFrom());
-    std::string name = player ? std::string(player->name, strnlen(player->name, sizeof player->name)) : std::string();
-    if (player) {  // CNetPlayerHandler::deletePlayer GOG 0x577c90 (clear)
+    std::string name = player ? HandlerName(*player) : std::string();
+    if (player) {  // Inlined here: CNetPlayerHandler::deletePlayer GOG 0x577c90 (clear)
         player->dpid = 0;
         player->playerPos = player->townIndex = player->heroIndex = -1;
     }
@@ -796,9 +845,14 @@ void LobbyWindow::OnPlayerDroppedMsg(const LobbyMsg& msg) {
 
 // sendPlayerPositions: CUpdatePlayerPosMsg (0x7d4: the eight human seats and the eight computer ones).
 bool LobbyWindow::SendPlayerPositions(uint32_t dpidTo) {
+    // GOG inlines sendPlayerPositions into its callers (onPlayerPosClick, rebuildRandomMapPlayerSetup): the message's
+    // sixteen records are constructed, then the seats copied over them (rep movsd).
+    // Inlined here: CNetPlayerHandlerPlayer::CNetPlayerHandlerPlayer GOG 0x57c790 (each record; PutPlayer's bytes)
+    // Inlined here: CNetPlayerInfo::CNetPlayerInfo GOG 0x57f720 (each record's base; PutPlayer's bytes)
     LobbyMsg m(kRsUpdatePlayerPos, 0x7d4);
     for (size_t i = 0; i < 8; ++i) PutPlayer(m, 0x14 + kPlayerRecordSize * i, humanPlayers[i]);
     for (size_t i = 0; i < 8; ++i) PutPlayer(m, 0x3f4 + kPlayerRecordSize * i, computerPlayers[i]);
+    PutNetTags(m);
     Transmit(m, dpidTo, true, true);
     return true;
 }
@@ -818,8 +872,8 @@ bool LobbyWindow::SendSetupInfo(uint32_t dpid) {
 // not ported: CLogFile::log 0x404df0 (empty in retail).
 bool LobbyWindow::OnGameHeaderInfoMsg(const LobbyMsg& msg) {
     // Inlined here: t_complex_net_message GOG 0x512c20 and readMessage GOG 0x512e00, CGameHeaderInfoMsg::read GOG
-    // 0x577880 (ReadGameHeaderInfoMsg), GameSelectionHeadersStruct::GameSelectionHeadersStruct GOG 0x578e00 and
-    // operator= GOG 0x578440 (SelectionHeader), ~CGameHeaderInfoMsg GOG 0x578760.
+    // 0x577880 (ReadGameHeaderInfoMsg), ~CGameHeaderInfoMsg GOG 0x578760.
+    // Inlined here: GameSelectionHeadersStruct::GameSelectionHeadersStruct GOG 0x578e00 (SelectionHeader row)
     uint8_t flag = 0;
     int32_t number = 0;
     SelectionHeader row;
@@ -843,7 +897,7 @@ void LobbyWindow::OnNewMapHeaderInfo(const LobbyMsg& msg) {
     screens::ScreenWorld& sw = lw.Screens();
     map::MapHeader header;
     size_t pos = 0x14;
-    if (save::LoadMapHeaderAt(msg.bytes.data(), msg.bytes.size(), pos, header, 42) == save::kNotReproduced)
+    if (save::LoadMapHeaderAt(msg.bytes.data(), msg.bytes.size(), pos, header, 42, false) == save::kNotReproduced)
         return sw.Refuse(__LINE__);
     map::NewMapGame& g = lw.Game();
     map::OrigData d;
@@ -892,6 +946,8 @@ void LobbyWindow::UpdateTurnDurationFromSetup() {
     static const int kMinutes[11] = {1, 2, 4, 6, 8, 10, 15, 20, 25, 30, 0};
     const int duration = SetupI8(lobby.setup, setup::kTurnDuration);
     if (duration < 0 || duration > 10) return lw.Screens().Refuse(__LINE__);  // past the minutes table
+    // Inlined here: CTurnDuration::setDuration GOG 0x557d70: m_currDuration is lobby.turnDurationMs; Game::Setup
+    // (src/app/adventure.cpp) applies it with the start time cleared.
     lobby.turnDurationMs = uint32_t(kMinutes[duration] * 60000);
 }
 
@@ -959,6 +1015,7 @@ void LobbyWindow::OnNewPlayerMsg(const LobbyMsg& msg) {
             SetHumanSlot();
         }
         SendPlayerPositions(0);
+        SendNetOptions(msg.DpidFrom(), false);
     }
     if (lw.chat) lw.chat->PlayerEnterMsg(lw.Screens().General(kTextPlayerEntersGame), {name}, *lw.chatHost);
     DisplayChat();
@@ -967,6 +1024,7 @@ void LobbyWindow::OnNewPlayerMsg(const LobbyMsg& msg) {
 // onGameHeaderInfoInitMsg GOG 0x58a440: the host's version checked, the lists made empty for the rows to come.
 bool LobbyWindow::OnGameHeaderInfoInitMsg(const LobbyMsg& msg) {
     // Inlined here: SGameSetupOptions::SGameSetupOptions GOG 0x45ac20, SavedGameHeader::SavedGameHeader GOG 0x4bc0e0.
+    // Inlined here: NewSMapHeader::NewSMapHeader GOG 0x45a7a0 (the resized rows: SelectionHeader's MapHeader).
     const char* hostVersion = "1.0";
     char version[21] = {};
     if (msg.Size() == 0x30) {
@@ -995,6 +1053,7 @@ bool LobbyWindow::OnGameHeaderInfoInitMsg(const LobbyMsg& msg) {
 void LobbyWindow::SendChat(uint32_t dpid, const char* chat) {
     if (StrCmpI(chat, lw.Screens().General(kTextChatPingCommand)) == 0) {
         LobbyMsg m(kRsSetupPing, 0x18);
+        // host: Time - GameTime::get GOG 0x4f82e0 (the ping's send time)
         m.Put32(0x14, int32_t(lw.net->Time()));
         Transmit(m, dpid, false, false);
         return;
@@ -1014,7 +1073,7 @@ void LobbyWindow::SendChat(uint32_t dpid, const char* chat) {
 void LobbyWindow::ReceiveChat(uint32_t dpid, const char* chat, bool inPopup) {
     LobbyPlayer* player = GetPlayer(dpid);
     if (!player) return;
-    if (lw.chat) lw.chat->AddChat(std::string(player->name, strnlen(player->name, sizeof player->name)) + ": " + chat,
+    if (lw.chat) lw.chat->AddChat(HandlerName(*player) + ": " + chat,
                                   *lw.chatHost);
     if (!inPopup) DisplayChat();
 }
@@ -1049,6 +1108,8 @@ void LobbyWindow::OnRequestHeroFaceMsg(const LobbyMsg& msg, bool inPopup) {
 // onRequestHeroFaceReplyMsg GOG 0x58b0b0.
 void LobbyWindow::OnRequestHeroFaceReplyMsg(int pos, int face, bool inPopup) {
     LobbyPlayer* p = GetPlayerInPos(pos);
+    // wzx_HW (0x10025550 at 0x588fae): a computer's seat too, where the host chooses its hero.
+    if (!p && mod::Current().hd.computerHeroes && pos >= 0 && pos < game::kPlayerCount) p = &computerPlayers[size_t(pos)];
     if (!p) return;
     p->heroIndex = face;
     if (!inPopup) {
@@ -1076,6 +1137,7 @@ void LobbyWindow::OnSetAsHostMsg() {
     LobbyMsg m(kRsNewHost, 0x18);
     m.Put32(0x14, int32_t(lobby.thisDpid));
     Transmit(m, kNetBroadcastDpid, false, true);
+    SendNetOptions(kNetBroadcastDpid, false);
     scenarioOptionsStarted = false;
     inScenarioOptions = false;
     lobby.notifyNoSaved = false;
@@ -1121,6 +1183,12 @@ void LobbyWindow::OnUpdatePlayerPosMsg(const LobbyMsg& msg) {
         if (!rec.dpid) continue;
         LobbyPlayer* p = GetPlayer(rec.dpid);
         if (!p) {
+            // GF-F02: a record's name with no NUL in its 24 bytes runs on into the record's version and later fields
+            // (addNewPlayer's strcpy, refused there from 24 characters).
+            if (!std::memchr(rec.name, 0, sizeof rec.name)) {
+                lw.Screens().Refuse(__LINE__);
+                return;
+            }
             SetNewPlayerSlot(rec.name, rec.dpid, rec.version);
             UpdateNameLists();
             p = GetPlayer(rec.dpid);
@@ -1170,10 +1238,10 @@ void LobbyWindow::UpdateNameLists() {
     if (!nameList1 || !nameList2) return;
     std::string a, b;
     for (int i = 0; i < 4; ++i)
-        if (humanPlayers[size_t(i)].dpid) a += std::string(humanPlayers[size_t(i)].name) + "\n";
+        if (humanPlayers[size_t(i)].dpid) a += HandlerName(humanPlayers[size_t(i)]) + "\n";
     nameList1->SetText(a.c_str());
     for (int i = 4; i < 8; ++i)
-        if (humanPlayers[size_t(i)].dpid) b += std::string(humanPlayers[size_t(i)].name) + "\n";
+        if (humanPlayers[size_t(i)].dpid) b += HandlerName(humanPlayers[size_t(i)]) + "\n";
     nameList2->SetText(b.c_str());
 }
 
@@ -1228,13 +1296,12 @@ void LobbyWindow::OnBadVersionMsg(const LobbyMsg& msg) {
     // a text that fills its field runs past the message's 0x78 bytes, where the original reads what follows the
     // message - onGameHeaderInfoInitMsg's local CBadVersionMsg: the window pointer that function keeps at [ebp-0x10]
     // (UI round 9: the image's '`' after the Russian genrltxt line 666, which is longer than 80 bytes); a received
-    // message: the heap after its block. Unknown memory: refused.
-    if (msg.bytes.size() < 0x78 || !std::memchr(msg.bytes.data() + 0x28, 0, 80)) return lw.Screens().Refuse(__LINE__);
-    char version[101] = {}, errText[81] = {};
-    std::memcpy(version, msg.bytes.data() + 0x14, 100);  // (up to the text's NUL)
-    std::memcpy(errText, msg.bytes.data() + 0x28, 80);
-    char text[512];
-    std::snprintf(text, sizeof text, errText, gameVersion, version);
+    // message: the heap after its block. Unknown memory: refused. (HD+ sends a longer text in a longer message.)
+    constexpr size_t kTextAt = 0x28, kMostText = 1024;
+    if (msg.bytes.size() <= kTextAt || !std::memchr(msg.bytes.data() + kTextAt, 0, msg.bytes.size() - kTextAt))
+        return lw.Screens().Refuse(__LINE__);
+    char text[kMostText];
+    std::snprintf(text, sizeof text, msg.Str(kTextAt), gameVersion, msg.Str(0x14));  // (the version: up to the text's NUL)
     screens::NormalDialogArgs a;
     a.text = text;
     a.type = 1;
@@ -1246,6 +1313,8 @@ void LobbyWindow::OnBadVersionMsg(const LobbyMsg& msg) {
 // message is peeked; the faces, towns, bonuses, chat lines and pings are handled (and taken off), the rest waits.
 void LobbyWindow::CheckHandleNetInPopup() {
     // Inlined here: CRequestHeroFaceReplyMsg GOG 0x58e6c0 (LobbyMsg).
+    // GOG inlines onPingResponseMsg with its receiveChat here (the ping's line into the chat):
+    // covers: CChatManager::addChat GOG 0x553840 via OnPingResponseMsg -> ReceiveChat -> AddChat
     LobbyNetHost& n = *lw.net;
     LobbyMsg msg = n.GetRemoteData(false, &netWasCompressed);
     if (msg.Empty()) return;

@@ -26,9 +26,17 @@ bool ChooseSet(Ui& ui, const PopupTexts& t, const std::string& title, const std:
 bool ChooseColor(Ui& ui, const PopupTexts& t, const std::string& title, const std::vector<std::string>& names,
                  std::string& colour);
 
+// Where a part (red, green or blue) of `colour` stands on its slider of 256 places. The game's own colours have 5 or 6
+// bits a part, so their brightest is 0xF8 or 0xFC: at the slider's end all the same, or two equal parts stand apart.
+int ColourSliderPlace(const std::string& colour, int part);
+
 // A key binding: the next key press with its modifiers becomes the chord (Esc cancels; Clear unbinds); `conflicts`
 // describes the other users of a chord ("" when none).
 bool CaptureKey(Ui& ui, const PopupTexts& t, const std::string& prompt, std::string& chord,
                 const std::function<std::string(const std::string& chord)>& conflicts);
+
+// A question with buttons of their own words under a text of any length ("{...}" is gold; a word too long for a line is broken). Which
+// one was pressed; the last one is also Esc. The text has the room of `leastLines` lines at least.
+int AskWithButtons(Ui& ui, const std::string& title, const std::string& text, const std::vector<std::string>& buttons, int leastLines = 0);
 
 }  // namespace h3::ui::mods

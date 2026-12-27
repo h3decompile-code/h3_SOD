@@ -40,6 +40,7 @@
 #include "h3/combat/next_army.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/combat/turn.h"
+#include "h3/core/refusal.h"
 #include "h3/game/database.h"
 #include "h3/game/hero_level.h"
 #include "test.h"
@@ -156,10 +157,21 @@ inline bool OnGrid(int32_t h) { return h >= 0 && h < kHexCount; }
 
 // A zeroed block of the image's heap (operator new).
 uint8_t* ImageNew(size_t size);
+// The manager's reads before itself: markCreatureEffect(-1, -1) (turnOffHighlighter on an empty cell) reads
+// m_armies[-1][-1].m_creatureType, 0x1f30 bytes before the manager. A bare heap block may start a heap region, and
+// that read then faults depending on what ran before; the stands give the manager this much zeroed memory in front.
+constexpr size_t kCmLead = 0x2000;
+inline uint8_t* ImageNewManager(size_t size) { return ImageNew(size + kCmLead) + kCmLead; }
 // The cell records of a stand-in searchArray (0x1e bytes each, hexes -4..255) and its moat bytes.
 uint8_t* SearchCells();
 uint8_t* SearchMoat();
 void Seed(h3::Random& rng, uint32_t seed);
+// A second pair of generators that a case starts and compares along with the game's (h3_hdstand HdPlus=1: HD+'s own).
+struct SecondStream {
+    void (*seed)(uint32_t) = nullptr;
+    bool (*same)() = nullptr;
+};
+SecondStream& TheSecondStream();
 bool SameRng(h3::Random& rng);
 std::vector<int32_t> ReadQueue(const uint8_t* e);
 
@@ -226,7 +238,7 @@ struct AttackStand {
             tables.creatureStatic = cwd.pointerSprites;  // uitest21: rows 555..603
             tables.creatureAdvNames = cwd.advNameTables;  // uitest22: row -596
         }
-        cm = ImageNew(kCombatManagerSize);
+        cm = ImageNewManager(kCombatManagerSize);
         heroes[0] = ImageNew(h3::game::kHeroStateSize);
         heroes[1] = ImageNew(h3::game::kHeroStateSize);
         savedCm = *At<uint32_t>(ca::kCombatManager);
@@ -336,12 +348,28 @@ enum : int { kBiasHypnotized = 1, kBiasEdges = 2, kBiasOnes = 4, kBiasZeros = 8,
 extern const int32_t kSpecial[];  // the creatures the attack code treats specially, picked often
 extern const size_t kSpecialCount;
 HeroState RandomHero(std::mt19937& r);
+// Parity P4 (refusals are failures on real data): the hero as an ordinary game holds it, drawn from rh (the callers'
+// own stream, so their sequences stay as they were): its class from the hero table, level 1..40, at most 8 secondary
+// skills of level 1..3 (positions 1..n), primary skills 0..30 (power and knowledge from 1), spell points 0..150,
+// spells known 0/1 (only 0..69), artifacts of the table (none disabled), luck and morale bonuses -3..3, no flags but
+// the boat and the stables bits, an army of real creatures. Fields a battle does not read are left as they are.
+void MakeHeroInRange(std::mt19937& rh, const AttackStand& s, HeroState& h);
+// A creature an ordinary army holds: 0..144 without the four unused rows (122, 124, 126, 128).
+int32_t RealCreature(uint32_t v);
 void PutHero(uint8_t* e, const HeroState& h);
 float RandomFloat(std::mt19937& r);
 BattleStack RandomStack(std::mt19937& r, const std::vector<CreatureStats>& stats, int side, int index);
 // A random battle: stacks of both sides on free cells (columns 1..15), some off the grid or gone, links between
 // them, dead lists, heroes (and an owner with towns), the combat manager flags.
 void RandomWorld(std::mt19937& r, const AttackStand& s, World& w);
+// Parity P4: RandomWorld's battle made one an ordinary game can hold (ri: the caller's own stream). The heroes through
+// MakeHeroInRange; every stack of the counted slots a real creature (not the four unused rows nor a war machine) with
+// its table row (no flipped flags, attack and defence the row's plus up to 20, hit points the row's, shots up to the
+// row's), 1..count troops, the top one's loss below its hit points, the active spells' queue and count consistent;
+// the stacks off the grid only where RandomWorld put them (a tower position or gone); no dead lists, links or clones;
+// the obstacle bits only "blocked"; a siege only with a town; the current stack a living one on the grid.
+// false: no living stack on the grid (the caller draws another battle).
+bool MakeWorldInRange(std::mt19937& ri, const AttackStand& s, World& w);
 void WriteLinks(uint8_t* v, const std::vector<StackRef>& refs, AttackStand& s);
 std::vector<StackRef> ReadLinks(const uint8_t* v, const AttackStand& s);
 // The model's non-container fields of the combat manager into a buffer (the image's layout).

@@ -32,6 +32,9 @@ enum SpriteType : int {
 int SpriteFrames(const res::Def& d, int seq);
 const res::DefFrame* SpriteFrame(const res::Def& d, int seq, int frame);
 
+// The decoders' arguments for the source rectangle drawn at (dx, dy) of a surface, in its format.
+res::DefBlit BlitTo(Bitmap16& dst, int sx, int sy, int sw, int sh, int dx, int dy);
+
 void SpriteDraw(const res::Def& d, const res::BlendMasks& m, int seq, int frame, int sx, int sy, int sw, int sh,
                 Bitmap16& dst, int dx, int dy, bool hflip, bool tblit);
 void SpriteDrawInterface(const res::Def& d, const res::BlendMasks& m, int frame, int sx, int sy, int sw, int sh,
@@ -61,5 +64,17 @@ bool Pcx8ResetPalette(res::Pcx8Resource& p, const res::PixelFormat& f);
 
 // Bitmap816::Draw 0x44fc70 (h3/res/pcx.h DrawPcx8To16) onto a surface.
 void DrawPcx8(const res::Pcx8& p, int sx, int sy, int sw, int sh, Bitmap16& dst, int dx, int dy, bool tblit);
+
+// Bitmap16Bit::Draw(0, 0, w, h, dst, dx, dy, false) GOG 0x44e2b0 of a 24-bit picture's resource: its 16-bit pixels, on a
+// 32-bit surface the 32-bit ones.
+void DrawPcx16(const res::Pcx16Resource& p, int w, int h, Bitmap16& dst, int dx, int dy);
+
+// Not the original's: a picture drawn larger than it is, for the screens laid out past 800x600. Its columns (rows)
+// outside the band keep their place at the two ends, the band [from, to) between them is repeated.
+struct PcxBand {
+    int from = 0, to = 0;
+};
+void DrawPcx8Stretched(const res::Pcx8& p, PcxBand columns, PcxBand rows, int width, int height, Bitmap16& dst, int dx,
+                       int dy, bool tblit);
 
 }  // namespace h3::ui

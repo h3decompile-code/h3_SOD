@@ -25,13 +25,13 @@ extern const int8_t kDirectionSteps[8][2];
 // What the control code calls outside the view.
 struct AdvMapHost {
     std::function<uint32_t()> time;                       // GameTime::get
-    std::function<void()> processMessage;                 // process1WindowsMessage
+    std::function<void()> processMessage;                 // process1WindowsMessage GOG 0x4f7fb0
     uint32_t* animationTimer = nullptr;                   // g_timers[0]: the animation tick's deadline
     int32_t* scrollSpeed = nullptr;                       // g_config.m_windowScrollSpeed (0..2, clamped in place)
     uint32_t* lastScrollTime = nullptr;                   // g_lastMapScrollTime 0x691674
-    std::function<void(int& x, int& y)> mouseCoords;      // mouseManager::mouseCoords
+    std::function<void(int& x, int& y)> mouseCoords;      // mouseManager::mouseCoords GOG 0x50d500
     std::function<int()> pointerFrame;                    // mouseManager::getFrame
-    std::function<void(int frame)> setPointer;            // mouseManager::setPointer(frame, ADVENTURE_SET)
+    std::function<void(int frame)> setPointer;            // mouseManager::setPointer GOG 0x50cca0 (frame, ADVENTURE_SET)
     std::function<void()> demobilizeCurrHero;             // advManager::demobilizeCurrHero(0, 0)
     // g_windowManager->broadcastMessage(MESSAGE_WIDGET 0x200, status (5 set, 6 clear), id, flags).
     std::function<void(int msg, int status, int id, int flags)> broadcast;
@@ -56,7 +56,9 @@ struct AdvControlWorld {
 };
 
 // The view's centre (advManager::getMapCenter): the origin + (9, 8).
-Point MapCenter(const AdvMapView& v);
+Point MapCenter(const AdvMapView& v, const AdvMapWorld& w);
+// AdvMap.pcx over the screen; larger than 800x600: grown to the layout's size (redrawAdvScreen's first draw).
+void DrawAdvFrame(const res::Pcx8& frame, const ScreenLayout& layout, Bitmap16& screen);
 
 // advManager::updateScreen(0, 0) through the host.
 void UpdateAdvScreen(AdvMapView& v, const AdvMapWorld& w, const AdvMapHost& host);
@@ -89,12 +91,13 @@ bool MouseInScrollZone(const AdvMapHost& host);
 // entries: rock reads the byte after it), the environment sounds' origin, reseed and the next-hero button.
 struct InitialOriginHost {
     std::function<void()> mobilizeCurrHero;                // advManager::mobilizeCurrHero(0, 0, 0)
-    std::function<void(int level)> setElevationToggleImage;  // m_advWindow->setElevationToggleImage
+    std::function<void(int level)> setElevationToggleImage;  // TAdventureMapWindow::setElevationToggleImage GOG 0x403c40
     std::function<void(int music)> switchAmbientMusic;     // g_soundManager->switchAmbientMusic
     std::function<void(Point center)> setEnvironmentOrigin;  // advManager::setEnvironmentOrigin(center, 1)
     // checkDimNextHeroBut: the next-hero button (11) enabled while the local human current player has a mobile hero.
     std::function<bool()> hasMobileHero;                   // g_currentPlayer->hasMobileHero()
-    std::function<void(bool dimmed)> nextHeroButton;       // widgetSetStatus / widgetClearStatus(11, 0x4008)
+    // heroWindow::widgetSetStatus GOG 0x5feed0 / widgetClearStatus GOG 0x5fef60 (11, 0x4008)
+    std::function<void(bool dimmed)> nextHeroButton;
     const uint8_t* terrainMusic = nullptr;                 // g_terrainMusicIds (10 bytes read)
 };
 struct InitialOriginState {  // advManager fields setInitialMapOrigin writes besides the view's
@@ -109,5 +112,18 @@ bool SetInitialMapOrigin(AdvMapView& v, const AdvMapWorld& w, const InitialOrigi
 // whole screen with update. forceSaveBorder is not read.
 void RedrawAdvScreen(AdvMapView& v, const AdvMapWorld& w, const AdvMapHost& host, const res::Palette16& playerPalette,
                      bool update, bool forceSaveBorder);
+
+// advManager::animateMove GOG 0x480380's frames (the logic has moved the hero and the origin, adv::AnimateMove):
+// startCursor(direction)'s walk sequence, the view scrolled from the old cell in steps of the walk speed
+// (g_walkSpeedPixels 0x63d6c8, the 10-pixel speed's middle step 12) with completeDraw(0), the map's update (0, 8, 608,
+// 544) and GameTime::delayTil (g_scrollDelayValues 0x63d6dc) each frame; the instant speed (and any out of range) draws
+// once. dx, dy: the step's -1..1.
+struct WalkHost {
+    std::function<uint32_t()> time;             // GameTime::get
+    std::function<void(uint32_t)> delayTil;     // GameTime::delayTil
+    std::function<void()> drawn;                // after each completeDraw (the step's sample)
+    int smoothPeriod = 0;  // ms between the pictures of HD's smooth movement; 0: the original's steps
+};
+void WalkFrames(AdvMapView& v, const AdvMapWorld& w, const WalkHost& host, int speed, int direction, int dx, int dy);
 
 }  // namespace h3::ui::advmap

@@ -11,8 +11,11 @@
 #include <vector>
 
 #include "h3/map/h3m_header.h"
+#include "h3/rmg/hd_setup.h"
+#include "h3/save/save_extension.h"
 
 #include "h3/ui/advmap/adv_chat.h"
+#include "h3/ui/menu/hd_random_map.h"
 #include "h3/ui/net_dialogs.h"
 #include "h3/ui/screens/screen.h"
 #include "h3/ui/widgets.h"
@@ -30,7 +33,9 @@ enum LobbyNetMsg : int32_t {
     kRsSetAgr = 1037, kRsNewHost = 1038, kRsUpdatePlayerPos = 1039, kRsNewPlayer = 1040, kRsReqHeaderConfirm = 1041,
     kRsHeaderConfirm = 1042, kRsClick = 1043, kRsTownUpdate = 1044, kRsLaunchingGame = 1045, kRsBadVersion = 1046,
     kRsSetupPing = 1047, kRsSetupPingResponse = 1048, kRsSessionLost = 1076, kRsGameTransmitPending = 1082,
-    kRsGameHeaderInfoInitEx = 1083, kRsHeadersRequest = 1084
+    kRsGameHeaderInfoInitEx = 1083, kRsHeadersRequest = 1084,
+    kRsHdSetup = 0x8a3,     // HD Mod's (hd_lobby_net.cpp)
+    kRsNetOptions = 0x9001  // ours: the host's options
 };
 constexpr uint32_t kNetBroadcastDpid = 0;  // NET_BROADCAST_DPID (DPID_ALLPLAYERS)
 
@@ -90,6 +95,8 @@ public:
     virtual uint8_t PlayerDrop() { return 0; }   // g_playerDrop (beginNewGame's failed transfer)
     // getGameVersion: the exe's product version ("4.0" for the GOG exe).
     virtual const char* GameVersion() = 0;
+    // Ours: the rules of the game that begins, the host's (h3/mod/net_rules.h).
+    virtual void TakeNetRules(const std::vector<save::SavedRule>&) {}
     // GameTime::elapsedSince(t): now - t as a signed long.
     int32_t ElapsedSince(uint32_t t) { return int32_t(Time() - t); }
 };
@@ -220,6 +227,16 @@ public:
     mutable Bitmap16 save;  // CChatSave
     mutable bool saved = false;
 };
+
+// HD Mod's messages (hd_lobby_net.cpp): HD+'s tag after the two messages of a player's joining, the refusal, message
+// 0x8a3 of the random map's page. pos: the sender's seat.
+void PutHdPlusTag(LobbyMsg& m);
+bool LacksHdPlusTag(const LobbyMsg& m);  // a new player's or a host's message without it
+LobbyMsg RefusalMsg(const std::string& version, const std::string& text);
+LobbyMsg HdTemplateMsg(int32_t pos, const std::string& line);
+LobbyMsg HdTeamsMsg(int32_t pos, const HdTeams& teams);
+LobbyMsg HdRoadsMsg(int32_t pos, const rmg::RoadTicks& roads);
+LobbyMsg HdNewListMsg(int32_t pos);
 
 // CSingleSelectionChatEdit (sendChat GOG 0x57cc00, ignoreKey GOG 0x57cd00).
 class LobbyChatEdit : public advmap::ChatEdit {

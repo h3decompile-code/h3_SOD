@@ -56,4 +56,12 @@ public:
 // modally. The purchase is the window's (the hero's owner pays the tuition, hero::giveSS(skill, 1)).
 void RunUniversity(ScreenWorld& world, int hero, const std::array<int32_t, 4>& skills, bool townUniversity);
 
+// type_university::initializeMagicSkills GOG 0x5d2d80: the Conflux's Magic University offers the four schools
+// (Fire, Air, Water, Earth, in that order).
+constexpr size_t kUniversitySkillCount = 4;  // type_university::m_skills
+std::array<int32_t, kUniversitySkillCount> TownUniversitySkills();
+
+// townManager::doUniversity GOG 0x5d2da0's window part: type_university_window(hero, magic skills, 1).doModal(0).
+void RunTownUniversity(ScreenWorld& world, int hero);
+
 }  // namespace h3::ui::screens

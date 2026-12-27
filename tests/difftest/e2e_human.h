@@ -6,8 +6,11 @@
 // the next-hero button, the adventure window's widgets), the autosave recorded; the globals they read through
 // pointers (the sound manager, the adventure window) point at stand-ins while the stand lives.
 #include <array>
+#include <climits>
 #include <cstdint>
+#include <optional>
 #include <random>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -49,6 +52,23 @@ void ImageSetupFirstPlayer(uint8_t* g);
 void ImageDoNewTurn(uint8_t* g);
 void ImageNextPlayer(uint8_t* g);
 int Autosaves();
+// GF-VIC-02: g_config.m_autosave for the image (FillTurnData passes it to ours); the players' death countdowns
+// (playerData +0x3d) the image's autosaves saw, taken (and the count reset).
+void SetAutosave(bool on);
+std::vector<std::array<int8_t, 8>> TakeAutosaveCountdowns();
+// L1-04: the hero context each autosave saw. The image's saveGame stand-in runs saveGame GOG 0x4beea0's first step,
+// advManager::demobilizeCurrHero(0, 1) (not a won campaign scenario's save), and records advManager::m_curHeroMobile
+// and g_currentPlayer's m_currHeroId with that hero's isVisible, mixedPosition, objectTypeUnder and facing (+0x47);
+// ours records the same from TurnHooks::autosave. id kUnknownHero: ours could not read the record's id (an overlaid
+// record over unknown bytes); the hero's fields are then left out of the comparison.
+struct AutosaveHero {
+    int32_t mobile = 0, id = -1, visible = 0, position = 0, under = 0, facing = 0;
+};
+constexpr int32_t kUnknownHero = INT32_MIN;
+std::vector<AutosaveHero> TakeAutosaveHeroes();
+AutosaveHero OurAutosaveHero(h3::play::GameState& st, uint8_t curHeroMobile);
+// Empty when alike, else what differs first.
+std::string CompareAutosaveHeroes(const std::vector<AutosaveHero>& image, const std::vector<AutosaveHero>& ours);
 // Our texts for the image's getBuildingName (showBuildingRewards).
 void SetTexts(const h3::game::GameTexts* t);
 
@@ -78,6 +98,29 @@ void ImageSleep();
 // hover and m_dialogReturn (doorReturn), TTownGateWindow's choice (an index into the towns it was given, -1 cancel);
 // viewWorld's window does demobilizeCurrHero(0, 1).
 void ImageCastSpell(const h3::play::HumanTurn::SpellWindows& c, int32_t doorReturn);
+// SP-07: townGate's movementCost[level] read (GOG 0x41d3d5) runs through a stub during ImageCastSpell: it counts the
+// reads and keeps the last word read; GateWordArm(v) makes the next read past 0..3 take v instead of the image's frame
+// word (ours asked SpellWindows::gate.word for one the engine cannot know: both sides then read v). GateFrame: the
+// image's addresses (g_advManager, g_game, akSpellTraits) for SpellWindows::gate.
+void GateWordArm(uint32_t value);
+struct GateRead {
+    int reads = 0;
+    uint32_t word = 0;
+};
+GateRead ImageGateRead();
+// Block A7 (the HD stand only): HD.SoD's Town Portal question (handler 0x01037b20 of HD_SOD.dll calls normalDialog)
+// answered during ImageCastSpell from SpellWindows::portalAnswer; the questions' texts asked since the last call.
+std::vector<std::string> ImagePortalQuestions();
+// The calls of `callee` that HD_SOD.dll's code at rva .. rva + scan makes as `mov r32, callee; call r32`, redirected to
+// `to` while the returned holders live (empty: HD_SOD.dll not loaded or no such call).
+std::vector<std::shared_ptr<void>> RedirectHdCalls(uint32_t rva, uint32_t scan, uint32_t callee, const void* to);
+void GateFrameOf(h3::play::HumanTurn::SpellWindows& c, uint8_t* g);
+// The image's spell records' text addresses (+0x10, +0x14, +0x78..+0x84) into ours (SpellInfo::textVa).
+// h3::game::SpellTextSource reading the image's live akSpellTraits (the heap pointers its own unchecked indexes read);
+// nullopt before the image loads its texts. main installs it for every test.
+std::optional<uint32_t> ImageSpellText(int32_t spell, int text);
+// The magicTerrain the image's last checkCastSpell built its spellbook with (-2: none built).
+int32_t ImageBookTerrain();
 // processKeyPress's KEYCODE_D: advManager::processSearch(-1, -1, -1).
 void ImageDig();
 // advManager::processSearch(x, y, z): the computer's call.

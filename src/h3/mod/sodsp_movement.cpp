@@ -109,6 +109,27 @@ void AdmiralShare(game::HeroState& h, bool boarding, int32_t& multiplier, int32_
     if (multiplier != before[0] || divisor != before[1]) NoteChange("AdmiralBugFix");
 }
 
+bool RefreshMaxMovement(game::HeroState& h, int sea, const game::HeroTables& t, const game::HeroWorld& w) {
+    if (!SodSpLoaded()) return true;
+    const std::optional<int32_t> m = sea < 0 ? game::CalcMaxMovement(h, t, w) : Mobility(h, sea != 0, t, w);
+    if (!m) return false;
+    if (*m != h.maxMovement) NoteChange("SoD_SP loaded: maximum movement refreshed");
+    h.maxMovement = *m;
+    return true;
+}
+
+bool RefreshBoatHeroesMax(std::vector<game::HeroState>& heroes, const int32_t* ids, size_t count,
+                          const game::HeroTables& t, const game::HeroWorld& w) {
+    if (!SodSpLoaded()) return true;
+    for (size_t i = 0; i < count; ++i) {
+        if (ids[i] == -1) continue;  // H3Main::GetHero 0x4317d0: NULL
+        if (ids[i] < 0 || size_t(ids[i]) >= heroes.size()) return false;
+        game::HeroState& h = heroes[size_t(ids[i])];
+        if ((h.flags & kBoatFlag) && !RefreshMaxMovement(h, 1, t, w)) return false;
+    }
+    return true;
+}
+
 bool DeallocateInBoat(game::HeroState& h) {
     if (!SodSp(&Options::SodSp::movementBugs)) return true;
     if (SeaRecord(h) == 0) return false;

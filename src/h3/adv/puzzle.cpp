@@ -4,6 +4,8 @@
 #include <cstdlib>
 
 #include "h3/map/newmap_gates_grail.h"
+#include "h3/mod/options.h"
+#include "h3/ui/layout.h"
 
 namespace h3::adv {
 
@@ -61,6 +63,7 @@ struct Guess {
     }
     // getMapExtra: the cell's vision word by the global map size.
     uint16_t Vision(const Point& p) {
+        // Inlined here: getMapExtra GOG 0x4f79b0 (the vision word by the global map size)
         const map::MapBody& b = g.map.map.body;
         const int64_t i = (int64_t(H()) * p.z + p.y) * W() + p.x;
         if (i < 0 || 2 * i + 1 >= int64_t(b.tileVision.size())) {
@@ -77,7 +80,7 @@ struct Guess {
         if (d < 0) return std::nullopt;
         return d != 0;
     }
-    // type_AI_puzzle_tile(cell, point).
+    // type_AI_puzzle_tile::type_AI_puzzle_tile(cell, point) GOG 0x52c770.
     std::optional<Tile> MakeTile(const MapCell& c, const Point& p) const {
         Tile t;
         t.visible = true;
@@ -87,12 +90,13 @@ struct Guess {
         if (!d) return std::nullopt;
         t.diggable = *d;
         t.hasGrail = p.x == g.grail.x && p.y == g.grail.y && p.z == int32_t(g.grail.z);
-        const int16_t index = int16_t(c.drawnObject);
+        const int32_t index = mod::ObjectIndex(c.drawnObject);  // SoD_SP: 0x52cd26..0x52cd36
         if (index >= 0) {
             const map::MapObjects& o = g.map.map.objects;
             if (size_t(index) >= o.objects.size()) return std::nullopt;
             const map::MapObject& object = o.objects[size_t(index)];
             if (object.templateIndex >= o.templates.size()) return std::nullopt;
+            // Inlined here: CObject::getObjectTypePtr GOG 0x4fec10 (CObject::getType's template).
             t.objectType = int32_t(uint32_t(o.templates[object.templateIndex].type) << 22) >> 22;
             t.objectXY = uint8_t(((object.x - p.x) & 0xf) | ((object.y - p.y) & 0xf) << 4);
         }
@@ -107,9 +111,11 @@ struct Guess {
             if ((*w.removed)[size_t(i)]) continue;
             const int piece = t.order[size_t(puzzle)][size_t(i)];
             if (piece < 0 || piece >= kPuzzlePieces) return false;
+            // by design: ResourceManager::GetBitmap816 GOG 0x55a800 (getPuzzleBitmap's) - the pieces come loaded in
+            // PuzzleTables::pieces (res::LoadPcx8 by the caller); dispose is the resource cache's.
             const PuzzlePiece& b = t.pieces[size_t(puzzle)][size_t(piece)];
             if (b.pixels.empty()) return false;
-            // Bitmap816::mark_puzzle GOG 0x52c8b0 (visible, x − 8, y − 8).
+            // Inlined here: Bitmap816::mark_puzzle GOG 0x52c8b0 (visible, x − 8, y − 8).
             int32_t destX = t.x[size_t(puzzle)][size_t(piece)] - 8, destY = t.y[size_t(puzzle)][size_t(piece)] - 8;
             const int32_t offsetX = (-16 - destX) & 31, offsetY = (-16 - destY) & 31;
             int32_t width = b.width - offsetX, height = b.height - offsetY;
@@ -148,7 +154,7 @@ struct Guess {
             p.y = F10(origin.y + y);
             for (int32_t x = 0; x < 19; ++x) {
                 p.x = F10(origin.x + x);
-                if (!Valid(p)) continue;
+                if (!Valid(p)) continue;  // Inlined here: type_point::isValid GOG 0x4b1330
                 const Tile& t = board[size_t(x)][size_t(y)];
                 if (!t.visible) continue;
                 if (!(Vision(p) & mask)) continue;
@@ -164,7 +170,9 @@ struct Guess {
         return matches;
     }
 
-    // matchPuzzle GOG 0x52cf10 (player, board).
+    // matchPuzzle GOG 0x52cf10 (player, board). HD.UI.HiRezCore writes its view's centre cell into the two constants of
+    // the result (ENG 0x52d882, 0x52d89f) and of getPuzzleOrigin (AiAttemptPuzzleGuess), not into the search
+    // rectangle's; the layout's centre is (9, 8), the original's, without HD's interface and at 800x600.
     std::optional<uint32_t> Match(int32_t player, const Board& board) {
         bool found = false;
         int32_t firstX = 0, firstY = 0;
@@ -202,8 +210,8 @@ struct Guess {
                         if (*count > best) {
                             if (*count > best * 2) ties = 1;
                             best = *count;
-                            result.x = F10(p.x - firstX + 9);
-                            result.y = F10(p.y - firstY + 8);
+                            result.x = F10(p.x - firstX + ui::RulesLayout().viewCX);
+                            result.y = F10(p.y - firstY + ui::RulesLayout().viewCY);
                             result.z = p.z;
                         }
                     }
@@ -251,7 +259,9 @@ std::optional<int32_t> SetupPuzzlePieces(int32_t player, bool countOnly, const m
     const int32_t extra = kPuzzlePieces - obelisks;
     // (float) visited / obelisks: without obelisks the share is not used (0/0 on the FPU).
     const float share = obelisks != 0 ? float(visited()) / float(obelisks) : 0.0f;
-    const float extraShare = (share + 1.0f) * share / 2.0f;
+    // (p + 1.0) * p / 2.0 on the x87 stack (GOG 0x4baf71..0x4bafb0), rounded to a float only by its FSTP: a float
+    // computation differs by a piece for some hacked (negative) obelisk counts (Diff_PuzzleShare).
+    const float extraShare = float((double(share) + 1.0) * double(share) / 2.0);
     removed = int32_t(int64_t(double(float(extra)) * double(extraShare) + double(float(removed))));
     if (visited() == obelisks) removed = kPuzzlePieces;
     removed += w.extraPieces[size_t(player)];
@@ -266,7 +276,7 @@ std::optional<int32_t> SetupPuzzlePieces(int32_t player, bool countOnly, const m
     r.reset();
     const uint32_t seed = uint32_t(player) * 424909u + 423869u;
     *w.lastSeed = seed;
-    rng.Seed(seed);
+    rng.Seed(seed);  // Inlined here: sRand GOG 0x50c5f0
     for (int32_t i = 0; i < removed; ++i) {
         int32_t piece = 0;
         while (piece < kPuzzlePieces - 1 && r[size_t(piece)]) piece += rng.Range(1, 5);
@@ -297,14 +307,16 @@ std::optional<uint32_t> AiAttemptPuzzleGuess(int32_t player, const map::NewMapGa
     Guess e{g, w, rng};
     std::array<uint8_t, 17 * 19> visible;
     if (!e.Mark(puzzle, visible)) return std::nullopt;
-    // game::getPuzzleOrigin.
+    // Inlined here: game::getPuzzleOrigin GOG 0x4cea70 (the origin with its sRand and two sRandom). The guess calls it
+    // (ENG 0x52cfd9), so HD's constants there (0x4ce744, 0x4ce762: the view's centre) move the 19 x 17 board the
+    // computer compares: at large sizes the grail's own cell is outside it.
     Point origin;
-    origin.x = F10(g.grail.x - 9);
-    origin.y = F10(g.grail.y - 8);
+    origin.x = F10(g.grail.x - ui::RulesLayout().viewCX);
+    origin.y = F10(g.grail.y - ui::RulesLayout().viewCY);
     origin.z = F4(g.grail.z);
     const uint32_t seed = uint32_t(int32_t(g.grail.y) * 81901 + int32_t(g.grail.x) * 67843 + 79451);
     *w.lastSeed = seed;
-    rng.Seed(seed);
+    rng.Seed(seed);  // Inlined here: sRand GOG 0x50c5f0
     origin.x = F10(origin.x + rng.Range(-2, 2));
     origin.y = F10(origin.y + rng.Range(-2, 2));
     // createAIPuzzleMap.
@@ -315,6 +327,8 @@ std::optional<uint32_t> AiAttemptPuzzleGuess(int32_t player, const map::NewMapGa
         p.y = F10(origin.y + row);
         for (int32_t col = 0; col < 19; ++col) {
             p.x = F10(origin.x + col);
+            // Inlined here: type_point::isValid GOG 0x4b1330 (Guess::Valid)
+            // Inlined here: NewfullMap::zCell GOG 0x408770 (Guess::Cell)
             if (!e.Valid(p) || !visible[size_t(row * 19 + col)]) continue;
             const MapCell* c = e.Cell(p);
             if (!c) return std::nullopt;
@@ -362,7 +376,9 @@ std::optional<uint32_t> AiAttemptPuzzleGuess(int32_t player, const map::NewMapGa
 uint32_t PuzzleOrigin(const map::NewMapGame& g, Random& rng, uint32_t* lastSeed) {
     const uint32_t seed = uint32_t(int32_t(g.grail.y) * 81901 + int32_t(g.grail.x) * 67843 + 79451);
     if (lastSeed) *lastSeed = seed;
-    rng.Seed(seed);
+    rng.Seed(seed);  // Inlined here: sRand GOG 0x50c5f0
+    // The puzzle window's board (viewPuzzle): (9, 8) at every size. HD moves the origin by its larger view's centre and
+    // draws that whole view; ours moves it where the view is drawn (ui/advmap PuzzleDraw).
     Point origin;  // type_point's bit fields
     origin.x = F10(g.grail.x - 9);
     origin.y = F10(g.grail.y - 8);

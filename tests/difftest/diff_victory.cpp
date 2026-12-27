@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <memory>
 #include <random>
 #include <string>
@@ -28,8 +29,11 @@
 #include "difftest/throw_catch.h"
 #include "h3/adv/ai_hire.h"
 #include "h3/adv/garrison.h"
+#include "h3/adv/ownership.h"
 #include "h3/adv/town_buy.h"
 #include "h3/game/victory.h"
+#include "h3/map/game_memory.h"
+#include "h3/map/player_record.h"
 #include "h3/res/gzip.h"
 #include "test.h"
 
@@ -50,6 +54,8 @@ constexpr ref::Addr kClaimMine = {0x4c63a0, 0};      // thiscall game::claimMine
 constexpr ref::Addr kClaimGenerator = {0x4c6470, 0};  // thiscall game::claimGenerator(dwelling, owner)
 constexpr ref::Addr kClaimGarrison = {0x4c6620, 0};  // thiscall game::claimGarrison(garrison, owner)
 constexpr ref::Addr kClaimShipyard = {0x4c66f0, 0};  // thiscall game::claimShipyard(type_point, owner)
+constexpr ref::Addr kObscureCell = {0x4d7840, 0};  // thiscall type_obscuring_object::obscureCell(type, id)
+constexpr ref::Addr kRestoreCell = {0x4d7950, 0};  // thiscall type_obscuring_object::restoreCell()
 constexpr ref::Addr kDeallocate = {0x4da130, 0};
 constexpr ref::Addr kMobilize = {0x417540, 0}, kHideRoute = {0x419260, 0}, kHeroLocators = {0x4032e0, 0};
 // VictoryConditionStruct (thiscall on game+0x1f89c).
@@ -101,6 +107,7 @@ std::vector<uint8_t> CleanChange(const uint8_t* m) {
     if ((type == 0x41c || type == 0x41d) && v.size() >= 0x18) v[0x15] = v[0x16] = v[0x17] = 0;
     if (type == 0x420) point(0x14);
     if (type == 0x423) point(0x18);
+    if (type == 0x424) point(0x18);  // CMCRecruitHero (hero::placeInMap; TH-T1)
     return v;
 }
 
@@ -179,7 +186,9 @@ void WritePlayerFields(uint8_t* g, const NewMapGame& game, const h3::game::EndGa
 
 struct Counts {
     std::map<std::string, int> ops, met, refused;
-    int dialogs = 0, deaths = 0, countdowns = 0, gameOvers = 0, normalVictories = 0, defeats = 0;
+    int dialogs = 0, deaths = 0, countdowns = 0, gameOvers = 0, normalVictories = 0, defeats = 0, heroOnShipyard = 0, oddResources = 0;
+    int oddTavern = 0, oddTavernRefused = 0;  // MC-Q8-5
+    int handovers = 0, hackedHeroCounts = 0, hackedHeroCountsRefused = 0;  // GF-VIC-07
 };
 
 }  // namespace
@@ -212,6 +221,11 @@ TEST(Diff_VictoryConditions) {
         retreated(v::kRetreated), surrendered(v::kSurrendered);
     h3mtest::LoadMapStand& ls = *s.ls;
     uint8_t* g = ls.g;
+    // GF-VIC-05: the players' records past the model's fields are the image's (the stand writes ours into them).
+    h3::map::ScopedPlayerRecordSource recordSource([g](int p, h3::map::PlayerRecordBytes& rec) {
+        std::memcpy(rec.data(), nmtest::PlayerAt(g, p), rec.size());
+        return true;
+    });
     // The network's arms: g_remoteOn in a quarter of the operations (GOG only: its callees are trapped and logged).
     const bool gog = ref::CurrentBuild() == ref::Build::Gog;
     nmtest::Saved<int32_t> remoteOn(v::kRemoteOn);
@@ -246,7 +260,7 @@ TEST(Diff_VictoryConditions) {
     }
 
     NewMapGame game;
-    int bad = 0, maps0 = 0;
+    int bad = 0, maps0 = 0, soloOther = 0;
     Counts n;
     std::map<std::string, int> skipped;
     auto fail = [&](const std::string& what) {
@@ -327,6 +341,7 @@ TEST(Diff_VictoryConditions) {
             };
             c.net.remoteDeadPlayerExit = [&myNet](int32_t p, uint8_t show) {
                 myNet.push_back("deadPlayerExit " + std::to_string(p) + " " + std::to_string(show));
+                return std::optional<h3::game::VictoryContext::Net::AfterExit>();
             };
             // sendMapChange: sent only with adventure control and g_remoteOn (the image's own runs).
             oc.sendMapChange = [&myNet, &c](const std::vector<uint8_t>& m) {
@@ -495,15 +510,32 @@ TEST(Diff_VictoryConditions) {
                         for (int k = 0; k < 7; ++k)
                             if (game.heroes[size_t(id)].armyTypes[k] == creature) total += game.heroes[size_t(id)].armyCounts[k];
                     set32(0x38, creature);
-                    set32(0x3c, r() % 3 ? int32_t(r() % (total + 2)) : int32_t(r() % 1000));
+                    // GF-VIC-06: one check in three at the trigger exactly: N - 1, N, N + 1 by turns.
+                    set32(0x3c, op % 3 == 0 ? total - 1 + (op / 3) % 3
+                                : r() % 3 ? int32_t(r() % (total + 2)) : int32_t(r() % 1000));
                     ours = h3::game::CheckForTotalCreatures(game, c);
                     theirs = callB(v::kTotalCreatures, vc);
                     break;
                 }
                 case 2: {
-                    const int32_t res = int32_t(r() % 7);
+                    int32_t res = int32_t(r() % 7);
+                    // GF-VIC-05: one check in four with a resource type outside 0..6 (m_resources[r] read unchecked:
+                    // the record's other fields, the next players' records), amounts 0 / 1 / 1000; a type whose dword
+                    // ours refuses (the shipyards' vector, outside the eight records) falls back to 0..6.
+                    static const int32_t kOddTypes[] = {-40, -5, 7, 8, 9, 10, 11, 12, 20, 30, 50, 51, 60, 100};
+                    const bool odd = r() % 4 == 0;
+                    if (odd) {
+                        const int32_t t = kOddTypes[r() % (sizeof kOddTypes / sizeof kOddTypes[0])];
+                        const int32_t who = c.currentPlayer >= 0 ? c.currentPlayer : c.own->localPlayer;
+                        if (h3::map::PlayerRecordDword(who, 0x9c + 4 * int64_t(t))) res = t, ++n.oddResources;
+                    }
                     set32(0x40, res);
-                    set32(0x44, int32_t(r() % (uint32_t(cur.resources[size_t(res)]) * 2 + 2)));
+                    if (res >= 0 && res < 7 && op % 3 == 0)  // GF-VIC-06: N - 1, N, N + 1 by turns
+                        set32(0x44, cur.resources[size_t(res)] - 1 + (op / 3) % 3);
+                    else if (res >= 0 && res < 7)
+                        set32(0x44, int32_t(r() % (uint32_t(cur.resources[size_t(res)]) * 2 + 2)));
+                    else
+                        set32(0x44, r() % 3 == 0 ? 0 : r() % 2 ? 1 : 1000);
                     ours = h3::game::CheckForTotalResources(game, c);
                     theirs = callB(v::kTotalResources, vc);
                     break;
@@ -880,8 +912,20 @@ TEST(Diff_VictoryConditions) {
                             writeSession();
                         }
                     }
+                    // GF-VIC-03: in a goSolo game on the solo seat, a plain checkEndGame in two runs with g_currentPlayer
+                    // another player's record (the takeover sets and clears g_currentPlayer's m_isLocal / m_isHuman).
+                    const bool other = st.goSolo && st.soloPos == oc.localPlayer && oc.activePlayer && dh % 2 == 1;
+                    if (other) {
+                        c.currentPlayer = (oc.localPlayer + 1 + int32_t(dh % 7)) % 8;
+                        *At<uint32_t>(nmtest::nm::kActivePlayer) = uint32_t(uintptr_t(nmtest::PlayerAt(g, c.currentPlayer)));
+                        ++soloOther;
+                    }
                     ours = h3::game::CheckEndGame(game, force, c);
                     if (ours == 0) ran = Guarded([&] { ref::CallFast<void>(v::kCheckEndGame, force); });
+                    if (other) {
+                        c.currentPlayer = -1;
+                        *At<uint32_t>(nmtest::nm::kActivePlayer) = uint32_t(uintptr_t(nmtest::PlayerAt(g, oc.localPlayer)));
+                    }
                 } else if (kind == 4) {
                     ours = h3::game::EndOfTurnChecks(game, c);
                     if (ours == 0)
@@ -921,8 +965,45 @@ TEST(Diff_VictoryConditions) {
                 if (r() % 3 == 0) {  // flag-all-mines to see the claims' check
                     victory(9);
                 }
+                // MC-Q8-5: every third death a tavern id past the 156 availability bytes (or below them) on both
+                // sides; the draw count stays as before (the id comes from the op counter).
+                const int deathNo = n.ops["playerDead"];
+                if (deathNo % 3 == 1) {
+                    static constexpr int32_t kOddTavern[] = {156, 157, 160, 200, 255, -2};
+                    const int32_t id = kOddTavern[size_t(deathNo / 3) % std::size(kOddTavern)];
+                    game.players[size_t(p)].tavernHeroes[0] = id;
+                    nmtest::Put32(nmtest::PlayerAt(g, p) + 0x28, uint32_t(id));
+                    ++n.oddTavern;
+                }
+                // GF-VIC-07: every fourth death the player owns mines, dwellings and garrisons and has free heroes in
+                // its tavern slots (playerDead's handover: the claims back to no one, the tavern pool); every tenth a
+                // hacked hero count past the eight slots (9, 10, 12, 0x7f: the record's next fields read as ids).
+                if (deathNo % 4 == 2) {
+                    MapObjects& ob = game.map.map.objects;
+                    for (size_t i = 0; i < ob.mines.size(); ++i)
+                        if (r() % 3 == 0) ImageVecAt(g, v::kMines, i, 0x40)[0] = ob.mines[i].owner = uint8_t(p);
+                    for (size_t i = 0; i < ob.dwellings.size(); ++i)
+                        if (r() % 3 == 0) ImageVecAt(g, v::kDwellings, i, 0x5c)[0x57] = ob.dwellings[i].owner = uint8_t(p);
+                    for (size_t i = 0; i < ob.garrisons.size(); ++i)
+                        if (r() % 3 == 0) ImageVecAt(g, v::kGarrisons, i, 0x40)[0] = ob.garrisons[i].owner = uint8_t(p);
+                    for (int k = 0; k < 2; ++k) {
+                        const int32_t id = int32_t(r() % h3::game::kHeroCount);
+                        if (game.map.scenario.heroOwner[size_t(id)] != 0xff) continue;
+                        game.players[size_t(p)].tavernHeroes[size_t(k)] = id;
+                        nmtest::Put32(nmtest::PlayerAt(g, p) + 0x28 + 4 * k, uint32_t(id));
+                    }
+                    ++n.handovers;
+                }
+                if (deathNo % 10 == 7) {  // (a refusal ends the map's operations: rare)
+                    static constexpr int8_t kCounts[] = {9, 10, 12, 0x7f};
+                    game.players[size_t(p)].heroCount = kCounts[size_t(deathNo / 10) % 4];
+                    nmtest::PlayerAt(g, p)[1] = uint8_t(game.players[size_t(p)].heroCount);
+                    ++n.hackedHeroCounts;
+                }
                 ours = h3::game::PlayerDead(game, p, c);
                 if (ours == 0) ran = Guarded([&] { ref::CallFast<void>(v::kPlayerDead, p); });
+                else if (deathNo % 3 == 1) ++n.oddTavernRefused;
+                if (ours != 0 && deathNo % 10 == 7) ++n.hackedHeroCountsRefused;
                 break;
             }
             default: {  // a claim in play
@@ -963,11 +1044,55 @@ TEST(Diff_VictoryConditions) {
                     if (yards.empty()) continue;
                     opName = "claimShipyard";
                     const auto at = yards[r() % yards.size()];
+                    // GF-GAME-06: in half the cases a hero on open ground is put on the shipyard's entrance first (both
+                    // sides: restoreCell, the position, obscureCell), so the claim meets the cell typed HERO; after the
+                    // claim it goes back to its cell (a hero left on the entrance would outlive later operations).
+                    MapBody& mb = game.map.map.body;
+                    auto place = [&](int32_t id, int32_t x, int32_t y, int32_t z) {
+                        HeroState& h = game.heroes[size_t(id)];
+                        if (!h3::adv::RestoreHeroCell(game, h)) return false;
+                        MapCell& to = mb.cells[size_t((z * mb.size + y) * mb.size + x)];
+                        h.x = int16_t(x);
+                        h.y = int16_t(y);
+                        h.z = int16_t(z);
+                        h.mixedPosition = (h.mixedPosition & ~0x3fff03ffu) | (uint32_t(x) & 0x3ff) |
+                                          (uint32_t(y) & 0x3ff) << 16 | (uint32_t(z) & 0xf) << 26;
+                        h.isVisible = 1;
+                        h.objectTypeUnder = to.objectType;
+                        h.objectBelowFlag = uint8_t((h.objectBelowFlag & ~1u) | ((to.flags >> 12) & 1));
+                        h.objectBelowSetup = to.setup;
+                        to.flags |= 0x1000;
+                        to.objectType = 34;
+                        to.setup = uint32_t(id);
+                        uint8_t* he = nmtest::HeroAt(g, id);
+                        ref::CallThis<void>(v::kRestoreCell, static_cast<void*>(he));
+                        const int16_t p[3] = {int16_t(x), int16_t(y), int16_t(z)};
+                        std::memcpy(he, p, 6);
+                        ref::CallThis<void>(v::kObscureCell, static_cast<void*>(he), 0x22, id);
+                        return true;
+                    };
+                    int32_t placed = -1;
+                    std::array<int32_t, 3> from{};
+                    if (mb.cells[size_t((at[2] * mb.size + at[1]) * mb.size + at[0])].objectType == 87 && r() % 2 == 0 &&
+                        !std::getenv("H3_GF06_OFF")) {
+                        std::vector<int32_t> free;
+                        for (size_t i = 0; i < game.heroes.size(); ++i)
+                            if (game.heroes[i].isVisible && game.heroes[i].objectTypeUnder == 0) free.push_back(int32_t(i));
+                        if (!free.empty()) {
+                            const int32_t id = free[r() % free.size()];
+                            const HeroState& h = game.heroes[size_t(id)];
+                            from = {h.x, h.y, h.z};
+                            if (!place(id, at[0], at[1], at[2])) continue;
+                            placed = id;
+                            ++n.heroOnShipyard;
+                        }
+                    }
                     ours = h3::game::ClaimShipyardInPlay(game, at[0], at[1], at[2], owner, c);
                     if (ours == 0)
                         ran = Guarded([&] {
                             ref::CallThis<void>(v::kClaimShipyard, static_cast<void*>(g), Point(at[0], at[1], at[2]), owner);
                         });
+                    if (ours == 0 && ran && placed >= 0 && !place(placed, from[0], from[1], from[2])) ours = kNotReproduced;
                 } else {
                     continue;
                 }
@@ -1032,16 +1157,37 @@ TEST(Diff_VictoryConditions) {
     std::printf("  %d maps after newMap; %d dialogs, %d game overs (%d standard victories, %d defeats)\n", maps0,
                 n.dialogs, n.gameOvers, n.normalVictories, n.defeats);
     std::printf("  %d players dead; \"met\": a condition met, or the game over by the operation\n", n.deaths);
+    std::printf("  %d shipyard claims with a hero on the entrance (GF-GAME-06), %d resource checks of a type outside 0..6 (GF-VIC-05)\n",
+                n.heroOnShipyard, n.oddResources);
     std::printf("  %d operations with g_remoteOn, %d network calls; %d met defeat-hero checks in a network game (of %d plain checks)\n",
                 remoteOps, netCalls, defeatHeroRemote, plainChecks);
     for (const auto& e : n.ops)
         std::printf("  %-26s %5d ops, %4d met, %3d not reproduced\n", e.first.c_str(), e.second, n.met[e.first],
                     n.refused[e.first]);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    // GF-VIC-06: with H3_FULL every victory and loss check is reached both met and not met.
+    if (test::Full())
+        for (const char* k : {"victory artifact", "victory creatures", "victory resources", "victory upgrade town",
+                              "victory grail", "victory defeat hero", "victory capture town", "victory defeat monster",
+                              "victory flag dwellings", "victory flag mines", "victory transport artifact",
+                              "victory all monsters", "victory survive", "loss town", "loss hero", "loss time"}) {
+            std::string w = k;
+            for (char& ch : w)
+                if (ch == ' ') ch = '_';
+            NEED_AT_LEAST((w + "_met").c_str(), n.met[k], 1);
+            NEED_AT_LEAST((w + "_not_met").c_str(), n.ops[k] - n.met[k] - n.refused[k], 1);
+        }
     CHECK(maps0 > 0);
     CHECK(n.dialogs > 10);
+    std::printf("  %d operations on the solo seat with g_currentPlayer another player's (GF-VIC-03)\n", soloOther);
     CHECK(n.gameOvers > 5);
+    std::printf("  MC-Q8-5: %d deaths with a tavern id outside 0..155, %d refused\n", n.oddTavern, n.oddTavernRefused);
+    std::printf("  GF-VIC-07: %d deaths handing over mines, dwellings, garrisons and tavern heroes; %d with a hero count "
+                "past 8 (%d refused)\n", n.handovers, n.hackedHeroCounts, n.hackedHeroCountsRefused);
+    NEED_AT_LEAST("death_handovers", n.handovers, 1);
+    NEED_AT_LEAST("tavern_ids_past_table", n.oddTavern - n.oddTavernRefused, 3);
     if (gog) CHECK(netCalls > 0);
+    CHECK(soloOther > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -1318,6 +1464,7 @@ TEST(Diff_EndGameCallSites) {
 
     NewMapGame game;
     int bad = 0, maps0 = 0, losses = 0, claims = 0, ends = 0, gameOvers = 0, dialogsShown = 0, refused = 0, scores = 0;
+    int countdownOps = 0;  // GF-VIC-07
     auto fail = [&](const std::string& what) {
         if (bad++ < 10) test::Fail(__FILE__, __LINE__, what);
     };
@@ -1395,6 +1542,20 @@ TEST(Diff_EndGameCallSites) {
                     game.players[size_t(p)].townCount = 0;
                     if (r() % 2) game.players[size_t(p)].heroCount = 0;
                 }
+            // GF-VIC-07: every third op, the players' death countdowns from {-1, 0, 1, 7} and the local flags at
+            // random (an own stream: the other draws stay), so checkPlayerLoss / playerDead meet a countdown already
+            // running, one about to end and one that never started, local or not.
+            {
+                std::mt19937 rv(uint32_t(mi * 131 + size_t(op)));
+                if (rv() % 3 == 0) {
+                    static const int8_t kCountdowns[] = {-1, 0, 1, 7};
+                    for (int p = 0; p < 8; ++p) {
+                        if (rv() % 2) st.deathCountDown[size_t(p)] = kCountdowns[rv() % 4];
+                        if (rv() % 4 == 0) st.isLocal[size_t(p)] = uint8_t(rv() % 2);
+                    }
+                    ++countdownOps;
+                }
+            }
             *At<int32_t>(nmtest::nm::kCurrentPlayer) = oc.localPlayer;
             *At<uint32_t>(nmtest::nm::kActivePlayer) = uint32_t(uintptr_t(nmtest::PlayerAt(g, oc.localPlayer)));
             *At<uint8_t>(nmtest::nm::kReplaying) = 0;
@@ -1445,7 +1606,7 @@ TEST(Diff_EndGameCallSites) {
                     set32(0x4c, t.y);
                     set32(0x50, t.z);
                 }
-                ours = h3::adv::ClaimTown(game, ti, owner, true, oc);
+                ours = h3::adv::ClaimTown(game, ti, owner, false, true, oc);
                 if (ours == 0)
                     ran = Guarded([&] { ref::CallThis<void>(cs::kClaimTown, static_cast<void*>(g), ti, owner, 0, 1); });
                 ++claims;
@@ -1502,7 +1663,9 @@ TEST(Diff_EndGameCallSites) {
         }
         if (!where.empty()) fail(where);
     }
-    std::printf("  %d scores\n", scores);
+    std::printf("  %d scores; %d ops with the death countdowns {-1, 0, 1, 7} and local flags at random (GF-VIC-07)\n",
+                scores, countdownOps);
+    CHECK(countdownOps > 0);
     std::printf("  %d maps after newMap; %d heroLoses, %d claimTown, %d checkEndGame calls, %d game overs, %d dialogs, "
                 "%d not reproduced\n",
                 maps0, losses, claims, ends, gameOvers, dialogsShown, refused);
@@ -1519,6 +1682,9 @@ TEST(Diff_EndGameCallSites) {
 // first hero it deallocates, game::claimGenerator with the -1 in the old or the new owner's town list, or
 // game::claimTown with a dwelling of the town's owner and the -1 in that owner's list. The image runs under
 // throwcatch::CallGuarded and must fault; ours must refuse. The read-only checks put the lists and the header back.
+// ADV-F11a: a last read-only case puts hero id 156 in the local list for the total creatures: the image reads that
+// record's army over the game's tail (m_heroAvailability ..) without a fault, ours through map::HeroRecordArmy; the
+// results and the header's winner bytes must be equal.
 TEST(Diff_VictoryNullListIds) {
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
@@ -1616,9 +1782,10 @@ TEST(Diff_VictoryNullListIds) {
             };
             int ours = 0;
             uint32_t fault = 0;
+            uint8_t theirs = 0;
             void* vc = g + v::kVictory;
             auto call = [&](ref::Addr f, void* self) {
-                fault = throwcatch::CallGuarded([&] { ref::CallThis<uint8_t>(f, self); });
+                fault = throwcatch::CallGuarded([&] { theirs = ref::CallThis<uint8_t>(f, self); });
             };
             switch (kind) {
             case 0:  // the artifact win in the campaigns' own scenarios
@@ -1664,6 +1831,21 @@ TEST(Diff_VictoryNullListIds) {
             case 6:  // playerDead: the -1 the first hero deallocated
                 heroMinus(ps, true);
                 break;
+            case 10: {  // ADV-F11a: hero id 156 in the list - its army read over the game's tail (no fault)
+                heroMinus(ps, false);
+                for (int k = 0; k < ps.heroCount; ++k)
+                    if (ps.heroes[size_t(k)] == -1) ps.heroes[size_t(k)] = 156;
+                int32_t types[7], counts[7];
+                int32_t creature = int32_t(r() % 145);
+                if (h3::map::HeroRecordArmy(game, 156, types, counts) && r() % 4 != 0)
+                    for (int k = 0; k < 7; ++k)
+                        if (types[k] >= 0) creature = types[k];
+                set8(0x30, 1);
+                set8(0x32, 1);
+                set32(0x38, creature);
+                set32(0x3c, r() % 3 == 0 ? int32_t(r() % 1000) : int32_t(r() % 3));
+                break;
+            }
             default: {  // a claim: a dwelling of an aligned creature, its owner's (or the new owner's) list with the -1
                 std::vector<size_t> ds;
                 const auto& dw = game.map.map.objects.dwellings;
@@ -1699,7 +1881,7 @@ TEST(Diff_VictoryNullListIds) {
                         ref::CallThis<void>(v::kClaimGenerator, static_cast<void*>(g), int32_t(di), newOwner);
                     });
                 } else {
-                    ours = h3::adv::ClaimTown(game, town, newOwner, true, oc);
+                    ours = h3::adv::ClaimTown(game, town, newOwner, false, true, oc);
                     fault = throwcatch::CallGuarded(
                         [&] { ref::CallThis<void>(cs::kClaimTown, static_cast<void*>(g), town, newOwner, 0, 1); });
                 }
@@ -1726,6 +1908,7 @@ TEST(Diff_VictoryNullListIds) {
                     break;
                 case 2:
                 case 3:
+                case 10:
                     ours = h3::game::CheckForTotalCreatures(game, c);
                     call(v::kTotalCreatures, vc);
                     break;
@@ -1747,7 +1930,18 @@ TEST(Diff_VictoryNullListIds) {
             faults += fault != 0;
             // The grail building found in a town of the team before the -1 (an earlier teammate's list, or earlier in
             // the local list): both sides win there and the -1 is not read.
-            if (kind == 5 && ours == 1) {
+            if (kind == 10) {
+                if (fault != 0 || ours != int(theirs) || hdr[0x78] != game.map.header.U8(0x78) ||
+                    hdr[0x79] != game.map.header.U8(0x79)) {
+                    if (bad++ < 10)
+                        test::Fail(__FILE__, __LINE__, name + ": " + opName + " player " + std::to_string(local) +
+                                                           ": ours " + std::to_string(ours) + ", the image's " +
+                                                           std::to_string(theirs) + " (fault " + std::to_string(fault) +
+                                                           ")");
+                } else if (ours == 1) {
+                    ++ops["totalCreatures 156: won"];
+                }
+            } else if (kind == 5 && ours == 1) {
                 ++ops["grailWin: won before the -1"];
                 if (fault != 0 || hdr[0x78] != game.map.header.U8(0x78) || hdr[0x79] != game.map.header.U8(0x79)) {
                     if (bad++ < 10)
@@ -1775,8 +1969,9 @@ TEST(Diff_VictoryNullListIds) {
         const int8_t campMapBefore = game.campaignMapIndex;
         static const char* kNames[] = {"artifactWin campaign", "artifactWin", "totalCreatures hero",
                                        "totalCreatures town", "upgradedTown", "grailWin", "playerDead",
-                                       "claimGenerator", "claimTown", "claimGenerator new owner"};
-        for (int k = 0; k <= 5; ++k) {
+                                       "claimGenerator", "claimTown", "claimGenerator new owner",
+                                       "totalCreatures hero 156"};
+        for (const int k : {0, 1, 2, 3, 4, 5, 10}) {
             runCase(k, kNames[k]);
             game.bigCampaignIndex = campBefore;
             game.campaignMapIndex = campMapBefore;
@@ -1805,7 +2000,9 @@ constexpr ref::Addr kTownPlaceInMap = {0x5c17b0, 0};   // thiscall town::placeIn
 // ours refuses. On the test maps after newMap, for a town: town::placeInMap(-1), removeGarrisonHero and hire of a hero
 // record whose own id (+0x1a) is -1, swapHeroes without a visiting hero (the NULL read at once) and, last on the map
 // (it changes the game before the fault), without a garrison hero. The image runs under throwcatch::CallGuarded and
-// must fault; ours must refuse. The state is put back on both sides between the cases.
+// must fault; ours must refuse. The state is put back on both sides between the cases. Last on a map, one run that
+// compares the games: hire of a record whose own id names another hero, or (ADV-F11a, every other map) hire of record
+// 156, whose id the original reads over the game's tail (m_heroOwner[26..29], set to that hero's id).
 TEST(Diff_TownNullHeroIds) {
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
@@ -1833,7 +2030,8 @@ TEST(Diff_TownNullHeroIds) {
         if (game.towns.empty()) continue;
         ++maps0;
         std::mt19937 r(uint32_t(mi * 3301 + 9));
-        for (const int kind : {0, 1, 2, 5, 3, 4}) {
+        // ADV-F11a: every other map hires record 156 (kind 6) instead of a record naming another hero (kind 5).
+        for (const int kind : {0, 1, 2, maps0 % 2 ? 5 : 6, 3, 4}) {
             const int32_t t = int32_t(r() % game.towns.size());
             TownState& town = game.towns[size_t(t)];
             const int32_t player = int32_t(r() % 8);
@@ -1885,21 +2083,38 @@ TEST(Diff_TownNullHeroIds) {
                     [&] { ref::CallThis<void>(tn::kHire, it, static_cast<void*>(nmtest::HeroAt(g, k)), player); });
                 break;
             }
-            case 5: {
+            case 5:
+            case 6: {
                 // A hacked record whose own id names another hero: town::hire places newHero->m_id (the asm), not the
                 // record. Both run and the games compare; the game is changed, so this map ends after it.
-                what = "hire, the hero's own id names another hero";
+                // ADV-F11a (6): the record is 156, past the heroes: its id (+0x1a) is m_heroOwner[26..29] of the game's
+                // tail (game+0x4df32), set to the other hero's id on both sides.
+                const bool tail = kind == 6;
+                const int32_t rec = tail ? h3::game::kHeroCount : k;
+                what = tail ? "hire, record 156 (its id over the game's tail)" : "hire, the hero's own id names another hero";
                 // The id: a hero without an owner, in the player's first tavern slot (the slot hire looks it up by).
                 int32_t other = -1;
                 for (int j = 0; j < h3::game::kHeroCount && other < 0; ++j) {
                     const int32_t c2 = (k2 + j) % h3::game::kHeroCount;
-                    if (c2 != k && game.heroes[size_t(c2)].owner < 0 && game.heroes[size_t(c2)].z < 0) other = c2;
+                    if (c2 != k && game.heroes[size_t(c2)].owner < 0 && game.heroes[size_t(c2)].z < 0 &&
+                        (!tail || c2 < 26 || c2 > 29))
+                        other = c2;
                 }
                 if (other < 0) break;
-                game.heroes[size_t(k)].id = other;
+                // (A full hero list: placeInMap's append goes past it - ADV-F10a, not this case's subject.)
+                if (tail && game.players[size_t(player)].heroCount >= 8) break;
+                if (tail) {
+                    constexpr size_t kHeroOwner = 0x4df18, kIdAt = 0x1a;
+                    for (size_t j = 0; j < 4; ++j) {
+                        const uint8_t b = uint8_t(uint32_t(other) >> (8 * j));
+                        game.map.scenario.heroOwner[kIdAt + j] = b;
+                        g[kHeroOwner + kIdAt + j] = b;
+                    }
+                }
+                if (!tail) game.heroes[size_t(k)].id = other;
                 game.players[size_t(player)].tavernHeroes[0] = other;
                 nmtest::Put32(nmtest::PlayerAt(g, player) + 0x28, uint32_t(other));
-                nmtest::WriteHero(nmtest::HeroAt(g, k), game.heroes[size_t(k)]);
+                if (!tail) nmtest::WriteHero(nmtest::HeroAt(g, k), game.heroes[size_t(k)]);
                 PlayerState& p = game.players[size_t(player)];
                 p.resources[6] = 100000;
                 nmtest::Put32(nmtest::PlayerAt(g, player) + 0x9c + 4 * 6, 100000u);
@@ -1910,14 +2125,15 @@ TEST(Diff_TownNullHeroIds) {
                 buy.costs = &s.db.buildingCosts;
                 h3::adv::HireWorld w;
                 w.buy = &buy;
-                ours = h3::adv::TownHire(game, t, k, player, w);
+                ours = h3::adv::TownHire(game, t, rec, player, w);
                 ++cases[what];
                 if (ours == kNotReproduced) {
                     ++cases["  (refused by ours)"];
+                    if (tail && bad++ < 10) test::Fail(__FILE__, __LINE__, name + ": " + what + ": ours refused");
                     break;
                 }
                 fault = throwcatch::CallGuarded(
-                    [&] { ref::CallThis<void>(tn::kHire, it, static_cast<void*>(nmtest::HeroAt(g, k)), player); });
+                    [&] { ref::CallThis<void>(tn::kHire, it, static_cast<void*>(nmtest::HeroAt(g, rec)), player); });
                 const std::string d = fault ? std::string("the image faults") : run.Compare(false);
                 if (!d.empty() && bad++ < 10)
                     test::Fail(__FILE__, __LINE__, name + ": " + what + ", town " + std::to_string(t) + " record " +
@@ -1942,7 +2158,7 @@ TEST(Diff_TownNullHeroIds) {
                 fault = throwcatch::CallGuarded([&] { ref::CallThis<void>(tn::kSwapHeroes, it); });
                 break;
             }
-            if (kind == 5) break;  // compared above; the game is changed: the next map starts over
+            if (kind == 5 || kind == 6) break;  // compared above; the game is changed: the next map starts over
             ++cases[what];
             faults += fault != 0;
             if ((ours != kNotReproduced || fault != EXCEPTION_ACCESS_VIOLATION) && bad++ < 10)
@@ -2031,5 +2247,317 @@ TEST(Diff_NewMapNullTown) {
     std::printf("  %d maps with a capture-town victory at no town (the image faulted, ours refused); %d refused before "
                 "that step\n", cases, otherRefusals);
     CHECK(cases > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// ADV-F10a: a map whose towns and heroes all belong to one colour (no hack: the editor allows it) makes newMap's
+// game::claimTown and hero placement append past the lists - a 49th town writes m_townIds[48..] (the row past the 48
+// slots, the placement help), a ninth hero m_heroes[8..] (the tavern heroes, +0x30, the AI type, the puzzle, the town
+// count and the town ids) - over the record's next bytes, as playerData::init left them. On the test maps: every town
+// object's owner byte and every owned hero's set to the same colour in play (found by the image's read sites: the
+// byte after readObject's padding, and after the quest identifier but in RoE), then newMap on both sides; the state,
+// and the eight records up to the shipyards' vector, must be equal (MapRun::Compare with its record comparison).
+// Then 49..80 towns of that colour: the first town object copied onto a grid of cells (the object count raised);
+// a list that reaches the shipyards' vector (+0x8c, a 77th town) is refused by ours before the first change.
+TEST(Diff_NewMap_OneColourLists) {
+    const std::string gameDir = test::OriginalDir();
+    const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
+    if (maps.empty()) SKIP("no maps");
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    nmtest::Session session(s);
+    if (!session.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    // The image's readers (GOG): readObject (the object header ends with a 5-byte padding read), readTownData,
+    // readHeroData.
+    constexpr uint32_t kReadObject = 0x502e00, kReadObjectEnd = 0x502e00 + 0x832;
+    constexpr uint32_t kReadTown = 0x5019f0, kReadTownEnd = 0x5019f0 + 0x7cc;
+    constexpr uint32_t kReadHero = 0x5021c0, kReadHeroEnd = 0x5021c0 + 0x835;
+    NewMapGame game;
+    int bad = 0, ran = 0, pastLists = 0, pastTowns = 0, pastHeroes = 0, refusedAtShipyards = 0;
+    std::map<std::string, int> refused;
+    const int limit = test::Full() ? 60 : 16;
+    for (size_t mi = 0; mi < maps.size() && ran < limit && bad < 8; ++mi) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[mi].string())) continue;
+        const std::string name = maps[mi].filename().string();
+        std::vector<uint8_t> v = gz.Data();
+        if (v.size() < 4) continue;
+        const uint32_t version = h3mtest::U32At(v.data());
+        // The image's reads of this map (a plain load).
+        std::vector<readsites::ReadAt> log;
+        s.ls->readLog = &log;
+        std::string loadDiff;
+        const h3mtest::LoadMapStand::Result lr = s.ls->Load(v, mi, uint32_t(mi * 31 + 7), &loadDiff);
+        s.ls->readLog = nullptr;
+        // That load's DEFs on our side (MapRun releases its own model's and the image's).
+        for (h3::res::Def* d : s.ls->ours.map.objects.templateDefs)
+            if (d) s.st.cache.Release(d);
+        s.ls->ours.map.objects.templateDefs.clear();
+        if (lr != h3mtest::LoadMapStand::Result::Same) continue;
+        std::vector<size_t> townOwners, heroOwners;
+        // A town object followed by another object: its bytes (the 7-byte header x, y, z, typeIndex before the padding
+        // read, up to the next object's header) and the object count (the dword before the first object).
+        size_t townStart = 0, townEnd = 0, firstObject = 0;
+        for (size_t i = 0; i < log.size(); ++i) {
+            if (log[i].site < kReadObject || log[i].site >= kReadObjectEnd || log[i].n != 5) continue;
+            const size_t data = log[i].pos + 5;
+            if (!firstObject) firstObject = log[i].pos - 7;
+            bool town = false, hero = false;
+            size_t next = 0;
+            for (size_t j = i + 1; j < log.size(); ++j) {
+                const uint32_t site = log[j].site;
+                if (site >= kReadObject && site < kReadObjectEnd && log[j].n == 5) {  // the next object
+                    next = log[j].pos - 7;
+                    break;
+                }
+                town = town || (site >= kReadTown && site < kReadTownEnd);
+                hero = hero || (site >= kReadHero && site < kReadHeroEnd);
+            }
+            const size_t owner = data + (version == 0x0e ? 0 : 4);
+            if (owner >= v.size()) continue;
+            if (town && next > log[i].pos && !townEnd) {
+                townStart = log[i].pos - 7;
+                townEnd = next;
+            }
+            if (town) townOwners.push_back(owner);
+            if (hero && v[owner] < 8) heroOwners.push_back(owner);  // owned heroes (not prisons, 0xFF)
+        }
+        if (townOwners.size() + heroOwners.size() < 9) continue;
+        // The colour: the first player in play (the slot's human or computer byte).
+        h3::map::MapHeader hdr;
+        {
+            h3::map::MemoryMapFile f(v);
+            if (h3::map::ReadMapHeader(f, hdr, s.st.ctx) != 0) continue;
+        }
+        int colour = -1;
+        for (int p = 0; p < 8 && colour < 0; ++p) {
+            const size_t at = h3::map::kSlotOffset + h3::map::kSlotSize * size_t(p);
+            if (hdr.U8(at) || hdr.U8(at + 1)) colour = p;
+        }
+        if (colour < 0) continue;
+        for (const size_t at : townOwners) v[at] = uint8_t(colour);
+        for (const size_t at : heroOwners) v[at] = uint8_t(colour);
+        nmtest::MapRun run(s, session, game, mi, name, v);
+        const nmtest::MapRun::Status st = run.Run();
+        if (st == nmtest::MapRun::kNotLoaded) continue;
+        if (st == nmtest::MapRun::kNotReproduced) {
+            const std::string step = run.ctx.failedStep ? run.ctx.failedStep : "?";
+            ++refused[step];
+            std::printf("    %s: ours refused at %s (%zu towns, %zu heroes of colour %d)\n", name.c_str(), step.c_str(),
+                        townOwners.size(), heroOwners.size(), colour);
+            continue;
+        }
+        ++ran;
+        if (st == nmtest::MapRun::kFaulted) {
+            if (bad++ < 8) test::Fail(__FILE__, __LINE__, name + ": the image faulted");
+            continue;
+        }
+        const std::string d = run.Compare(true);
+        if (!d.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, name + " (" + std::to_string(townOwners.size()) + " towns, " +
+                                               std::to_string(heroOwners.size()) + " heroes of colour " +
+                                               std::to_string(colour) + "): " + d);
+        if (run.recordWrites > 0) {
+            ++pastLists;
+            pastHeroes += game.players[size_t(colour)].heroCount > 8;
+        }
+        std::printf("    %s: %zu towns, %zu heroes of colour %d -> %d towns, %d heroes in the lists (%d record writes)\n",
+                    name.c_str(), townOwners.size(), heroOwners.size(), colour,
+                    int(game.playerTowns[size_t(colour)].count), int(game.players[size_t(colour)].heroCount),
+                    run.recordWrites);
+        // 49..80 towns of the colour: the first town object copied (each copy on its own cell), the object count raised.
+        // Past 75 the list reaches the shipyards' vector (record +0x8c): ours refuses there, before the first change.
+        if (!townEnd || firstObject < 4 || townOwners.size() > 80) continue;
+        const int towns = 49 + int(mi % 32);
+        const int copies = towns - int(townOwners.size());
+        if (copies <= 0) continue;
+        std::vector<uint8_t> w(v.begin(), v.begin() + std::ptrdiff_t(townEnd));
+        for (int k = 0; k < copies; ++k) {
+            const size_t at = w.size();
+            w.insert(w.end(), v.begin() + std::ptrdiff_t(townStart), v.begin() + std::ptrdiff_t(townEnd));
+            // Each copy on its own cell (the towns are claimed through their cells): a 6 x 3 grid from (5, 2) on the
+            // smallest map's 36 x 36 cells.
+            w[at] = uint8_t(5 + (k % 5) * 6);
+            w[at + 1] = uint8_t(2 + (k / 5) % 11 * 3);
+        }
+        w.insert(w.end(), v.begin() + std::ptrdiff_t(townEnd), v.end());
+        uint32_t objects = h3mtest::U32At(w.data() + firstObject - 4);
+        objects += uint32_t(copies);
+        std::memcpy(w.data() + firstObject - 4, &objects, 4);
+        nmtest::MapRun many(s, session, game, mi, name + " (" + std::to_string(towns) + " towns)", w);
+        const nmtest::MapRun::Status ms = many.Run();
+        if (ms == nmtest::MapRun::kNotLoaded) continue;
+        if (ms == nmtest::MapRun::kNotReproduced) {
+            const std::string step = many.ctx.failedStep ? many.ctx.failedStep : "?";
+            if (towns > 75) ++refusedAtShipyards;
+            else ++refused[step + " (copied towns)"];
+            continue;
+        }
+        if (ms == nmtest::MapRun::kFaulted) {
+            if (bad++ < 8) test::Fail(__FILE__, __LINE__, name + " (copied towns): the image faulted");
+            continue;
+        }
+        const std::string md = many.Compare(true);
+        if (!md.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, name + " (" + std::to_string(towns) + " towns of colour " + std::to_string(colour) + "): " + md);
+        int owned = 0;  // (a copy over another object's cells may stay unowned)
+        for (const auto& t : game.towns) owned += t.owner == colour;
+        pastTowns += owned > h3::map::kPlayerTownCapacity;
+        if (owned > 75 && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, name + ": " + std::to_string(owned) + " towns: ours ran past the shipyards' vector");
+        std::printf("    %s: %d of %zu towns of colour %d -> %d in the list (%d record writes)\n", name.c_str(), owned,
+                    game.towns.size(), colour, int(game.playerTowns[size_t(colour)].count), many.recordWrites);
+    }
+    for (const auto& e : refused) std::printf("    ours refused at %s: %d maps\n", e.first.c_str(), e.second);
+    std::printf("  %d maps of one colour ran on both sides; %d appended past a list (%d past the 48 towns, %d past the 8 "
+                "heroes)\n", ran, pastLists, pastTowns, pastHeroes);
+    std::printf("  %d maps with 76..80 copied towns refused (the shipyards' vector)\n", refusedAtShipyards);
+    CHECK(ran > 0);
+    CHECK(pastHeroes > 0);
+    CHECK(pastTowns > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// OORR-Q7-17: a hacked map whose town template (object type 98) has a subtype outside 0..8 (the town's type: a
+// signed short in the cell; convertObject GOG 0x4c9990 then indexes the 9-entry town / fort / capitol DEF name
+// tables, town::initialize the per-type tables). On the test maps with a town template: the template's subtype set to
+// 9, 10, 127, 255, -1 and -2305 in turn (found in the decompressed bytes: the DEF name, the masks, then the type
+// dword 98). Ours runs newMap first; when ours refuses, the image's newMap runs under throwcatch::CallGuarded: a
+// fault there is the accepted case (ours' refusal stands in for the crash); an image that runs through while ours
+// refuses is a gap and fails - except for a type byte (the town's m_type is a char) of 9..20 or negative: there
+// town initializeBuildings GOG 0x5c08c0 reads g_townEligibleBuildMask[type] (GOG 0x6976f0, int64[9]) past its rows,
+// and rows 9..20 are run-time globals (0x697738..0x697797: g_heroScreenArmySlot, g_combatControlNetPos,
+// g_combatSurrendered, ... g_curWatchPlayer), row -1 g_puzzlePiecesRemoved; a random name of a negative type
+// takes g_randomTownNames[type] (GOG 0x6971a0), whose row -1 is the tail of g_cannedRumours (heap pointers). The
+// image's result rests on that state, which the model does not hold: ours' refusal stands (counted). Rows 21..127
+// read g_hierarchyMask (computed at start-up) there, but the same type also indexes the other per-type tables past
+// their rows - g_dwellingType (initializeArmy), g_eventBuildingIds and s_includedBuildings (initializeBuildings), the
+// village / fort / capitol DEF names (convertObject), g_randomTownNames (processOnMapTowns) - and the image faults on
+// every one of the 107 rows (FULL-GAPS-15: 107 maps, each row once: 0x5c0a27, 0x5c0b07, 0x5bebb7, 0x4c9b6c,
+// 0x4cad10 / 0x4cad19, 0x50c76f), so ours' refusal stands for the crash there and is not exempt: each map also takes
+// rows of 21..127 (every row with H3_FULL) and the image must fault where ours refuses. When ours runs through, the
+// whole state is compared.
+// ORDER-DEP3: that holds in a fresh process only for some rows. Rows 21..48 of s_includedBuildings (GOG 0x6a8bb8,
+// int64[9][44]) lie on the image's run-time .data: g_infoText (0x6aa820, the town screen's text, which the UI tests
+// leave filled), the town windows' globals, the graphics library's critical sections (g_victorLock3.. from 0x6aade0)
+// and the CRT heap's globals; rows 21..53 of g_randomTownNames lie on g_text (0x6973d8) and its neighbours; rows
+// 97..99 of g_eventBuildingIds (0x6888c0, int[9][41]) on g_winSetup (0x68c710). In a full run's chain the image ran
+// through Barbarian BreakoutA's row 21 (g_infoText's letters as built buildings: a village, no fort, so the village
+// DEF name instead of the null fort name it faults on fresh) and a later case crashed in the image's heap. The image
+// is not run on those rows (counted); the other rows read only static bytes and the masks the stand computes.
+static bool RunTimePastRow(int8_t row) { return (row >= 21 && row <= 53) || (row >= 97 && row <= 99); }
+
+TEST(Diff_NewMapTownSubtypePastTables) {
+    const std::string gameDir = test::OriginalDir();
+    const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
+    if (maps.empty()) SKIP("no maps");
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    nmtest::Session session(s);
+    if (!session.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    NewMapGame game;
+    static const int32_t kSubtypes[] = {9, 10, 127, 255, -1, -2305};
+    int bad = 0, cases = 0, faulted = 0, ranAlike = 0, notLoaded = 0, runTimeState = 0, pastRows = 0, pastRowsFaulted = 0;
+    int pastRunTime = 0;
+    std::map<std::string, int> refusedAt, faultAt;
+    std::set<int32_t> pastRowsSeen;
+    const int limit = test::Full() ? 36 : 12;
+    // FULL-GAPS-15: the rows 21..127 (g_hierarchyMask for g_townEligibleBuildMask) - each map also takes one of them
+    // (three with H3_FULL: every row once over the 36 maps).
+    constexpr int32_t kFirstPastRow = 21, kPastRows = 107;
+    const int rowsPerMap = test::Full() ? 3 : 1;
+    // g_townEligibleBuildMask's rows past the nine that lie on run-time globals (see above), and every negative row.
+    constexpr int kFirstRunTimeRow = 9, kLastRunTimeRow = 20;
+    int mapsTried = 0;
+    for (size_t mi = 0; mi < maps.size() && mapsTried < limit && bad < 8; ++mi) {
+        h3::res::GzReader gz;
+        if (!gz.Open(maps[mi].string())) continue;
+        const std::string name = maps[mi].filename().string();
+        const std::vector<uint8_t>& orig = gz.Data();
+        // The first town template: "<name>.def", 6 + 6 bytes of masks, two words, then type 98 and the subtype.
+        size_t subtypeAt = 0;
+        for (size_t p = 4; p + 0x28 < orig.size() && !subtypeAt; ++p) {
+            if (_strnicmp(reinterpret_cast<const char*>(orig.data() + p), ".def", 4) != 0) continue;
+            size_t start = p;
+            while (start > 0 && start + 16 > p && orig[start - 1] >= 0x20 && orig[start - 1] < 0x7f) --start;
+            if (start < 4 || h3mtest::U32At(orig.data() + start - 4) != p + 4 - start) continue;
+            const size_t typeAt = p + 4 + 16;
+            if (h3mtest::U32At(orig.data() + typeAt) == 98 && h3mtest::U32At(orig.data() + typeAt + 4) < 9)
+                subtypeAt = typeAt + 4;
+        }
+        if (!subtypeAt) continue;
+        const int mapCase = mapsTried++;
+        std::vector<int32_t> subtypes = {kSubtypes[size_t(mapCase) % std::size(kSubtypes)]};
+        for (int k = 0; k < rowsPerMap; ++k)
+            subtypes.push_back(kFirstPastRow + (mapCase * (test::Full() ? rowsPerMap : 9) + k) % kPastRows);
+        for (const int32_t subtype : subtypes) {
+            std::vector<uint8_t> v = orig;
+            std::memcpy(v.data() + subtypeAt, &subtype, 4);
+            const std::string what = name + " subtype " + std::to_string(subtype);
+            nmtest::MapRun run(s, session, game, mi, name, v);
+            const nmtest::MapRun::Status st = run.Run();
+            if (st == nmtest::MapRun::kNotLoaded) {
+                ++notLoaded;
+                continue;
+            }
+            ++cases;
+            const int8_t row = int8_t(subtype);
+            const bool pastRow = row >= kFirstPastRow;
+            if (pastRow) {
+                ++pastRows;
+                pastRowsSeen.insert(row);
+            }
+            if (st == nmtest::MapRun::kRan) {
+                const std::string d = run.Compare(true);
+                if (d.empty()) ++ranAlike;
+                else if (bad++ < 8) test::Fail(__FILE__, __LINE__, what + ": " + d);
+                continue;
+            }
+            if (st == nmtest::MapRun::kFaulted) {
+                ++faulted;
+                continue;
+            }
+            const std::string step = run.ctx.failedStep ? run.ctx.failedStep : "?";
+            ++refusedAt[step];
+            if (RunTimePastRow(row)) {
+                // ORDER-DEP3: the image is not run - its result there is the process's state (see above); a run
+                // through on such bytes builds a town from garbage (the full run then crashed in the image's heap).
+                ++pastRunTime;
+                continue;
+            }
+            const uint32_t fault = run.RunImageFaulting();
+            if (fault) {
+                ++faulted;
+                pastRowsFaulted += pastRow;
+                char at[32];
+                std::snprintf(at, sizeof at, "0x%x", throwcatch::g_faultAt);
+                ++faultAt[at];
+            } else if (row < 0 || (row >= kFirstRunTimeRow && row <= kLastRunTimeRow)) {
+                ++runTimeState;  // the image read run-time state the model does not hold
+            } else if (bad++ < 8) {
+                test::Fail(__FILE__, __LINE__, what + ": ours refused at " + step + ", the image ran through");
+            }
+        }
+    }
+    for (const auto& e : faultAt) std::printf("    the image faulted at %s: %d\n", e.first.c_str(), e.second);
+    std::printf("  %d maps with a town template's subtype past the tables: %d ran alike, %d the image faulted (ours "
+                "refused), %d not loaded\n",
+                cases, ranAlike, faulted, notLoaded);
+    for (const auto& e : refusedAt) std::printf("    ours refused at %s: %d\n", e.first.c_str(), e.second);
+    std::printf("  %d ran through in the image on run-time state (a type byte 9..20 or negative: g_townEligibleBuildMask "
+                "past its rows, g_randomTownNames[-1])\n", runTimeState);
+    std::printf("  rows 21..127: %d cases (%zu rows), the image faulted in %d, %d on the image's run-time globals (rows "
+                "21..53, 97..99: the image not run)\n",
+                pastRows, pastRowsSeen.size(), pastRowsFaulted, pastRunTime);
+    CHECK(cases > 0);
+    CHECK(pastRows > 0 && pastRowsFaulted > 0);
     CHECK_EQ(bad, 0);
 }

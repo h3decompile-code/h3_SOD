@@ -141,8 +141,8 @@ std::optional<double> CastWorkChance(const Battle& b, int32_t spell, int32_t sid
 // (not redirected) above zero. nullopt: CastWorkChance's refusals.
 std::optional<bool> ValidSpellTarget(const Battle& b, int32_t spell, int32_t side, StackRef target, bool first,
                                      const CombatContext& c, int32_t creatureSpell);
-// combatManager::spellCastWorks [ShouldCastSpellAfterHit](spell, side, target, true, true): Range(1, 100) <=
-// ftol(chance * 100).
+// combatManager::spellCastWorks [ShouldCastSpellAfterHit](spell, side, target, true, 1): Range(1, 100) <=
+// ftol(chance * 100), the chance with redirected and creatureSpell 1 (the after-hit callers pass 1, 1).
 std::optional<bool> SpellCastWorks(const Battle& b, int32_t spell, int32_t side, StackRef target,
                                    const CombatContext& c, Random& rng);
 

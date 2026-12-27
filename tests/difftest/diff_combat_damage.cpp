@@ -13,13 +13,19 @@
 
 #include "difftest/boundary.h"
 #include "difftest/coverage.h"
+#include "difftest/throw_catch.h"
 #include "difftest/h3m_stand.h"
 #include "h3/combat/battle_stack.h"
 #include "h3/combat/damage.h"
+#include "h3/core/refusal.h"
 #include "h3/game/database.h"
 #include "h3/game/hero_level.h"
+#ifdef H3_HD_STAND
+#include "h3/ui/combat/sodsp_hints.h"
+#endif
 #include "test.h"
 #include "difftest/leak_trace.h"
+#include "difftest/rng_trace.h"
 
 using namespace h3::combat;
 using h3::game::HeroState;
@@ -125,7 +131,7 @@ void Seed(h3::Random& rng, uint32_t seed) {
     ref::CallCdecl<void>(cd::kSrand, seed);
     rng.Seed(seed);
 }
-bool SameRng(h3::Random& rng) { return ref::CallCdecl<int>(cd::kRand) == rng.Next(); }
+bool SameRng(h3::Random& rng) { return rngtrace::SameRng(cd::kRand, rng); }
 
 bool SameBits(double a, double b) { return std::memcmp(&a, &b, sizeof a) == 0; }
 bool SameBits(float a, float b) { return std::memcmp(&a, &b, sizeof a) == 0; }
@@ -389,8 +395,8 @@ BattleStack RandomStack(std::mt19937& r, const std::vector<CreatureStats>& stats
                                        0x88, 0x22, 0x23, 0x20, 0x21, 0x74, 0x75, 0x8a, 0x4e, 0x4f, 4, 5, 0x18, 0x19};
     // Boundary values (boundary.h): K - 1, K, K + 1 of the constants the damage functions compare with.
     static const std::vector<uint32_t> kDamageFunctions = {
-        ref::GogOf(0x442130), ref::GogOf(0x442270), ref::GogOf(0x4422b0), ref::GogOf(0x442380), ref::GogOf(0x442e80),
-        ref::GogOf(0x443040), ref::GogOf(0x443560), ref::GogOf(0x4438b0), ref::GogOf(0x443b50), ref::GogOf(0x4225c0)};
+        ref::Addr{0x442130, 0}, ref::Addr{0x442270, 0}, ref::Addr{0x4422b0, 0}, ref::Addr{0x442380, 0}, ref::Addr{0x442e80, 0},
+        ref::Addr{0x443040, 0}, ref::Addr{0x443560, 0}, ref::Addr{0x4438b0, 0}, ref::Addr{0x443b50, 0}, ref::Addr{0x4225c0, 0}};
     static const bv::Field kType(kDamageFunctions, 0, h3::game::kCreatureCount - 1);
     static const bv::Field kCount(kDamageFunctions, 0, 3000);
     static const bv::Field kHexes(kDamageFunctions, 0, 20);
@@ -485,6 +491,17 @@ void RandomField(std::mt19937& r, CombatStand& s, FieldSetup& out) {
     Put32(cm + cd::kCmTown, f.hasTown ? uint32_t(uintptr_t(out.town.data())) : 0);
     Put32(cm + cd::kCmSiege, uint32_t(f.siege));
     for (int i = 0; i < kHexCount; ++i) cm[cd::kCmSquares + size_t(i) * cd::kSquareSize + 0x10] = f.obstacleBits[size_t(i)];
+}
+
+// The range as the hint shows it: SoD_SP's LoHook 0x493053 (ours a level above DamagePreview, in the combat manager's
+// EstimatedDamageText) doubles it for a stack that strikes twice, by the command the image's combat manager holds.
+void ShownRange([[maybe_unused]] const BattleStack& a, [[maybe_unused]] std::pair<int32_t, int32_t>& range) {
+#ifdef H3_HD_STAND
+    static h3::combat::Battle b;
+    constexpr uint32_t kLastCommand = 0x132dc;
+    std::memcpy(&b.lastCommand, *At<const uint8_t*>(cd::kCombatManager) + kLastCommand, 4);
+    h3::ui::SodSpCaptureDamage(b, a, range.first, range.second);
+#endif
 }
 
 struct Counter {
@@ -809,6 +826,66 @@ TEST(Diff_Combat_HeroFactors) {
     CHECK_EQ(hidden.bad, 0);
 }
 
+// QR-Q8-5: hero::getHeroSpellBonus GOG 0x4e5ff0 by a creature level outside 0..6 (an edited CRTRAITS.TXT level): the
+// Bloodlust/Precision/Weakness/Stone Skin/Prayer/Haste arm reads [level*4 + spellBonusA] and the Slayer arm
+// [level*4 + spellBonusB] unchecked. Ours reads the exe's word where it lies in a section the program never writes and
+// refuses elsewhere: each level gives the image's bonus, or ours refuses where the image faults or reads writable data.
+TEST(Diff_Combat_SpellBonusLevels) {
+    CombatStand s;
+    if (!s.ok) SKIP("no game data");
+    std::mt19937 r(0x4e5ff0);
+    FieldSetup fs;
+    RandomField(r, s, fs);
+    const CombatContext c = s.Context(fs.f, 2);
+    const HeroState& h = fs.heroes[0];
+    uint8_t* he = s.heroes[0];
+    std::vector<h3::game::HeroSpecialty> ours = s.db.heroSpecialties;
+    uint8_t* row = const_cast<uint8_t*>(Ptr(At<uint8_t>(cd::kSpecPtr))) + size_t(h.id) * 0x28;
+    uint8_t savedRow[0x28];
+    std::memcpy(savedRow, row, sizeof savedRow);
+    s.tables.specialties = &ours;
+    std::vector<int32_t> levels = {7, 8, 13, -2, -1, 9, 10, 20, 50, 100, -3, -8, -50, -100, 1000, -1000};
+    for (int k = 0; k < 40; ++k) levels.push_back(int32_t(r() % 200001) - 100000);
+    for (int k = 0; k < 10; ++k) levels.push_back(int32_t(r()));
+    static const int32_t kSpells[] = {43, 44, 45, 46, 48, 53, 55};
+    int equal = 0, named = 0, refusedFaults = 0, refusedRuns = 0;
+    for (int32_t spell : kSpells) {
+        ours[size_t(h.id)].type = 3;  // a spell specialty
+        ours[size_t(h.id)].bonusId = spell;
+        Put32(row, 3);
+        Put32(row + 4, uint32_t(spell));
+        for (int32_t level : levels) {
+            const int32_t base = int32_t(r() % 500);
+            // A coverage run (H3_COVERAGE): the word the level reaches may lie in the image's code, where a block's
+            // int3 would change what the image reads; it loses its int3s for good.
+            if (cov::Active())
+                for (const uint32_t va : {c.constants->spellBonusAVa, c.constants->spellBonusBVa})
+                    cov::Disarm(va + uint32_t(level) * 4u, 4);
+            const std::optional<int32_t> o = HeroSpellBonus(h, spell, level, base, c);
+            int32_t img = 0;
+            const uint32_t fault = throwcatch::CallGuarded(
+                [&] { img = ref::CallThis<int32_t>(cd::kSpellBonus, Vp(he), spell, level, base); });
+            const std::string what = "getHeroSpellBonus spell " + Str(spell) + " level " + Str(level) + ": image " +
+                                     (fault ? std::string("faulted") : Str(img)) + ", ours " +
+                                     (o ? Str(*o) : std::string("refused"));
+            if (o) {
+                if (fault || img != *o) test::Fail(__FILE__, __LINE__, what);
+                else ++equal, named += level == 7 || level == 8 || level == 13 || level == -2;
+            } else if (fault) {
+                ++refusedFaults;
+            } else {
+                ++refusedRuns;  // a word of the writable .data: ours does not know what the game left there
+            }
+        }
+    }
+    std::memcpy(row, savedRow, sizeof savedRow);
+    s.tables.specialties = &s.db.heroSpecialties;
+    std::printf("  getHeroSpellBonus at levels outside 0..6: equal %d (levels 7, 8, 13, -2: %d), refused where the image "
+                "faults %d, refused at writable data %d\n", equal, named, refusedFaults, refusedRuns);
+    CHECK_EQ(named, 4 * 7);
+    CHECK(refusedFaults > 0);
+}
+
 namespace {
 // The image's damage hint string (getEstimatedDamage 0x492f50, fastcall with the result string in ECX).
 std::string ImagePreview(uint8_t* a, uint8_t* t, bool shooting, int32_t hexes) {
@@ -977,9 +1054,10 @@ TEST(Diff_Combat_Damage) {
                 average.Check(iav == *av, "getAverageDamage(target) " + Str(iav) + "/" + Str(*av));
             }
             const bool withTarget = r() % 8 != 0;
-            const auto p = DamagePreview(A, withTarget ? &T : nullptr, shooting, hexes, c);
+            auto p = DamagePreview(A, withTarget ? &T : nullptr, shooting, hexes, c);
             if (p) {
                 const std::string img = ImagePreview(ea, withTarget ? et : nullptr, shooting, hexes);
+                ShownRange(A, *p);
                 const std::string ours = DamagePreviewText(p->first, p->second);
                 preview.Check(img == ours, "damage hint '" + img + "' / '" + ours + "'");
             }
@@ -1010,6 +1088,51 @@ TEST(Diff_Combat_Damage) {
         const std::string da = DiffStack(ea, A), dt = DiffStack(et, T);
         records.Check(da.empty() && dt.empty(), "records changed: attacker " + da + " target " + dt);
     }
+    // COV-4 (a stream of its own): the hint of a ballista without Bless or Curse whose controlling hero's attack byte
+    // is 0 or negative (a hex-edited hero): getEstimatedDamage's two clamps take their zero arms (GOG 0x493464,
+    // 0x49348a); the main loop meets that once in many thousand cases.
+    int ballistaHints = 0;
+    {
+        std::mt19937 rb(0x493464);
+        for (int it = 0; it < 64; ++it) {
+            h3::refusal::Clear();  // each case its own coverage segment
+            FieldSetup fs;
+            RandomField(rb, s, fs);
+            for (int k = 0; k < 2; ++k) {
+                const uint32_t pick = rb() % 4;
+                fs.heroes[k].primarySkill[0] =
+                    int8_t(pick == 0 ? 0 : pick == 1 ? -int32_t(1 + rb() % 128) : pick == 2 ? int32_t(rb() % 3) : int8_t(rb()));
+                fs.f.heroes[size_t(k)] = &fs.heroes[k];
+                PutHero(s.heroes[k], fs.heroes[k]);
+                Put32(s.cm + cd::kCmHeroes + 4 * k, uint32_t(uintptr_t(s.heroes[k])));
+            }
+            const CombatContext c = s.Context(fs.f, 2);
+            const int sa = int(rb() % 2);
+            BattleStack A = RandomStack(rb, s.stats, sa, 0), T = RandomStack(rb, s.stats, 1 - sa, 0);
+            A.type = 0x92;
+            A.info = s.stats[size_t(A.type)];
+            A.spellDuration[kSpellBless] = 0;
+            A.spellDuration[kSpellCurse] = 0;
+            uint8_t* ea = s.Stack(0, 0);
+            uint8_t* et = s.Stack(1, 0);
+            WriteStack(ea, A);
+            WriteStack(et, T);
+            const bool shooting = rb() % 2;
+            const bool withTarget = rb() % 8 != 0;
+            auto p = DamagePreview(A, withTarget ? &T : nullptr, shooting, A.hexesTraveled, c);
+            if (!p) {
+                ++refused;
+                continue;
+            }
+            const std::string img = ImagePreview(ea, withTarget ? et : nullptr, shooting, A.hexesTraveled);
+            ShownRange(A, *p);
+            const std::string ours = DamagePreviewText(p->first, p->second);
+            preview.Check(img == ours, "ballista hint '" + img + "' / '" + ours + "'");
+            ++ballistaHints;
+        }
+        h3::refusal::Clear();
+    }
+    std::printf("  COV-4: ballista hints with the hero's attack 0 or below or small %d\n", ballistaHints);
     std::printf("  attack %d, defense %d, isInMoat %d, inLineOfSight %d, shotIsThroughWall %d (%d), shotIsNotOptimal %d (%d)\n",
                 attack.runs, defense.runs, moat.runs, sight.runs, wall.runs, throughWall, range.runs, notOptimal);
     std::printf("  computeBaseDamage %d, computeAttackerBonus %d (lucky %d), computeAttackerDamageBonuses %d (+base %d), "

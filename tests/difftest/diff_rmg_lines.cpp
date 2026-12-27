@@ -9,6 +9,7 @@
 
 #include "difftest/ref_image.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 #include "h3/core/random.h"
 #include "h3/rmg/line_painter.h"
 #include "test.h"
@@ -159,7 +160,7 @@ TEST(Diff_RmgLines) {
                                                    " vs " + std::to_string(ourFault));
             continue;
         }
-        bool same = ref::CallCdecl<int>(g::kRand) == mine.Next();
+        bool same = rngtrace::SameRng(g::kRand, mine);
         size_t diff = 0;
         for (size_t i = 0; i < theirs.cells.size() && same; ++i)
             if (!(theirs.cells[i] == ours.cells[i])) same = false, diff = i;

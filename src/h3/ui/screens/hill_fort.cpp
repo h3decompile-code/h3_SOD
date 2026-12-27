@@ -2,6 +2,8 @@
 
 #include <cstdio>
 
+#include "h3/game/hero_level.h"
+#include "h3/mod/options.h"
 #include "h3/ui/screens/hero_screen.h"
 
 namespace h3::ui::screens {
@@ -41,22 +43,25 @@ int HillFortHandler(Message& msg);
 }  // namespace
 
 HillFortWindow::HillFortWindow(ScreenWorld& w, HillFortMemory& mem, int heroId)
-    : Window(*w.ui, 0x32, 0x32, 0x28c, 0x15c, 2), world(w), memory(mem), hero(heroId) {
+    : Window(*w.ui, 0x32, 0x32, 0x28c, 0x15c,
+             mod::Current().hd.cosmetic ? kWinSaveBackground | kWinShadowed : kWinSaveBackground),
+      world(w), memory(mem), hero(heroId) {
     g_window = this;
     Ui& u = *w.ui;
     const game::HeroState& h = w.game->heroes[size_t(hero)];
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, 0x28c, 0x15c, kBackground, "APhlftBk.pcx", 0x800));
+    BitmapBorder* back = Own(std::make_unique<BitmapBorder>(u, 0, 0, 0x28c, 0x15c, kBackground, "APhlftBk.pcx", kPictureBorder));
+    if (mod::Current().hd.cosmetic) back->SetPlayerColors(w.localPlayer);  // HD_SOD 0x01012d60, with the shadow
     Own(std::make_unique<TextWidget>(u, 0, 0x14, 0x28c, 0x15c,
                                      TextLine(w.db->texts, game::TextFileId::AdvObjNames, kHillFortObject), "bigfont.fnt",
-                                     7, kTitle, 1, 0, 8));
+                                     7, kTitle, 1, 0, kTextKind));
     const int picture = h.picture;
     const char* portrait = game::HeroPortraitName(*w.db, picture, true);
     if (!portrait) w.Refuse(__LINE__);
-    Own(std::make_unique<BitmapBorder>(u, 0x1e, 0x3c, 0x3a, 0x40, kHeroPortrait, portrait, 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0x1e, 0x3c, 0x3a, 0x40, kHeroPortrait, portrait, kPictureBorder));
     rollover = Own(std::make_unique<BitmapBackedTextWidget>(u, 7, 0x142, 0x27d, 0x13, nullptr, "smalfont.fnt", "APhlftrt.pcx",
                                                             1, kRollover, 1, 8));
-    Own(std::make_unique<BitmapBorder>(u, 0x125, 0x112, 0x42, 0x20, kBackground, "Box64x30.pcx", 0x800));
-    Button* ok = Own(std::make_unique<Button>(u, 0x126, 0x113, 0x40, 0x1e, kOk, "iOkay.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<BitmapBorder>(u, 0x125, 0x112, 0x42, 0x20, kBackground, "Box64x30.pcx", kPictureBorder));
+    Button* ok = Own(std::make_unique<Button>(u, 0x126, 0x113, 0x40, 0x1e, kOk, "iOkay.def", 0, 1, false, 0, kButtonStyle));
     ok->SetHotkey(1);
     ok->SetHotkey(0x1c);
     res::Font* calli = u.GetFont("Calli10R.fnt");
@@ -67,7 +72,7 @@ HillFortWindow::HillFortWindow(ScreenWorld& w, HillFortMemory& mem, int heroId)
                                          frame == -1 ? 0 : frame, 0, false, 0, IconWidget::kPlain));
     };
     auto text = [&](int x0, int y0, int w0, int h0, int id0, const char* font) {
-        Own(std::make_unique<TextWidget>(u, x0, y0, w0, h0, "", font, 1, id0, 2, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x0, y0, w0, h0, "", font, 1, id0, 2, 0, kTextKind));
     };
     int x0 = 0x68;
     for (int i = 0; i < 7; x0 += 0x4c, ++i) {
@@ -85,10 +90,10 @@ HillFortWindow::HillFortWindow(ScreenWorld& w, HillFortMemory& mem, int heroId)
     }
     x0 = 0x6b;
     for (int i = 0; i < 7; x0 += 0x4c, ++i) {
-        Button* b = Own(std::make_unique<Button>(u, x0, 0xab, 0x3a, 0x1d, kUpgrade0 + i, kUpgradeIcons[2], 0, 1, false, 0, 2));
+        Button* b = Own(std::make_unique<Button>(u, x0, 0xab, 0x3a, 0x1d, kUpgrade0 + i, kUpgradeIcons[2], 0, 1, false, 0, kButtonStyle));
         b->SetHotkey(i + 2);
     }
-    Button* all = Own(std::make_unique<Button>(u, 0x1e, 0xe8, 0x3a, 0x1d, kUpgradeAll, "aphlf4y.def", 0, 1, false, 0, 2));
+    Button* all = Own(std::make_unique<Button>(u, 0x1e, 0xe8, 0x3a, 0x1d, kUpgradeAll, "aphlf4y.def", 0, 1, false, 0, kButtonStyle));
     all->SetHotkey(0x1e);
     for (Widget* wd : widgets) AddWidget(wd, -1);
     Send(*this, kCmdSetPlayerColors, kBackground, w.localPlayer);
@@ -99,7 +104,7 @@ void HillFortWindow::Recalculate(bool drawDimmedButtons) {
     const game::HeroState& h = g.heroes[size_t(hero)];
     const map::PlayerState& payer = g.players[size_t(world.currentPlayer)];
     const std::vector<game::CreatureInfo>& creatures = *world.heroTables->creatures;
-    if (town::HillFortRecalculate(fort, h, payer, g.mapKind, creatures) != 0) {
+    if (town::HillFortRecalculate(fort, h, payer, g.mapKind, creatures, world.heroTables) != 0) {
         world.Refuse(__LINE__);
         return;
     }
@@ -107,7 +112,7 @@ void HillFortWindow::Recalculate(bool drawDimmedButtons) {
         const town::HillFortSlot& s = fort.slot[size_t(i)];
         countText[size_t(i)] = std::to_string(s.count);
         resourceText[size_t(i)].clear();
-        const std::optional<bool> base = town::IsBaseCreature(s.type, g.mapKind, creatures);
+        const std::optional<bool> base = town::IsBaseCreature(s.type, g.mapKind, creatures, world.heroTables);
         if (base && *base) {
             if (s.level == 0) {
                 // strcpy(goldCost, "free"), then strcpy(resourceCost, ""): a line of ten or more characters ends at
@@ -214,6 +219,7 @@ void HillFortWindow::HandleClick(Message& msg) {
     if (msg.codeY >= kPortrait0 && msg.codeY < kPortrait0 + game::kArmySlotCount) {
         const int creature = fort.slot[size_t(msg.codeY - kPortrait0)].type;
         if (creature == -1) return;
+        // host: ViewCreatureCentered - TQuickTownWindow::quickWindowWait GOG 0x530d30 (the right click's quick view)
         world.host->ViewCreatureCentered(creature, 0x77, 0x20, !rightClick, rightClick);
         world.Unknown();
     }
@@ -258,11 +264,17 @@ int HillFortHandler(Message& msg) {
         const auto plural = [&](int slot) -> const char* {
             const int type = win.fort.slot[size_t(slot)].type;
             const auto& creatures = *w.heroTables->creatures;
-            if (type < 0 || size_t(type) >= creatures.size()) {
-                w.Refuse(__LINE__);  // akCreatureTypeTraits[type] outside the table
+            if (type >= 0 && size_t(type) < creatures.size()) return creatures[size_t(type)].namePlural.c_str();
+            // akCreatureTypeTraits[type].m_plural_name (+0x18) past the table (QR1-T9): the row the original reads
+            // and the exe's bytes its pointer names; unknown memory or a pointer outside the image is refused.
+            constexpr size_t kPluralName = 0x18;
+            const std::optional<int32_t> p = game::CreatureRowI32(*w.heroTables, type, kPluralName);
+            const res::ExeImage* exe = w.heroTables->exe;
+            if (!p || !exe || !exe->At(uint32_t(*p), 1)) {
+                w.Refuse(__LINE__);
                 return "";
             }
-            return creatures[size_t(type)].namePlural.c_str();
+            return w.G(exe->CString(uint32_t(*p))).c_str();
         };
         const char* text = "";
         if (hoverId == HillFortWindow::kHeroPortrait) {

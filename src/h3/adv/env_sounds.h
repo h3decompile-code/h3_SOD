@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "h3/map/newmap.h"
 
@@ -56,14 +57,17 @@ struct EnvSoundWorld {
     int32_t soundVolume = 1;              // g_config.m_soundVolume 0x698764
     int32_t highMemBuffer = 5;            // g_highMemBuffer 0x67f570
     EnvSoundHost* host = nullptr;
+    const game::HeroTables* tables = nullptr;  // a first dwelling's subtype past the table (Generator1CreatureAt)
 };
 
 // advManager::getSoundId GOG 0x418620 (x, y, z): the sound of the cell of the game's map (the map's own size): shore
 // for water with a ground frame (signed) below 21; a trigger's object by its type (a creature bank and a mine by kind,
 // an abandoned mine, a garrison or the fourth dwellings by subtype, a first dwelling by its creature, any creature
 // past the switch the swordsman's); a plain cell on cursed ground or magic plains, the volcano; else kNoEnvSound.
-// nullopt: the cell, a mine or a dwelling's creature past the tables (the original reads past them).
-std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y, int32_t z);
+// A first dwelling's subtype past the table reads the exe there (tables: game::Generator1CreatureAt). nullopt: the
+// cell or a mine past the tables, or a dwelling subtype past the table without the exe model.
+std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y, int32_t z,
+                                  const game::HeroTables* tables = nullptr);
 
 // advManager::eventSound GOG 0x4ab410 (eventID, extraInfo): the sample advManager::doEvent plays before a visit (then
 // launchSample(name, -1, 3) when there is one): a mine by its guards (mystery.wav when its army has a creature, else
@@ -71,6 +75,15 @@ std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y
 // events.cpp; the names are the exe's own string constants at 0x67776c..0x677898). nullptr: no sample for the type.
 // nullopt: a mine record past the game's mines (the original reads past the vector).
 std::optional<const char*> EventSoundName(const map::NewMapGame& g, int32_t eventId, uint32_t extraInfo);
+
+// advManager::fizzleCenter GOG 0x4acbb0's sound (also inlined in eraseAndFizzle, heroLoses, the hero screen's
+// dismissal, moveHero's boarding): nothing without g_completeDrawEnabled; the kill fade "killfade.82M"; the pickup
+// "pickup%02d.82M" of random(1, 7); launchSample(name, -1, 3) (the host's, h3/av/game_sound.h). The fizzle's drawing
+// is the screen's.
+enum class FizzleSound { kKillFade = 0, kPickup = 1 };
+void FizzleCenterSound(bool completeDrawEnabled, int whichSound, Random& rng);
+// The pickup sample's name for a drawn number (also doCombat's necromancy and the battle's looted pages).
+std::string PickupSampleName(int32_t drawn);
 
 // advManager::insertSound GOG 0x418c10 (x, y, z, soundPriority, soundsType): off the map (z is not checked) or no sound:
 // nothing; a sound already playing takes the nearer priority (and its touched bit); else, unless soundsType 1, the

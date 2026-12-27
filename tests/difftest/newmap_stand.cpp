@@ -1,3 +1,7 @@
+#include "difftest/hd_marks.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_options.h"
+#endif
 #include "difftest/throw_catch.h"
 #include "difftest/newmap_stand.h"
 
@@ -12,6 +16,8 @@
 #include "difftest/e2e_stand.h"
 #include "difftest/save_stand.h"
 #include "difftest/whole_compare.h"
+#include "difftest/rng_trace.h"
+#include "h3/mod/options.h"
 #include "h3/play/game_state.h"
 #include "h3/res/def.h"
 #include "test.h"
@@ -28,6 +34,8 @@ using h3mtest::VcStr;
 namespace nmtest {
 
 bool g_ignoreDefRefs = false;
+
+int g_movedBoatPointers = 0;
 
 namespace {
 
@@ -185,6 +193,17 @@ std::string CompareShroud(const uint8_t* e, const ShroudRecord& o, size_t i) {
     return {};
 }
 
+// A boat record keeps a pointer into the boat vector (type_record_hide_boat +0x08). A later createBoat that grows the
+// vector leaves it in freed memory: the original's save then writes whatever byte lies there as the boat's id, and its
+// replay writes into it (the heap breaks). No result to compare with: the stand moves such a pointer to the same boat
+// in the vector as it is now, and the save and the replay are compared from there.
+void FixBoatPointer(uint8_t* record, const h3mtest::ImageVec& boats, int32_t boat) {
+    if (boat < 0 || size_t(boat) >= boats.count) return;
+    const uint32_t at = uint32_t(uintptr_t(boats.begin)) + uint32_t(boat) * 0x28;
+    std::memcpy(record + 8, &at, sizeof at);
+    ++g_movedBoatPointers;
+}
+
 // The event records: the shroud records, then the show-hero records, then those added during play.
 std::string CompareRecords(uint8_t* g, const NewMapGame& game) {
     const h3mtest::ImageVec v = h3mtest::Vec(g + kRecords, 4);
@@ -202,7 +221,7 @@ std::string CompareRecords(uint8_t* g, const NewMapGame& game) {
         if (!d.empty()) return d;
     }
     for (size_t i = 0; i < np; ++i) {
-        const uint8_t* r = Ptr(v.At(ns + nh + i, 4));
+        uint8_t* r = const_cast<uint8_t*>(static_cast<const uint8_t*>(Ptr(v.At(ns + nh + i, 4))));
         const PlayRecord& o = game.playRecords[i];
         const std::string at = "play record " + std::to_string(i);
         if (o.kind == PlayRecord::kShroud) {
@@ -233,6 +252,7 @@ std::string CompareRecords(uint8_t* g, const NewMapGame& game) {
                 (inVector && ptr != at0 + uint32_t(b.boat) * 0x28) || r[0xc] != b.occupied ||
                 r[0xd] != b.previousOccupied || I32At(r + 0x10) != b.occupyingHero || I32At(r + 0x14) != b.previousHero)
                 return at + " (hide boat)";
+            if (!inVector) FixBoatPointer(r, boats, b.boat);
             continue;
         }
         if (o.kind == PlayRecord::kShowBoat) {
@@ -252,6 +272,7 @@ std::string CompareRecords(uint8_t* g, const NewMapGame& game) {
                 (U32At(r + 0x18) & kPositionBits) != (b.location & kPositionBits) ||
                 (U32At(r + 0x1c) & kPositionBits) != (b.previousLocation & kPositionBits))
                 return at + " (show boat)";
+            if (!inVector) FixBoatPointer(r, boats, b.boat);
             continue;
         }
         if (o.kind == PlayRecord::kErase) {
@@ -487,6 +508,7 @@ Stand::Stand() : st(test::OriginalDir()), adv(0x400, 0) {
         tables.deathCreature = cwd.deathCreature;
         tables.creatureStatic = cwd.pointerSprites;  // uitest21: rows 555..603
         tables.creatureAdvNames = cwd.advNameTables;  // uitest22: row -596
+        tables.generator1Types = cwd.generator1Types;  // ADV-F33: first-dwelling subtypes past the table
     }
     ok = true;
 }
@@ -569,6 +591,20 @@ struct MapRun::KeepLibrary {
     std::vector<uint8_t> saved;
 };
 
+namespace {
+// Whether a VC6 std::string of the image looks like one its own code made: empty (no buffer, length and capacity 0),
+// or a buffer one byte past an 8-aligned heap block (the reference count before it), readable through its capacity,
+// the length within the capacity and the text ending there. Stray writes into one (an unchecked index of the image)
+// fail this as a rule.
+bool VcStrIntact(const uint8_t* s) {
+    const uint32_t p = U32At(s + 4), len = U32At(s + 8), cap = U32At(s + 12);
+    if (p == 0) return len == 0 && cap == 0;
+    if (p % 8 != 1 || len > cap || cap > 0x100000) return false;
+    const char* c = reinterpret_cast<const char*>(uintptr_t(p));
+    return !IsBadReadPtr(c - 1, size_t(cap) + 2) && c[len] == 0;
+}
+}  // namespace
+
 MapRun::MapRun(Stand& stand, Session& session, NewMapGame& g0, size_t mapIndex, std::string mapName,
                const std::vector<uint8_t>& bytes)
     : s(stand), game(g0), mi(mapIndex), name(std::move(mapName)), r(uint32_t(mapIndex * 2654435761u + 99)), bytes_(bytes) {
@@ -588,6 +624,12 @@ MapRun::MapRun(Stand& stand, Session& session, NewMapGame& g0, size_t mapIndex, 
     game.map.map.objects.mines.clear();
     game.towns.clear();
     for (int i = 0; i < h3::game::kHeroCount; ++i) {
+        // FULL-CRASH-14: an image hero's biography std::string an earlier map's refused case left broken is emptied
+        // first (a scroll of spell -82..-71 picked up: hero::updateSpellList GOG 0x4d95d0 sets the byte at +0x430 +
+        // spell, inside the string's pointer, length or capacity - ours refuses the case, ScrollSpellModelled). The
+        // image's next setupOrigData (hero::initialize) would release the string through that pointer.
+        uint8_t* bio = HeroAt(g, i) + h3::game::kHeroBiographyOffset;
+        if (!VcStrIntact(bio)) std::memset(bio, 0, 16);
         game.heroes[size_t(i)] = HeroState{};
         WriteHero(HeroAt(g, i), game.heroes[size_t(i)]);
     }
@@ -749,6 +791,7 @@ MapRun::MapRun(Stand& stand, Session& session, NewMapGame& g0, size_t mapIndex, 
     *session.active.p = ctx.activePlayer ? uint32_t(uintptr_t(PlayerAt(g, ctx.currentPlayer))) : 0;
     *session.replaying.p = 0;
     savedLibrary_ = ls.library;
+    libraryScope_ = std::make_unique<h3::map::ScopedGameObjectLibrary>(&ls.library);
 }
 
 MapRun::~MapRun() {
@@ -756,6 +799,7 @@ MapRun::~MapRun() {
     ResetDefs(s, game.map.map.objects);
     keepLibrary_.reset();
     s.ls->library = savedLibrary_;
+    libraryScope_.reset();
 }
 
 uint32_t MapRun::RunImageFaulting() {
@@ -791,13 +835,62 @@ MapRun::Status MapRun::Run() {
         game.monthType = *At<int32_t>(ref::Addr{0x698884, 0x6978a4});
         game.monthCreature = *At<int32_t>(ref::Addr{0x697798, 0x6967b8});
     }
-    const int result = NewMap(*oursFile_, withChosen ? &chosen_ : nullptr, mapKindArg_, game, ctx);
+#ifdef H3_HD_STAND
+    // The run's options and an empty SoD_SP session on both sides: a map with the map maker's blob (0x4ffbdd) locks
+    // options and sets features, which SoD_SP's LoHook on newMap (0x4bfb30, a chain the option runs leave out) clears;
+    // the locked options themselves stay changed for the process, so a later map would run under others than asked.
+    hdopt::BeginSodSpCase();
+    hdopt::ForgetDefaultDef();
+    // SkipMapMsgs writes the players' names (their colours, g_colors) to the chat where the original has a box: the
+    // image's table is filled by the game's start only.
+    if (h3::mod::Current().hd.skipMapMessages && !*At<uint32_t>(ref::Addr{0x6a7e60, 0})) {
+        static std::array<std::string, 8> names;
+        names = s.questTexts.playerColors;
+        for (uint32_t k = 0; k < 8; ++k)
+            *At<const char*>(ref::Addr{0x6a7e60 + 4 * k, 0}) = names[k].c_str();
+    }
+    hdmarks::Give({});  // (HD+'s own HiHook on newMap, a chain the option runs leave out, does it)
+#endif
+    // ADV-F10a: the records' bytes the model does not hold, as the image has them before its newMap.
+    for (int p = 0; p < kPlayerCount; ++p) std::memcpy(records[size_t(p)].data(), PlayerAt(ls.g, p), records[size_t(p)].size());
+    recordWrites = 0;
+    int result = 0;
+    {
+        h3::map::ScopedPlayerRecordSource source([this](int p, h3::map::PlayerRecordBytes& out) {
+            if (p < 0 || p >= kPlayerCount) return false;
+            out = records[size_t(p)];
+            h3::play::PutPlayerRecord(game.players[size_t(p)], game.playerTowns[size_t(p)], game.visits.players[size_t(p)], out);
+            return true;
+        });
+        h3::map::ScopedPlayerRecordSink sink([this](int p, const h3::map::PlayerRecordBytes& in) {
+            if (p < 0 || p >= kPlayerCount) return false;
+            records[size_t(p)] = in;
+            h3::play::GetPlayerRecord(in, game.players[size_t(p)], game.playerTowns[size_t(p)], game.visits.players[size_t(p)]);
+            ++recordWrites;
+            return true;
+        });
+        result = NewMap(*oursFile_, withChosen ? &chosen_ : nullptr, mapKindArg_, game, ctx);
+    }
     s.st.rc.onMissing = nullptr;
     if (result != 0) return kNotReproduced;
     keepLibrary_ = std::make_unique<KeepLibrary>(ls.fm);
     imageRan_ = true;
     if (!GuardedNewMap(ls.g, theirsFile_.get(), withChosen ? chosen_.data() : nullptr, imageScenario, mapKindArg_))
         return kFaulted;
+    // HD.SoD's LoHook 0x4c02aa sits in newMap(path, name) +0xca, right after its newMap(stream) returned; the stand
+    // calls newMap(stream) itself, so with the option it runs the hook's handler (HD_SOD +0x3bd00:
+    // game::clearEventRecords) on the image after it, as newMap(path) would (HD-A7b).
+    if (h3::mod::Current().hd.sodNewMapClearRecords) {
+        constexpr uintptr_t kHdNewMapClearHandler = 0x3bd00;
+        const HMODULE hdsod = GetModuleHandleA("HD_SOD.dll");
+        if (!hdsod) return kNotReproduced;
+        struct Context {
+            uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi, ret;
+        } c{};
+        reinterpret_cast<int(__stdcall*)(void*, void*)>(reinterpret_cast<uintptr_t>(hdsod) + kHdNewMapClearHandler)(
+            nullptr, &c);
+        h3::map::ClearNewMapRecords(game);
+    }
     return kRan;
 }
 
@@ -828,6 +921,18 @@ std::string MapRun::Compare(bool messages) {
     add("towns", CompareTowns(g, game.towns));
     add("players", ComparePlayers(g, game));
     add("records", CompareRecords(g, game));
+    if (recordWrites > 0)  // ADV-F10a: the record bytes past the lists (up to the shipyards' vector)
+        for (int p = 0; p < kPlayerCount; ++p) {
+            h3::map::PlayerRecordBytes ours = records[size_t(p)];
+            h3::play::PutPlayerRecord(game.players[size_t(p)], game.playerTowns[size_t(p)], game.visits.players[size_t(p)], ours);
+            for (uint32_t k = 0; k < h3::map::kRecordShipyards; ++k)
+                if (ours[k] != PlayerAt(g, p)[k]) {
+                    char at[64];
+                    std::snprintf(at, sizeof at, "player %d +0x%x: %u vs %u", p, k, ours[k], PlayerAt(g, p)[k]);
+                    add("player record", at);
+                    break;
+                }
+        }
     add("object lists", CompareObjectLists(g, game));
     add("name pools", ComparePools(game.townNamePools));
     add("game", CompareScalars(g, game));
@@ -841,7 +946,7 @@ std::string MapRun::Compare(bool messages) {
                         : ourResErrors_ != h3mtest::g_resErrors ? "resource errors"
                                                                 : "");
     }
-    add("RNG", ref::CallCdecl<int>(h3mtest::o::kRand) != game.rng.Next() ? "state" : "");
+    add("RNG", !rngtrace::SameRng(h3mtest::o::kRand, game.rng) ? "state" : "");
     const char* whole = std::getenv("H3_WHOLE");
     if (d.empty() && !(whole && whole[0] == '0')) {
         if (!adopted_ && !state) e2etest::AdoptGarbage(g, game, nullptr);
@@ -921,7 +1026,9 @@ std::string ComparePlayers(uint8_t* g, const NewMapGame& game) {
         for (int k = 0; k < pt.count && k < kPlayerTownCapacity; ++k)
             if (int8_t(e[0x40 + k]) != pt.towns[size_t(k)]) w += " town list";
         for (int k = 0; k < 7; ++k)
-            if (I32At(e + 0x9c + 4 * k) != b.resources[size_t(k)]) w += " resources";
+            if (I32At(e + 0x9c + 4 * k) != b.resources[size_t(k)])
+                w += " resources[" + std::to_string(k) + "] " + std::to_string(I32At(e + 0x9c + 4 * k)) + " vs " +
+                     std::to_string(b.resources[size_t(k)]);
         if (std::memcmp(e + 0xcc, b.name.data(), kPlayerNameSize) != 0) w += " name";
         if (e[0xe2] != b.human) w += " human";
         if (U32At(e + 0xe8) != b.combinations) w += " combinations";

@@ -27,6 +27,7 @@
 #include "h3/res/def.h"
 #include "h3/res/font.h"
 #include "h3/res/lodset.h"
+#include "h3/res/overlay.h"
 #include "h3/res/pcx.h"
 #include "h3/res/resources.h"
 #include "h3/res/snd.h"
@@ -46,6 +47,24 @@ struct ResourceContext {
     // Sound (loadSample) has its own message box, via MessageBoxA directly, but with the same data: "GetSample",
     // 0x20, name.
     std::function<void(const char* func, int type, const char* name)> onMissing;
+    // LoadDef put default.def in the place of a missing DEF (the host's log).
+    std::function<void(const char* name)> onDefaultDef;
+    // HD Mod's loose files (_HD3_Data\Common), asked before the archives while Options::Hd::commonFiles is on
+    // (h3/res/overlay.h). Null: none.
+    const FileOverlay* overlay = nullptr;
+    // The app's: with HD Mod on and Options::Hd::commonFiles off the same files, asked last, for names that neither the
+    // archives nor the game's folder hold. HD's own windows keep their pictures, the game's stay the game's. Null: none.
+    const FileOverlay* spare = nullptr;
+    // Its folder Fix.Cosmetic, used while Options::Hd::cosmetic is on: town buildings, the phoenix, a few windows'
+    // pictures, sounds the archives do not have. Null: none.
+    const FileOverlay* cosmetic = nullptr;
+    // Its folder Rus.Fonts, used with a Russian game while Options::Hd::commonFiles is on. Null: another language.
+    const FileOverlay* russianFonts = nullptr;
+    // The files of the packs the player switched on (later pack over earlier). Null: no pack.
+    const FileOverlay* packs = nullptr;
+    // HD.Fix.Crit.TextFilesBugs: genrltxt.txt has fewer lines than HD's reference: HD shows a message and ends the
+    // game. The host's part; the resource is returned as it is.
+    std::function<void()> onGeneralTextTooShort;
     const SoundSet* sounds = nullptr;  // .snd archives (for LoadSample)
     // The Fisher-Price cheat (u8 [0x69e600], RUS [0x69d620]): DEF, PCX and palette loads adjust the 888 palette (and
     // 24-bit pictures) with HsvAdjust::FisherPrice() before converting them to 16 bits.
@@ -55,7 +74,7 @@ struct ResourceContext {
 // H3LoadedPcx (0x56C, type 0x10).
 class Pcx8Resource : public ResourceItem {
 public:
-    explicit Pcx8Resource(const char* name) : ResourceItem(name, 0x10) {}
+    explicit Pcx8Resource(const char* name, int type = 0x10) : ResourceItem(name, type) {}
     Pcx8 pcx;
     // Loaded from a file on disk (Bitmap816's disk constructor): the 888 palette was never set (TPalette24's default
     // constructor), so ResetPalette / the Fisher-Price cheat would read undefined bytes.
@@ -65,10 +84,11 @@ public:
 // H3LoadedPcx16 (0x38, type 0x12): 16-bit image, row stride 2*width.
 class Pcx16Resource : public ResourceItem {
 public:
-    explicit Pcx16Resource(const char* name) : ResourceItem(name, 0x12) {}
+    explicit Pcx16Resource(const char* name, int type = 0x12) : ResourceItem(name, type) {}
     int32_t width = 0, height = 0, scanline = 0;
-    uint32_t bufSize = 0;  // width*height*2
+    uint32_t bufSize = 0;  // width*height*2 (HD's .bmp: scanline*height, the row padded to 4 bytes)
     std::vector<uint16_t> pixels;
+    std::vector<uint32_t> deep;  // the same pixels for a 32-bit surface (h3/res/pixel.h), width * height
 };
 
 // H3Palette565 with a name (0x21C, type 0x60).
@@ -93,14 +113,21 @@ public:
 // Sound (class sample, resource type 0x20; constructor 0x567050): WAV data copy and three parameters (0, 0x7f, 1).
 class SampleResource : public ResourceItem {
 public:
+    // sample::sample GOG 0x566da0 (name, data, len, 0, 127, 1), loadSample's only form: channel 0, volume 127, loop
+    // count 1 (the members' initializers); the data is moved in by the caller.
     explicit SampleResource(const char* name) : ResourceItem(name, 0x20) {}
     std::vector<uint8_t> data;
     // memSample: +0x28 the channel (memCindex), +0x2c the volume (memVolume), +0x30 the loop count (memLooping).
     int32_t param0 = 0, param1 = 0x7f, param2 = 1;
-    uint32_t hsample = 0;  // +0x1c memHSample: the Miles handle soundManager::memorySample played it on
+    // +0x1c memHSample: the Miles handle soundManager::memorySample played it on (an h3::av::MilesHandle:
+    // pointer-sized, x64 blocker N6).
+    uintptr_t hsample = 0;
     // sample::~sample GOG 0x566e60: the data (a std::vector here) frees itself; then resource::~resource GOG 0x5587a0
     // (ResourceItem's destructor).
 };
+
+// HD's files in force for this context (Options::Hd::commonFiles gates Common; the packs are there when chosen).
+LooseFiles LooseFilesOf(const ResourceContext& ctx);
 
 // The text of the "could not find" message box (caption "ResourceManager"; the box itself is the host's onMissing):
 // "ResourceManager::<caller> could not find the \"<type>\" resource \"<name>\".".
@@ -120,8 +147,13 @@ std::string MissingResourceText(const char* func, int type, const char* name);
 // resource nor the fallback exists.
 Def* LoadDef(ResourceContext& ctx, const char* name);
 Pcx8Resource* LoadPcx8(ResourceContext& ctx, const char* name);
+// Whether LoadPcx8 finds the picture itself (the cache, HD's files, the disk, the archives) and not its placeholder.
+bool HasPcx8(const ResourceContext& ctx, const char* name);
 Pcx16Resource* LoadPcx16(ResourceContext& ctx, const char* name);
 Palette565Resource* LoadPalette565(ResourceContext& ctx, const char* name);
+// The HD Mod group switched in the running program (HD itself is there from the start or not at all): HD+'s text colours
+// put into the cached game.pal and the loaded fonts, or the file's back (Options::Hd::plus).
+void RefreshTextColours(ResourceContext& ctx);
 TextTableResource* LoadTextTable(ResourceContext& ctx, const char* name);
 // A bitmap-list entry read whole (CampaignHeaderStruct::load's LOD source): PointToBitmapResource GOG 0x55cfe0 (the
 // first archive of the mode's bitmap list holding the name), GetBitmapResourceSize GOG 0x55d070, ReadFromBitmapResource

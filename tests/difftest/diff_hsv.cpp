@@ -117,10 +117,10 @@ TEST(Diff_Hsv_Adjust) {
                 std::vector<uint8_t> obj(0x21c, 0x5a);
                 Palette16 mine;
                 for (auto& c : mine) c = uint16_t(rng());
-                std::memcpy(obj.data() + 0x1c, mine.data(), sizeof(mine));
+                std::memcpy(obj.data() + 0x1c, mine.data(), 0x200);
                 ref::CallThis<void>(a::kAdjust16, static_cast<void*>(obj.data()), p.hueTarget, p.hueMix, p.satK, p.valK);
                 CHECK(AdjustHsv16(mine, f, p));
-                if (std::memcmp(obj.data() + 0x1c, mine.data(), sizeof(mine)) != 0 && bad++ < 5)
+                if (std::memcmp(obj.data() + 0x1c, mine.data(), 0x200) != 0 && bad++ < 5)
                     test::Fail(__FILE__, __LINE__, "TPalette16 masks " + std::to_string(f.rMask) + " " + std::to_string(p.satK));
             }
     }

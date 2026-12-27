@@ -1,0 +1,5 @@
+# case 35 seed 1
+# minimized: screen: 16657 pixels differ in [285,212]-[794,565]; state: game+0x20ad4 players[0].currentHero: image 05000000 ours ffffffff; game+0x20b0f players[0].currentTown: image ff ours 00; game+0x22d00 heroes
+kingdom overview (K)|256,2424833,-1,-1,0;257,-1071316991,-1,-1,0
+Enter|256,1835009,-1,-1,0;257,-1071906815,-1,-1,0
+the hero or town screen (Enter)|256,1835009,-1,-1,0;257,-1071906815,-1,-1,0

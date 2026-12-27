@@ -136,6 +136,7 @@ bool FromRecord(const map::NewMapGame& g, const save::EventRecord& e, map::PlayR
     switch (e.type) {
     case save::kRecordShroud:
         p.kind = PlayRecord::kShroud;
+        p.player = e.shroud.player;  // the saved record keeps the base's byte there, raw[4] stays 0
         p.shroud = e.shroud;
         return true;
     case save::kRecordHideHero:
@@ -202,6 +203,17 @@ bool FromRecord(const map::NewMapGame& g, const save::EventRecord& e, map::PlayR
 
 }  // namespace
 
+int NewMapRecords(GameState& st) {
+    map::NewMapGame& g = st.game;
+    const save::RecordStorage& b = st.rest.recordStorage;
+    g.playRecords.before = g.shroudRecords.size() + g.showHeroRecords.size();
+    g.playRecords.poisonRoom = b.Poisoned() ? b.room : -1;
+    g.playRecords.overrun = false;
+    // newMap's pushes ran at indices 0 .. before - 1: one at index >= room wrote past the block.
+    if (b.Poisoned() && g.playRecords.before > size_t(b.room)) return save::kNotReproduced;
+    return 0;
+}
+
 void ResetObjectExtras(GameState& st) {
     const map::MapObjects& o = st.game.map.map.objects;
     save::SaveExtras& x = st.rest.extras;
@@ -267,6 +279,29 @@ void GetPlayerRecord(const std::array<uint8_t, 0x168>& raw, map::PlayerState& p,
     Get(raw, 0x128, p.aiResourceValue);
     Get(raw, 0x160, p.aiAverageResourceValue);
     Get(raw, 0x164, p.aiTurnValueOfAvgArtifact);
+}
+
+ScopedStateRecords::ScopedStateRecords(GameState& st)
+    : savedSource_(map::CurrentPlayerRecordSource()), savedSink_(map::CurrentPlayerRecordSink()) {
+    map::SetPlayerRecordSource([&st](int p, map::PlayerRecordBytes& record) {
+        if (p < 0 || p >= map::kPlayerCount) return false;
+        record = st.rest.players[size_t(p)].raw;
+        PutPlayerRecord(st.game.players[size_t(p)], st.game.playerTowns[size_t(p)], st.game.visits.players[size_t(p)],
+                        record);
+        return true;
+    });
+    map::SetPlayerRecordSink([&st](int p, const map::PlayerRecordBytes& record) {
+        if (p < 0 || p >= map::kPlayerCount) return false;
+        st.rest.players[size_t(p)].raw = record;
+        GetPlayerRecord(record, st.game.players[size_t(p)], st.game.playerTowns[size_t(p)],
+                        st.game.visits.players[size_t(p)]);
+        return true;
+    });
+}
+
+ScopedStateRecords::~ScopedStateRecords() {
+    map::SetPlayerRecordSource(std::move(savedSource_));
+    map::SetPlayerRecordSink(std::move(savedSink_));
 }
 
 bool ToSaveState(const GameState& st, save::SaveGameState& s) {
@@ -395,6 +430,7 @@ void ApplyOrigData(const map::OrigData& d, GameState& st) {
 void SetSetupOptions(GameState& st, const std::array<uint8_t, 0x1cc>& setup) {
     map::NewMapGame& g = st.game;
     st.rest.setupOptions = setup;
+    g.setupRecord = setup;
     std::memcpy(g.handicap.data(), setup.data() + kSetupHandicap, 8);
     std::memcpy(g.start.townType.data(), setup.data() + kSetupTownType, 0x20);
     std::memcpy(&g.start.heroMaybeBefore, setup.data() + kSetupHeroMaybeBefore, 4);
@@ -416,6 +452,7 @@ bool FromSaveState(const save::SaveGameState& s, const save::LoadContext* loaded
     std::memcpy(g.start.heroMaybe.data(), s.setupOptions.data() + kSetupHeroMaybe, 0x20);
     std::memcpy(&g.difficulty, s.setupOptions.data() + kSetupDifficulty, 1);
     std::memcpy(g.bonus.data(), s.setupOptions.data() + kSetupBonus, 8);
+    g.setupRecord = s.setupOptions;
     g.campaignMapIndex = int8_t(s.campaignInfo.mapIndex);
     g.bigCampaignIndex = s.campaignInfo.bigCampaignIndex;
     g.unk1f635 = uint8_t(s.f1f635);
@@ -443,6 +480,7 @@ bool FromSaveState(const save::SaveGameState& s, const save::LoadContext* loaded
     }
     g.lists.obeliskCount = int8_t(s.obeliskCount);
     g.visits.obelisks = s.obeliskVisited;
+    g.visits.universities.clear();  // HD+ (game::load's HiHook 0x4bca60): then its tail's (App::TakeSaveTail)
     for (size_t p = 0; p < 8; ++p) {
         GetPlayerRecord(s.players[p].raw, g.players[p], g.playerTowns[p], g.visits.players[p]);
         g.players[p].shipyards = loaded ? loaded->shipyards[p] : std::vector<uint32_t>{};
@@ -479,6 +517,10 @@ bool FromSaveState(const save::SaveGameState& s, const save::LoadContext* loaded
     g.shroudRecords.clear();
     g.showHeroRecords.clear();
     g.playRecords.clear();
+    // GF-IO-26: the loaded records were checked against the block by the load; the play records go on after them.
+    g.playRecords.before = 0;
+    g.playRecords.poisonRoom = s.recordStorage.Poisoned() ? s.recordStorage.room : -1;
+    g.playRecords.overrun = false;
     for (const save::EventRecord& e : s.records) {
         map::PlayRecord p;
         if (!FromRecord(g, e, p)) return false;
@@ -487,13 +529,23 @@ bool FromSaveState(const save::SaveGameState& s, const save::LoadContext* loaded
     return true;
 }
 
-int LoadTemplateSprites(map::MapObjects& o, const std::vector<res::Def*>& old, res::ResourceContext& rc) {
+// The loading bar gets one tick after each of the three parts of the template list.
+constexpr size_t kSpriteTickParts = 3;
+
+int LoadTemplateSprites(map::MapObjects& o, const std::vector<res::Def*>& old, res::ResourceContext& rc,
+                        const std::function<void()>& progress) {
     o.templateDefs.resize(o.templates.size(), nullptr);
-    for (size_t i = 0; i < o.templates.size(); ++i) o.templateDefs[i] = res::LoadDef(rc, o.templates[i].defName.c_str());
+    const size_t n = o.templates.size();
+    for (size_t i = 0; i < n; ++i) {
+        o.templateDefs[i] = res::LoadDef(rc, o.templates[i].defName.c_str());
+        if (progress && i == n / kSpriteTickParts) progress();
+        if (progress && i == n / kSpriteTickParts * (kSpriteTickParts - 1)) progress();
+    }
     for (res::Def* d : old) {
         if (!d) return save::kNotReproduced;
         rc.cache->Release(d);
     }
+    if (progress) progress();
     return 0;
 }
 
@@ -504,27 +556,51 @@ int AfterLoad(const save::SaveGameState& s, save::LoadContext& ctx, GameState& s
     if (!FromSaveState(s, &ctx, st)) return save::kNotReproduced;
     map::MapObjects& o = st.game.map.map.objects;
     o.templateDefs = old;
-    if (mr.library) map::RebuildObjectTypeIndex(o.templates, *mr.library);
+    // A template type outside the library: rebuildObjectTypeIndex (GOG 0x5042c0) indexes m_objectTypeIndex unchecked.
+    if (mr.library && !map::RebuildObjectTypeIndex(o.templates, *mr.library)) return save::kNotReproduced;
     if (!mr.sprites) return 0;
-    return LoadTemplateSprites(o, old, *mr.sprites);
+    return LoadTemplateSprites(o, old, *mr.sprites, ctx.read.progress);
 }
 
 }  // namespace
 
-int LoadIntoState(const uint8_t* file, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr) {
+int LoadIntoState(const uint8_t* file, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr,
+                  save::SaveGameState* partial) {
     save::SaveGameState s;
     if (!ToSaveState(st, s)) s = st.rest;  // the previous game as game::load finds it
     const int r = save::LoadGameFile(file, size, s, ctx);
+    // GF-IO-26: m_eventRecords' block is the game object's: a failed load leaves it as the read left it.
+    st.rest.recordStorage = s.recordStorage;
+    if (r == -1 && partial) *partial = std::move(s);
     if (r != 0) return r;
     return AfterLoad(s, ctx, st, mr);
 }
 
-int LoadSaveData(const uint8_t* data, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr) {
+int LoadSaveData(const uint8_t* data, size_t size, GameState& st, save::LoadContext& ctx, const MapResources& mr,
+                 save::SaveGameState* partial) {
     save::SaveGameState s;
     if (!ToSaveState(st, s)) s = st.rest;
     const int r = save::LoadGame(data, size, s, ctx);
+    // GF-IO-26: m_eventRecords' block is the game object's: a failed load leaves it as the read left it.
+    st.rest.recordStorage = s.recordStorage;
+    if (r == -1 && partial) *partial = std::move(s);
     if (r != 0) return r;
     return AfterLoad(s, ctx, st, mr);
+}
+
+int GoOnAfterFailedLoad(const save::SaveGameState& partial, const save::LoadContext& ctx, GameState& st,
+                        const MapResources& mr) {
+    // An applied header that failed before the world map: setMapSize took the new header's size, the cells are the
+    // previous game's; another size or level count has the game index the old cells with the new one (past them).
+    const map::MapBody& body = partial.map.body;
+    if (ctx.headerApplied &&
+        (partial.mapInfo.Size() != body.size || (partial.mapInfo.U8(0x1c) != 0) != (body.underground != 0)))
+        return save::kNotReproduced;
+    // game::load's tail did not run: the shipyards and aiExamineMap's statistics are the previous game's.
+    save::LoadContext tail = ctx;
+    for (size_t p = 0; p < game::kPlayerCount; ++p) tail.shipyards[p] = st.game.players[p].shipyards;
+    tail.terrain = st.game.terrain;
+    return AfterLoad(partial, tail, st, mr);
 }
 
 int SaveFromState(const GameState& st, save::SaveFile& f) {

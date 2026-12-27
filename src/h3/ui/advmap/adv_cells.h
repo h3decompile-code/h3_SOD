@@ -3,12 +3,14 @@
 // and NewfullMap, the vision words, the heroes and boats the drawing reads, the flags' owners and the sprite calls
 // that count what the original would draw from outside its arrays.
 #include <cstdint>
+#include <optional>
 
 #include "h3/content/ids.h"
 #include "h3/ui/advmap/adv_view.h"
 
 namespace h3::ui::advmap {
 
+constexpr uint16_t kCellBlocked = 0x100;      // NewmapCell +0x0c bit 8
 constexpr uint16_t kCellTrigger = 0x1000;     // NewmapCell +0x0c bit 12 (m_isTrigger)
 constexpr uint16_t kCellPassable = 0x40;      // bit 6 (m_passable)
 constexpr uint16_t kCellBeachBorder = 0x200;  // bit 9 (m_isBeachBorder)
@@ -29,18 +31,30 @@ constexpr int32_t kObjectShipyard = content::Raw(content::ObjectType::Shipyard);
 const map::MapCell* CellOf(const AdvMapWorld& w, int x, int y, int z);
 // advManager::getCell(point): cell (0, 0, 0) for a point type_point::isValid refuses (x or y outside the map).
 const map::MapCell* CellOfPoint(const AdvMapWorld& w, Point p);
-// getMapExtra(x, y, z): the cell's vision word ((z·H + y)·W + x with the global map size); 0 past the array.
-uint16_t MapExtra(const AdvMapWorld& w, int x, int y, int z);
+// getMapExtra GOG 0x4f79b0 (x, y, z): the cell's vision word ((z·H + y)·W + x with the global map size), unchecked in
+// the original. nullopt: past the array (heap the stand does not model).
+std::optional<uint16_t> MapExtraAt(const AdvMapWorld& w, int x, int y, int z);
+// The drawing's form: a read past the array is counted in v.undefined (the frame is refused) and gives 0.
+uint16_t MapExtra(AdvMapView& v, const AdvMapWorld& w, int x, int y, int z);
+// Whether the cell is drawn as seen by the local team.
+inline bool Seen(AdvMapView& v, const AdvMapWorld& w, int x, int y, int z) {
+    return (MapExtra(v, w, x, y, z) & w.visibilityBit) != 0 || w.wholeMap;
+}
 
 // game::getHero (null for -1 and past the heroes), getBoat, getHeroBoat(id, occupied).
 const game::HeroState* HeroById(const AdvMapWorld& w, int32_t id);
 const map::Boat* BoatById(const AdvMapWorld& w, int32_t id);
 const map::Boat* HeroBoat(const AdvMapWorld& w, int32_t hero, bool occupied);
+// Whether the hero is drawn in a boat: its flag, and with HD.SoD loaded also its boat found (LoHooks 0x40fdea, 0x41027a,
+// 0x47f1f4, 0x47f4d2, 0x47f6ab -> HD_SOD 0x01048730, 0x01048790, 0x010487f0: getHeroBoat's NULL makes the flag's test
+// fail, the hero is drawn as on land; with HD's dummy boat in force, as HD ships it, there is never a NULL).
+bool HeroDrawnInBoat(const AdvMapWorld& w, const game::HeroState& h, const map::Boat*& boat);
 Point BoatLocation(const map::Boat& b);
 // hero::getStandSequence GOG 0x4d9110 / boat::getStandSequence GOG 0x4d9160 of a facing: 0 north, 1 north-east or
 // north-west, 3 south-east or south-west, 4 south, 2 (east) for any other value.
 int StandSequence(int facing);
-// getFlaggedObjectOwner of a cell (a hero's cell: the object under the hero); false where the original indexes past
+constexpr int kWalkSequence = 5;  // startCursor GOG 0x47f6f0's walking sequence of a facing: the standing one's and 5
+// getFlaggedObjectOwner GOG 0x40fd20 of a cell (a hero's cell: the object under the hero); false where the original indexes past
 // the lists.
 bool FlaggedObjectOwner(const AdvMapWorld& w, const map::MapCell& cell, int& owner);
 // advManager::getRouteArrayPtr GOG 0x41b010 (x, y, z): the route array's entry of the cell, (z · H + y) · W + x with the

@@ -8,6 +8,13 @@
 
 namespace h3::ui {
 
+// The segments' place: the original's, the Russian MegaPack's (SUPER_RUS.DLL: 0x4ed8d8..0x4eda93 and the copies inlined
+// in oldmain, 0x4ef913..0x4efe5a).
+struct ProgressStripPlace {
+    int x, y;
+};
+inline constexpr ProgressStripPlace kProgressStripPlaces[2] = {{395, 548}, {334, 528}};
+
 struct LoadingProgressBar {
     res::Pcx16Resource* loadBar = nullptr;  // g_loadBar: loadbar.pcx
     res::Def* dots = nullptr;               // g_progDots: loadprog.def
@@ -21,8 +28,9 @@ void DrawProgressCount(Ui& ui, const LoadingProgressBar& bar);
 // update the bar's strip (395, 548, 358 x 16) to the screen.
 void IncProgressBar(Ui& ui, LoadingProgressBar& bar, bool update);
 // showProgressBar GOG 0x4ed350: the first time loadbar.pcx and loadprog.def loaded and the count 0; with the backdrop the
-// whole of it drawn at (0, 0), the segments over it, the whole screen updated.
-void ShowProgressBar(Ui& ui, LoadingProgressBar& bar);
+// whole of it drawn at (0, 0), the segments over it, the whole screen updated. frame: HD's picture around it (oldmain's
+// inlined copy for a scored campaign scenario goes without).
+void ShowProgressBar(Ui& ui, LoadingProgressBar& bar, bool frame = true);
 // unloadProgressBar GOG 0x4ed450: both resources disposed, the state cleared.
 void UnloadProgressBar(Ui& ui, LoadingProgressBar& bar);
 

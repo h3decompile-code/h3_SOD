@@ -14,8 +14,11 @@
 
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/hd_plus_watch.h"
 #include "difftest/hero_stand.h"
 #include "difftest/whole_compare.h"
+#include "h3/map/game_memory.h"
+#include "h3/mod/options.h"
 #include "h3/play/human_turn.h"
 #include "test.h"
 
@@ -70,10 +73,12 @@ const char* const kKeys[] = {
     "Credits.txt", "TentColr.txt", "jktext.txt", "Arraytxt.txt", "CmpMusic.txt", "camptext.txt"};
 std::vector<uint8_t> g_highScores(0x8d4, 0);
 
-PortData& LoadPort(uistand::Stand& st) {
+}  // namespace
+
+PortData& LoadPortData(uistand::Stand& st) {
     static PortData d;
     static bool tried = false;
-    if (tried || !st.Ok()) return d;
+    if (tried) return d;
     tried = true;
     if (!d.exe.Open(ref::ExePath())) return d;
     using namespace h3::game;
@@ -108,9 +113,18 @@ PortData& LoadPort(uistand::Stand& st) {
         t.deathCreature = cw.deathCreature;
         t.creatureStatic = cw.pointerSprites;  // uitest21: rows 555..603
         t.creatureAdvNames = cw.advNameTables;  // uitest22: row -596
+        t.generator1Types = cw.generator1Types;  // ADV-F33: first-dwelling subtypes past the table
+        t.heroClassTraits = cw.heroClassTraits;  // QR-F-2: hero classes 18..99
+        t.difficultyRating = cw.difficultyRating;  // QR-F-10: setup difficulties 6..10, 13..127
     }
     d.ok = true;
     return d;
+}
+
+namespace {
+PortData& LoadPort(uistand::Stand& st) {
+    static PortData none;
+    return st.Ok() ? LoadPortData(st) : none;
 }
 
 bool LoadImageData() {
@@ -120,14 +134,20 @@ bool LoadImageData() {
     std::fill(g_highScores.begin(), g_highScores.end(), uint8_t(0));
     const uint32_t mgr = uint32_t(uintptr_t(g_highScores.data()));
     std::memcpy(reinterpret_cast<void*>(uintptr_t(uint32_t(kHighScoreMgr))), &mgr, 4);
+    // H3_IMAGE_STEPS=<k> (diagnostics: an order-dependence bisect over what the stand leaves in the image): only steps
+    // 1..k (58: and the game data) run, then the stand gives up (the test skips).
+    const char* stepsEnv = std::getenv("H3_IMAGE_STEPS");
+    const int lastStep = stepsEnv && *stepsEnv ? std::atoi(stepsEnv) : 99;
     for (int s = 1; s <= 57; ++s) {
+        if (s > lastStep) return false;
         if (s == kObjectTypesStep)
             ref::CallFast<void>(kStep[s]);
         else if (ref::CallFast<uint8_t>(kStep[s]) == 0)
             return false;
     }
+    if (lastStep < 58) return false;
     ref::CallFast<void>(kGameData);
-    return true;
+    return lastStep == 99;
 }
 
 void __fastcall RecNormalDialog(const char* text, int type, int x, int y, int res1, int extra1, int res2, int extra2,
@@ -148,6 +168,7 @@ void __fastcall RecNormalDialog(const char* text, int type, int x, int y, int re
     a.res3 = res3;
     a.extra3 = extra3;
     s->refDialogs.push_back(a);
+    if (s->refEffects) s->refEffects->push_back("dialog " + std::to_string(s->st.refBlits.size()));
     int ret = -1;
     if (!s->refAnswers.empty()) {
         ret = s->refAnswers.front();
@@ -187,8 +208,22 @@ int __fastcall RecVideoPlay(int id, int x, int y, int, int) {
 }
 void __fastcall RecVideoPause() { Record("videoPause"); }
 void __fastcall RecVideoResume() { Record("videoResume"); }
+// The army the hero screen would show (HD's invited heroes: one creature).
+std::string ShownArmy(const void* types, const void* counts) {
+    if (!h3::mod::Current().hd.inviteHero) return "";
+    std::string out;
+    for (const void* from : {types, counts})
+        for (int k = 0; k < h3::game::kArmySlotCount; ++k) {
+            int32_t v;
+            std::memcpy(&v, static_cast<const uint8_t*>(from) + 4 * k, 4);
+            out += " " + std::to_string(v);
+        }
+    return out;
+}
 int __fastcall RecHeroView(int hero, int noDismiss, int alreadyFaded, int quick) {
-    Record(Fmt("heroView %d %d %d %d", hero, noDismiss, alreadyFaded, quick & 0xff));
+    constexpr size_t kArmy = 0x91;  // hero::army: seven types, seven counts
+    const uint8_t* h = Screens::Current()->RefHero(hero);
+    Record(Fmt("heroView %d %d %d %d", hero, noDismiss, alreadyFaded, quick & 0xff) + ShownArmy(h + kArmy, h + kArmy + 28));
     return 0;
 }
 // TThievesGuildWindow(numGuilds): the object gets a vtable of no-ops whose doModal (slot 6) records the call.
@@ -207,11 +242,11 @@ void* __fastcall FakeThievesCtor(void* self, void*, int) {
     std::memcpy(self, &vt, 4);
     return self;
 }
-constexpr uint32_t kVideoPlay = 0x5972d0, kVideoOpen = 0x597570, kVideoClose = 0x5975f0, kVideoPause = 0x5977a0, kVideoResume = 0x597850;
-constexpr uint32_t kHeroView = 0x4e1800, kThievesCtor = 0x5c8190;
+constexpr uistand::GogAddr kVideoPlay = 0x5972d0, kVideoOpen = 0x597570, kVideoClose = 0x5975f0, kVideoPause = 0x5977a0, kVideoResume = 0x597850;
+constexpr uistand::GogAddr kHeroView = 0x4e1800, kThievesCtor = 0x5c8190;
 // TViewArmyWindow(creature, x, y, buttons) 0x5f4210: the object keeps a marker and the arguments; its doModal
 // 0x5f47f0 records the view and its quickView (folded into TQuickTownWindow::quickWindowWait 0x530d30) the quick one.
-constexpr uint32_t kViewCreatureCtor = 0x5f4210, kViewCreatureDtor = 0x5f45e0, kViewCreatureModal = 0x5f47f0;
+constexpr uistand::GogAddr kViewCreatureCtor = 0x5f4210, kViewCreatureDtor = 0x5f45e0, kViewCreatureModal = 0x5f47f0;
 constexpr uint32_t kViewCreatureMarker = 0x56415744;
 void* __fastcall RecViewCreatureCtor(uint32_t* self, void*, int type, int x, int y, int buttons) {
     // The object as far as heroWindow::centerWindow 0x5ff240 reads it (the Hill Fort, the altar and the skeleton
@@ -227,7 +262,7 @@ void RecordViewCreature(const uint32_t* self, int quick) {
     Record(Fmt("viewCreature %d %d %d %d %d", int(self[1]), int(self[2]), int(self[3]), int(self[4]), quick));
 }
 void __fastcall RecViewCreatureModal(const uint32_t* self, void*) { RecordViewCreature(self, 0); }
-constexpr uint32_t kOperatorNew = 0x616ed2;  // push 1; push size; call _nh_malloc; ...
+constexpr uistand::GogAddr kOperatorNew = 0x616ed2;  // push 1; push size; call _nh_malloc; ...
 uint32_t g_nhMalloc = 0, g_fillFrom = 0, g_fillTo = 0;
 // H3_NEW_GUARD=<size> (diagnostics): every block of exactly that size the image's operator new returns ends right
 // before a page without access (a block that ends where the heap's committed memory ends): a read past it faults at
@@ -281,12 +316,31 @@ void* __cdecl FillingNew(unsigned size) {
     }
     return p;
 }
-constexpr uint32_t kQuickTownVtable = 0x6406f4;  // TQuickTownWindow
+constexpr uistand::GogAddr kQuickTownVtable = 0x6406f4;  // TQuickTownWindow
+// TQuickTownWindow(town, viewLevel) 0x530120: the town is noted, then the constructor runs: its first five bytes are here,
+// or HD's hook on it when that one is kept.
+constexpr uistand::GogAddr kQuickTownCtor = 0x530120;
+const uint8_t* g_quickTown = nullptr;
+uint32_t g_quickTownRest = 0, g_quickTownHook = 0;
+__declspec(naked) void NoteQuickTown() {
+    __asm {
+        mov eax, [esp + 4]
+        mov g_quickTown, eax
+        cmp g_quickTownHook, 0
+        jne hooked
+        push ebp
+        mov ebp, esp
+        push -1
+        jmp g_quickTownRest
+    hooked:
+        jmp g_quickTownHook
+    }
+}
 void __fastcall RecQuickWait(const uint32_t* window) {
     if (window && window[0] == kViewCreatureMarker)
         RecordViewCreature(window, 1);
     else if (window && window[0] == kQuickTownVtable)
-        Record("quickTown");
+        Record(Fmt("quickTown %d", g_current ? g_current->RefTownIndexOf(g_quickTown) : -1));
     else
         Record("quickHero");
 }
@@ -312,24 +366,25 @@ int __fastcall RecBuyBuild(void* self, void*, int building, int infoOnly, int qu
     if (ret && g_buyBuildSetsObj && self) Put32(static_cast<uint8_t*>(self) + 0x1b8, uint32_t(building));
     return ret;
 }
-constexpr uint32_t kBuyBuild = 0x5d5f30;
+constexpr uistand::GogAddr kBuyBuild = 0x5d5f30;
 void __fastcall RecEnableButtons(void*) { Record("enableButtons"); }
-constexpr uint32_t kDisableButtons = 0x41a2e0, kEnableButtons = 0x41a3a0, kReseed = 0x40ec80, kKbChangeMenu = 0x4f8180;
+constexpr uistand::GogAddr kDisableButtons = 0x41a2e0, kEnableButtons = 0x41a3a0, kReseed = 0x40ec80, kKbChangeMenu = 0x4f8180;
 int __fastcall RecTerrain(void*) { return g_current ? g_current->host.magicTerrain : -1; }
-constexpr uint32_t kSpecialTerrain = 0x4e4fa0;
+constexpr uistand::GogAddr kSpecialTerrain = 0x4e4fa0;
 // TSpellbookWindow's statics and g_config's "Animate SpellBook".
-constexpr uint32_t kSpellbookLastPage = 0x684b40, kSpellbookLastContext = 0x684b44, kSpellbookLastSchool = 0x6a34f4,
+constexpr uistand::GogAddr kSpellbookLastPage = 0x684b40, kSpellbookLastContext = 0x684b44, kSpellbookLastSchool = 0x6a34f4,
                    kSpellbookHover = 0x684b4c, kSpellbookHero = 0x684b48, kAnimateSpellBook = 0x698788;
-constexpr uint32_t kViewArmy = 0x4c6c50, kShowMorale = 0x4f32a0, kShowLuck = 0x4f3540, kQuestLog = 0x52e430,
+constexpr uistand::GogAddr kViewArmy = 0x4c6c50, kShowMorale = 0x4f32a0, kShowLuck = 0x4f3540, kQuestLog = 0x52e430,
                    kQuickWait = 0x530d30, kSplitArmy = 0x449e90;
 
 int g_calls = 0, g_limit = 0;
-uint32_t g_refDialogHandler = g::kHeroWindowHandler;
+uint32_t g_refDialogHandler = 0;  // 0: the image's heroWindow handler (its address is known once the exe is loaded)
 h3::ui::DialogHandler g_myDialogHandler = h3::ui::Window::Handler;
 int __fastcall RefHandler(uistand::RefMessage* msg) {
     static const bool trace = std::getenv("H3_TRACE") != nullptr;
     if (trace && msg->id) std::printf("    ref %x %x %x %x\n", msg->id, msg->codeX, msg->codeY, msg->qualifier), std::fflush(stdout);
-    const int r = ref::CallFast<int>(g_refDialogHandler, static_cast<void*>(msg));
+    const uint32_t handler = g_refDialogHandler ? g_refDialogHandler : uint32_t(g::kHeroWindowHandler);
+    const int r = ref::CallFast<int>(handler, static_cast<void*>(msg));
     if (++g_calls >= g_limit) {
         msg->id = h3::ui::kMsgWidget;
         msg->codeX = h3::ui::kEvEndDialog;
@@ -360,6 +415,9 @@ Message Escape(int n) {
     m.codeX = g_current ? g_current->escapeKey : h3::ui::kKeyEscape;
     return m;
 }
+void NextMessage(Screens* s, bool image) {
+    if (Screens::pictures) Screens::pictures->NextMessage(*s, image);
+}
 void RefFeed() {
     Screens* s = g_current;
     if (!s || s->st.RefInputHead() != s->st.RefInputTail()) return;
@@ -373,6 +431,7 @@ void RefFeed() {
             static const bool traceEscapes = std::getenv("H3_TRACE") != nullptr;
             if (traceEscapes && s->refEscapes < 40) std::printf("    feed escape %d\n", s->refEscapes);
             if (traceEscapes && s->refEscapes == 30 && s->onStuck) s->onStuck();
+            NextMessage(s, true);
             s->st.PostRef(Escape(s->refEscapes++));
         }
         return;
@@ -384,12 +443,16 @@ void RefFeed() {
         std::puts("");
         std::fflush(stdout);
     }
+    NextMessage(s, true);
     s->st.PostRef(s->refScript.front());
     s->refScript.pop_front();
 }
 void MyFeed() {
     Screens* s = g_current;
     if (!s || s->st.input->head != s->st.input->tail) return;
+    // For whole pictures the two sides must take a message at the same frame. The image's delayTil has Windows' message
+    // loop inlined (GOG 0x4f82f0), past the stand's process1WindowsMessage: nothing is fed to it there.
+    if (Screens::pictures && s->st.ui.delaying) return;
     while (!s->myScript.empty() && s->myScript.front().id == Screens::kMsgStandHook) {
         const int32_t arg = s->myScript.front().codeX;
         s->myScript.pop_front();
@@ -399,10 +462,14 @@ void MyFeed() {
         Message g;
         if (s->generator && s->generator(g)) {
             s->refScript.push_back(g);
-            s->st.input->Post(g);
+            NextMessage(s, false);
+            s->st.input->Post(s->st.host.OnCanvas(g));
             return;
         }
-        if (s->escapeWhenDone) s->st.input->Post(Escape(s->myEscapes++));
+        if (s->escapeWhenDone) {
+            NextMessage(s, false);
+            s->st.input->Post(Escape(s->myEscapes++));
+        }
         return;
     }
     static const bool trace = std::getenv("H3_TRACE") != nullptr;
@@ -411,7 +478,8 @@ void MyFeed() {
         std::printf("    my feed %x %x %x\n", m.id, m.codeX, m.codeY);
         std::fflush(stdout);
     }
-    s->st.input->Post(s->myScript.front());
+    NextMessage(s, false);
+    s->st.input->Post(s->st.host.OnCanvas(s->myScript.front()));
     s->myScript.pop_front();
 }
 }  // namespace
@@ -542,13 +610,14 @@ void TestHost::VideoPause() { calls.push_back("videoPause"); }
 void TestHost::VideoResume() { calls.push_back("videoResume"); }
 void TestHost::ThievesGuild(int numGuilds) { calls.push_back(Fmt("thieves %d", numGuilds)); }
 int TestHost::HeroView(int hero, int noDismiss, int alreadyFaded, bool quickView) {
-    calls.push_back(Fmt("heroView %d %d %d %d", game->heroes[size_t(hero)].id, noDismiss, alreadyFaded, quickView));
+    calls.push_back(Fmt("heroView %d %d %d %d", game->heroes[size_t(hero)].id, noDismiss, alreadyFaded, quickView) +
+                    ShownArmy(game->heroes[size_t(hero)].armyTypes, game->heroes[size_t(hero)].armyCounts));
     if (onHeroView) onHeroView(hero);
     return 0;
 }
 
 void TestHost::QuickViewRecruit(int creature, int count) { calls.push_back(Fmt("quickRecruit %d %d", creature, count)); }
-void TestHost::QuickTown(int) { calls.push_back("quickTown"); }
+void TestHost::QuickTown(int town) { calls.push_back(Fmt("quickTown %d", town)); }
 void TestHost::University(int hero) { calls.push_back(Fmt("university %d", hero)); }
 int TestHost::TownGate(int town) {
     // townManager::doTownGate's list (TTownGateWindow::addTown: h3::play::CastleGateTowns), then the window cancelled.
@@ -562,8 +631,27 @@ int TestHost::TownGate(int town) {
         for (const int32_t id : *towns) c += Fmt(" %d", id);
     }
     calls.push_back(c);
-    wm->dialogReturn = -1;  // TTownGateWindow::doModal cancelled
-    return town;
+    if (!towns || towns->empty() || gatePick < 0) {
+        wm->dialogReturn = -1;  // TTownGateWindow::doModal cancelled
+        return town;
+    }
+    // L1-06: a town taken; moveHero's stand-in (as the image's FakeGateTeleport / FakeGateGiveSpells): the visitor
+    // recorded and put on the new town's entrance as its visitor, giveSpells recorded.
+    const int to = (*towns)[size_t(gatePick) % towns->size()];
+    wm->dialogReturn = to;
+    h3::game::TownState &from = game->towns[size_t(town)], &dest = game->towns[size_t(to)];
+    const int hero = from.visitingHero;
+    calls.push_back(Fmt("teleport %d %d %d %d", hero, dest.x, dest.y, dest.z));
+    Effect("gate moved");
+    h3::game::HeroState& h = game->heroes[size_t(hero)];
+    h.x = int16_t(dest.x);
+    h.y = int16_t(dest.y);
+    h.z = int16_t(dest.z);
+    h.mixedPosition = (h.mixedPosition & ~0x3c0f03ffu) | uint32_t(dest.x) | uint32_t(dest.y) << 16 | uint32_t(dest.z) << 26;
+    from.visitingHero = -1;
+    dest.visitingHero = hero;
+    calls.push_back(Fmt("giveSpells %d", to));
+    return to;
 }
 void TestHost::SkeletonTransformer(int hero, int town) { calls.push_back(Fmt("transformer %d %d", hero, town)); }
 void TestHost::SplitStacks(int srcHero, int srcTown, int srcSlot, int destHero, int destTown, int destSlot,
@@ -580,6 +668,10 @@ void HelpAsDialog(const char* text) {
     a.type = 4;
     g_current->host.NormalDialog(a);
 }
+void TestHost::SelectHero(int hero) {  // HD's "close, select the right hero": the map's part is not on the stand
+    calls.push_back(Fmt("select %d", hero));
+    if (g_current) g_current->game.players[size_t(g_current->world.localPlayer)].currentHero = hero;
+}
 void TestHost::RedrawAdvScreen() { calls.push_back("redrawAdvScreen"); }
 bool TestHost::TurnExpired() {
     if (!turnExpired) return false;
@@ -595,8 +687,8 @@ void Screens::ExpireTurn(bool image) {
     }
     refTurnExpired_ = true;
     const uint32_t turn[5] = {0, 1, 1, 0, 0};  // lastWarned, turnStartTime, currDuration, nextWarning, pauseTime
-    std::memcpy(reinterpret_cast<void*>(uintptr_t(0x69d630)), turn, sizeof turn);
-    *reinterpret_cast<uint8_t*>(uintptr_t(0x69774c)) = 0;  // g_inCampaign
+    std::memcpy(reinterpret_cast<void*>(uintptr_t(uistand::ImageAddress(0x69d630))), turn, sizeof turn);
+    *reinterpret_cast<uint8_t*>(uintptr_t(uistand::ImageAddress(0x69774c))) = 0;  // g_inCampaign
 }
 void TestHost::StartMusic(const char* name) { calls.push_back(std::string("music ") + name); }
 int32_t TestHost::LoadPlaySample(const char* name) {
@@ -606,6 +698,7 @@ int32_t TestHost::LoadPlaySample(const char* name) {
 
 int TestHost::NormalDialog(const NormalDialogArgs& a) {
     dialogs.push_back(a);
+    if (dialogMarks && ui) Effect("dialog " + std::to_string(ui->blits.size()));
     int ret = -1;
     if (!answers.empty()) {
         ret = answers.front();
@@ -619,7 +712,7 @@ Screens::Screens() : session(false), st(session.st), port(LoadPort(session.st)),
     if (!st.Ok() || !port.ok) return;
     if (!LoadImageData()) return;
     g_current = this;
-    st.SumBlits(true);
+    st.SumBlits(!pictures);
     st.host.onHelp = &HelpAsDialog;
     g_fillFrom = g_fillTo = 0;
     if (cov::Byte(kOperatorNew + 6) == 0xe8) {
@@ -631,7 +724,17 @@ Screens::Screens() : session(false), st(session.st), port(LoadPort(session.st)),
     st.Patch(kShowMorale, uistand::Jump(kShowMorale, reinterpret_cast<const void*>(&RecMorale)));
     st.Patch(kShowLuck, uistand::Jump(kShowLuck, reinterpret_cast<const void*>(&RecLuck)));
     st.Patch(kQuestLog, uistand::Jump(kQuestLog, reinterpret_cast<const void*>(&RecQuestLog)));
-    st.Patch(kQuickWait, uistand::Jump(kQuickWait, reinterpret_cast<const void*>(&RecQuickWait)));
+    // The folded copy the ENG image's callers of it go to (every call of 0x530d30 in the functions both builds share).
+    const uint32_t quickWait = ref::CurrentBuild() == ref::Build::Gog ? uint32_t(kQuickWait) : 0x5f4b90u;
+    st.Patch(quickWait, uistand::Jump(quickWait, reinterpret_cast<const void*>(&RecQuickWait)));
+    const uint8_t* quickTown = reinterpret_cast<const uint8_t*>(uintptr_t(uint32_t(kQuickTownCtor)));
+    constexpr uint8_t kJump = 0xe9;
+    int32_t away = 0;
+    std::memcpy(&away, quickTown + 1, sizeof away);
+    g_quickTownRest = kQuickTownCtor + 5;
+    const uint32_t target = *quickTown == kJump ? g_quickTownRest + uint32_t(away) : 0;
+    if (target != uint32_t(uintptr_t(&NoteQuickTown))) g_quickTownHook = target;  // (another stand of the same process is open)
+    st.Patch(kQuickTownCtor, uistand::Jump(kQuickTownCtor, reinterpret_cast<const void*>(&NoteQuickTown)));
     st.Patch(kViewCreatureCtor, uistand::Jump(kViewCreatureCtor, reinterpret_cast<const void*>(&RecViewCreatureCtor)));
     st.Patch(kViewCreatureDtor, uistand::Jump(kViewCreatureDtor, reinterpret_cast<const void*>(&RecViewCreatureDtor)));
     st.Patch(kViewCreatureModal, uistand::Jump(kViewCreatureModal, reinterpret_cast<const void*>(&RecViewCreatureModal)));
@@ -644,17 +747,18 @@ Screens::Screens() : session(false), st(session.st), port(LoadPort(session.st)),
     st.SetGlobal(g::kCastleOpen, 0);
     // TSpellbookWindow's statics as our side's SpellbookMemory starts (a test that opened a book, e.g. the kingdom
     // overview's spellbook artifact, left the image's; Disarm restores them).
-    st.SetGlobal(0x684b40, uint32_t(-1));  // s_lastPage
-    st.SetGlobal(0x684b44, uint32_t(-1));  // s_lastContext
-    st.SetGlobal(0x6a34f4, 0);             // s_lastSchool
-    st.SetGlobal(0x684b4c, uint32_t(-1));  // the hover latch
-    st.SetGlobal(0x684b48, uint32_t(-1));  // the last hero
+    st.SetGlobal(uistand::GogAddr(0x684b40), uint32_t(-1));  // s_lastPage
+    st.SetGlobal(uistand::GogAddr(0x684b44), uint32_t(-1));  // s_lastContext
+    st.SetGlobal(uistand::GogAddr(0x6a34f4), 0);             // s_lastSchool
+    st.SetGlobal(uistand::GogAddr(0x684b4c), uint32_t(-1));  // the hover latch
+    st.SetGlobal(uistand::GogAddr(0x684b48), uint32_t(-1));  // the last hero
     // getLevelString's static levelStrings (GOG 0x6a34f8..0x6a3508, built once under guard bit 0 of 0x6a34dc) point
     // into the general texts of the test that first opened a spellbook; the texts are purged after each test: the
     // guard is cleared here and in the destructor, so each test's book takes its own texts.
-    uistand::At<uint8_t>(0x6a34dc) = uint8_t(uistand::At<uint8_t>(0x6a34dc) & ~1u);
+    uistand::At<uint8_t>(uistand::GogAddr(0x6a34dc)) = uint8_t(uistand::At<uint8_t>(uistand::GogAddr(0x6a34dc)) & ~1u);
     for (uint32_t eng : {0x4b534au, 0x4b53e6u}) {  // DrawBoundedString's two MOVSX (0F BE) -> MOVZX (0F B6)
-        const uint32_t at = ref::GogOf(eng);
+        const uint32_t at = ref::CurrentBuild() == ref::Build::Gog ? ref::GogOf(eng) : eng;
+        if (cov::Byte(at - 1) == 0x0f && cov::Byte(at) == 0xb6) continue;  // HD's own fix is in (hd_picture.h)
         if (cov::Byte(at - 1) != 0x0f || cov::Byte(at) != 0xbe) return;
         st.Patch(at, {0xb6});
     }
@@ -704,10 +808,12 @@ Screens::Screens() : session(false), st(session.st), port(LoadPort(session.st)),
     game.heroes.resize(h3::game::kHeroCount);
     for (int i = 0; i < h3::game::kHeroCount; ++i) game.heroes[size_t(i)].id = i;
     ok_ = true;
+    if (made) extra_ = made(st.ctx);
 }
 
 Screens::~Screens() {
-    uistand::At<uint8_t>(0x6a34dc) = uint8_t(uistand::At<uint8_t>(0x6a34dc) & ~1u);  // getLevelString's static (above)
+    extra_.reset();
+    uistand::At<uint8_t>(uistand::GogAddr(0x6a34dc)) = uint8_t(uistand::At<uint8_t>(uistand::GogAddr(0x6a34dc)) & ~1u);  // getLevelString's static (above)
     if (wholeCompared || wholeSkipped)
         std::printf("  whole game: %d changed-bytes compares, %d states the flattening faulted on\n", wholeCompared,
                     wholeSkipped);
@@ -717,21 +823,26 @@ Screens::~Screens() {
         g_guardFreeEntry = nullptr;
         g_guarded.clear();
     }
-    if (refTurnExpired_) std::memset(reinterpret_cast<void*>(uintptr_t(0x69d630)), 0, 0x14);
+    if (refTurnExpired_) std::memset(reinterpret_cast<void*>(uintptr_t(uistand::ImageAddress(0x69d630))), 0, 0x14);
     if (refGame) std::memset(refGame + g::kTownsBegin, 0, 12);
     st.ui.signedFontIndex = true;
     st.refPump = nullptr;
     st.host.pump = nullptr;
     st.host.onHelp = nullptr;
-    for (const char* k : kKeys) h3mtest::PurgeRefCache(k);
+    // The texts LoadImageData loaded stay in the image's cache: the image's text tables point into them (purged here,
+    // the pointers were left into freed memory, and a later Diff_TownMarket's doArtifactMerchants formatted a freed
+    // building name into g_text and ran over the globals after it). The next LoadImageData purges and reloads them.
     const uint32_t zero = 0;
     std::memcpy(reinterpret_cast<void*>(uintptr_t(uint32_t(kHighScoreMgr))), &zero, 4);
 }
 
 void Screens::Reset(uint32_t seed) {
+    // The spellbook's last hovered widget is kept from one book to the next: a case ours refused halfway leaves other
+    // values on the two sides.
+    uistand::At<int32_t>(kSpellbookHover) = world.spellbook.lastHoverId;
     st.Reset(seed);
     host.turnExpired = false;
-    if (refTurnExpired_) std::memset(reinterpret_cast<void*>(uintptr_t(0x69d630)), 0, 0x14);  // ExpireTurn's undone
+    if (refTurnExpired_) std::memset(reinterpret_cast<void*>(uintptr_t(uistand::ImageAddress(0x69d630))), 0, 0x14);  // ExpireTurn's undone
     refTurnExpired_ = false;
     st.ui.textNotReproduced = 0;
     st.ui.faultedDraws = 0;
@@ -752,14 +863,19 @@ void Screens::Reset(uint32_t seed) {
     onHook = nullptr;
     host.dialogs.clear();
     host.answers.clear();
+    if (pictures) pictures->Reset(*this);
 }
 
 void Screens::SetPlayers(int local, int watch, int current) {
+    // With HD+ the windows read the watched player's data: another than the player here, a third of the times.
+    static std::mt19937 watched(0x6977dc);
+    if (h3::mod::Current().hd.plus && watch == local && watched() % 3 == 0) watch = int(watched() % 8);
     uistand::At<int32_t>(g::kLocalGamePos) = local;
     uistand::At<int32_t>(g::kNetLocalGamePos) = local;
     uistand::At<int32_t>(g::kWatchPlayer) = watch;
     uistand::At<uint32_t>(g::kCurrentPlayer) = uint32_t(uintptr_t(refGame + g::kGamePlayers + g::kPlayerSize * current));
     uistand::At<uint8_t>(g::kCurPlayerBit) = uint8_t(1 << current);
+    hdopt::HdPlusWatch();
     world.localPlayer = local;
     world.watchPlayer = watch;
     world.currentPlayer = current;
@@ -773,9 +889,12 @@ void Screens::SetCastleOpen(int open) {
 uint8_t* Screens::RefHero(int index) { return refGame + h3::game::kGameHeroes + size_t(index) * h3::game::kHeroStateSize; }
 
 void Screens::SyncGame() {
+    if (pictures) pictures->Prepare(game);
     for (int p = 0; p < 8; ++p) {
         uint8_t* e = refGame + g::kGamePlayers + g::kPlayerSize * p;
         const h3::map::PlayerState& o = game.players[size_t(p)];
+        // playerData::color: HD's own windows are coloured by it, and its invitation asks who may hire by it.
+        if (pictures || h3::mod::Current().hd.inviteHero) e[0] = uint8_t(p);
         e[1] = uint8_t(o.heroCount);
         Put32(e + 4, uint32_t(o.currentHero));
         for (int k = 0; k < 8; ++k) Put32(e + 8 + 4 * k, uint32_t(o.heroes[size_t(k)]));
@@ -802,6 +921,12 @@ void Screens::SyncGame() {
     Put32(refGame + g::kTownsBegin + 4, uint32_t(uintptr_t(refTowns_.data() + n * h3::game::kTownStateSize)));
     Put32(refGame + g::kTownsBegin + 8, uint32_t(uintptr_t(refTowns_.data() + n * h3::game::kTownStateSize)));
     for (size_t i = 0; i < game.heroes.size(); ++i) herotest::WriteHero(RefHero(int(i)), game.heroes[i]);
+    // With an empty slot HD's invitation reads the class of "hero -1" (a word of the players' records): as ours has it.
+    if (h3::mod::Current().hd.inviteHero) {
+        constexpr int64_t kHeroClass = 0x30;
+        const int64_t at = h3::map::GameMemory::HeroOffset(-1) + kHeroClass;
+        if (const std::optional<int32_t> v = h3::map::GameMemory(game).I32(at)) Put32(refGame + at, uint32_t(*v));
+    }
     // The heroes' owners and who may hire them (game +0x4df18 bytes, +0x4dfb4 dwords): hiring writes them.
     for (size_t i = 0; i < game.map.scenario.heroOwner.size(); ++i) refGame[0x4df18 + i] = game.map.scenario.heroOwner[i];
     for (size_t i = 0; i < game.map.scenario.heroMayBeHiredBy.size(); ++i)
@@ -824,6 +949,8 @@ void Screens::SyncGame() {
     else
         ++wholeSkipped;
 }
+
+Screens* Screens::Current() { return g_current; }
 
 std::string Screens::CompareHeroes() {
     for (size_t i = 0; i < game.heroes.size(); ++i) {
@@ -885,7 +1012,7 @@ void Screens::Answer(int dialogReturn) {
 }
 
 void Screens::UseHandlers(uint32_t refHandler, h3::ui::DialogHandler myHandler) {
-    g_refDialogHandler = refHandler ? refHandler : g::kHeroWindowHandler;
+    g_refDialogHandler = refHandler;
     g_myDialogHandler = myHandler ? myHandler : h3::ui::Window::Handler;
 }
 
@@ -904,6 +1031,10 @@ int Screens::RunMine(h3::ui::Window& w, int limit) {
 }
 
 std::string Screens::Compare() {
+    if (pictures) {
+        const std::string d = pictures->Compare(*this);
+        return d.empty() ? CompareCalls() : d;
+    }
     {
         int x0 = 800, y0 = 600, x1 = -1, y1 = -1, count = 0;
         size_t first = 0;
@@ -966,11 +1097,20 @@ std::string Screens::Compare() {
         }
         return d;
     }
+    return CompareCalls();
+}
+
+std::string Screens::CompareCalls() {
+    const std::vector<NormalDialogArgs>& ourDialogs = host.dialogs;
     if (!st.refErrors.empty()) return "the image's error box: " + st.refErrors.front();
-    if (st.refPointers != st.host.pointers)
-        return "pointers: " + std::to_string(st.refPointers.size()) + " vs " + std::to_string(st.host.pointers.size()) +
-               (st.refPointers.empty() ? std::string() : " last " + std::to_string(st.refPointers.back())) +
-               (st.host.pointers.empty() ? std::string() : " / " + std::to_string(st.host.pointers.back()));
+    if (st.refPointers != st.host.pointers) {
+        std::string d = "pointers: " + std::to_string(st.refPointers.size()) + " vs " + std::to_string(st.host.pointers.size());
+        for (const auto* list : {&st.refPointers, &st.host.pointers}) {
+            d += list == &st.refPointers ? ":" : " /";
+            for (const auto& pointer : *list) d += " " + std::to_string(pointer);
+        }
+        return d;
+    }
     if (refCalls != host.calls) {
         const std::string d = "calls: " + std::to_string(refCalls.size()) + " vs " + std::to_string(host.calls.size());
         for (size_t i = 0; i < refCalls.size() || i < host.calls.size(); ++i) {
@@ -979,19 +1119,28 @@ std::string Screens::Compare() {
         }
         return d;
     }
-    if (!(refDialogs == host.dialogs)) {
-        std::string d = "dialogs: " + std::to_string(refDialogs.size()) + " vs " + std::to_string(host.dialogs.size());
-        for (size_t i = 0; i < refDialogs.size() && i < host.dialogs.size(); ++i)
-            if (!(refDialogs[i] == host.dialogs[i])) {
+    if (!(refDialogs == ourDialogs)) {
+        std::string d = "dialogs: " + std::to_string(refDialogs.size()) + " vs " + std::to_string(ourDialogs.size());
+        for (size_t i = 0; i < refDialogs.size() && i < ourDialogs.size(); ++i)
+            if (!(refDialogs[i] == ourDialogs[i])) {
                 d += "; #" + std::to_string(i) + " '" + refDialogs[i].text + "' " + std::to_string(refDialogs[i].res1) + "/" +
-                     std::to_string(refDialogs[i].extra1) + " vs '" + host.dialogs[i].text + "' " +
-                     std::to_string(host.dialogs[i].res1) + "/" + std::to_string(host.dialogs[i].extra1);
+                     std::to_string(refDialogs[i].extra1) + " vs '" + ourDialogs[i].text + "' " +
+                     std::to_string(ourDialogs[i].res1) + "/" + std::to_string(ourDialogs[i].extra1);
+                const auto place = [](const h3::ui::screens::NormalDialogArgs& a) {
+                    std::string p = "type " + std::to_string(a.type) + " at " + std::to_string(a.x) + ", " + std::to_string(a.y);
+                    for (int v : {a.res2, a.extra2, a.special, a.timeout, a.res3, a.extra3}) p += " " + std::to_string(v);
+                    return p;
+                };
+                d += "; " + place(refDialogs[i]) + " vs " + place(ourDialogs[i]);
                 break;
             }
+        const auto& more = refDialogs.size() > ourDialogs.size() ? refDialogs : ourDialogs;
+        if (refDialogs.size() != ourDialogs.size()) d += "; the last one more '" + more.back().text + "'";
         return d;
     }
     int refReturn;
     std::memcpy(&refReturn, st.refWm + 0x38, 4);
+    if (returnIsMouseY && uistand::g_surface.picture && refReturn - uistand::CanvasY() == st.wm->dialogReturn) return "";
     if (refReturn != st.wm->dialogReturn)
         return "dialog return " + std::to_string(refReturn) + " vs " + std::to_string(st.wm->dialogReturn);
     return "";

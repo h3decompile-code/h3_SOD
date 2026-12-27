@@ -199,7 +199,9 @@ def main():
     en = core.get('en', {})
     for k in sorted(used - set(en)):
         problems.append(('error', f'core: "{k}" is used in src/ but not in lang/en.json'))
-    for k in sorted(set(en) - literals):
+    # a choice's hint is asked for by the choice's name + '.hint' (graphics_model.cpp)
+    hints = {k + '.hint' for k in literals}
+    for k in sorted(set(en) - literals - hints):
         problems.append(('error' if args.strict else 'warning', f'core: "{k}" is not used in src/'))
     for m in args.mod:
         default = 'en'

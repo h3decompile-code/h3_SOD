@@ -28,6 +28,10 @@ namespace h3::combat {
 // castSpell's isMonsterSpell argument.
 enum class Caster : int32_t { Hero = 0, Creature = 1, Artifact = 2 };
 
+// SoD_SP's flag 0x10066680: castSpell runs for a quick spell, which goes to the order's end without initiateSpell. Its
+// castSpell hook then rolls the target's Magic Mirror itself (AiMagicMirror in cast_spell.cpp).
+bool& SodSpQuickCasting();
+
 // combatManager::canCastSpells GOG 0x41f890 (side, heroSpell): a creature spell not on cursed ground (2); no anti-magic
 // garrison; a hero spell needs the side's hero with a spellbook (artifact 0); no Orb of Inhibition (126) on either
 // hero.
@@ -74,7 +78,7 @@ std::optional<StackRef> ResurrectionTarget(const Battle& b, int32_t spell, int32
                                            int32_t creatureSpell, const CombatContext& c);
 
 // combatManager::findSpellTarget GOG 0x5a3950 (spell, side, hex, first, creatureSpell): Sacrifice's first target and
-// Resurrection look for a resurrection target, Animate Dead for an undead one (findAnimateDeadTarget GOG 0x5a3f50), the
+// Resurrection look for a resurrection target, Animate Dead for an undead one (FindAnimateDeadTarget's), the
 // rest take the stack on the hex. Null for a hex outside the field.
 std::optional<StackRef> FindSpellTarget(const Battle& b, int32_t spell, int32_t side, int32_t hex, bool first,
                                         int32_t creatureSpell, const CombatContext& c);
@@ -121,5 +125,12 @@ bool ShowMassSpellOf(Battle& b, int32_t effect, bool wince, std::array<game::Her
 std::optional<bool> CastSpell(Battle& b, int32_t spell, int32_t hex, Caster caster, int32_t secondHex, int32_t level,
                               int32_t power, std::array<game::HeroState*, kSides> heroes, const CombatContext& c,
                               Random& rng);
+
+// HD+'s canFit for a clone (HiHook 0x5a70c1, 0x0109d630): the cells of the cloned stack itself, and in front of a
+// double-wide one (its second half would lie on the stack), are not free.
+bool HdPlusOwnCells(const Battle& b, const BattleStack& s, int32_t hex);
+// HD.TE's HiHooks on castSpell (the elementals), mirrorImage and demonicResurrection: a visible battle's sounds are all
+// stopped (soundManager::stopAllSamples(0), the music goes on) before the spell begins.
+void StopSoundsBefore(Battle& b);
 
 }  // namespace h3::combat

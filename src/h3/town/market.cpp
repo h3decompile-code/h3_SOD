@@ -1,10 +1,14 @@
 #include "h3/town/market.h"
 #include "h3/map/player_record.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "h3/adv/ai_player.h"
 #include "h3/game/game_ids.h"
+#include "h3/game/hero_level.h"
+#include "h3/game/player_did.h"
 #include "h3/mod/options.h"
 
 namespace h3::town {
@@ -46,10 +50,15 @@ void ClearSelection(Market& m, int32_t leftDenominated) {
     m.selected = -1;
 }
 
-// The artifact a sell-artifact slot shows: 0..17 worn, 18..: backpack[slot - 18] (without the window's start).
-const game::HeroArtifact* SlotArtifact(const game::HeroState& h, int32_t slot) {
+// The artifact a sell-artifact slot's rates are of: 0..17 worn, 18..: backpack[slot - 18], without the window's start.
+// HD+ (LoHooks 0x5ec7f5, 0x5ed1e7, 0x5ee619, 0x5ee756, 0x5ee8c0; 0x0109dbc0) takes the artifact the cell shows.
+const game::HeroArtifact* SlotArtifact(const game::HeroState& h, int32_t slot, int32_t start) {
     if (slot < 0) return nullptr;
     if (slot < kWornSlotsShown) return &h.bodyArtifacts[slot];
+    if (mod::Current().hd.plus) {
+        const int32_t cells = std::max(kBackpackSlotsShown, int32_t(uint8_t(h.backpackCount)));
+        slot = (start + slot - kWornSlotsShown) % cells + kWornSlotsShown;
+    }
     if (slot - kWornSlotsShown >= game::kBackpackSize) return nullptr;
     return &h.backpack[slot - kWornSlotsShown];
 }
@@ -64,7 +73,7 @@ std::optional<int32_t> ArtifactCost(const MarketWorld& w, int32_t artifact) {
 int SellArtifactRates(Market& m, const MarketWorld& w) {
     const game::HeroState* h = Hero(w, m.hero);
     if (!h || !ValidResource(m.left) || m.count < 0 || m.count > kMaxMarketCount) return kNotReproduced;
-    const game::HeroArtifact* a = SlotArtifact(*h, m.selected);
+    const game::HeroArtifact* a = SlotArtifact(*h, m.selected, m.backpackStart);
     if (!a) return kNotReproduced;
     const std::optional<int32_t> cost = ArtifactCost(w, a->id);
     if (!cost) return kNotReproduced;
@@ -225,6 +234,7 @@ void TradeMaximum(Market& m) { m.rightAmount = m.maxTradeUnits; }
 
 int TradeExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
+    const game::Doing doing(game::Did::kTrade);
     map::PlayerState* p = Current(w);
     if (!p || !ValidResource(m.selected) || !ValidResource(m.left)) return kNotReproduced;
     if (m.ratioInverted) {
@@ -269,14 +279,47 @@ int GiveSelectRecipient(Market& m, const MarketWorld& w, int32_t slot) {
 
 void GiveMaximum(Market& m) { m.rightAmount = m.maxTradeUnits; }
 
+namespace {
+
+// game::getLocalPlayerGamePos GOG 0x4cea20 (inlined in the give window): the hot seat (protocol 3) the local player
+// when human, else the last human player (0 when none); otherwise g_localGamePos.
+int32_t LocalPlayerGamePos(const MarketWorld& w) {
+    constexpr int32_t kHotSeat = 3;
+    if (w.mpProtocol != kHotSeat) return w.localGamePos;
+    const auto& players = w.game->players;
+    const int32_t pos = w.localPlayer;
+    if (pos >= 0 && pos < map::kPlayerCount && players[size_t(pos)].human) return pos;
+    for (int32_t i = map::kPlayerCount - 1; i >= 0; --i)
+        if (players[size_t(i)].human) return i;
+    return 0;
+}
+
+}  // namespace
+
 int GiveExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
     map::PlayerState* p = Current(w);
     if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= kGiveRecipientSlots) return kNotReproduced;
     const int32_t to = m.recipients[size_t(m.left)];
     if (to < 0 || to >= map::kPlayerCount) return kNotReproduced;
+    const game::Doing doing(game::Did::kGive, -1, -1, to);
     p->resources[size_t(m.selected)] -= m.rightAmount;
-    w.game->players[size_t(to)].resources[size_t(m.selected)] += m.rightAmount;
+    int32_t& given = w.game->players[size_t(to)].resources[size_t(m.selected)];
+    const int32_t sum = int32_t(uint32_t(given) + uint32_t(m.rightAmount));
+    // SoD_SP's LoHook 0x5eda0a (with no option): a gift that wraps the recipient's resource leaves it at the most.
+    given = mod::SodSpLoaded() && given >= 0 && m.rightAmount > 0 && sum <= 0 ? INT32_MAX : sum;
+    // A human recipient with g_remoteOn: the gift goes to the other machines.
+    // Inlined here: playerData::isHuman GOG 0x4bada0 (the recipient's human flag).
+    // host: w.transmit - transmitRemoteData GOG 0x5545f0 (CGiftMsg, recipient, 0, 1)
+    if (w.remoteOn && w.game->players[size_t(to)].human && w.transmit) {
+        constexpr int32_t kGiftType = 1074;
+        constexpr uint32_t kGiftSize = 0x20;
+        const int32_t fields[] = {-1, 0, kGiftType, int32_t(kGiftSize), 0, LocalPlayerGamePos(w), m.selected,
+                                  m.rightAmount};
+        std::vector<uint8_t> msg(kGiftSize);
+        std::memcpy(msg.data(), fields, kGiftSize);
+        w.transmit(msg, to);
+    }
     ClearSelection(m, 1);
     return 0;
 }
@@ -324,6 +367,7 @@ int BuySelectArtifact(Market& m, const MarketWorld& w, int32_t slot) {
 
 int BuyExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
+    const game::Doing doing(game::Did::kBuyArtifact, m.hero);
     map::PlayerState* p = Current(w);
     if (!p || !ValidResource(m.selected) || m.left < 0 || m.left >= kMerchantSlots || !m.artifacts) return kNotReproduced;
     if (m.ratioInverted) {
@@ -372,8 +416,15 @@ int SellArtifactArrow(Market& m, const MarketWorld& w, bool right) {
     return 0;
 }
 
+void SellArtifactNoSlot(Market& m) {
+    m.ratioInverted = 1;
+    m.giveQuantity = 1;
+    m.maxTradeUnits = 1;
+}
+
 int SellArtifactExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
+    const game::Doing doing(game::Did::kSellArtifact, m.hero);
     if (m.ratioInverted) {
         map::PlayerState* p = Current(w);
         game::HeroState* h = Hero(w, m.hero);
@@ -398,17 +449,29 @@ int SellArtifactExecute(Market& m, const MarketWorld& w) {
 
 namespace {
 
+// TSellCreatureWindow::computeTradeRatios GOG 0x5ece80
 int SellCreatureRates(Market& m, const MarketWorld& w) {
     const game::HeroState* h = Hero(w, m.hero);
     if (!h || m.selected < 0 || m.selected >= game::kArmySlotCount || !ValidResource(m.left) || m.count < 0 || m.count > kMaxMarketCount)
         return kNotReproduced;
     const int32_t type = h->armyTypes[m.selected];
     const std::vector<game::CreatureInfo>& c = *w.tables->creatures;
-    if (type < 0 || size_t(type) >= c.size()) return kNotReproduced;
-    const float denominator = float(float(c[size_t(type)].cost[kGoldResource]) * kCreatureSaleEfficiency[size_t(m.count)]);
+    // computeTradeRatios reads akCreatureTypeTraits[type]'s gold cost (+0x38) unchecked: a stack of a type outside the
+    // table (a hacked save) takes the row the original finds there (QR1-T10); unknown memory is refused.
+    int32_t gold = 0;
+    if (type >= 0 && size_t(type) < c.size()) {
+        gold = c[size_t(type)].cost[kGoldResource];
+    } else {
+        constexpr size_t kGoldCostOffset = 0x20 + 4 * size_t(kGoldResource);
+        const std::optional<int32_t> row = game::CreatureRowI32(*w.tables, type, kGoldCostOffset);
+        if (!row) return kNotReproduced;
+        gold = *row;
+    }
+    const float denominator = float(float(gold) * kCreatureSaleEfficiency[size_t(m.count)]);
     const float ratio = float(float(adv::kMarketValues[size_t(m.left)]) / denominator);
     int32_t armies = 0;
     for (int k = 0; k < game::kArmySlotCount; ++k) armies += h->armyTypes[k] != -1;
+    // Inlined here: armyGroup::getNumArmies GOG 0x44acc0
     const int32_t troops = h->armyCounts[m.selected];
     if (ratio >= 1.0f) {
         m.ratioInverted = 0;
@@ -446,6 +509,7 @@ void SellCreatureMaximum(Market& m) { m.rightAmount = m.maxTradeUnits; }
 
 int SellCreatureExecute(Market& m, const MarketWorld& w) {
     if (m.rightAmount == 0) return 0;
+    const game::Doing doing(game::Did::kSellTroops, m.hero);
     map::PlayerState* p = Current(w);
     game::HeroState* h = Hero(w, m.hero);
     if (!p || !h || m.selected < 0 || m.selected >= game::kArmySlotCount || !ValidResource(m.left)) return kNotReproduced;

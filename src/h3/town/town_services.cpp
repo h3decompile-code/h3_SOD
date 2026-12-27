@@ -5,6 +5,7 @@
 #include "h3/adv/garrison.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/combat/battle_end.h"
+#include "h3/game/player_did.h"
 #include "h3/map/newmap_heroes.h"
 #include "h3/map/town_setup.h"
 #include "h3/town/town_rules.h"
@@ -100,6 +101,7 @@ int Blacksmith(const ServicesWorld& w, int32_t hero, int32_t townType, bool boug
     HeroState* h = HeroOf(w, hero);
     map::PlayerState* p = Player(w, w.currentPlayer);
     if (!h || !p || !w.artifacts) return kNotReproduced;
+    const game::Doing doing(game::Did::kBuyMachine, hero);
     if (map::GiveArtifactToHero(*h, {w.blacksmithArtifacts[size_t(townType)], -1}, true, true, *w.artifacts) != 0)
         return kNotReproduced;
     const game::CreatureInfo& c = (*w.buy->own->tables->creatures)[size_t(w.blacksmithMachines[size_t(townType)])];
@@ -122,6 +124,7 @@ std::optional<SpellbookOffer> MageGuild(const ServicesWorld& w, int32_t town, bo
         } else if (!accept) {
             offer = SpellbookOffer::Declined;
         } else {
+            const game::Doing doing(game::Did::kBuySpellbook, h->id);
             if (!w.artifacts || map::GiveArtifactToHero(*h, {kSpellbook, -1}, true, true, *w.artifacts) != 0)
                 return std::nullopt;
             p->resources[kGold] -= kSpellbookPrice;
@@ -134,6 +137,7 @@ std::optional<SpellbookOffer> MageGuild(const ServicesWorld& w, int32_t town, bo
     map::HeroPlacement hp;
     hp.towns = &tw;
     hp.heroes = &g.heroes;
+    hp.scenario = &g.map.scenario;  // giveSpells: a hacked hero id reads the setups
     hp.rus = w.buy->own->rus;
     if (map::GiveTownSpells(t, -1, hp) != 0) return std::nullopt;
     return offer;
@@ -161,6 +165,7 @@ int TavernHire(const ServicesWorld& w, int32_t town, int32_t hero) {
     return adv::ApplySpecialBuildingEffect(g, t, *visitor, *w.buy);
 }
 
+// game::getBoatsBuilt GOG 0x4ccdd0: the boats with their allocated flag set.
 int32_t BoatsBuilt(const map::NewMapGame& g) {
     int32_t n = 0;
     for (const map::Boat& b : g.map.map.objects.boats) n += b.active != 0;
@@ -178,6 +183,7 @@ int BuyBoat(const ServicesWorld& w, int32_t town) {
     if (town < 0 || size_t(town) >= g.towns.size()) return kNotReproduced;
     const TownState& t = g.towns[size_t(town)];
     int32_t id = -1;
+    const game::Doing doing(game::Did::kBuyBoat, -1, town);
     if (adv::CreateBoat(g, t.boatX, t.boatY, t.z, w.localPlayer, false, 1, *w.buy->own, id) != 0) return kNotReproduced;
     if (id == -1) return 0;
     if (BuildObj(w, town, kBoatBuilding) != 0) return kNotReproduced;

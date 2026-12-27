@@ -1,5 +1,6 @@
 #include "h3/res/gzip.h"
 
+#include <share.h>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -18,19 +19,24 @@ constexpr int kComment = 0x10;     // COMMENT: a zero-terminated comment
 constexpr int kReserved = 0xE0;    // RESERVED: must be zero
 }  // namespace
 
+// TGzFile::~TGzFile GOG 0x4d6d60
 GzReader::~GzReader() {
     if (inflateOpen_) zlib::InflateEnd(&stream_);
 }
 
 bool GzReader::Open(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
+    std::FILE* f = _fsopen(path.c_str(), "rb", _SH_DENYNO);  // a reader keeps nobody from writing the file (as fopen)
     if (!f) return false;
-    file_.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    disk_.reset(f);
+    std::setvbuf(f, nullptr, _IONBF, 0);  // the pieces are kBufSize already
+    path_ = path;
+    file_.clear();
     OpenStream();
     return true;
 }
 
 void GzReader::OpenMemory(const uint8_t* data, size_t len) {
+    disk_.reset();
     file_.assign(data, data + len);
     OpenStream();
 }
@@ -54,6 +60,7 @@ void GzReader::OpenStream() {
 }
 
 size_t GzReader::FRead(uint8_t* dst, size_t n) {
+    if (disk_) return std::fread(dst, 1, n, disk_.get());
     const size_t k = std::min(n, file_.size() - filePos_);
     std::memcpy(dst, file_.data() + filePos_, k);
     filePos_ += k;
@@ -188,7 +195,8 @@ void GzReader::Drain() const {
     if (drained_) return;
     drained_ = true;
     GzReader r;
-    r.OpenMemory(file_.data(), file_.size());
+    if (!disk_) r.OpenMemory(file_.data(), file_.size());
+    else if (!r.Open(path_)) return void(error_ = true);
     std::vector<uint8_t> buf(1u << 16);
     for (;;) {
         const int n = r.Read(buf.data(), unsigned(buf.size()));

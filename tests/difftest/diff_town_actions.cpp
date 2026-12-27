@@ -3,8 +3,10 @@
 // resources, recruits, garrisons, buildings, the local player); the action under test runs on both sides — the
 // image's function with its screen calls patched to recorders or no-op thunks — and its results and the whole game
 // must match.
+#include <numeric>
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -15,9 +17,13 @@
 
 #include "difftest/ai_artifact_stand.h"
 #include "difftest/ai_turn_stand.h"
+#include "difftest/hd_plus_watch.h"
 #include "difftest/newmap_stand.h"
 #include "difftest/throw_catch.h"
+#include "h3/mod/hdplus.h"
 #include "h3/game/hero_level.h"
+#include "h3/mod/options.h"
+#include "h3/town/hd_qam.h"
 #include "h3/town/market.h"
 #include "h3/town/recruit.h"
 #include "h3/town/town_rules.h"
@@ -26,6 +32,15 @@
 #include "h3/town/transformer.h"
 #include "h3/town/upgrade.h"
 #include "test.h"
+
+// The i-th cell of a sampled walk over a grid of factors: a golden-ratio stride prime to the grid, so that a run of
+// consecutive i meets every factor's values and their pairs (a stride near a multiple of a factor's product does not:
+// 7919 is -1 modulo 720 and 7920 = 9 x 44 x 20).
+static int GoldenCell(int64_t i, int grid) {
+    int m = int(grid * 0.6180339887);
+    while (std::gcd(m, grid) != 1) ++m;
+    return int(i * m % grid);
+}
 
 using namespace h3::map;
 using h3::game::TownState;
@@ -41,6 +56,7 @@ constexpr ref::Addr kUpgradedDwelling = {0x5c18a0, 0};  // static town::upgraded
 constexpr ref::Addr kDestroyCapitol = {0x5bf060, 0};  // thiscall town::destroyExtraCapitol()
 constexpr ref::Addr kUpdateShipyard = {0x5bf610, 0};  // thiscall town::updateShipyard()
 constexpr ref::Addr kSetupCastle = {0x460d70, 0};     // thiscall townManager::setupCastle(heroWindow*, isReset)
+constexpr ref::Addr kWatchPlayer = {0x6977dc, 0};     // the watched player: whose purse HD+ counts (0x46133e)
 constexpr ref::Addr kBroadcast = {0x5ff3a0, 0};       // thiscall heroWindow::broadcastMessage(message&)
 constexpr ref::Addr kBuildOrder = {0x694ec0, 0};      // g_castleBuildOrder: u8[18]
 constexpr ref::Addr kHallSlots = {0x66cf98, 0};       // g_townSpecStructScreen: u8[9][18]
@@ -202,7 +218,7 @@ TEST(Diff_TownRules) {
                 }
                 if (t.owner < 0 || t.owner >= 8) continue;
                 const std::optional<h3::town::HallView> ours =
-                    h3::town::SetupHall(t, game, rd.local, s.townConsts, s.db.buildingCosts);
+                    h3::town::SetupHall(t, game, h3::mod::ShownPlayer(rd.local, *At<int32_t>(kWatchPlayer)), s.townConsts, s.db.buildingCosts);
                 if (!ours) {
                     ++skipped["setupCastle not reproduced"];
                     continue;
@@ -418,6 +434,8 @@ void __fastcall PortalDialog(void*, void*, uint8_t* unit) {
 // the slider or the maximum button, and accepting, on random dwellings, stocks, garrisons (now and then a garrison
 // hero, now and then full) and resources of the current player.
 TEST(Diff_TownRecruit) {
+    namespace hdqam = h3::town::hdqam;
+    const bool autoSet = h3::mod::Current().hd.recruitAutoSet;
     if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
     nmtest::Stand s;
     if (!s.ok) SKIP("no game data");
@@ -496,6 +514,12 @@ TEST(Diff_TownRecruit) {
             w.tables = &s.tables;
             w.localPlayer = rd.local;
             w.currentPlayer = rd.p;
+            if (h3::mod::Current().hd.plus) {  // HD+ counts with the watched player's resources
+                static std::mt19937 watched(0x55097e);
+                w.watchPlayer = watched() % 2 ? int32_t(watched() % 8) : rd.p;
+                *At<int32_t>(ref::Addr{0x6977dc, 0}) = w.watchPlayer;
+                hdopt::HdPlusWatch();
+            }
             std::optional<h3::town::RecruitUnit> u = h3::town::TownRecruit(w, town, dwelling, 1);
             if (!u) {
                 ++notReproduced;
@@ -530,14 +554,23 @@ TEST(Diff_TownRecruit) {
                 });
             };
             if (dwelling >= 7 && r() % 2) {  // the base creature of an upgraded dwelling
+                const int32_t before = u->numberToBuy;
+                const bool other = u->selected != 1;
                 if (h3::town::Select(*u, w, 1) != 0) return "-select not reproduced";
+                // HD.UI.RecruitDlg.AutoSet's hook on recruitUnit::main (ours: RecruitManager::Main): the amount stays.
+                if (autoSet && other &&
+                    h3::town::Quantity(*u, w, hdqam::RecruitClamp(hdqam::RecruitKeepOnSwitch(before), u->maxAvail)) != 0)
+                    return "-select's amount not reproduced";
                 if (!send(0xc, 0x21b)) return at + " select faulted in the image";
                 d = CompareRecruit(e.data(), *u, it, t);
                 if (!d.empty()) return at + " select: " + d;
                 ++baseFromUpgraded;
             }
             if (r() % 3 == 0) {
+                const int32_t toggled = hdqam::RecruitMaxToggle(u->numberToBuy, u->maxAvail);
                 if (h3::town::Maximum(*u, w) != 0) return "-maximum not reproduced";
+                if (autoSet && h3::town::Quantity(*u, w, hdqam::RecruitClamp(toggled, u->maxAvail)) != 0)
+                    return "-maximum's amount not reproduced";
                 if (!send(0xd, 0x214)) return at + " maximum faulted in the image";
             } else {
                 const int32_t n = r() % 5 == 0 ? 0 : int32_t(r() % uint32_t(u->maxAvail + 2));
@@ -584,6 +617,7 @@ TEST(Diff_TownRecruit) {
                 const bool rolled = t.portalCreature == -1;
                 bool none = false;
                 std::optional<h3::town::RecruitUnit> pu = h3::town::PortalRecruit(w, town, none);
+                if (pu) h3::town::HdPlusTownPortal(*pu, w, town);
                 if (!pu && !none) return "-the portal not reproduced";
                 g_portal = PortalSteps{};
                 if (pu) {
@@ -623,6 +657,188 @@ TEST(Diff_TownRecruit) {
                 portals, portalsRolled, portalsEmpty, pastTable);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     CHECK(accepted > 100 && bought > 30 && refusedByDialog > 3 && baseFromUpgraded > 10 && portals > 50 && pastTable > 3);
+    CHECK_EQ(bad, 0);
+}
+
+// TH-G2 (the recruit part): the dwelling's dialog over a grid - dwelling 0..13 x stock {0, 1, 5, 32760} x count {0,
+// 1, the maximum button (max affordable), maxAvail, maxAvail + 1} x the garrison {room, full without the creature,
+// full with it in slot 3} x the gold {plenty, one troop's, none} = 2520 cases (every fourth sampled, one stream),
+// each accepted and compared as Diff_TownRecruit does (the dialog's fields, then the whole game).
+TEST(Diff_TownRecruitGrid) {
+    if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    aitest::ArtifactValueStand av(s.exe, s.tables);
+    if (!av.ok) {
+        test::Fail(__FILE__, __LINE__, "the valuation stand");
+        return;
+    }
+    nmtest::Session session(s);
+    Patches patches;
+    patches.Entry(kBroadcast, reinterpret_cast<const void*>(&NoBroadcast));
+    patches.Entry(kNormalDialog, reinterpret_cast<const void*>(&CountDialog));
+    patches.Entry(kDoDialog, reinterpret_cast<const void*>(&PortalDialog));
+    if (!session.Ok() || !patches.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    Globals globals;
+    FakeTownTexts texts;
+    nmtest::Saved<uint32_t> savedWindow{kRecruitWindow};
+    nmtest::Saved<uint32_t> savedTimer{kTimers};
+    nmtest::Saved<uint32_t> savedPalette{kSystemPalette};
+    FakeWidget widget, window, palette;
+    *At<uint32_t>(kSystemPalette) = uint32_t(uintptr_t(palette.p()));
+    for (uint32_t off : {0x50u, 0x54u, 0x58u}) nmtest::Put32(window.p() + off, uint32_t(uintptr_t(widget.p())));
+    window.vtable[0x14 / 4] = reinterpret_cast<const void*>(&NoOp3);
+    *At<uint32_t>(kRecruitWindow) = uint32_t(uintptr_t(window.p()));
+    CHECK_EQ(*At<uint32_t>(kRemoteOn), 0u);
+    uint8_t* g = s.ls->g;
+    NewMapGame game;
+    constexpr int kStocks[4] = {0, 1, 5, 32760};
+    constexpr int kGrid = 14 * 4 * 5 * 3 * 3;
+    const int step = test::Full() ? 1 : 4;
+    int bad = 0, maps0 = 0, next = 0, ran = 0, accepted = 0, bought = 0, refusedByDialog = 0, notReproduced = 0,
+        garrisonHeroes = 0;
+    std::array<int, 5> boughtByCount{};
+    std::map<std::string, int> skipped;
+    ForEachMap(s, session, game, 5117, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
+        for (int k = 0; k < (test::Full() ? 400 : 120) && next * step < kGrid; ++k) {
+            const int cell = GoldenCell(next, kGrid);
+            ++next;
+            int rest = cell;
+            const int32_t dwelling = rest % 14;
+            rest /= 14;
+            const int stock = kStocks[rest % 4];
+            rest /= 4;
+            const int countKind = rest % 5;
+            rest /= 5;
+            const int army = rest % 3;
+            const int gold = rest / 3;
+            Round rd(s, av, game, g);
+            if (!rd.Randomize(r, garrisonHeroes)) break;
+            rd.local = rd.p;
+            *At<int32_t>(nmtest::nm::kCurrentPlayer) = rd.p;
+            SetCurrent(g, rd.p);
+            const PlayerTowns& pt = game.playerTowns[size_t(rd.p)];
+            if (pt.count <= 0) {
+                --next;  // (the cell again on the next round)
+                continue;
+            }
+            const int32_t town = pt.towns[r() % uint32_t(pt.count)];
+            TownState& t = game.towns[size_t(town)];
+            h3::town::RecruitWorld w;
+            w.game = &game;
+            w.creatures = &s.db.creatures;
+            w.tables = &s.tables;
+            w.localPlayer = rd.local;
+            w.currentPlayer = rd.p;
+            if (h3::mod::Current().hd.plus) {  // HD+'s watched player: the one in turn here
+                w.watchPlayer = rd.p;
+                *At<int32_t>(ref::Addr{0x6977dc, 0}) = rd.p;
+                hdopt::HdPlusWatch();
+            }
+            // The dwelling's creature and price first (a probe dialog), then the cell's stock, garrison and gold.
+            std::optional<h3::town::RecruitUnit> probe = h3::town::TownRecruit(w, town, dwelling, 1);
+            if (!probe) {
+                ++notReproduced;
+                continue;
+            }
+            const int32_t creature = probe->monsterType;
+            t.recruits[dwelling] = int16_t(stock);
+            if (army > 0 && t.garrisonHero < 0) {
+                for (int j = 0; j < 7; ++j) {
+                    int32_t type = SomeCreature(av.stats, r);
+                    while (type == creature || (probe->monTypes[0] >= 0 && type == probe->monTypes[0]) ||
+                           (probe->monTypes[1] >= 0 && type == probe->monTypes[1]))
+                        type = SomeCreature(av.stats, r);
+                    t.garrisonTypes[j] = type;
+                    t.garrisonCounts[j] = int32_t(1 + r() % 9);
+                }
+                if (army == 2 && creature >= 0) t.garrisonTypes[3] = creature;
+            }
+            nmtest::WriteTown(g, size_t(town), t);
+            PlayerState& ps = game.players[size_t(rd.p)];
+            for (int j = 0; j < 7; ++j) {
+                ps.resources[size_t(j)] = gold == 0 ? 100000 : j == 6 ? (gold == 1 ? probe->goldPerTroop : 0) : 100000;
+                if (gold == 1 && j != 6 && probe->altResource == j) ps.resources[size_t(j)] = probe->resourcesPerTroop;
+                nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x9c + 4 * j, uint32_t(ps.resources[size_t(j)]));
+            }
+            std::optional<h3::town::RecruitUnit> u = h3::town::TownRecruit(w, town, dwelling, 1);
+            if (!u) {
+                ++notReproduced;
+                continue;
+            }
+            std::vector<uint8_t> e(0x100, 0xcd);
+            uint8_t* it = ImageTown(g, size_t(town));
+            if (!Guarded([&] {
+                    ref::CallThis<void>(kRecruitCtor, static_cast<void*>(e.data()), static_cast<void*>(it), dwelling, 1);
+                }))
+                return "the recruit dialog's constructor faulted in the image";
+            *At<uint32_t>(kTimers) = 0x7fffffff;
+            for (uint32_t off : {0xacu, 0xb0u, 0xb4u, 0xb8u}) nmtest::Put32(e.data() + off, 0);
+            const std::string at = "cell " + std::to_string(cell) + " town " + std::to_string(town) + " dwelling " +
+                                   std::to_string(dwelling);
+            std::string d = CompareRecruit(e.data(), *u, it, t);
+            if (!d.empty()) return at + " constructor: " + d;
+            if (h3::town::Update(*u, w, -1) != 0) {
+                ++notReproduced;
+                continue;
+            }
+            if (!Guarded([&] { ref::CallThis<void>(kRecruitUpdate, static_cast<void*>(e.data()), 1, -1); }))
+                return at + " update faulted in the image";
+            d = CompareRecruit(e.data(), *u, it, t);
+            if (!d.empty()) return at + " update: " + d;
+            int theirs = 0;
+            auto send = [&](uint32_t codeX, uint32_t codeY) {
+                std::array<uint32_t, 12> m = Message(0x200, codeX, codeY);
+                return Guarded([&] {
+                    theirs = ref::CallThis<int>(kRecruitMain, static_cast<void*>(e.data()), static_cast<void*>(m.data()));
+                });
+            };
+            if (countKind == 2) {
+                if (h3::town::Maximum(*u, w) != 0) return "-maximum not reproduced";
+                if (!send(0xd, 0x214)) return at + " maximum faulted in the image";
+            } else {
+                const int32_t n = countKind == 0 ? 0 : countKind == 1 ? 1 : countKind == 3 ? u->maxAvail : u->maxAvail + 1;
+                if (h3::town::Quantity(*u, w, n) != 0) return "-quantity not reproduced";
+                nmtest::Put32(e.data() + 0xb8, uint32_t(n));
+                if (!Guarded([&] { ref::CallThis<void>(kRecruitUpdate, static_cast<void*>(e.data()), 0, -1); }))
+                    return at + " quantity faulted in the image";
+            }
+            d = CompareRecruit(e.data(), *u, it, t);
+            if (!d.empty()) return at + " quantity: " + d;
+            const int dialogsBefore = g_dialogs;
+            const int32_t toBuy = u->numberToBuy;
+            const std::optional<h3::town::AcceptResult> res = h3::town::Accept(*u, w);
+            if (!res) return "-accept not reproduced";
+            if (!send(0xd, 0x7802)) return at + " accept faulted in the image";
+            ++accepted;
+            const bool imageRefused = g_dialogs != dialogsBefore;
+            refusedByDialog += imageRefused;
+            if (imageRefused != (*res == h3::town::AcceptResult::Refused)) return at + " accept: the refusal";
+            if ((theirs == 2) != (*res == h3::town::AcceptResult::Closed))
+                return at + " accept: closed " + std::to_string(theirs);
+            if (*res == h3::town::AcceptResult::Closed && toBuy > 0) {
+                ++bought;
+                ++boughtByCount[size_t(countKind)];
+            }
+            d = CompareRecruit(e.data(), *u, it, t);
+            if (!d.empty()) return at + " accept: " + d;
+            d = run.Compare(false);
+            if (!d.empty()) return at + " accept: " + d;
+            ++ran;
+        }
+        return {};
+    });
+    std::printf("  TH-G2 recruit grid: %d maps, %d cells run (%d of %d), %d accepted (%d bought: by count kind %d/%d/%d/%d/%d; "
+                "%d refused by a message), %d not reproduced, %d garrison heroes\n",
+                maps0, ran, next, (kGrid + step - 1) / step, accepted, bought, boughtByCount[0], boughtByCount[1],
+                boughtByCount[2], boughtByCount[3], boughtByCount[4], refusedByDialog, notReproduced, garrisonHeroes);
+    for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    CHECK(next * step >= kGrid);
+    CHECK(bought > 0 && refusedByDialog > 0);
+    CHECK_EQ(notReproduced, 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -709,7 +925,7 @@ TEST(Diff_TownUpgrade) {
     uint8_t* g = s.ls->g;
     NewMapGame game;
     int bad = 0, maps0 = 0, views = 0, offered = 0, upgraded = 0, dismissed = 0, specialties = 0, forts = 0,
-        fortUpgrades = 0, roe = 0, garrisonHeroes = 0, pastIds = 0, pastOffered = 0;
+        fortUpgrades = 0, roe = 0, garrisonHeroes = 0, pastIds = 0, pastOffered = 0, pastCompared = 0, bigForts = 0;
     std::map<std::string, int> skipped;
     ForEachMap(s, session, game, 6007, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
         const int32_t savedKind = game.mapKind;
@@ -841,6 +1057,7 @@ TEST(Diff_TownUpgrade) {
             ++views;
             offered += *upgrade != -1;
             pastOffered += hero && hero->id >= 156 && *upgrade != -1;
+            pastCompared += hero && hero->id >= 156;  // TH-Q2: unknown specialty rows compared, not refused
             upgraded += choice == h3::town::kViewArmyUpgrade;
             dismissed += choice == h3::town::kViewArmyDismiss;
             if (g_viewArmyUpgrade != *upgrade)
@@ -860,6 +1077,16 @@ TEST(Diff_TownUpgrade) {
                 h.armyTypes[k] = kind == 3 ? -1 : kind == 2 ? int32_t(r() % 150)
                                                             : h3::game::kTownCreatures[r() % 9][r() % 14];
                 h.armyCounts[k] = h.armyTypes[k] == -1 ? 0 : int32_t(r() % 6 == 0 ? 0 : 1 + r() % 60);
+            }
+            // TH-G10 (a stream of its own): one fort in three with every stack's count from {1, 1000, 32767, 65535}:
+            // gold costs past 2^24, where recalculate's `fild; fstp dword; fld dword; fmul dword [factor]; _ftol`
+            // (GOG 0x4e8079) rounds the cost to a float first (ours: float(gold), HillFortRecalculate).
+            static std::mt19937 bigCounts(0x4e8079);
+            if (bigCounts() % 3 == 0) {
+                static const int32_t kCounts[] = {1, 1000, 32767, 65535};
+                for (int k = 0; k < 7; ++k)
+                    if (h.armyTypes[k] != -1) h.armyCounts[k] = kCounts[bigCounts() % 4];
+                ++bigForts;
             }
             nmtest::WriteHero(nmtest::HeroAt(g, h.id), h);
             h3::town::HillFort f;
@@ -901,9 +1128,12 @@ TEST(Diff_TownUpgrade) {
     std::printf("  %d maps after newMap; %d viewArmy (%d offered an upgrade, %d upgraded, %d dismissed, %d specialty "
                 "creatures), %d Hill Forts (%d upgraded), %d RoE rounds\n",
                 maps0, views, offered, upgraded, dismissed, specialties, forts, fortUpgrades, roe);
-    std::printf("  %d hero id bytes past the heroes (%d offered an upgrade from the exe's row)\n", pastIds, pastOffered);
+    std::printf("  %d hero id bytes past the heroes (%d compared, %d offered an upgrade from the exe's row)\n", pastIds,
+                pastCompared, pastOffered);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    std::printf("  TH-G10: %d Hill Forts with counts 1 / 1000 / 32767 / 65535\n", bigForts);
     CHECK(views > 100 && offered > 20 && upgraded > 10 && forts > 50 && fortUpgrades > 10);
+    CHECK(bigForts > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -932,6 +1162,16 @@ constexpr ref::Addr kSlider[5] = {{0x5e1a00, 0}, {0x5e3a70, 0}, {0, 0}, {0, 0}, 
 
 int __fastcall NoPopup(void*, void*, void*) { return 0; }
 void NoDoMarket() {}
+
+// The give window's gift to a human with g_remoteOn: TGiveResourceWindow::windowHandler's transmitRemoteData
+// (GOG 0x5545f0; the handler is 0x292 bytes): the recipient and the message's bytes.
+constexpr ref::Addr kTransmitRemote = {0x5549e0, 0};
+constexpr ref::Addr kMpNetProtocol = {0x698a40, 0};  // g_mpNetProtocol (g_remoteOn: kRemoteOn above)
+std::vector<std::pair<int32_t, std::vector<uint8_t>>> g_imageGiftSends;
+int __fastcall ImageGiftTransmit(const uint8_t* msg, int32_t toWho, int32_t, int32_t) {
+    g_imageGiftSends.push_back({toWho, std::vector<uint8_t>(msg, msg + h3mtest::U32At(msg + 0xc))});
+    return 1;
+}
 
 // doMarket's windows: the constructor gives the window a vtable whose doModal (+0x18) records the state the window
 // opens with and ends the market (0x7802); the scalar deleting destructor (+0) does nothing.
@@ -981,7 +1221,7 @@ void PutMarket(const h3::town::Market& m) {
 // The image's globals against ours (the hero and artifact list as pointers to theirs).
 std::string CompareMarket(const h3::town::Market& m, uint8_t* g, const NewMapGame& game, const int32_t* ourList,
                           const int32_t* imageList) {
-    if (*At<int32_t>(kMarketSelected) != m.selected) return "selected";
+    if (const int32_t at = *At<int32_t>(kMarketSelected); at != m.selected) return "selected " + std::to_string(at) + " vs " + std::to_string(m.selected);
     if (*At<int32_t>(kMarketLeft) != m.left) return "left";
     if (*At<int32_t>(kMarketLeftDenominated) != m.leftDenominated) return "leftDenominated";
     if (*At<int32_t>(kMarketInverted) != m.ratioInverted) return "ratioInverted";
@@ -1034,6 +1274,7 @@ TEST(Diff_TownMarket) {
         patches.Entry(kWindowUpdate[k], reinterpret_cast<const void*>(&NoOp1));
         patches.Entry(kWindowCtor[k], reinterpret_cast<const void*>(&FakeMarketWindow));
     }
+    patches.Add(kWindowHandler[1], kTransmitRemote, 0, 0x292, reinterpret_cast<const void*>(&ImageGiftTransmit));
     if (!session.Ok() || !patches.Ok()) {
         test::Fail(__FILE__, __LINE__, "the call patches");
         return;
@@ -1051,6 +1292,11 @@ TEST(Diff_TownMarket) {
     NewMapGame game;
     int bad = 0, maps0 = 0, opened = 0, messages = 0, executed = 0, refusedSlots = 0, garrisonHeroes = 0;
     int hackedTownLists = 0;  // cov19: rounds with every town of the game in the player's list
+    int pastTableStacks = 0;  // QR1-T10: sell windows with a stack of a type past the creature table
+    int remoteGifts = 0;      // gifts to a human with g_remoteOn (CGiftMsg sent)
+    std::mt19937 giftStream(0x5ed550);  // its own stream: the other draws stay as they were
+    nmtest::Saved<uint32_t> savedRemoteOn{kRemoteOn};
+    nmtest::Saved<uint32_t> savedProtocol{kMpNetProtocol};
     std::array<int, 5> trades{}, windows{};
     std::map<std::string, int> skipped;
     ForEachMap(s, session, game, 7331, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
@@ -1144,6 +1390,9 @@ TEST(Diff_TownMarket) {
             oc.isDead = &game.isDead;
             oc.activePlayerSet = true;
             oc.currentPlayer = rd.local;
+            rd.oc.tables = &s.tables;  // (rd.look: with HD+.MapRules a Speculum bought sees at once)
+            rd.oc.townConstants = &s.townConsts;
+            rd.oc.localPlayer = rd.local;
             oc.bigCampaignIndex = game.bigCampaignIndex;
             oc.campaignMapIndex = game.campaignMapIndex;
             h3::town::MarketWorld w;
@@ -1219,6 +1468,20 @@ TEST(Diff_TownMarket) {
                                                               : int32_t(r() % 2);
             if (m.hero < 0 && window >= 2) continue;
             m.window = window;
+            // The sell window with a stack of a type past the creature table now and then (a hacked save; QR1-T10:
+            // computeTradeRatios reads that row's gold cost): a type whose row ours knows.
+            if (window == h3::town::kSellCreatureWindow && heroId >= 0 && r() % 3 == 0) {
+                h3::game::HeroState& h = game.heroes[size_t(heroId)];
+                const int slot = int(r() % 7);
+                for (int tries = 0; tries < 50 && h.armyTypes[slot] >= 0; ++tries) {
+                    const int32_t type = int32_t(150 + r() % 1200);
+                    if (!h3::game::CreatureRowI32(s.tables, type, 0x38)) continue;
+                    h.armyTypes[slot] = type;
+                    nmtest::WriteHero(nmtest::HeroAt(g, heroId), h);
+                    ++pastTableStacks;
+                    break;
+                }
+            }
             *At<int32_t>(kMarketWindow) = window;
             h3::town::OpenWindow(m, w);
             g_marketOpen = MarketOpen{};
@@ -1253,6 +1516,10 @@ TEST(Diff_TownMarket) {
                         return "the slider faulted in the image";
                 }
                 // A message the window understands, and ours.
+                int32_t giftTo = -1;
+                uint8_t giftHuman0 = 0;
+                std::vector<std::pair<int32_t, std::vector<uint8_t>>> ourGiftSends;
+                g_imageGiftSends.clear();
                 uint32_t codeX = 0xc, codeY = 0;
                 int ours = 0;
                 bool execute = false, arrow = false;
@@ -1277,7 +1544,31 @@ TEST(Diff_TownMarket) {
                         codeY = 0x46 + uint32_t(slot);
                         ours = h3::town::GiveSelectRecipient(m, w, slot);
                     } else if (kind < 7) { codeX = 0xd; codeY = 7; h3::town::GiveMaximum(m); }
-                    else { codeX = 0xd; codeY = 5; execute = true; ours = h3::town::GiveExecute(m, w); }
+                    else {
+                        codeX = 0xd; codeY = 5; execute = true;
+                        // One gift in two with g_remoteOn (a network game), the recipient human one time in two,
+                        // the protocol the hot seat (3) or another (the giver: getLocalPlayerGamePos).
+                        if (m.left >= 0 && m.left < m.recipientCount && giftStream() % 2 == 0) {
+                            giftTo = m.recipients[size_t(m.left)];
+                            if (giftTo >= 0 && giftTo < 8) {
+                                giftHuman0 = game.players[size_t(giftTo)].human;
+                                const uint8_t human = uint8_t(giftStream() % 2 ? 1 : giftHuman0);
+                                game.players[size_t(giftTo)].human = human;
+                                nmtest::PlayerAt(g, giftTo)[0xe2] = human;
+                                const uint32_t protocol = giftStream() % 3 == 0 ? 3u : 0u;
+                                *At<uint32_t>(kRemoteOn) = 1;
+                                *At<uint32_t>(kMpNetProtocol) = protocol;
+                                w.remoteOn = true;
+                                w.mpProtocol = int32_t(protocol);
+                                w.transmit = [&ourGiftSends](const std::vector<uint8_t>& msg, int32_t toWho) {
+                                    ourGiftSends.push_back({toWho, msg});
+                                };
+                            } else {
+                                giftTo = -1;
+                            }
+                        }
+                        ours = h3::town::GiveExecute(m, w);
+                    }
                     break;
                 case h3::town::kBuyWindow:
                     if (kind < 4) { codeY = 0x1c + res; ours = h3::town::BuySelectResource(m, w, res); }
@@ -1328,6 +1619,20 @@ TEST(Diff_TownMarket) {
                 if (!Guarded([&] { ref::CallThis<int>(kWindowHandler[window], static_cast<void*>(win.p()), static_cast<void*>(msg.data())); }))
                     return "window " + std::to_string(window) + " message " + std::to_string(codeY) + " faulted in the image";
                 ++messages;
+                if (giftTo >= 0) {  // the gift's messages, then the flags back
+                    *At<uint32_t>(kRemoteOn) = savedRemoteOn.v;
+                    *At<uint32_t>(kMpNetProtocol) = savedProtocol.v;
+                    w.remoteOn = false;
+                    w.mpProtocol = 0;
+                    w.transmit = nullptr;
+                    game.players[size_t(giftTo)].human = giftHuman0;
+                    nmtest::PlayerAt(g, giftTo)[0xe2] = giftHuman0;
+                    remoteGifts += int(ourGiftSends.size());
+                    if (g_imageGiftSends != ourGiftSends)
+                        return "the give window's gift to a remote human: the messages (" +
+                               std::to_string(g_imageGiftSends.size()) + " vs " + std::to_string(ourGiftSends.size()) +
+                               ")";
+                }
                 d = CompareMarket(m, g, game, ourBlack.data(), imageBlack.data());
                 if (!d.empty())
                     return "window " + std::to_string(window) + " message " + std::to_string(codeX) + "/" +
@@ -1350,8 +1655,276 @@ TEST(Diff_TownMarket) {
                 maps0, opened, windows[0], windows[1], windows[2], windows[3], windows[4], messages, executed, trades[0],
                 trades[1], trades[2], trades[3], trades[4], refusedSlots);
     std::printf("  %d rounds with a hacked town list of every town (countMarkets' cap)\n", hackedTownLists);
+    std::printf("  %d sell windows with a stack past the creature table\n", pastTableStacks);
+    std::printf("  %d gifts to a human with g_remoteOn (CGiftMsg)\n", remoteGifts);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     CHECK(opened > 100 && messages > 500);
+    for (int k = 0; k < 5; ++k) CHECK(trades[size_t(k)] > 5);
+    CHECK(remoteGifts > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// TH-G8: the five market windows over a grid: the window {trade resources, give resources to a player, buy an
+// artifact, sell an artifact, sell creatures} x the market count 0..10 (g_marketCount: the efficiency row) x what is
+// given 0..6 x what is received 0..6 (a resource, a recipient slot, a merchant's slot, a hero's artifact slot - worn
+// 0..4 or backpack - or stack; stack 0 is the hero's only one) x the amount {0, 1, the maximum, the maximum + 1} (the
+// buy window: the player's resource 0, 1 or plenty) = 10780 cases, every 4th unless H3_FULL. Each case opens the
+// window (doMarket's reset), selects both sides, sets the slider (or Maximum), trades; the globals (the rate,
+// leftDenominated, ratioInverted, maxTradeUnits, rightAmount) after every message and the whole game after the trade
+// are compared.
+TEST(Diff_TownMarketRates) {
+    if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    aitest::ArtifactValueStand av(s.exe, s.tables);
+    if (!av.ok) {
+        test::Fail(__FILE__, __LINE__, "the valuation stand");
+        return;
+    }
+    nmtest::Session session(s);
+    Patches patches;
+    patches.Entry(kBroadcast, reinterpret_cast<const void*>(&NoBroadcast));
+    patches.Entry(kNormalDialog, reinterpret_cast<const void*>(&CountDialog));
+    patches.Entry(kPopupHandler, reinterpret_cast<const void*>(&NoPopup));
+    patches.Entry(kSetPointer, reinterpret_cast<const void*>(&NoOp2));
+    patches.Entry(kShowPointer, reinterpret_cast<const void*>(&NoOp1));
+    for (int k = 0; k < 5; ++k) {
+        patches.Entry(kWindowUpdate[k], reinterpret_cast<const void*>(&NoOp1));
+        patches.Entry(kWindowCtor[k], reinterpret_cast<const void*>(&FakeMarketWindow));
+    }
+    if (!session.Ok() || !patches.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    Globals globals;
+    nmtest::Saved<uint32_t> savedManager{kWindowManager};
+    nmtest::Saved<uint32_t> savedTownManager{kTownManager};
+    nmtest::Saved<uint32_t> savedMouse{kMouseManager};
+    FakeWidget manager, townManager, mouse, widget;
+    g_fakeWindowManager = manager.p();
+    *At<uint32_t>(kWindowManager) = uint32_t(uintptr_t(manager.p()));
+    *At<uint32_t>(kTownManager) = uint32_t(uintptr_t(townManager.p()));
+    *At<uint32_t>(kMouseManager) = uint32_t(uintptr_t(mouse.p()));
+    uint8_t* g = s.ls->g;
+    NewMapGame game;
+    constexpr int kGrid = 5 * 11 * 7 * 7 * 4;
+    const int step = test::Full() ? 1 : 4;
+    int bad = 0, maps0 = 0, next = 0, cases = 0, messages = 0, noHero = 0, emptySide = 0, garrisonHeroes = 0;
+    int sales = 0, passed = 0, fixed = 0;
+    std::array<int, 5> trades{};
+    std::map<std::string, int> skipped;
+    ForEachMap(s, session, game, 8833, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
+        for (int op = 0; op < 120 && next * step < kGrid; ++op) {
+            const int c = GoldenCell(next, kGrid);
+            ++next;
+            const int window = c % 5, count = c / 5 % 11, a = c / 55 % 7, b = c / 385 % 7, amountKind = c / 2695 % 4;
+            Round rd(s, av, game, g);
+            if (!rd.Randomize(r, garrisonHeroes)) break;
+            rd.local = r() % 2 ? rd.p : rd.local;
+            *At<int32_t>(nmtest::nm::kCurrentPlayer) = rd.local;
+            SetCurrent(g, rd.p);
+            PlayerState& ps = game.players[size_t(rd.p)];
+            for (int k = 0; k < 7; ++k) {
+                ps.resources[size_t(k)] = int32_t(r() % (k == 6 ? 30000u : 60u));
+                if (window == h3::town::kBuyWindow && k == a)
+                    ps.resources[size_t(k)] = amountKind == 0 ? 0 : amountKind == 1 ? 1 : (k == 6 ? 200000 : 400);
+                nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x9c + 4 * k, uint32_t(ps.resources[size_t(k)]));
+            }
+            for (int k = 0; k < 8; ++k) {
+                game.isDead[size_t(k)] = uint8_t(r() % 6 == 0);
+                g[0x1f636 + k] = game.isDead[size_t(k)];
+            }
+            for (int k = 0; k < 7; ++k) {
+                game.merchant[size_t(k)] = int32_t(7 + r() % 134);
+                std::memcpy(g + 0x1f664 + 4 * k, &game.merchant[size_t(k)], 4);
+            }
+            int32_t heroId = -1;
+            for (int k = 0; k < ps.heroCount && k < 8 && heroId < 0; ++k) heroId = ps.heroes[size_t(k)];
+            if (heroId < 0 && window >= 2) {
+                ++noHero;
+                continue;
+            }
+            if (heroId >= 0) {
+                h3::game::HeroState& h = game.heroes[size_t(heroId)];
+                for (int k = 0; k < 7; ++k) {
+                    h.armyTypes[k] = SomeCreature(av.stats, r);
+                    static const int32_t kStack[] = {1, 2, 7, 100, 32767};
+                    h.armyCounts[k] = kStack[r() % 5];
+                }
+                if (window == h3::town::kSellCreatureWindow && b == 0)  // the hero's only stack
+                    for (int k = 1; k < 7; ++k) h.armyTypes[k] = -1, h.armyCounts[k] = 0;
+                const h3::game::HeroWorld hw = HeroWorldOf(game, false);
+                for (int k = 0; k < 5; ++k)
+                    if (h.bodyArtifacts[k].id < 0)
+                        h3::game::EquipArtifact(h, {int32_t(7 + r() % 134), -1}, k, s.tables, hw);
+                while (h.backpackCount < 2) h3::game::AddToBackpack(h, {int32_t(7 + r() % 134), -1});
+                nmtest::WriteHero(nmtest::HeroAt(g, heroId), h);
+            }
+            h3::map::OwnedArtifactContext oc;
+            const h3::game::HeroWorld hw = HeroWorldOf(game, false);
+            oc.tables = &s.tables;
+            oc.world = &hw;
+            oc.players = &game.players;
+            oc.header = &game.map.header;
+            oc.isDead = &game.isDead;
+            oc.activePlayerSet = true;
+            oc.currentPlayer = rd.local;
+            rd.oc.tables = &s.tables;  // (rd.look: with HD+.MapRules a Speculum bought sees at once)
+            rd.oc.townConstants = &s.townConsts;
+            rd.oc.localPlayer = rd.local;
+            oc.bigCampaignIndex = game.bigCampaignIndex;
+            oc.campaignMapIndex = game.campaignMapIndex;
+            h3::town::MarketWorld w;
+            w.game = &game;
+            w.currentPlayer = rd.p;
+            w.localPlayer = rd.local;
+            w.localGamePos = *At<int32_t>(ref::Addr{0x6995a4, 0x6985cc});
+            w.tables = &s.tables;
+            w.artifacts = &oc;
+            h3::town::Market m;
+            m.count = count;
+            m.hero = window >= 2 ? heroId : -1;
+            m.artifacts = game.merchant.data();
+            m.window = window;
+            m.source = window == h3::town::kBuyWindow ? h3::town::kMarketplace : int32_t(r() % 2);
+            PutMarket(m);
+            *At<uint32_t>(kMarketHero) = m.hero < 0 ? 0u : uint32_t(uintptr_t(nmtest::HeroAt(g, m.hero)));
+            *At<uint32_t>(kMarketArtifacts) = uint32_t(uintptr_t(g + 0x1f664));
+            h3::town::OpenWindow(m, w);
+            g_marketOpen = MarketOpen{};
+            if (!Guarded([&] { ref::CallCdecl<void>(kDoMarket); })) return "doMarket faulted in the image";
+            if (!g_marketOpen.seen) return "doMarket did not open the window";
+            if (const std::string sd = run.Compare(false); !sd.empty())
+                return "case " + std::to_string(c) + " (window " + std::to_string(window) + "): before the trade: " + sd;
+            *At<int32_t>(kMarketWindow) = window;
+            FakeWidget win;
+            for (uint32_t off : {0x60u, 0x84u}) nmtest::Put32(win.p() + off, uint32_t(uintptr_t(widget.p())));
+            if (window == h3::town::kGiveWindow) {
+                nmtest::Put32(win.p() + 0x60, uint32_t(m.recipientCount));
+                for (int k = 0; k < 7; ++k) nmtest::Put32(win.p() + 0x64 + 4 * k, uint32_t(m.recipients[size_t(k)]));
+                if (m.recipientCount == 0) {
+                    ++emptySide;
+                    continue;
+                }
+            }
+            const std::string at = "case " + std::to_string(c) + " (window " + std::to_string(window) + ", count " +
+                                   std::to_string(count) + ", " + std::to_string(a) + " -> " + std::to_string(b) +
+                                   ", amount " + std::to_string(amountKind) + ")";
+            // One message on both sides; "" or a failure.
+            auto send = [&](uint32_t codeX, uint32_t codeY) -> std::string {
+                std::array<uint32_t, 12> msg = Message(0x200, codeX, codeY);
+                if (!Guarded([&] { ref::CallThis<int>(kWindowHandler[window], static_cast<void*>(win.p()), static_cast<void*>(msg.data())); }))
+                    return at + ": message " + std::to_string(codeY) + " faulted in the image";
+                ++messages;
+                const std::string d = CompareMarket(m, g, game, nullptr, nullptr);
+                return d.empty() ? d : at + ": message " + std::to_string(codeX) + "/" + std::to_string(codeY) + ": " + d;
+            };
+            auto slider = [&](int32_t state) -> std::string {
+                h3::town::Slider(m, state);
+                if (!Guarded([&] { ref::CallFast<void>(kSlider[window], state, static_cast<void*>(win.p())); }))
+                    return at + ": the slider faulted in the image";
+                return {};
+            };
+            // The amount: the slider 0 / 1 / Maximum / the maximum + 1 (the windows with one).
+            auto amount = [&](void (*maximum)(h3::town::Market&)) -> std::string {
+                if (amountKind == 2) {
+                    maximum(m);
+                    return send(0xd, 7);
+                }
+                const int32_t v = amountKind == 0 ? 0 : amountKind == 1 ? 1 : m.maxTradeUnits + 1;
+                return slider(v);
+            };
+            std::string d;
+            int ours = 0;
+            int32_t nearEnd = -1, nearBefore = 0;
+            const int32_t localPosWas = w.localGamePos;
+            auto setNearEnd = [&](int32_t value, int32_t local) {
+                game.players[size_t(rd.p)].resources[size_t(nearEnd)] = value;
+                nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x9c + 4 * nearEnd, uint32_t(value));
+                *At<int32_t>(ref::Addr{0x6995a4, 0x6985cc}) = w.localGamePos = local;
+            };
+            const h3::game::HeroState* h = heroId >= 0 ? &game.heroes[size_t(heroId)] : nullptr;
+            switch (window) {
+            case h3::town::kTradeWindow:
+                if ((ours = h3::town::TradeSelectSell(m, w, a)) != 0) { ++skipped["trade sell, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x1c + uint32_t(a))).size()) return d;
+                if ((ours = h3::town::TradeSelectBuy(m, w, b)) != 0) { ++skipped["trade buy, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x3f + uint32_t(b))).size()) return d;
+                if ((d = amount(&h3::town::TradeMaximum)).size()) return d;
+                trades[0] += m.rightAmount != 0;
+                ours = h3::town::TradeExecute(m, w);
+                break;
+            case h3::town::kGiveWindow: {
+                const int32_t slot = b % m.recipientCount;
+                if ((ours = h3::town::GiveSelectResource(m, w, a)) != 0) { ++skipped["give resource, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x1c + uint32_t(a))).size()) return d;
+                if ((ours = h3::town::GiveSelectRecipient(m, w, slot)) != 0) { ++skipped["give recipient, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x46 + uint32_t(slot))).size()) return d;
+                if ((d = amount(&h3::town::GiveMaximum)).size()) return d;
+                trades[1] += m.rightAmount != 0;
+                ours = h3::town::GiveExecute(m, w);
+                break;
+            }
+            case h3::town::kBuyWindow:
+                if ((ours = h3::town::BuySelectResource(m, w, a)) != 0) { ++skipped["buy resource, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x1c + uint32_t(a))).size()) return d;
+                if ((ours = h3::town::BuySelectArtifact(m, w, b)) != 0) { ++skipped["buy artifact, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x3f + uint32_t(b))).size()) return d;
+                trades[2] += m.rightAmount != 0;
+                ours = h3::town::BuyExecute(m, w);
+                break;
+            case h3::town::kSellArtifactWindow: {
+                const int32_t slot = b < 5 && h->bodyArtifacts[b].id >= 0 ? b : 18 + b % 2;  // (an occupied slot: worn or the backpack's first two)
+                if ((ours = h3::town::SellArtifactSelectResource(m, w, a)) != 0) { ++skipped["sell artifact resource, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x3f + uint32_t(a))).size()) return d;
+                const std::optional<bool> sel = h3::town::SellArtifactSelectSlot(m, w, slot);
+                if (!sel) { ++skipped["sell artifact slot, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x6b + uint32_t(slot))).size()) return d;
+                trades[3] += m.rightAmount != 0;
+                // SoD_SP's FixResourcesOverflow (0x1000e3d0): two sales of three pass 2^31, one of them by a player that is
+                // not the local one (no fix there); the resource and g_localGamePos are put back after the compare.
+                if (++sales % 3 && m.left >= 0 && m.left < 7 && m.ratioInverted) {
+                    nearEnd = m.left, nearBefore = game.players[size_t(rd.p)].resources[size_t(m.left)];
+                    setNearEnd(0x7fffffff - m.giveQuantity / 2, sales % 3 == 1 ? rd.p : (rd.p + 1) % 8);
+                }
+                ours = h3::town::SellArtifactExecute(m, w);
+                break;
+            }
+            default:
+                if ((ours = h3::town::SellCreatureSelectResource(m, w, a)) != 0) { ++skipped["sell creature resource, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x3f + uint32_t(a))).size()) return d;
+                if (h->armyTypes[b] < 0) {
+                    ++emptySide;
+                    continue;
+                }
+                if ((ours = h3::town::SellCreatureSelectStack(m, w, b)) != 0) { ++skipped["sell creature stack, count " + std::to_string(count) + ", window " + std::to_string(window)]; if (const std::string sd = run.Compare(false); !sd.empty()) return at + ": after the skip: " + sd; continue; }
+                if ((d = send(0xc, 0x8b + uint32_t(b))).size()) return d;
+                if ((d = amount(&h3::town::SellCreatureMaximum)).size()) return d;
+                trades[4] += m.rightAmount != 0;
+                ours = h3::town::SellCreatureExecute(m, w);
+                break;
+            }
+            if (ours != 0) return "-the trade not reproduced";  // (ours changed the game before refusing: the map ends)
+            if ((d = send(0xd, 5)).size()) return d;
+            ++cases;
+            d = run.Compare(false);
+            if (!d.empty()) return at + ": the trade: " + d;
+            if (nearEnd >= 0) {
+                ++passed;
+                fixed += game.players[size_t(rd.p)].resources[size_t(nearEnd)] == 0x7fffffff;
+                setNearEnd(nearBefore, localPosWas);
+            }
+        }
+        return {};
+    });
+    std::printf("  %d maps after newMap; %d cases of %d (%d without a hero, %d without a recipient or stack), %d "
+                "messages, trades with an amount %d/%d/%d/%d/%d\n  %d artifact sales past 2^31, %d set to 2^31 - 1\n",
+                maps0, cases, (kGrid + step - 1) / step, noHero, emptySide, messages, trades[0], trades[1], trades[2],
+                trades[3], trades[4], passed, fixed);
+    CHECK(passed > 10);
+    CHECK_EQ(fixed > 0, h3::mod::SodSp(&h3::mod::Options::SodSp::fixResourcesOverflow) && !h3::mod::Multiplayer());
+    for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    CHECK(next * step >= kGrid);
     for (int k = 0; k < 5; ++k) CHECK(trades[size_t(k)] > 5);
     CHECK_EQ(bad, 0);
 }
@@ -1482,6 +2055,9 @@ TEST(Diff_TownServices) {
             oc.isDead = &game.isDead;
             oc.activePlayerSet = true;
             oc.currentPlayer = rd.local;
+            rd.oc.tables = &s.tables;  // (rd.look: with HD+.MapRules a Speculum bought sees at once)
+            rd.oc.townConstants = &s.townConsts;
+            rd.oc.localPlayer = rd.local;
             oc.bigCampaignIndex = game.bigCampaignIndex;
             oc.campaignMapIndex = game.campaignMapIndex;
             h3::town::ServicesWorld w;
@@ -1823,6 +2399,207 @@ TEST(Diff_TownStrips) {
                 merges, swaps, splits, heroMoves, refusals);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     CHECK(clicks > 300 && merges > 10 && swaps > 50 && splits > 20 && heroMoves > 20 && refusals > 3);
+    CHECK_EQ(bad, 0);
+}
+
+// TH-G6: the town screen's strips over a grid: the pair {the town's garrison -> the visitor, the visitor -> the
+// garrison, the visitor -> a garrison hero's army, within the visitor's strip} x the source the only stack of its
+// strip or not x the destination slot {the same creature, another, empty} x the counts (source, destination) {(1, 1),
+// (2, 1), (32767, 1), (32768, 32767): a 65535 sum, (65535, 1)} x the action {a plain click (merge or move / swap),
+// split accepted with the destination amount 0, 1, all - 1, all, split cancelled} = 720 cases, each with fresh random
+// other stacks; H3_FULL runs it four times, the default every 2nd case. setArmyCommand, then doCommand: the command,
+// the split window's limits, the whole game compared (both armies; the last stack's refusal is setArmyCommand's -1).
+// (The Ctrl move-one-creature click is HD Mod's, not the original's.)
+TEST(Diff_TownStripsGrid) {
+    if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    aitest::ArtifactValueStand av(s.exe, s.tables);
+    if (!av.ok) {
+        test::Fail(__FILE__, __LINE__, "the valuation stand");
+        return;
+    }
+    nmtest::Session session(s);
+    Patches patches;
+    patches.Entry(kBroadcast, reinterpret_cast<const void*>(&NoBroadcast));
+    patches.Entry(kNormalDialog, reinterpret_cast<const void*>(&CountDialog));
+    patches.Entry(kStripDraw, reinterpret_cast<const void*>(&NoOp1));
+    patches.Entry(kManagerBroadcast, reinterpret_cast<const void*>(&NoOp4));
+    patches.Entry(kNewStrips, reinterpret_cast<const void*>(&NoOp0));
+    patches.Entry(kSplitCtor, reinterpret_cast<const void*>(&FakeSplitWindow));
+    patches.Entry(kSelectArmyCall, reinterpret_cast<const void*>(&CountSelectArmy));
+    if (!session.Ok() || !patches.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    Globals globals;
+    nmtest::Saved<uint32_t> savedManager{kWindowManager};
+    FakeTownTexts texts;
+    FakeWidget manager, townManager, garrisonStrip, heroStrip, entry;
+    g_fakeWindowManager = manager.p();
+    g_splitEntry = entry.p();
+    *At<uint32_t>(kWindowManager) = uint32_t(uintptr_t(manager.p()));
+    uint8_t* g = s.ls->g;
+    NewMapGame game;
+    constexpr int kGrid = 4 * 2 * 3 * 5 * 6;
+    const int total = test::Full() ? 4 * kGrid : kGrid;
+    const int step = test::Full() ? 1 : 2;
+    static const int32_t kCounts[5][2] = {{1, 1}, {2, 1}, {32767, 1}, {32768, 32767}, {65535, 1}};
+    int bad = 0, maps0 = 0, next = 0, cases = 0, impossible = 0, noHero = 0, garrisonHeroes = 0;
+    std::array<int, 7> commands{};
+    std::map<std::string, int> skipped;
+    ForEachMap(s, session, game, 6113, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
+        for (int op = 0; op < 60 && next * step < total; ++op) {
+            const int c = GoldenCell(next, kGrid);
+            ++next;
+            const int pair = c % 4, dest = c / 8 % 3, countKind = c / 24 % 5, action = c / 120 % 6;
+            const bool last = c / 4 % 2 != 0;
+            const bool sameStrip = pair == 3;
+            if (sameStrip && last && dest != 2) {  // one stack in the strip: the destination slot is empty
+                ++impossible;
+                continue;
+            }
+            Round rd(s, av, game, g);
+            if (!rd.Randomize(r, garrisonHeroes)) break;
+            rd.local = rd.p;
+            *At<int32_t>(nmtest::nm::kCurrentPlayer) = rd.p;
+            SetCurrent(g, rd.p);
+            const std::string prep = rd.Prepare(r);
+            if (!prep.empty()) return prep;
+            PlayerState& ps = game.players[size_t(rd.p)];
+            ps.human = 1;
+            uint8_t* pe = nmtest::PlayerAt(g, rd.p);
+            pe[0xe2] = 1;
+            pe[0xe1] = 1;
+            const PlayerTowns& pt = game.playerTowns[size_t(rd.p)];
+            int32_t townId = -1;
+            for (int i = 0; i < pt.count && townId < 0; ++i) {
+                const int32_t k = pt.towns[size_t(i)];
+                if (k < 0 || size_t(k) >= game.towns.size()) continue;
+                if ((pair == 2) == (game.towns[size_t(k)].garrisonHero >= 0)) townId = k;
+            }
+            if (townId < 0) {
+                ++noHero;
+                continue;
+            }
+            TownState& t = game.towns[size_t(townId)];
+            if (t.visitingHero < 0) {
+                for (int k = 0; k < ps.heroCount && k < 8 && t.visitingHero < 0; ++k) {
+                    const int32_t id = ps.heroes[size_t(k)];
+                    bool used = false;
+                    for (const TownState& o : game.towns) used |= o.garrisonHero == id || o.visitingHero == id;
+                    if (id >= 0 && !used) t.visitingHero = id;
+                }
+            }
+            if (t.visitingHero < 0) {
+                ++noHero;
+                continue;
+            }
+            h3::game::HeroState& v = game.heroes[size_t(t.visitingHero)];
+            nmtest::WriteTown(g, size_t(townId), t);
+            const std::optional<h3::town::ArmyRef> garrisonArmy = h3::town::TownArmy(game, t);
+            if (!garrisonArmy) return "-town::getArmy";
+            const h3::town::ArmyRef heroArmy{v.armyTypes, v.armyCounts};
+            const bool srcHero = pair != 0, destHero = pair == 0 || pair == 3;
+            h3::town::StripClick cl;
+            cl.src = srcHero ? heroArmy : *garrisonArmy;
+            cl.dest = destHero ? heroArmy : *garrisonArmy;
+            // The armies: random stacks, then the case's two slots.
+            const int32_t x = SomeCreature(av.stats, r);
+            int32_t y = SomeCreature(av.stats, r);
+            while (y == x) y = SomeCreature(av.stats, r);
+            for (const h3::town::ArmyRef& a : {cl.src, cl.dest})
+                for (int k = 0; k < 7; ++k) {
+                    int32_t z = SomeCreature(av.stats, r);
+                    if (z == x) z = y;
+                    a.types[k] = r() % 3 == 0 ? -1 : z;
+                    a.counts[k] = a.types[k] == -1 ? 0 : int32_t(1 + r() % 40);
+                }
+            cl.srcIndex = int32_t(r() % 7);
+            cl.destIndex = int32_t(r() % 7);
+            if (sameStrip && cl.destIndex == cl.srcIndex) cl.destIndex = (cl.srcIndex + 1 + int32_t(r() % 6)) % 7;
+            if (last)
+                for (int k = 0; k < 7; ++k) cl.src.types[k] = -1, cl.src.counts[k] = 0;
+            cl.src.types[cl.srcIndex] = x;
+            cl.src.counts[cl.srcIndex] = kCounts[countKind][0];
+            cl.dest.types[cl.destIndex] = dest == 0 ? x : dest == 1 ? y : -1;
+            cl.dest.counts[cl.destIndex] = dest == 2 ? 0 : kCounts[countKind][1];
+            nmtest::WriteHero(nmtest::HeroAt(g, t.visitingHero), v);
+            if (t.garrisonHero >= 0) nmtest::WriteHero(nmtest::HeroAt(g, t.garrisonHero), game.heroes[size_t(t.garrisonHero)]);
+            nmtest::WriteTown(g, size_t(townId), t);
+            uint8_t* it = ImageTown(g, size_t(townId));
+            uint8_t* garrisonImage = t.garrisonHero >= 0 ? nmtest::HeroAt(g, t.garrisonHero) + 0x91 : it + 0xe0;
+            uint8_t* heroImage = nmtest::HeroAt(g, t.visitingHero) + 0x91;
+            nmtest::Put32(townManager.p() + 0x38, uint32_t(uintptr_t(it)));
+            nmtest::Put32(garrisonStrip.p() + 0x28, uint32_t(t.owner));
+            nmtest::Put32(garrisonStrip.p() + 0x6c, uint32_t(uintptr_t(garrisonImage)));
+            nmtest::Put32(heroStrip.p() + 0x28, uint32_t(t.owner));
+            nmtest::Put32(heroStrip.p() + 0x6c, uint32_t(uintptr_t(heroImage)));
+            uint8_t* srcStrip = srcHero ? heroStrip.p() : garrisonStrip.p();
+            uint8_t* destStrip = destHero ? heroStrip.p() : garrisonStrip.p();
+            cl.srcOwner = cl.destOwner = t.owner;
+            cl.sameStrip = srcStrip == destStrip;
+            cl.srcIsHeroStrip = srcHero;
+            cl.inTown = true;
+            cl.townGarrisonHero = t.garrisonHero != -1;
+            const bool split = action != 0;
+            const std::string at = "case " + std::to_string(c) + " (pair " + std::to_string(pair) +
+                                   (last ? ", last stack" : "") + ", destination " + std::to_string(dest) +
+                                   ", counts " + std::to_string(countKind) + ", action " + std::to_string(action) + ")";
+            const int32_t ours = h3::town::StripCommand(cl, split, rd.local);
+            nmtest::Put32(townManager.p() + 0x11c, uint32_t(uintptr_t(garrisonStrip.p())));
+            nmtest::Put32(townManager.p() + 0x120, uint32_t(uintptr_t(heroStrip.p())));
+            nmtest::Put32(townManager.p() + 0x12c, uint32_t(uintptr_t(srcStrip)));
+            nmtest::Put32(townManager.p() + 0x130, uint32_t(cl.srcIndex));
+            nmtest::Put32(townManager.p() + 0x134, uint32_t(uintptr_t(destStrip)));
+            nmtest::Put32(townManager.p() + 0x138, uint32_t(cl.destIndex));
+            const int selectsBefore = g_selectArmies;
+            if (!Guarded([&] { ref::CallThis<void>(kSetArmyCommand, static_cast<void*>(townManager.p()), int(split), 0); }))
+                return at + ": setArmyCommand faulted in the image";
+            const int32_t theirs =
+                g_selectArmies != selectsBefore ? h3::town::kSelectArmy : h3mtest::I32At(townManager.p() + 0x19c);
+            if (theirs != ours) return at + ": setArmyCommand " + std::to_string(theirs) + "/" + std::to_string(ours);
+            ++cases;
+            ++commands[size_t(ours == -2 ? 0 : ours == -1 ? 1 : ours == 5 ? 5 : ours + 1)];
+            if (ours >= 2) {
+                int32_t destIndex = cl.destIndex;
+                h3::town::SplitLimits limits;
+                if (ours == 2) {
+                    h3::town::MergeStacks(cl.src, cl.srcIndex, cl.dest, destIndex, cl.sameStrip);
+                } else if (ours == 3) {
+                    h3::town::SwapStacks(cl.src, cl.srcIndex, cl.dest, cl.destIndex);
+                } else {
+                    const bool srcRestricted = srcStrip != garrisonStrip.p() || t.garrisonHero != -1;
+                    const bool destRestricted = destStrip != garrisonStrip.p() || t.garrisonHero != -1;
+                    limits = h3::town::SplitArmyLimits(cl.src, cl.srcIndex, cl.dest, cl.destIndex, srcRestricted,
+                                                       destRestricted);
+                    const int32_t values[5] = {0, 1, limits.total - 1, limits.total, 0};
+                    g_splitChoice = values[size_t(std::max(0, action - 1))];
+                    g_splitReturn = action == 5 ? 0x7801 : 0x7802;
+                    if (g_splitReturn == 0x7802)
+                        h3::town::SplitArmyAccept(cl.src, cl.srcIndex, cl.dest, cl.destIndex, limits, g_splitChoice);
+                }
+                g_splitWindow = nullptr;
+                if (!Guarded([&] { ref::CallThis<void>(kDoCommand, static_cast<void*>(townManager.p()), ours, 0, nullptr); }))
+                    return at + ": doCommand " + std::to_string(ours) + " faulted in the image";
+                if ((ours == 5) != (g_splitWindow != nullptr)) return at + ": the split window";
+                if (g_splitWindow && (g_splitWindow[0x78] != uint8_t(limits.minimumTransfer) ||
+                                      g_splitWindow[0x79] != uint8_t(limits.sourceMustKeep) ||
+                                      h3mtest::I32At(g_splitWindow + 0x6c) != limits.total))
+                    return at + ": the split window's limits";
+            }
+            const std::string d = run.Compare(false);
+            if (!d.empty()) return at + ": " + d;
+        }
+        return {};
+    });
+    std::printf("  %d maps after newMap; %d cases of %d (%d impossible, %d without a town or hero for the pair); "
+                "commands select %d, none %d, view %d, merge %d, swap %d, split %d\n",
+                maps0, cases, (total + step - 1) / step, impossible, noHero, commands[0], commands[1], commands[2],
+                commands[3], commands[4], commands[5]);
+    for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    CHECK(next * step >= total);
+    CHECK(commands[1] > 0 && commands[3] > 0 && commands[4] > 0 && commands[5] > 0);
     CHECK_EQ(bad, 0);
 }
 

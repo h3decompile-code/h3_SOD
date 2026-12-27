@@ -9,11 +9,18 @@
 
 #include "h3/adv/ai_artifact.h"
 #include "h3/adv/new_day.h"
+#include "h3/adv/pathfinder.h"
+#include "h3/mod/options.h"
+#include "h3/mod/sodsp_event_hero.h"
+#include "h3/ui/hd_spell_scroll.h"
+#include "h3/ui/widgets.h"
+#include "h3/game/database.h"
 #include "h3/game/hero_artifacts.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_skills.h"
 #include "h3/game/victory.h"
 #include "h3/map/newmap_tail.h"
+#include "h3/map/overlaid_player.h"
 
 namespace h3::ui::screens {
 
@@ -44,9 +51,10 @@ using namespace hero_screen_ids;  // Art, the flags and counts (hero_screen.h)
 constexpr int kNone = -1, kSpellbook = Raw(Art::Spellbook), kSpellScroll = Raw(Art::SpellScroll), kCatapult = Raw(Art::Catapult),
               kBallista = Raw(Art::Ballista), kAmmoCart = Raw(Art::AmmoCart), kFirstAidTent = Raw(Art::FirstAidTent);
 constexpr int kSlotWarMachine4 = 16, kSlotSpellbook = 17;
+constexpr int kBackpackShown = 5;  // the backpack widgets 0x28 .. 0x2c
 constexpr int kTactics = Raw(content::SecondarySkill::Tactics);
 constexpr int kTownObject = Raw(content::ObjectType::Town);
-constexpr int kDialog = 1, kQuickDialog = 4, kStatDialogY = 28;
+constexpr int kDialog = 1, kQuickDialog = 4;
 constexpr int kAccept = 0x7805;
 // genrltxt.txt lines.
 constexpr int kTextExperienceDetails = 3, kTextHeroRollover = 16, kTextDismissPrompt = 23, kTextCreaturesPlural = 44,
@@ -60,31 +68,20 @@ const char* HeroScreenText(const ScreenWorld& w, int line) {
     return TextLine(w.db->texts, game::TextFileId::HeroScreen, line);
 }
 
-// hero::getNthSS's -1 (a hacked hero whose m_skillCount is above the skills it places), uitest12. The original goes on
-// with skill -1: record -1 of the skill traits table (the table pointer 0x67dcf0 holds 0x698cf0, records of 16 bytes:
-// the name, then the three level descriptions) is 0x698ce0..0x698cef, the tail of InitializeSSkillTraits' static
-// secondarySkillLevelNames[28][3] (0x698b9c): skill 27's three level descriptions and an unknown dword. Its level is
-// the hero's byte +0xc8 (secSkill[-1]): the high byte of army slot 6's count.
-int SkillMinus1Level(const HeroState& h) { return int8_t(uint32_t(h.armyCounts[6]) >> 24); }
-
-// The dword of record -1 at field `field` (0 the name, 1..3 the descriptions), i.e. secondarySkillLevelNames' flat
-// index 81 + field (a negative field reads the array further down); nullptr where that is outside the array.
-const std::string* SkillMinus1Field(const ScreenWorld& w, int field) {
-    const int flat = 81 + field;
-    if (flat < 0 || flat >= 84 || w.db->secondarySkills.size() < 28) return nullptr;
-    return &w.db->secondarySkills[size_t(flat / 3)].description[flat % 3];
-}
-
-// g_secondarySkillLevels (GOG 0x6a7570, skilllev.txt lines 0..2) indexed by a level byte as the original does:
-// [level] at 0x6a756c + 4 * level. Below 1 it reads the pointers before the array, Help.txt's Recruit window block (13,
-// three {rollover, right click} pairs ending at 0x6a756c); above 3 globals of unknown content (nullopt).
-std::optional<std::string> SkillLevelNameAt(const ScreenWorld& w, int level) {
-    if (level >= 1 && level <= 3) return std::string(TextLine(w.db->texts, game::TextFileId::SkillLevelNames, level - 1));
-    if (level <= 0 && level >= -5) {
-        const int cell = level + 5;  // 0..5: pair cell / 2, the right click on odd cells
-        return std::string(HelpText(w.db->texts, 13, cell / 2, (cell & 1) != 0));
+// sprintf(g_text, text) with no arguments (setupHeroView's specialty, GOG 0x4e1cd6): "%%" gives '%'; any other
+// conversion reads the stack past the call (nullopt).
+std::optional<std::string> FormatWithoutArguments(const char* text) {
+    std::string out;
+    for (const char* c = text; *c; ++c) {
+        if (*c != '%') {
+            out += *c;
+            continue;
+        }
+        if (c[1] != '%') return std::nullopt;
+        out += '%';
+        ++c;
     }
-    return std::nullopt;
+    return out;
 }
 
 std::string Sprintf(const char* format, ...) {
@@ -113,6 +110,46 @@ int FindHero(const ScreenWorld& w, int heroId) {
 
 }  // namespace
 
+// hero::getNthSS's -1 (a hacked hero whose m_skillCount is above the skills it places), uitest12. The original goes on
+// with skill -1: record -1 of the skill traits table (the table pointer 0x67dcf0 holds 0x698cf0, records of 16 bytes:
+// the name, then the three level descriptions) is 0x698ce0..0x698cef, the tail of InitializeSSkillTraits' static
+// secondarySkillLevelNames[28][3] (0x698b9c): skill 27's three level descriptions and an unknown dword. Its level is
+// the hero's byte +0xc8 (secSkill[-1]): the high byte of army slot 6's count.
+int SkillMinus1Level(const HeroState& h) { return int8_t(uint32_t(h.armyCounts[6]) >> 24); }
+
+// The dword of record -1 at field `field` (0 the name, 1..3 the descriptions), i.e. secondarySkillLevelNames' flat
+// index 81 + field (a negative field reads the array further down); nullptr where that is outside the array.
+const std::string* SkillMinus1Field(const ScreenWorld& w, int field) {
+    const int flat = 81 + field;
+    if (flat < 0 || flat >= 84 || w.db->secondarySkills.size() < 28) return nullptr;
+    return &w.db->secondarySkills[size_t(flat / 3)].description[flat % 3];
+}
+
+// akSSkillTraits[skill].m_levelNames[level - 1] as the original reads it: the dword at +4 * level of the skill's
+// 16-byte record (0 its name, 1..3 the descriptions), unchecked. A level byte of 0 or below (TH-A5: a hacked level)
+// reads the record's own name or the record before it; before skill 0 lies record -1 (SkillMinus1Field), whose last
+// dword is unknown. nullptr where that is outside what is known.
+const std::string* SkillTraitsDword(const ScreenWorld& w, int skill, int level) {
+    constexpr int kRecordDwords = 4;
+    const int64_t flat = int64_t(skill) * kRecordDwords + level;
+    if (flat < 0) return flat >= -kRecordDwords ? SkillMinus1Field(w, int(flat + kRecordDwords)) : nullptr;
+    const size_t record = size_t(flat / kRecordDwords), field = size_t(flat % kRecordDwords);
+    if (record >= w.db->secondarySkills.size()) return nullptr;
+    const game::SecondarySkillText& t = w.db->secondarySkills[record];
+    return field == 0 ? &t.name : &t.description[field - 1];
+}
+
+// g_secondarySkillLevels (GOG 0x6a7570, skilllev.txt lines 0..2) indexed by a level byte as the original does:
+// [level] at 0x6a756c + 4 * level (SkillLevelNameCell, QR1-T2): below 1 Help.txt's Recruit pointers, 4 a zero dword,
+// 5..100 g_systemOptionsHelp, 101 / 102 g_credits; elsewhere unknown memory (nullopt). `format`: the pointer goes to
+// sprintf's %s, where the zero dword prints "(null)"; otherwise it is strcpy'd (setupHeroView) and faults (nullopt).
+std::optional<std::string> SkillLevelNameAt(const ScreenWorld& w, int level, bool format) {
+    const std::optional<const char*> cell = SkillLevelNameCell(w.db->texts, level);
+    if (!cell) return std::nullopt;
+    if (!*cell) return format ? std::optional<std::string>("(null)") : std::nullopt;
+    return std::string(**cell ? *cell : "");
+}
+
 // ---- hero helpers ----
 
 int PrimarySkill(const HeroState& h, int skill) {
@@ -128,9 +165,28 @@ std::string HeroClassName(const ScreenWorld& w, const HeroState& h) {
 
 const char* SpecialtyShortText(const ScreenWorld& w, const HeroState& h) {
     const auto& specialties = *w.heroTables->specialties;
-    // A row past the table (a save's hero id 156..255): the original reads a char* from the bytes there.
-    if (size_t(h.id) >= specialties.size() || specialties[size_t(h.id)].pastTable) return nullptr;
-    return specialties[size_t(h.id)].shortName.c_str();
+    if (size_t(h.id) >= specialties.size()) return nullptr;
+    const game::HeroSpecialty& s = specialties[size_t(h.id)];
+    // A row past the table (a save's hero id 156..255): the char* there (QR1-T8); a 0 or garbage faults.
+    if (s.pastTable) return s.shortPast.kind == game::PortraitKind::Name ? s.shortPast.name.c_str() : nullptr;
+    return s.shortName.c_str();
+}
+
+const char* SpecialtyDescriptionText(const ScreenWorld& w, const HeroState& h) {
+    const auto& specialties = *w.heroTables->specialties;
+    if (size_t(h.id) >= specialties.size()) return nullptr;
+    const game::HeroSpecialty& s = specialties[size_t(h.id)];
+    if (s.pastTable)
+        return s.descriptionPast.kind == game::PortraitKind::Name ? s.descriptionPast.name.c_str() : nullptr;
+    return s.description.c_str();
+}
+
+std::string SodSpHeroBiography(const ScreenWorld& w, const HeroState& h) {
+    return h.customBio ? h.biography : std::string(TextLine(w.db->texts, game::TextFileId::HeroBios, h.id));
+}
+
+std::string SodSpBiographyBox(const ScreenWorld& w, const HeroState& h) {
+    return "{" + game::HeroNameText(h) + "}\n\n" + SodSpHeroBiography(w, h);
 }
 
 std::string HeroBiography(const ScreenWorld& w, const HeroState& h, const HeroState& current) {
@@ -145,14 +201,30 @@ std::string HeroBiography(const ScreenWorld& w, const HeroState& h, const HeroSt
     return name;
 }
 
+// type_artifact::getDescription GOG 0x4db3e0: the artifact's description, a scroll's with its spell's name.
 std::string ArtifactDescription(const ScreenWorld& w, const HeroArtifact& a) {
-    const std::string& d = (*w.heroTables->artifacts)[size_t(a.id)].description;
+    const auto& artifacts = *w.heroTables->artifacts;
+    if (a.id < 0 || size_t(a.id) >= artifacts.size()) {
+        // A hacked id past akArtifactTraits: ids 144 / 145 read the artifact slots' table that follows, whose dword
+        // at +4 is a slot's m_type, a small number, as the description's pointer (the original's strcpy faults);
+        // other ids read unknown memory. (H3_FULL: the altar's backpack right-click on 144 read past our vector.)
+        w.Refuse(__LINE__);
+        return std::string();
+    }
+    const std::string& d = artifacts[size_t(a.id)].description;
     if (a.id != kSpellScroll) return d;
     std::string result;
     size_t at = 0;
     while (at < d.size() && d[at] != '[') result += d[at++];
     if (at < d.size() && d[at] == '[') {
-        result += w.db->spells[size_t(a.extra)].name;
+        // TH-C3: akSpellTraits[m_extra].m_name unchecked: past the 81 rows the exe's static data (SpellNameAt); a
+        // NULL or non-string dword faults in the append (refused).
+        const game::PortraitRef spell = game::SpellNameAt(*w.db, a.extra);
+        if (spell.kind != game::PortraitKind::Name) {
+            w.Refuse(__LINE__);
+            return std::string();
+        }
+        result += spell.name;
         while (at < d.size() && d[at] != ']') ++at;
         if (at < d.size() && d[at] == ']') ++at;
     }
@@ -160,14 +232,27 @@ std::string ArtifactDescription(const ScreenWorld& w, const HeroArtifact& a) {
     return result;
 }
 
+// type_artifact::getRolloverText GOG 0x4db350
 std::string ArtifactRollover(const ScreenWorld& w, const HeroArtifact& a) {
     if (a.id == kNone) return HeroScreenText(w, 11);
     if (a.id == kSpellbook) return HeroScreenText(w, 14);
-    return Sprintf(HeroScreenText(w, 15), (*w.heroTables->artifacts)[size_t(a.id)].name.c_str());
+    const auto& artifacts = *w.heroTables->artifacts;
+    if (a.id < 0 || size_t(a.id) >= artifacts.size()) {  // a hacked id past akArtifactTraits: not modelled here
+        w.Refuse(__LINE__);
+        return std::string();
+    }
+    return Sprintf(HeroScreenText(w, 15), artifacts[size_t(a.id)].name.c_str());
 }
 
+// getArmyName GOG 0x440100: "" outside 0..g_creatureTypeLast (150). The table has 150 rows, so type 150 (a hacked
+// map's or save's army slot) reads the exe's record past it: not modelled here, refused (OOR-12; adv_hover's twin).
 const char* ArmyName(const ScreenWorld& w, int type, int count) {
     const auto& c = *w.heroTables->creatures;
+    constexpr int kCreatureTypeLastValue = 150;
+    if (type == kCreatureTypeLastValue && c.size() == size_t(kCreatureTypeLastValue)) {
+        w.Refuse(__LINE__);
+        return "";
+    }
     if (type < 0 || size_t(type) >= c.size()) return "";
     return count == 1 ? c[size_t(type)].nameSingular.c_str() : c[size_t(type)].namePlural.c_str();
 }
@@ -179,20 +264,21 @@ bool PutInBackpack(HeroState& h, const HeroArtifact& art, int slot) {
 
 // ---- THeroScreenWindow ----
 
+// THeroScreenWindow::THeroScreenWindow GOG 0x4de710
 HeroScreenWindow::HeroScreenWindow(ScreenWorld& w, HeroScreenState& s) : AdvPopup(w, 0x40, 7, 0x2a0, 0x24a, 0x12), state(s) {
     Ui& u = *w.ui;
     const bool sod = w.game->mapKind >= kMapKindSod;
     auto text = [&](int x, int y, int wd, int h, const char* font, int color, int id, int justify) {
-        Own(std::make_unique<TextWidget>(u, x, y, wd, h, nullptr, font, color, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x, y, wd, h, nullptr, font, color, id, justify, 0, kTextKind));
     };
     auto icon = [&](int x, int y, int wd, int h, int id, const char* def, int frame) {
         Own(std::make_unique<IconWidget>(u, x, y, wd, h, id, def, frame, 0, false, 0, 0x10));
     };
     auto border = [&](int x, int y, int wd, int h, int id, const char* pcx) {
-        Own(std::make_unique<BitmapBorder>(u, x, y, wd, h, id, pcx, 0x800));
+        Own(std::make_unique<BitmapBorder>(u, x, y, wd, h, id, pcx, kPictureBorder));
     };
     auto button = [&](int x, int y, int wd, int h, int id, const char* def, bool end, int hotkey) {
-        return Own(std::make_unique<Button>(u, x, y, wd, h, id, def, 0, 1, end, hotkey, 2));
+        return Own(std::make_unique<Button>(u, x, y, wd, h, id, def, 0, 1, end, hotkey, kButtonStyle));
     };
     border(0, 0, width, height, 0, sod ? "heroscr4.pcx" : "heroscr3.pcx");
     text(0x52, 0x1e, 0xdc, 0x28, "bigfont.fnt", 7, 0x1, 1);
@@ -202,7 +288,8 @@ HeroScreenWindow::HeroScreenWindow(ScreenWorld& w, HeroScreenState& s) : AdvPopu
     text(0x5a, 0x5b, 0x42, 0x12, "smalfont.fnt", 7, 0x68, 1);
     text(0xa0, 0x5b, 0x42, 0x12, "smalfont.fnt", 7, 0x69, 1);
     text(0xe6, 0x5b, 0x42, 0x12, "smalfont.fnt", 7, 0x6a, 1);
-    text(0x44, 0xb8, 0x5a, 0x12, "smalfont.fnt", 1, 0x6b, 0);
+    const SpecialtyLines& sl = kSpecialtyLines[(hdWidgets_ = HdHeroScreen(u)) || mod::Current().superRus];
+    text(0x44, sl.captionY, 0x5a, 0x12, "smalfont.fnt", 1, 0x6b, 0);
     text(0x44, 0xe8, 0x5a, 0x12, "smalfont.fnt", 1, 0x6c, 0);
     text(0xd3, 0xe8, 0x5a, 0x12, "smalfont.fnt", 1, 0x6d, 0);
     text(0x173, 0x1af, 0x42, 0x28, "smalfont.fnt", 1, 0x6e, 0);
@@ -237,7 +324,7 @@ HeroScreenWindow::HeroScreenWindow(ScreenWorld& w, HeroScreenState& s) : AdvPopu
     border(0x263, 0x57, 0x30, 0x20, 0x8a, "hpsyyy.pcx");
     border(0x8, 0x22f, 0x290, 0x13, 0x72, "HeroBar.pcx");
     text(0x8, 0x22f, 0x290, 0x13, "smalfont.fnt", 1, 0x73, 1);
-    text(0x44, 0xcc, 0x5a, 0x12, "smalfont.fnt", 1, 0x8b, 0);
+    text(0x44, sl.y, sl.w, sl.h, "smalfont.fnt", 1, 0x8b, 0);
     text(0x44, 0xfc, 0x5a, 0x12, "smalfont.fnt", 1, 0x70, 0);
     text(0xd3, 0xfc, 0x5a, 0x12, "smalfont.fnt", 1, 0x71, 0);
     button(0x21b, 0x207, 0x36, 0x20, 0x7f, "hsbtns9.def", false, 0);
@@ -249,7 +336,7 @@ HeroScreenWindow::HeroScreenWindow(ScreenWorld& w, HeroScreenState& s) : AdvPopu
     button(0x1e1, 0x1e3, 0x36, 0x20, 0x7a, "hsbtns6.def", false, 0x26);
     button(0x1e1, 0x207, 0x36, 0x20, 0x7c, "hsbtns7.def", false, 0x14);
     button(0x21b, 0x1e3, 0x36, 0x20, 0x7e, "hsbtns8.def", false, 0x30);
-    for (Widget* wd : widgets) AddWidget(wd, -1);
+    for (Widget* wd : widgets) AddWidget(wd, -1); if (hdWidgets_) HdMakeWidgets();
 }
 
 HeroScreenWindow::~HeroScreenWindow() {
@@ -283,12 +370,19 @@ int HeroScreenWindow::ExitDialog(Message& msg) {
 }
 
 void HeroScreenWindow::UpdateHeroLocator(int which) {
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (players[world.localPlayer])
     const map::PlayerState& p = world.game->players[size_t(world.localPlayer)];
     if (which >= p.heroCount) {
         WidgetClearStatus(which + kLocator0, kStActive);
         return;
     }
-    const HeroState& shown = world.game->heroes[size_t(p.heroes[size_t(topHero + which)])];
+    // The id read unchecked from the player's list (a hacked count reads the record's next fields: PlayerHeroAt).
+    const std::optional<int32_t> id = map::PlayerHeroAt(p.heroes, world.localPlayer, topHero + which);
+    if (!id || *id < 0 || size_t(*id) >= world.game->heroes.size()) {
+        world.Refuse(__LINE__);
+        return;
+    }
+    const HeroState& shown = world.game->heroes[size_t(*id)];
     Message m;
     m.id = kMsgWidget;
     m.codeX = kCmdSetImage;
@@ -315,7 +409,38 @@ void HeroScreenWindow::UpdateArtifactSlot(int id, int artifact) {
     }
 }
 
+// HD.UI.Ext.SpellScroll (mod::Options::Hd::spellScroll): the icon widget `id` shows def.SpScrArt's picture of the spell
+// (null: the widget's own DEF again). HD writes the widget's sprite and frame fields directly.
+void HeroScreenWindow::HdScrollPicture(int id, const HeroArtifact* scroll) {
+    auto* icon = dynamic_cast<IconWidget*>(GetWidget(id));
+    if (!icon) return;  // itemById's null: HD skips the widget
+    if (!scroll) {
+        HdHideSpellScroll(icon);
+        return;
+    }
+    HdShowSpellScroll(icon, scroll->extra);
+}
+
 void HeroScreenWindow::UpdateSlot(int slot) {
+    // HD_SOD 0x01039d00 (HiHook 0x4db200) before the original: both of the slot's widgets get artifact.def back
+    const bool hdScroll = mod::Current().hd.spellScroll;
+    if (hdScroll) HdScrollPicture(slot + kArtifactHighlight0, nullptr), HdScrollPicture(slot + kArtifactSlot0, nullptr);
+    UpdateSlotOriginal(slot);
+    // ... and after it a spell scroll in the slot shows its spell where the artifact shows: the highlight widget when
+    // the dragged artifact fits the slot (hero::canReplaceArtifactInSlot asked again), else the slot's own
+    const HeroArtifact& a = Hero().bodyArtifacts[slot];
+    if (!hdScroll || a.id != kSpellScroll) return;
+    bool fits = false;
+    if (state.dragged.id != kNone) {
+        const game::HeroWorld hw = world.HeroWorld();
+        const std::optional<bool> ok = adv::CanReplaceArtifactInSlot(Hero(), state.dragged.id, slot, *world.heroTables, hw);
+        if (!ok) world.Refuse(__LINE__);
+        fits = ok.value_or(false);
+    }
+    HdScrollPicture(slot + (fits ? kArtifactHighlight0 : kArtifactSlot0), &a);
+}
+
+void HeroScreenWindow::UpdateSlotOriginal(int slot) {
     const HeroState& h = Hero();
     int artifact = h.bodyArtifacts[slot].id;
     if (artifact == kNone) {
@@ -324,6 +449,12 @@ void HeroScreenWindow::UpdateSlot(int slot) {
         if (remaining > 0) {
             for (int i = game::kArtifactSlotCount;;) {
                 --i;
+                // TH-C4: a hacked count above the empty slots of the type runs i to -1, and bitset<19>::test(-1)
+                // throws out_of_range (0x4daff8 _Xran): the game ends there.
+                if (i < 0) {
+                    world.Crash(__LINE__);
+                    return;
+                }
                 if (!(game::kArtifactSlotMasks[type] >> i & 1)) continue;
                 if (i == slot) {
                     artifact = kArtifactFrameLocked;
@@ -354,6 +485,18 @@ void HeroScreenWindow::UpdateAllSlots() {
 }
 
 void HeroScreenWindow::UpdateBackpack() {
+    const HeroState& h = Hero();
+    // HD_SOD 0x01039c20 (HiHook 0x4db460): the five widgets get artifact.def back, then a spell scroll shows its spell
+    const bool hdScroll = mod::Current().hd.spellScroll;
+    if (hdScroll)
+        for (int i = 0; i < kBackpackShown; ++i) HdScrollPicture(i + kBackpack0, nullptr);
+    UpdateBackpackOriginal();
+    if (hdScroll)
+        for (int i = 0; i < kBackpackShown; ++i)
+            if (h.backpack[i].id == kSpellScroll) HdScrollPicture(i + kBackpack0, &h.backpack[i]);
+}
+
+void HeroScreenWindow::UpdateBackpackOriginal() {
     const HeroState& h = Hero();
     for (int i = 0; i < 5; ++i) UpdateArtifactSlot(i + 0x28, h.backpack[i].id);
     const bool more = game::LastBackpackIndex(h) + 1 > 5;
@@ -424,6 +567,8 @@ void HeroScreenWindow::SetupHeroView() {
     int noDismiss = state.noDismiss;
     if (h.isVisible && h.objectBelowFlag && h.objectTypeUnder == kTownObject) noDismiss = 1;
     if (game::CheckForDefeatedHeroLoss(*world.game, h, *world.heroTables)) noDismiss = 1;
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (players[world.localPlayer]).
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied: the colours below).
     const map::PlayerState& local = world.game->players[size_t(world.localPlayer)];
 
     BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, world.localPlayer);
@@ -458,10 +603,13 @@ void HeroScreenWindow::SetupHeroView() {
     }
     UpdateStats();
     BroadcastMessage(kMsgWidget, kCmdSetIconFrame, kSpecialtyIcon, h.id);
-    if (const char* specialty = SpecialtyShortText(world, h))
-        setText(kSpecialtyText, specialty);
+    CheckIconFrame(world, *this, kSpecialtyIcon);  // QR-Q8-7: un44.def has 156 frames, a save's hero id 156..255
+    const char* specialty = SpecialtyShortText(world, h);
+    const std::optional<std::string> specialtyText = specialty ? FormatWithoutArguments(specialty) : std::nullopt;
+    if (specialtyText)
+        setText(kSpecialtyText, *specialtyText);
     else
-        world.Refuse(__LINE__);  // g_heroSpecificAbilities[id]'s text past the table
+        world.Refuse(__LINE__);  // the text past g_heroSpecificAbilities, or a '%' conversion without an argument
     setText(0x70, std::to_string(h.experience));
     if (h.unk48 & kTightFormation) {
         BroadcastMessage(kMsgWidget, kCmdSetStatus, kTight, kStHighlighted);
@@ -470,7 +618,8 @@ void HeroScreenWindow::SetupHeroView() {
         BroadcastMessage(kMsgWidget, kCmdSetStatus, kLoose, kStHighlighted);
         BroadcastMessage(kMsgWidget, kCmdClearStatus, kTight, kStHighlighted);
     }
-    if (h.secSkill[kTactics] > 0) {
+    // hasSecondarySkill(Tactics): the position byte (+0xf8, unsigned), GOG 0x4e1daa; not the level (TH-A5).
+    if (uint8_t(h.secSkillPosition[kTactics]) > 0) {
         BroadcastMessage(kMsgWidget, kCmdSetStatus, kFormation, kStActive | kStDrawn);
         BroadcastMessage(kMsgWidget, kCmdClearStatus, kFormation, kStDimmedNoDraw);
         BroadcastMessage(kMsgWidget, (h.unk48 & kTacticsFormation) ? kCmdSetStatus : kCmdClearStatus, kFormation, kStHighlighted);
@@ -488,7 +637,7 @@ void HeroScreenWindow::SetupHeroView() {
             const int skill = game::NthSecondarySkill(h, i);
             if (skill < 0) {  // more skills counted than placed: record -1 of the skill table (SkillMinus1Field)
                 const int level = SkillMinus1Level(h);
-                const std::optional<std::string> levelName = SkillLevelNameAt(world, level);
+                const std::optional<std::string> levelName = SkillLevelNameAt(world, level, false);
                 const std::string* name = SkillMinus1Field(world, 0);
                 // The icon's frame 3 * -1 + level + 2: below 0 the draw indexes the frame vector before its start.
                 if (level - 1 < 0 || !levelName || !name) {
@@ -503,9 +652,17 @@ void HeroScreenWindow::SetupHeroView() {
                 BroadcastMessage(kMsgWidget, kCmdSetStatus, i + kSkillLevel0, kStDrawn);
                 continue;
             }
-            BroadcastMessage(kMsgWidget, kCmdSetIconFrame, i + kSkillIcon0, skill * 3 + h.secSkill[skill] + 2);
+            // g_secondarySkillLevels[level - 1] unchecked: a placed skill of level <= 0 or > 3 (SkillLevelNameAt).
+            const std::optional<std::string> levelName = SkillLevelNameAt(world, h.secSkill[skill], false);
+            const int frame = skill * 3 + h.secSkill[skill] + 2;  // the icon: 3 frames a skill (basic..expert) after 3 leading frames
+            if (!levelName || frame < 0) {
+                world.Refuse(__LINE__);
+                continue;
+            }
+            BroadcastMessage(kMsgWidget, kCmdSetIconFrame, i + kSkillIcon0, frame);
+            CheckIconFrame(world, *this, i + kSkillIcon0);  // a level byte past expert: frames past secskill.def's 87
             setText(i + kSkillName0, world.db->secondarySkills[size_t(skill)].name);
-            setText(i + kSkillLevel0, TextLine(world.db->texts, game::TextFileId::SkillLevelNames, h.secSkill[skill] - 1));
+            setText(i + kSkillLevel0, *levelName);
             BroadcastMessage(kMsgWidget, kCmdSetStatus, i + kSkillIcon0, kStDrawn);
             BroadcastMessage(kMsgWidget, kCmdSetStatus, i + kSkillName0, kStDrawn);
             BroadcastMessage(kMsgWidget, kCmdSetStatus, i + kSkillLevel0, kStDrawn);
@@ -518,7 +675,7 @@ void HeroScreenWindow::SetupHeroView() {
     UpdateAllSlots();
     UpdateBackpack();
     BroadcastMessage(kMsgWidget, kCmdSetStatus, kMixedArmy, kStDimmedNoDraw);
-    if (!world.LocalHuman(world.currentPlayer)) {
+    if (!MayChange()) {
         for (int id : {0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x7f, 0x81, 0x7a, 0x7c, 0x7e}) GetWidget(id)->Enable(false);
         GetWidget(kExit)->Enable(true);
     }
@@ -534,6 +691,7 @@ void HeroScreenWindow::MessageUpdate(const std::string& text) {
     DrawWindow(true, kStatusBorder, kStatusBar);
 }
 
+// THeroScreenWindow::updateHeroScreenStatusBar GOG 0x4db660
 void HeroScreenWindow::UpdateStatusBar(const Message& msg) {
     if (state.dragged.id != kNone) return;
     const HeroState& h = Hero();
@@ -606,7 +764,7 @@ void HeroScreenWindow::UpdateStatusBar(const Message& msg) {
             // getNthSS's -1 (more skills counted than placed, 0x4dbc0a): record -1 of the skill table (its name: skill
             // 27's basic description) with g_secondarySkillLevels[level byte] (SkillLevelNameAt).
             if (skill < 0) {
-                const std::optional<std::string> levelName = SkillLevelNameAt(world, SkillMinus1Level(h));
+                const std::optional<std::string> levelName = SkillLevelNameAt(world, SkillMinus1Level(h), true);
                 const std::string* name = SkillMinus1Field(world, 0);
                 if (!levelName || !name) {
                     world.Refuse(__LINE__);
@@ -615,8 +773,12 @@ void HeroScreenWindow::UpdateStatusBar(const Message& msg) {
                 MessageUpdate(Sprintf(HeroScreenText(world, 21), levelName->c_str(), name->c_str()));
                 return;
             }
-            t = Sprintf(HeroScreenText(world, 21), TextLine(world.db->texts, game::TextFileId::SkillLevelNames, h.secSkill[skill] - 1),
-                        world.db->secondarySkills[size_t(skill)].name.c_str());
+            const std::optional<std::string> levelName = SkillLevelNameAt(world, h.secSkill[skill], true);
+            if (!levelName) {  // g_secondarySkillLevels[level - 1] past the known pointers (TH-A5)
+                world.Refuse(__LINE__);
+                return;
+            }
+            t = Sprintf(HeroScreenText(world, 21), levelName->c_str(), world.db->secondarySkills[size_t(skill)].name.c_str());
         }
     }
     MessageUpdate(t);
@@ -626,7 +788,7 @@ void HeroScreenWindow::ViewStat(int stat, bool quick) {
     NormalDialogArgs a;
     a.text = ArrayText(world.db->texts, 0, stat);
     a.type = quick ? kQuickDialog : kDialog;
-    a.y = kStatDialogY;
+    a.y = world.InfoBoxY();
     a.res1 = stat + 31;
     a.extra1 = int(uint16_t(PrimarySkill(Hero(), stat))) | 0x10000;
     world.host->NormalDialog(a);
@@ -638,7 +800,7 @@ void ViewArtifact(const ScreenWorld& world, const HeroArtifact& art, bool quick)
     NormalDialogArgs a;
     a.text = ArtifactDescription(world, art);
     a.type = quick ? kQuickDialog : kDialog;
-    a.y = kStatDialogY;
+    a.y = world.InfoBoxY();
     if (art.id == kSpellScroll) {
         a.res1 = 9;
         a.extra1 = art.extra;
@@ -660,13 +822,15 @@ void HeroScreenWindow::HandleArtifactClick(int code, bool rightMouse) {
     if (state.dragged.id == kNone) {
         if (old.id == kNone) return;
         if (rightMouse) {
-            if (world.game->mapKind >= kMapKindSod) {
+            // Inlined here: hero::showDisassembleArtifactDialog GOG 0x4d9b30 (the combination's question and split)
+            // Inlined here: hero::showAssembleArtifactDialog GOG 0x4d9cc0 (a part's question and assembly)
+            if (world.game->mapKind >= kMapKindSod && !state.viewOnly) {
                 const game::ArtifactInfo& info = (*t.artifacts)[size_t(old.id)];
                 if (info.comboIndex != -1) {
                     NormalDialogArgs a;
                     a.text = ArtifactDescription(world, HeroArtifact{old.id, -1}) + "\n\n" + world.General(kTextDisassemblyPrompt);
                     a.type = 2;
-                    a.y = kStatDialogY;
+                    a.y = world.InfoBoxY();
                     if (world.host->NormalDialog(a) == kAccept) {
                         if (!game::DisassembleCombination(h, slot, t, hw)) world.Refuse(__LINE__);
                         refresh();
@@ -682,7 +846,7 @@ void HeroScreenWindow::HandleArtifactClick(int code, bool rightMouse) {
                         a.text = ArtifactDescription(world, HeroArtifact{old.id, -1}) + "\n\n" +
                                  Format1(world.General(kTextAssemblyPrompt), (*t.artifacts)[size_t(assembled)].name.c_str());
                         a.type = 2;
-                        a.y = kStatDialogY;
+                        a.y = world.InfoBoxY();
                         a.res1 = 8;
                         a.extra1 = assembled;
                         if (world.host->NormalDialog(a) == kAccept) {
@@ -695,14 +859,15 @@ void HeroScreenWindow::HandleArtifactClick(int code, bool rightMouse) {
             }
             ViewArtifact(old, rightMouse);
         } else if (slot == kSlotSpellbook) {
+            // host: HeroMagicTerrain - hero::getSpecialTerrain GOG 0x4e4fa0 (the hero's magic ground)
             RunSpellbook(world, state.currentHero, world.host->HeroMagicTerrain(state.currentHero));
-        } else if (slot == kSlotWarMachine4) {
+        } else if (slot == kSlotWarMachine4 && !state.viewOnly) {
             NormalDialogArgs a;
             a.text = world.General(kTextCatapultEquipped);
             a.res1 = 8;
             a.extra1 = 3;
             world.host->NormalDialog(a);
-        } else if (world.LocalHuman(world.currentPlayer)) {
+        } else if (MayChange()) {
             state.dragged = old;
             if (!game::RemoveArtifact(h, slot, t)) world.Refuse(__LINE__);
             refresh();
@@ -716,9 +881,10 @@ void HeroScreenWindow::HandleArtifactClick(int code, bool rightMouse) {
     if (!fits.value_or(false)) return;
     auto offer = [&] {
         if (world.game->mapKind < kMapKindSod) return;
-        uint32_t& bits = world.game->players[size_t(h.owner)].combinations;
-        const int r = game::OfferCombinationAssembly(
-            h, slot, bits,
+        // hero::offerCombinationArtifactAssembly indexes m_players by the hero's owner byte unchecked (a hacked
+        // owner: the overlaid record's bits, map::OfferOwnerCombinationAssembly).
+        const int r = map::OfferOwnerCombinationAssembly(
+            *world.game, h, slot,
             [&](int32_t assembled) {
                 NormalDialogArgs a;
                 a.text = Format1(world.General(kTextAssemblyPrompt), (*t.artifacts)[size_t(assembled)].name.c_str());
@@ -751,6 +917,7 @@ void HeroScreenWindow::HandleArtifactClick(int code, bool rightMouse) {
 }
 
 void HeroScreenWindow::HandleBackpackClick(int code, bool rightMouse) {
+    if (state.viewOnly) return;  // the right click too, as SoD_SP does
     HeroState& h = Hero();
     const int index = code - kBackpack0;
     const HeroArtifact old = h.backpack[index];
@@ -772,6 +939,7 @@ void HeroScreenWindow::HandleBackpackClick(int code, bool rightMouse) {
     if (rightMouse) return;
     if (!PutInBackpack(h, state.dragged, index)) {
         NormalDialogArgs a;
+        // Inlined here: hero::getBackpackError GOG 0x4e2ed0 (the full backpack's line, else the artifact's format)
         a.text = int8_t(h.backpackCount) >= game::kBackpackSize
                      ? std::string(world.General(kTextBackpackFull))
                      : Format1(world.General(kTextBackpackFormat), (*world.heroTables->artifacts)[size_t(state.dragged.id)].name.c_str());
@@ -785,9 +953,22 @@ void HeroScreenWindow::HandleBackpackClick(int code, bool rightMouse) {
     world.host->SetPointer(0, 0);
 }
 
-int HeroScreenWindow::WindowHandler(Message& msg) {
+bool HeroScreenWindow::MayChange() const { return !state.viewOnly && world.LocalHuman(world.currentPlayer); }
+
+bool SodSpEatsHeroClick(const Message& msg, const HeroState& h) {
+    if (!mod::SodSpLoaded() || msg.id != kMsgWidget || msg.codeX != kEvSelect ||
+        !(msg.qualifier & (kModShift | kModControl)))
+        return false;
+    const int slot = msg.codeY - HeroScreenWindow::kArmySlot0;
+    if (slot < 0 || slot >= game::kArmySlotCount) return false;
+    return h.armyTypes[slot] != -1 && h.armyCounts[slot] < 1;
+}
+
+int HeroScreenWindow::WindowHandlerOriginal(Message& msg) {
     int exitFlag = 0;
-    const int result = AdvPopup::WindowHandler(msg);
+    // SoD_SP's look (single player only) moves g_currentPlayer: the timer's isExpired finds no local human there and the
+    // window stays open.
+    const int result = state.viewOnly ? WindowEx::WindowHandler(msg) : AdvPopup::WindowHandler(msg);
     if (result) return result;
     const map::PlayerState& local = world.game->players[size_t(world.localPlayer)];
     const bool rightMouse = (msg.qualifier & kModRight) != 0;
@@ -831,6 +1012,7 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
         }
         case kBackpackLeft:
             game::RotateBackpackLeft(h);
+            // covers: hero::getLastBackpackIndex GOG 0x4dbd90 via UpdateBackpack -> LastBackpackIndex
             UpdateBackpack();
             DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             break;
@@ -877,10 +1059,11 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
             if (!dragging) world.host->LuckInfo(state.currentHero, type);
         } else if (id == 0x6b || id == 0x76 || id == 0x8b) {
             if (!dragging) {
-                if (!SpecialtyShortText(world, h))
-                    world.Refuse(__LINE__);  // g_heroSpecificAbilities[id]'s text past the table
+                // windowHandler reads only the description (QR1-T8).
+                if (const char* text = SpecialtyDescriptionText(world, h))
+                    dialog(text, type);
                 else
-                    dialog((*world.heroTables->specialties)[size_t(h.id)].description, type);
+                    world.Refuse(__LINE__);  // g_heroSpecificAbilities[id]'s description past the table
             }
         } else if (id == 0x6d || id == 0x71 || id == 0x78) {
             if (!dragging) {
@@ -905,7 +1088,7 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
                 }
             } else if ((rightMouse && h.armyTypes[slot] != -1) || (!rightMouse && state.armySlot == slot)) {
                 state.armyStripLive = 0;
-                int armies = 0;
+                int armies = 0;  // Inlined here: armyGroup::getNumArmies GOG 0x44acc0
                 for (int k = 0; k < game::kArmySlotCount; ++k) armies += h.armyTypes[k] != -1;
                 world.host->ViewArmyOf({h.armyTypes, h.armyCounts}, slot, state.currentHero, -1, 0x77, 0x14,
                                        !world.castleOpen && armies > 1, rightMouse);
@@ -938,12 +1121,24 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
                 UpdateStatusBar(msg);
             }
         } else if (id >= kArtifactSlot0 && id < kArtifactSlot0 + game::kArtifactSlotCount) {
+            // covers: THeroScreenWindow::updateSlot GOG 0x4daf90 via HandleArtifactClick -> UpdateAllSlots -> UpdateSlot (retail
+            // inlines updateAllSlots' loop at some of the inlined handleArtifactClick's sites)
             HandleArtifactClick(id, rightMouse);
         } else if (id >= kBackpack0 && id < kBackpack0 + kVisibleBackpackSlots) {
             HandleBackpackClick(id, rightMouse);
         } else if (id >= kLocator0 && id < kLocator0 + kHeroLocatorCount) {
             if (rightMouse) {
-                world.host->QuickHero(local.heroes[size_t(topHero + id - kLocator0)]);
+                // BT-Q8-5: a locator over hero -1 (a hacked hero list) makes TQuickHeroWindow on getHero(-1)'s NULL
+                // (block 0x4de2f8; the window faults at 0x52ebe5); an id past the heroes reads past m_heroes.
+                const int32_t hero = local.heroes[size_t(topHero + id - kLocator0)];
+                if (hero < 0 || size_t(hero) >= world.game->heroes.size()) {
+                    world.Crash(__LINE__);
+                    break;
+                }
+                // host: QuickHero - TQuickHeroWindow::TQuickHeroWindow GOG 0x52ead0 (App::QuickHero, at 0x1a4 / 0x140)
+                // host: QuickHero - TQuickTownWindow::quickWindowWait GOG 0x530d30 (the window's quick view)
+                // host: QuickHero - TQuickHeroWindow::~TQuickHeroWindow GOG 0x52f3d0
+                world.host->QuickHero(hero);
                 break;
             }
             if (state.armySlot != -1 || dragging) break;
@@ -970,7 +1165,7 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
             if (rightMouse) dialog(HeroScreenText(world, 31), 4);
         } else if (id == kMixedArmy) {
             if (rightMouse) dialog(HeroScreenText(world, 32), 4);
-        } else if (!dragging) {
+        } else if (!dragging && !state.viewOnly) {
             int nth;
             if (id >= kSkillIcon0 && id <= kSkillIcon0 + 7)
                 nth = id - kSkillIcon0;
@@ -997,11 +1192,18 @@ int HeroScreenWindow::WindowHandler(Message& msg) {
                 world.host->NormalDialog(a);
                 break;
             }
+            // A hacked level byte (TH-A5) reads another dword of the table; the picture's frame follows the byte.
+            const std::string* text = SkillTraitsDword(world, skill, h.secSkill[skill]);
+            const int frame = 3 * skill + h.secSkill[skill] + 2;
+            if (!text || frame < 0) {  // an unknown dword (a string read through it) or a frame below 0
+                world.Refuse(__LINE__);
+                break;
+            }
             NormalDialogArgs a;
-            a.text = world.db->secondarySkills[size_t(skill)].description[h.secSkill[skill] - 1];
+            a.text = *text;
             a.type = type;
             a.res1 = 0x14;
-            a.extra1 = 3 * skill + h.secSkill[skill] + 2;
+            a.extra1 = frame;
             world.host->NormalDialog(a);
         }
         break;
@@ -1025,11 +1227,59 @@ void RunHeroView(ScreenWorld& world, HeroScreenState& state, int heroId, int noD
     HeroScreenWindow window(world, state);
     SetWinText(world, window, 6);
     state.heroPosition = FindHero(world, world.game->heroes[size_t(heroId)].id);
-    window.SetupHeroView();
+    window.SetupHeroView(); const HdMouseScope mouse(world.ui->input, HdHeroScreen(*world.ui));
     if (quickView)
         world.ui->wm->DoQuickView(&window);
     else
         window.DoModal(false);
+}
+
+int HeroViewFramed(HeroViewFrame& f, int hero, int alreadyFaded, bool quickView) {
+    map::NewMapGame& g = *f.game;
+    mod::SodSpEventHero(g, f.currentPlayer);
+    // HD+ (HiHook on heroView, 0x01099a20): no hero, or another player's hero: no screen. SoD_SP's link lies outside of it
+    // and calls the original itself (GetOriginalFunc, 0x10023825), so with SoD_SP loaded HD+'s never runs.
+    if (mod::Current().hd.plus && !mod::SodSpLoaded() && f.localPlayer >= 0) {
+        if (hero == -1) return 0;
+        if (hero >= 0 && size_t(hero) < g.heroes.size()) {
+            const int owner = int8_t(g.heroes[size_t(hero)].owner);
+            if (owner != -1 && owner != f.localPlayer) return 0;
+        }
+    }
+    if (hero < 0 || size_t(hero) >= g.heroes.size()) return -1;
+    constexpr int kTrimLoopingSounds = 4;  // trimLoopingSounds(4): the looping samples kept
+    if (f.trimLoopingSounds) f.trimLoopingSounds(kTrimLoopingSounds);
+    game::HeroState& h = g.heroes[size_t(hero)];
+    // g_currentPlayer->isLocalHuman() && its m_currHeroId == the hero's id: off a hero entrance cell the current hero
+    // is demobilized.
+    const int32_t cp = f.currentPlayer;
+    // (SoD_SP's look at a hero moves g_currentPlayer by a byte while the screen is open, so the test never holds.)
+    if (!f.viewOnly && cp >= 0 && cp < map::kPlayerCount && f.localHuman[size_t(cp)] && g.players[size_t(cp)].currentHero == h.id) {
+        const map::MapBody& body = g.map.map.body;
+        // advManager::getCell(curr->getLocation()) GOG 0x412bd0: the position packed into a type_point (10-bit x and
+        // y, 4-bit z), cell (0, 0, 0) for a point type_point::isValid refuses (x or y outside the map; z not tested).
+        // A level past the cells is unknown memory: refused.
+        const int64_t at = adv::AdvCellIndex(adv::MakePoint(h.x, h.y, h.z), g.map.scenario.mapWidth,
+                                             g.map.scenario.mapHeight, body.size);
+        if (at < 0 || at >= int64_t(body.cells.size())) return -1;
+        const map::MapCell& cell = body.cells[size_t(at)];
+        constexpr int32_t kHeroObject = content::Raw(content::ObjectType::Hero);
+        constexpr uint16_t kEntrance = 0x1000;  // MapCell::flags: the trigger (entrance) bit
+        if (cell.objectType != kHeroObject || !(cell.flags & kEntrance)) {
+            if (!f.demobilizeCurrHero || f.demobilizeCurrHero() != 0) return -1;
+        }
+    }
+    const int ret = f.window ? f.window() : 0;
+    if (!quickView && f.reseed) f.reseed();
+    if (ret == kHeroViewDismissReturn) {
+        if (!f.dismissed || f.dismissed(hero, alreadyFaded != 0) != 0) return -1;
+        return 1;
+    }
+    const game::HeroWorld hw = map::HeroWorldOf(g, f.rus);
+    const std::optional<int32_t> m = game::CalcMaxMovement(h, *f.tables, hw);  // hero::getMobility GOG 0x4e4990
+    if (!m) return -1;
+    h.maxMovement = *m;
+    return 0;
 }
 
 }  // namespace h3::ui::screens

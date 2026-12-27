@@ -1,9 +1,10 @@
 #pragma once
 // The mod version's texts in h3_game (h3/content/text.h): which language, where the language files are.
 //
-// The language: [Interface] Language= of h3_game.ini (auto, en, ru, ...; docs/settings-ui.md `interface.language`),
+// The language: [Interface] Language= of H3SOD_Data\h3_game.ini (auto, en, ru, ...; docs/settings-ui.md `interface.language`),
 // else the installed game's (its LOD texts), else - with no game folder yet - the Windows UI language, else English.
-// The files: lang\ next to h3_game.exe (the build copies the repository's lang\ there), else the source tree's
+// The files: H3SOD_Data\lang\ next to h3_game.exe (the build copies the repository's lang\ there; release-1's loose
+// lang\ is still read), else the source tree's
 // (not in a portable build). lang\<code>.json are our own texts (owner "core"); each subfolder lang\<group>\ is a
 // built-in option group's (owner = the folder's name).
 #include <functional>

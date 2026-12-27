@@ -19,12 +19,14 @@
 #include <string>
 #include <vector>
 
+#include "difftest/ai01_probe.h"
 #include "difftest/ai_artifact_stand.h"
 #include "difftest/newmap_stand.h"
 #include "difftest/ai_turn_stand.h"
 #include "difftest/blank_text.h"
 #include "difftest/ai_move_stand.h"
 #include "difftest/puzzle_stand.h"
+#include "difftest/rng_trace.h"
 #include "h3/adv/ai_player.h"
 #include "h3/adv/ai_end_turn.h"
 #include "h3/adv/ai_move.h"
@@ -34,10 +36,12 @@
 #include "h3/adv/hero_magic.h"
 #include "h3/adv/puzzle.h"
 #include "h3/adv/town_buy.h"
+#include "h3/map/player_record.h"
 #include "h3/combat/ai_spell_value.h"
 #include "h3/res/gzip.h"
 #include "h3/res/lod.h"
 #include "h3/res/pcx.h"
+#include "h3/ui/layout.h"
 #include "test.h"
 
 using namespace h3::map;
@@ -525,12 +529,56 @@ bool SameRemoved(const std::bitset<48>& ours) {
     return true;
 }
 
+// The four constants HD.UI.HiRezCore overwrites with its view's centre on the guess's way (that HD does so at each size:
+// HdLayout_Puzzle): getPuzzleOrigin's lea eax, [edx-9] and lea esi, [eax-8], matchPuzzle's
+// add edx, 9 / add eax, 8. Set together with our layout; the destructor puts everything back.
+class GuessCentre {
+public:
+    GuessCentre() {
+        uint8_t* origin = At<uint8_t>(kPuzzleOrigin);
+        uint8_t* match = At<uint8_t>(kMatchPuzzle);
+        at_ = {origin + 0x14, origin + 0x32, match + 0x492, match + 0x4af};
+        for (size_t k = 0; k < at_.size(); ++k) old_[k] = *at_[k];
+    }
+    ~GuessCentre() {
+        h3::ui::SetLayout(layout_.w, layout_.h);
+        Write(old_);
+    }
+    // The instructions are the ones meant (their values may be HD's on its stand).
+    bool Found() const {
+        return at_[0][-2] == 0x8d && at_[0][-1] == 0x42 && at_[1][-2] == 0x8d && at_[1][-1] == 0x70 &&
+               at_[2][-2] == 0x83 && at_[2][-1] == 0xc2 && at_[3][-2] == 0x83 && at_[3][-1] == 0xc0;
+    }
+    bool Set(int w, int h) {
+        if (!h3::ui::SetLayout(w, h)) return false;
+        const int x = h3::ui::Layout().viewCX, y = h3::ui::Layout().viewCY;
+        return Write({uint8_t(-x), uint8_t(-y), uint8_t(x), uint8_t(y)});
+    }
+
+private:
+    bool Write(const std::array<uint8_t, 4>& values) {
+        for (size_t k = 0; k < at_.size(); ++k) {
+            DWORD old = 0;
+            if (!VirtualProtect(at_[k], 1, PAGE_EXECUTE_READWRITE, &old)) return false;
+            *at_[k] = values[k];
+            VirtualProtect(at_[k], 1, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), at_[k], 1);
+        }
+        return true;
+    }
+    static constexpr ref::Addr kPuzzleOrigin = {0x4ce730, 0}, kMatchPuzzle = {0x52d3f0, 0};
+    std::array<uint8_t*, 4> at_{};
+    std::array<uint8_t, 4> old_{};
+    h3::ui::ScreenLayout layout_ = h3::ui::Layout();
+};
+
 }  // namespace
 
 // playerData::guessGrailLocation of a random player: the puzzle pieces off the board (random obelisk visits and extra
 // pieces), the visible part of the puzzle around the grail (a random diggable cell) matched against what the player has
 // seen (random vision of most cells). The image's piece bitmaps come from our PCX reader (the same H3bitmap.lod files).
-// The guess (+0x39, compared without the stack bits), g_puzzlePiecesRemoved, the RNG and the game must match.
+// The guess (+0x39, compared without the stack bits), g_puzzlePiecesRemoved, the RNG and the game must match. Each
+// position is guessed at 800x600 (the original's constants) and at one of HD's sizes with HD's constants in the image.
 TEST(Diff_AiPuzzleGuess) {
     if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
     nmtest::Stand s;
@@ -556,6 +604,14 @@ TEST(Diff_AiPuzzleGuess) {
     uint8_t* g = s.ls->g;
     NewMapGame game;
     int bad = 0, maps0 = 0, guesses = 0, refused = 0, located = 0, exact = 0, boards = 0, none = 0;
+    int bigRounds = 0, bigClamped = 0;
+    GuessCentre centre;
+    if (!centre.Found()) {
+        test::Fail(__FILE__, __LINE__, "the guess's constants are not where they should be");
+        return;
+    }
+    static constexpr std::array<std::array<int, 2>, 4> kHdSizes = {{{1024, 768}, {1280, 720}, {1707, 1067}, {1920, 1080}}};
+    int hdGuesses = 0, hdLocated = 0, hdMoved = 0;
     std::map<std::string, int> skipped;
     ForEachMap(s, session, game, 31, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
         const int rounds = test::Full() ? 8 : 3;
@@ -565,10 +621,23 @@ TEST(Diff_AiPuzzleGuess) {
             w.tables = &tables;
             int32_t gx = -1, gy = -1;
             if (!RandomPuzzle(game, g, p, r, w, gx, gy)) continue;
+            // ADV-F15 (a stream of its own): one round in three with every piece enlarged by 64, 96 or 128 pixels on
+            // both sides (a modded LOD's piece PCX): mark_puzzle's clamps at 608 / 544 (GOG 0x52c8ff, 0x52c919).
+            static test::Stream bigStream(0x52c8ffu);
+            std::unique_ptr<EnlargedPieces> big;
+            if (bigStream() % 3 == 0) {
+                big = std::make_unique<EnlargedPieces>(tables, 64 + 32 * int(bigStream() % 3));
+                ++bigRounds;
+                bigClamped += big->clamped;
+            }
             std::bitset<48> removed;
             w.removed = &removed;
             w.lastSeed = &game.lastSeed;
             const uint32_t seed = uint32_t(r());
+            uint32_t original = 0;
+            for (int hd = 0; hd < 2; ++hd) {
+            const auto& size = kHdSizes[size_t(maps0 + round) % kHdSizes.size()];
+            if (!(hd ? centre.Set(size[0], size[1]) : centre.Set(800, 600))) return "the layout or the image's constants";
             ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
             game.rng.Seed(seed);
             const std::optional<uint32_t> ours = h3::adv::AiAttemptPuzzleGuess(p, game, w, game.rng);
@@ -579,13 +648,28 @@ TEST(Diff_AiPuzzleGuess) {
             const int requestsBefore = g_bitmaps.requests;
             if (!Guarded([&] { ref::CallThis<void>(kGuessGrail, static_cast<void*>(nmtest::PlayerAt(g, p)), p); }))
                 return "round " + std::to_string(round) + " faulted in the image";
-            ++guesses;
-            boards += g_bitmaps.requests != requestsBefore;
+            ++(hd ? hdGuesses : guesses);
+            if (!hd) boards += g_bitmaps.requests != requestsBefore;
             const uint32_t theirs = h3mtest::U32At(nmtest::PlayerAt(g, p) + 0x39);
             const bool noGuess = (*ours & 0x3ff) == 0x3ff;
-            located += !noGuess;
-            exact += !noGuess && int32_t(*ours & 0x3ff) == gx && int32_t((*ours >> 16) & 0x3ff) == gy;
-            none += noGuess;
+            if (hd) {
+                // A recording made at 800x600 and watched at this size: the guess is that of 800x600.
+                h3::ui::ScreenLayout played;
+                h3::ui::SetRulesLayout(&played);
+                h3::Random again;
+                again.Seed(seed);
+                const std::optional<uint32_t> watched = h3::adv::AiAttemptPuzzleGuess(p, game, w, again);
+                h3::ui::SetRulesLayout(nullptr);
+                if (!watched || ((*watched ^ original) & 0x3fff03ffu) != 0 || again.State() != game.rng.State())
+                    return "a recording of 800x600 watched at HD's size: another guess";
+                hdLocated += !noGuess;
+                hdMoved += ((*ours ^ original) & 0x3fff03ffu) != 0;
+            } else {
+                original = *ours;
+                located += !noGuess;
+                exact += !noGuess && int32_t(*ours & 0x3ff) == gx && int32_t((*ours >> 16) & 0x3ff) == gy;
+                none += noGuess;
+            }
             std::string d;
             if (((theirs ^ *ours) & 0x3fff03ffu) != 0)
                 d = "guess " + std::to_string(theirs & 0x3fff03ffu) + "/" + std::to_string(*ours);
@@ -595,15 +679,22 @@ TEST(Diff_AiPuzzleGuess) {
             // are the image's.
             game.visits.players[size_t(p)].puzzleGuess = (*ours & 0x3fff03ffu) | (theirs & ~0x3fff03ffu);
             if (d.empty()) d = run.Compare(false);
-            if (!d.empty()) return "round " + std::to_string(round) + " player " + std::to_string(p) + ": " + d;
+            if (!d.empty())
+                return "round " + std::to_string(round) + " player " + std::to_string(p) + (hd ? " at HD's size: " : ": ") + d;
+            }
         }
         return {};
     });
     std::memcpy(removedImage, savedRemoved.data(), 8);
+    std::printf("  HD's centre: %d guesses, %d located, %d other than the original's\n", hdGuesses, hdLocated, hdMoved);
+    CHECK_EQ(hdGuesses, guesses);
+    CHECK(hdLocated > 5 && hdMoved > 20);
     std::printf("  %d maps after newMap; %d guesses (%d boards built), %d not reproduced; %d located (%d on the grail), "
                 "%d none\n",
                 maps0, guesses, boards, refused, located, exact, none);
+    std::printf("  ADV-F15: %d rounds with enlarged pieces (%d pieces past the view's edge)\n", bigRounds, bigClamped);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    NEED_AT_LEAST("rounds with enlarged pieces", bigRounds, 5);
     CHECK(guesses > 100 && boards > 15);
     CHECK(located > 20 && exact > 5 && none > 20);
     CHECK_EQ(bad, 0);
@@ -794,6 +885,8 @@ constexpr ref::Addr kPurchaseBuilding = {0x42ae00, 0};  // thiscall type_AI_play
 // legal building of the type allowed), threat marks, the day, now and then the upgraded-town victory on one of them;
 // rich resources. New forts and capitols convert the town's map object on both sides. The prohibited creatures, the
 // purchases, g_aiPlayers, the player's AI block and the whole game must match.
+constexpr int32_t kFortressTown = 7, kGlyphs = 21, kObelisk = 22;  // AI-F06: Fortress and its two threat buildings
+
 TEST(Diff_AiPurchaseBuildings) {
     if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
     nmtest::Stand s;
@@ -816,6 +909,11 @@ TEST(Diff_AiPurchaseBuildings) {
     NewMapGame game;
     int bad = 0, maps0 = 0, rounds0 = 0, refused = 0, bought = 0, converts = 0, prohibitions = 0, garrisonHeroes = 0;
     int victories = 0;
+    // AI-F06 (its own stream): now and then a hacked garrison hero id <= -2 in the player's threatened Fortress towns
+    // (town::getArmy takes the garrison for any id < 0).
+    std::mt19937 hack(0xa1f06);
+    constexpr int32_t kHackedGarrisonHeroes[] = {-2, -3, -100, INT32_MIN};
+    int hackedFortresses = 0;
     std::map<std::string, int> skipped;
     ForEachMap(s, session, game, 71, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
         nmtest::CallPatch defPatch(kConvertObject, kDefLoad, 0, 0x43a, reinterpret_cast<const void*>(&FakeDefLoad));
@@ -827,6 +925,22 @@ TEST(Diff_AiPurchaseBuildings) {
             Round rd(s, av, game, g);
             if (!rd.Randomize(r, garrisonHeroes)) return {};
             rd.RandomBuildings(r);
+            // (a round in four: town::buyBuilding's special effect reads getHero(-2) - memory before the heroes - when
+            // such a town buys: ours refuses there, as it should, and the plain rounds keep their counts)
+            if (hack() % 4 == 0) {
+                const PlayerTowns& pt = game.playerTowns[size_t(rd.p)];
+                for (int i = 0; i < pt.count; ++i) {
+                    const int32_t ti = pt.towns[size_t(i)];
+                    if (ti < 0 || size_t(ti) >= game.towns.size()) continue;
+                    TownState& t = game.towns[size_t(ti)];
+                    if (t.type != kFortressTown || t.garrisonHero != -1 || hack() % 2) continue;
+                    t.garrisonHero = kHackedGarrisonHeroes[hack() % 4];
+                    t.unk03 = 1;  // threatened
+                    const uint64_t both = h3::game::BuildingBit(kGlyphs) | h3::game::BuildingBit(kObelisk);
+                    hackedFortresses += (t.built & both) != both;
+                    nmtest::WriteTown(g, size_t(ti), t);
+                }
+            }
             const std::string prep = rd.Prepare(r);
             if (!prep.empty()) return prep;
             const h3::map::RandomObjectsContext objects = h3::adv::PlayObjectsContext(game, run.ctx);
@@ -891,8 +1005,11 @@ TEST(Diff_AiPurchaseBuildings) {
     std::printf("  %d maps after newMap; %d rounds, %d not reproduced; %d buildings bought, %d map objects converted, "
                 "%d prohibitions, %d victories\n",
                 maps0, rounds0, refused, bought, converts, prohibitions, victories);
+    std::printf("  %d threatened Fortress towns with a garrison hero id <= -2 and building 21 or 22 not built (AI-F06)\n",
+                hackedFortresses);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     CHECK(rounds0 > 100 && bought > 40 && converts > 1 && prohibitions > 100);
+    CHECK(hackedFortresses > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -907,12 +1024,22 @@ constexpr ref::Addr kExtendedDialog = {0x4f7d20, 0};  // fastcall extendedDialog
 struct GiftWindow {
     std::string text;
     std::vector<std::pair<int32_t, int32_t>> list;
-    bool operator==(const GiftWindow& o) const { return text == o.text && list == o.list; }
+    int32_t timeout = 0;  // BT2-A3: the request's 15000 ms under the turn timer
+    bool operator==(const GiftWindow& o) const { return text == o.text && list == o.list && timeout == o.timeout; }
 };
 std::vector<GiftWindow> g_imageGifts;
-void __fastcall ImageGiftDialog(const char* text, const uint8_t* list, int, int, int) {
+// AI-F05: makeGift's transmitRemoteData calls (GOG 0x5545f0; a gift to a remote human): the recipient and the bytes.
+constexpr ref::Addr kTransmitRemote = {0x5549e0, 0};
+constexpr ref::Addr kGogRemoteOn = {0x69959c, 0};  // GOG 0x69954c
+std::vector<std::pair<int32_t, std::vector<uint8_t>>> g_imageGiftSends;
+int __fastcall ImageGiftTransmit(const uint8_t* msg, int32_t toWho, int32_t, int32_t) {
+    g_imageGiftSends.push_back({toWho, std::vector<uint8_t>(msg, msg + h3mtest::U32At(msg + 0xc))});
+    return 1;
+}
+void __fastcall ImageGiftDialog(const char* text, const uint8_t* list, int, int, int timeout) {
     GiftWindow w;
     w.text = text ? text : "(null)";
+    w.timeout = timeout;
     const int32_t* b = reinterpret_cast<const int32_t*>(uintptr_t(h3mtest::U32At(list + 4)));
     const int32_t* e = reinterpret_cast<const int32_t*>(uintptr_t(h3mtest::U32At(list + 8)));
     for (; b && b < e; b += 2) w.list.push_back({b[0], b[1]});
@@ -941,6 +1068,9 @@ TEST(Diff_AiEndTurn) {
     // Its two extendedDialog calls (a CallPatch takes the first call in its range): the gift (+0x3d8), the request.
     patches.Add(kMakeGift, kExtendedDialog, 0, 0x3dd, reinterpret_cast<const void*>(&ImageGiftDialog));
     patches.Add(kMakeGift, kExtendedDialog, 0x3dd, 0x6ac, reinterpret_cast<const void*>(&ImageGiftDialog));
+    // Its two transmitRemoteData calls: the gifts' (before the first window), the requests'.
+    patches.Add(kMakeGift, kTransmitRemote, 0, 0x3dd, reinterpret_cast<const void*>(&ImageGiftTransmit));
+    patches.Add(kMakeGift, kTransmitRemote, 0x3dd, 0x6ac, reinterpret_cast<const void*>(&ImageGiftTransmit));
     if (!session.Ok() || !patches.Ok()) {
         test::Fail(__FILE__, __LINE__, "the call patches");
         return;
@@ -953,7 +1083,9 @@ TEST(Diff_AiEndTurn) {
     uint8_t* g = s.ls->g;
     NewMapGame game;
     int bad = 0, maps0 = 0, turns = 0, refused = 0, bought = 0, gifts = 0, hires = 0, valuations = 0, garrisonHeroes = 0;
-    int humanGifts = 0;  // oor-recheck: makeGift to a local human ally with genrltxt.txt blanked
+    int timedGifts = 0;  // BT2-A3: gifts with the turn timer on
+    int humanGifts = 0, remoteGiftSends = 0, timedRequests = 0;  // oor-recheck: makeGift to a local human ally with genrltxt.txt blanked
+    int warnedTurns = 0, warnings = 0;  // AI-07: turns given a resource below 0, the warning dialogs shown
     std::map<std::string, int> skipped;
     ForEachMap(s, session, game, 97, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
         nmtest::CallPatch defPatch(kConvertObject, kDefLoad, 0, 0x43a, reinterpret_cast<const void*>(&FakeDefLoad));
@@ -1061,9 +1193,37 @@ TEST(Diff_AiEndTurn) {
                 return n;
             }();
             const size_t boatsBefore = game.map.map.objects.boats.size();
+            // AI-07: endTurn's warning of the resources below 0 (normalDialog, GOG 0x42902b..0x4290d4): one round in
+            // three gives the player one or two resources below 0 (hacked saves / maps: no clamping), on its own
+            // stream; the dialogs' texts are compared (the image's g_resourceNames on our side too).
+            static std::mt19937 warnStream(0x42902b);
+            if (warnStream() % 3 == 0) {
+                const int n = 1 + int(warnStream() % 2);
+                for (int i = 0; i < n; ++i) {
+                    const int k = int(warnStream() % 7);
+                    const int32_t v = warnStream() % 8 == 0 ? INT32_MIN : -int32_t(1 + warnStream() % 500);
+                    game.players[size_t(rd.p)].resources[size_t(k)] = v;
+                    nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x9c + 4 * k, uint32_t(v));
+                }
+                ++warnedTurns;
+            }
+            std::vector<std::string> ourWarnings;
+            rd.tc.resourceWarning = [&ourWarnings](const std::vector<std::pair<int32_t, int32_t>>& negative) {
+                constexpr ref::Addr kResourceNames = {0x6a5ecc, 0x6a4ee4};  // char*[8] g_resourceNames
+                std::string text;
+                for (const auto& [resource, amount] : negative) {
+                    char line[256];
+                    std::snprintf(line, sizeof line, "Warning!  AI player has %i %s.\n", int(amount),
+                                  At<const char*>(kResourceNames)[resource]);
+                    text += line;
+                }
+                ourWarnings.push_back(text);
+            };
+            g_imageDialogTexts.clear();
             rd.Seed(r);
             const int endsBefore = g_imageEnds;
             const int ours = h3::adv::AiEndTurn(game, rd.p, ew);
+            rd.tc.resourceWarning = nullptr;
             game.lastSeed = rd.lw->lev.lastSeed;
             if (ours != 0) {
                 ++refused;
@@ -1078,6 +1238,13 @@ TEST(Diff_AiEndTurn) {
             }
             AdoptNewBoats(game, g, boatsBefore);
             ++turns;
+            if (g_imageDialogTexts != ourWarnings) {
+                result = "round " + std::to_string(round) + " player " + std::to_string(rd.p) + ": the warning dialogs (" +
+                         std::to_string(g_imageDialogTexts.size()) + " vs " + std::to_string(ourWarnings.size()) + ")" +
+                         (g_imageDialogTexts.empty() ? "" : ": " + g_imageDialogTexts[0]);
+                break;
+            }
+            warnings += int(ourWarnings.size());
             hires += game.players[size_t(rd.p)].heroCount - heroesBefore;
             valuations += hire.searches;
             uint32_t builtAfter = 0;
@@ -1124,9 +1291,19 @@ TEST(Diff_AiEndTurn) {
                 uint8_t* qe = nmtest::PlayerAt(g, q);
                 const uint8_t human0 = qe[0xe2], local0 = qe[0xe1];
                 const uint8_t ourHuman0 = game.players[size_t(q)].human;
+                // AI-F05: modes 0 and 1 a local human, 2 a human playing elsewhere with g_remoteOn (the messages).
+                const int giftMode = int(giftStream() % 3);
                 qe[0xe2] = 1;
-                qe[0xe1] = 1;
+                qe[0xe1] = uint8_t(giftMode != 2);
                 game.players[size_t(q)].human = 1;
+                uint32_t& remoteOn = *reinterpret_cast<uint32_t*>(uintptr_t(kGogRemoteOn));
+                const uint32_t remote0 = remoteOn;
+                remoteOn = giftMode == 2;
+                rd.tc.remoteOn = giftMode == 2;
+                rd.tc.isLocalHuman = [&](int32_t who) { return who != q || giftMode != 2; };
+                std::vector<std::pair<int32_t, std::vector<uint8_t>>> ourSends;
+                rd.tc.transmit = [&](const std::vector<uint8_t>& m, int32_t toWho) { ourSends.push_back({toWho, m}); };
+                g_imageGiftSends.clear();
                 h3::adv::AiPlayerState& a = rd.ai[size_t(rd.p)];
                 const int shortages = 1 + int(giftStream() % 2);
                 for (int k = 0; k < 7; ++k) {
@@ -1143,10 +1320,22 @@ TEST(Diff_AiEndTurn) {
                 setGold(q, 0);
                 g_imageGifts.clear();
                 std::vector<GiftWindow> ourGifts;
+                // BT2-A3 (a stream of its own): one gift in two with the turn timer on (g_turnDuration +8, GOG 0x69d630;
+                // not in a campaign, g_inCampaign GOG 0x69774c): the request window gets the 15 s timeout.
+                const bool timerOn = std::mt19937(uint32_t(round) * 0x429751u + uint32_t(rd.p))() % 2 == 0;
+                uint32_t* const imageDuration = At<uint32_t>(ref::Addr{0x69d688, 0});  // g_turnDuration +8
+                uint8_t* const imageInCampaign = At<uint8_t>(ref::Addr{0x69779c, 0});
+                const uint32_t duration0 = *imageDuration;
+                const uint8_t campaign0 = *imageInCampaign;
+                *imageDuration = timerOn ? 120000u : 0u;
+                *imageInCampaign = 0;
+                rd.tc.turnTimerOn = [timerOn] { return timerOn; };
+                timedGifts += timerOn;
                 {
                     blanktext::BlankGeneralText blank(s.db.texts, true, {&s.general});
                     const bool ran = Guarded([&] { ref::CallThis<void>(kMakeGift, static_cast<void*>(rd.AiEntry()), q); });
-                    rd.tc.giftDialog = [&](int32_t, int32_t, const std::vector<std::pair<int32_t, int32_t>>& list, bool request) {
+                    rd.tc.giftDialog = [&](int32_t, int32_t, const std::vector<std::pair<int32_t, int32_t>>& list, bool request,
+                                           int32_t timeout) {
                         // The host's text (play/ai_turn.cpp): line 359, or 360 / 361 for one / several resources asked.
                         const size_t line = !request ? 359 : list.size() == 1 ? 360 : 361;
                         GiftWindow w;
@@ -1154,10 +1343,14 @@ TEST(Diff_AiEndTurn) {
                         w.list = list;
                         if (request)
                             for (auto& e : w.list) e.second = 0;
+                        w.timeout = timeout;
                         ourGifts.push_back(w);
                     };
                     const int ours = h3::adv::MakeGift(rd.tc, rd.p, q);
                     rd.tc.giftDialog = nullptr;
+                    rd.tc.turnTimerOn = nullptr;
+                    *imageDuration = duration0;
+                    *imageInCampaign = campaign0;
                     if (!ran) result = "round " + std::to_string(round) + ": makeGift to a human faulted in the image";
                     else if (ours != 0) result = "-makeGift to a human not reproduced";
                 }
@@ -1170,6 +1363,15 @@ TEST(Diff_AiEndTurn) {
                 if (result.empty() && !(g_imageGifts == ourGifts))
                     result = "round " + std::to_string(round) + ": makeGift to a human: the windows (" +
                              std::to_string(g_imageGifts.size()) + " vs " + std::to_string(ourGifts.size()) + ")";
+                if (result.empty() && g_imageGiftSends != ourSends)
+                    result = "round " + std::to_string(round) + ": makeGift to a remote human: the messages (" +
+                             std::to_string(g_imageGiftSends.size()) + " vs " + std::to_string(ourSends.size()) + ")";
+                remoteGiftSends += giftMode == 2 ? int(ourSends.size()) : 0;
+                timedRequests += timerOn && !ourGifts.empty() && ourGifts.back().timeout != 0;
+                remoteOn = remote0;
+                rd.tc.remoteOn = false;
+                rd.tc.isLocalHuman = nullptr;
+                rd.tc.transmit = nullptr;
                 qe[0xe2] = human0;
                 qe[0xe1] = local0;
                 game.players[size_t(q)].human = ourHuman0;
@@ -1185,8 +1387,14 @@ TEST(Diff_AiEndTurn) {
                 maps0, turns, refused, bought, gifts, hires, valuations);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
     std::printf("  oor-recheck: %d gifts to a human ally with genrltxt.txt's lines empty\n", humanGifts);
+    std::printf("  BT2-A3: %d of them with the turn timer on (the request's timeout), %d request windows timed\n",
+                timedGifts, timedRequests);
+    std::printf("  AI-F05: %d messages to a remote human\n", remoteGiftSends);
+    std::printf("  AI-07: %d turns with a resource below 0, %d warning dialogs\n", warnedTurns, warnings);
     CHECK(turns > 50 && bought > 20 && gifts > 5 && hires > 3 && valuations > 20);
     CHECK(humanGifts > 0);
+    CHECK(remoteGiftSends > 0 && timedRequests > 0);
+    CHECK(warnings > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -1268,6 +1476,9 @@ TEST(Diff_AiDoAi) {
     patches.Add(kDoAi, kStartTurn, 0, 0x362, reinterpret_cast<const void*>(&ProbeStartTurn));
     patches.Add(kDoAi, ref::Addr{0x527e40, 0}, 0, 0x362, reinterpret_cast<const void*>(&ProbeTurnVars));
     patches.Add(kDoAi, kEndTurn, 0, 0x362, reinterpret_cast<const void*>(&ProbeEndTurn));
+    constexpr ref::Addr kInnerMove = {0x526c90, 0};  // thiscall philAI moveHero (inner)
+    ai01probe::Session ai01(uint32_t(uintptr_t(At<uint8_t>(kInnerMove))));
+    if (ai01.on) patches.Add(kOuterMove, kInnerMove, 0, 0x5ba, reinterpret_cast<const void*>(&ai01probe::Thunk));
     if (!session.Ok() || !patches.Ok()) {
         test::Fail(__FILE__, __LINE__, "the call patches");
         return;
@@ -1291,7 +1502,12 @@ TEST(Diff_AiDoAi) {
     g_moveImage = g;
     NewMapGame game;
     int bad = 0, maps0 = 0, turns = 0, refused = 0, moves = 0, steps = 0, events = 0, calls = 0, garrisonHeroes = 0;
-    int resourceVictories = 0;
+    int resourceVictories = 0, oddResourceVictories = 0;
+    // QR-Q8-1: the players' records past the model's fields are the image's (m_resources[type] past 0..6).
+    h3::map::ScopedPlayerRecordSource recordSource([g](int p, h3::map::PlayerRecordBytes& rec) {
+        std::memcpy(rec.data(), nmtest::PlayerAt(g, p), rec.size());
+        return true;
+    });
     std::mt19937 r22(2222);  // coverage round 22's second-phase cases (their own stream)
     int patrolTurns = 0, garrisonTurns = 0;
     std::map<std::string, int> skipped;
@@ -1352,8 +1568,19 @@ TEST(Diff_AiDoAi) {
                         std::memcpy(hdr + off, v, len);
                     };
                     const uint8_t type = 2, normal = uint8_t(vr() % 2), computers = 1, met = 0, who = 0xff;
-                    const int32_t kind = int32_t(vr() % 7);
-                    const int32_t amount = vr() % 4 ? int32_t(vr() % 20) : int32_t(vr() % 100000);
+                    int32_t kind = int32_t(vr() % 7);
+                    int32_t amount = vr() % 4 ? int32_t(vr() % 20) : int32_t(vr() % 100000);
+                    // QR-Q8-1 (drawn after the others): one victory in three with a resource type past 0..6 (7, 8:
+                    // the record's visit flags; 60: the next player's record, 8 for player 7, whose record has none)
+                    // and an amount of 0 / 1 / 0x7fffffff: m_resources[type] unchecked (GOG 0x5f1d13).
+                    if (vr() % 3 == 0) {
+                        static const int32_t kTypes[] = {7, 8, 60};
+                        static const int32_t kAmounts[] = {0, 1, 0x7fffffff};
+                        kind = kTypes[vr() % 3];
+                        if (kind == 60 && rd.p == 7) kind = 8;
+                        amount = kAmounts[vr() % 3];
+                        ++oddResourceVictories;
+                    }
                     set(0x30, &type, 1);
                     set(0x31, &normal, 1);
                     set(0x32, &computers, 1);
@@ -1482,7 +1709,7 @@ TEST(Diff_AiDoAi) {
                 game.visits.players[size_t(rd.p)].puzzleGuess = stw.puzzleGuess;  // as play::AiTurn
                 RefreshCopies(rd, w.es);
                 RefreshSearchCopies(w, game);
-                ourProbes.push_back(game.rng.Next());
+                ourProbes.push_back(rngtrace::Paused([&] { return game.rng.Next(); }));
                 return 0;
             };
             turnSteps.turnVars = [&] {
@@ -1497,7 +1724,7 @@ TEST(Diff_AiDoAi) {
                 w.es.w.players[size_t(rd.p)].turnValueOfAvgArtifact = vars.turnValueOfAvgArtifact;
                 w.es.cw.attackComputerBonus = vars.attackComputerBonus;
                 w.es.cw.attackHumanBonus = vars.attackHumanBonus;
-                ourProbes.push_back(game.rng.Next());
+                ourProbes.push_back(rngtrace::Paused([&] { return game.rng.Next(); }));
                 return 0;
             };
             turnSteps.endTurn = [&] {
@@ -1509,8 +1736,8 @@ TEST(Diff_AiDoAi) {
                 RefreshCopies(rd, w.es);
                 RefreshSearchCopies(w, game);
                 afterEndTurn = std::make_unique<NewMapGame>(game);
-                game.rng.Next();  // the image's MapRun::Compare after its endTurn draws one
-                ourProbes.push_back(game.rng.Next());
+                rngtrace::Paused([&] { return game.rng.Next(); });  // the image's MapRun::Compare after its endTurn draws one
+                ourProbes.push_back(rngtrace::Paused([&] { return game.rng.Next(); }));
                 // Coverage round 22 (its own stream): one turn in two, after endTurn (as the heroes it hires would
                 // be), either two of the player's heroes get their movement back, one of them on a patrol (the
                 // second moveAllHeroes' choice between a patrolling and a free hero, GOG 0x5260a9), or a garrison
@@ -1676,7 +1903,9 @@ TEST(Diff_AiDoAi) {
     std::memcpy(removedImage, savedRemoved.data(), 8);
     std::printf("  %d maps after newMap; %d turns, %d not reproduced; %d moves, %d host calls (%d steps, %d events)\n",
                 maps0, turns, refused, moves, calls, steps, events);
-    std::printf("  %d rounds with the \"accumulate resources\" victory\n", resourceVictories);
+    std::printf("  %d rounds with the \"accumulate resources\" victory (%d with a resource type past 0..6)\n",
+                resourceVictories, oddResourceVictories);
+    std::printf("  AI-01: %d lost targets, %d with another z than ours (z 0 would miss %d)\n", g_lostTargets, g_lostTargetZDiffs, g_lostTargetNonZero);
     std::printf("  after endTurn (cov22): a patrolling and a free hero moving %d, a garrison hero moving %d\n",
                 patrolTurns, garrisonTurns);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
@@ -1684,3 +1913,165 @@ TEST(Diff_AiDoAi) {
     CHECK_EQ(bad, 0);
 }
 
+
+// AI-12 (re/tasks/ai.md): type_AI_player::purchaseBuildings over a grid of the round player's first town: its type
+// 0..8 x a valid build order of 0 / 3 / 8 / 15 / 25 / 40 steps from the village hall (each step a building of the
+// type's allowed set whose requirements are built, with what it includes) x resources poor (0) / medium (5000 gold,
+// 10 of each) / rich (100000 gold, 200 of each) x the day of the week 1..7 x builtThisTurn 0/1 x the Grail built or
+// not x the Capitol none / here / in another town of the player = 13608 cases, every 16th unless H3_FULL (every 2nd),
+// on the sampled maps after newMap (40 per map). fillProhibitedArray, then purchaseBuilding until it buys nothing, on
+// both sides; the prohibited creatures, the purchases, the resources, g_aiPlayers, the AI block, the whole game and
+// the RNG trace compared.
+TEST(Diff_AiPurchaseBuildingsGrid) {
+    if (h3mtest::MapFiles(test::OriginalDir()).empty()) SKIP("no maps");
+    nmtest::Stand s;
+    if (!s.ok) SKIP("no game data");
+    aitest::ArtifactValueStand av(s.exe, s.tables);
+    if (!av.ok) {
+        test::Fail(__FILE__, __LINE__, "the valuation stand");
+        return;
+    }
+    nmtest::Session session(s);
+    Patches patches;
+    AddBuildPatches(patches, false);
+    if (!session.Ok() || !patches.Ok()) {
+        test::Fail(__FILE__, __LINE__, "the call patches");
+        return;
+    }
+    uint8_t* aiPlayers = At<uint8_t>(kAiPlayers);
+    const std::vector<uint8_t> savedAi(aiPlayers, aiPlayers + 8 * 0x98);
+    uint8_t* g = s.ls->g;
+    NewMapGame game;
+    constexpr int kDepths[] = {0, 3, 8, 15, 25, 40};
+    constexpr int kGrid = 9 * 6 * 3 * 7 * 2 * 2 * 3;
+    const int step = test::Full() ? 2 : 16;
+    int bad = 0, maps0 = 0, rounds0 = 0, bought = 0, garrisonHeroes = 0, noOtherTown = 0, next = 0;
+    std::map<int, int> boughtByType;
+    std::map<std::string, int> skipped;
+    using h3::game::BuildingBit;
+    ForEachMap(s, session, game, 7121, bad, maps0, skipped, [&](nmtest::MapRun& run, std::mt19937& r) -> std::string {
+        nmtest::CallPatch defPatch(kConvertObject, kDefLoad, 0, 0x43a, reinterpret_cast<const void*>(&FakeDefLoad));
+        if (!defPatch.Ok()) return "the DEF patch";
+        g_fakeDefMap = s.ls->fm;
+        g_fakeDefs.clear();
+        for (int op = 0; op < 40 && next < kGrid; ++op) {
+            const int c = next;
+            next += step;
+            const int type = c % 9, depth = kDepths[c / 9 % 6], wealth = c / 54 % 3, day = 1 + c / 162 % 7;
+            const bool builtThisTurn = c / 1134 % 2 != 0, grail = c / 2268 % 2 != 0;
+            const int capitol = c / 4536 % 3;  // 0 none, 1 here, 2 elsewhere
+            Round rd(s, av, game, g);
+            if (!rd.Randomize(r, garrisonHeroes)) return {};
+            PlayerState& ps = game.players[size_t(rd.p)];
+            for (int k = 0; k < 7; ++k) {
+                ps.resources[size_t(k)] = wealth == 0 ? 0 : wealth == 1 ? (k == 6 ? 5000 : 10) : (k == 6 ? 100000 : 200);
+                nmtest::Put32(nmtest::PlayerAt(g, rd.p) + 0x9c + 4 * k, uint32_t(ps.resources[size_t(k)]));
+            }
+            const PlayerTowns& pt = game.playerTowns[size_t(rd.p)];
+            std::vector<int32_t> towns;
+            for (int i = 0; i < pt.count; ++i)
+                if (pt.towns[size_t(i)] >= 0 && size_t(pt.towns[size_t(i)]) < game.towns.size())
+                    towns.push_back(pt.towns[size_t(i)]);
+            if (towns.empty()) return {};
+            const h3::game::TownConstants& tc = s.townConsts;
+            auto include = [&](TownState& t) {
+                t.builtIncluded = t.built;
+                for (int b = 0; b < h3::game::kBuildingCount; ++b)
+                    if (t.built & BuildingBit(b)) t.builtIncluded |= tc.included[t.type * h3::game::kBuildingCount + b];
+            };
+            // Every town of the player without a Capitol first (only one may stand), then the case's town.
+            for (int32_t ti : towns) {
+                game.towns[size_t(ti)].built &= ~BuildingBit(13);
+                include(game.towns[size_t(ti)]);
+            }
+            TownState& t = game.towns[size_t(towns[0])];
+            t.type = uint8_t(type);
+            t.built = BuildingBit(10);
+            t.buildable = tc.allowed[type];
+            include(t);
+            for (int k = 0; k < depth; ++k) {
+                std::vector<int> can;
+                for (int b = 0; b < h3::game::kBuildingCount; ++b)
+                    if ((tc.allowed[type] & BuildingBit(b)) && !(t.builtIncluded & BuildingBit(b)) && b != 13 &&
+                        b != 26 && (tc.requirements[type][b] & ~t.builtIncluded) == 0)
+                        can.push_back(b);
+                if (can.empty()) break;
+                t.built |= BuildingBit(can[r() % can.size()]);
+                include(t);
+            }
+            if (grail) t.built |= BuildingBit(26);
+            if (capitol == 1) t.built |= BuildingBit(13);
+            if (capitol == 2) {
+                if (towns.size() > 1) {
+                    game.towns[size_t(towns[1])].built |= BuildingBit(13);
+                    include(game.towns[size_t(towns[1])]);
+                    nmtest::WriteTown(g, size_t(towns[1]), game.towns[size_t(towns[1])]);
+                } else {
+                    ++noOtherTown;
+                }
+            }
+            include(t);
+            t.builtThisTurn = builtThisTurn ? 1 : 0;
+            for (int32_t ti : towns) nmtest::WriteTown(g, size_t(ti), game.towns[size_t(ti)]);
+            game.date.day = uint16_t(day);
+            std::memcpy(g + nmtest::nm::kDate, &game.date, 6);
+            const std::string prep = rd.Prepare(r);
+            if (!prep.empty()) return prep;
+            const h3::map::RandomObjectsContext objects = h3::adv::PlayObjectsContext(game, run.ctx);
+            rd.buy.objects = &objects;
+            rd.Seed(r);
+            const int endsBefore = g_imageEnds;
+            const std::string at = "case " + std::to_string(c) + " (type " + std::to_string(type) + ", depth " +
+                                   std::to_string(depth) + ", wealth " + std::to_string(wealth) + ", day " +
+                                   std::to_string(day) + (builtThisTurn ? ", built this turn" : "") +
+                                   (grail ? ", grail" : "") + ", capitol " + std::to_string(capitol) + ")";
+            const std::optional<h3::adv::ProhibitedCreatures> ours =
+                h3::adv::FillProhibited(game, rd.p, rd.local, rd.tc.world);
+            if (!ours) return at + ": fillProhibitedArray not reproduced";
+            uint8_t theirs[160] = {};
+            ref::CallFast<void>(kFillProhibited, static_cast<void*>(nmtest::PlayerAt(g, rd.p)), static_cast<void*>(theirs));
+            for (size_t k = 0; k < ours->size(); ++k)
+                if (uint8_t((*ours)[k]) != theirs[k]) return at + ": prohibited " + std::to_string(k);
+            int ourBuys = 0;
+            for (;;) {
+                const int v = h3::adv::PurchaseBuilding(rd.tc, rd.p, *ours);
+                game.lastSeed = rd.lw->lev.lastSeed;
+                if (v < 0) return at + ": purchaseBuilding not reproduced at " + (rd.tc.failedStep ? rd.tc.failedStep : "?");
+                if (v == 0 || ourBuys > 200) break;
+                ++ourBuys;
+            }
+            int theirBuys = 0;
+            bool faulted = false;
+            for (;;) {
+                uint8_t v = 0;
+                if (!Guarded([&] {
+                        v = ref::CallThis<uint8_t>(kPurchaseBuilding, static_cast<void*>(rd.AiEntry()),
+                                                   static_cast<void*>(theirs));
+                    })) {
+                    faulted = true;
+                    break;
+                }
+                if (!v || theirBuys > 200) break;
+                ++theirBuys;
+            }
+            if (faulted) return at + ": faulted in the image";
+            ++rounds0;
+            bought += ourBuys;
+            boughtByType[type] += ourBuys;
+            std::string d;
+            if (ourBuys != theirBuys) d = "purchases " + std::to_string(theirBuys) + "/" + std::to_string(ourBuys);
+            if (d.empty()) d = rd.Compare(run, g_imageEnds - endsBefore);
+            if (!d.empty()) return at + " player " + std::to_string(rd.p) + ": " + d;
+        }
+        return {};
+    });
+    std::memcpy(aiPlayers, savedAi.data(), savedAi.size());
+    std::printf("  %d maps after newMap; %d cases of %d, %d buildings bought (by town type:", maps0, rounds0,
+                (kGrid + step - 1) / step, bought);
+    for (const auto& e : boughtByType) std::printf(" %d:%d", e.first, e.second);
+    std::printf("); %d capitol-elsewhere cases without a second town\n", noOtherTown);
+    for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
+    CHECK(next >= kGrid);
+    CHECK(bought > 0);
+    CHECK_EQ(bad, 0);
+}

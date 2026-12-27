@@ -43,21 +43,26 @@ struct CombatResultsInputs {
     // The exe's rows past the creature table (oor-battle: a hero-less side's stack of a type outside 0..150 is named
     // by its m_monInfo, the row army::initialize copied); null: such a stack is refused.
     const game::HeroTables* tables = nullptr;
-    // videoOpen(id, 272, 89, 0, 0, 1, 1, 1) / videoClose (the host's).
+    // videoOpen(id, 272, 89, 0, 0, 1, 1, 1) GOG 0x597570 (the host's).
     std::function<void(int32_t id)> videoOpen;
-    std::function<void()> videoClose;
+    std::function<void()> videoClose;  // videoClose (the host's)
+    // HD's replay of a battle (h3/combat/hd_replay.h): the question beside a Cancel button; empty: no button.
+    std::string replayQuestion;
+    bool watched = false;  // a recording is played: the question and Cancel are not drawn, a recorded click still finds them
 };
 
 class CombatResultsWindow : public Window {
 public:
     enum : int {
         kBackground = 200, kAttackerName, kAttackerPortrait, kAttackerStatus, kDefenderName, kDefenderPortrait,
-        kDefenderStatus, kResults, kAccept = 0x7802
+        kDefenderStatus, kResults, kAccept = 0x7802,
+        kReplay = 0x1e61  // HD's Cancel
     };
     CombatResultsWindow(Ui& ui, const CombatResultsInputs& in);
     ~CombatResultsWindow() override;
     int Open(int newPriority, bool update) override;
     void Close(bool update) override;
+    void ShowReplay();  // a watched battle becomes the player's own: the question and Cancel are drawn
     // doModal: doDialog with combatResultsWindowHandler.
     void RunModal();
     // combatResultsWindowHandler: OK (or g_dialogDeadline passed) ends the dialog with the accept code.
@@ -71,6 +76,7 @@ public:
 
 private:
     CombatResultsInputs in_;
+    std::vector<Widget*> unseen_;
 };
 
 }  // namespace h3::ui

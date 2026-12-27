@@ -1,8 +1,9 @@
 // A shot's visible part: army::animateMissile (the shooting sequence, then the missile's flight),
 // combatManager::getMissileStartingPosition, shootMissile and shootAnimatedMissile (the enchanter's magic arrow).
 // Ported from homm3-decomp (army.cpp, cmbtmgr.cpp, spells.cpp animateMagicArrow), then the asm and the
-// Diff_CombatSequence_* tests. The rays' combatManager::doBolt is not ported (refused: it rolls the game's RNG).
+// Diff_CombatSequence_* tests. The rays' combatManager::doBolt is DoBolt (combat_bolts.cpp).
 #include <cmath>
+#include "h3/core/refusal.h"
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -10,6 +11,7 @@
 #include "h3/combat/battle.h"
 #include "h3/combat/battle_view.h"
 #include "h3/combat/siege.h"
+#include "h3/mod/options.h"
 #include "h3/ui/combat/combat_screen.h"
 #include "h3/ui/sprite.h"
 
@@ -29,7 +31,8 @@ const char* const kMagicArrowSprites[5] = {"c20spx0.def", "c20spx1.def", "c20spx
 const float kMagicArrowAngles[5] = {0.0f, -16.0f, -34.0f, -56.0f, -83.0f};
 
 void RefuseAt(CombatScreen& s, int line) {
-    if (!s.refused++) s.refusedAt = line;
+    ::h3::refusal::Note("ui/combat/combat_missiles.cpp", line);
+    if (!s.refused++) s.refusedAt = line, s.refusedFile = "combat_missiles.cpp";
 }
 #define Refuse(s) RefuseAt(s, __LINE__)
 
@@ -59,8 +62,10 @@ int32_t AngleIndex(int32_t deltaX, int32_t deltaY, int32_t count, const float* a
 
 // The flight loop of shootMissile and shootAnimatedMissile: steps of (addX, addY); each step the saved pixels back,
 // the missile drawn over the new place, the union of the old and new rectangles shown, then paced.
+// restoreFieldOnly: army::animateMissile's copy of the loop, where HD puts the saved pixels back inside the 800x600
+// field only (0x43f413, 0x43f57a: HD_SOD 0x01013300), so that what the missile left beyond the edge stays, as in HD.
 void Flight(CombatScreen& s, const res::Def& missile, int32_t startX, int32_t startY, int32_t deltaX, int32_t deltaY,
-            int32_t nframes, int32_t frame, bool animated) {
+            int32_t nframes, int32_t frame, bool animated, bool restoreFieldOnly = false) {
     Ui& ui = *s.ui;
     const bool flipped = deltaX < 0;
     int32_t addX, addY;
@@ -74,26 +79,38 @@ void Flight(CombatScreen& s, const res::Def& missile, int32_t startX, int32_t st
     const int32_t width = int32_t(missile.width), height = int32_t(missile.height);
     int32_t x = startX - width / 2, y = startY - height / 2;
     Bitmap16 saved(width, height);
+    const auto restore = [&](Bitmap16& to, int offX, int offY, int32_t left, int32_t top) {
+        if (!restoreFieldOnly || Layout().Plain()) {
+            saved.Draw(0, 0, width, height, to, offX + left, offY + top, false);
+            return;
+        }
+        const int32_t x0 = std::max(left, 0), y0 = std::max(top, 0);
+        const int32_t w = std::min(left + width, 800) - x0, h = std::min(top + height, 600) - y0;
+        if (w > 0 && h > 0) saved.Draw(x0 - left, y0 - top, w, h, to, offX + x0, offY + y0, false);
+    };
     CombatLimits area = kNullLimits;
-    const int32_t delay = combat::Ftol(double(s.data.tables->speedMod[size_t(s.prefs.speed)]) * 33.0);
-    Bitmap16& screen = ui.Screen();
+    const int32_t delay = combat::Ftol(double(CombatSpeedFactor(s).value_or(1.0f)) * 33.0);
+    int offX = 0, offY = 0;  // the missile flies over the whole surface: HD clips it at no edge of the field
+    Bitmap16& screen = ui.wm->Surface(offX, offY);
     for (int32_t step = 0; step < nframes; ++step) {
         const uint32_t next = ui.Time() + uint32_t(delay);
         if (step != 0) {
-            saved.Draw(0, 0, width, height, screen, x, y, false);
+            restore(screen, offX, offY, x, y);
             area = {x, y, x + width - 1, y + height - 1};
             x += addX;
             y += addY;
         }
-        saved.Grab(screen, x, y);
-        SpriteDraw(missile, ui.blend, 0, frame, 0, 0, width, height, screen, x, y, flipped, true);
+        saved.Grab(screen, offX + x, offY + y);
+        SpriteDraw(missile, ui.blend, 0, frame, 0, 0, width, height, screen, offX + x, offY + y, flipped, true);
         area.Include({x, y, x + width - 1, y + height - 1});
         area.Clip(kCombatAreaLimits);
         ui.wm->UpdateScreen(area.minX, area.minY, area.Width(), area.Height());
         if (animated && ++frame >= SpriteFrames(missile, 0)) frame = 0;
         ui.DelayTil(next);
     }
-    saved.Draw(0, 0, width, height, screen, x, y, false);
+    restore(screen, offX, offY, x, y);
+    // No step ran: the original draws its fresh heap bitmap back (garbage; ours zeros) - only a host's note.
+    if (nframes <= 0 && ui.host) ui.host->UnsetPixels();
     ui.wm->UpdateScreen(x, y, width, height);
 }
 
@@ -132,8 +149,11 @@ void MissileStart(const uint8_t* info, int32_t x, int32_t y, int32_t facing, int
     *startY = y + MissileOffset(info, 2 * offset + 1);
 }
 
+// combatManager::shootMissile GOG 0x468220: a frame drawn, then the missile's flight (Flight).
 bool ShootMissile(CombatScreen& s, Battle& b, int32_t startX, int32_t startY, int32_t destX, int32_t destY,
                   const float* angles, const res::Def& missile) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
+    // Inlined here: GameTime::get GOG 0x4f82e0 (Ui::Time in Flight)
     if (b.field.hidden) return true;
     const int32_t deltaX = destX - startX, deltaY = destY - startY;
     const int32_t distance = int32_t(std::sqrt(double(deltaY * deltaY + deltaX * deltaX)));
@@ -143,8 +163,11 @@ bool ShootMissile(CombatScreen& s, Battle& b, int32_t startX, int32_t startY, in
     return true;
 }
 
+// combatManager::shootAnimatedMissile GOG 0x467db0: the picture by the angle, a frame drawn, the animated flight.
 bool ShootAnimatedMissile(CombatScreen& s, Battle& b, int32_t startX, int32_t startY, int32_t destX, int32_t destY,
                           int32_t count, const float* angles, const char* const* names) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
+    // Inlined here: GameTime::get GOG 0x4f82e0 (Ui::Time in Flight)
     if (b.field.hidden) return true;
     const int32_t deltaX = destX - startX, deltaY = destY - startY;
     const int32_t distance = int32_t(std::sqrt(double(deltaY * deltaY + deltaX * deltaX)));
@@ -178,8 +201,9 @@ void ShootBallisticMissile(CombatScreen& s, const Battle& b, int32_t startX, int
     int32_t x = startX, y = startY;
     Bitmap16 saved(width, height);
     CombatLimits area = kNullLimits;
-    const int32_t period = combat::Ftol(double(s.data.tables->speedMod[size_t(s.prefs.speed)]) * 100.0);
-    Bitmap16& screen = ui.Screen();
+    const int32_t period = combat::Ftol(double(CombatSpeedFactor(s).value_or(1.0f)) * 100.0);
+    int offX = 0, offY = 0;  // as Flight's
+    Bitmap16& screen = ui.wm->Surface(offX, offY);
     int32_t frame = 0;
     for (int32_t step = 0; step < nframes; ++step) {
         const uint32_t next = ui.Time() + uint32_t(period);
@@ -188,12 +212,12 @@ void ShootBallisticMissile(CombatScreen& s, const Battle& b, int32_t startX, int
             x = startX + deltaX * step / nframes;
             y = combat::Ftol((deltaY - flatness * (nframes - step)) * step / double(nframes) + startY);
         }
-        saved.Grab(screen, x, y);
-        SpriteDraw(missile, ui.blend, 0, frame, 0, 0, width, height, screen, x, y, false, true);
+        saved.Grab(screen, offX + x, offY + y);
+        SpriteDraw(missile, ui.blend, 0, frame, 0, 0, width, height, screen, offX + x, offY + y, false, true);
         area.Include({x, y, x + width - 1, y + height - 1});
         area.Clip(kCombatAreaLimits);
         ui.wm->UpdateScreen(area.minX, area.minY, area.Width(), area.Height());
-        saved.Draw(0, 0, width, height, screen, x, y, false);
+        saved.Draw(0, 0, width, height, screen, offX + x, offY + y, false);
         if (++frame >= SpriteFrames(missile, 0)) frame = 0;
         ui.DelayTil(next);
     }
@@ -254,6 +278,7 @@ bool WallShotFrames(CombatScreen& s, Battle& b, StackRef self, int32_t wall, int
     else if (st.side >= 0 && st.side <= 1 && st.sideIndex >= 0 && st.sideIndex < combat::kSideStacks)
         b.redraw[size_t(st.side * combat::kSideStacks + st.sideIndex)] = 1;
     ComputeMaxExtent(s, b);
+    // host: playSample — soundManager::memorySample GOG 0x59a210 (the stack's shoot sample)
     if (s.playSample) s.playSample(self, combat::kSampleShoot);
     const int32_t attackFrames = stackfield::FrameInfo(st, 0x40);
     const int32_t frames = attackFrames > 0 ? attackFrames : SpriteFrames(*icon, stackfield::FrameType(st));
@@ -267,7 +292,18 @@ bool WallShotFrames(CombatScreen& s, Battle& b, StackRef self, int32_t wall, int
     stackfield::FrameType(st) = combat::kSeqWait;
     stackfield::FrameIndex(st) = 0;
     ShootBallisticMissile(s, b, startX, startY, destX, destY, *missile);
-    const int32_t hit = s.playSound ? s.playSound(sampleName) : -1;
+    // host: playSound — ResourceManager::GetSample GOG 0x55c720 (WallMiss / WallHit, then its memorySample).
+    // HD.Option.AsyncSounds (re/notes/hd_mod.md "Block D2"): GetSample's call a no-op that keeps the name (HiHook
+    // 0x445eb9 -> 0x010365a0), the memorySample a launchSample(name, -1, 3) (0x445fe8 -> 0x010365b0); its wait and the
+    // dispose NOPed (0x4461e7, 31 bytes: also attackWall's pop esi / pop ebx - its one caller, 0x445be0 / GOG 0x445ec0,
+    // restores its own registers at once, so nothing follows from it).
+    const bool async = mod::Current().hd.asyncSounds;
+    int32_t hit = -1;
+    if (async) {
+        if (s.launchSound) s.launchSound(sampleName);
+    } else if (s.playSound) {
+        hit = s.playSound(sampleName);
+    }
     res::Def* blast = ui.GetSprite(levels == 0 ? "CSGRCK.DEF" : "SGEXPL.DEF");
     if (!blast) {
         Refuse(s);
@@ -279,14 +315,17 @@ bool WallShotFrames(CombatScreen& s, Battle& b, StackRef self, int32_t wall, int
     for (int32_t frame = 0; frame < SpriteFrames(*blast, 0); ++frame) {
         if (frame == 5 && levels != 0) damage();  // combatManager::WALL_EXPLOSION_HIT_FRAME
         DrawFrame(s, b, false, false, true, 100, false, true);
-        SpriteDraw(*blast, ui.blend, 0, frame, 0, 0, s.extent.Width(), s.extent.Height(), ui.Screen(), destX - w / 2,
-                   destY - h / 2, false, true);
+        int toX = destX - w / 2, toY = destY - h / 2;
+        Bitmap16& surface = ui.wm->Surface(toX, toY);
+        SpriteDraw(*blast, ui.blend, 0, frame, 0, 0, s.extent.Width(), s.extent.Height(), surface, toX, toY, false,
+                   true);
         UpdateCombatArea(s, b, s.extent);
     }
     ui.Dispose(blast);
     DrawFrame(s, b, true, false, false, 0, true, false);
     if (shootWaited) shootWaited();
-    if (s.waitSound) s.waitSound(hit);
+    // host: waitSound — soundManager::waitSample GOG 0x599ec0 (the hit sample's; shootWaited the shoot sample's)
+    if (s.waitSound && !async) s.waitSound(hit);
     return true;
 }
 
@@ -372,6 +411,7 @@ bool CreatureCastFrames(CombatScreen& s, Battle& b, StackRef self, int32_t dx, i
         sequence = angle > 25.0f ? combat::kSeqAttackUp : angle > -25.0f ? combat::kSeqAttack : combat::kSeqAttackDown;
         frames = SpriteFrames(*icon, sequence);
     }
+    // host: playSample - soundManager::memorySample GOG 0x59a210 (army::playSample's, inlined in castSpell)
     if (s.playSample) s.playSample(self, combat::kSampleShoot);
     stackfield::FrameIndex(st) = 0;
     if (frames == 0) {  // attackStartCycleTime / frames: an integer division by zero
@@ -385,7 +425,14 @@ bool CreatureCastFrames(CombatScreen& s, Battle& b, StackRef self, int32_t dx, i
     return true;
 }
 
+// army::animateMissile GOG 0x43f2c0.
+
+// army::animateMissile GOG 0x43f2c0 (armyToAttack): the shooting pose and cycle, then the enchanter's magic arrow, the
+// ray (doBolt) or the missile's flight.
 bool AnimateMissile(CombatScreen& s, Battle& b, StackRef self, StackRef target, Random& rng) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
+    // Inlined here: GameTime::get GOG 0x4f82e0 (Ui::Time: the flight's pacing in Flight, the ray's delay)
+    // Inlined here: combatManager::animateMagicArrow GOG 0x59fde0 (the enchanter's ShootAnimatedMissile below)
     if (b.field.hidden) return true;
     Ui& ui = *s.ui;
     BattleStack& st = b.At(self);
@@ -408,6 +455,7 @@ bool AnimateMissile(CombatScreen& s, Battle& b, StackRef self, StackRef target, 
     MissileStart(st.creatureAnimation, b.squareX[size_t(st.position)], b.squareY[size_t(st.position)], st.orientation,
                  targetX, targetY, missile, &startX, &startY, &stackfield::FrameType(st), &missileFrame);
     stackfield::FrameIndex(st) = 0;
+    // host: playSample — soundManager::memorySample GOG 0x59a210 (the stack's shoot sample)
     if (s.playSample) s.playSample(self, combat::kSampleShoot);
     const int32_t attackFrames = stackfield::FrameInfo(st, 0x40);
     const int32_t frames = attackFrames > 0 ? attackFrames : SpriteFrames(*icon, stackfield::FrameType(st));
@@ -427,7 +475,8 @@ bool AnimateMissile(CombatScreen& s, Battle& b, StackRef self, StackRef target, 
     if (st.info.flags & kShootsRay) {
         // The ray: green for the Arch Magi, white for the Beholders, Evil Eyes and the Psychic and Magic Elementals,
         // else a black (raw 0) bolt; 5 to 4 pixels thick, segments of a fifteenth of the way plus 15, 10 ms a pass.
-        ui.DelayTil(ui.Time() + uint32_t(combat::Ftol(double(s.data.tables->speedMod[size_t(s.prefs.speed)]) * 115.0)));
+        // Inlined here: GameTime::delay GOG 0x4f83c0 (delayTil of now plus the time)
+        ui.DelayTil(ui.Time() + uint32_t(combat::Ftol(double(CombatSpeedFactor(s).value_or(1.0f)) * 115.0)));
         int32_t color = 0;
         switch (content::FromRaw<CreatureId>(st.type)) {
         case CreatureId::ArchMage: color = combat::kBoltGreen; break;
@@ -444,7 +493,7 @@ bool AnimateMissile(CombatScreen& s, Battle& b, StackRef self, StackRef target, 
         Refuse(s);
         return false;
     }
-    Flight(s, *missile, startX, startY, deltaX, deltaY, (distance + 20) / 40, missileFrame, false);
+    Flight(s, *missile, startX, startY, deltaX, deltaY, (distance + 20) / 40, missileFrame, false, true);
     return true;
 }
 

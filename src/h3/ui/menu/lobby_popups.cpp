@@ -36,8 +36,8 @@ void BitmapWidget::Draw() const {
 }
 
 // CSingleSelPopup::handleMessage GOG 0x575430: in a network game the session's handler first (checkHandleNet(1, 0);
-// a message that aborts popups ends this one).
-// not ported (the host's): CDPlayHeroes::getNetMsgHandler GOG 0x5537a0
+// a message that aborts popups ends this one). CDPlayHeroes::getNetMsgHandler GOG 0x5537a0 is netPump: the lobby's
+// handler while the lobby runs, the adventure manager's during the game.
 int SingleSelPopup::HandleMessage(Message& msg) {
     if (msg.id != kMsgRightUp) {
         if (netPump) {
@@ -50,6 +50,8 @@ int SingleSelPopup::HandleMessage(Message& msg) {
                 return kForward;
             }
         }
+        // heroWindow::handleMessage: its `return 0` body is folded with inputManager::main's in the exe.
+        // Inlined here: inputManager::main GOG 0x4ec560 (return 0: Window::HandleMessage's base body).
         return Window::HandleMessage(msg);
     }
     msg.id = kMsgWidget;
@@ -62,19 +64,19 @@ int SingleSelPopup::HandleMessage(Message& msg) {
 bool BonusDlg::CreateWin(const char* title, res::Def* sprite, int frame, const char* bottom, const char* description) {
     if (!Setup(300, 225, 200, 150)) return false;
     if (SpriteFrames(*sprite, 0) == 0) return false;
-    Add(std::make_unique<TextWidget>(ui, 10, 26, width - 20, 36, title, "medfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 10, 26, width - 20, 36, title, "medfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     Add(std::make_unique<SpriteWidget>(ui, (width - int(sprite->width)) / 2, 60, sprite, frame));
-    Add(std::make_unique<TextWidget>(ui, 10, 95, width - 20, 18, bottom, "smalfont.fnt", kPrimary, -1, 1, 0, 8));
-    Add(std::make_unique<TextWidget>(ui, 15, 120, width - 30, height - 120, description, "smalfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 10, 95, width - 20, 18, bottom, "smalfont.fnt", kPrimary, -1, 1, 0, kTextKind));
+    Add(std::make_unique<TextWidget>(ui, 15, 120, width - 30, height - 120, description, "smalfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     return true;
 }
 
 bool BonusDlg::CreateWin(const char* title, res::Pcx8Resource* image, const char* bottom, const char* description) {
     if (!Setup(300, 225, 200, 150)) return false;
-    Add(std::make_unique<TextWidget>(ui, 10, 26, width - 20, 36, title, "medfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 10, 26, width - 20, 36, title, "medfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     Add(std::make_unique<BitmapWidget>(ui, (width - image->pcx.width) / 2, 60, image));
-    Add(std::make_unique<TextWidget>(ui, 10, 95, width - 20, 18, bottom, "smalfont.fnt", kPrimary, -1, 1, 0, 8));
-    Add(std::make_unique<TextWidget>(ui, 15, 120, width - 30, height - 120, description, "smalfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 10, 95, width - 20, 18, bottom, "smalfont.fnt", kPrimary, -1, 1, 0, kTextKind));
+    Add(std::make_unique<TextWidget>(ui, 15, 120, width - 30, height - 120, description, "smalfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     return true;
 }
 
@@ -82,15 +84,15 @@ bool HeroDlg::CreateWin(res::Pcx8Resource* heroPic, const char* heroName, res::D
                         const char* specialtyName, const char* className, const char* caption, const char* specialtyCaption) {
     if (!Setup(250, 172, 300, 256)) return false;
     if (SpriteFrames(*specialtyIcon, 0) == 0) return false;
-    Add(std::make_unique<TextWidget>(ui, 30, 26, width - 60, 36, caption, "medfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 30, 26, width - 60, 36, caption, "medfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     Add(std::make_unique<BitmapWidget>(ui, (width - heroPic->pcx.width) / 2, 56, heroPic));
     char text[256];
     std::snprintf(text, sizeof text, "%s - %s", heroName, className);
-    Add(std::make_unique<TextWidget>(ui, 30, 91, width - 60, 18, text, "smalfont.fnt", kPrimary, -1, 1, 0, 8));
-    Add(std::make_unique<TextWidget>(ui, 30, 122, width - 60, 36, specialtyCaption, "medfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 30, 91, width - 60, 18, text, "smalfont.fnt", kPrimary, -1, 1, 0, kTextKind));
+    Add(std::make_unique<TextWidget>(ui, 30, 122, width - 60, 36, specialtyCaption, "medfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     Add(std::make_unique<SpriteWidget>(ui, (width - int(specialtyIcon->width)) / 2, 149, specialtyIcon, frame));
     Add(std::make_unique<TextWidget>(ui, 30, int(specialtyIcon->height) + 151, width - 60, 36, specialtyName, "smalfont.fnt",
-                                     kPrimary, -1, 1, 0, 8));
+                                     kPrimary, -1, 1, 0, kTextKind));
     return true;
 }
 
@@ -98,10 +100,10 @@ bool TownDlg::CreateWin(res::Def* town, int frame, const char* townName, const c
                         const int32_t* creatures, const char* const* creatureNames) {
     if (!Setup(272, 140, 256, 320)) return false;
     if (SpriteFrames(*town, 0) == 0) return false;
-    Add(std::make_unique<TextWidget>(ui, 10, 26, width - 20, 36, caption, "medfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 10, 26, width - 20, 36, caption, "medfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     Add(std::make_unique<SpriteWidget>(ui, (width - int(town->width)) / 2, 60, town, frame));
-    Add(std::make_unique<TextWidget>(ui, 10, 95, width - 20, 18, townName, "smalfont.fnt", kPrimary, -1, 1, 0, 8));
-    Add(std::make_unique<TextWidget>(ui, 10, 127, width - 20, 36, creaturesCaption, "medfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 10, 95, width - 20, 18, townName, "smalfont.fnt", kPrimary, -1, 1, 0, kTextKind));
+    Add(std::make_unique<TextWidget>(ui, 10, 127, width - 20, 36, creaturesCaption, "medfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     const int center = width / 2;
     int iconX = center - 68;
     for (int slot = 0; slot < game::kArmySlotCount; ++slot) {
@@ -111,7 +113,7 @@ bool TownDlg::CreateWin(res::Def* town, int frame, const char* townName, const c
                                                                 IconWidget::kPlain));
         portrait->SetIconFrame(creatures[slot] + 2);
         Add(std::make_unique<TextWidget>(ui, iconX - 10, slot < 3 ? 193 : 267, 52, 32, creatureNames[slot],
-                                         "tiny.fnt", kPrimary, -1, 1, 0, 8));
+                                         "tiny.fnt", kPrimary, -1, 1, 0, kTextKind));
         iconX += 52;
     }
     return true;
@@ -120,12 +122,12 @@ bool TownDlg::CreateWin(res::Def* town, int frame, const char* townName, const c
 bool TeamAlignmentDlg::CreateWin(const char* caption, const char* numberFormat) {
     const int dialogHeight = ((numTeams * 50 + 56) / 64 + 1) * 64;
     if (!Setup(272, (600 - dialogHeight) / 2, 256, dialogHeight)) return false;
-    Add(std::make_unique<TextWidget>(ui, 10, 20, width - 20, 36, caption, "medfont.fnt", kPrimary, -1, 1, 0, 8));
+    Add(std::make_unique<TextWidget>(ui, 10, 20, width - 20, 36, caption, "medfont.fnt", kPrimary, -1, 1, 0, kTextKind));
     for (int team = 0; team < numTeams; ++team) {
         const int rowY = team * 50 + 56;
         char text[256];
         std::snprintf(text, sizeof text, numberFormat, team + 1);
-        Add(std::make_unique<TextWidget>(ui, 10, rowY, width - 20, 18, text, "smalfont.fnt", kPrimary, -1, 1, 0, 8));
+        Add(std::make_unique<TextWidget>(ui, 10, rowY, width - 20, 18, text, "smalfont.fnt", kPrimary, -1, 1, 0, kTextKind));
         int count = 0;
         for (int p = 0; p < 8; ++p)
             if (teamMasks[team] & (1 << p)) ++count;

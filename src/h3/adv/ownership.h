@@ -57,6 +57,23 @@ struct OwnershipContext {
     // m_advWindow->updateHeroLocators(-1, 1, 1) GOG 0x4032e0 - the hero list redrawn before what follows (a
     // retreat's or a defeat's message). Unset: nothing.
     std::function<void()> heroLost;
+    // heroLoses' screen before the hero is deallocated (the host's): advManager::completeDraw(0) GOG 0x40f870 and
+    // updateScreen(0, 0) GOG 0x40f270 - the beaten hero still on the map. Unset: nothing.
+    std::function<void()> heroLosing;
+    // heroLoses' inlined fizzleCenter screen with g_completeDrawEnabled and a known sound (0 or 1): hidePointer,
+    // saveFizzleSourceX(0xc0, 0xa0, 0xe0, 0xe0), completeDraw(0), fizzleForwardX(.., 0x41), showPointer (the host's;
+    // the map without the hero faded in). Unset: nothing. It stands for heroWindowManager::saveFizzleSourceX GOG
+    // 0x602cc0 and fizzleForwardX GOG 0x602dc0.
+    std::function<void()> fizzleDraw;
+    // town::deallocate GOG 0x5be2d0's g_advManager->m_advWindow->updateTownLocators(0, 1, 1) GOG 0x403420: the town
+    // list redrawn after the town left its owner's list, before the owner is cleared (the host's). Unset: nothing.
+    std::function<void()> townLost;
+    int townLostCalls = 0;  // counted (also when the callback is unset)
+    // hero::deallocate GOG 0x4d9ec0's g_advManager->m_advWindow->updateHeroLocators(0, 1, 1) GOG 0x4032e0 (every call,
+    // after the hero left its owner's list and the current-hero slot, before its availability is cleared): the hero
+    // list redrawn (the host's; ADV-F44). Unset: nothing.
+    std::function<void()> heroDeallocated;
+    int heroDeallocatedCalls = 0;  // counted (also when the callback is unset)
 };
 
 // hero::deallocate GOG 0x4d9ec0 (gameLoaded, remoteMove) on g.heroes[hero]: a town whose garrison slot (+0x0c) holds
@@ -87,6 +104,19 @@ bool IsHumanAlly(const map::NewMapGame& g, int32_t player);
 // The town world of the game during play (records into g.playRecords).
 map::TownWorld PlayTownWorld(map::NewMapGame& g, const OwnershipContext& c);
 
+// ADV-F10: the removal from a hero list whose count byte is outside 0..8 (a hacked map or save), over the game
+// object's bytes (map::GameMemory: the records through the registered source and sink). The original's
+// `for (i = pos; i < m_numHeroes - 1; ++i) m_heroes[i] = m_heroes[i + 1]; m_heroes[m_numHeroes - 1] = -1;` (the count
+// byte re-read at each step: hero::deallocate (DeallocateHero), playerData::addGarrisonHero 0x4ba0a3) writes the
+// record's next fields (past +0x28) or those before the list (+0x04, +0x00, the previous record).
+// HeroListShiftWritable: every slot it reads and writes is held (the pre-check before the first change);
+// HeroListShift: the shift itself (call it only after the check).
+bool HeroListShiftWritable(map::NewMapGame& g, int32_t player, int pos);
+void HeroListShift(map::NewMapGame& g, int32_t player, int pos);
+// playerData::findHero GOG 0x4ba9e0: its loop over the same bytes (the callers that do not search id -1 test it
+// first): the slot or -1; nullopt when a slot read is not held.
+std::optional<int> FindHeroInRecord(map::NewMapGame& g, int32_t player, int32_t id);
+
 // type_obscuring_object::restoreCell 0x4d76e0 (ENG 0x4d7950) for a hero: nothing unless it is on its cell; the cell's
 // object type, entrance flag and data back from the hero, a town entrance's visiting hero -1. false: a cell outside
 // the array or a town underneath past the towns (the original writes through NULL).
@@ -97,6 +127,17 @@ bool RestoreHeroCell(map::NewMapGame& g, game::HeroState& h);
 int PlaceHeroInPlay(map::NewMapGame& g, int hero, int32_t player, uint32_t point, bool resetFlags,
                     const OwnershipContext& c);
 
+// The heroes' look during play (game::HeroLook): setVisibility around the hero for its owner, recorded.
+std::function<void(const game::HeroState&)> LookInPlay(map::NewMapGame& g, const OwnershipContext& c,
+                                                       const game::HeroLevelConstants* levels);
+
+// The map changes these functions send through c.sendMapChange (sendMapChange GOG 0x482390 transmits them only with
+// adventure control and g_remoteOn): CMCHideHero (RS_HIDE_HERO 0x426, 0x18 bytes, the hero id at +0x14; town::swapHeroes
+// and playerData::add_garrison_hero) and CMCRecruitHero (RS_RECRUIT_HERO 0x424, 0x20 bytes: the hero id at +0x14, the
+// point at +0x18, g_netLocalGamePos at +0x1c; hero::placeInMap's last step). Nothing when unset.
+void SendHideHero(int32_t heroId, const OwnershipContext& c);
+void SendRecruitHero(int32_t heroId, uint32_t point, const OwnershipContext& c);
+
 // game::claimTown(number, owner, isRemoteMove false, checkEndGame) during play (map::ClaimTown is the setup case):
 // nothing when the owner stays; the claim recorded unless newMap; unk32 = 0; the bonus of the old and new owners'
 // dwellings taken from their towns (−1); for an owned town builtThisTurn = 0 when it passes from a team without
@@ -106,6 +147,10 @@ int PlaceHeroInPlay(map::NewMapGame& g, int hero, int32_t player, uint32_t point
 // 20 and grail the whole map); the bonus given back (+1). 0 or kNotReproduced: a town or owner outside the arrays, an
 // old owner's list without the town (the original shifts through its current-town byte), a full list, checkEndGame
 // unset when called, or the refusals of the functions called.
-int ClaimTown(map::NewMapGame& g, int32_t number, int32_t owner, bool checkEndGame, OwnershipContext& c);
+// isRemoteMove (advManager::onClaimTown's 1, 1 on the machine that receives CMCClaimTown): nothing recorded or sent, no
+// bonus taken, and after the owner is written it returns - no list, army, victory, visibility or bonus (GF-NETSTUB-3).
+// Without it (and outside newMap) the claim goes to the others as CMCClaimTown (c.sendMapChange) before its record.
+int ClaimTown(map::NewMapGame& g, int32_t number, int32_t owner, bool isRemoteMove, bool checkEndGame,
+              OwnershipContext& c);
 
 }  // namespace h3::adv

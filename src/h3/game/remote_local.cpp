@@ -18,6 +18,21 @@ bool RemoteCleanup(RemoteGlobals& g, ui::advmap::ChatManager& chat) {
 // not ported (network): the "player active" message's CDPlayHeroes::sendIt 0x5533d0, CDPlayHeroes::pollRemote 0x552b60.
 bool PollRemote(const RemoteGlobals& g) { return g.gameOver || !g.remoteOn || !g.dplay; }
 
+void PollRemoteFull(const RemoteGlobals& g, uint32_t& lastActiveUpdate, PollRemoteWorld& w) {
+    if (PollRemote(g)) return;
+    if (w.hasCurrentPlayer && w.currentLocalHuman) {
+        if (lastActiveUpdate == 0) {
+            lastActiveUpdate = w.time();
+        } else if (int32_t(w.time() - lastActiveUpdate) > kPlayerActiveUpdateInterval) {  // elapsedSince: long
+            lastActiveUpdate = w.time();
+            if (w.sendPlayerActive) w.sendPlayerActive();
+        }
+    } else {
+        lastActiveUpdate = 0;
+    }
+    if (w.dplayPoll) w.dplayPoll();
+}
+
 // transmitRemoteData GOG 0x5545f0.
 // not ported (network): CDPlayHeroes::compressMsg 0x5532b0, CDPlayHeroes::sendIt 0x5533d0.
 std::optional<int32_t> TransmitRemoteData(const RemoteGlobals& g) {

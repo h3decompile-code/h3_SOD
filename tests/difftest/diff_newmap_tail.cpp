@@ -30,6 +30,7 @@
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 #include "h3/game/database.h"
 #include "h3/game/hero_state.h"
 #include "h3/game/victory.h"
@@ -606,7 +607,7 @@ struct TailStand {
     }
 };
 
-bool SameRng(h3::Random& rng) { return ref::CallCdecl<int>(h3mtest::o::kRand) == rng.Next(); }
+bool SameRng(h3::Random& rng) { return rngtrace::SameRng(h3mtest::o::kRand, rng); }
 void Seed(h3::Random& rng, uint32_t seed) {
     ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
     rng.Seed(seed);
@@ -1568,7 +1569,7 @@ TEST(Diff_NewMapTail_Rumours) {
         WriteHero(e, hero);
     }
     h3::Random rng;
-    int bad = 0, runs = 0, skipped = 0, stats = 0, grails = 0, frames = 0;
+    int bad = 0, runs = 0, skipped = 0, stats = 0, grails = 0, frames = 0, tenPlayers = 0;
     std::array<int, 3> kinds{};
     // Category 9 on the first attempt sorts the frame's uninitialized value[8]: ours gets chosen values and the same
     // are written into the image's frame (its address learnt from the first call through the hooked
@@ -1612,7 +1613,12 @@ TEST(Diff_NewMapTail_Rumours) {
             if (r() % 60 == 0) pl.name.fill('q');  // no terminator
             isDead[size_t(p)] = uint8_t(r() % 4 == 0);
         }
-        const int8_t count = int8_t(r() % 30 == 0 ? r() % 3 : 8);
+        // OORR-Q7-5: m_numPlayers 9 or 10 (a save's raw byte) sorts value[8..9] in the frame's unused bytes; their
+        // m_playerDisabled bytes are the day word's, both made nonzero here (players 8 and 9 alive would read m_towns'
+        // heap words and hero 0 in this stand: Diff_CategoryStatsTenPlayers covers their stats).
+        const int8_t count = int8_t(r() % 30 == 0 ? r() % 3 : r() % 10 == 0 ? 9 + r() % 2 : 8);
+        if (count > 8) date.day = uint16_t(0x100 * (1 + r() % 3) + 1 + r() % 7);
+        tenPlayers += count > 8;
         // The image's state first: the stats callback reads it.
         ImageRumours ir;
         ir.Build(rumours);
@@ -1645,8 +1651,8 @@ TEST(Diff_NewMapTail_Rumours) {
         c.playerCount = count;
         bool statsUsed = false;
         c.categoryStat = [&](int32_t category, int32_t player) -> std::optional<int32_t> {
-            int32_t values[8] = {};
-            int8_t order[8] = {};
+            int32_t values[10] = {};
+            int8_t order[10] = {};
             ref::CallFast<void>(nt::kCategoryStats, category, static_cast<void*>(values), static_cast<void*>(order));
             statsUsed = true;
             return values[player];
@@ -1707,8 +1713,8 @@ TEST(Diff_NewMapTail_Rumours) {
     }
     PointVec(g + nt::kRumours, nullptr, 0);
     std::printf("  %d runs on %s (%d not reproduced): %d canned, %d map, %d special (%d with stats, %d grail cases, %d "
-                "with category 9 on the first attempt)\n",
-                runs, mapName.c_str(), skipped, kinds[0], kinds[1], kinds[2], stats, grails, frames);
+                "with category 9 on the first attempt), %d with 9 or 10 players\n",
+                runs, mapName.c_str(), skipped, kinds[0], kinds[1], kinds[2], stats, grails, frames, tenPlayers);
     CHECK_EQ(bad, 0);
 }
 
@@ -1767,7 +1773,20 @@ TEST(Diff_NewMapTail_Quests) {
     int bad = 0, runs = 0, skipped = 0;
     std::array<int, 10> types{};
     std::vector<std::vector<uint8_t>> keep;
+    // ADV-F22 (its own stream): one quest in six with SeerHut.txt's seer and guard columns emptied on both sides (an
+    // edited LOD: never-assigned strings in the image, "" in ours), put back after the quest: the formats' empty
+    // arms (the monster quest's _Grow(0) path, GOG 0x56f40b, and the other classes' c_str "" arms).
+    std::mt19937 blankRng(0x56f40bu);
+    h3::game::SeerHutTexts blankTexts;
+    if (s.questTexts.seerHut) blankTexts.names = s.questTexts.seerHut->names;
+    QuestTexts blankQuestTexts = s.questTexts;
+    blankQuestTexts.seerHut = &blankTexts;
+    QuestTextContext qcBlank = qc;
+    qcBlank.texts = &blankQuestTexts;
+    static constexpr ref::Addr kColumns[2] = {{0x69f148, 0}, {0x69e788, 0}};  // ENG: seer, guard (3 x 0x340 each)
+    int blankRuns = 0;
     for (int it = 0; it < test::Cases(9000); ++it) {
+        const bool blank = blankRng() % 6 == 0;
         Quest q;
         q.type = 1 + it % 9;
         q.seerHut = uint8_t(r() % 2);
@@ -1791,7 +1810,7 @@ TEST(Diff_NewMapTail_Quests) {
         }
         for (int32_t& v : q.resources) v = int32_t(r() % 3 == 0 ? 0 : int32_t(r() % 2000) - 200);
         Quest ours = q;
-        if (SetQuestDefaultText(ours, qc) == kNotReproduced) {
+        if (SetQuestDefaultText(ours, blank ? qcBlank : qc) == kNotReproduced) {
             ++skipped;
             continue;
         }
@@ -1827,7 +1846,22 @@ TEST(Diff_NewMapTail_Quests) {
             PointVec(e + 0x50, v2.data(), v2.size());
         }
         if (q.type == 7) std::memcpy(e + 0x40, q.resources.data(), 28);
+        std::vector<uint8_t> savedColumns;
+        if (blank)
+            for (const ref::Addr at : kColumns) {
+                uint8_t* c = At<uint8_t>(at);
+                savedColumns.insert(savedColumns.end(), c, c + 3 * 0x340);
+                for (uint32_t k = 0; k < 3 * 52; ++k) std::memset(c + 16 * k + 4, 0, 12);
+            }
         ref::CallThis<void>(U32At(Ptr(e) + 0x38), static_cast<void*>(e));
+        if (blank) {
+            size_t o = 0;
+            for (const ref::Addr at : kColumns) {
+                std::memcpy(At<uint8_t>(at), savedColumns.data() + o, 3 * 0x340);
+                o += 3 * 0x340;
+            }
+            ++blankRuns;
+        }
         const std::string d = CompareQuest(e, ours);
         if (!d.empty() && bad++ < 8)
             test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + " (type " + std::to_string(q.type) + "): " + d);
@@ -1837,8 +1871,9 @@ TEST(Diff_NewMapTail_Quests) {
     PointVec(g + nt::kMonsterIds, nullptr, 0);
     std::printf("  %d quests on %s (%d not reproduced), by type 1..9:", runs, mapName.c_str(), skipped);
     for (int t = 1; t <= 9; ++t) std::printf(" %d", types[size_t(t)]);
-    std::printf("\n");
+    std::printf("\n  ADV-F22: %d quests with the text columns emptied\n", blankRuns);
     CHECK_EQ(bad, 0);
+    CHECK(blankRuns > 0);
 }
 
 // Crash probes of the quest texts (re/notes/cov16-logic.md): the defeat-hero quest whose map hero was not found
@@ -1899,11 +1934,27 @@ TEST(Diff_CrashProbe_QuestTexts) {
         b.value = 8;
         CHECK(SetQuestDefaultText(b, qc) == kNotReproduced);
     }
-    // The belong-to-player owners past the colours.
-    int faults = 0, ran = 0, empty = 0;
+    // The belong-to-player owners past the colours. g_colors[owner] reads the exe's globals after the table
+    // (g_humanCpu 0x6a7e18, g_buildingInfoNeutral, help and overview texts, ... up to 0x6a81f4): text pointers that
+    // earlier tests' text loads and frees leave dangling. A dangling one that reaches a long run of garbage makes
+    // setDefaultText's formatString write past its 512-byte static buffer (GOG 0x6996cc, L2B-B04), corrupting the
+    // monsters' animation table and the globals after it: the process then faulted in a later test (eax/ecx
+    // 0x31313131) or a later probe did not fault where it should. Such an owner is not run (ours refuses every owner
+    // past 7, and the image's overflow is not reproduced anywhere): its name's length is read first under the guard
+    // (an unreadable name runs: the image faults in its strlen), and a name of 256 bytes or more, or with no end
+    // within 512, is counted as skipped. The run is the same in any order up to which owners are skipped.
+    constexpr size_t kLongName = 256, kFormatBuffer = 512;
+    int faults = 0, ran = 0, empty = 0, skippedLong = 0;
     std::string ranList, emptyList;
     for (uint32_t owner = 8; owner < 256; ++owner) {
         const uint32_t name = *At<uint32_t>(0x6a7df8u + 4u * owner);
+        size_t nameLength = 0;
+        const uint32_t readCode = throwcatch::CallGuarded(
+            [&] { nameLength = strnlen(reinterpret_cast<const char*>(uintptr_t(name)), kFormatBuffer); });
+        if (readCode == 0 && nameLength >= kLongName) {
+            ++skippedLong;
+            continue;
+        }
         uint8_t* e = quest(9, owner, 0);
         const uint32_t code =
             throwcatch::CallGuarded([&] { ref::CallThis<void>(U32At(Ptr(e) + 0x38), static_cast<void*>(e)); });
@@ -1918,8 +1969,9 @@ TEST(Diff_CrashProbe_QuestTexts) {
             test::Fail(__FILE__, __LINE__, "owner " + std::to_string(owner) + ": exception " + std::to_string(code));
         }
     }
-    std::printf("  belong to player, owners 8..255: %d faults, %d ran through (%d with an empty colour)\n", faults, ran,
-                empty);
+    std::printf("  belong to player, owners 8..255: %d faults, %d ran through (%d with an empty colour), %d skipped (a name"
+                " of %zu bytes or more: formatString's buffer would overflow)\n",
+                faults, ran, empty, skippedLong, kLongName);
     if (!ranList.empty()) std::printf("  ran through:%s\n", ranList.c_str());
     if (!emptyList.empty()) std::printf("  empty colour:%s\n", emptyList.c_str());
 }

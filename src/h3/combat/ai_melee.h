@@ -186,7 +186,7 @@ std::optional<bool> DoCompAi(Battle& b, CombatSearch& s, int32_t difficulty, con
 std::optional<bool> PlaceShooter(Battle& b, CombatSearch& s, StackRef us, int32_t difficulty, const PathConstants& k,
                                  const CombatContext& c);
 std::optional<bool> BerserkAttack(Battle& b, CombatSearch& s, StackRef us, StackRef target, int32_t difficulty,
-                                  const PathConstants& k);
+                                  const PathConstants& k, Random& rng);
 
 // type_AI_attack_hex_chooser (0x2c bytes).
 struct AttackHexChooser {

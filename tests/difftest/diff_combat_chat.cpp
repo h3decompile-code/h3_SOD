@@ -12,16 +12,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "difftest/cache_guard.h"
 #include "difftest/combat_stand.h"
+#include "difftest/hd_picture.h"
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
 #include "h3/combat/battle.h"
 #include "h3/ui/combat/combat_window.h"
+#include "h3/ui/combat/sodsp_panels.h"
 #include "test.h"
 
 using namespace h3::ui;
@@ -30,11 +33,12 @@ using h3::combat::Battle;
 namespace {
 
 namespace cc {  // GOG addresses
-constexpr uint32_t kCtor = 0x4721d0, kDtor = 0x472900, kDrawWindow = 0x4732f0, kCombatMessage = 0x472e90;
-constexpr uint32_t kHover = 0x472b80, kGetWidget = 0x5feff0, kUpdateScreen = 0x602bd0, kBroadcast = 0x5fede0;
-constexpr uint32_t kSendChat = 0x5547c0;   // ::sendChat (fastcall text, toWho)
-constexpr uint32_t kCheatCode = 0x472010;  // checkCombatCheatCode (ECX the string)
-constexpr uint32_t kCombatManager = 0x699420, kQuickCombat = 0x6987cc, kSmallFont = 0x698a08;
+constexpr uistand::GogAddr kDtor = 0x472900, kDrawWindow = 0x4732f0, kCombatMessage = 0x472e90;
+constexpr uistand::GogAddr kHover = 0x472b80, kGetWidget = 0x5feff0, kUpdateScreen = 0x602bd0, kBroadcast = 0x5fede0;
+constexpr uistand::GogAddr kSendChat = 0x5547c0;   // ::sendChat (fastcall text, toWho)
+constexpr uistand::GogAddr kCheatCode = 0x472010;  // checkCombatCheatCode (ECX the string)
+constexpr uint32_t kCombatManager = 0x699420, kQuickCombat = 0x6987cc;  // ENG
+constexpr uistand::GogAddr kSmallFont = 0x698a08;
 }  // namespace cc
 
 constexpr uint32_t kCmSize = 0x140ec;
@@ -42,6 +46,12 @@ constexpr uint32_t kCmSize = 0x140ec;
 std::vector<std::string>* g_refCalls = nullptr;
 void __fastcall RecSendChat(const char* text, int toWho) {
     if (g_refCalls) g_refCalls->push_back("chat " + std::string(text ? text : "") + " " + std::to_string(toWho));
+}
+
+// handleWidgetHover; in the whole-picture runs as the window's table has it (0x63d538 ENG): HD's hint line stands there.
+uint32_t HoverEntry() {
+    constexpr uint32_t kSlotEng = 0x63d538;
+    return uistand::g_surface.picture ? *reinterpret_cast<const uint32_t*>(uintptr_t(kSlotEng)) : uint32_t(cc::kHover);
 }
 
 int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
@@ -74,8 +84,8 @@ TEST(Diff_CombatChat) {
     void* refSmall = uistand::Stand::RefGetFont("smalfont.fnt");
     s.st.SetGlobal(cc::kSmallFont, uint32_t(uintptr_t(refSmall)));
     std::vector<uint8_t> cm(kCmSize, 0);
-    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(cc::kCombatManager)));
-    uint32_t* quickSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(cc::kQuickCombat)));
+    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{cc::kCombatManager, 0}));
+    uint32_t* quickSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{cc::kQuickCombat, 0}));
     const uint32_t savedCm = *cmSlot, savedQuick = *quickSlot;
     *cmSlot = uint32_t(uintptr_t(cm.data()));
     *quickSlot = 0;
@@ -106,12 +116,27 @@ TEST(Diff_CombatChat) {
         refCalls.clear();
         myCalls.clear();
         std::vector<uint8_t> rw(0x100, 0);
-        ref::CallThis<void*>(cc::kCtor, rw.data(), uint32_t(placement));
+        if (uistand::g_surface.picture && h3::mod::Current().sodsp.loaded) {  // SoD_SP's panels, as in Diff_CombatWindow
+            static const bool sprites = hdpicture::LoadSodSpBattleSprites();
+            CHECK(sprites);
+            hdpicture::ForgetSodSpBattlePanels();
+            world.panels = h3::ui::SodSpPanelSet::Of(s.st.ui, b);
+            world.panels.cells = false;
+            world.sodSpArchive = hdpicture::SodSpArchive();
+        }
+        uistand::MakeImageBattleWindow(s.st.refScreen, rw.data(), uint32_t(placement));
         ref::CallThis<void>(cc::kDrawWindow, rw.data(), 1u, kAllWidgetsLow, kAllWidgetsHigh);
-        ref::CallThis<void>(cc::kUpdateScreen, static_cast<void*>(s.st.refWm), 0, 0, 800, 600);
+        ref::CallThis<void>(cc::kUpdateScreen, static_cast<void*>(s.st.refWm), 0, 0, uistand::g_surface.w, uistand::g_surface.h);
+        const std::vector<uint16_t> screenBefore = s.st.myScreen;
+        std::optional<WindowManager::BattleScope> battleScope;  // HD's bar goes below the 600th line
+        if (uistand::g_surface.picture) battleScope.emplace(*s.st.wm);
         auto mine = std::make_unique<CombatWindow>(s.st.ui, world, placement);
+        if (uistand::g_surface.Large()) s.st.myScreen = screenBefore;  // as the image's (MakeImageBattleWindow)
         mine->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
-        s.st.wm->UpdateScreen();
+        if (uistand::g_surface.picture)
+            s.st.wm->UpdateFull(0, 0, uistand::g_surface.w, uistand::g_surface.h);
+        else
+            s.st.wm->UpdateScreen();
         std::string d = s.Compare();
         std::string what = placement ? "placement" : "control";
         std::vector<std::string> keepTexts;
@@ -157,7 +182,7 @@ TEST(Diff_CombatChat) {
                     if ((rwid != nullptr) != (mw != nullptr)) d = "widget " + std::to_string(id) + " presence";
                     continue;
                 }
-                ref::CallThis<void>(cc::kHover, rw.data(), rwid);
+                ref::CallThis<void>(HoverEntry(), rw.data(), rwid);
                 uistand::g_clock = clock0;
                 mine->HandleWidgetHover(mw);
                 what += " hover" + std::to_string(id);

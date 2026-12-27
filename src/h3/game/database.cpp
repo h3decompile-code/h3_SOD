@@ -54,8 +54,9 @@ bool Text(TextInit f, res::ResourceContext& ctx, const res::ExeImage& exe, const
 }  // namespace
 
 bool RunEarlySetupStep(EarlySetupStep step, res::ResourceContext& ctx, const res::ExeImage& exe, const ExeLayout& l,
-                       GameDatabase& db) {
+                       GameDatabase& db, bool* threw) {
     using S = EarlySetupStep;
+    if (threw) *threw = false;
     switch (step) {
     case S::GeneralText: return Text(TextInit::General, ctx, exe, l, db);
     case S::CustomCampaignText: return Text(TextInit::CustomCampaign, ctx, exe, l, db);
@@ -87,42 +88,73 @@ bool RunEarlySetupStep(EarlySetupStep step, res::ResourceContext& ctx, const res
         // InitializeAdvObjectTypeTraitsTable: GetText (ref++), read, release; the original does not check the result
         // (without the file it throws TRuntimeError).
         res::TextFileResource* names = res::LoadTextFileCached(ctx, "objnames.txt");
-        LoadObjectTypeTable(exe, l.objectTypes, names ? &names->text : nullptr, db.objectTypes);
-        if (names) ctx.cache->Release(names);
+        if (!names) {  // InitializeAdvObjectTypeTraitsTable GOG 0x41b500 throws TRuntimeError (nothing catches it)
+            if (threw) *threw = true;
+            return false;
+        }
+        LoadObjectTypeTable(exe, l.objectTypes, &names->text, db.objectTypes);
+        ctx.cache->Release(names);
         return true;
     }
     case S::Artifacts:
+        // Inlined here: InitializeArtifactTraitsTable GOG 0x44cd50 (artraits.txt, then artslots.txt).
         if (!Traits(ctx, "artraits.txt", [&](const res::TextTable& t) { return LoadArtifactTraits(exe, l.artifacts, t, db.artifacts); }))
             return false;
         return Traits(ctx, "artslots.txt", [&](const res::TextTable& t) { return LoadArtifactSlots(t, db.artifactSlots); });
     case S::Spells:
-        return Traits(ctx, "sptraits.txt", [&](const res::TextTable& t) { return LoadSpellTable(exe, l.spellTable, t, db.spells); });
+        // Inlined here: InitializeSpellTraitsTable GOG 0x59e090.
+        return Traits(ctx, "sptraits.txt", [&](const res::TextTable& t) {
+            if (!LoadSpellTable(exe, l.spellTable, t, db.spells)) return false;
+            // Not part of the original's step: the name pointers a spell 81..255 reads past akSpellTraits (QR1-T2).
+            constexpr uint32_t kSpellRowSize = 0x88, kSpellNameField = 0x10;
+            constexpr int kSacrificeLastIndexRow = 88;  // the row's name dword is g_sacrificeLastIndex (run time)
+            db.spellNamesPast.clear();
+            for (int i = int(db.spells.size()); i < kSpellRowsWithPast; ++i)
+                db.spellNamesPast.push_back(i == kSacrificeLastIndexRow
+                                                ? PortraitRef{}
+                                                : StaticNameAt(exe, l.spellTable + uint32_t(i) * kSpellRowSize +
+                                                                        kSpellNameField));
+            return true;
+        });
     case S::Heroes:
+        // Inlined here: InitializeHeroTraitsTable GOG 0x4e67a0.
         if (!LoadHeroPortraits(exe, l.heroTable, db.heroPortraits)) return false;
         return Traits(ctx, "hotraits.txt", [&](const res::TextTable& t) { return LoadHeroTable(exe, l.heroTable, t, db.heroes); });
     case S::HeroClasses:
-        return Traits(ctx, "hctraits.txt", [&](const res::TextTable& t) { return LoadHeroClassTable(exe, l.heroClassTable, t, db.heroClasses); });
+        // Inlined here: InitializeHeroClassTraitsTable GOG 0x4e6920.
+        return Traits(ctx, "hctraits.txt", [&](const res::TextTable& t) {
+            if (!LoadHeroClassTable(exe, l.heroClassTable, t, db.heroClasses)) return false;
+            // Not part of the original's step: the portrait rows a picture 163..255 reads past akHeroTraits.
+            ExtendPortraitsPastTable(exe, l.heroTable, l.heroClassTable, db.heroClasses, db.heroPortraitsPast);
+            return true;
+        });
     case S::Ballistics:
+        // Inlined here: initializeBallisticsTable GOG 0x4d7240 (ballist.txt, then movement.txt).
         if (!Traits(ctx, "ballist.txt", [&](const res::TextTable& t) { return LoadBallisticsTable(t, db.ballistics); })) return false;
         return Traits(ctx, "movement.txt", [&](const res::TextTable& t) { return LoadMovementTable(t, db.movement); });
     case S::SecondarySkills:
+        // Inlined here: InitializeSSkillTraitsTable GOG 0x4e6b10.
         return Traits(ctx, "sstraits.txt", [&](const res::TextTable& t) { return LoadSecondarySkillTable(t, db.secondarySkills); });
     case S::BuildingCosts:
+        // Inlined here: town::initializeBuildingCostsTables GOG 0x5c14c0.
         return Traits(ctx, "building.txt", [&](const res::TextTable& t) { return LoadBuildingCosts(t, db.buildingCosts); });
     case S::VCDescriptions: return Text(TextInit::VCDescriptions, ctx, exe, l, db);
     case S::LCDescriptions: return Text(TextInit::LCDescriptions, ctx, exe, l, db);
     case S::TurnDuration: return Text(TextInit::TurnDuration, ctx, exe, l, db);
     case S::ExtraInfo: return Text(TextInit::ExtraInfo, ctx, exe, l, db);
     case S::Walls:
+        // Inlined here: combatManager::loadWallTraitsTable GOG 0x462990.
         return HeldTraits(ctx, "walls.txt", db.wallsTxt, [&](const res::TextTable& t) { return LoadWallTable(exe, l.wallTable, t, db.walls); });
     case S::HelpText: return Text(TextInit::Help, ctx, exe, l, db);
     case S::CreatureAnimations:
+        // Inlined here: initializeCreatureAnimationTraitsTable GOG 0x50c810.
         return Traits(ctx, "cranim.txt", [&](const res::TextTable& t) { return LoadCreatureAnimationTable(t, db.creatureAnimations); });
     case S::NeutralBuildingText: return Text(TextInit::NeutralBuildings, ctx, exe, l, db);
     case S::SpecialBuildingText: return Text(TextInit::SpecialBuildings, ctx, exe, l, db);
     case S::DwellingText: return Text(TextInit::Dwellings, ctx, exe, l, db);
     case S::TownNameText: return Text(TextInit::TownNames, ctx, exe, l, db);
     case S::HeroSpecialties:
+        // Inlined here: initializeHeroSpecificAbilitiesTable GOG 0x4d71a0.
         return HeldTraits(ctx, "HeroSpec.txt", db.heroSpecTxt,
                           [&](const res::TextTable& t) {
                               if (!LoadHeroSpecialtyTable(exe, l.heroSpecialtyTable, t, db.heroSpecialties)) return false;
@@ -148,9 +180,10 @@ bool RunEarlySetupStep(EarlySetupStep step, res::ResourceContext& ctx, const res
 }
 
 bool LoadEarlySetupData(res::ResourceContext& ctx, const res::ExeImage& exe, const ExeLayout& layout, GameDatabase& db,
-                        bool mapTraits, EarlySetupStep* failed) {
+                        bool mapTraits, EarlySetupStep* failed, bool* threw) {
+    if (threw) *threw = false;
     for (int s = int(EarlySetupStep::GeneralText); s <= int(EarlySetupStep::Last); ++s)
-        if (!RunEarlySetupStep(EarlySetupStep(s), ctx, exe, layout, db)) {
+        if (!RunEarlySetupStep(EarlySetupStep(s), ctx, exe, layout, db, threw)) {
             if (failed) *failed = EarlySetupStep(s);
             return false;
         }
@@ -162,6 +195,24 @@ const char* HeroPortraitName(const GameDatabase& db, int32_t picture, bool large
     if (picture < 0 || size_t(picture) >= db.heroPortraits.size()) return nullptr;
     const HeroPortrait& p = db.heroPortraits[size_t(picture)];
     return large ? p.large.c_str() : p.small.c_str();
+}
+
+PortraitRef SpellNameAt(const GameDatabase& db, int32_t spell) {
+    if (spell >= 0 && size_t(spell) < db.spells.size()) return {PortraitKind::Name, db.spells[size_t(spell)].name};
+    const int64_t past = int64_t(spell) - int64_t(db.spells.size());
+    if (past < 0 || uint64_t(past) >= db.spellNamesPast.size()) return {};
+    return db.spellNamesPast[size_t(past)];
+}
+
+PortraitRef HeroPortraitAt(const GameDatabase& db, int32_t picture, bool large) {
+    if (picture >= 0 && size_t(picture) < db.heroPortraits.size()) {
+        const HeroPortrait& p = db.heroPortraits[size_t(picture)];
+        return {PortraitKind::Name, large ? p.large : p.small};
+    }
+    const int32_t past = picture - kHeroPortraitCount;
+    if (past < 0 || size_t(past) >= db.heroPortraitsPast.size()) return {};
+    const HeroPortraitPast& p = db.heroPortraitsPast[size_t(past)];
+    return large ? p.large : p.small;
 }
 
 }  // namespace h3::game

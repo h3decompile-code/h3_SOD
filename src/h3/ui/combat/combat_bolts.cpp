@@ -5,11 +5,13 @@
 // steps); the port does the same so the pixels and the RNG's rolls match. Tested by Diff_CombatSequence_Spell (Chain
 // Lightning) and Diff_CombatSequence_Attack (the shooters' rays).
 #include <cmath>
+#include "h3/core/refusal.h"
 #include <cstdlib>
 #include <vector>
 
 #include "h3/combat/battle.h"
 #include "h3/combat/battle_view.h"
+#include "h3/mod/hdplus.h"
 #include "h3/ui/combat/combat_screen.h"
 #include "h3/ui/sprite.h"
 
@@ -100,6 +102,18 @@ uint16_t Rgb16(int r, int g, int b) {
     return uint16_t(c);
 }
 
+}  // namespace
+
+float DistortedBoltAngle(float angle, float progress, int32_t distortMin, int32_t distortMax) {
+    // GOG 0x5a537c..0x5a53bc: the average distortion (min + max) / 200 as an int, then a float; the wobble
+    // (2.5 - progress) / 2.0 * avg stored as a float (FSTP dword [ebp+8]) before the angle is added (DI-Q8-4).
+    const float distortAvg = float((distortMin + distortMax) / 200);
+    const float wobble = float((2.5 - double(progress)) / 2.0 * double(distortAvg));
+    return float(double(angle) + double(wobble));
+}
+
+namespace {
+
 bool InArea(int32_t x, int32_t y) { return x >= 0 && x < 800 && y >= 0 && y < 556; }
 
 struct Bolts {
@@ -131,16 +145,16 @@ struct Bolts {
         t.spanLast = t.spanFirst + t.thickness - 1;
         const float angle = float(X87Atan2(double(t.destX - t.pixelX), double(t.destY - t.pixelY)));
         t.angle = angle;
-        const float distortAvg = float((t.angleDistortMin + t.angleDistortMax) / 200);
-        const double wobble = (2.5 - double(t.progress)) / 2.0 * double(distortAvg);
-        t.distortedAngle = float(double(angle) + wobble);
+        // The CRT atan2 GOG 0x61a0f0 computes under control word 0x27f (53-bit precision), so its ST0 result stored as
+        // a float equals the double rounded to float.
+        t.distortedAngle = DistortedBoltAngle(angle, t.progress, t.angleDistortMin, t.angleDistortMax);
         if (t.angleDistortMin == 0 && t.angleDistortMax == 0) return;
         if (double(remaining) > double(t.segmentLength) * 1.5 || t.distortAlways) {
             float scaled;
             if (t.angleDistortMin == t.angleDistortMax)
                 scaled = float(double(float(t.angleDistortMin)) / 100.0);
             else
-                scaled = float(double(float(rng.Range(t.angleDistortMin, t.angleDistortMax))) / 100.0);
+                scaled = float(double(float(mod::ShownStream(rng).Range(t.angleDistortMin, t.angleDistortMax))) / 100.0);
             const float step = float((2.0 - double(t.progress)) / 1.5 * double(scaled));
             t.angle = float(double(step) + double(t.angle));
         }
@@ -152,7 +166,7 @@ struct Bolts {
     void Draw(Bolt& t, int32_t drawLength) {
         int32_t lastX = combat::Ftol(double(t.x)), lastY = combat::Ftol(double(t.y));
         const int32_t spanFirst = t.spanFirst, spanLast = t.spanLast;
-        rng.Range(7, 12);  // useThicknessStopOffset: rolled, never used
+        mod::ShownStream(rng).Range(7, 12);  // useThicknessStopOffset: rolled, never used
         Bitmap16& screen = s.ui->Screen();
         for (int32_t i = 0; i < drawLength; ++i) {
             t.x = float(X87Sin(double(t.angle)) + double(t.x));
@@ -198,7 +212,7 @@ struct Bolts {
                     break;
                 default: color = uint16_t(t.color); break;
                 }
-                *screen.Map(x, y) = color;
+                screen.SetPixel(x, y, color);
             }
             const int32_t remaining = std::abs(t.destY - t.pixelY) + std::abs(t.destX - t.pixelX);
             if (t.done) {
@@ -276,7 +290,8 @@ bool DoBolt(CombatScreen& s, Battle& b, Random& rng, bool handleResets, int32_t 
     if (b.field.hidden) return true;
     Ui& ui = *s.ui;
     if (segmentLength == 0) {  // an integer division by zero
-        if (!s.refused++) s.refusedAt = __LINE__;
+        ::h3::refusal::Note("ui/combat/combat_bolts.cpp", __LINE__);
+        if (!s.refused++) s.refusedAt = __LINE__, s.refusedFile = "combat_bolts.cpp";
         return false;
     }
     if (handleResets) ui.host->HidePointer();
@@ -292,8 +307,7 @@ bool DoBolt(CombatScreen& s, Battle& b, Random& rng, bool handleResets, int32_t 
     Bolts w{s, b, rng};
     w.Add(bolts[0], sourceX, sourceY, destX, destY, splitFrequency, startThickness, endThickness, color, distortMin,
           distortMax, segmentLength, distortAlways);
-    const int32_t speed = s.prefs.speed;
-    const float mod = speed >= 0 && speed < 3 ? s.data.tables->speedMod[size_t(speed)] : 1.0f;
+    const float mod = CombatSpeedFactor(s).value_or(1.0f);
     delay = combat::Ftol(double(float(delay)) * double(mod));
     uint32_t delayTil = ui.Time() + uint32_t(delay);
     int32_t maxBolt = 1;
@@ -331,7 +345,7 @@ bool DoBolt(CombatScreen& s, Battle& b, Random& rng, bool handleResets, int32_t 
                     Bolt& t = bolts[size_t(i)];
                     if (t.atDestination) continue;
                     const int32_t absDist = std::abs(t.destX - t.pixelX) + std::abs(t.destY - t.pixelY);
-                    if (!(maxBolt < 25 && absDist > segmentLength * 2 && rng.Range(0, splitChanceTimes100) < 100))
+                    if (!(maxBolt < 25 && absDist > segmentLength * 2 && mod::ShownStream(rng).Range(0, splitChanceTimes100) < 100))
                         continue;
                     if (t.startX != 0 &&
                         !(double(std::abs(t.startY - t.pixelY) + std::abs(t.startX - t.pixelX)) >=
@@ -339,11 +353,11 @@ bool DoBolt(CombatScreen& s, Battle& b, Random& rng, bool handleResets, int32_t 
                         continue;
                     t.startX = t.pixelX;
                     t.startY = t.pixelY;
-                    float offset = float(double(float(rng.Range(50, 80))) / 100.0);
-                    if (rng.Range(0, 1)) offset = -offset;
+                    float offset = float(double(float(mod::ShownStream(rng).Range(50, 80))) / 100.0);
+                    if (mod::ShownStream(rng).Range(0, 1)) offset = -offset;
                     float angle = t.distortedAngle;
                     angle = float(double(angle) + double(offset));
-                    int32_t drawLength = rng.Range(maxSplitLength >> 1, maxSplitLength);
+                    int32_t drawLength = mod::ShownStream(rng).Range(maxSplitLength >> 1, maxSplitLength);
                     if (drawLength > (absDist >> 1)) drawLength = absDist >> 1;
                     const int32_t splitX = combat::Ftol(X87Sin(double(angle)) * double(drawLength) + double(t.pixelX));
                     const int32_t splitY = combat::Ftol(X87Cos(double(angle)) * double(drawLength) + double(t.pixelY));
@@ -364,19 +378,22 @@ bool DoBolt(CombatScreen& s, Battle& b, Random& rng, bool handleResets, int32_t 
         DrawFrame(s, b, true, false, false, 0, true, false);
         const int32_t side = b.currentMonSide, slot = b.currentMonIndex;  // getCurrentArmy
         if (side < 0 || side > 1 || slot < 0 || slot >= combat::kStacksPerSide) {
-            if (!s.refused++) s.refusedAt = __LINE__;
+            ::h3::refusal::Note("ui/combat/combat_bolts.cpp", __LINE__);
+            if (!s.refused++) s.refusedAt = __LINE__, s.refusedFile = "combat_bolts.cpp";
             return false;
         }
         BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
         if (stackfield::FrameInfo(st, 0x40)) {  // m_monFrameInfo.m_attackFrames
             const res::Def* icon = s.stackSprites[size_t(side)][size_t(slot)];
             if (!icon) {
-                if (!s.refused++) s.refusedAt = __LINE__;
+                ::h3::refusal::Note("ui/combat/combat_bolts.cpp", __LINE__);
+                if (!s.refused++) s.refusedAt = __LINE__, s.refusedFile = "combat_bolts.cpp";
                 return false;
             }
             const int32_t frames = SpriteFrames(*icon, stackfield::FrameType(st));
             if (frames == 0) {  // an integer division by zero
-                if (!s.refused++) s.refusedAt = __LINE__;
+                ::h3::refusal::Note("ui/combat/combat_bolts.cpp", __LINE__);
+                if (!s.refused++) s.refusedAt = __LINE__, s.refusedFile = "combat_bolts.cpp";
                 return false;
             }
             const int32_t frameDelay = stackfield::FrameInfo(st, 0x4c) / frames;

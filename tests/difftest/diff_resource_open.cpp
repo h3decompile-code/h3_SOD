@@ -44,6 +44,10 @@ TEST(Diff_ResourceOpen) {
     // ResourceManager::SetPath sets g_resourcePath, empty for the other tests: put back (the new buffer leaks).
     uint8_t* resourcePath = reinterpret_cast<uint8_t*>(uintptr_t(uint32_t(a::kResourcePath)));
     const std::vector<uint8_t> savedPath(resourcePath, resourcePath + 16);
+    // Detached (the fields zeroed, its buffer kept): the image's assignment would free the buffer a test before left
+    // there (SetPath("") keeps the current directory), and restoring these bytes would put back a freed pointer
+    // whose COW count the next `g_resourcePath + name` bumps inside the heap (the image's heap broken after this test).
+    std::memset(resourcePath + 4, 0, 12);
     std::vector<uint8_t> savedLods(h3::res::LodSet::kLodCount * ref::addr::kLodStride);
     uint8_t* lodArray = reinterpret_cast<uint8_t*>(uintptr_t(uint32_t(ref::addr::kLodArray)));
     std::memcpy(savedLods.data(), lodArray, savedLods.size());

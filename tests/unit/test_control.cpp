@@ -91,7 +91,7 @@ TEST(Control_MethodTable) {
     CHECK((ToolName("game.hero")) == (std::string("h3_game_hero")));
     CHECK(MethodOfTool("h3_nothing").empty());
     for (const char* required : {"game.date", "game.players", "game.heroes", "game.hero", "game.towns", "game.town",
-                                 "map.cells", "map.objects", "ui.screen", "ui.screenshot", "events.poll"})
+                                 "map.cells", "map.objects", "ui.screen", "ui.screenshot", "ui.record", "events.poll"})
         CHECK(FindMethod(required) != nullptr);
 }
 
@@ -269,6 +269,7 @@ TEST(Control_Mcp) {
 // The pipe on loopback: a server whose "game thread" answers from a dispatcher, a client calling it.
 TEST(Control_Pipe) {
     const std::string name = test::TempName("h3_control_unit");
+    constexpr int kPatient = 120000;  // ms: at Idle priority beside a full CPU five seconds are not enough
     PipeServer server;
     std::string error;
     CHECK(server.Start(name, &error));
@@ -289,26 +290,48 @@ TEST(Control_Pipe) {
             Sleep(1);
         }
     });
+    struct Joined {  // also where a call fails and the test ends early
+        std::atomic<bool>& stop;
+        std::thread& game;
+        void Now() {
+            stop = true;
+            if (game.joinable()) game.join();
+        }
+        ~Joined() { Now(); }
+    } joined{stop, game};
     PipeClient client;
-    CHECK(client.Connect(name, 2000, &error));
-    std::string line;
-    CHECK(client.Call(R"({"id":1,"method":"game.date"})", line, 5000, &error));
-    CHECK_EQ(P(line.c_str()).Find("result")->Find("day")->AsInt(), 4);
-    CHECK(client.Call(R"({"id":2,"method":"api.version"})", line, 5000, &error));
-    CHECK_EQ(P(line.c_str()).Find("result")->Find("version")->AsInt(), kApiVersion);
+    // The answer to a request; null (its Find gives nothing) when the call failed.
+    const auto call = [&](const std::string& request, int64_t id) -> std::optional<Json> {
+        std::string line;
+        if (!client.Call(request, line, kPatient, &error)) {
+            test::Fail(__FILE__, __LINE__, "the call " + std::to_string(id) + ": " + error);
+            return std::nullopt;
+        }
+        std::optional<Json> answer = Json::Parse(line);
+        const Json* got = answer && answer->IsObject() ? answer->Find("id") : nullptr;
+        if (!got || got->AsInt() != id || !answer->Find("result")) {
+            test::Fail(__FILE__, __LINE__, "the answer to " + std::to_string(id) + ": " + line.substr(0, 200));
+            return std::nullopt;
+        }
+        return answer;
+    };
+    CHECK(client.Connect(name, kPatient, &error));
+    std::optional<Json> answer = call(R"({"id":1,"method":"game.date"})", 1);
+    if (!answer) return;
+    CHECK_EQ(answer->Find("result")->Find("day")->AsInt(), 4);
+    answer = call(R"({"id":2,"method":"api.version"})", 2);
+    if (!answer) return;
+    CHECK_EQ(answer->Find("result")->Find("version")->AsInt(), kApiVersion);
     // A large request (several pipe buffers) arrives whole.
-    std::string big = R"({"id":3,"method":"game.date","params":{},"pad":")" + std::string(200000, 'x') + "\"}";
-    CHECK(client.Call(big, line, 5000, &error));
-    CHECK_EQ(P(line.c_str()).Find("id")->AsInt(), 3);
+    if (!call(R"({"id":3,"method":"game.date","params":{},"pad":")" + std::string(200000, 'x') + "\"}", 3)) return;
     // The client goes away and comes back: the server takes the next connection.
     client.Close();
-    CHECK(client.Connect(name, 2000, &error));
-    CHECK(client.Call(R"({"id":4,"method":"game.date"})", line, 5000, &error));
-    CHECK_EQ(P(line.c_str()).Find("id")->AsInt(), 4);
+    CHECK(client.Connect(name, kPatient, &error));
+    if (!call(R"({"id":4,"method":"game.date"})", 4)) return;
     CHECK(server.Answered() >= 4);
     // No game thread: the call times out instead of hanging.
-    stop = true;
-    game.join();
+    joined.Now();
+    std::string line;
     CHECK(!client.Call(R"({"id":5,"method":"game.date"})", line, 300, &error));
     CHECK(error.find("in time") != std::string::npos);
     server.Stop();

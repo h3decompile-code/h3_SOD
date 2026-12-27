@@ -17,6 +17,7 @@
 #include "difftest/throw_catch.h"
 #include "h3/adv/ai_creatures.h"
 #include "h3/game/creatures.h"
+#include "h3/mod/options.h"
 #include "test.h"
 
 using namespace h3::map;
@@ -297,6 +298,8 @@ TEST(Diff_AiDoSwapSteps) {
                 "loops in both, %d not reproduced (%d where the image throws)\n",
                 maps0, cases, steps, swaps, wholeLoops, loops, refused, imageThrew);
     for (const auto& e : skipped) std::printf("  skipped: %s: %d\n", e.first.c_str(), e.second);
-    CHECK(cases > 100 && swaps > 50 && wholeLoops > 100 && loops > 0 && imageThrew > 0);
+    CHECK(cases > 100 && swaps > 50 && wholeLoops > 100);
+    if (h3::mod::Current().hd.aiSwapper) CHECK_EQ(refused, 0);  // HD+'s cure (h3_hdstand with HD+.AiSwapper=1)
+    else CHECK(loops > 0 && imageThrew > 0);
     CHECK_EQ(bad, 0);
 }

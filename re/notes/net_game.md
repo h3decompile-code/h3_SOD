@@ -327,3 +327,73 @@ Left:
   not run end to end: E2E_NetLobby's battle is human against human.
 - doNetCombat's battle at the defender's machine (finishHeroes 0) is compared in parts: Diff_NetCombat traps doCombat,
   Diff_ObjectVisits runs doCombat with finishHeroes 1 only.
+
+## HD Mod in a network game (2026-12-25)
+
+`h3/ui/menu/hd_lobby_net.cpp`, `h3/mod/net_rules.*`; HD on = as the mod, off = the original. The tournament part and
+simultaneous turns are left out. Which "tournament" rows act in an ordinary game: `re/tasks/mods-tournament-gates.md`.
+
+- **HD+'s version check** (0x01096f30, 0x01097130). Messages 0x410 (a new player) and 0x40f (the host's seats) get a
+  12-byte mark {4, 0x15, 0} at the end. A message without it: 0x416 with a text goes to **every** player (so other guests
+  are thrown out too), then a window; a guest also leaves. The text holds `%s` twice, filled by the receiver.
+  `onBadVersionMsg` therefore takes a text of any length (HD's is longer than the original's message).
+  HD's own version string (`HD.Version.CStr`) was not found; ours says "4.0 RC33", the number of its other texts.
+- **The random map page** (0x010bfe80, message 0x8a3; +0x14 the seat, +0x18 the kind, +0x1c the data): 2 teams, 5 the
+  template's line, 6 the kinds of roads, 8 the emptied list (the host opened a folder), 3 "keep the settings" (nobody
+  sends it). The guest shows them; what a guest says of the page is dropped by the host.
+- **The turn's save** (0x0109a5c0): `TURN_BEGIN` after the "your turn" window, in a network game only.
+- **The waits** (0x55521b, 0x5555b9, 0x555626, 0x578e43): counted unsigned (`mod::NetWaited`).
+- **The heroes' faces** (wzx_HW 0x10005290, 0x10025550): no two seats of a town with one hero, computers' seats too.
+- `onPlayerDropUpdateMsg` and `onGameTransmitInitMsg` (0x556b19, 0x589ed2): HD+ renews its pointer to the watched player;
+  ours reads the player itself (`mod::ShownPlayer`), nothing to renew.
+- HD.Af's three network branches (0x405dc0, 0x473d27, 0x5aee50) answer message 0x8a4 / 1, which only the map transfer of
+  simultaneous turns sends: they go with it.
+
+### Messages during the player's own turn (found here, HD off too)
+
+`advManager::main` handles the session's messages on every pass (`m_netMsgHandler->checkHandleNet(0, 0)`). Our input world
+never set `netMsgHandler` and `remoteOn`, so the player whose turn it was read them only after the end of the turn: a chat
+line came late and a player who left was noticed late. `AdvMain` itself was right and compared with the original; the host
+that fills its world was not. `Game::InputWorld` sets both now; `NetPair::Chat` and `GuestLeavesInHostTurn`
+(`diff_net_e2e.cpp`) check it.
+
+### A guest that could not join (our TCP transport, found here by two running games)
+
+The window of games asks the host for the list every second, each time over a new connection. Two faults of
+`h3/net/transport.cpp` lost the host from the list after a few seconds, and "join" then did nothing (4 of 6 tries):
+
+- a closed connection was remembered by its address (`Core::closed`) for good; a new connection at the same address was
+  taken for closed at once. `Wire` forgets the address now;
+- `TcpPipe::Close` freed the socket while its reading thread could still call `recv`; Windows gives the number to the next
+  connection, and the old thread took its answer. The socket is freed with the pipe now.
+
+`accept` failing once also ended the host's listening; it goes on now (not seen to happen). Test:
+`Transport_TcpListAgainAndAgain`.
+
+### The transfer file's name after weeks without a restart (the original's fault)
+
+`generateUniqueSystemID` (inlined into 0x50b260 GOG) sums the machine's running time three times into a signed number and
+takes remainders of it. When a sum passes 2^31 (from about 8 days, always from 25 on) the name of the file the game is
+sent in gets characters like '>' and a zero, and the host cannot start a network game. The port is exact; our registry is
+in memory, so the name is made at every start: `StartupHost::TimeMs` keeps the time small enough. Found on a machine that
+had run for 30 days.
+
+### A guest who never saved a game
+
+The received game goes to `DATA\RMT..RC.BIN` of the player's folder. That folder was made by the first save only, so a guest
+without one could not take the host's game. `AppNetLobby` makes it.
+
+### The players' options
+
+HD passes one rule outside the tournament part: "replay a battle" (message 0x8a2 / 4; "ask about quick combat" becomes
+its opposite). Everything else could run apart silently. Ours, message 0x9001 (`kRsNetOptions`: +0x14 the game begins,
++0x18 a save-extension chunk with the entries `rules` and `net.mods`):
+
+- our mark {"HM3O", 1, 0} after the same two messages when a mod that changes the game is on; a side without it is refused;
+- the host sends its mods and rules to a joining player, to all when it becomes the host, and at Begin;
+- a mod only one side has, or another version: the guest leaves with the names; other values: the guest sees the list
+  ("the host's / yours") and plays by the host's. At Begin the list goes to the chat if it changed since;
+- both sides then play by the host's values (`App::UseNetRules` -> `ApplyNetRules`: the running game's copy of the rules;
+  the player's own settings stay). They win over a saved game's rules at both sides alike;
+- an option of the player's own screen, sound or files (`kPersonalHd` in `net_rules.cpp`) is not passed. **A new option
+  counts as a rule until it is put on that list.**

@@ -76,8 +76,12 @@ struct DialogAnswers {
     std::vector<uint8_t> answers;  // 1: accept (OK / yes), 0: decline (no)
     size_t next = 0;
     std::vector<int32_t> shown;    // the general-text ids of every dialog shown, answered or not
-    // A question (two buttons): the answer, nullopt when the script has none left.
-    std::optional<bool> Ask(int32_t textId);
+    // The host's question once the script has no answers left (h3_game): the general text formatted with the side's
+    // hero's name (and value: checkGetAIMove's surrender cost) shown as normalDialog(text, 2, ...); true: accepted.
+    // Unset: such a question is refused.
+    std::function<bool(int32_t textId, int32_t side, int32_t value)> ask;
+    // A question (two buttons): the answer, nullopt when neither the script nor the host gives one.
+    std::optional<bool> Ask(int32_t textId, int32_t side = -1, int32_t value = 0);
     // A message (one button): only logged.
     void Tell(int32_t textId) {
         shown.push_back(textId);

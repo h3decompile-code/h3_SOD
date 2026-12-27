@@ -5,6 +5,7 @@
 
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_skills.h"
+#include "h3/mod/sodsp_state.h"
 
 namespace h3::adv {
 
@@ -32,6 +33,10 @@ int Refuse(const char** refused, const char* what) {
 // (game::AddSpell). The jump tables: 0x9c7b..0x9cd0 at GOG 0x4f4abc (the ids no arm takes there fall to the ranges),
 // 0xb799..0xb79e at 0x4f4b14, the spell arms' 0..9 at 0x4f4b38.
 int HandleAppSpecificMenuCommands(int32_t id, MenuCheatWorld& w, int32_t* result, const char** refused) {
+    if (id != kMenuExit && mod::SodSpFeature(mod::kFeatureNoCheatMenus)) {  // SoD_SP's HiHook 0x4f49e0
+        *result = 1;
+        return 0;
+    }
     map::NewMapGame& g = *w.game;
     *result = 0;
     const bool playerSet = w.currentPlayer >= 0;

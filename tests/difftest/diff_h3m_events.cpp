@@ -351,7 +351,9 @@ TEST(Diff_H3m_EventsSynthetic) {
         std::vector<uint8_t> b;
         const uint32_t kind = rng() % 50;
         uint32_t count = kind == 0 ? 0x100001u + rng() % 0x10000 : kind < 5 ? 0 : kind < 10 ? rng() % 40 : rng() % 6;
-        if (iter == 1) count = 0x100000;  // the largest count that is run (0x100000 events allocated on both sides)
+        if (iter == 1) count = 0x100000;  // the largest count resized on our side (0x100000 events on both sides)
+        if (iter == 2) count = 0x13b13b;  // the largest within kHostBlockLimit (0x13b13b * 0x34 <= 64 MB)
+        if (iter == 3) count = 0x13b13c;  // past it: refused
         u32(b, count);
         for (uint32_t e = 0; e < std::min<uint32_t>(count, 40); ++e) {
             str(b);  // name
@@ -372,6 +374,13 @@ TEST(Diff_H3m_EventsSynthetic) {
         } else if (damage == 1) {
             failAt = rng() % (b.size() + 1);
             ++errors;
+        }
+        // GF-IO-26: a count past 0x100000 is run on both sides now (the image resizes within kHostBlockLimit, the
+        // read fails at the data's end). The list starts empty, as NewfullMap::read clears it before (the image's
+        // allocation is then count * 0x34 bytes, not the growth of a list carried over from the last case).
+        if (count > 0x100000) {
+            ours.clear();
+            std::memcpy(fm.data() + ev::kEvents + 8, fm.data() + ev::kEvents + 4, 4);
         }
         const EventRun r = RunEvents(fm.data(), ours, b, failAt, version);
         ++runs;

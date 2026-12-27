@@ -246,6 +246,12 @@ std::optional<int32_t> DoNetCombat(NetGameState& s, NetGameHost& h, const NetTra
     return 1;
 }
 
+void CombatNetPause::ParkDroppedMsg(const std::vector<uint8_t>& msg) {
+    NetMsg* m = NewMsg(uint32_t(msg.size()));
+    std::memcpy(m, msg.data(), msg.size());
+    pause_.Handler().abortPopupMsg = m;
+}
+
 // combatManager::handleCombatPlayerDrop GOG 0x47a500. Inlined here: game::getGamePosFromDPID GOG 0x4cec20;
 // combatManager::resetCycleTimers (inlined in the original, with its GameTime::get GOG 0x4f82e0 and random GOG
 // 0x50b230) is the caller's (w.resetCycleTimers: h3/combat's ResetCycleTimers).

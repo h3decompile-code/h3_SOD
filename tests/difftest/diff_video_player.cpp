@@ -30,30 +30,30 @@ using namespace h3::av;
 
 namespace {
 
-constexpr uint32_t kSoundOnOff = 0x5971b0, kRealign = 0x5971f0, kPlay = 0x5972d0, kOpen = 0x597570,
+constexpr uistand::GogAddr kSoundOnOff = 0x5971b0, kRealign = 0x5971f0, kPlay = 0x5972d0, kOpen = 0x597570,
                    kClose = 0x5975f0, kNextFrame = 0x5976e0, kDrawCurrent = 0x597740, kPause = 0x5977a0,
                    kResume = 0x597850, kRestart = 0x597900, kNeedsUpdate = 0x597930, kPlaying = 0x597990,
                    kDrawRects = 0x5979d0, kShutDown = 0x597c70, kSetPixelFormat = 0x598a40, kOpenSmacker = 0x598af0,
                    kDrawSmacker = 0x598e80, kNextSmacker = 0x598eb0, kCloseSmacker = 0x599050,
                    kGotoSmacker = 0x5990a0, kOpenBink = 0x44d830, kDrawBink = 0x44d9e0, kRestartBink = 0x44da50,
                    kNextBink = 0x44daa0, kCloseBink = 0x44dcc0, kPlayBink = 0x44dd20;
-constexpr uint32_t kOpenSmackerTrack = 0x598790, kGetBinkFilePtr = 0x44d5a0, kServiceSounds = 0x59a7d0,
+constexpr uistand::GogAddr kOpenSmackerTrack = 0x598790, kGetBinkFilePtr = 0x44d5a0, kServiceSounds = 0x59a7d0,
                    kUpdateScreen = 0x602bd0, kFadeScreen = 0x602c50, kHidePointer = 0x50d540,
                    kShowPointer = 0x50d5b0, kFlush = 0x4ec570, kGetEvent = 0x4ec590, kPollSound = 0x4ed490,
                    kProcessMessage = 0x4f7fb0;
-constexpr uint32_t kSoundManager = 0x6993c4, kNoSound = 0x699290, kSoundVolume = 0x698764, kBinkVideo = 0x6987a8,
+constexpr uistand::GogAddr kSoundManager = 0x6993c4, kNoSound = 0x699290, kSoundVolume = 0x698764, kBinkVideo = 0x6987a8,
                    kGameStatePtr = 0x69923c, kFirstTime = 0x699524, kDdsBack = 0x6aacc0, kWindowManager = 0x699280,
                    kMouseManager = 0x699260, kInputManager = 0x6994e0, kVideoFiles = 0x69fe48;
-constexpr uint32_t kSmackRec = 0x69fdf8, kSmackUpdate = 0x69fdf4, kSmackNeeds = 0x69fdf5, kSmackNum = 0x69fdec,
+constexpr uistand::GogAddr kSmackRec = 0x69fdf8, kSmackUpdate = 0x69fdf4, kSmackNeeds = 0x69fdf5, kSmackNum = 0x69fdec,
                    kSmackSound = 0x69fe58, kPlayingSmacker = 0x69fe5c, kInsideNext = 0x69fe54,
                    kPauseCount = 0x69fe44, kRedShift = 0x69fddc, kRedBits = 0x69fdd8, kGreenShift = 0x69fe40,
                    kGreenBits = 0x69fe30, kBlueShift = 0x69fde8, kBlueBits = 0x69fe38;
-constexpr uint32_t kHwnd = 0x699600;
-constexpr uint32_t kBinkRec = 0x694cb0, kSurfaceType = 0x694ca0, kBinkUpdate = 0x694ca8, kBinkNeeds = 0x694ce0,
+constexpr uistand::GogAddr kHwnd = 0x699600;
+constexpr uistand::GogAddr kBinkRec = 0x694cb0, kSurfaceType = 0x694ca0, kBinkUpdate = 0x694ca8, kBinkNeeds = 0x694ce0,
                    kBinkActive = 0x694d5c, kBinkSound = 0x694d58;
 
 template <class T>
-T& At(uint32_t a) {
+T& GlobalAt(uint32_t a) {
     return *reinterpret_cast<T*>(uintptr_t(a));
 }
 std::string N(int64_t v) { return std::to_string(v); }
@@ -65,6 +65,13 @@ struct Side {
     std::vector<std::string> log;
     std::map<uint32_t, int> rectsLeft;  // SmackToBufferRect: rects still to hand out per handle
     int32_t Draw(int n) { return int32_t(rng() % uint32_t(n)); }
+    // CV-F02: a Smacker rect field, now and then near 2^31 (a crafted .smk: the merge compares signed, sums wrap).
+    int crafted = 0;
+    uint32_t RectField(int n) {
+        if (Draw(12) != 0) return uint32_t(Draw(n));
+        ++crafted;
+        return 0x7ffffc00u + uint32_t(Draw(0x800));
+    }
     int Index(uint32_t h) const {
         if (!h) return -1;
         for (size_t i = 0; i < blocks.size(); ++i)
@@ -117,10 +124,10 @@ uint32_t ToBufferRect(uint32_t h, uint32_t flags) {
     uint32_t r = 0;
     if (it->second > 0) {
         --it->second;
-        g->U(h, 0x380) = uint32_t(g->Draw(800));
-        g->U(h, 0x384) = uint32_t(g->Draw(600));
-        g->U(h, 0x388) = uint32_t(g->Draw(400));
-        g->U(h, 0x38c) = uint32_t(g->Draw(300));
+        g->U(h, 0x380) = g->RectField(800);
+        g->U(h, 0x384) = g->RectField(600);
+        g->U(h, 0x388) = g->RectField(400);
+        g->U(h, 0x38c) = g->RectField(300);
         r = 1;
     } else {
         g->rectsLeft.erase(it);
@@ -388,47 +395,47 @@ private:
 
 // The image's player globals as a VideoState (handles mapped to the image side's indices).
 void ReadImage(const Side& side, VideoState& s) {
-    auto h = [&](uint32_t a) { return uint32_t(side.Index(At<uint32_t>(a)) + 1); };
+    auto h = [&](uint32_t a) { return uint32_t(side.Index(GlobalAt<uint32_t>(a)) + 1); };
     s.smack.smack = h(kSmackRec), s.smack.smack2 = h(kSmackRec + 4);
     std::memcpy(&s.smack.x, reinterpret_cast<void*>(uintptr_t(kSmackRec + 8)), 0x24);
-    s.smackUpdateScreen = At<uint8_t>(kSmackUpdate);
-    s.smackNeedsUpdate = At<uint8_t>(kSmackNeeds);
-    s.smackNum = At<uint8_t>(kSmackNum);
-    s.smackSound = At<int32_t>(kSmackSound);
-    s.playingSmacker = At<uint8_t>(kPlayingSmacker);
-    s.insideNextFrame = At<int32_t>(kInsideNext);
-    s.pauseCount = At<int32_t>(kPauseCount);
-    s.redShift = At<int32_t>(kRedShift), s.redBits = At<int32_t>(kRedBits);
-    s.greenShift = At<int32_t>(kGreenShift), s.greenBits = At<int32_t>(kGreenBits);
-    s.blueShift = At<int32_t>(kBlueShift), s.blueBits = At<int32_t>(kBlueBits);
+    s.smackUpdateScreen = GlobalAt<uint8_t>(kSmackUpdate);
+    s.smackNeedsUpdate = GlobalAt<uint8_t>(kSmackNeeds);
+    s.smackNum = GlobalAt<uint8_t>(kSmackNum);
+    s.smackSound = GlobalAt<int32_t>(kSmackSound);
+    s.playingSmacker = GlobalAt<uint8_t>(kPlayingSmacker);
+    s.insideNextFrame = GlobalAt<int32_t>(kInsideNext);
+    s.pauseCount = GlobalAt<int32_t>(kPauseCount);
+    s.redShift = GlobalAt<int32_t>(kRedShift), s.redBits = GlobalAt<int32_t>(kRedBits);
+    s.greenShift = GlobalAt<int32_t>(kGreenShift), s.greenBits = GlobalAt<int32_t>(kGreenBits);
+    s.blueShift = GlobalAt<int32_t>(kBlueShift), s.blueBits = GlobalAt<int32_t>(kBlueBits);
     s.bink.bink = h(kBinkRec), s.bink.bink2 = h(kBinkRec + 4);
     std::memcpy(&s.bink.screen, reinterpret_cast<void*>(uintptr_t(kBinkRec + 8)), 0x28);
-    s.surfaceType = At<int32_t>(kSurfaceType);
-    s.binkUpdateScreen = At<uint8_t>(kBinkUpdate);
-    s.binkNeedsUpdate = At<uint8_t>(kBinkNeeds);
-    s.playingBinkActive = At<uint8_t>(kBinkActive);
-    s.binkSound = At<int32_t>(kBinkSound);
+    s.surfaceType = GlobalAt<int32_t>(kSurfaceType);
+    s.binkUpdateScreen = GlobalAt<uint8_t>(kBinkUpdate);
+    s.binkNeedsUpdate = GlobalAt<uint8_t>(kBinkNeeds);
+    s.playingBinkActive = GlobalAt<uint8_t>(kBinkActive);
+    s.binkSound = GlobalAt<int32_t>(kBinkSound);
 }
 void WriteImage(const VideoState& s) {  // a fresh state (no handles)
     std::memset(reinterpret_cast<void*>(uintptr_t(kSmackRec)), 0, 0x2c);
     std::memcpy(reinterpret_cast<void*>(uintptr_t(kSmackRec + 8)), &s.smack.x, 0x24);
-    At<uint8_t>(kSmackUpdate) = s.smackUpdateScreen;
-    At<uint8_t>(kSmackNeeds) = s.smackNeedsUpdate;
-    At<uint8_t>(kSmackNum) = s.smackNum;
-    At<int32_t>(kSmackSound) = s.smackSound;
-    At<uint8_t>(kPlayingSmacker) = s.playingSmacker;
-    At<int32_t>(kInsideNext) = s.insideNextFrame;
-    At<int32_t>(kPauseCount) = s.pauseCount;
-    At<int32_t>(kRedShift) = s.redShift, At<int32_t>(kRedBits) = s.redBits;
-    At<int32_t>(kGreenShift) = s.greenShift, At<int32_t>(kGreenBits) = s.greenBits;
-    At<int32_t>(kBlueShift) = s.blueShift, At<int32_t>(kBlueBits) = s.blueBits;
+    GlobalAt<uint8_t>(kSmackUpdate) = s.smackUpdateScreen;
+    GlobalAt<uint8_t>(kSmackNeeds) = s.smackNeedsUpdate;
+    GlobalAt<uint8_t>(kSmackNum) = s.smackNum;
+    GlobalAt<int32_t>(kSmackSound) = s.smackSound;
+    GlobalAt<uint8_t>(kPlayingSmacker) = s.playingSmacker;
+    GlobalAt<int32_t>(kInsideNext) = s.insideNextFrame;
+    GlobalAt<int32_t>(kPauseCount) = s.pauseCount;
+    GlobalAt<int32_t>(kRedShift) = s.redShift, GlobalAt<int32_t>(kRedBits) = s.redBits;
+    GlobalAt<int32_t>(kGreenShift) = s.greenShift, GlobalAt<int32_t>(kGreenBits) = s.greenBits;
+    GlobalAt<int32_t>(kBlueShift) = s.blueShift, GlobalAt<int32_t>(kBlueBits) = s.blueBits;
     std::memset(reinterpret_cast<void*>(uintptr_t(kBinkRec)), 0, 0x30);
     std::memcpy(reinterpret_cast<void*>(uintptr_t(kBinkRec + 8)), &s.bink.screen, 0x28);
-    At<int32_t>(kSurfaceType) = s.surfaceType;
-    At<uint8_t>(kBinkUpdate) = s.binkUpdateScreen;
-    At<uint8_t>(kBinkNeeds) = s.binkNeedsUpdate;
-    At<uint8_t>(kBinkActive) = s.playingBinkActive;
-    At<int32_t>(kBinkSound) = s.binkSound;
+    GlobalAt<int32_t>(kSurfaceType) = s.surfaceType;
+    GlobalAt<uint8_t>(kBinkUpdate) = s.binkUpdateScreen;
+    GlobalAt<uint8_t>(kBinkNeeds) = s.binkNeedsUpdate;
+    GlobalAt<uint8_t>(kBinkActive) = s.playingBinkActive;
+    GlobalAt<int32_t>(kBinkSound) = s.binkSound;
 }
 std::string Compare(const VideoState& a, const VideoState& b) {
 #define CMP(f) \
@@ -456,13 +463,13 @@ TEST(Diff_VideoPlayer) {
     for (int i = 0; i < kVideoDescriptors; ++i) {
         const uint32_t r = 0x6839c0 + 20 * uint32_t(i);
         const VideoDescriptor& d = kVideoDescriptorTable[size_t(i)];
-        if (std::strcmp(reinterpret_cast<const char*>(uintptr_t(At<uint32_t>(r))), d.stem) != 0) fail("descriptor stem " + N(i));
-        const uint32_t audio = At<uint32_t>(r + 4);
+        if (std::strcmp(reinterpret_cast<const char*>(uintptr_t(GlobalAt<uint32_t>(r))), d.stem) != 0) fail("descriptor stem " + N(i));
+        const uint32_t audio = GlobalAt<uint32_t>(r + 4);
         if (d.audioStem ? (audio == 0x691210 || std::strcmp(reinterpret_cast<const char*>(uintptr_t(audio)), d.audioStem) != 0)
                         : audio != 0x691210)
             fail("descriptor audio " + N(i));
-        if (At<uint8_t>(r + 8) != d.useBink || At<uint8_t>(r + 9) != d.fadeInSecond || At<uint8_t>(r + 10) != d.fadeOnAbort ||
-            At<uint8_t>(r + 11) != d.noFrameSkip)
+        if (GlobalAt<uint8_t>(r + 8) != d.useBink || GlobalAt<uint8_t>(r + 9) != d.fadeInSecond || GlobalAt<uint8_t>(r + 10) != d.fadeOnAbort ||
+            GlobalAt<uint8_t>(r + 11) != d.noFrameSkip)
             fail("descriptor flags " + N(i));
     }
 
@@ -515,18 +522,18 @@ TEST(Diff_VideoPlayer) {
     (void)saved;
     alignas(4) static uint8_t soundMgr[0x100], wm[0x60], bitmap[0x40], mouse[0x40], input[0x40];
     static int32_t gameState = 0;
-    At<uint32_t>(kSoundManager) = uint32_t(uintptr_t(soundMgr));
-    At<uint32_t>(kWindowManager) = uint32_t(uintptr_t(wm));
+    GlobalAt<uint32_t>(kSoundManager) = uint32_t(uintptr_t(soundMgr));
+    GlobalAt<uint32_t>(kWindowManager) = uint32_t(uintptr_t(wm));
     *reinterpret_cast<uint32_t*>(wm + 0x40) = uint32_t(uintptr_t(bitmap));
-    At<uint32_t>(kMouseManager) = uint32_t(uintptr_t(mouse));
-    At<uint32_t>(kInputManager) = uint32_t(uintptr_t(input));
-    At<uint32_t>(kGameStatePtr) = uint32_t(uintptr_t(&gameState));
+    GlobalAt<uint32_t>(kMouseManager) = uint32_t(uintptr_t(mouse));
+    GlobalAt<uint32_t>(kInputManager) = uint32_t(uintptr_t(input));
+    GlobalAt<uint32_t>(kGameStatePtr) = uint32_t(uintptr_t(&gameState));
     std::memset(reinterpret_cast<void*>(uintptr_t(kVideoFiles)), 0, 12);
     img::g_backVtbl[0x80 / 4] = reinterpret_cast<void*>(&img::SurfUnlock);
     img::g_backVtbl[0x64 / 4] = reinterpret_cast<void*>(&img::SurfLock);
     img::g_primaryVtbl[0x14 / 4] = reinterpret_cast<void*>(&img::SurfBlt);
-    At<uint32_t>(kDdsBack - 4) = uint32_t(uintptr_t(&img::g_primary));  // the primary surface 0x6aacbc
-    At<uint32_t>(kHwnd) = 0x1234;
+    GlobalAt<uint32_t>(kDdsBack - 4) = uint32_t(uintptr_t(&img::g_primary));  // the primary surface 0x6aacbc
+    GlobalAt<uint32_t>(kHwnd) = 0x1234;
     // The descriptors with a second track (the fades between the tracks: Evil2ap1's both flags), for the focused runs.
     std::vector<int32_t> twoTrack;
     int32_t fadeBoth = 0;  // the one descriptor with both fades (Evil2ap1)
@@ -538,10 +545,19 @@ TEST(Diff_VideoPlayer) {
 
     std::mt19937 rng(61106);
     auto r = [&](int n) { return int(rng() % uint32_t(n)); };
-    int runs = 0, steps = 0, refused = 0;
+    int runs = 0, steps = 0, refused = 0, craftedRects = 0;
     std::map<std::string, int> opCount;
-    for (int run = 0; run < 408 && bad < 10; ++run) {
+    // The second half of the runs: with what HD Mod's UI.HiRezCore writes over the "Bink video" setting (ENG 0x5975f5,
+    // 0x597888; HdLayout_Videos checks the bytes in its running image): xor eax, eax and three nops, so never Bink.
+    constexpr int kRuns = 408;
+    constexpr uistand::GogAddr kHdNoBink[] = {0x5972f5, 0x597588};
+    const std::vector<uint8_t> hdBytes = {0x33, 0xc0, 0x90, 0x90, 0x90};
+    for (int step = 0; step < 2 * kRuns && bad < 10; ++step) {
         ++runs;
+        const int run = step % kRuns;
+        const bool hdScreens = step >= kRuns;
+        if (step == kRuns)
+            for (uint32_t at : kHdNoBink) patches.push_back(std::make_unique<uistand::BytePatch>(at, hdBytes));
         const bool focus = run >= 200;
         // Runs 400..407 are scripted: the fade descriptor opened by Bink (both tracks, looping) and pumped to the end of
         // its first track (the fades into the second one).
@@ -549,8 +565,8 @@ TEST(Diff_VideoPlayer) {
         g_failOdds = scripted ? 1 << 30 : focus ? 3 : 7;
         // The archive files videoShutDown closes (some runs with none).
         for (int i = 0; i < 3; ++i) fk::g_archives[i] = r(3) ? 0x100u * uint32_t(i + 1) + uint32_t(r(16)) : 0;
-        At<uint32_t>(0x69fe50) = fk::g_archives[0], At<uint32_t>(0x69fe4c) = fk::g_archives[1],
-        At<uint32_t>(0x69fe48) = fk::g_archives[2];
+        GlobalAt<uint32_t>(uistand::GogAddr(0x69fe50)) = fk::g_archives[0], GlobalAt<uint32_t>(uistand::GogAddr(0x69fe4c)) = fk::g_archives[1],
+        GlobalAt<uint32_t>(uistand::GogAddr(0x69fe48)) = fk::g_archives[2];
         Side image, ours;
         const uint32_t seed = rng();
         image.rng.seed(seed);
@@ -562,19 +578,20 @@ TEST(Diff_VideoPlayer) {
         int32_t playSounds = 0;
         VideoGame game;
         game.playSounds = &playSounds;
+        game.hdScreens = hdScreens;
         game.screenData = 0x10000000u + uint32_t(r(0x1000)) * 2;
         game.screenPitch = 1600;
         game.screenHeight = 600;
         game.ddsBack = uint32_t(uintptr_t(&img::g_back)); (void)r(100);  // the fake back surface (the id-0x1d blit)
         auto setGame = [&]() {
-            At<int32_t>(kNoSound) = game.noSound;
+            GlobalAt<int32_t>(kNoSound) = game.noSound;
             *reinterpret_cast<uint32_t*>(soundMgr + 0x3c) = game.soundDriver;
             *reinterpret_cast<int32_t*>(soundMgr + 0x84) = playSounds;
-            At<int32_t>(kSoundVolume) = game.soundVolume;
-            At<int32_t>(kBinkVideo) = game.binkVideo;
+            GlobalAt<int32_t>(kSoundVolume) = game.soundVolume;
+            GlobalAt<int32_t>(kBinkVideo) = game.binkVideo;
             gameState = game.videoGameState;
-            At<int32_t>(kFirstTime) = game.firstTimeThrough;
-            At<uint32_t>(kDdsBack) = game.ddsBack;
+            GlobalAt<int32_t>(kFirstTime) = game.firstTimeThrough;
+            GlobalAt<uint32_t>(kDdsBack) = game.ddsBack;
             *reinterpret_cast<uint32_t*>(bitmap + 0x30) = game.screenData;
             *reinterpret_cast<int32_t*>(bitmap + 0x2c) = game.screenPitch;
             *reinterpret_cast<int32_t*>(bitmap + 0x28) = game.screenHeight;
@@ -775,11 +792,13 @@ TEST(Diff_VideoPlayer) {
         side(true, [&] { ref::CallCdecl<void>(kShutDown); });
         side(false, [&] { player.ShutDown(); });
         if (image.log != ours.log) fail("run " + N(run) + " final videoShutDown: logs differ");
-        if (At<uint32_t>(0x69fe50) || At<uint32_t>(0x69fe4c) || At<uint32_t>(0x69fe48)) fail("run " + N(run) + ": archive handles left");
+        if (GlobalAt<uint32_t>(uistand::GogAddr(0x69fe50)) || GlobalAt<uint32_t>(uistand::GogAddr(0x69fe4c)) || GlobalAt<uint32_t>(uistand::GogAddr(0x69fe48))) fail("run " + N(run) + ": archive handles left");
+        craftedRects += ours.crafted;
         g_player = nullptr;
     }
     (void)refused;
     std::string ops;
     for (const auto& [k, v] : opCount) ops += " " + k + "=" + N(v);
+    ops += "; crafted Smacker rect fields " + N(craftedRects) + " (CV-F02)";
     std::printf("    Diff_VideoPlayer: %d runs, %d steps;%s\n", runs, steps, ops.c_str());
 }

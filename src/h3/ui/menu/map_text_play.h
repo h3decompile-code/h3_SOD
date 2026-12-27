@@ -43,13 +43,14 @@ public:
     virtual void StartMp3(const char* name) = 0;
 };
 
-// The exe's tables play indexes by the file's video byte without a check (ENG addresses; GOG translated, RUS
-// by Rus()): g_campaignVideoIds (i32[101], .rdata) and g_campaignVideoSounds (const char*[101], .data; the names
-// follow it).
+// The exe's tables play indexes by the file's video and audio bytes without a check (ENG addresses; GOG translated,
+// RUS by Rus()): g_campaignVideoIds (i32[101], .rdata), g_campaignVideoSounds (const char*[101], .data; the names
+// follow it) and g_campaignMusicCues (the 49 eight-byte {m_name, m_track} rows g_campaignMusicTraits points to, .data).
 struct MapTextExeData {
     uint32_t videoIds = 0x63d734;
     uint32_t videoSounds = 0x675be8;
-    static MapTextExeData Rus() { return {0x63c714, 0x674c08}; }
+    uint32_t musicCues = 0x66c090;
+    static MapTextExeData Rus() { return {0x63c714, 0x674c08, 0x66b0b0}; }
 };
 
 struct MapTextPlayState {
@@ -64,9 +65,14 @@ struct MapTextPlayState {
     MapTextExeData exeData;
 };
 
-// MapTextStruct::play GOG 0x488fb0. false: not reproduced (a music index past its heap table, a subtitle the font
-// cannot draw: the original reads the heap or hangs; a video byte past the tables whose read the original faults on
-// or takes from memory the running exe writes - see PastTableVideo); nothing was played then unless `started`.
+// The music name an audio byte past the 49 cues reads (QR1-T7; map_text_play.cpp): true with `name`, or `null` for a
+// 0 dword (no music); false: not reproduced.
+bool PastTableMusic(const MapTextPlayState& s, int32_t audio, std::string& name, bool& null);
+
+// MapTextStruct::play GOG 0x488fb0. false: not reproduced (a music index past the cues whose name is unknown, a
+// subtitle the font cannot draw: the original reads the heap or hangs; a video byte past the tables whose read the
+// original faults on or takes from memory the running exe writes - see PastTableVideo); nothing was played then unless
+// `started`.
 bool PlayMapText(MenuWorld& w, MapTextPlayHost& host, const MapTextPlayState& s, const campaign::MapText& t);
 
 // The tables of the exe the loop reads (customcampaign.cpp): g_campaignVideoIds GOG 0x63d734 and

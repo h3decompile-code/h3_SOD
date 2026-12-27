@@ -1,0 +1,6 @@
+func,from,to,reason,note
+0x41e570,0x41e670,0x41e670,fault,"combatManager::aiCheckRetreat: a -1 in the owner's town list (a hacked save) gives no town; the next block reads its +0x158 (GOG 0x41e689) and faults - the original's fault path, as hero::getLuck's (Diff_CombatAttack_LuckMorale checks that fault)"
+0x4e36c0,0x4e3917,0x4e3917,fault,"hero::getLuck: a -1 in the owner's town list; town::hasBuilding on the null town faults (Diff_CombatAttack_LuckMorale: the image's access violation required, ours refuses)"
+0x4e39b0,0x4e3ba4,0x4e3ba4,fault,hero::getMorale: a -1 in the owner's town list; +0x158 of the null town faults (Diff_CombatAttack_LuckMorale checks the image's fault)
+0x4e3cd0,0x4e3e4b,0x4e3e4b,fault,hero::getNecromancyFactor: a -1 in the owner's town list; +0x4 of the null town faults (Diff_CombatAttack_LuckMorale checks the image's fault)
+0x43e140,0x43e1d2,0x43e1d2,fault,"army::drawToBuffer: a stack whose sprite group has no frames gives the count box's frame divisor 0 and `idiv edi` faults (GOG 0x43e1e6, EXCEPTION_INT_DIVIDE_BY_ZERO) - the original's crash; ours refuses there (combat_screen.cpp DrawStack). Diff_CombatScreen_Animation H3_FULL requires the image's fault to be that division at 0x43e1e6 (COV-4)"

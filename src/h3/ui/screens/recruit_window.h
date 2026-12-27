@@ -52,6 +52,9 @@ public:
     uint32_t savedMenu = 0;  // g_recruitSavedMenu [0x69d5f4]: the menu before the window, given back by Close
 
 private:
+    int OpenOriginal();               // recruitUnit::open GOG 0x54fea0
+    int MainOriginal(Message& msg);   // recruitUnit::main GOG 0x550940
+    void HdSetAmount(int n);          // block B5: HD's FUN_01038a00 (UI.RecruitDlg.AutoSet)
     void SetRolloverText(int codeY);
     int Finish(Message& msg);
 };

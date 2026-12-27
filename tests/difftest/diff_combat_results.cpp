@@ -16,6 +16,7 @@
 #include "difftest/combat_stand.h"
 #include "difftest/screen_stand.h"
 #include "h3/combat/battle.h"
+#include "h3/mod/options.h"
 #include "h3/ui/combat/combat_options.h"
 #include "h3/ui/combat/combat_results.h"
 #include "test.h"
@@ -24,11 +25,18 @@ using namespace h3::ui;
 using h3::combat::Battle;
 using h3::combat::BattleStack;
 
+namespace combatreplay {
+// The HD stand's run of the window with HD's replay of a battle: HD's part of the constructor after the original's, on the
+// image's window. Null: the window alone.
+void (*afterConstructor)(void* window) = nullptr;
+std::string question;
+}  // namespace combatreplay
+
 namespace {
 
 namespace crw {  // GOG addresses
-constexpr uint32_t kCtor = 0x4702d0, kDtor = 0x471a70, kHandler = 0x471b90, kCombatResult = 0x695014;
-constexpr uint32_t kVideoDrawCurrentFrame = 0x597740;
+constexpr uistand::GogAddr kCtor = 0x4702d0, kDtor = 0x471a70, kHandler = 0x471b90, kCombatResult = 0x695014;
+constexpr uistand::GogAddr kVideoDrawCurrentFrame = 0x597740;
 }  // namespace crw
 constexpr uint32_t kEngCombatManager = 0x699420, kEngRetreated = 0x6985f3, kEngSurrendered = 0x697794,
                    kEngDialogDeadline = 0x6977d4;
@@ -65,16 +73,16 @@ TEST(Diff_CombatResultsWindow) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     const uint8_t* ct =
-        reinterpret_cast<const uint8_t*>(uintptr_t(*reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(0x6747b0)))));
+        reinterpret_cast<const uint8_t*>(uintptr_t(*reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{0x6747b0, 0}))));
     std::vector<h3::combat::CreatureStats> stats(h3::game::kCreatureCount);
     for (int i = 0; i < h3::game::kCreatureCount; ++i)
         h3::combat::StatsFromBytes(ct + size_t(i) * h3::combat::kCreatureStatsSize, stats[size_t(i)]);
     cacheguard::Guard guard(s.st.cache);
     std::vector<uint8_t> cm(kCmSize, 0);
-    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(kEngCombatManager)));
-    uint8_t* retreatedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::GogOf(kEngRetreated)));
-    uint8_t* surrenderedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::GogOf(kEngSurrendered)));
-    uint32_t* deadlineG = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(kEngDialogDeadline)));
+    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{kEngCombatManager, 0}));
+    uint8_t* retreatedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::Addr{kEngRetreated, 0}));
+    uint8_t* surrenderedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::Addr{kEngSurrendered, 0}));
+    uint32_t* deadlineG = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{kEngDialogDeadline, 0}));
     int32_t* resultG = reinterpret_cast<int32_t*>(uintptr_t(crw::kCombatResult));
     const uint32_t savedCm = *cmSlot;
     const uint8_t savedRetreated = *retreatedG, savedSurrendered = *surrenderedG;
@@ -131,7 +139,8 @@ TEST(Diff_CombatResultsWindow) {
             h3::game::HeroState& h = heroes[side];
             const h3::game::HeroState& from = s.game.heroes[r() % s.game.heroes.size()];
             std::memcpy(h.name, from.name, sizeof h.name);
-            h.picture = uint8_t(r() % s.port.db.heroes.size());
+            // A picture past akHeroTraits' 163 rows now and then (a hacked map or save's byte, QR1-T1).
+            h.picture = uint8_t(r() % 5 == 0 ? Between(r, 156, 255) : int(r() % s.port.db.heroes.size()));
             refHeroes[side].assign(kHeroBytes, 0);
             std::memcpy(refHeroes[side].data() + 0x23, h.name, sizeof h.name);
             refHeroes[side][0x34] = h.picture;
@@ -157,11 +166,27 @@ TEST(Diff_CombatResultsWindow) {
         *deadlineG = 0;
         *resultG = -1;
 
+        // A portrait past the table other than a 0 name (the original faults reading it, or draws default.pcx past
+        // its buffer): ours refuses, the image is not built.
+        bool portraitFault = false;
+        for (const h3::game::HeroState* h : hp)
+            if (h && h->picture >= s.port.db.heroPortraits.size() &&
+                h3::game::HeroPortraitAt(s.port.db, h->picture, true).kind != h3::game::PortraitKind::Null)
+                portraitFault = true;
+        if (portraitFault) {
+            ++refused;
+            ++cases;
+            continue;
+        }
         std::vector<uint8_t> rw(0x100, 0);
         trace("refctor", c);
         ref::CallThis<void*>(crw::kCtor, rw.data(), hp[0] ? static_cast<void*>(refHeroes[0].data()) : nullptr,
                              hp[1] ? static_cast<void*>(refHeroes[1].data()) : nullptr, in.mySide, in.winningSide,
                              uint32_t(in.isSiege), in.experience);
+        if (combatreplay::afterConstructor) {
+            combatreplay::afterConstructor(rw.data());
+            in.replayQuestion = combatreplay::question;
+        }
         const int32_t refResult = *resultG;
         trace("myctor", c);
         auto mine = std::make_unique<CombatResultsWindow>(s.st.ui, in);
@@ -177,7 +202,7 @@ TEST(Diff_CombatResultsWindow) {
             std::mt19937 rg(uint32_t(c) * 2246822519u + 0x471b90u);
             if (rg() % 2) PostOptionGestures(rg, s, *mine, Between(rg, 1, 12));
             // g_dialogDeadline now and then (a network game's timed dialogs): passed or still ahead on the test clock.
-            if (rg() % 3 == 0) {
+            if (rg() % 3 == 0 && !combatreplay::afterConstructor) {  // (HD's part clears it)
                 const uint32_t deadline = uistand::g_clock + uint32_t(Between(rg, 1, 400)) - 200u;
                 *deadlineG = deadline;
                 mine->dialogDeadline = deadline;
@@ -203,7 +228,9 @@ TEST(Diff_CombatResultsWindow) {
         }
         if (!d.empty() && bad++ < 8)
             test::Fail(__FILE__, __LINE__,
-                       "case " + std::to_string(c) + " (my side " + std::to_string(in.mySide) + ", winner " +
+                       "case " + std::to_string(c) + " (pictures " + std::to_string(hp[0] ? hp[0]->picture : -1) +
+                           "/" + std::to_string(hp[1] ? hp[1]->picture : -1) + ", my side " +
+                           std::to_string(in.mySide) + ", winner " +
                            std::to_string(in.winningSide) + "): " + d);
     }
     s.UseHandlers(0, nullptr);
@@ -217,19 +244,67 @@ TEST(Diff_CombatResultsWindow) {
     CHECK_EQ(bad, 0);
 }
 
+// The portrait rows past akHeroTraits' 163 (QR1-T1): ours (ExtendPortraitsPastTable from the exe file and the loaded
+// class table) against the running image's own dwords after its startup: a 0 is Null, a pointer it can read is Name
+// with the same text, anything else Fault.
+TEST(Diff_HeroPortraitsPastTable) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    constexpr uistand::GogAddr kHeroTraitsRef = 0x67dce8;  // GOG: akHeroTraits' reference cell
+    const uint8_t* table = reinterpret_cast<const uint8_t*>(uintptr_t(*reinterpret_cast<const uint32_t*>(
+        uintptr_t(kHeroTraitsRef))));
+    CHECK_EQ(s.port.db.heroPortraitsPast.size(), size_t(h3::game::kHeroPortraitRowsWithPast - 163));
+    int bad = 0, names = 0, nulls = 0, faults = 0, refusedKnown = 0;
+    for (int picture = 163; picture < h3::game::kHeroPortraitRowsWithPast; ++picture) {
+        for (int large = 0; large < 2; ++large) {
+            uint32_t p;
+            std::memcpy(&p, table + size_t(picture) * 0x5c + (large ? 0x34 : 0x30), 4);
+            const h3::game::PortraitRef mine = h3::game::HeroPortraitAt(s.port.db, picture, large != 0);
+            std::string want;
+            h3::game::PortraitKind kind = h3::game::PortraitKind::Fault;
+            const char* text = reinterpret_cast<const char*>(uintptr_t(p));
+            // A pointer outside the image (0x400000..0x6b0000) is the game's heap or nothing: only a class name
+            // (ours Name with the same text) is known there; this process's own mappings are not the game's.
+            const bool inImage = p >= 0x400000 && p < 0x6b0000;
+            if (p == 0) {
+                kind = h3::game::PortraitKind::Null;
+            } else if (!IsBadReadPtr(text, 1) && (inImage || mine.kind == h3::game::PortraitKind::Name)) {
+                kind = h3::game::PortraitKind::Name;
+                for (size_t k = 0; k < 256 && !IsBadReadPtr(text + k, 1) && text[k]; ++k) want += text[k];
+            }
+            names += kind == h3::game::PortraitKind::Name;
+            nulls += kind == h3::game::PortraitKind::Null;
+            faults += kind == h3::game::PortraitKind::Fault;
+            // Ours Fault is a refusal: allowed for any dword (a .bss cell is run-time state ours does not model, e.g.
+            // the 0 at picture 237's small name in the stand), counted.
+            if (mine.kind == h3::game::PortraitKind::Fault && kind != h3::game::PortraitKind::Fault) {
+                ++refusedKnown;
+            } else if (mine.kind != kind || (kind == h3::game::PortraitKind::Name && mine.name != want)) {
+                if (bad++ < 12)
+                    test::Fail(__FILE__, __LINE__,
+                               "picture " + std::to_string(picture) + (large ? " large" : " small") + ": image " +
+                                   std::to_string(int(kind)) + " '" + want + "', ours " +
+                                   std::to_string(int(mine.kind)) + " '" + mine.name + "'");
+            }
+        }
+    }
+    std::printf("  past rows: %d names, %d null, %d faults; %d refused by ours\n", names, nulls, faults, refusedKnown);
+    CHECK_EQ(bad, 0);
+}
+
 namespace {
 
 namespace cow {  // GOG addresses
-constexpr uint32_t kCtor = 0x46e3b0, kDtor = 0x46f700, kHandler = 0x46f7b0, kConfig = 0x698758;
-constexpr uint32_t kSoundManager = 0x6993c4, kAdjustSound = 0x59a0c0, kAdjustMusic = 0x59a1b0;
-constexpr uint32_t kDoModal = 0x46f780, kWritePrefs = 0x50c1b0;  // writePrefs: the registry (recorded, not written)
+constexpr uistand::GogAddr kCtor = 0x46e3b0, kDtor = 0x46f700, kHandler = 0x46f7b0, kConfig = 0x698758;
+constexpr uistand::GogAddr kSoundManager = 0x6993c4, kAdjustSound = 0x59a0c0, kAdjustMusic = 0x59a1b0;
+constexpr uistand::GogAddr kDoModal = 0x46f780, kWritePrefs = 0x50c1b0;  // writePrefs: the registry (recorded, not written)
 }  // namespace cow
 int g_refWritePrefs = 0;
 void __cdecl RecWritePrefs() { ++g_refWritePrefs; }
 // uitest12: button::s_clickSample (0x694da4) and soundManager::memorySample(sample*) 0x59a210 (thiscall, ret 4): the
 // switches' click (combatOptionsWindowHandler 0x46fde7: the sample's volume, channel and loop fields written, then
 // played) and the buttons' own, counted on both sides.
-constexpr uint32_t kClickSample = 0x694da4, kMemorySample = 0x59a210;
+constexpr uistand::GogAddr kClickSample = 0x694da4, kMemorySample = 0x59a210;
 int g_refClicks = 0;
 void __fastcall RecMemorySample(void*, void*, void*) { ++g_refClicks; }
 constexpr uint32_t kSoundManagerSize = 0x200, kSoundDs = 0x3c;
@@ -239,6 +314,16 @@ void PostOptionGestures(std::mt19937& r, scrstand::Screens& s, const h3::ui::Win
     h3::ui::Message lost;  // the dialog loop's flush takes it
     lost.id = h3::ui::kMsgMouseMove;
     s.Post(lost);
+    // SoD_SP's options window faults on a click on Default: the original's code asks for the three speed buttons SoD_SP
+    // took away (0x5fed86 reads a null widget). Ours sets the default speed; the button is only passed over here.
+    const h3::ui::Widget* faulty = nullptr;
+    if (h3::mod::SodSpLoaded())
+        for (const h3::ui::Widget* t : w.widgets)
+            if (t->id == h3::ui::CombatOptionsWindow::kDefault) faulty = t;
+    const auto onDefault = [&](int x, int y) {
+        return faulty && x >= w.x + faulty->x && x < w.x + faulty->x + faulty->width && y >= w.y + faulty->y &&
+               y < w.y + faulty->y + faulty->height;
+    };
     for (int i = 0; i < gestures; ++i) {
         h3::ui::Message m;
         int px = Between(r, 0, 799), py = Between(r, 0, 599);
@@ -249,7 +334,8 @@ void PostOptionGestures(std::mt19937& r, scrstand::Screens& s, const h3::ui::Win
         }
         m.codeX = m.mouseX = px;
         m.codeY = m.mouseY = py;
-        const int kind = int(r() % 8);
+        int kind = int(r() % 8);
+        if (onDefault(px, py) && kind <= 4) kind = 6;
         if (kind <= 4) {
             m.id = h3::ui::kMsgMouseMove;
             s.Post(m);
@@ -268,7 +354,7 @@ void PostOptionGestures(std::mt19937& r, scrstand::Screens& s, const h3::ui::Win
         } else {
             m.id = h3::ui::kMsgKeyDown;
             m.codeX = r() % 2 ? 28 : int(r() % 0x40);
-            if (m.codeX == 1) m.codeX = 2;
+            if (m.codeX == 1 || (m.codeX == 0 && faulty)) m.codeX = 2;  // (key 0 presses Default, a button without a key)
             s.Post(m);
             m.id = h3::ui::kMsgKeyUp;
             s.Post(m);
@@ -277,6 +363,18 @@ void PostOptionGestures(std::mt19937& r, scrstand::Screens& s, const h3::ui::Win
 }
 
 }  // namespace
+
+// The runs with SoD_SP: its ten speed marks replace the three buttons right after the constructor, by a
+// hook in the caller (combatManager::combatSystemOptions, ENG 0x4682b9), which this test does not run: called here.
+void SodSpSpeedMarks(uint8_t* window) {
+    HMODULE m = GetModuleHandleA("SoD_SP.dll");
+    if (!m || !h3::mod::SodSpLoaded()) return;
+    uint8_t hook[64] = {};
+    uint32_t registers[9] = {};
+    registers[1] = uint32_t(uintptr_t(window));  // ecx
+    using Handler = int(__stdcall*)(void* hook, uint32_t* registers);
+    reinterpret_cast<Handler>(reinterpret_cast<uint8_t*>(m) + 0x1c10)(hook, registers);
+}
 
 // The combat options window: built over random options (the volumes, the speed, the auto combat flags, the info
 // level, the grid and shadows, the spellbook animation) and a random current side's colours, then random clicks on
@@ -287,7 +385,7 @@ TEST(Diff_CombatOptionsWindow) {
     if (!s.Ok()) SKIP("GOG with game data only");
     cacheguard::Guard guard(s.st.cache);
     std::vector<uint8_t> cm(kCmSize, 0);
-    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(kEngCombatManager)));
+    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{kEngCombatManager, 0}));
     const uint32_t savedCm = *cmSlot;
     *cmSlot = uint32_t(uintptr_t(cm.data()));
     h3::game::Config* refConfig = reinterpret_cast<h3::game::Config*>(uintptr_t(cow::kConfig));
@@ -317,7 +415,7 @@ TEST(Diff_CombatOptionsWindow) {
         cfg.musicVolume = r() % 4 == 0 ? 0 : Between(r, 0, 9);
         cfg.soundVolume = r() % 4 == 0 ? 0 : Between(r, 0, 9);
         cfg.lastSoundVolume = Between(r, 0, 9);
-        cfg.combatSpeed = Between(r, 0, 2);
+        cfg.combatSpeed = Between(r, 0, h3::mod::LastCombatSpeed());
         cfg.combatAutoCreatures = int32_t(r() % 2);
         cfg.combatAutoSpells = int32_t(r() % 2);
         cfg.combatCatapult = int32_t(r() % 2);
@@ -353,10 +451,18 @@ TEST(Diff_CombatOptionsWindow) {
             a.type = 1;
             s.host.NormalDialog(a);
         };
+        in.question = [&s](const char* text) {  // HD's buttons (load, restart, main menu): the question is refused
+            h3::ui::screens::NormalDialogArgs a;
+            a.text = text;
+            a.type = 2;
+            s.host.NormalDialog(a);
+            return false;
+        };
         int myWritePrefs = 0;
         in.writePrefs = [&myWritePrefs] { ++myWritePrefs; };
         std::vector<uint8_t> rw(0x100, 0);
         ref::CallThis<void*>(cow::kCtor, rw.data());
+        SodSpSpeedMarks(rw.data());
         auto mine = std::make_unique<CombatOptionsWindow>(s.st.ui, in);
         s.escapeWhenDone = true;
         PostOptionGestures(r, s, *mine, Between(r, 4, 30));

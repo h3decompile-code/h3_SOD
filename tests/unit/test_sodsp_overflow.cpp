@@ -4,7 +4,9 @@
 // and the option runs of the ordinary diff tests (H3_HD_OPTIONS=FixTurretBug=..., FixCreaturesOverflow=...).
 #include <cmath>
 #include <cstdint>
+#include <memory>
 
+#include "h3/adv/town_buy.h"
 #include "h3/core/crt.h"
 #include "h3/game/hero_skills.h"
 #include "h3/mod/options.h"
@@ -36,30 +38,31 @@ double StubFdivr(double damage, double reduction) { return damage / reduction; }
 
 }  // namespace
 
-// The arrow tower's damage: the GOG exe's product equals the stub's `fmul`, so both option states give it; the
-// regenerated exe's `fdivr` (option 0 on the HD stand) differs exactly when the reduction is not 1.
+// The arrow tower's damage: a product without the mods (the GOG exe) and with FixTurretBug in single player (the stub's
+// `fmul`); the regenerated exe's `fdivr` with HD or SoD_SP on otherwise.
 TEST(SodSp_FixTurretBug_Formula) {
     // computeDefenderDamageReduction's values: 1 (nothing), the Air Shield's effect, half with Stone Gaze, the
     // Armorer's factor (1 - 0.05 / 0.10 / 0.15, the specialty on top), and their products.
     const double reductions[] = {1.0, 0.75, 0.5, 0.25, 0.95, 0.9, 0.85, 0.75 * 0.5, 0.5 * 0.85, 0.25 * 0.5 * 0.85};
     int differ = 0;
     for (const bool multiplayer : {false, true})
-        for (const bool on : {false, true}) {
-            OptionState state(on, false);
+        for (const int mods : {0, 1, 2, 3}) {  // no mod, HD alone, SoD_SP without and with the option
+            OptionState state(mods == 3, false, mods >= 2);
+            mod::Current().hd.loaded = mods == 1;
             mod::Multiplayer() = multiplayer;
+            const bool product = mods == 0 || (mods == 3 && !multiplayer);
             for (int32_t sum = 2; sum <= 4000; sum += 37)
                 for (const double r : reductions) {
                     const double ours = mod::TowerReducedDamage(double(sum), r);
-                    CHECK(ours == StubFmul(double(sum), r));
-                    CHECK_EQ(Ftol(ours), Ftol(StubFmul(double(sum), r)));
-                    if (Ftol(StubFdivr(double(sum), r)) != Ftol(ours)) {
+                    CHECK(ours == (product ? StubFmul(double(sum), r) : StubFdivr(double(sum), r)));
+                    if (Ftol(StubFdivr(double(sum), r)) != Ftol(StubFmul(double(sum), r))) {
                         ++differ;
                         CHECK(r != 1.0);
                     }
                 }
         }
     CHECK(differ > 0);
-    // An Air Shield (0.75) on 100 arrows' damage: 75 as the GOG exe and FixTurretBug have it, 133 in HD's exe.
+    // An Air Shield (0.75) on 100 arrows' damage: 75 in the GOG exe and with FixTurretBug, 133 in HD's exe.
     CHECK_EQ(Ftol(mod::TowerReducedDamage(100.0, 0.75)), 75);
     CHECK_EQ(Ftol(StubFdivr(100.0, 0.75)), 133);
 }
@@ -107,4 +110,27 @@ TEST(SodSp_FixCreaturesOverflow_Swap) {
         CHECK_EQ(destCounts[1], on ? 40000 : 40000 - 65536);
         CHECK_EQ(srcCounts[1], 0);
     }
+}
+
+// FixPrimaryOverflow and the towns' once-per-hero buildings: 127 stays 127 at the Tower's, the Inferno's and the Fortress's, but at the
+// Stronghold's Hall of Valhalla the mod's hook looks at another register (0x5be143) and the attack becomes -128, as without it.
+TEST(SodSp_FixPrimaryOverflow_TownBuildings) {
+    constexpr int kFortressCage = 17, kSpecial = 23;
+    const struct { int8_t type; int building, skill; bool kept; } kCases[] = {
+        {content::Raw(content::TownType::Tower), kSpecial, 3, true}, {content::Raw(content::TownType::Inferno), kSpecial, 2, true},
+        {content::Raw(content::TownType::Stronghold), kSpecial, 0, false}, {content::Raw(content::TownType::Fortress), kFortressCage, 1, true}};
+    for (const bool on : {false, true})
+        for (const auto& c : kCases) {
+            OptionState state(false, false);
+            mod::Current().sodsp.fixPrimaryOverflow = on;
+            const auto g = std::make_unique<map::NewMapGame>();
+            game::TownState t;
+            t.type = c.type;
+            t.built |= game::BuildingBit(c.building);
+            game::HeroState h;
+            h.primarySkill[c.skill] = 127;
+            adv::TownBuyContext buy;
+            CHECK(adv::ApplySpecialBuildingEffect(*g, t, h, buy) == 0);
+            CHECK(h.primarySkill[c.skill] == (on && c.kept ? 127 : -128));
+        }
 }

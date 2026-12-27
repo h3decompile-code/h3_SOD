@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "difftest/ref_image.h"
+#include "difftest/superrus_rows.h"
 #include "difftest/ui_stand.h"
 #include "h3/ui/menu/lobby.h"
 #include "h3/ui/menu/progress_bar.h"
@@ -17,9 +18,25 @@
 
 namespace {
 
-constexpr uint32_t kDrawProgressCount = 0x4ed230, kIncProgressBar = 0x4ed2a0, kShowProgressBar = 0x4ed350,
+constexpr uistand::GogAddr kDrawProgressCount = 0x4ed230, kIncProgressBar = 0x4ed2a0, kShowProgressBar = 0x4ed350,
                    kUnloadProgressBar = 0x4ed450;
-constexpr uint32_t kLoadBar = 0x69956c, kProgDots = 0x699570, kProgressCount = 0x699574;
+constexpr uistand::GogAddr kLoadBar = 0x69956c, kProgDots = 0x699570, kProgressCount = 0x699574;
+
+// The screens and the screen updates of the two sides ("" alike).
+std::string ScreensDiffer(const uistand::Stand& st) {
+    const uistand::Differing d = uistand::DifferentPixels(st.refScreen, st.myScreen);
+    if (d.count)
+        return "screen: " + std::to_string(d.count) + " pixels in (" + std::to_string(d.l) + "," + std::to_string(d.t) + ")-(" +
+               std::to_string(d.r) + "," + std::to_string(d.b) + ")";
+    if (st.refBlits == st.host.blits) return "";
+    std::string s = "screen updates " + std::to_string(st.refBlits.size()) + " vs " + std::to_string(st.host.blits.size()) + ", the last";
+    for (const auto* list : {&st.refBlits, &st.host.blits})
+        if (!list->empty()) {
+            const uistand::Blit& b = list->back();
+            s += " (" + std::to_string(b.l) + "," + std::to_string(b.t) + ")-(" + std::to_string(b.r) + "," + std::to_string(b.b) + ")";
+        }
+    return s;
+}
 
 }  // namespace
 
@@ -69,14 +86,7 @@ TEST(Diff_LoadingProgressBar) {
             if ((uistand::At<uint32_t>(kProgDots) != 0) != (bar.dots != nullptr) ||
                 (uistand::At<uint32_t>(kLoadBar) != 0) != (bar.loadBar != nullptr))
                 fail(where + "the loaded resources");
-            if (st.refScreen != st.myScreen) {
-                size_t p = 0;
-                while (st.refScreen[p] == st.myScreen[p]) ++p;
-                fail(where + "screen pixel (" + std::to_string(p % 800) + "," + std::to_string(p / 800) + ")");
-            }
-            if (st.refBlits != st.host.blits)
-                fail(where + "screen updates " + std::to_string(st.refBlits.size()) + " vs " +
-                     std::to_string(st.host.blits.size()));
+            if (const std::string d = ScreensDiffer(st); !d.empty()) fail(where + d);
             maxCount = std::max(maxCount, bar.count);
         }
         ref::CallFast<void>(kUnloadProgressBar);
@@ -88,6 +98,14 @@ TEST(Diff_LoadingProgressBar) {
     std::printf("  %d runs, %d calls, the largest count %d\n", runs, calls, maxCount);
     CHECK_EQ(bad, 0);
     CHECK_EQ(maxCount, 20);
+}
+
+// The same with the numbers of the Russian MegaPack's SUPER_RUS.DLL in the image: the loading bar.
+TEST(Diff_MegaPackProgressBar) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    superrus::SuperRusScope pack;
+    CHECK(pack.Ok());
+    test_fn_Diff_LoadingProgressBar();
 }
 
 // The random map's progress window (UI round 10): TRandomMapProgress's constructor GOG 0x576f00, setTotal 0x577300
@@ -103,8 +121,8 @@ TEST(Diff_Uitest10_RandomMapProgress) {
     uistand::Session session;
     uistand::Stand& st = session.st;
     if (!st.Ok()) SKIP("GOG with game data only");
-    constexpr uint32_t kCtor = 0x576f00, kDtor = 0x5770c0, kSetTotal = 0x577300, kAdvance = 0x577320;
-    constexpr uint32_t kGeneralText = 0x6a5d5c, kMediumFont = 0x698a0c;
+    constexpr uistand::GogAddr kCtor = 0x576f00, kDtor = 0x5770c0, kSetTotal = 0x577300, kAdvance = 0x577320;
+    constexpr uistand::GogAddr kGeneralText = 0x6a5d5c, kMediumFont = 0x698a0c;
     constexpr int kCreatingMap = 761;  // genrltxt line: "Creating map..." (the window's caption)
     static const char kCaption[] = "Creating random map";
     std::vector<uint32_t> lines(800, uint32_t(uintptr_t(kCaption)));
@@ -124,14 +142,7 @@ TEST(Diff_Uitest10_RandomMapProgress) {
         if (bad++ < 10) test::Fail(__FILE__, __LINE__, what);
     };
     auto compare = [&](const std::string& where) {
-        if (st.refScreen != st.myScreen) {
-            size_t p = 0;
-            while (st.refScreen[p] == st.myScreen[p]) ++p;
-            fail(where + "screen pixel (" + std::to_string(p % 800) + "," + std::to_string(p / 800) + ")");
-        }
-        if (st.refBlits != st.host.blits)
-            fail(where + "screen updates " + std::to_string(st.refBlits.size()) + " vs " +
-                 std::to_string(st.host.blits.size()));
+        if (const std::string d = ScreensDiffer(st); !d.empty()) fail(where + d);
     };
     auto value = [&](int big) {
         switch (rng() % 6) {

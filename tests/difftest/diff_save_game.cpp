@@ -117,7 +117,7 @@ TEST(Diff_SaveGame_UserSaves) {
         bytes += data.size();
         Recording r;
         savetest::OurFile f(r);
-        const int result = SaveGame(s, f);
+        const int result = SaveGameData(s, f);  // the file as read (SoD_SP's hook would redo its event)
         if (result != 0 || r.data != data) {
             size_t k = 0;
             while (k < r.data.size() && k < data.size() && r.data[k] == data[k]) ++k;
@@ -160,7 +160,7 @@ TEST(Diff_SaveGame_UserSaves) {
         h3::res::GzWriter w;
         w.OpenMemory("wb6+");
         GzSaveFile gf(w);
-        SaveGame(s, gf);
+        SaveGameData(s, gf);
         w.Close();
         if (w.Data() == file) {
             ++gzSame;
@@ -196,6 +196,7 @@ TEST(Diff_SaveGame_UserSavesImage) {
         s.hdTail.clear();
         Recording ours, image;
         savetest::OurFile f(ours);
+        h3::mod::SodSpNewLiveGame(h3::mod::SodSpSessionState());  // a new game, its own event list
         const int ro = SaveGame(s, f);
         savetest::ImageGame ig(s);
         ig.Use();
@@ -622,6 +623,7 @@ TEST(Diff_SaveGame_Synthetic) {
         const SaveGameState s = RandomState(r);
         Recording ours;
         savetest::OurFile f(ours);
+        h3::mod::SodSpNewLiveGame(h3::mod::SodSpSessionState());  // a new game, its own event list
         const int ro = SaveGame(s, f);
         if (ro == kNotReproduced) {
             if (bad++ < 8) test::Fail(__FILE__, __LINE__, "round " + std::to_string(round) + ": not reproduced");
@@ -688,6 +690,107 @@ TEST(Diff_SaveGame_Synthetic) {
     CHECK_EQ(bad, 0);
 }
 
+// GF-IO-12: game::saveString GOG 0x4bbb60 with strings past 0x7fff bytes, in a sign's message. The length is written
+// as a word; a word of 0 or below (0x8000..0xffff, 0x10000) writes nothing more and returns it (a negative word fails
+// the save); a positive word copies the C string into a zeroed word + 1 buffer: equal while the C string (up to an
+// embedded NUL) fits, a heap overrun past it (ours refuses; the image is not run).
+TEST(Diff_SaveGame_LongStrings) {
+    struct Case {
+        uint32_t size, nul;  // the string's size and where its first NUL is (size: none)
+        bool overrun;
+    };
+    const Case cases[] = {{0x7FFF, 0x7FFF, false},   {0x8000, 0x8000, false},  {0x8001, 0x8001, false},
+                          {0xFFFF, 0xFFFF, false},   {0x10000, 0x10000, false}, {0x10001, 0, false},
+                          {0x10005, 3, false},       {0x10005, 5, false},       {0x17FFF, 0x10, false},
+                          {0x18000, 0x18000, false}, {0x10001, 0x10001, true},  {0x10005, 6, true}};
+    int bad = 0, compared = 0, refused = 0, round = 0;
+    for (const Case& c : cases) {
+        Rand r(uint32_t(0x5157 + 31 * round++));
+        SaveGameState s = RandomState(r);
+        std::string text(c.size, 'q');
+        if (c.nul < c.size) text[c.nul] = '\0';
+        std::vector<h3::map::Sign>& signs = s.map.objects.signs;
+        if (signs.empty()) signs.push_back({1, std::string()});
+        signs[0].message = text;
+        Recording ours;
+        savetest::OurFile f(ours);
+        h3::mod::SodSpNewLiveGame(h3::mod::SodSpSessionState());  // a new game, its own event list
+        const int ro = SaveGame(s, f);
+        if (c.overrun) {
+            if (ro == kNotReproduced) ++refused;
+            else if (bad++ < 8)
+                test::Fail(__FILE__, __LINE__, "size " + std::to_string(c.size) + ": an overrun not refused");
+            continue;
+        }
+        savetest::ImageGame ig(s);
+        ig.Use();
+        Recording image;
+        const int ri = savetest::ImageSave(ig.Game(), image);
+        ig.Restore();
+        std::string d = savetest::CompareRecordings(image, ours);
+        if (d.empty() && ri != ro) d = "result " + std::to_string(ri) + "/" + std::to_string(ro);
+        if (!d.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "size " + std::to_string(c.size) + ", NUL at " + std::to_string(c.nul) + ": " + d);
+        ++compared;
+    }
+    std::printf("  long sign messages: %d written alike, %d heap overruns refused\n", compared, refused);
+    CHECK_EQ(bad, 0);
+    CHECK_EQ(compared, 10);
+    CHECK_EQ(refused, 2);
+}
+
+// GF-IO-19: saveVector with more than 0x7fff elements (a hacked map's whirlpools, universities, a creature bank's
+// artifacts): the count's word is negative from 0x8000 on and the original passes (short)count * size as a negative
+// length to gzwrite, reading past the vector (an access violation): ours refuses (the image is not run). 0x7fff,
+// 0x10000 (the word 0: nothing written) and 0x10001 (the word 1: one element) are written alike.
+TEST(Diff_SaveGame_HugeVectors) {
+    const uint32_t counts[] = {0x7fff, 0x8000, 0xffff, 0x10000, 0x10001};
+    int bad = 0, compared = 0, refused = 0, round = 0;
+    for (int kind = 0; kind < 3; ++kind)
+        for (const uint32_t n : counts) {
+            Rand r(uint32_t(0x4d2ae0 + 17 * round++));
+            SaveGameState s = RandomState(r);
+            if (kind == 0) {
+                s.whirlpools.assign(n, 0);
+                for (uint32_t k = 0; k < n; ++k) s.whirlpools[k] = k * 0x10001u;
+                s.extras.whirlpoolsBuffer = true;
+            } else if (kind == 1) {
+                s.universities.assign(n, {});
+                for (uint32_t k = 0; k < n; ++k) s.universities[k][k % 16] = uint8_t(k);
+                s.extras.universitiesBuffer = true;
+            } else {
+                if (s.creatureBanks.empty()) continue;
+                s.creatureBanks[0].list.assign(n, 7);
+                s.creatureBanks[0].hasBuffer = true;
+            }
+            const bool negative = (n & 0x8000) != 0;
+            Recording ours;
+            savetest::OurFile f(ours);
+            h3::mod::SodSpNewLiveGame(h3::mod::SodSpSessionState());  // a new game, its own event list
+            const int ro = SaveGame(s, f);
+            const std::string what = "kind " + std::to_string(kind) + ", " + std::to_string(n) + " elements";
+            if (negative) {
+                if (ro == -1) continue;  // the random state's save failed before the vector (the image's would too)
+                if (ro == kNotReproduced) ++refused;
+                else if (bad++ < 8) test::Fail(__FILE__, __LINE__, what + ": not refused");
+                continue;
+            }
+            savetest::ImageGame ig(s);
+            ig.Use();
+            Recording image;
+            const int ri = savetest::ImageSave(ig.Game(), image);
+            ig.Restore();
+            std::string d = savetest::CompareRecordings(image, ours);
+            if (d.empty() && ri != ro) d = "result " + std::to_string(ri) + "/" + std::to_string(ro);
+            if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, what + ": " + d);
+            ++compared;
+        }
+    std::printf("  huge vectors: %d written alike, %d refused (a negative word)\n", compared, refused);
+    CHECK_EQ(bad, 0);
+    CHECK(compared >= 6);
+    CHECK(refused >= 4);
+}
+
 // A write failing at every write site of the image's game::save (read_sites.h): the image's calls of a whole save are
 // recorded with their call sites and callers, then the save is run again on both sides with the first call of each
 // site (per caller chain) returning 0 and then -1 (which passes the unsigned checks), so every writer's failure exit
@@ -724,6 +827,7 @@ TEST(Diff_SaveGame_FailAtWrites) {
         const SaveGameState& s = states[si];
         Recording ours, image;
         savetest::OurFile f(ours);
+        h3::mod::SodSpNewLiveGame(h3::mod::SodSpSessionState());  // a new game, its own event list
         const int ro = SaveGame(s, f);
         if (ro == kNotReproduced) continue;
         savetest::ImageGame ig(s);
@@ -833,6 +937,7 @@ TEST(Diff_SaveGame_Maps) {
         const int ri = savetest::ImageSave(g, image);
         std::memcpy(g + h3::game::kGameHeroes, savedHeroes.data(), savedHeroes.size());
         savetest::OurFile f(ours);
+        h3::mod::SodSpNewLiveGame(h3::mod::SodSpSessionState());  // a new game, its own event list
         const int ro = SaveGame(s, f);
         std::string d = savetest::CompareRecordings(image, ours);
         if (d.empty() && ri != ro) d = "result " + std::to_string(ri) + "/" + std::to_string(ro);

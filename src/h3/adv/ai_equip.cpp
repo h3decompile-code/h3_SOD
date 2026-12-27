@@ -67,7 +67,7 @@ std::optional<int32_t> GetFullValue(const HeroState& h, const EquipWorld& w) {
         if (h.owner >= 0) alliance = HasGivenArtifact(*w.game, h.owner, kAngelicAlliance, *c.tables);
         else alliance = game::WearsArtifact(h, kAngelicAlliance, *c.tables);
         if (!alliance) return std::nullopt;
-        // armyGroup::getArmyMorale(i, hero, no town, mode -1, alliance, clamp).
+        // Inlined here: armyGroup::getArmyMorale GOG 0x44b100 (i, hero, no town, mode -1, alliance, clamp).
         int32_t morale = 0;
         if (!(cs.flags & kNoMorale)) {
             const std::optional<int32_t> m = combat::GroupMorale(h.armyTypes, &h, nullptr, nullptr, nullptr, false,
@@ -78,7 +78,7 @@ std::optional<int32_t> GetFullValue(const HeroState& h, const EquipWorld& w) {
             if (morale > 0 && game::WearsArtifact(h, kSpiritOfOppression, *c.tables)) morale = 0;
             morale = Clamp3(morale);
         }
-        // armyGroup::getArmyLuck GOG 0x44b3c0 (i, hero, no town, mode -1, clamp).
+        // Inlined here: armyGroup::getArmyLuck GOG 0x44b3c0 (i, hero, no town, mode -1, clamp).
         const std::optional<int32_t> l = combat::GroupLuck(&h, nullptr, nullptr, nullptr, false, false, c, *aw.towns);
         if (!l) return std::nullopt;
         int32_t luck = *l;
@@ -105,6 +105,7 @@ std::optional<int32_t> GetFullValue(const HeroState& h, const EquipWorld& w) {
 }
 
 std::optional<int32_t> RemoveNegativeArtifacts(HeroState& h, const EquipWorld& w) {
+    // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (BackpackFull)
     const game::HeroTables& t = *w.artifacts->c.tables;
     std::optional<int32_t> best = GetFullValue(h, w);
     if (!best) return std::nullopt;
@@ -128,6 +129,7 @@ std::optional<int32_t> RemoveNegativeArtifacts(HeroState& h, const EquipWorld& w
 
 int AddArtifact(HeroState& h, const HeroArtifact& artifact, int32_t& baseValue, HeroState* source, int32_t sourceSlot,
                 int32_t* sourceValue, int32_t bestChange, const EquipWorld& w, uint8_t& result) {
+    // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (BackpackFull)
     result = 0;
     const game::HeroTables& t = *w.artifacts->c.tables;
     const game::HeroWorld& hw = *w.heroWorld;
@@ -195,6 +197,7 @@ int AddArtifact(HeroState& h, const HeroArtifact& artifact, int32_t& baseValue, 
 }
 
 int AiEquipArtifacts(HeroState& h, const EquipWorld& w) {
+    // Inlined here: hero::getLastBackpackIndex GOG 0x4dbd90 (LastBackpackIndex)
     std::optional<int32_t> base = RemoveNegativeArtifacts(h, w);
     if (!base) return kNotReproduced;
     int32_t baseValue = *base;
@@ -210,6 +213,7 @@ int AiEquipArtifacts(HeroState& h, const EquipWorld& w) {
 }
 
 int AiSwapArtifacts(HeroState& source, HeroState& dest, const EquipWorld& w) {
+    // Inlined here: hero::getLastBackpackIndex GOG 0x4dbd90 (LastBackpackIndex)
     const game::HeroTables& t = *w.artifacts->c.tables;
     const std::optional<int32_t> sv = RemoveNegativeArtifacts(source, w);
     if (!sv) return kNotReproduced;

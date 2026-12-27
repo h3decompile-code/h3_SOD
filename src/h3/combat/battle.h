@@ -184,6 +184,8 @@ struct Battle {
     int32_t background = 0;
     int32_t combatCycleType = 0, combatFringe = 0;  // +0x539c, +0x5398
     std::array<uint8_t, 3> debugFlags{};         // +0x13d74..+0x13d76
+    // debugFlags' cheat-menu switches.
+    enum DebugFlag : size_t { kDebugFreeCasts = 0, kDebugObstaclesVisible = 1, kDebugBlockedHexes = 2 };
     int32_t autoCombat = 0;                      // +0x132c4
     std::array<int32_t, kSides> heroFlagFrame{};      // +0x5414
     // squares[i] +0x04..+0x0c: the hex's rectangle (left, top, right, bottom, bottom with the stack's foot room).
@@ -248,6 +250,21 @@ bool StackIsAdjacent(const Battle& b, const BattleStack& s, int32_t hex);
 // hexcell::getArmy: the stack on a cell (null when its side is negative; side * 21 + index into army[2][21]). hex
 // 0..186.
 StackRef CellStack(const Battle& b, int32_t hex);
+// The same for the two bytes of a cell read where there is none.
+StackRef StackOf(int8_t side, int8_t slot);
+// A corpse's stack: &m_armies[0][0] + side * 21 + slot with both bytes signed and unchecked, as every reader of
+// m_deadArmySide / m_deadArmySlot does (findResurrectionTarget, findDemonicResurrectionTarget, getDeadArmy,
+// showCreatureSpellError): a side-1 corpse with slot -21..-1 is side 0's stack 21 + slot. kBadSide when the flat
+// index is outside army[2][21] (the combatManager's other fields or memory before it, which we do not hold).
+StackRef DeadStack(int32_t side, int32_t slot);
+// A cell's dead-army rows read at an index no reader checks against 14 (m_bodiesInHex is never compared with the
+// arrays' size: drawFrame's corpse pass, showCreatureSpellError, the resurrection target searches): the byte at
+// squares[hex] +0x20 + row * 14 + i (row 0 m_deadArmySide, 1 m_deadArmySlot, 2 m_deadPartOfDouble) from what the
+// cell holds there - the next row's bytes, then +0x4a availableLeft, +0x4b availableRight, +0x4c mouseShaded,
+// +0x4d backgroundOffset. nullopt: i below 0, or +0x4e on (the alignment bytes and the limit records, not modelled).
+// hex 0..186.
+enum DeadRow : int32_t { kDeadRowSide = 0, kDeadRowSlot = 1, kDeadRowSecond = 2 };
+std::optional<int8_t> DeadRowByte(const Battle& b, int32_t hex, int32_t row, int32_t i);
 
 // army::isEnemy(other): not for null or itself; berserk on either side makes them enemies; otherwise the
 // controlling side against the other's real side.
@@ -289,6 +306,11 @@ bool TurnStack(Battle& b, StackRef self);
 void ResetHitByCreature(Battle& b);
 // combatManager::resetLimitCreature: the redraw, hero and turret animation flags.
 void ResetLimitCreature(Battle& b);
+// m_cells[hex] read past the 187 cells (hexcells of 0x70 bytes from combatManager +0x1c4): the towers' and the
+// heroes' pseudo-hexes (0xfc..0xff) land in the stacks' array (army[2][21] at +0x54cc). The byte at `field` of such
+// a cell, taken from the stack it overlaps. nullopt: a hex on the grid (use the cell), or a byte outside the stacks'
+// array (the manager's own fields, not modelled).
+std::optional<uint8_t> OffGridCellByte(const Battle& b, int32_t hex, uint32_t field);
 // combatManager::markTowerForEffect: an arrow tower's turret flag by its position (251, 254, 255).
 void MarkTower(Battle& b, const BattleStack& tower);
 // The inline "redraw this stack" of the attack code: stacks[side][index] is a tower -> MarkTower, else

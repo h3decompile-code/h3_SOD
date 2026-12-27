@@ -42,6 +42,11 @@ diff-tested; their `re/audit/not_planned.csv` rows say `ported`.
 - Windows calls: Platform::Menus() (MenuApi). Setting or removing the menu keeps the client area's size (the window grows
   or shrinks by the bar). Full screen (the D3D11 output's borderless mode): setFullScreenStatus's kbChangeMenu(0)
   through Platform::fullscreenChanged (before the switch, after the switch back).
+- The bar is hidden by default (release-1's feedback): Platform::showMenuBar (h3_game --menu) only gates the window's
+  SetMenu; the menus are still loaded, switched and checked, so every call the exe makes still happens. What the
+  player loses without the bar: Full Screen and On Line Manual have keys (F4, F1, KeyCommand) and Quit has the game's
+  own buttons, the window's close box and Alt+F4; **About** (the exe's dialog 0x67) and the cheat / combat debug menus
+  (0x6f / 0x71 with /nwcgrail) are menu-only: --menu brings them back.
 - WM_COMMAND is queued and run by Pump after the dispatch (as the close question), so a command's own windows pump
   normally. The keyboard handler's F1 / F4 (App::KeyCommand) post Help / Full Screen the same way.
 - kbChangeMenu callers: oldmain after initSystem, advManager::open (the menus loaded again: a multiplayer game's plain

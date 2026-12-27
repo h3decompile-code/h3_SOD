@@ -15,6 +15,9 @@ tests/**,tests
 tools/build_release.cmd,tools
 tools/build_portable.cmd,tools
 tools/ghidra-headless.cmd,tools
+tools/build_x64.cmd,tools
+tools/build_both.cmd,tools
+tools/build_targets.cmd,tools
 
 # Analysis results
 re/notes/*.md,re/notes
@@ -66,9 +69,9 @@ re/replays/sources/*.txt,re/replays/sources
 !**/*_report.txt,
 !**/*_report?.txt,
 !**/__pycache__/**,
+!tools/scripts/hd_set_runs.py,
 # Internal working logs of the porting and testing rounds (the subsystem write-ups stay)
-!re/notes/cov1*.md,
-!re/notes/cov2*.md,
+!re/notes/cov*.md,
 !re/notes/uitest*.md,
 !re/notes/oor-*.md,
 !re/notes/xcheck-*.md,
@@ -82,3 +85,27 @@ re/replays/sources/*.txt,re/replays/sources
 !re/notes/chatline.md,
 !re/notes/net-leftovers.md,
 !re/notes/visible-battle-rows.md,
+!re/notes/q1-*.md,
+!re/notes/q2-*.md,
+!re/notes/q3-*.md,
+!re/notes/q4-*.md,
+!re/notes/q5-*.md,
+!re/notes/q6-*.md,
+!re/notes/q7-*.md,
+!re/notes/q8-*.md,
+!re/notes/q9-*.md,
+!re/notes/q4-review/**,
+!re/notes/parity-p*.md,
+!re/notes/wave1*.md,
+!re/notes/fix-*.md,
+!re/notes/review-*.md,
+!re/notes/gf-io-*.md,
+!re/notes/adv-f*.md,
+!re/notes/ai-20.md,
+!re/notes/ai-gen-*.md,
+!re/notes/aud-ui-*.md,
+!re/notes/bold-kilby*.md,
+!re/notes/cmb-t*.md,
+!re/notes/eloquent-*.md,
+!re/notes/gen-flow-*.md,
+!re/notes/players-oor.md,

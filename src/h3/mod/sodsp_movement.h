@@ -43,6 +43,20 @@ std::optional<bool> RecordStables(game::HeroState& h, int32_t stablesBonus, cons
 // AdmiralBugFix the records stand for the maxima (a record below 1 takes the value first).
 void AdmiralShare(game::HeroState& h, bool boarding, int32_t& multiplier, int32_t& divisor);
 
+// SoD_SP's refreshes of the maximum movement (hero +0x49) after events that change it, with the pack loaded (no
+// option; single player and multiplayer alike): maxMovement = getMobility(sea), sea -1 for the hero's boat state
+// (hero::getMobility() 0x4e5000), 0 land, 1 sea. Sites: doEventAnchor's landing without the Admiral's Hat (LoHook
+// 0x49e340, land), doEventHero (HiHook 0x4a2470: the met hero of the visitor's owner, a human visit), doEvent after
+// dispatchEvent (LoHook 0x4aa76b), town::view (LoHook 0x5be69a). Returns false when getMobility is not reproduced; does
+// nothing when the pack is not loaded.
+bool RefreshMaxMovement(game::HeroState& h, int sea, const game::HeroTables& t, const game::HeroWorld& w);
+
+// FUN_10004ba0: every hero of the list (g_currentPlayer's heroes; getHero: -1 none, any other id read unchecked) that
+// is in a boat gets maxMovement = getMobility(1). The Lighthouse's claim (LoHook 0x4a9173, a human visit) and
+// town::createBuilding's Castle lighthouse (HiHook 0x5bed30). false: an id past the heroes or getMobility.
+bool RefreshBoatHeroesMax(std::vector<game::HeroState>& heroes, const int32_t* ids, size_t count,
+                          const game::HeroTables& t, const game::HeroWorld& w);
+
 // hero::deallocate of a hero in a boat (LoHook 0x4da26b, handler 0x10015900): with MovementBugs the movement becomes
 // land record * movement / sea record. false: a sea record of 0 (the handler divides by it).
 bool DeallocateInBoat(game::HeroState& h);

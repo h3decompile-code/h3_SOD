@@ -65,6 +65,7 @@ std::optional<uint64_t> BuildableMask(const TownState& t, const map::NewMapGame&
     const int owner = t.owner;
     if (owner < 0 || owner >= map::kPlayerCount) return std::nullopt;
     const map::PlayerTowns& pt = g.playerTowns[size_t(owner)];
+    // Inlined here: playerData::hasCapitol GOG 0x4b9f40 (the loop below)
     for (int i = 0; i < pt.count; ++i) {  // playerData::hasCapitol
         // townIds[i] unchecked: a hacked count reads the record's next fields (map::PlayerTownAt).
         const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, owner, i);
@@ -80,6 +81,7 @@ std::optional<uint64_t> BuildableMask(const TownState& t, const map::NewMapGame&
 }
 
 bool CalculateReserve(AiPlayerState& ai, const AiPlayerWorld& w) {
+    // Inlined here: getMonsterCost GOG 0x54e7c0 (the creature's cost row)
     const map::NewMapGame& g = *w.game;
     if (ai.team < 0 || ai.team >= map::kPlayerCount) return false;
     const map::PlayerTowns& pt = g.playerTowns[size_t(ai.team)];
@@ -196,6 +198,7 @@ bool CalculateDemand(AiPlayerState& ai, const AiPlayerWorld& w) {
             const double limit = kOne / efficiency;
             if (total > limit) total = limit;
         }
+        // Inlined here: getMarketValue GOG 0x5ecd10 (g_marketValues[r + 1] = kMarketValues[r])
         total = double(kMarketValues[r]) * total;
         ai.resourceValue[r] = total;
         player.aiResourceValue[r] = total;
@@ -256,7 +259,7 @@ struct Trade {
         return game::CanBuild(t, kMarketplace, g.towns, *c.world.townConstants, uint8_t(g.tutorial), o);
     }
 
-    // checkTradeSupply(cost, number, supply, tradeQty).
+    // type_AI_player::checkTradeSupply GOG 0x42a2b0 (cost, number, supply, tradeQty).
     bool CheckSupply(const int32_t cost[kAiResourceCount], int32_t number, int32_t supply[kAiResourceCount], std::vector<int32_t>& qty) const {
         bool tradeNeeded = false, supplyAvailable = false;
         qty.push_back(number);
@@ -283,7 +286,7 @@ struct Trade {
         return true;
     }
 
-    // canTradeResources(cost, supply, tradeQty).
+    // type_AI_player::canTradeResources GOG 0x42a580 (cost, supply, tradeQty).
     std::optional<bool> CanTrade(const int32_t cost[kAiResourceCount], int32_t supply[kAiResourceCount], const std::vector<int32_t>& qty) const {
         int32_t markets = 0;
         const bool canBuildMarket = supply[kWood] >= 0 && p.income[kWood] > 0;
@@ -305,6 +308,7 @@ struct Trade {
         std::vector<int32_t> baseCost(qty.size(), 0), unitCost(qty.size(), 0);
         for (size_t r = 0; r < kAiResourceCount; ++r) {
             if (supply[r] > 0) {
+                // Inlined here: getMarketValue GOG 0x5ecd10 (g_marketValues[r + 1] = kMarketValues[r], both reads)
                 const int32_t v = int32_t(uint32_t(kMarketValues[r]) * uint32_t(supply[r]));
                 marketValue = Ftol(double(v) * efficiency + double(marketValue));
             } else if (supply[r] != 0) {

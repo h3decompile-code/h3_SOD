@@ -153,7 +153,12 @@ public class HdPlusProbe extends GhidraScript {
         } else if (mode.equals("asm")) {
             w = open(a[2]);
             for (String s : a[1].split("[+]")) {
-                Function f = getFunctionContaining(toAddr(Long.parseLong(s.replace("0x", ""), 16)));
+                Address fa = toAddr(Long.parseLong(s.replace("0x", ""), 16));
+                Function f = getFunctionContaining(fa);
+                if (f == null) {  // a handler Ghidra left as a label: made in memory (read-only run), as dec does
+                    disassemble(fa);
+                    f = createFunction(fa, null);
+                }
                 if (f == null) {
                     w.println("// no function at " + s);
                     continue;

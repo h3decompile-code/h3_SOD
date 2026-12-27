@@ -1,7 +1,11 @@
 #include <cctype>
 #include <cstring>
+#include <cstdio>
+#include <filesystem>
 #include <string>
+#include <vector>
 
+#include "h3/res/deflate.h"
 #include "h3/res/lod.h"
 #include "test.h"
 
@@ -40,3 +44,60 @@ void CheckLod(const char* file, uint32_t expectCount) {
 
 TEST(Lod_H3bitmap) { CheckLod("H3bitmap.lod", 4912); }
 TEST(Lod_H3sprite) { CheckLod("H3sprite.lod", 4013); }
+
+// GF-IO13-B5: ReadStream as ReadFromBitmapResource's reads take an object's .msk (14 bytes). A synthetic archive: a
+// 5-byte uncompressed "short.msk", then "next.def" (20 bytes), then a compressed 3-byte "packed.msk". The short
+// uncompressed entry runs on into next.def's bytes; the compressed one and a read past the file's end are refused.
+TEST(Lod_ReadStreamShortEntry) {
+    std::vector<uint8_t> shortMask = {7, 3, 0x11, 0x22, 0x33};
+    std::vector<uint8_t> next(20);
+    for (size_t i = 0; i < next.size(); ++i) next[i] = uint8_t(0xA0 + i);
+    const std::vector<uint8_t> packedPlain = {1, 2, 3};
+    std::vector<uint8_t> packed(64);
+    uint32_t packedLen = uint32_t(packed.size());
+    CHECK_EQ(h3::res::zlib::Compress2(packed.data(), &packedLen, packedPlain.data(), 3, 9), 0);
+    packed.resize(packedLen);
+    h3::res::LodHeader h{{'L', 'O', 'D', 0}, 200, 3, {}};
+    h3::res::LodEntry e[3] = {};
+    const uint32_t data = uint32_t(sizeof h + sizeof e);
+    std::strcpy(e[0].name, "next.def");  // the entries sorted by name (the lookup's binary search)
+    e[0].offset = data + uint32_t(shortMask.size());
+    e[0].size = uint32_t(next.size());
+    std::strcpy(e[1].name, "packed.msk");
+    e[1].offset = e[0].offset + e[0].size;
+    e[1].size = 3;
+    e[1].packedSize = packedLen;
+    std::strcpy(e[2].name, "short.msk");
+    e[2].offset = data;
+    e[2].size = uint32_t(shortMask.size());
+    const std::string path =
+        (std::filesystem::temp_directory_path() / test::TempName("h3_lod_short_msk.lod")).string();
+    {
+        std::FILE* f = std::fopen(path.c_str(), "wb");
+        CHECK(f != nullptr);
+        if (!f) return;
+        std::fwrite(&h, sizeof h, 1, f);
+        std::fwrite(e, sizeof e, 1, f);
+        std::fwrite(shortMask.data(), 1, shortMask.size(), f);
+        std::fwrite(next.data(), 1, next.size(), f);
+        std::fwrite(packed.data(), 1, packed.size(), f);
+        std::fclose(f);
+    }
+    {
+        LodArchive lod;
+        CHECK(lod.Open(path));
+        std::vector<uint8_t> m;
+        CHECK(lod.ReadStream(lod.FindIndex("short.msk"), 14, m));
+        CHECK_EQ(m.size(), size_t(14));
+        if (m.size() == 14) {
+            CHECK(std::memcmp(m.data(), shortMask.data(), 5) == 0);
+            CHECK(std::memcmp(m.data() + 5, next.data(), 9) == 0);  // the next entry's first bytes
+        }
+        CHECK(lod.ReadStream(lod.FindIndex("next.def"), 14, m));  // a full entry: its own bytes
+        CHECK(m.size() == 14 && std::memcmp(m.data(), next.data(), 14) == 0);
+        CHECK(!lod.ReadStream(lod.FindIndex("packed.msk"), 14, m));  // memcpy past the inflated buffer
+        CHECK(lod.ReadStream(lod.FindIndex("packed.msk"), 3, m) && m == packedPlain);
+        CHECK(!lod.ReadStream(lod.FindIndex("next.def"), 64, m));  // past the file's end
+    }
+    std::remove(path.c_str());
+}

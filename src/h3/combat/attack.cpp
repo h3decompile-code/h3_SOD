@@ -1,4 +1,5 @@
 #include "h3/combat/attack.h"
+#include "h3/core/refusal.h"
 
 #include <cstring>
 #include <string.h>
@@ -30,7 +31,7 @@ bool ValidRef(StackRef r) { return r.side >= 0 && r.side <= 1 && r.index >= 0 &&
 // army[2][21] by flat index side * 21 + index (the original's pointer arithmetic).
 std::optional<StackRef> FlatRef(int32_t side, int32_t index) {
     const int32_t flat = side * kStacksPerSide + index;
-    if (flat < 0 || flat >= kSides * kStacksPerSide) return std::nullopt;
+    if (flat < 0 || flat >= kSides * kStacksPerSide) return H3_REFUSED;
     return StackRef{int8_t(flat / kStacksPerSide), int8_t(flat % kStacksPerSide)};
 }
 
@@ -49,11 +50,11 @@ std::optional<Hit> HitStack(Battle& b, StackRef self, StackRef target, bool shoo
     BattleStack& t = b.At(target);
     Hit h;
     const std::optional<int32_t> base = BaseDamage(s, false, c, rng);
-    if (!base) return std::nullopt;
+    if (!base) return H3_REFUSED;
     DamageEvents ev;
     const std::optional<int32_t> d =
         AdjustDamage(s, &t, *base, shooting, false, s.hexesTraveled, &h.fireShield, c, rng, &ev);
-    if (!d) return std::nullopt;
+    if (!d) return H3_REFUSED;
     if (Shown(b)) {  // computeAttackerBonus' messages: the hatred, the death blow (the ballista's double damage)
         BattleView& v = *b.view;
         if (ev.hateHint)
@@ -66,14 +67,14 @@ std::optional<Hit> HitStack(Battle& b, StackRef self, StackRef target, bool shoo
                 v.Message(FormatGameText(v.GeneralText(s.count == 1 ? kTextDeathBlowOne : kTextDeathBlowMany).c_str(),
                                          v.StackName(self, -1).c_str()));
                 const int32_t sound = v.PlaySound("Deathblo.wav");
-                if (!v.SpellEffect(kEffectDeathBlow, target, kSpellEffectDelay, false)) return std::nullopt;
+                if (!v.SpellEffect(kEffectDeathBlow, target, kSpellEffectDelay, false)) return H3_REFUSED;
                 v.WaitSound(sound);
             }
         }
     }
     h.damage = *d;
     const std::optional<int32_t> k = ApplyPhysicalDamage(t, h.damage);
-    if (!k) return std::nullopt;
+    if (!k) return H3_REFUSED;
     h.killed = *k;
     s.isLucky = 0;
     return h;
@@ -140,11 +141,11 @@ std::optional<bool> CheckCombatCheatCode(Battle& b, std::string& chat, const Com
     if (is("ajpoyhrcvyy")) {  // nwcbluepill
         recognized = true;
         bool ignored = false;
-        if (!CheatKillSide(b, side, ignored, rng)) return std::nullopt;
+        if (!CheatKillSide(b, side, ignored, rng)) return H3_REFUSED;
     } else if (is("ajperqcvyy")) {  // nwcredpill
         recognized = true;
         bool ignored = false;
-        if (!CheatKillSide(b, 1 - side, ignored, rng)) return std::nullopt;
+        if (!CheatKillSide(b, 1 - side, ignored, rng)) return H3_REFUSED;
     } else if (is("ajpgurervfabfcbba") && c.hero) {  // nwcthereisnospoon
         recognized = true;
         game::HeroState& h = *c.hero;
@@ -152,9 +153,17 @@ std::optional<bool> CheckCombatCheatCode(Battle& b, std::string& chat, const Com
         if (!game::WearsArtifact(h, Raw(ArtifactId::Spellbook), *c.tables)) {
             game::HeroArtifact book;
             book.id = Raw(ArtifactId::Spellbook);
+            // The reduced giveArtifact (DI-Q7-6): the Spell Book is no combination part and no combination
+            // (artraits: partOfCombo / comboIndex -1), so hero::giveArtifact's assembly branches never run here.
             const game::GiveArtifactResult r = game::GiveArtifact(h, book, *c.tables, *c.heroWorld);
-            if (r == game::GiveArtifactResult::NotModelled) return std::nullopt;
-            if (r != game::GiveArtifactResult::None && c.artifactWin) return std::nullopt;  // checkEndGame(0)
+            if (r == game::GiveArtifactResult::NotModelled) return H3_REFUSED;
+            if (r != game::GiveArtifactResult::None && c.checkArtifactWin) {
+                const int won = c.checkArtifactWin();
+                if (won == 1 && (!c.checkEndGame || c.checkEndGame() != 0)) return H3_REFUSED;  // checkEndGame(0)
+                if (won != 0 && won != 1) return H3_REFUSED;
+            } else if (r != game::GiveArtifactResult::None && c.artifactWin) {
+                return H3_REFUSED;  // checkEndGame(0)
+            }
         }
         for (int spell = 0; spell < game::kHeroSpellCount; ++spell) game::AddSpell(h, spell);
     }
@@ -290,6 +299,8 @@ bool DestroySiegeWeaponArtifact(game::HeroState* hero, int32_t type, const Comba
 
 // combatManager::powEffect [ApplyAnimationToLastHitArmy] 0x468570 (0x468b20), the hidden-battle path.
 bool AfterHit(Battle& b, const CombatContext& c, Random& rng, int32_t effect, bool resetLimit) {
+    // host: PowFrames — playImmEffect GOG 0x4b69f0
+    // covers: army::playSample GOG 0x43d540 via PowFrames -> Sample -> playSample
     const bool shown = Shown(b);
     if (!b.field.hidden && !shown) return false;
     if (shown && !b.view->PowFrames(effect, resetLimit)) return false;
@@ -341,10 +352,11 @@ std::optional<bool> CheckSpecialAttack(Battle& b, StackRef self, StackRef target
     // A roll of Range(1, 100) <= chance, the target alive, then the resistance check; the spell goes to the target.
     auto roll = [&](int32_t chance, int32_t spell, bool living) -> std::optional<bool> {
         if (living && !(t.info.flags & kAlive)) return false;
+        // rng: GOG 0x44053d 0x4405b2 0x440617 0x44070c 0x440780 0x440839 0x4408aa (one roll per arm of the switch)
         if (rng.Range(1, kPercentMax) > chance) return false;
         if (t.count <= 0) return false;
         const std::optional<bool> works = SpellCastWorks(b, spell, side, target, c, rng);
-        if (!works) return std::nullopt;
+        if (!works) return H3_REFUSED;
         if (*works) t.spellToApply = spell;
         return *works;
     };
@@ -367,19 +379,19 @@ std::optional<bool> CheckSpecialAttack(Battle& b, StackRef self, StackRef target
         return roll(20, kSpellBlind, false);
     case CreatureId::Zombie: {
         const std::optional<bool> r = roll(20, kSpellDisease, true);
-        if (!r) return std::nullopt;
+        if (!r) return H3_REFUSED;
         return false;
     }
     case CreatureId::BlackKnight:
     case CreatureId::DreadKnight:
     case CreatureId::Mummy: {
         const std::optional<bool> r = roll(25, kSpellCurseAbility, false);
-        if (!r) return std::nullopt;
+        if (!r) return H3_REFUSED;
         return false;
     }
     case CreatureId::GhostDragon: {
         const std::optional<bool> r = roll(20, kSpellAging, true);
-        if (!r) return std::nullopt;
+        if (!r) return H3_REFUSED;
         return false;
     }
     case CreatureId::Medusa:
@@ -391,7 +403,7 @@ std::optional<bool> CheckSpecialAttack(Battle& b, StackRef self, StackRef target
         return roll(20, kSpellParalyze, false);
     case CreatureId::WyvernMonarch: {
         const std::optional<bool> r = roll(30, kSpellPoison, true);
-        if (!r) return std::nullopt;
+        if (!r) return H3_REFUSED;
         return false;
     }
     case CreatureId::RustDragon:
@@ -405,10 +417,16 @@ std::optional<bool> CheckSpecialAttack(Battle& b, StackRef self, StackRef target
 // army::doPostAttack [ApplyAfterHitAbility] 0x4408e0 (0x441160).
 bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32_t killed, int32_t targetHealth,
                 const CombatContext& c, Random& rng) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown: the hidden field)
+    // Inlined here: formatString GOG 0x50c600 (FormatGameText, the messages' sprintf)
     BattleStack& s = b.At(self);
     BattleStack& t = b.At(target);
     const bool shown = Shown(b);
     BattleView* const v = shown ? b.view : nullptr;
+    // g_creatureTypeLast: getName's guard takes it; its name pointers (the row past the traits table) are not strings,
+    // and the life drain's and the death stare's lines are formatted before the quick-combat test (GOG 0x440d38 /
+    // 0x440d9c, 0x440feb / 0x44109c): a target of type 150 faults in a hidden battle too (BT-Q8-2).
+    constexpr int32_t kCreatureTypeLast = 150;
     // GENERAL_TEXT_* of the messages; the effects (TSpellEffectID) of the life drain, the lightning and the acid.
     constexpr int32_t kTextStareOne = 119, kTextStareMany = 120, kTextDrainOne = 362, kTextDrainMany = 363,
                       kTextDrainRaiseOne = 364, kTextDrainRaiseMany = 365, kTextLightningStrike = 368;
@@ -432,6 +450,10 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
             raised = num / hp;
             s.healthLost = Add(Mul(hp, raised), s.healthLost);
             s.count = Add(s.count, raised);
+        }
+        if (y > 0 && t.type == kCreatureTypeLast) {
+            ::h3::refusal::Note(__FILE__, __LINE__);
+            return false;
         }
         if (y > 0 && shown) {
             // The message names the vampires by their count before the raise and the target by its count before
@@ -460,6 +482,10 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
         const int32_t k = cap < n2 ? cap : n2;
         if (k <= 0) return true;
         const int32_t stare = Sub(Mul(t.info.hitPoints, k), t.healthLost);
+        if (t.type == kCreatureTypeLast) {
+            ::h3::refusal::Note(__FILE__, __LINE__);
+            return false;
+        }
         int32_t sound = -1;
         if (shown) {
             const std::string targetName = v->StackName(target, k), name = v->StackName(self, -1);
@@ -535,6 +561,7 @@ bool PostAttack(Battle& b, StackRef self, StackRef target, int32_t damage, int32
 
 // army::doFireShield 0x4406e0 (0x440f60).
 bool DoFireShield(Battle& b, StackRef self, int32_t damage, const CombatContext& c, Random& rng) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown: the hidden field)
     BattleStack& s = b.At(self);
     ResetLimitCreature(b);
     if (!MarkRedraw(b, s.side, s.sideIndex)) return false;
@@ -610,7 +637,9 @@ bool ShowLuck(Battle& b, StackRef self) {
 
 // army::doAttack(army*, dir) 0x441330 (0x441bb0).
 std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t dir, const CombatContext& c, Random& rng) {
-    if (!Runs(b) || !ValidRef(self) || !ValidRef(target)) return std::nullopt;
+    // host: StackName — army::getArmyName GOG 0x440100
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (Shown: the hidden field)
+    if (!Runs(b) || !ValidRef(self) || !ValidRef(target)) return H3_REFUSED;
     BattleStack& s = b.At(self);
     BattleStack& t = b.At(target);
     StackRef second;
@@ -621,12 +650,12 @@ std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t di
         t.hitThisAttack = 1;
         if (s.info.flags & kAttacksTwoHexes) {  // the stack behind the target (any side)
             const std::optional<int32_t> h1 = AdjacentHex(s, b, s.position, dir);
-            if (!h1) return std::nullopt;
+            if (!h1) return H3_REFUSED;
             const std::optional<int32_t> h2 = RelativeHex(s, b, *h1, dir);
-            if (!h2) return std::nullopt;
+            if (!h2) return H3_REFUSED;
             if (OnGrid(*h2)) {
                 second = CellStack(b, *h2);
-                if (second.Bad()) return std::nullopt;
+                if (second.Bad()) return H3_REFUSED;
                 if (!second.Null()) {
                     if (b.At(second).hitThisAttack == 0)
                         b.At(second).hitThisAttack = 1;
@@ -638,16 +667,16 @@ std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t di
     } else {
         const std::optional<uint32_t> m =
             AttackMask(b, self, s.position, s.spellDuration[kSpellBerserk] != 0 ? 2 : 1, -1);
-        if (!m) return std::nullopt;
+        if (!m) return H3_REFUSED;
         mask = *m;
         if (s.type == Raw(CreatureId::Cerberus)) {  // only the three heads around dir
             uint32_t keep = ~(1u << (dir & 31)) & 0xffu;
             int32_t left = 0, right = 0;
             if (s.info.flags & kDoubleWide) {
-                if (dir < 0 || dir >= 8) return std::nullopt;
+                if (dir < 0 || dir >= 8) return H3_REFUSED;
                 const int32_t i = c.attack->circleIndex[dir];
                 const int32_t l = (i + 7) % 8, r = (i + 1) % 8;
-                if (l < 0 || r < 0) return std::nullopt;
+                if (l < 0 || r < 0) return H3_REFUSED;
                 left = c.attack->circleDir[l];
                 right = c.attack->circleDir[r];
             } else {
@@ -659,28 +688,28 @@ std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t di
         }
     }
     ResetLimitCreature(b);
-    if (!MarkRedraw(b, s.side, s.sideIndex)) return std::nullopt;
+    if (!MarkRedraw(b, s.side, s.sideIndex)) return H3_REFUSED;
     RollLuck(s, b.field, rng);
-    if (!ShowLuck(b, self)) return std::nullopt;
+    if (!ShowLuck(b, self)) return H3_REFUSED;
     int32_t damage = 0, killed = 0, fireShield = 0, health = 0, nextDamage = 0, nextKilled = 0;
     if (!multi) {
-        if (!MarkRedraw(b, t.side, t.sideIndex)) return std::nullopt;
-        if (!second.Null() && !MarkRedraw(b, b.At(second).side, b.At(second).sideIndex)) return std::nullopt;
+        if (!MarkRedraw(b, t.side, t.sideIndex)) return H3_REFUSED;
+        if (!second.Null() && !MarkRedraw(b, b.At(second).side, b.At(second).sideIndex)) return H3_REFUSED;
         health = (t.info.flags & kClone) ? 1 : Sub(Mul(t.info.hitPoints, t.count), t.healthLost);
         const std::optional<Hit> h = HitStack(b, self, target, false, c, rng);
-        if (!h) return std::nullopt;
+        if (!h) return H3_REFUSED;
         damage = h->damage;
         killed = h->killed;
         fireShield = h->fireShield;
         if (fireShield > 0) t.applyFireShield = 1;
         if (!second.Null()) {
             const std::optional<Hit> h2 = HitStack(b, self, second, false, c, rng);
-            if (!h2) return std::nullopt;
+            if (!h2) return H3_REFUSED;
             nextDamage = h2->damage;
             nextKilled = h2->killed;
         }
     } else if (!MultiHeadAttack(b, self, mask, &damage, &killed, &fireShield, c, rng)) {
-        return std::nullopt;
+        return H3_REFUSED;
     }
     const bool shown = Shown(b);
     if (shown) b.view->ComputeMaxExtent();
@@ -701,8 +730,8 @@ std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t di
     }
     s.unk01[1] = uint8_t(sequence);
     const std::optional<bool> disabled = CheckSpecialAttack(b, self, target, c, rng);
-    if (!disabled) return std::nullopt;
-    if (!AfterHit(b, c, rng, -1, false)) return std::nullopt;
+    if (!disabled) return H3_REFUSED;
+    if (!AfterHit(b, c, rng, -1, false)) return H3_REFUSED;
     if (shown && !multi) {  // damageMessage
         BattleView& v = *b.view;
         if (!second.Null() && b.At(second).type != t.type)
@@ -710,8 +739,8 @@ std::optional<bool> Strike(Battle& b, StackRef self, StackRef target, int32_t di
         else
             v.DamageMessage(v.StackName(self, -1), s.count, damage, target, killed);
     }
-    if (!PostAttack(b, self, target, damage, killed, health, c, rng)) return std::nullopt;
-    if (fireShield > 0 && !DoFireShield(b, self, fireShield, c, rng)) return std::nullopt;
+    if (!PostAttack(b, self, target, damage, killed, health, c, rng)) return H3_REFUSED;
+    if (fireShield > 0 && !DoFireShield(b, self, fireShield, c, rng)) return H3_REFUSED;
     // FCOMP: an unordered compare also counts as equal.
     if (t.blinded && !(t.blindEffect < 0.0f || t.blindEffect > 0.0f)) return true;
     return *disabled;
@@ -751,7 +780,10 @@ bool MeleeAttack(Battle& b, StackRef self, int32_t dir, const CombatContext& c, 
     s.hexesTraveled = 0;
     if (t.count > 0 && !(s.info.flags & kNoRetaliation) && t.spellDuration[kSpellStoneGaze] == 0 && t.retaliations > 0 &&
         !*disabled) {
-        if (Shown(b)) b.view->Delay(Ftol(double(b.view->SpeedMod()) * 150.0));
+        // GameTime::delay(speedMod * 150) before the retaliation and before a second strike runs in a quick combat
+        // too (army::attack has no isQuickCombat test; C34: the E2E stand's clock moved 150 ms in the image's step):
+        // a hidden battle with a host view (h3_game's) waits as well.
+        if (b.view) b.view->Delay(Ftol(double(b.view->SpeedMod()) * 150.0));
         b.currentActiveSide = 1 - b.currentActiveSide;
         if (!Strike(b, target, self, *back, c, rng)) return false;
         b.currentActiveSide = 1 - b.currentActiveSide;
@@ -760,7 +792,7 @@ bool MeleeAttack(Battle& b, StackRef self, int32_t dir, const CombatContext& c, 
     t.blinded = 0;
     t.paralyzed = 0;
     if ((s.info.flags & kDoubleAttack) && t.count > 0 && !(s.info.flags & kShooter) && !Incapacitated(s) && s.count > 0) {
-        if (Shown(b)) b.view->Delay(Ftol(double(b.view->SpeedMod()) * 150.0));
+        if (b.view) b.view->Delay(Ftol(double(b.view->SpeedMod()) * 150.0));
         if (!Strike(b, self, target, dir, c, rng)) return false;
     }
     if (!(t.info.flags & kStackGone) && orientation != t.orientation && !turnTarget()) return false;
@@ -773,6 +805,7 @@ constexpr int32_t kSpellFireball = Raw(SpellId::Fireball), kSpellDeathCloud = Ra
 
 // army::rangeAttack(army*) 0x43f620 (0x43fea0).
 bool Shoot(Battle& b, StackRef self, StackRef target, const CombatContext& c, Random& rng) {
+    // host: StackName — army::getArmyName GOG 0x440100
     if (!Runs(b) || !ValidRef(self)) return false;
     BattleStack& s = b.At(self);
     RollLuck(s, b.field, rng);
@@ -874,6 +907,8 @@ bool RangeAttack(Battle& b, StackRef self, const CombatContext& c, Random& rng) 
 // combatManager::keepAttack 0x4656b0 (0x465c60); a visible battle adds the archer's frames, the arrow and the damage
 // message (BattleView::TowerShotStart / TowerShotEnd).
 bool TowerShot(Battle& b, int32_t targetIndex, const CombatContext& c, Random& rng) {
+    // host: TowerShotStart — army::midX GOG 0x446660
+    // host: TowerShotStart — army::midY GOG 0x446630
     if (!Runs(b)) return false;
     const std::optional<StackRef> towerRef = FlatRef(b.currentMonSide, b.currentMonIndex);
     const std::optional<StackRef> target = FlatRef(0, targetIndex);
@@ -891,8 +926,8 @@ bool TowerShot(Battle& b, int32_t targetIndex, const CombatContext& c, Random& r
     int32_t sum = 0;
     for (int32_t n = tower.count; n > 0; --n) sum = Add(sum, rng.Range(2, 4));
     BattleStack& t = b.At(*target);
-    // The original multiplies by the reduction (the exe HD Mod regenerates divides by it: one of its 9 changed
-    // functions, ENG 0x4656b0; SoD_SP's FixTurretBug restores the product there, 0x46593e).
+    // The original multiplies by the reduction; with HD on it divides (the exe HD Mod regenerates: one of its 9 changed
+    // functions, ENG 0x4656b0) unless SoD_SP's FixTurretBug restores the product (0x46593e).
     int32_t damage = Ftol(mod::TowerReducedDamage(double(sum), DefenderDamageReduction(t, true, c)));
     if (damage < 1) damage = 1;
     const std::optional<int32_t> killed = ApplyPhysicalDamage(t, damage);

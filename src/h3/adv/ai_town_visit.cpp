@@ -1,4 +1,5 @@
 #include "h3/adv/ai_town_visit.h"
+#include "h3/game/town_past.h"
 #include "h3/map/player_record.h"
 
 #include <cmath>
@@ -18,6 +19,8 @@
 namespace h3::adv {
 
 namespace {
+// The Dungeon's special building (the Academy of Battle Scholars): 1000 experience a visit.
+constexpr float kDungeonExperience = 1000.0f;
 
 using combat::AiArmy;
 using game::BuildingBit;
@@ -115,6 +118,7 @@ struct TownArmy {
     }
 };
 std::optional<TownArmy> ArmyOf(map::NewMapGame& g, TownState& t) {
+    // Inlined here: town::getArmy GOG 0x5c1460
     if (t.garrisonHero >= 0) {
         HeroState* h = HeroAt(g, t.garrisonHero);
         if (!h) return std::nullopt;
@@ -151,6 +155,12 @@ struct Visit {
     void Changed() const {
         if (w.playersChanged) w.playersChanged();
     }
+    // game::townAlreadyBuiltOn (inlined: m_towns[number].m_builtThisTurn, the vector unchecked). A hacked number past
+    // the towns reads the heap after the vector (BT-Q8-9): nullopt (refused).
+    std::optional<bool> AlreadyBuilt(const TownState& t) const {
+        if (size_t(t.number) >= g.towns.size()) return std::nullopt;
+        return g.towns[t.number].builtThisTurn != 0;
+    }
     map::PlayerState& Current() { return g.players[size_t(w.currentPlayer)]; }
 
     std::optional<bool> CanBuild(const TownState& t, int b) const {
@@ -172,6 +182,7 @@ struct Visit {
     }
     // hero::giveArtifact(artifact, announce, checkEnd) during play.
     int GiveArtifact(HeroState& h, int32_t artifact, bool announce, bool checkEnd) {
+        // host: askAssembly - formatString GOG 0x50c600 (the assembly prompt, play/ai_turn.cpp)
         map::OwnedArtifactContext oc;
         oc.tables = c.tables;
         oc.world = w.equip.heroWorld;
@@ -185,6 +196,12 @@ struct Visit {
         oc.localPlayer = buy.own->localGamePos ? buy.own->localGamePos() : buy.own->localPlayer;
         oc.askAssembly = w.askAssembly;
         oc.checkArtifactWin = w.checkArtifactWin;
+        // hero::giveArtifact's checkEndGame(0) after a met artifact victory (AI-22: unset, a won "acquire artifact"
+        // victory through an AI town visit's purchase refused).
+        oc.checkEndGame = [this] {
+            ++buy.own->checkEndGameCalls;
+            return buy.own->checkEndGame ? buy.own->checkEndGame() : int(kNotReproduced);
+        };
         return map::GiveArtifactToHero(h, {artifact, -1}, announce, checkEnd, oc) == 0 ? 0 : Fail("giveArtifact");
     }
 
@@ -273,10 +290,13 @@ struct Visit {
     }
 
     int BuyCreatures(HeroState& h, int32_t town) {
+        // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (the inlined doSwap's loop test: Swap::NumArmies)
         TownState& t = g.towns[size_t(town)];
         const int32_t team = h.owner;  // g_aiPlayers[hero owner]
         map::PlayerState& player = g.players[size_t(team)];
         AiCreatureSwapper p;
+        // Inlined here: type_AI_creature_purchaser::set GOG 0x42d1b0 (AiPurchaserForTown, here and after the build;
+        // its constructor fields it also rewrites are the same or set again before use)
         if (!AiPurchaserForTown(p, h.owner, t.type, t.recruits, *c.tables->constants)) return Fail("buyCreatures: set");
         HeroState* garrison = t.garrisonHero > -1 ? HeroAt(g, t.garrisonHero) : nullptr;
         if (t.garrisonHero > -1 && !garrison) return Fail("buyCreatures: the garrison hero");
@@ -307,7 +327,9 @@ struct Visit {
             Changed();
             if (!ok) return Fail("buyCreatures: doPurchase");
         }
-        if (g.towns[t.number].builtThisTurn) return 0;  // game::townAlreadyBuiltOn
+        const std::optional<bool> built = AlreadyBuilt(t);
+        if (!built) return Fail("buyCreatures: townAlreadyBuiltOn of a number past the towns");
+        if (*built) return 0;
         if (!g.difficulty && !IsHumanAlly(g, buy.own->localPlayer)) return 0;
         const std::optional<uint64_t> mask = BuildableMask(t, g, *buy.own->townConstants);
         if (!mask) return Fail("buyCreatures: getBuildableMask");
@@ -394,7 +416,10 @@ struct Visit {
         Changed();
         const std::optional<bool> affordable = CanBuy(t, building, buy.own->localPlayer, g, buy);
         if (!affordable) return Fail("buyMageGuild: canBuy");
-        if (*affordable && !g.towns[t.number].builtThisTurn) {
+        std::optional<bool> built = false;
+        if (*affordable) built = AlreadyBuilt(t);  // && short-circuits: read only for an affordable guild
+        if (!built) return Fail("buyMageGuild: townAlreadyBuiltOn of a number past the towns");
+        if (*affordable && !*built) {
             bool bought = false;
             if (BuyBuilding(town, building, bought) != 0) return Fail("buyMageGuild: buyBuilding");
         }
@@ -405,10 +430,13 @@ struct Visit {
         map::PlayerState& cur = Current();
         for (int d = 0; d < 7; ++d) {
             if (!Included(t, kUpgradedDwelling0 + d)) continue;
-            if (int8_t(t.type) < 0 || int8_t(t.type) >= kTowns)  // g_dwellingType past its rows: not modelled
-                return Fail("upgradeCreatures: g_dwellingType past the town types");
-            const int32_t upgrade = c.tables->constants->creatureUpgrades[t.type * 14 + d + 7];
-            const int32_t base = c.tables->constants->creatureUpgrades[t.type * 14 + d];
+            // g_dwellingType[type][d], [d + 7] of the signed type byte: 9..127 read the .data after the 9 rows (TH-Q1,
+            // game::TownCreatureAt); a negative type the run-time globals before them (refused).
+            const std::optional<int32_t> upgradeWord = game::TownCreatureAt(int8_t(t.type), d + 7);
+            const std::optional<int32_t> baseWord = game::TownCreatureAt(int8_t(t.type), d);
+            if (!upgradeWord || !baseWord) return Fail("upgradeCreatures: g_dwellingType before the table");
+            const int32_t upgrade = *upgradeWord;
+            const int32_t base = *baseWord;
             for (int slot = 0; slot < kAiArmySlots; ++slot) {
                 if (h.armyTypes[slot] != base) continue;
                 const int32_t type = h.armyTypes[slot];
@@ -435,7 +463,10 @@ struct Visit {
 
     int BuySpecialBuilding(HeroState& h, int32_t town) {
         TownState& t = g.towns[size_t(town)];
-        if (h.owner != t.owner || g.towns[t.number].builtThisTurn) return 0;
+        if (h.owner != t.owner) return 0;
+        const std::optional<bool> built = AlreadyBuilt(t);
+        if (!built) return Fail("buySpecialBuilding: townAlreadyBuiltOn of a number past the towns");
+        if (*built) return 0;
         int building = -1;
         switch (t.type) {
         case kTower: case kInferno: case kDungeon: case kStronghold: building = kExtra2; break;
@@ -458,12 +489,13 @@ struct Visit {
             switch (t.type) {
             case kTower: want = rc < int32_t(h.aiKnowledgeEffectiveness); break;
             case kInferno: want = rc < int32_t(h.aiSpellPowerEffectiveness); break;
-            case kDungeon: want = float(rc) < h.aiExperienceEffectiveness * 1000.0f; break;
+            case kDungeon: want = ExperienceWorthCost(rc, kDungeonExperience, h.aiExperienceEffectiveness); break;
             default: {  // Stronghold, Fortress: a level's experience at the hero's value of experience
+                // Inlined here: hero::getExperienceIncrement GOG 0x4da420 (next - now)
                 const std::optional<int32_t> next = game::ExperienceForLevel(h.level + 1, *buy.level->constants);
                 const std::optional<int32_t> now = game::ExperienceForLevel(h.level, *buy.level->constants);
                 if (!next || !now) return Fail("buySpecialBuilding: getExperienceIncrement");
-                want = float(rc) < float(*next - *now) * h.aiExperienceEffectiveness;
+                want = ExperienceWorthCost(rc, float(*next - *now), h.aiExperienceEffectiveness);
             }
             }
         }
@@ -491,6 +523,7 @@ struct Visit {
         return total;
     }
 
+    // aiVisitUniversity GOG 0x524ed0 (hero, the university's four skills; aiEnterTown: the magic skills).
     int VisitUniversity(HeroState& h, const std::array<int32_t, kUniversitySkills>& skills = kMagicSkills) {
         if (h.secSkillCount >= 8) return 0;
         map::PlayerState& cur = Current();
@@ -536,8 +569,10 @@ struct Visit {
         return v < 0 ? 0 : v;
     }
 
+    // buyArtifacts(hero, artifactList, marketCount) GOG 0x524400: the list's artifacts bought while one is worth it.
     int BuyArtifactList(HeroState& h, int32_t* list, int32_t markets) {
         map::PlayerState& cur = Current();
+        // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (the backpack count)
         for (;;) {
             if (int8_t(h.backpackCount) == game::kBackpackSize) return 0;
             int best = -1;
@@ -601,10 +636,11 @@ struct Visit {
     }
 
     int BuySiegeEngine(HeroState& h, int32_t town, int building, int32_t engine) {
+        // Inlined here: hero::hasArtifact GOG 0x4d91b0 (HeroHasArtifact)
         if (HeroHasArtifact(h, engine)) return 0;
         const std::optional<int32_t> value = AiValueOfArtifact({engine, -1}, h, false, true, *w.equip.artifacts);
         if (!value) return Fail("buySiegeEngine: aiGetValueOfArtifact");
-        // siegeArtifactToCreature GOG 0x550360: -1 for an engine outside 3..6 (a hacked town type's engine, read past
+        // Inlined here: siegeArtifactToCreature GOG 0x550360: -1 for an engine outside 3..6 (a hacked town type's engine, read past
         // g_blacksmithArtifacts); akCreatureTypeTraits[creature].cost is read only after the value test.
         const int32_t creature = engine >= 3 && engine <= 6 ? kSiegeCreature[engine - 3] : -1;
         if (!*value) return 0;
@@ -686,6 +722,10 @@ bool MergeArmies(int32_t types[kAiArmySlots], int32_t counts[kAiArmySlots], int3
             std::swap(sourceCounts[bestIndex], counts[weakestIndex]);
         }
     }
+}
+
+bool ExperienceWorthCost(int32_t cost, float experience, float ratio) {
+    return double(float(cost)) < double(experience) * double(ratio);
 }
 
 std::optional<int32_t> ArtifactPurchasePrice(const TownVisitWorld& w, int32_t artifact, int32_t markets,
@@ -843,6 +883,7 @@ int AiEnterTown(TownVisitWorld& w, int32_t hero, int32_t town) {
     // A town type outside 0..8 (a hacked save): the original reads every type-indexed table unchecked; the steps below
     // follow it where the port has the exe's values and refuse each read past a table it does not model (oor-close-hero).
     // The Grail.
+    // Inlined here: hero::hasArtifact GOG 0x4d91b0 (HeroHasArtifact)
     if (HeroHasArtifact(h, kGrailArtifact) && !Built(t, kGrailBuilding) && game::IsLegalBuilding(t, kGrailBuilding)) {
         combat::RemoveArtifactById(h, kGrailArtifact, *v.c.tables);
         if (BuildBuilding(g, town, kGrailBuilding, true, true, *w.buy) != 0) return v.Fail("aiEnterTown: the grail");
@@ -878,6 +919,7 @@ int AiEnterTown(TownVisitWorld& w, int32_t hero, int32_t town) {
         map::HeroPlacement place;
         place.towns = &tw;
         place.heroes = &g.heroes;
+        place.scenario = &g.map.scenario;  // giveSpells: a hacked hero id reads the setups
         place.rus = w.buy->own->rus;
         if (map::GiveTownSpells(t, hero, place) != 0) return v.Fail("aiEnterTown: giveSpells");
     }

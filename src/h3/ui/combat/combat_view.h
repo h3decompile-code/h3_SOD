@@ -26,6 +26,12 @@ public:
     virtual int32_t PlaySound(const std::string& name) { return (void)name, -1; }  // loadPlaySample
     virtual void WaitSound(int32_t sound) { (void)sound; }                      // waitEndSample(sound, -1)
     virtual void LaunchSound(const std::string& name) { (void)name; }           // launchSample(name, -1, 3)
+    virtual void StopAllSamples() {}                                            // stopAllSamples(0)
+    // GetSample(name) once, memorySample(resource) per use (a handle), waitSample(handle, -1), Dispose after.
+    virtual void OpenSoundResource(const std::string& name) { (void)name; }
+    virtual int32_t PlayResourceSound(const std::string& name) { return (void)name, -1; }
+    virtual void WaitResourceSound(int32_t sound) { (void)sound; }
+    virtual void CloseSoundResource(const std::string& name) { (void)name; }
 };
 
 class CombatView : public combat::BattleView {
@@ -36,7 +42,7 @@ public:
     ~CombatView() override;
     CombatView(const CombatView&) = delete;
     CombatView& operator=(const CombatView&) = delete;
-    // The combat log: TCombatWindow::combatMessage (unset: the messages are dropped).
+    // The combat log: TCombatWindow::combatMessage GOG 0x472e90 (unset: the messages are dropped).
     std::function<void(const std::string& text, bool keep, bool priority)> message;
     std::function<void(const std::string& text)> noticeDialog;  // normalDialog(text, 1) (unset: refused)
     CombatSoundHost* sounds = nullptr;
@@ -48,7 +54,8 @@ public:
     std::function<void(bool humanSide)> mouseReset;
     std::function<void()> inputFlush;
     std::function<void()> spellButtonDimmed;  // the window's spell button: WidgetSetStatus(kCombatSpell, 0x4008)
-    // processNextAction's start in the host's window: clearCombatMessages, the info panels hidden, with an action the
+    // processNextAction's start in the host's window: clearCombatMessages, the info panels hidden
+    // (TCombatHeroSubWindow::unShow GOG 0x46ce70, TCombatCreatureSubWindow::unShow GOG 0x46df80), with an action the
     // pointer (setPointer(6, COMBAT_SET)).
     std::function<void(bool hasAction)> actionStart;
     std::function<void(int32_t sample)> battleOpening;
@@ -98,6 +105,11 @@ public:
     int32_t PlaySound(const std::string& name) override;
     void WaitSound(int32_t sound) override;
     void LaunchSound(const std::string& name) override;
+    void StopAllSamples() override;
+    void OpenSoundResource(const std::string& name) override;
+    int32_t PlayResourceSound(const std::string& name) override;
+    void WaitResourceSound(int32_t sound) override;
+    void CloseSoundResource(const std::string& name) override;
     std::string SpellSound(int32_t spell) override;
     bool PowFrames(int32_t effect, bool resetLimit) override;
     bool PowSettle(bool resetLimit) override;
@@ -118,6 +130,7 @@ public:
         return ui::EarthquakeBlast(screen_, battle_, counts, damage) && Refused(before);
     }
     void ShowPointer() override { screen_.ui->host->ShowPointer(false); }
+    void HidePointer() override { screen_.ui->host->HidePointer(); }
     bool WallShot(const combat::StackRef& self, int32_t wall, int32_t levels, const std::function<void()>& damage) override {
         const int before = screen_.refused;
         return ui::WallShotFrames(screen_, battle_, self, wall, levels, damage,
@@ -179,6 +192,7 @@ private:
     decltype(CombatScreen::playSample) prevPlaySample_;
     decltype(CombatScreen::playSound) prevPlaySound_;
     decltype(CombatScreen::waitSound) prevWaitSound_;
+    decltype(CombatScreen::launchSound) prevLaunchSound_;
     combat::Battle& battle_;
     const game::GameDatabase& db_;
     int32_t towerArmyDir_ = 0, towerDelay_ = 0;  // keepAttack's armyDir and delay from TowerShotStart to TowerShotEnd

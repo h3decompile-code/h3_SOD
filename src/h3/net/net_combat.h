@@ -115,6 +115,23 @@ struct CombatDropWorld {
 bool HandleCombatPlayerDrop(NetGameState& s, NetGameHost& h, CombatDropWorld& w, uint32_t dpid, int32_t& msgId,
                             int32_t& codeX);
 
+// combatManager::m_netMsgHandlerPause: made at the end of the battle's open (CNetMsgHandlerPause's constructor: with
+// g_dPlay it takes the session's handler slot, the saved handler's popup state copied), deleted by the battle's close
+// (its destructor: the saved handler back, copying the pause's state); h3::net::ScopedSessionPause. While the battle
+// runs every other loop's checkHandleNet goes to the pause (nothing handled).
+class CombatNetPause {
+public:
+    explicit CombatNetPause(void** slot) : pause_(slot) {}
+    // combatManager::main GOG 0x4740d0 after handleCombatPlayerDrop returned true: CNetMsgHandler::setAbortPopupMsg
+    // GOG 0x557910 with the RS_PLAYER_DROPPED message (CMessageKill's setMessage(0): kept, not destroyed). close hands it
+    // to the saved handler (the adventure's), whose checkHandleNet handles it first.
+    void ParkDroppedMsg(const std::vector<uint8_t>& msg);
+    NetMsgHandlerPause& Handler() { return pause_.Handler(); }
+
+private:
+    ScopedSessionPause pause_;
+};
+
 // CHeroLevelUpdateMsg (0x3c, RS_HERO_LEVEL_UPDATE; its constructor is inlined in advManager::doCombat GOG 0x4ad470):
 // the header (m_from -1, the type, the size; the rest 0), the hero's id +0x14, its secondary skills' levels +0x18
 // (28), its primary skills +0x34, its skills' count +0x38.

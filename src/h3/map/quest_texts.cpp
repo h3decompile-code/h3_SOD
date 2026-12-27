@@ -94,11 +94,11 @@ uint32_t MonsterLocationByIdentifier(const std::vector<MonsterIdentifier>& ids, 
 
 int SetQuestDefaultText(Quest& q, const QuestTextContext& c) {
     const QuestTexts& t = *c.texts;
-    if (q.textVariant < 0 || q.textVariant > kQuestTextVariants - 1 || q.type < kQuestExperience || q.type > kQuestBePlayer)
-        return kNotReproduced;
     // getTextColumn GOG 0x52e6b0 / the inlined copies: the seer columns for a seer hut's quest, the guard columns
-    // otherwise.
-    const game::SeerHutColumn& column = (q.seerHut ? t.seerHut->seer : t.seerHut->guard)[size_t(q.textVariant)];
+    // otherwise (a textVariant outside 0..2 reads the other columns: SeerHutTexts::Column).
+    const game::SeerHutColumn* col = t.seerHut->Column(q.seerHut != 0, q.textVariant);
+    if (!col || q.type < kQuestExperience || q.type > kQuestBePlayer) return kNotReproduced;
+    const game::SeerHutColumn& column = *col;
     const std::string& andWord = GeneralLine(t, kAndLine);
     switch (q.type) {
     case kQuestExperience:  // type_experience_quest: the level
@@ -138,6 +138,7 @@ int SetQuestDefaultText(Quest& q, const QuestTextContext& c) {
         const int32_t x = Signed10(pos), y = Signed10(pos >> 16), z = int32_t(int16_t(uint16_t(pos >> 14))) >> 12;
         if (x < 0) return 0;
         // H3MainSetup::GetMapItem(x, y, z): no check.
+        // Inlined here: NewfullMap::zCell GOG 0x408770 (game::getCell's cell index below)
         const MapBody& m = *c.body;
         const int64_t cell = (int64_t(m.size) * z + y) * m.size + x;
         if (cell < 0 || cell >= int64_t(m.cells.size())) return kNotReproduced;

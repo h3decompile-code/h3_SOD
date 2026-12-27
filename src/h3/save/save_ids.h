@@ -23,6 +23,10 @@ constexpr int32_t kLast = kBePlayer;   // createQuest makes no quest for a type 
 
 // The save format's version game::save writes (SavedGameHeader's version; game::load takes 16..18 and 25..42).
 constexpr int32_t kSaveVersionCurrent = 42;
+// From this version the header holds the map kind (before it follows the version) and a campaign record of the
+// current layout (before it, ReadLegacyCampaign).
+constexpr int32_t kSaveVersionMapKind = 40;
+constexpr int32_t kSaveVersionCampaign = 28;
 
 // The game version a save was made by (game+0x1f698, NewMapGame::mapKind).
 constexpr int32_t kSaveMapKindRoe = 0;

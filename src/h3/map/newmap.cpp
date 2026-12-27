@@ -6,6 +6,10 @@
 #include "h3/map/newmap_recruits.h"
 #include "h3/map/newmap_victory.h"
 #include "h3/mod/options.h"
+#include "h3/mod/sodsp_map.h"
+#include "h3/map/sodsp_records.h"
+#include "h3/mod/sodsp_blob.h"
+#include "h3/mod/sodsp_state.h"
 
 namespace h3::map {
 
@@ -60,6 +64,13 @@ void ApplyOrigData(const OrigData& d, NewMapGame& g) {
     g.lists.obeliskCount = int8_t(d.obeliskCount);
     std::memcpy(g.visits.obelisks.data(), d.obeliskVisited, sizeof d.obeliskVisited);
     std::memcpy(g.visits.cartographers.data(), d.visitedCartographers, sizeof d.visitedCartographers);
+    // HD+ (HiHook 0x4bee60 on setupOrigData, handler 0x01098600): the flags of the last game's visited object kinds and
+    // keymasters, which the original leaves.
+    if (mod::HdMapRules()) {
+        constexpr size_t kClearedKinds = 29;
+        std::fill_n(g.visits.infoFlags.begin(), kClearedKinds, uint8_t(0));
+        g.visits.keymasters.fill(0);
+    }
     g.weekType = d.weekType;
     g.weekCreature = d.weekCreature;
     g.monthType = d.monthType;
@@ -89,10 +100,22 @@ game::HeroWorld HeroWorldOf(const NewMapGame& g, bool rus) {
     return w;
 }
 
+void ClearNewMapRecords(NewMapGame& g) {
+    if (!g.shroudRecords.empty() || !g.showHeroRecords.empty() || !g.playRecords.empty())
+        mod::NoteChange("HD.SoD: newMap's records cleared");
+    ClearEventRecords(g.shroudRecords);
+    g.showHeroRecords.clear();
+    g.playRecords.clear();
+    g.playRecords.before = 0;
+}
+
 int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t mapKindArg, NewMapGame& g,
            NewMapContext& ctx) {
+    g.visits.universities.clear();  // HD+ (HiHook 0x4bfb30, handler 0x01099150): its marks of the last game
     ctx.failedStep = nullptr;
     ctx.loadResult = 0;
+    // SoD_SP's LoHook on game::newMap's entry (0x4bfb30, FUN_1000dee0): its locks, features and save version reset.
+    if (mod::SodSpLoaded()) mod::SodSpResetOnGameStart(mod::SodSpSessionState());
     const game::HeroTables& t = *ctx.tables;
     LoadedMap& m = g.map;
     MapObjects& s = m.map.objects;
@@ -131,26 +154,36 @@ int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t 
 
     // loadMap.
     {
+        // SoD_SP's HiHook 0x4c2145 (loadMap +0x35, before NewSMapHeader::read), SoD_SP.Development: the version still
+        // in mapInfo (the lobby's header) picks an RoE / AB game.
+        if (mod::SodSpLoaded()) g.mapKind = mod::SodSpDevelopmentMapKind(g.mapKind, m.header.Version());
         HeaderReadContext& hc = ctx.load.scenario.header;
         hc.campaign = g.campaign;
         hc.bigCampaignIndex = g.bigCampaignIndex;
         hc.campaignMapIndex = g.campaignMapIndex;
         hc.isDead = g.isDead;
         ctx.load.scenario.mapKind = g.mapKind;
+        ctx.load.scenario.tail = ScenarioTail{&g.randomArtifacts, &g.visits};
         ctx.load.scenario.artifacts = t.artifacts;
         ctx.load.scenario.spells = t.spells;
         ObjectReadContext& oc = ctx.load.map.objects.objects;
         oc.spells = t.spells;
         oc.rng = &g.rng;
         oc.creatures = t.creatures;
+        oc.tables = &t;
         for (int p = 0; p < kPlayerCount; ++p) oc.playerTownCounts[size_t(p)] = uint8_t(g.players[size_t(p)].townCount);
         oc.townTypes = g.start.townType;
+        oc.setup = g.setupRecord ? &*g.setupRecord : nullptr;
         oc.mapKind = g.mapKind;
         oc.artifacts = t.artifacts;
         oc.start = &g.start;
         g.start.campaign = g.campaign;
         g.start.rus = ctx.rus;
         for (int i = 0; i < game::kHeroCount; ++i) g.start.heroClasses[size_t(i)] = g.heroes[size_t(i)].heroClass;
+        // A hero object's id 167+ writes its setup into these records as setupOrigData and the hero loop left them
+        // (GF-IO-03c). The game fields before the setups (id 156, ObjectReadContext::beforeSetup) are kept by other
+        // models here: not reproduced.
+        oc.heroes = &g.heroes;
         // A grail object writes straight into the grail fields (`grail`); MapObjects::grail keeps what this map's
         // reading wrote, so it starts unset.
         s.grail = Grail{};
@@ -186,6 +219,8 @@ int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t 
     rc.creatures = t.creatures;
     rc.artifactBanned = &m.scenario.artifactBanned;
     rc.randomArtifacts = &g.randomArtifacts;
+    rc.scenario = &m.scenario;
+    rc.tail = ScenarioTail{&g.randomArtifacts, &g.visits};
     rc.mapKind = g.mapKind;
     rc.campaign = g.campaign;
     rc.bigCampaignIndex = g.bigCampaignIndex;
@@ -210,12 +245,36 @@ int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t 
         zc.replaying = ctx.replaying;
         zc.tutorial = g.tutorial;
         zc.messages = ctx.messages;
+        zc.heroTables = &t;
         RandomizeState zs;
         zs.lists = &g.lists;
         zs.players = &g.players;
         zs.records = &g.shroudRecords;
         zs.scenario = &m.scenario;
         if (RandomizeEvents(s, zs, zc) != 0) return Stop(ctx, "randomizeEvents");
+    }
+    // SoD_SP's HiHook on the randomizeEvents call (0x4bfcbe, handler 0x1001acd0), with a map maker's blob held: before
+    // the call NagaBank's bank table is set again from its option (ours reads the option where a bank is set up) and,
+    // with feature 7, wzx_HW's rules start (not modelled); after it the blob's object records (sodsp_records.h) and
+    // its hero level seeds; then the blob is freed.
+    if (mod::SodSpLoaded() && mod::SodSpBlobHeld()) {
+        std::vector<SodSpRecord> records;
+        if (!mod::SodSpMapBlobRecords(records)) return Stop(ctx, "SoD_SP's map maker's blob records");
+        if (!records.empty()) {
+            RandomizeContext zc;
+            zc.objects = rc;
+            zc.spells = t.spells;
+            zc.banks = ctx.banks;
+            RandomizeState zs;
+            zs.lists = &g.lists;
+            zs.scenario = &m.scenario;
+            if (ApplySodSpRecords(records, s, zs, zc) != 0) return Stop(ctx, "SoD_SP's map maker's blob records");
+        }
+        std::vector<uint8_t> seeds;
+        if (!mod::SodSpMapBlobHeroSeeds(seeds, game::kHeroCount)) return Stop(ctx, "SoD_SP's map maker's blob heroes");
+        for (size_t h = 0; h < seeds.size() && h < g.heroes.size(); ++h)
+            if (seeds[h] != 0) g.heroes[h].levelSeed = seeds[h];
+        mod::SodSpDropMapBlob();
     }
 
     // matchUndergroundGates, randomizeHolyGrail.
@@ -284,7 +343,7 @@ int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t 
 
     // processOnMapHeroes, (campaign) placeCrossoverHeroes, createTownHeroes.
     {
-        const game::HeroWorld hw = HeroWorldOf(g, ctx.rus);
+        game::HeroWorld hw = HeroWorldOf(g, ctx.rus);
         HeroPlacement hp;
         hp.level.tables = &t;
         hp.level.constants = ctx.levelConstants;
@@ -296,6 +355,7 @@ int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t 
         hp.level.rng = &g.rng;
         hp.level.lastSeed = g.lastSeed;
         hp.world = &hw;
+        hp.liveWorld = &hw;
         hp.towns = &tw;
         hp.scenario = &m.scenario;
         hp.start = &g.start;
@@ -304,6 +364,7 @@ int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t 
         hp.players = &g.players;
         hp.chosenHeroes = chosen;
         hp.records = &g.showHeroRecords;
+        hp.playRecords = &g.playRecords;
         hp.rus = ctx.rus;
         int r = 0;
         {
@@ -318,6 +379,9 @@ int NewMap(MapFile& f, const std::array<int32_t, kPlayerCount>* chosen, int32_t 
         g.lastSeed = hp.level.lastSeed;
         if (r2 != 0) return Stop(ctx, "createTownHeroes");
     }
+
+    // (the starting bonuses and the crossover artifacts can put a Spyglass on a hero already on the map)
+    const game::HeroLook look(NewMapLook(&t, ctx.levelConstants, tw, &g.playRecords));
 
     // The quests' setDefaultText.
     {

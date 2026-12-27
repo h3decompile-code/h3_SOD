@@ -4,10 +4,17 @@
 
 #include <bitset>
 #include <cstdio>
+#include <cstring>
 #include <string>
+#include <vector>
 
+#include "h3/game/hero_state.h"
 #include "h3/map/h3m_place.h"
+#include "h3/map/h3m_scenario.h"
 #include "h3/map/map_ids.h"
+#include "h3/mod/sodsp_map.h"
+#include "h3/res/loader.h"
+#include "h3/res/lodset.h"
 
 namespace h3::map {
 
@@ -123,7 +130,16 @@ bool InitRandomArtifacts(const RandomObjectsContext& ctx) {
                 if (!c) return false;
                 if (c->objectType != kArtifact || !(c->flags & kEntrance)) continue;
                 const int32_t artifact = c->objectSubtype;  // MOVSX: game+0x4e224 + subtype
-                if (artifact < 0 || artifact >= game::kArtifactCount) return false;
+                if (artifact < 0 || artifact >= game::kArtifactCount) {
+                    constexpr int64_t kGameArtifactUsed = 0x4e224;
+                    if (!ctx.scenario) return false;
+                    bool discard = false;
+                    uint8_t* b = GameTailByte(*ctx.scenario, ctx.tail, kGameArtifactUsed + artifact, &discard);
+                    if (discard) continue;  // the sign vector's allocator byte: read by nothing
+                    if (!b) return false;
+                    *b = 1;
+                    continue;
+                }
                 used[size_t(artifact)] = 1;
             }
     return true;
@@ -189,9 +205,35 @@ std::optional<int32_t> RandomMonster(int32_t minLevel, int32_t maxLevel, const R
     return std::nullopt;  // bitset<145>::test(145) throws std::out_of_range
 }
 
+namespace {
+// ADV-F11a: n bytes (little-endian) at +off of hero record `id` past the 156 records, over the game's tail.
+std::optional<uint32_t> PastHeroField(ScenarioState* scenario, const ScenarioTail& tail, uint32_t id, uint32_t off,
+                                      int n) {
+    if (!scenario) return std::nullopt;
+    constexpr int64_t kGameHeroes = 0x21620;
+    const int64_t at = kGameHeroes + int64_t(id) * int64_t(game::kHeroStateSize) + int64_t(off);
+    uint32_t v = 0;
+    for (int k = 0; k < n; ++k) {
+        const uint8_t* b = GameTailByte(*scenario, tail, at + k);
+        if (!b) return std::nullopt;
+        v |= uint32_t(*b) << (8 * k);
+    }
+    return v;
+}
+}  // namespace
+
 std::optional<int32_t> CellObjectType(const MapCell& c, const MapObjects& s,
-                                      const std::vector<game::HeroState>* heroes) {
+                                      const std::vector<game::HeroState>* heroes, ScenarioState* scenario,
+                                      const ScenarioTail& tail) {
     if (c.objectType == kHero) {
+        if (heroes && c.setup >= heroes->size() && scenario) {  // isVisible +0x06, objectTypeUnder +0x0c
+            const std::optional<uint32_t> visible = PastHeroField(scenario, tail, c.setup, 0x06, 1);
+            if (!visible) return std::nullopt;
+            if (!*visible) return 0;
+            const std::optional<uint32_t> under = PastHeroField(scenario, tail, c.setup, 0x0c, 4);
+            if (!under) return std::nullopt;
+            return int32_t(*under);
+        }
         if (!heroes || c.setup >= heroes->size()) return std::nullopt;
         const game::HeroState& h = (*heroes)[c.setup];
         return h.isVisible ? h.objectTypeUnder : 0;
@@ -205,8 +247,11 @@ std::optional<int32_t> CellObjectType(const MapCell& c, const MapObjects& s,
 }
 
 std::optional<uint32_t> CellObjectData(const MapCell& c, const MapObjects& s,
-                                       const std::vector<game::HeroState>* heroes) {
+                                       const std::vector<game::HeroState>* heroes, ScenarioState* scenario,
+                                       const ScenarioTail& tail) {
     if (c.objectType == kHero) {
+        if (heroes && c.setup >= heroes->size() && scenario)  // objectBelowSetup +0x14
+            return PastHeroField(scenario, tail, c.setup, 0x14, 4);
         if (!heroes || c.setup >= heroes->size()) return std::nullopt;
         return (*heroes)[c.setup].objectBelowSetup;
     }
@@ -228,7 +273,8 @@ const ObjectTemplate* FindObjectType(const ObjectLibrary& library, int32_t type,
 }
 
 int RefreshMapItemAppearance(MapCell& c, MapObjects& s, const RandomObjectsContext& ctx) {
-    const int32_t index = int16_t(c.drawnObject);  // MOVSX
+    // MOVSX; SoD_SP's direct write 0x4c9662 makes it MOVZX.
+    const int32_t index = mod::SodSpLoaded() ? int32_t(uint16_t(c.drawnObject)) : int32_t(int16_t(c.drawnObject));
     if (index < 0 || size_t(index) >= s.objects.size()) return kNotReproduced;
     MapObject& o = s.objects[size_t(index)];
     if (o.templateIndex >= s.templates.size()) return kNotReproduced;
@@ -237,7 +283,7 @@ int RefreshMapItemAppearance(MapCell& c, MapObjects& s, const RandomObjectsConte
         s.templates.push_back(copy);
     }
     if (!(c.flags & kEntrance)) return kNotReproduced;  // the name is copied from an uninitialized buffer
-    const std::optional<int32_t> type = CellObjectType(c, s, ctx.heroes);
+    const std::optional<int32_t> type = CellObjectType(c, s, ctx.heroes, ctx.scenario, ctx.tail);
     if (!type) return kNotReproduced;
     int32_t newType = *type;
     const int32_t subtype = c.objectSubtype;  // MOVSX
@@ -245,7 +291,27 @@ int RefreshMapItemAppearance(MapCell& c, MapObjects& s, const RandomObjectsConte
     switch (*type) {
     case kArtifact: {
         char buf[100];
-        std::snprintf(buf, sizeof buf, "ava%04d.def", subtype);
+        int32_t number = subtype;
+        if (mod::SodSpLoaded() && mod::SodSpRelicFlag()) {
+            // SoD_SP's LoHook 0x4c9700 (handler 0x100100b0) after a relic roll above 127: the flag cleared, the id
+            // + 1, and from that id's "ava%04d.msk" (PointToSpriteResource, no default.msk) 2 bytes skipped, then 6
+            // into the new template's colors (+0x14) and 6 into its shadow (+0x24), their low 48 bits.
+            mod::SodSpRelicFlag() = false;
+            ++number;
+            if (!ctx.resources || !ctx.resources->lods) return kNotReproduced;
+            char msk[32];
+            std::snprintf(msk, sizeof msk, "ava%04d.msk", number);
+            int entry = -1;
+            const int lod = ctx.resources->lods->Find(ctx.resources->mode, res::LodList::Sprites, msk, &entry);
+            if (lod >= 0) {
+                std::vector<uint8_t> m;
+                if (!ctx.resources->lods->Lod(lod).ReadStream(entry, kMaskBytes, m)) return kNotReproduced;
+                ObjectTemplate& nt = s.templates.back();
+                std::memcpy(&nt.colors, &m[2], 6);
+                std::memcpy(&nt.shadow, &m[8], 6);
+            }
+        }
+        std::snprintf(buf, sizeof buf, "ava%04d.def", number);
         name = buf;
         break;
     }
@@ -262,7 +328,7 @@ int RefreshMapItemAppearance(MapCell& c, MapObjects& s, const RandomObjectsConte
     }
     case kRandomTown:
     case kTown: {
-        const std::optional<uint32_t> town = CellObjectData(c, s, ctx.heroes);
+        const std::optional<uint32_t> town = CellObjectData(c, s, ctx.heroes, ctx.scenario, ctx.tail);
         // −1: a NULL town; another index outside the vector reads past it.
         if (!town || !ctx.towns || int32_t(*town) < 0 || size_t(int32_t(*town)) >= ctx.towns->size())
             return kNotReproduced;
@@ -333,7 +399,11 @@ int ProcessRandomObjects(MapObjects& s, const RandomObjectsContext& ctx) {
                 case Raw(O::RandomTreasureArt): artifact(kArtClassTreasure); break;
                 case Raw(O::RandomMinorArt): artifact(kArtClassMinor); break;
                 case Raw(O::RandomMajorArt): artifact(kArtClassMajor); break;
-                case Raw(O::RandomRelicArt): artifact(kArtClassRelic); break;
+                case Raw(O::RandomRelicArt):
+                    artifact(kArtClassRelic);
+                    // SoD_SP's HiHook 0x4c9c07 on this getRandomArtifactId(0x10) call.
+                    if (mod::SodSpLoaded() && subtype && *subtype > 0x7f) mod::SodSpRelicFlag() = true;
+                    break;
                 case Raw(O::RandomMonster): monster(0, 6); break;  // creature levels 0..6
                 case Raw(O::RandomMonsterL1): monster(0, 0); break;
                 case Raw(O::RandomMonsterL2): monster(1, 1); break;

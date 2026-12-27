@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "h3/mod/options.h"
+#include "h3/town/hd_qam.h"
 #include "h3/ui/screens/hero_screen.h"
 #include "h3/ui/screens/town_screen.h"
 
@@ -39,18 +41,19 @@ void SliderCallback(int state, Window* parent) {
 std::string Num(int v) { return std::to_string(v); }
 }  // namespace
 
+// TRecruitWindow::TRecruitWindow GOG 0x54e850
 RecruitWindow::RecruitWindow(ScreenWorld& w, int x0, int y0, int altResource, RecruitManager& m)
     : Window(*w.ui, x0, y0, 0x1e5, 0x18b, 0x12), info(m) {
     Ui& u = *w.ui;
     const int alt = altResource != -1 ? 0 : 0x18;
     const int frameColor = (*u.systemPalette)[31];
     auto text = [&](int x, int y, int wd, int h, const char* t, const char* font, int color, int id, uint32_t justify) {
-        Own(std::make_unique<TextWidget>(u, x, y, wd, h, t, font, color, id, justify, 0, 8));
+        Own(std::make_unique<TextWidget>(u, x, y, wd, h, t, font, color, id, justify, 0, kTextKind));
     };
     auto icon = [&](int x, int y, int id) {
         Own(std::make_unique<IconWidget>(u, x, y, 0x20, 0x20, id, "resource.def", 6, 0, false, 0, 0x10));
     };
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, 0x1e5, 0x18b, 0, "TPrcrt.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, 0x1e5, 0x18b, 0, "TPrcrt.pcx", kPictureBorder));
     Own(std::make_unique<ColoredBorderFrame>(u, 0x40, 0xde, 0x63, 0x4c, 0x227, frameColor, 0x400));
     Own(std::make_unique<ColoredBorderFrame>(u, 0x142, 0xde, 0x63, 0x4c, 0x228, frameColor, 0x400));
     Own(std::make_unique<ColoredBorderFrame>(u, 0xac, 0xde, 0x43, 0x2a, 0x229, frameColor, 0x400));
@@ -73,14 +76,14 @@ RecruitWindow::RecruitWindow(ScreenWorld& w, int x0, int y0, int altResource, Re
     icon(0x17c, 0xf3, kTotalResourceIcon);
     text(alt + 0x144, 0x117, 0x30, 0x11, "", "smalfont.fnt", 1, kTotalGold, 5);
     text(0x174, 0x117, 0x30, 0x11, "", "smalfont.fnt", 1, kTotalResource, 5);
-    Own(std::make_unique<BitmapBorder>(u, 8, 0x172, 0x1d4, 0x12, kStatusBorder, "StatBar.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 8, 0x172, 0x1d4, 0x12, kStatusBorder, "StatBar.pcx", kPictureBorder));
     text(8, 0x172, 0x1d4, 0x12, nullptr, "smalfont.fnt", 1, kStatusText, 1);
-    Own(std::make_unique<BitmapBorder>(u, 0x85, 0x138, 0x42, 0x22, -1, "Box64x32.pcx", 0x800));
-    maximumButton = Own(std::make_unique<Button>(u, 0x86, 0x139, 0x40, 0x20, kMaximum, "ircbtns.def", 0, 1, false, 0x32, 2));
-    Own(std::make_unique<BitmapBorder>(u, 0xd3, 0x138, 0x42, 0x22, -1, "Box64x32.pcx", 0x800));
-    acceptButton = Own(std::make_unique<Button>(u, 0xd4, 0x139, 0x40, 0x20, kAccept, "iBY6432.def", 0, 1, false, 0x1c, 2));
-    Own(std::make_unique<BitmapBorder>(u, 0x121, 0x138, 0x42, 0x22, -1, "Box64x32.pcx", 0x800));
-    Own(std::make_unique<Button>(u, 0x122, 0x139, 0x40, 0x20, kCancel, "iCN6432.def", 0, 1, false, 1, 2));
+    Own(std::make_unique<BitmapBorder>(u, 0x85, 0x138, 0x42, 0x22, -1, "Box64x32.pcx", kPictureBorder));
+    maximumButton = Own(std::make_unique<Button>(u, 0x86, 0x139, 0x40, 0x20, kMaximum, "ircbtns.def", 0, 1, false, 0x32, kButtonStyle));
+    Own(std::make_unique<BitmapBorder>(u, 0xd3, 0x138, 0x42, 0x22, -1, "Box64x32.pcx", kPictureBorder));
+    acceptButton = Own(std::make_unique<Button>(u, 0xd4, 0x139, 0x40, 0x20, kAccept, "iBY6432.def", 0, 1, false, 0x1c, kButtonStyle));
+    Own(std::make_unique<BitmapBorder>(u, 0x121, 0x138, 0x42, 0x22, -1, "Box64x32.pcx", kPictureBorder));
+    Own(std::make_unique<Button>(u, 0x122, 0x139, 0x40, 0x20, kCancel, "iCN6432.def", 0, 1, false, 1, kButtonStyle));
     const auto& types = m.u.monTypes;
     if (types[3] != -1) {
         AddCreatureWidgets(w, 0x1c, 0x41, types[0], 0);
@@ -98,11 +101,13 @@ RecruitWindow::RecruitWindow(ScreenWorld& w, int x0, int y0, int altResource, Re
         AddCreatureWidgets(w, 0xc1, 0x41, types[0], 0);
     }
     for (Widget* wd : widgets) AddWidget(wd, -1);
+    // HD+ (HiHook on this constructor, 0x0109db20): no number typed when it is not the turn of the player here.
+    if (mod::Current().hd.plus && w.localPlayer != w.currentPlayer) GetWidget(kQuantity)->Enable(false);
 }
 
 void RecruitWindow::AddCreatureWidgets(ScreenWorld& w, int x0, int y0, int creature, int slot) {
     Ui& u = *w.ui;
-    Own(std::make_unique<BitmapBorder>(u, x0, y0, 100, 130, slot + 0x21e, kCreatureBackgrounds[Alignment(w, creature) + 1], 0x800));
+    Own(std::make_unique<BitmapBorder>(u, x0, y0, 100, 130, slot + 0x21e, kCreatureBackgrounds[Alignment(w, creature) + 1], kPictureBorder));
     creatures[size_t(slot)] = Own(std::make_unique<IconWidget>(u, x0, y0, 100, 130, slot + 0x216,
                                                                (*w.heroTables->creatures)[size_t(creature)].defName.c_str(), 0,
                                                                2, false, 0, IconWidget::kCreature));
@@ -126,9 +131,16 @@ void RecruitManager::Update(bool newMonster, int slot) {
     };
     setText(RecruitWindow::kTitle, world.G(std::string(world.General(kTextTitle)) + " " + ArmyName(world, u.monsterType, 2)));
     setText(RecruitWindow::kAvailable, world.G(Num(*u.numAvail - before)));
-    w.acceptButton->Enable(u.numberToBuy != 0 && u.maxAvail > 0 && !u.viewOnly);
-    w.maximumButton->Enable(u.maxAvail > 0 && !u.viewOnly);
-    w.quantitySlider->Enable(u.maxAvail > 0 && !u.viewOnly);
+    // TH-F12 (asm GOG 0x5504f7): another machine's turn in a network game disables the three controls.
+    if (world.remoteOn && !world.LocalHuman(world.currentPlayer)) {
+        w.acceptButton->Enable(false);
+        w.maximumButton->Enable(false);
+        w.quantitySlider->Enable(false);
+    } else {
+        w.acceptButton->Enable(u.numberToBuy != 0 && u.maxAvail > 0 && !u.viewOnly);
+        w.maximumButton->Enable(u.maxAvail > 0 && !u.viewOnly);
+        w.quantitySlider->Enable(u.maxAvail > 0 && !u.viewOnly);
+    }
     if (newMonster) {
         w.quantitySlider->SetResolution(u.maxAvail + 1);
         w.quantitySlider->SetState(u.numberToBuy);
@@ -143,7 +155,7 @@ void RecruitManager::Update(bool newMonster, int slot) {
     w.BroadcastMessage(kMsgWidget, kCmdSetColor, u.selected + RecruitWindow::kCreature0, (*world.ui->systemPalette)[36]);
 }
 
-int RecruitManager::Open() {
+int RecruitManager::OpenOriginal() {
     // A creature type past the table (a hacked dwelling, garrison or portal): TRecruitWindow's addCreatureWidgets reads
     // akCreatureTypeTraits[type] unchecked (its town and DEF name: the exe's data around the table; row -2's DEF name
     // pointer is 0x2a, the original faults there). Not reproduced. UI round 21: the one row outside 0..150 whose town
@@ -156,18 +168,12 @@ int RecruitManager::Open() {
             world.Refuse(__LINE__);
             return -1;
         }
-    // g_recruitSavedMenu := g_currMenu, kbChangeMenu(g_dfltMenu) GOG 0x4f8180 (the window's menu bar).
-    {
-        UiHost& host = *world.ui->host;
-        const MenuBarState* menus = host.MenuBar();
-        savedMenu = menus ? menus->currMenu : 0;
-        host.KbChangeMenu(menus ? menus->defaultMenu : 0);
-    }
     window = std::make_unique<RecruitWindow>(world, 143, 16, u.altResource, *this);
     RecruitWindow& w = *window;
     u.numberToBuy = 0;
     u.totalGold = 0;
     u.totalResources = 0;
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
     w.BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, world.localPlayer);
     auto setText = [&](int id, const std::string& t) {
         Message m;
@@ -202,7 +208,21 @@ int RecruitManager::Open() {
         w.acceptButton->Enable(false);
         w.maximumButton->Enable(false);
     }
+    // g_recruitSavedMenu := g_currMenu, kbChangeMenu(g_dfltMenu) GOG 0x4f8180 (the window's menu bar): after the window
+    // is added and its buttons set (asm GOG 0x550234..0x550244; TH-T6).
+    {
+        UiHost& host = *world.ui->host;
+        const MenuBarState* menus = host.MenuBar();
+        savedMenu = menus ? menus->currMenu : 0;
+        host.KbChangeMenu(menus ? menus->defaultMenu : 0);
+    }
     status = 1;
+    // A network game whose current player is not a local human (another machine's turn): the purchase buttons
+    // disabled (GOG 0x550282..0x5502b9).
+    if (world.remoteOn && !world.LocalHuman(world.currentPlayer)) {
+        w.acceptButton->Enable(false);
+        w.maximumButton->Enable(false);
+    }
     return 0;
 }
 
@@ -249,10 +269,19 @@ int RecruitManager::Finish(Message& msg) {
     return kForward;
 }
 
-int RecruitManager::Main(Message& msg) {
+int RecruitManager::MainOriginal(Message& msg) {
     RecruitWindow& w = *window;
     Ui& ui = *world.ui;
-    if (world.host->TurnExpired()) {
+    // The turn timer, then in a network game the session's messages (TH-F11, asm GOG 0x5509ce..0x5509f0):
+    // checkHandleNet(1, &received) on g_dPlay->getNetMsgHandler(); a received message with getAbortPopupMsg() set ends
+    // the dialog like the timeout.
+    bool abortDialog = world.host->TurnExpired();
+    if (!abortDialog && world.remoteOn && world.netPump) {
+        uint8_t received = 0;
+        world.netPump->CheckHandleNet(1, &received);
+        if (received && world.netPump->AbortPopupMsg()) abortDialog = true;
+    }
+    if (abortDialog) {
         ui.wm->dialogReturn = 0x7800;
         msg.id = kMsgExecutiveId;
         msg.codeX = kExecReturnResult;
@@ -266,6 +295,7 @@ int RecruitManager::Main(Message& msg) {
             IconWidget* c = w.creatures[size_t(slot)];
             if (!c) continue;
             const int type = u.monTypes[size_t(slot)];
+            // Inlined here: IsSiegeWeapon GOG 0x47b180 (catapult to ammo cart)
             if (type >= kFirstSiegeEngine && type <= kLastSiegeEngine)
                 c->NextRandomSiegeEngineFrame(*ui.rng);
             else
@@ -320,6 +350,7 @@ int RecruitManager::Main(Message& msg) {
                 const game::CreatureInfo& c = (*world.heroTables->creatures)[size_t(u.monsterType)];
                 const bool siege = (c.flags & kSiegeWeapon) != 0;
                 const bool joins = siege || town::CanJoin(u.army, u.monsterType);
+                // Inlined here: hero::getNumberInBackpack GOG 0x4d90c0 (with 1: the signed count byte, int8_t(backpackCount)).
                 const bool fullPack = siege && u.hero >= 0 &&
                                       int8_t(world.game->heroes[size_t(u.hero)].backpackCount) + u.numberToBuy > game::kBackpackSize;
                 const int bought = u.numberToBuy;
@@ -335,6 +366,7 @@ int RecruitManager::Main(Message& msg) {
                     else if (!joins && u.armyIsTownGarrison)
                         a.text = world.General(kTextGarrisonFull);
                     else
+                        // Inlined here: formatString GOG 0x50c600 (Format1's snprintf)
                         a.text = Format1(world.General(kTextProvisionsFormat), ArmyName(world, u.monsterType, bought));
                     world.host->NormalDialog(a);
                     break;
@@ -343,6 +375,7 @@ int RecruitManager::Main(Message& msg) {
                 w.acceptButton->Enable(false);
                 if (*r == town::AcceptResult::Closed) return Finish(msg);
                 Update(true, u.selected);
+                // host: AdvBottomView - advManager::updBottomView GOG 0x415de0 (1, 1, 1)
                 world.host->AdvBottomView();
                 w.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
             } else if (id == RecruitWindow::kCancel) {
@@ -376,6 +409,7 @@ int RunTownRecruit(ScreenWorld& world, const town::RecruitWorld& rw, int townInd
         return -1;
     }
     world.ui->timers[0] = world.ui->Time() + 100;
+    // Inlined here: GameTime::get GOG 0x4f82e0 (ui->Time())
     return RunRecruit(world, *u, rw);
 }
 
@@ -399,24 +433,28 @@ void QuickViewRecruit(ScreenWorld& w, int creature, int count) {
             break;
         }
     // The window is never freed by the original (doQuickView leaves it to the caller, who drops the pointer).
-    Window window(u, 356, 16, 160, 320, 0x12);
+    // HD_SOD's patches 0x551c32 / 0x551c34 put it lower and more to the left, at every size.
+    const bool moved = u.hd != nullptr;
+    constexpr int kHdX = 336, kHdY = 96;
+    Window window(u, moved ? kHdX : 356, moved ? kHdY : 16, 160, 320, 0x12);
     std::vector<std::unique_ptr<Widget>> own;
     auto add = [&](std::unique_ptr<Widget> wd) {
         window.AddWidget(wd.get(), -1);
         own.push_back(std::move(wd));
     };
-    add(std::make_unique<BitmapBorder>(u, 0, 0, 161, 324, 0, "crtoinfo.pcx", 0x800));
+    add(std::make_unique<BitmapBorder>(u, 0, 0, 161, 324, 0, "crtoinfo.pcx", kPictureBorder));
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (the screen world's localPlayer)
     window.BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, w.localPlayer);
-    add(std::make_unique<TextWidget>(u, 0, 20, 161, 20, ArmyName(w, creature, 2), "smalfont.fnt", 1, 0x222, 5, 0, 8));
-    add(std::make_unique<BitmapBorder>(u, 30, 44, 100, 130, 0x21e, kCreatureBackgrounds[Alignment(w, creature) + 1], 0x800));
+    add(std::make_unique<TextWidget>(u, 0, 20, 161, 20, ArmyName(w, creature, 2), "smalfont.fnt", 1, 0x222, 5, 0, kTextKind));
+    add(std::make_unique<BitmapBorder>(u, 30, 44, 100, 130, 0x21e, kCreatureBackgrounds[Alignment(w, creature) + 1], kPictureBorder));
     add(std::make_unique<IconWidget>(u, 30, 44, 100, 130, 0x216, c.defName.c_str(), 0, 2, false, 0, IconWidget::kCreature));
     const std::string available = w.G(std::string(w.General(kTextCreaturesAvailable)) + " " + Num(count));
-    add(std::make_unique<TextWidget>(u, 30, 182, 100, 17, available.c_str(), "smalfont.fnt", 1, 0x209, 5, 0, 8));
-    add(std::make_unique<TextWidget>(u, 32, 218, 96, 19, w.General(kTextCostPerTroop), "smalfont.fnt", 1, 0x1f4, 5, 0, 8));
+    add(std::make_unique<TextWidget>(u, 30, 182, 100, 17, available.c_str(), "smalfont.fnt", 1, 0x209, 5, 0, kTextKind));
+    add(std::make_unique<TextWidget>(u, 32, 218, 96, 19, w.General(kTextCostPerTroop), "smalfont.fnt", 1, 0x1f4, 5, 0, kTextKind));
     add(std::make_unique<IconWidget>(u, resourceX + 40, 238, 32, 32, 0x1f8, "resource.def", 6, 0, false, 0, 0x10));
     add(std::make_unique<IconWidget>(u, 90, 238, 32, 32, 0x1fc, "resource.def", 6, 0, false, 0, 0x10));
-    add(std::make_unique<TextWidget>(u, resourceX + 40, 273, 32, 17, "", "smalfont.fnt", 1, 0x200, 1, 0, 8));
-    add(std::make_unique<TextWidget>(u, 90, 273, 32, 17, "", "smalfont.fnt", 1, 0x204, 1, 0, 8));
+    add(std::make_unique<TextWidget>(u, resourceX + 40, 273, 32, 17, "", "smalfont.fnt", 1, 0x200, 1, 0, kTextKind));
+    add(std::make_unique<TextWidget>(u, 90, 273, 32, 17, "", "smalfont.fnt", 1, 0x204, 1, 0, kTextKind));
     auto setText = [&](int id, const std::string& t) {
         Message m;
         m.id = kMsgWidget;
@@ -436,5 +474,62 @@ void QuickViewRecruit(ScreenWorld& w, int creature, int count) {
     u.wm->DoQuickView(&window);
 }
 
+
+// --- Block B5: HD's UI.RecruitDlg.AutoSet (HD.SoD's HiHooks 0x5502a0 -> 0x01038d30, 0x550d40 -> 0x01038b20) ---
+
+// FUN_01038a00(manager, n): the amount set to n within 0..maxAvail, the slider and the accept button follow,
+// recruitUnit::update(0, -1) and the window drawn.
+void RecruitManager::HdSetAmount(int n) {
+    RecruitWindow& w = *window;
+    u.numberToBuy = town::hdqam::RecruitClamp(n, u.maxAvail);
+    w.quantitySlider->SetState(u.numberToBuy);
+    w.acceptButton->Enable(u.numberToBuy != 0);
+    Update(false, -1);
+    w.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+}
+
+// FUN_01038d30: the original open, then recruitUnit::main with the Max button's release (through HD's main hook:
+// the amount ends at 1 when the stock is all the player can buy, else at that), then the amount set to 1 (or, with
+// UI.RecruitDlg.AutoSet.Max, to all).
+int RecruitManager::Open() {
+    const int r = OpenOriginal();
+    if (!mod::Current().hd.recruitAutoSet || !window) return r;
+    Message m;
+    m.id = kMsgWidget;
+    m.codeX = kEvDeselect;
+    m.codeY = RecruitWindow::kMaximum;
+    Main(m);
+    HdSetAmount(mod::Current().hd.recruitAutoSetMax ? u.maxAvail : 1);
+    return r;
+}
+
+// FUN_01038b20: Max toggles between all and one (its right click does nothing); a click on another creature keeps
+// the amount (at least 1). When the dialog ends with a town screen open, the town window is redrawn
+// with the creature panel's numbers refreshed (0x0100c6d0).
+int RecruitManager::Main(Message& msg) {
+    if (!mod::Current().hd.recruitAutoSet) return MainOriginal(msg);
+    const bool right = (msg.qualifier & kModRight) != 0;
+    if (msg.id == kMsgWidget && msg.codeX == kEvDeselect && msg.codeY == RecruitWindow::kMaximum) {
+        if (!right) {
+            const int keep = town::hdqam::RecruitMaxToggle(u.numberToBuy, u.maxAvail);
+            MainOriginal(msg);
+            HdSetAmount(keep);
+        }
+        return kConsume;
+    }
+    if (msg.id == kMsgWidget && msg.codeX == kEvSelect && msg.codeY >= RecruitWindow::kCreature0 &&
+        msg.codeY < RecruitWindow::kCreature0 + 4 && !right && u.selected != msg.codeY - RecruitWindow::kCreature0) {
+        const int keep = town::hdqam::RecruitKeepOnSwitch(u.numberToBuy);
+        const int r = MainOriginal(msg);
+        HdSetAmount(keep);
+        return r;
+    }
+    const int r = MainOriginal(msg);
+    if (r == kForward && world.townManager && world.townManager->townWindow) {
+        world.townManager->HdRefreshAvailable();
+        world.townManager->townWindow->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+    }
+    return r;
+}
 
 }  // namespace h3::ui::screens

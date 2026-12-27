@@ -51,6 +51,26 @@ class CombatInitMessage;  // net_combat.h
 
 namespace h3::adv {
 
+// An observer of every battle on the adventure map (doCombat), at its start and its end. Not part of the game: h3_game
+// sets it while a recording is watched (app/replay/watcher.cpp); a computer's battles are told nowhere else.
+struct BattleSeen {
+    int32_t leftHero = -1, rightPlayer = -1, rightHero = -1, rightTown = -1;
+    const combat::AiArmy* rightArmy = nullptr;
+    bool over = false;
+    int32_t winner = 0;  // over: 0 the left side
+};
+using BattleObserver = void (*)(const BattleSeen& b);
+extern BattleObserver g_battleObserver;
+
+// The same of every visit (dispatchEvent), at its start, once the hero has walked to it.
+struct VisitSeen {
+    int32_t hero = -1, type = 0, subtype = 0;
+    uint32_t point = 0;
+    std::string name;  // the object's, as the visit's own texts call it
+};
+using VisitObserver = void (*)(const VisitSeen& v);
+extern VisitObserver g_visitObserver;
+
 struct AiArtifactWorld;  // ai_artifact.h
 
 // The adventure map's object types (NewmapCell +0x1e) the dispatch distinguishes (content::ObjectType as raw ints).
@@ -169,7 +189,7 @@ public:
     enum class MarketKind { TradingPost, FreelancersGuild, BlackMarket };
     virtual int Market(MarketKind kind, int32_t hero, int32_t blackMarket) = 0;
     // advManager::heroSwap(left, right) 0x4aadf0 (ENG 0x4aaa60): the meeting's window (swapManager through
-    // executive::doDialog), then redrawAdvScreen. The network trade request (g_remoteOn) is not modelled.
+    // executive::doDialog), then redrawAdvScreen. The network trade request before it is TradeRequest's (the visit's).
     virtual int HeroSwap(int32_t left, int32_t right) = 0;
     // TThievesGuildWindow(numGuilds) 0x5c8190 run modally and deleted (the Den of Thieves: 99), then
     // redrawAdvScreen.
@@ -191,21 +211,43 @@ public:
     }
     // THillFortWindow 0x4e75f0 (ENG 0x4e76b0) centred and run modally (doModal 0x4e7e90): the upgrades of hero's
     // army (getCurrHero) paid by g_currentPlayer.
+    // The window's widgets are built by the UI layer's override (ui::screens::HillFortWindow):
+    // ui only: bitmapBorder GOG 0x4502d0, textWidget GOG 0x5bc280, bitmapBackedTextWidget GOG 0x5bc760
+    // ui only: button GOG 0x455ef0, iconWidget GOG 0x4ea720 (this interface has no window of its own)
+    // ui only: game::getLocalPlayerGamePos GOG 0x4cea20 (setPlayerPaletteColors' player)
     virtual int HillFort(int32_t hero) { (void)hero; return -1; }
     // type_university_window(hero, university, 0) 0x5ef500 (ENG 0x5ef8d0) centred and run modally (doModal
     // 0x5f0a20): the skills of the game's university `university`, bought by the hero's owner.
-    virtual int University(int32_t hero, int32_t university) { (void)hero, (void)university; return -1; }
-    // viewPuzzle's window: TPuzzleWindow(puzzle) 0x52c1e0 (ENG 0x52c6c0) with updatePuzzle(1), with obelisks on the
-    // map the board under it and updatePuzzle(0), then doModal; removed: g_puzzlePiecesRemoved as setupPuzzlePieces
-    // left it.
-    virtual int Puzzle(int32_t puzzle, uint64_t removed, bool obelisks) {
-        (void)puzzle, (void)removed, (void)obelisks;
+    // The window is built by the UI layer's override (ui::screens::UniversityWindow):
+    // ui only: CAdvPopup GOG 0x41b040, bitmapBorder GOG 0x4502d0, setPlayerPaletteColors GOG 0x450520
+    // ui only: type_func_button GOG 0x456d30, iconWidget GOG 0x4ea720, setIconFrame GOG 0x4eaff0
+    // ui only: textWidget GOG 0x5bc280
+    // ui only: game::getLocalPlayerGamePos GOG 0x4cea20 (setPlayerPaletteColors' player)
+    virtual int University(int32_t hero, int32_t university) {
+        // not reproduced: memError GOG 0x4f42c0 (only when operator new returns NULL; an allocation failure throws).
+        (void)hero, (void)university;
+        return -1;
+    }
+    // viewPuzzle's window: TPuzzleWindow(puzzle) 0x52c1e0 (ENG 0x52c6c0), then `opened` (viewPuzzle's
+    // loadPlaySample), updatePuzzle(1), with obelisks on the map `board` (game::getPuzzleOrigin: its random draws and
+    // the packed origin of the board drawn under the pieces) and updatePuzzle(0), then doModal; removed:
+    // g_puzzlePiecesRemoved as setupPuzzlePieces left it. Each callback runs once, in that order.
+    // The window is built by the UI layer's override (ui::screens::PuzzleWindow):
+    // ui only: CAdvPopup GOG 0x41b040, bitmapBorder GOG 0x4502d0, setPlayerPaletteColors GOG 0x450520
+    // ui only: button GOG 0x455ef0, TResourceDisplay GOG 0x558ba0, textWidget GOG 0x5bc280
+    // ui only: game::getLocalPlayerGamePos GOG 0x4cea20 (setPlayerPaletteColors' player)
+    virtual int Puzzle(int32_t puzzle, uint64_t removed, bool obelisks, const std::function<void()>& opened,
+                       const std::function<uint32_t()>& board) {
+        (void)puzzle, (void)removed, (void)obelisks, (void)opened, (void)board;
         return -1;
     }
     // type_sacrifice_window(hero, player) 0x55fdd0 (ENG 0x560060) centred and run modally (doModal 0x5653b0): the
     // hero's artifacts and creatures sacrificed for experience; giveExperience is the sacrifice's
     // hero::giveExperience(amount, 1, 1) of the hero (false: not reproduced).
+    // The window is built by the UI layer's override (ui::screens::SacrificeWindow):
+    // ui only: CAdvPopup GOG 0x41b040, type_func_button GOG 0x456d30, textWidget GOG 0x5bc280
     virtual int Sacrifice(int32_t hero, int32_t player, const std::function<bool(int32_t amount)>& giveExperience) {
+        // not reproduced: memError GOG 0x4f42c0 (only when operator new returns NULL; an allocation failure throws).
         (void)hero, (void)player, (void)giveExperience;
         return -1;
     }
@@ -222,6 +264,38 @@ int32_t LikeModifier(const game::HeroState& h, int32_t creature, const game::Her
 // advManager::getForceModifier GOG 0x4a76c0 (the strength ratio of the hero's army to the monsters): 11 from 7 on,
 // _ftol(ratio·2 − 2) from 1 on, −1 above 0.5, −2 above 0.333, else −3 (NaN: −3).
 int32_t ForceModifier(float ratio);
+// The stacks combatMonsterEvent would put a cell's guards in (SoD_SP's windows, FUN_1003a0a0): `number` of `type`, with
+// `groups2` stacks of `number2` of `type2` (-1: none), against the hero's army (nullptr: no strength). The game's
+// generator is not moved. nullopt: not reproduced (a creature past the table, more than seven stacks).
+std::optional<map::Army> PredictedMonsters(const map::NewMapGame& g, const game::HeroTables& tables, const game::HeroState* hero,
+                                           int32_t x, int32_t y, int32_t z, int32_t type, int32_t number, int32_t type2 = -1,
+                                           int32_t number2 = 0, int32_t groups2 = 0);
+
+// Block B0 part 2: HD.UI.AdvMgr.SkipMapMsgs (Options::Hd::skipMapMessages; re/notes/hd_mod.md "Block B0"). HD.TE's
+// status line that replaces a visit's message box: FUN_010b1fe0(text, type, value, 7000) - advManager +0x398 = 6
+// (BOTTOM_VIEW_RESMSG), +0x39c = now + 7000 ms, +0x3a0 = type, +0x3a4 = value, +0x3a8 = text, updBottomView(1, 1, 1) -
+// with HD's two type_dialog_icon records (HD_SOD 0x01119d54, 0x01119d4c) the bottom view's constructor hook draws
+// (types outside 0..6; ui/advmap/adv_window.cpp HdStatusLayout).
+struct HdStatusIcon {
+    // The record after FUN_010b1520's reset (resource, qualifier, frame -1, empty strings) and type_dialog_icon::set
+    // (resource, qualifier) when set is true; the HD handler's direct writes on top (frame, sprite, caption) when their
+    // flags are set.
+    bool set = false;
+    int32_t resource = -1, qualifier = -1;
+    bool frameSet = false, spriteSet = false, captionSet = false;
+    int32_t frame = -1;
+    std::string sprite, caption;
+};
+struct HdStatusMessage {
+    std::string text;
+    int32_t type = -1, value = 0;
+    HdStatusIcon icons[2];  // 0x01119d54 (the first icon of the box), 0x01119d4c (the second)
+};
+// The recorded HD status line (VisitWorld::dialogs): args {kHdStatusRecord, type, value, icon 0 resource, qualifier,
+// icon 1 resource, qualifier, icon 0's frame written by HD (kHdNoFrame: none)}; text: the line, '\x01', icon 0's
+// sprite written by HD, '\x01', its caption written by HD.
+constexpr int32_t kHdStatusRecord = -140, kHdNoFrame = -1000;
+game::EndGameDialog HdStatusRecord(const HdStatusMessage& m);
 
 struct VisitWorld {
     map::NewMapGame* game = nullptr;
@@ -243,6 +317,9 @@ struct VisitWorld {
     // advManager::bvResMsg(text, resource, amount) 0x416060 shown on the screen (h3_game); the visits record it in
     // `dialogs` either way.
     std::function<void(const std::string& text, int32_t resource, int32_t amount)> bottomViewMessage;
+    // Options::Hd::skipMapMessages: HD's status line instead of a message box (h3_game; the visits record it in
+    // `dialogs` either way). The host also calls mouseManager::showPointer(1) as HD's handler does.
+    std::function<void(const HdStatusMessage&)> hdStatus;
     // A human's visit before its question: advManager::overrideBottomView(BOTTOM_VIEW_DEFAULT, -1) 0x415d60 and
     // updBottomView(0, 1, 1) 0x415de0 - the bottom view back to the hero (h3_game; the screen is not modelled here).
     std::function<void()> bottomViewDefault;
@@ -255,8 +332,18 @@ struct VisitWorld {
     // visiting hero's, *rightArmy and a defending hero's) and returns the winner (0 the visiting hero's side, 1 the
     // other, -1 none) with the creatures necromancy raised for the winner; nullopt: not reproduced. Unset: refused (or
     // humanQuickCombat stands in).
+    // The army on the map *rightArmy copies (an object's guards, a town's garrison). The original's battle holds that
+    // army itself (combatManager::m_armyGroups[1]): doVictory's updateArmyGroup changes it before the results window.
+    struct ArmyPlace {
+        int32_t* types = nullptr;  // game::kArmySlotCount of each; null: none (a hero's army, monsters met on the map)
+        int32_t* counts = nullptr;
+        void Put(const combat::AiArmy& a) const {
+            for (int k = 0; types && k < game::kArmySlotCount; ++k) types[k] = a.types[size_t(k)], counts[k] = a.counts[size_t(k)];
+        }
+    };
     struct HumanBattle {
         int32_t leftHero = -1, rightPlayer = -1, rightTown = -1, rightHero = -1;
+        ArmyPlace rightPlace;
         combat::AiArmy* rightArmy = nullptr;
         uint32_t point = 0;
         int32_t seed = 0;
@@ -275,6 +362,40 @@ struct VisitWorld {
         bool retreated = false, surrendered = false;
     };
     std::function<std::optional<HumanBattleResult>(const HumanBattle&)> humanCombat;
+    // doCombat's mouse before a battle with a human side (GOG 0x4ad470: setPointer(2, DEFAULT_SET), showPointer(1)),
+    // the host's (null: none).
+    std::function<void()> combatPointer;
+    // doCombat's setPointer(0, ADVENTURE_SET) and showPointer(1) right after the battle's callManager (not for a
+    // remote battle's result), the host's (null: none; ADV-F44).
+    std::function<void()> combatAdventurePointer;
+    // doCombat's end of a battle with a human side, the host's (null: none). combatEnd before its mobilizeCurrHero:
+    // a computer's turn shows the computer screen outside a network game (game::showComputerScreen GOG 0x4ca5b0) and
+    // setNoDialogMenus(0), a human's setNoDialogMenus(1) (turnOnAIMusic's draw is the visit's). combatShowPointer:
+    // mouseManager::showPointer(1) before its checkEndGame.
+    std::function<void(bool computerTurn, bool remoteOn)> combatEnd;
+    std::function<void()> combatShowPointer;
+    // CTurnDurationPause (inlined at doCombat's entry and its two returns): g_turnDuration.pause() GOG 0x557dd0 before
+    // anything else, resume() GOG 0x557df0 at the returns: the real-time turn timer stops for every battle (L2B-A01).
+    // The host's timer (null: none).
+    std::function<void()> turnPause, turnResume;
+    // dispatchEvent's screen calls (ADV-T08), the host's (null: none); the visit records each call in `dialogs` either
+    // way (object_visit_impl.h, kScreen*). kAdventurePointer: setPointer(0, ADVENTURE_SET) and showPointer(1) before
+    // the Altar's, the Hill Fort's, the Tavern's, the Den of Thieves', the University's window and at the start of the
+    // Garrison, the Shipyard and the Town (computers too for those three), and at doEventHero's (the visitor or the other
+    // hero a human's). kRedraw: completeDraw(0) and
+    // updateScreen(0, 0) after a human's Cartographer purchase, Observatory, Pillar of Fire and Hut of the Magi
+    // (also doEventBoat's for a local human, doEventCoverOfDarkness' and, unrecorded, checkAdjacentMon's: ADV-F44).
+    // kHeroLocators: m_advWindow->updateHeroLocators(-1, 1, 1) (the Tavern's after its window, a human's Stables and
+    // Watering Hole). kEyeView: the Hut of the Magi's view of one eye (m_radarOrigin already moved there):
+    // completeDraw(0), updateRadar(1, 1, 0, 0, 0), updateScreen(0, 0), GameTime::delayTil(now + 2000).
+    // kMonsterRedraw: doEventWanderingMonster's completeDraw(0) and updateScreen(0, 0) with the attack pose set (the
+    // step's own draw of that pose came just before: adv_step's completeDraw). kHeroLocatorsQuiet:
+    // updateHeroLocators(-1, 0, 0) and kBottomView: advManager::updBottomView(1, 1, 1) GOG 0x415de0, both the Rally
+    // Flag's for every player (L1-02). kHeroLocator: m_advWindow->updateHeroLocator(-1, 1, 1) GOG 0x403560 (the
+    // current hero's move bar; doEventBoat's and doEventAnchor's after the boat movement, any player).
+    enum class ScreenCall { kAdventurePointer, kRedraw, kHeroLocators, kEyeView, kMonsterRedraw, kHeroLocatorsQuiet,
+                            kBottomView, kHeroLocator };
+    std::function<void(ScreenCall)> screen;
     // A network game (g_remoteOn): doCombat's arms over the session (the host's; null: no network game).
     struct NetBattle {
         // g_combatControlNetPos GOG 0x69773c (the two seats in control of the battle): doCombat sets it to
@@ -300,12 +421,22 @@ struct VisitWorld {
         // hero at a subterranean gate's (GOG 0x4aa41a) or a monolith's exit (doEventLithOneWay GOG 0x4a82b8,
         // doEventLithTwoWay GOG 0x4a841b; range 1).
         std::function<void(uint32_t point, int32_t player, int32_t range)> sendVisibility;
+        // The Cover of Darkness' CResetVisibilityMsg (RS_RESET_VISIBILITY 0x3fe, the same 0x20-byte layout) by
+        // transmitRemoteData (msg, 0x7f, 0, 1) with g_remoteOn (doEventCoverOfDarkness GOG 0x4a1538), after the
+        // human's message and before the visit's resetVisibility (range 20).
+        std::function<void(uint32_t point, int32_t player, int32_t range)> sendResetVisibility;
+        // heroSwap's CTradeRequestMsg (TradeRequest's message) by transmitRemoteData(msg, toWho, 1, 1).
+        std::function<void(const std::vector<uint8_t>& msg, int32_t toWho)> sendTradeRequest;
         // The Hut of the Magi (dispatchEvent GOG 0x4a926d): with g_dPlay, when g_netLocalGamePos is
         // getLocalPlayerGamePos(), its message handler (CDPlay::getNetMsgHandler GOG 0x5537a0) leaves the popup mode
         // (m_inPopup = 0). Unset: no g_dPlay.
         std::function<void()> clearPopup;
     };
     const NetBattle* netBattle = nullptr;
+    // The playerData bytes the shared model does not hold (play::GameState::rest's record, 0x168 bytes) of player p
+    // 0..7: payForArtifact's resource read below m_resources (the town row's tail +0x70..+0x87, placement help +0x88).
+    // Unset or null: not modelled (refused).
+    std::function<uint8_t*(int32_t p)> playerRecord;
     // game::waitForPlayer GOG 0x4ca840's gate before a computer's attack on a local human (doCombat): with
     // g_blackoutPlayer [0x6993dc], more than one human player (g_numHumanPlayers [0x699274]) and no network game it
     // shows normalDialog(text, 1, -1, -1, 10, player, ...) (the screen around it is the host's).
@@ -323,8 +454,8 @@ struct VisitWorld {
     const std::vector<game::ObjectTypeTraits>* objectTypes = nullptr;  // setupAdjacentMons (eraseObj): exitTop
     const combat::CombatContext* combat = nullptr;  // hero::getExperienceBonusFactor
     AdvSpellWorld* spells = nullptr;      // teleportTo (monoliths, whirlpools, gates)
-    // advManager::doEventWanderingMonster(cell, hero, point, interactive): checkAdjacentMon's fight (after the
-    // anchor). 0 or kNotReproduced; unset: kNotReproduced when called.
+    // advManager::doEventWanderingMonster GOG 0x4a79c0 (cell, hero, point, interactive): checkAdjacentMon's fight
+    // (after the anchor). 0 or kNotReproduced; unset: kNotReproduced when called.
     std::function<int(map::MapCell* cell, int32_t hero, uint32_t point, bool interactive)> wanderingMonster;
     uint8_t goSolo = 0;                   // g_goSolo [0x691209] (ENG 0x691259)
     TownVisitWorld* townVisit = nullptr;  // aiVisitUniversity, aiVisitBlackMarket (h3/adv/ai_town_visit.h)
@@ -359,14 +490,32 @@ struct VisitWorld {
 int DispatchEvent(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t point, bool human);
 // advManager::doEventShipyard alone (doAdvCommand's SHIPYARD arm), `human`: g_currentPlayer->isLocalHuman().
 int DoEventShipyard(VisitWorld& w, map::MapCell* cell, uint32_t point, bool human);
+// advManager::doEventBoat alone (moveHero's network remote move after boarding: cursor.cpp:617).
+int DoEventBoat(VisitWorld& w, int32_t hero, map::MapCell* cell);
+// advManager::combatMonsterEvent GOG 0x4ac580 called by itself (hero, type, &number, cell, point, type2, number2, groups2,
+// type3, number3, groups3): its callers are the visits (monsters, guards, pyramids); this entry is ADV-G12's generator's
+// (the image's function is called the same way). winner: what doCombat gave.
+int CombatMonsterEventDirect(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t point, bool human, int32_t type,
+                             int32_t& number, int32_t type2, int32_t number2, int32_t groups2, int32_t type3,
+                             int32_t number3, int32_t groups3, int& winner);
 
 // advManager::eraseObj GOG 0x4aabb0 (cell, point, record) (object_visit_pickups.cpp): the cell's drawn object leaves
 // the map (every cell of its template inside the map), the cell's data −1, setupAdjacentMons; with record an erase
-// record (player localPlayer). 0 or kNotReproduced (failed names what refused).
+// record (player localPlayer); the CMCEraseObject map change through own->sendMapChange (own may be null).
+// 0 or kNotReproduced (failed names what refused).
 namespace visit {
 int EraseObj(map::NewMapGame& g, map::MapCell& c, uint32_t at, bool record, int32_t localPlayer,
-             const std::vector<game::ObjectTypeTraits>* objectTypes, const char** failed);
+             const std::vector<game::ObjectTypeTraits>* objectTypes, const char** failed,
+             const OwnershipContext* own = nullptr);
 }  // namespace visit
+
+// advManager::heroSwap's network step (before the swap window; the function itself is VisitWindows::HeroSwap's): with g_remoteOn (remoteOn), a local human
+// current player (currentLocalHuman: g_currentPlayer->isLocalHuman()), game::isHuman of the right hero's owner (an
+// owner outside 0..7 reads player 0) and the two owners different, CTradeRequestMsg (RS_TRADE_REQUEST 0x428, 0x938
+// bytes: the left and the right hero's records at +0x14 and +0x4a6, hero::operator= copies; of the biographies' VC6
+// strings only the length) goes to the right hero's owner. true with msg and toWho set when it is sent.
+bool TradeRequest(const map::NewMapGame& g, int32_t left, int32_t right, bool remoteOn, bool currentLocalHuman,
+                  std::vector<uint8_t>& msg, int32_t& toWho);
 
 // advManager::handleMapEvent(hero, cell, point, humanPlayer) 0x4a0ed0 (ENG 0x4a0b40): an event object stepped on
 // (object_visit_boxes.cpp). 0 or kNotReproduced (w.refused names what refused).

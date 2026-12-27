@@ -25,12 +25,14 @@ bool LoadCreatureTable(const res::ExeImage& exe, uint32_t tableVa, const res::Te
     }
     // The original's check: ((end - begin) & ~3) > 0x2cb, i.e. at least 179 rows.
     if (crtraits.Rows() < 179) return false;
+    // Inlined here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 (crtraits.txt is loaded by the caller, LoadTextTable, and passed in)
     static const int kBlocks[] = {14, 14, 14, 14, 14, 14, 14, 14, 6, 14, 13, 5};
     size_t row = 2;
     int id = 0;
     for (size_t b = 0; b < sizeof(kBlocks) / sizeof(kBlocks[0]); ++b) {
         if (b) row += 3;
         for (int k = 0; k < kBlocks[b]; ++k, ++row, ++id) {
+            // Inlined here: initializeCreatureTypeTraits GOG 0x47b480 (one creature's row: names, costs, stats).
             if (row >= crtraits.Rows() || crtraits.Columns(row) < 24) return false;
             auto cell = [&](size_t col) { return crtraits.Cell(row, col); };
             auto num = [&](size_t col) { return Atoi(cell(col)); };
@@ -60,6 +62,7 @@ bool LoadCreatureTable(const res::ExeImage& exe, uint32_t tableVa, const res::Te
 
 bool LoadCreatureAnimationTable(const res::TextTable& cranim, std::vector<CreatureAnimation>& out) {
     if (cranim.Rows() < 184) return false;
+    // Inlined here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 (cranim.txt is loaded by the caller, LoadTextTable, and passed in)
     std::vector<CreatureAnimation> t(kCreatureAnimationCount);
     static const int kBlocks[] = {14, 14, 14, 14, 14, 14, 14, 14, 6, 14, 13, 4};
     size_t row = 2;

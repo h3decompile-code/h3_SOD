@@ -18,7 +18,9 @@ bool VidArchive::Open(const std::string& path) {
     file_ = std::fopen(path.c_str(), "rb");
     entries_.clear();
     fileSize_ = 0;
+    path_.clear();
     if (!file_) return false;
+    path_ = path;
     if (_fseeki64(file_, 0, SEEK_END) == 0) fileSize_ = uint64_t(_ftelli64(file_));
     std::fseek(file_, 0, SEEK_SET);
     uint32_t count = 0;  // ReadFile into a u32 from BSS: with a short file - whatever was read
@@ -42,6 +44,20 @@ bool VideoSet::Open(const std::string& gameDir, int mode) {
     const std::string base = gameDir.empty() || gameDir.back() == '\\' || gameDir.back() == '/' ? gameDir : gameDir + '\\';
     if ((mode == 1 || mode == 3) && !slots_[2].Open(base + "data\\h3ab_ahd.vid")) return false;
     return slots_[1].Open(base + "data\\Video.vid");
+}
+
+std::string VideoSet::DiscFallbackPath(const std::string& gameDir) {
+    const std::string base =
+        gameDir.empty() || gameDir.back() == '\\' || gameDir.back() == '/' ? gameDir : gameDir + '\\';
+    for (const char* rel : {"_HD3_Data\\CD Data\\heroes3.vid", "_HD3_Data\\CD Data\\heroes3\\data\\heroes3.vid", "_HD3_Data\\CD Data\\data\\heroes3.vid",
+                            "data\\heroes3.vid"}) {
+        const std::string path = base + rel;
+        if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+            std::fclose(f);
+            return path;
+        }
+    }
+    return {};
 }
 
 bool VideoSet::Find(int mode, const char* name, const char* ext, VidHit& hit) const {

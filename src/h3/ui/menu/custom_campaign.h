@@ -43,6 +43,16 @@ public:
     static constexpr int kRows = 18;
     explicit CustomCampaignWindow(CustomCampaignWorld& world);
     ~CustomCampaignWindow() override;
+    // The window's place and the widgets HD moves: the original's, or HD's on a large screen (custom_campaign.cpp).
+    static constexpr int kButtonY = 535, kCountX = 26, kSliderY = 92, kSliderH = 480;
+    struct Place {
+        int x = 0, y = 0, w = kScreenWidth, h = kScreenHeight;
+        uint32_t type = 0;
+        int buttonY = kButtonY, countX = kCountX, sliderY = kSliderY, sliderH = kSliderH;
+    };
+    CustomCampaignWindow(CustomCampaignWorld& world, const Place& place);
+    // HD's (HD_SOD 0x01014020 and its patches of the constructor), in the centred canvas.
+    static Place HdPlace();
     void LoadCampaignList();
     void UpdateList();
     bool AcceptSelection();

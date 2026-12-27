@@ -51,6 +51,7 @@ const char* InterpretCommandLine(CommandLineState& s, int32_t& showIntro, const 
         }
     }
     return showUsage ? generalText.Line(kGeneralTextCommandLineHelp) : nullptr;
+    // Inlined here: shutDown GOG 0x4f3690 (the caller's: the usage text returned goes to EarlySetupResult::ShutDown)
 }
 
 }  // namespace h3::game

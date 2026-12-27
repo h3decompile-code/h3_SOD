@@ -25,8 +25,10 @@
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_state.h"
 #include "h3/game/town_state.h"
+#include "h3/map/game_memory.h"
 #include "h3/map/game_setup.h"
 #include "h3/map/newmap.h"
+#include "h3/map/player_record.h"
 #include "h3/res/exe_image.h"
 
 namespace h3::play {
@@ -34,6 +36,8 @@ struct GameState;
 }
 
 namespace nmtest {
+
+extern int g_movedBoatPointers;  // boat records' pointers into freed memory put right (newmap_stand.cpp)
 
 namespace nm {
 constexpr ref::Addr kNewMap = {0x4bfb30, 0x4bfc30};          // thiscall game::newMap(file, heroes, campaign, mapKind)
@@ -177,6 +181,17 @@ public:
     // compares its `rest` too; without it the fields the shared model does not own (and the current player, which a
     // GameState holds) come from the image.
     const h3::play::GameState* state = nullptr;
+    // ADV-F10a: ours' records during newMap (the image's bytes before its newMap with our model's fields over them, the
+    // record source and sink of Run()) and how many record writes went past a list (a 49th town, a ninth hero of one
+    // colour). After such writes Compare also compares the eight records' bytes +0x00..+0x8b.
+    std::array<h3::map::PlayerRecordBytes, h3::map::kPlayerCount> records{};
+    int recordWrites = 0;
+    // The lobby's chosen heroes for both sides' newMap (before Run; AI-19 gives a player a hero of a class).
+    void SetChosen(const std::array<int32_t, h3::map::kPlayerCount>& chosen) {
+        chosen_ = chosen;
+        withChosen = true;
+    }
+    const std::array<int32_t, h3::map::kPlayerCount>& Chosen() const { return chosen_; }
 
 private:
     const std::vector<uint8_t>& bytes_;
@@ -190,6 +205,8 @@ private:
     h3::map::ObjectLibrary savedLibrary_;
     struct KeepLibrary;
     std::unique_ptr<KeepLibrary> keepLibrary_;
+    // The library GameMemory reads (an unowned hero's playerData lands on it): the stand's, the image's twin.
+    std::unique_ptr<h3::map::ScopedGameObjectLibrary> libraryScope_;
 };
 
 // --- writing our state into the image, and the comparisons (used by Compare and by the step tests) ---

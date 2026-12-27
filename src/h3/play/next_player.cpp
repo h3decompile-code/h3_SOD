@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "h3/adv/town_buy.h"
+#include "h3/game/player_did.h"
 #include "h3/game/town_data.h"
 #include "h3/map/overlaid_player.h"
 #include "h3/ui/screens/screen.h"
@@ -138,12 +139,6 @@ const std::string& Text(const std::vector<std::string>* t, size_t i) {
     return t && i < t->size() ? (*t)[i] : empty;
 }
 
-std::string Format(const std::string& f, const char* a = "", const char* b = "") {
-    char buf[4096];
-    std::snprintf(buf, sizeof buf, f.c_str(), a, b);
-    return buf;
-}
-
 // getArmyName(type, count): the singular name for a count of 1, else the plural; "" outside 0..149 (doNewTurn refuses
 // 150 before it: its own check is 0..150).
 std::string ArmyName(const AiData& d, int32_t type, int32_t count) {
@@ -227,6 +222,7 @@ int GiveTimeEventReward(Turn& t, int32_t p, const int32_t resources[7], const st
     }
     if (!*localHuman) return 0;
     d.text = text;
+    // host: resourceDisplay - TAdventureMapWindow::updateResourceDisplay GOG 0x403f00 (1, 1)
     if (hooks.resourceDisplay) hooks.resourceDisplay();
     if (hooks.extended) hooks.extended(d);
     const int32_t turn = g.date.day + (g.date.week - 1) * 7 + (g.date.month - 1) * 28;
@@ -261,44 +257,61 @@ int GiveTimeEventReward(Turn& t, int32_t p, const int32_t resources[7], const st
 
 // The reward windows of town::giveEventReward (showBuildingRewards / showCreatureRewards): a local human owner sees
 // them; the batch is emptied either way.
-void FlushBuildings(Turn& t, const game::TownState& town, RewardDialog& d, TurnHooks& hooks) {
+// showBuildingRewards GOG 0x5c0220
+int FlushBuildings(Turn& t, const game::TownState& town, RewardDialog& d, TurnHooks& hooks) {
     const std::vector<std::string>* general = t.data.ai->general;
     std::string list;
     for (size_t i = 0; i < d.rewards.size(); ++i) {
         if (i > 0) list += i == d.rewards.size() - 1 ? Text(general, kGeneralListAnd) : std::string(", ");
         if (t.data.texts) list += ui::screens::BuildingName(*t.data.texts, town.type, d.rewards[i].second);
     }
-    d.text = Format(Text(general, kGeneralEventBuildings), town.name.c_str(), list.c_str());
+    // Inlined here: formatString GOG 0x50c600 (its 512-byte buffer: past it refused).
+    const std::optional<std::string> text =
+        FormatString(Text(general, kGeneralEventBuildings), town.name.c_str(), list.c_str());
+    if (!text) {
+        hooks.failed = "showBuildingRewards: formatString past its 512-byte buffer";
+        return kNotReproduced;
+    }
+    d.text = *text;
     // (An overlaid player's isLocalHuman is known here: giveTimeEventReward read it for the same event.)
     if (RecordLocalHuman(t.st, t.st.currentPlayer).value_or(false) && t.st.currentPlayer == town.owner &&
         hooks.extended)
         hooks.extended(d);
     d.rewards.clear();
+    return 0;
 }
-void FlushCreatures(Turn& t, const game::TownState& town, RewardDialog& d, TurnHooks& hooks) {
+// A creature reward's count: the high word, unsigned (GOG 0x5c0468, 0x5c0560: shr) - an event that takes one creature away
+// reads "65535 more ...".
+int32_t RewardCount(int32_t qualifier) { return int32_t(uint32_t(qualifier) >> 16); }
+// showCreatureRewards GOG 0x5c0400
+int FlushCreatures(Turn& t, const game::TownState& town, RewardDialog& d, TurnHooks& hooks) {
     const std::vector<std::string>* general = t.data.ai->general;
     std::string msg;
     for (size_t i = 0; i < d.rewards.size(); ++i) {
-        const int32_t count = d.rewards[i].second >> 16;
+        const int32_t count = RewardCount(d.rewards[i].second);
         const int32_t creature = uint16_t(d.rewards[i].second);
         // The first count is the format's own ("%d more %s"): the list gives it only to the later creatures.
         if (i > 0) {
             msg += i == d.rewards.size() - 1 ? Text(general, kGeneralListAnd) : std::string(", ");
-            char n[32];
-            std::snprintf(n, sizeof n, "%d ", count);
-            msg += n;
+            // Inlined here: formatString GOG 0x50c600 ("%d ": at most 12 characters).
+            msg += FormatString(std::string("%d "), count).value_or("");
         }
         msg += ArmyName(*t.data.ai, creature, count);
     }
-    char buf[4096];
-    std::snprintf(buf, sizeof buf, Text(general, kGeneralEventCreatures).c_str(), d.rewards[0].second >> 16,
-                  msg.c_str(), town.name.c_str());
-    d.text = buf;
+    // Inlined here: formatString GOG 0x50c600 (its 512-byte buffer: past it refused).
+    const std::optional<std::string> text =
+        FormatString(Text(general, kGeneralEventCreatures), RewardCount(d.rewards[0].second), msg.c_str(), town.name.c_str());
+    if (!text) {
+        hooks.failed = "showCreatureRewards: formatString past its 512-byte buffer";
+        return kNotReproduced;
+    }
+    d.text = *text;
     // (An overlaid player's isLocalHuman is known here: giveTimeEventReward read it for the same event.)
     if (RecordLocalHuman(t.st, t.st.currentPlayer).value_or(false) && t.st.currentPlayer == town.owner &&
         hooks.extended)
         hooks.extended(d);
     d.rewards.clear();
+    return 0;
 }
 
 // town::giveEventReward(event): the event's buildings (its .h3m bits through g_eventBuildingIds) that the town type
@@ -360,9 +373,10 @@ int GiveEventReward(Turn& t, int32_t townId, const map::TownEvent& e, TurnHooks&
                 return kNotReproduced;
             }
             d.rewards.push_back({type + 0x16, i});
-            if (int(d.rewards.size()) == kRewardDialogBatch) FlushBuildings(t, town, d, hooks);
+            if (int(d.rewards.size()) == kRewardDialogBatch && FlushBuildings(t, town, d, hooks) != 0)
+                return kNotReproduced;
         }
-        if (!d.rewards.empty()) FlushBuildings(t, town, d, hooks);
+        if (!d.rewards.empty() && FlushBuildings(t, town, d, hooks) != 0) return kNotReproduced;
     }
     for (int i = 0; i < 7; ++i) {
         const int32_t bonus = int16_t(e.creatures[i]);
@@ -387,17 +401,18 @@ int GiveEventReward(Turn& t, int32_t townId, const map::TownEvent& e, TurnHooks&
                 d.rewards.push_back({0x15, int32_t(uint32_t(bonus) << 16 | uint16_t(creature))});
             }
         }
-        if (int(d.rewards.size()) == kRewardDialogBatch) FlushCreatures(t, town, d, hooks);
+        if (int(d.rewards.size()) == kRewardDialogBatch && FlushCreatures(t, town, d, hooks) != 0)
+            return kNotReproduced;
     }
-    if (!d.rewards.empty()) FlushCreatures(t, town, d, hooks);
+    if (!d.rewards.empty() && FlushCreatures(t, town, d, hooks) != 0) return kNotReproduced;
     return 0;
 }
 
 // The event's kind by isHuman(g_netLocalGamePos) (player 0 outside 0..7), its players by g_curPlayerBit.
-bool EventDue(const NewMapGame& g, int32_t p, uint8_t humans, uint8_t computers, uint8_t players, uint16_t first,
-              uint16_t period) {
+bool EventDue(const NewMapGame& g, int32_t p, uint8_t bit, uint8_t humans, uint8_t computers, uint8_t players,
+              uint16_t first, uint16_t period) {
     if (!(GuardedHuman(g, p) ? humans : computers)) return false;
-    if (!(CurPlayerBit(p) & players)) return false;
+    if (!(bit & players)) return false;
     const int32_t day = int16_t(g.date.day + (g.date.week - 1) * 7 + (g.date.month - 1) * 28);
     if (first == day) return true;
     return period && day > first && (day - first) % period == 0;
@@ -405,11 +420,15 @@ bool EventDue(const NewMapGame& g, int32_t p, uint8_t humans, uint8_t computers,
 
 // game::checkForTimeEvent: every timed event for the current player's kind (human or computer) and colour that falls
 // on today (the first day, then every period) gives its reward.
-int CheckForTimeEvent(Turn& t, int32_t p, TurnHooks& hooks) {
+// bit: g_curPlayerBit, the player's own but after a moved seat (OORR-Q7-6a: handlePlayerDead's arm keeps the dead
+// seat's bit while g_netLocalGamePos is the next human).
+int CheckForTimeEvent(Turn& t, int32_t p, TurnHooks& hooks, int32_t bit = -1) {
     NewMapGame& g = t.st.game;
+    const uint8_t b = bit >= 0 ? uint8_t(bit) : CurPlayerBit(p);
     for (const map::TimedEvent& e : g.map.map.events)
-        if (EventDue(g, p, e.humans, e.computers, e.players, e.firstDay, e.period)) {
+        if (EventDue(g, p, b, e.humans, e.computers, e.players, e.firstDay, e.period)) {
             ++hooks.timeEvents;
+            const game::Doing doing(game::Did::kDayEvent, -1, -1, p, e.text.c_str());
             if (GiveTimeEventReward(t, p, e.resources, e.text, hooks) != 0) return kNotReproduced;
         }
     return 0;
@@ -417,19 +436,21 @@ int CheckForTimeEvent(Turn& t, int32_t p, TurnHooks& hooks) {
 
 // game::checkForTownEvent: the same for the town events; giveTownEventReward gives the time reward and the town's
 // (town::giveEventReward) when the current player owns the town.
-int CheckForTownEvent(Turn& t, int32_t p, TurnHooks& hooks) {
+int CheckForTownEvent(Turn& t, int32_t p, TurnHooks& hooks, int32_t bit = -1) {
     NewMapGame& g = t.st.game;
+    const uint8_t b = bit >= 0 ? uint8_t(bit) : CurPlayerBit(p);
     const std::vector<map::TownEvent>& events = g.map.map.objects.townEvents;
     for (size_t i = 0; i < events.size(); ++i) {
         const map::TownEvent& e = events[i];
         const map::TownTimedEvent& te = e.event;
-        if (!EventDue(g, p, te.humans, te.computers, te.players, te.firstDay, te.period)) continue;
+        if (!EventDue(g, p, b, te.humans, te.computers, te.players, te.firstDay, te.period)) continue;
         if (size_t(e.town) >= g.towns.size()) {  // getTown past the towns
             hooks.failed = "town event: a town past the towns";
             return kNotReproduced;
         }
         if (g.towns[size_t(e.town)].owner != p) continue;
         ++hooks.townEvents;
+        const game::Doing doing(game::Did::kTownEvent, -1, e.town, p, te.text.c_str());
         if (GiveTimeEventReward(t, p, te.resources, te.text, hooks) != 0) return kNotReproduced;
         if (GiveEventReward(t, e.town, e, hooks) != 0) return kNotReproduced;
     }
@@ -439,6 +460,7 @@ int CheckForTownEvent(Turn& t, int32_t p, TurnHooks& hooks) {
 // startAITheme GOG 0x4c6f40: "AITheme%d" of random(1, 3) - 1.
 // The sound policy keeps the call's random draw here; the playback goes to the sound sink (h3/av/game_sound.h).
 void StartAiTheme(map::NewMapGame& g) {
+    // rng: GOG 0x4c6f90 0x4c751d (startAITheme inlined in turnOnAIMusic and nextPlayer)
     const int32_t drawn = g.rng.Range(1, 3);
     // not ported here: soundManager::startMP3 0x59acb0 (the playback: the sink's, h3_game's playback host)
     if (av::GameSoundSink* s = av::GameSound()) s->PlayAiTheme(drawn);
@@ -492,9 +514,12 @@ void ClearEventRecords(NewMapGame& g, int32_t player) {
     g.showHeroRecords.erase(g.showHeroRecords.begin(), g.showHeroRecords.begin() + ptrdiff_t(k));
     i -= k;
     g.playRecords.erase(g.playRecords.begin(), g.playRecords.begin() + ptrdiff_t(i));
+    g.playRecords.before = g.shroudRecords.size() + g.showHeroRecords.size();  // GF-IO-26
 }
 
 void TurnOnAiMusicAtOpen(map::NewMapGame& g) { TurnOnAiMusic(g); }
+// ui only: game::cancelComputerScreen GOG 0x4ca530 - startLocalPlayerTurn's screen part (the host's cancelComputerScreen)
+void StartLocalTurnAiTheme(map::NewMapGame& g) { StartAiTheme(g); }
 
 int32_t NextOfKind(const model::Game& g, int32_t pos, bool human) {
     const int32_t count = g.PlayerCount();
@@ -571,6 +596,8 @@ bool SetupFirstPlayer(GameState& st, const TurnData& data, AiSession& session, i
 
 int StartEvents(GameState& st, const TurnData& data, AiSession& session, AiTurnHooks& ai, TurnHooks& hooks) {
     const int32_t p = st.currentPlayer;
+    constexpr int32_t kNewDaySampleTime = 30000;
+    av::LaunchSample("newday.wav", kNewDaySampleTime, av::kSampleChannel);  // oldmain's, before the events
     Turn t(st, data, session, ai, p);
     if (CheckForTimeEvent(t, p, hooks) != 0 || CheckForTownEvent(t, p, hooks) != 0) {
         if (!hooks.failed) hooks.failed = "checkForTownEvent";
@@ -579,54 +606,28 @@ int StartEvents(GameState& st, const TurnData& data, AiSession& session, AiTurnH
     return 0;
 }
 
-int DoNewTurn(GameState& st, const TurnData& data, AiSession& session, AiTurnHooks& ai, TurnHooks& hooks) {
+namespace {
+// doNewTurn after its checks for g_currentPlayer p (the turn's p, or the seat handleRemoteDeadPlayerExit moved to):
+// the events, the screen, the death countdown's text (its dialog only for a local human), the hero / town context and
+// the new week's message. localHuman: the re-test of isLocalHuman after the checks (m_playSounds, the countdown's
+// dialog).
+int NewTurnAfterChecks(GameState& st, const TurnData& data, AiSession& session, AiTurnHooks& ai, TurnHooks& hooks,
+                       Turn& t, int32_t p, bool localHuman, int32_t curPlayerBit = -1) {
     NewMapGame& g = st.game;
-    const int32_t p = st.currentPlayer;
-    Turn t(st, data, session, ai, p);
-    const std::optional<bool> human = RecordHuman(st, p);  // g_currentPlayer->isHuman()
-    if (!human) {
-        hooks.failed = "doNewTurn: an overlaid player's isHuman (unknown memory)";
-        return kNotReproduced;
-    }
-    if (!*human) {
-        if (CheckForTimeEvent(t, p, hooks) != 0 || CheckForTownEvent(t, p, hooks) != 0) {
-            if (!hooks.failed) hooks.failed = "checkForTownEvent";
-            return kNotReproduced;
-        }
-        return 0;
-    }
-    if (map::IsOverlaid(p)) {
-        const std::optional<bool> local = RecordLocalHuman(st, p);
-        if (!local) {
-            hooks.failed = "doNewTurn: an overlaid player's isLocalHuman (unknown memory)";
-            return kNotReproduced;
-        }
-        if (!*local) return 0;
-    } else if (!IsLocal(st, p)) {
-        return 0;
-    }
     const bool overlaid = map::IsOverlaid(p);
-    int checks = 0;
-    if (!overlaid) {
-        checks = game::NewTurnChecks(g, t.w.vc);
-    } else {
-        // NewTurnChecks' body (its guard, g_currentPlayer a local human, is doNewTurn's own above).
-        game::CheckForTimeLimitExpired(g, t.w.vc);
-        if (game::CheckForTotalResources(g, t.w.vc) == kNotReproduced || game::CheckForTimeSurvival(g) == kNotReproduced)
-            checks = kNotReproduced;
-        else
-            checks = game::CheckEndGame(g, 0, t.w.vc);
-    }
-    t.Keep();
-    if (checks != 0) {
-        hooks.failed = "doNewTurn's checks";
-        return kNotReproduced;
-    }
-    if (CheckForTimeEvent(t, p, hooks) != 0 || CheckForTownEvent(t, p, hooks) != 0) {
+    if (CheckForTimeEvent(t, p, hooks, curPlayerBit) != 0 || CheckForTownEvent(t, p, hooks, curPlayerBit) != 0) {
         if (!hooks.failed) hooks.failed = "checkForTownEvent";
         return kNotReproduced;
     }
-    if (hooks.newTurnScreen) hooks.newTurnScreen();
+    // host: newTurnScreen - advManager::setInitialMapOrigin GOG 0x419990 (Game::InitialOrigin), redrawAdvScreen,
+    // the bottom view.
+    // host: newTurnScreen - advManager::redrawAdvScreen GOG 0x417420 (0, 0)
+
+    // host: newTurnScreen - advManager::overrideBottomView GOG 0x415d60 (BOTTOM_VIEW_1, -1)
+    // host: newTurnScreen - advManager::updBottomView GOG 0x415de0 (1, 1, 0), after overrideBottomView(BOTTOM_VIEW_1).
+    // host: newTurnScreen - TAdventureMapWindow::updateResourceDisplay GOG 0x403f00 (1, 1) before setInitialMapOrigin
+    hooks.newTurnLocalHuman = localHuman;
+    if (hooks.newTurnScreen) hooks.newTurnScreen(t.w.hc);
     using namespace map::player_field;
     map::OverlaidPlayer ov(g, p);
     int8_t countdown = 0;
@@ -658,11 +659,13 @@ int DoNewTurn(GameState& st, const TurnData& data, AiSession& session, AiTurnHoo
             std::snprintf(buf, sizeof buf, Text(data.arrayText, kNewTurn + 1).c_str(), name.c_str());
         else
             std::snprintf(buf, sizeof buf, Text(data.arrayText, kNewTurn).c_str(), name.c_str(), int32_t(countdown));
-        Normal(ai, buf, {1, -1, -1, 10, p, -1, 0, -1, 0, -1, 0});
         gText = buf;
-        ++hooks.messages;
+        if (localHuman) {
+            Normal(ai, buf, {1, -1, -1, 10, p, -1, 0, -1, 0, -1, 0});
+            ++hooks.messages;
+        }
     }
-    // deactivateCurrHero(0), then the first mobile hero or the first town.
+    // Inlined here: advManager::deactivateCurrHero GOG 0x4175a0 (0), then the first mobile hero or the first town.
     adv::HeroContextWorld& hc = t.w.hc;
     int r = 0;
     if (!overlaid) {
@@ -717,7 +720,7 @@ int DoNewTurn(GameState& st, const TurnData& data, AiSession& session, AiTurnHoo
             rec.heroes[size_t(i)] = *id;
         }
         hc.overlaidRecord = &rec;
-        hc.overlaidLocalHuman = true;
+        hc.overlaidLocalHuman = localHuman;
         // playerData::nextHero over more than 8 heroes reads the record's fields after the list: NextHero refuses.
         const std::optional<int32_t> next = adv::NextHero(hc, p);
         if (!next) {
@@ -747,6 +750,8 @@ int DoNewTurn(GameState& st, const TurnData& data, AiSession& session, AiTurnHoo
         hooks.failed = "the context";
         return kNotReproduced;
     }
+    // host: nextHeroButton - advManager::checkDimNextHeroBut GOG 0x419450.
+    if (hooks.nextHeroButton) hooks.nextHeroButton(hc);
     // The new week's or month's message (not on the first day of the game).
     const int done = t.w.es.gameOver ? kStop : 0;  // the adventure manager's loop ends after doNewTurn
     if (g.date.day != 1 || (g.date.month == 1 && g.date.week == 1)) {
@@ -801,10 +806,88 @@ int DoNewTurn(GameState& st, const TurnData& data, AiSession& session, AiTurnHoo
         // countdown this turn) is whatever the game formatted last: not modelled, empty.
         std::snprintf(buf, sizeof buf, "%s", gText.c_str());
     }
-    Normal(ai, buf, {1, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0});
-    ++hooks.messages;
+    // turnOffAIMusic, then launchSample("newmonth.wav" in the month's first week, else "newweek.wav", 30000, 3)
+    // before the message.
     TurnOffAiMusic();
+    constexpr int32_t kNewTurnSampleTime = 30000;
+    av::LaunchSample(g.date.week == 1 ? "newmonth.wav" : "newweek.wav", kNewTurnSampleTime, av::kSampleChannel);
+    // host: defaultPointer - mouseManager::setPointer GOG 0x50cca0 (0, DEFAULT_SET)
+    if (hooks.defaultPointer) hooks.defaultPointer(0);
+    // host: backgroundAnimation - TAdventureMapWindow::setBackgroundAnimation (inlined, m_animateInBackground)
+    if (hooks.backgroundAnimation) hooks.backgroundAnimation(1);
+    Normal(ai, buf, {1, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0});
+    if (hooks.backgroundAnimation) hooks.backgroundAnimation(0);
+    ++hooks.messages;
     return done;
+}
+}  // namespace
+
+int DoNewTurn(GameState& st, const TurnData& data, AiSession& session, AiTurnHooks& ai, TurnHooks& hooks) {
+    NewMapGame& g = st.game;
+    const int32_t p = st.currentPlayer;
+    Turn t(st, data, session, ai, p);
+    const std::optional<bool> human = RecordHuman(st, p);  // g_currentPlayer->isHuman()
+    if (!human) {
+        hooks.failed = "doNewTurn: an overlaid player's isHuman (unknown memory)";
+        return kNotReproduced;
+    }
+    if (!*human) {
+        if (CheckForTimeEvent(t, p, hooks) != 0 || CheckForTownEvent(t, p, hooks) != 0) {
+            if (!hooks.failed) hooks.failed = "checkForTownEvent";
+            return kNotReproduced;
+        }
+        return 0;
+    }
+    if (map::IsOverlaid(p)) {
+        const std::optional<bool> local = RecordLocalHuman(st, p);
+        if (!local) {
+            hooks.failed = "doNewTurn: an overlaid player's isLocalHuman (unknown memory)";
+            return kNotReproduced;
+        }
+        if (!*local) return 0;
+    } else if (!IsLocal(st, p)) {
+        return 0;
+    }
+    const bool overlaid = map::IsOverlaid(p);
+    int checks = 0;
+    if (!overlaid) {
+        checks = game::NewTurnChecks(g, t.w.vc);
+    } else {
+        // NewTurnChecks' body (its guard, g_currentPlayer a local human, is doNewTurn's own above).
+        game::CheckForTimeLimitExpired(g, t.w.vc);
+        if (game::CheckForTotalResources(g, t.w.vc) == kNotReproduced || game::CheckForTimeSurvival(g) == kNotReproduced)
+            checks = kNotReproduced;
+        else
+            checks = game::CheckEndGame(g, 0, t.w.vc);
+    }
+    t.Keep();
+    if (checks != 0) {
+        hooks.failed = "doNewTurn's checks";
+        return kNotReproduced;
+    }
+    // checkEndGame -> playerDead of this machine's banished human in a network game -> handleRemoteDeadPlayerExit
+    // GOG 0x4f4c00 moves g_netLocalGamePos / g_currentPlayer to the next human (a remote one): the rest of doNewTurn
+    // works on that seat (OORR-Q7-6; the host's remoteDeadPlayerExit sets st.currentPlayer).
+    const int32_t moved = st.currentPlayer;
+    if (moved == p) return NewTurnAfterChecks(st, data, session, ai, hooks, t, p, true);
+    if (map::IsOverlaid(moved)) {
+        hooks.failed = "doNewTurn: the seat moved outside 0..7";
+        return kNotReproduced;
+    }
+    int r = 0;
+    st.game.lastSeed = t.w.lev.lastSeed;  // the checks' draws, before the new seat's worlds take the seed
+    {
+        Turn next(st, data, session, ai, moved);
+        // g_gameOver / g_defeatedAllPlayers / g_normalVictory are globals in the original: the checks' end of the game
+        // (the dead human's checkEndGame) holds for the moved seat's part too (its kStop: the adventure loop ends).
+        next.w.es.gameOver = t.w.es.gameOver;
+        next.w.es.defeatedAllPlayers = t.w.es.defeatedAllPlayers;
+        next.w.es.normalVictory = t.w.es.normalVictory;
+        r = NewTurnAfterChecks(st, data, session, ai, hooks, next, moved, IsLocalHuman(st, moved),
+                               t.w.vc.curPlayerBitAfterExit);
+    }
+    t.w.lev.lastSeed = st.game.lastSeed;  // the first turn's ~Turn would put back its own seed
+    return r;
 }
 
 namespace {
@@ -816,8 +899,16 @@ namespace {
 // (m_heroes[id] unchecked: an id outside 0..155 writes outside the heroes - refused), the computer's or the human's
 // arm by the new record's isLocalHuman, the network arm's isHuman(pos) guard reading player 0 (GOG 0x4c7594). A
 // negative player (the world map's bytes) is refused at its first read. 0, kStop or kNotReproduced (hooks.failed).
+// not needed: normalDialogTimeOut GOG 0x4f6530 - the solo mode's question needs weekSave (perDay ran), which an
+// overlaid player's turn (prev + 1, no perDay) never has.
 int NextPlayerOverlaid(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSession& session,
                        AiTurnHooks& ai, TurnHooks& hooks, bool& dayPassed) {
+    // GF-IO-26: a record pushed past a poisoned m_eventRecords block during the turn that ends: the original's heap is
+    // corrupt from that push on (it faults at some later heap call), so the game is refused at the turn's change.
+    if (st.game.playRecords.overrun) {
+        hooks.failed = "a record pushed past m_eventRecords' poisoned block (GF-IO-26: heap corruption)";
+        return kNotReproduced;
+    }
     using namespace map::player_field;
     NewMapGame& g = st.game;
     const int32_t prev = st.currentPlayer;
@@ -843,14 +934,26 @@ int NextPlayerOverlaid(GameState& st, adv::NewDayContext& dc, const TurnData& da
         const std::optional<bool> wasLocalHuman = ov.LocalHuman();
         if (!wasLocalHuman) return unknown("nextPlayer: an overlaid player's isLocalHuman (unknown memory)");
         if (*wasLocalHuman && hooks.turnDurationClear) hooks.turnDurationClear();
-        if (*wasLocalHuman && data.autosave && hooks.autosave) hooks.autosave(prev);
+        if (*wasLocalHuman && data.autosave) {
+            // L1-04: saveGame's advManager::demobilizeCurrHero(0, 1) first, as in the normal arm (the overlaid
+            // record's m_currHeroId, read only when a hero is mobile).
+            if (session.adv.curHeroMobile) {
+                const std::optional<int32_t> id = ov.I32(kCurrentHero);
+                if (!id) return unknown("nextPlayer: an overlaid player's current hero (unknown memory)");
+                if (adv::DemobilizeHero(t.w.hc, *id, true) != 0) return unknown("the autosave's demobilizeCurrHero");
+            }
+            // host: autosave — game::saveGame GOG 0x4beea0 (the file written by the host)
+            // host: autosave — advManager::drawRolloverText GOG 0x40b0e0 ("Autosaving..." before the save, "" after)
+            if (hooks.autosave) hooks.autosave(prev);
+        }
         // m_players[g_netLocalGamePos].m_deathCountDown > 0: decremented.
         const std::optional<int8_t> countdown = ov.I8(kDeathCountDown);
         if (!countdown) return unknown("nextPlayer: an overlaid player's death countdown (unknown memory)");
         if (*countdown > 0) ov.PutU8(kDeathCountDown, uint8_t(*countdown - 1));
-        // deactivateCurrTown(0): g_currentPlayer->m_currTownId = 0xff.
+        // Inlined here: advManager::deactivateCurrTown GOG 0x417570 (0): g_currentPlayer->m_currTownId = 0xff.
         if (!ov.PutU8(kCurrentTown, kNoTown)) return unknown("nextPlayer: an overlaid player's current town (unknown memory)");
-        // deactivateCurrHero(0): demobilizeCurrHero(0, 0) (getCurrHeroId: g_currentPlayer->m_currHeroId), then -1.
+        // Inlined here: advManager::deactivateCurrHero GOG 0x4175a0 (0): demobilizeCurrHero(0, 0) (getCurrHeroId:
+        // g_currentPlayer->m_currHeroId), then -1.
         if (session.adv.curHeroMobile) {
             const std::optional<int32_t> id = ov.I32(kCurrentHero);
             if (!id) return unknown("nextPlayer: an overlaid player's current hero (unknown memory)");
@@ -870,6 +973,7 @@ int NextPlayerOverlaid(GameState& st, adv::NewDayContext& dc, const TurnData& da
     const std::optional<bool> newHuman = ov.Human();
     if (!newHuman) return unknown("nextPlayer: the next overlaid player's isHuman (unknown memory)");
     // CTurnUpdateMsg to every player through the host: a computer's turn starts.
+    // host: netTurnUpdate - transmitRemoteData GOG 0x5545f0 (&msg, 0x7f, false, true).
     if (data.remoteOn && !*newHuman && hooks.netTurnUpdate) hooks.netTurnUpdate(p);
     ClearEventRecords(g, p);  // clearEventRecords((char)pos)
     const game::HeroWorld hw = map::HeroWorldOf(g, false);
@@ -917,8 +1021,16 @@ int NextPlayerOverlaid(GameState& st, adv::NewDayContext& dc, const TurnData& da
     const std::optional<bool> localHuman = ov.LocalHuman();
     if (!localHuman) return unknown("nextPlayer: the next overlaid player's isLocalHuman (unknown memory)");
     if (!*localHuman) {
+        // host: defaultPointer - mouseManager::setPointer GOG 0x50cca0 (2, DEFAULT_SET)
+        if (hooks.defaultPointer) hooks.defaultPointer(2);
+        // by design: advManager::hideRoute GOG 0x419300 (1, 0, 1) - not called: g_currentPlayer is a computer and
+        // g_aiHeroMoveActive is 0 between the turns (philAI's moveHero clears it), so its owner test returns at once.
         TurnOnAiMusic(g);
+        // host: noDialogMenus — setNoDialogMenus GOG 0x4f81e0 (0).
+        if (hooks.noDialogMenus) hooks.noDialogMenus(0);
         ShowComputerScreen();
+        // host: showComputerScreen - advManager::overrideBottomView GOG 0x415d60 (BOTTOM_VIEW_8, then DEFAULT)
+        // host: showComputerScreen - heroWindow::getWidget GOG 0x5feff0 (the inlined setComputerScreenWidgetsEnabled)
         if (hooks.showComputerScreen) hooks.showComputerScreen();
         session.adv.completeDrawEnabled = 0;
         // The network arm: isHuman(g_netLocalGamePos) inlined with its guard - player 0's record (GOG 0x4c7594).
@@ -954,6 +1066,10 @@ int NextPlayerOverlaid(GameState& st, adv::NewDayContext& dc, const TurnData& da
             *hooks.playerTurn = p;
         }
     } else {
+        // host: noDialogMenus — setNoDialogMenus GOG 0x4f81e0 (1).
+        if (hooks.noDialogMenus) hooks.noDialogMenus(1);
+        // host: flushInput — inputManager::flush GOG 0x4ec570.
+        if (hooks.flushInput) hooks.flushInput();
         // g_mapVisibilityBit = g_curPlayerBit, g_curWatchPlayer = pos.
         session.visibilityBit = CurPlayerBit(p);
         session.curWatchPlayer = p;
@@ -967,33 +1083,66 @@ int NextPlayerOverlaid(GameState& st, adv::NewDayContext& dc, const TurnData& da
         if (hooks.cancelComputerScreen) hooks.cancelComputerScreen();
     }
     if (*localHuman && hooks.turnDurationStart) hooks.turnDurationStart();
-    return DoNewTurn(st, data, session, ai, hooks);
+    const int v = DoNewTurn(st, data, session, ai, hooks);
+    if (*localHuman && hooks.forceNewHover) hooks.forceNewHover();
+    return v;
 }
 
 }  // namespace
 
 int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSession& session, AiTurnHooks& ai,
                TurnHooks& hooks, bool& dayPassed) {
+    // GF-IO-26: a record pushed past a poisoned m_eventRecords block during the turn that ends: the original's heap is
+    // corrupt from that push on (it faults at some later heap call), so the game is refused at the turn's change.
+    if (st.game.playRecords.overrun) {
+        hooks.failed = "a record pushed past m_eventRecords' poisoned block (GF-IO-26: heap corruption)";
+        return kNotReproduced;
+    }
     NewMapGame& g = st.game;
     dayPassed = false;
     if (map::IsOverlaid(st.currentPlayer)) return NextPlayerOverlaid(st, dc, data, session, ai, hooks, dayPassed);
     const int32_t prev = st.currentPlayer;
     {
         Turn t(st, data, session, ai, prev);
-        const int checks = game::EndOfTurnChecks(g, t.w.vc);
+        const int checks = game::EndOfTurnVictoryChecks(g, t.w.vc);
         t.Keep();
         if (checks != 0) {
             hooks.failed = "the end-of-turn checks";
             return kNotReproduced;
         }
         if (t.w.es.gameOver) return kStop;
-        // EndOfTurnChecks counts the death countdown down before the tavern heroes; the two touch different fields.
+        const int32_t local = t.w.vc.own->localPlayer;  // g_netLocalGamePos
+        if (!model::GameOf(g).IsPlayer(local)) {
+            hooks.failed = "the end-of-turn checks";
+            return kNotReproduced;
+        }
+        // m_recruits[i]'s m_heroes[id].m_flags unchecked (GOG 0x4c6fe0): an id outside the heroes (a hacked save)
+        // writes into the game object past them - refused, as NextPlayerOverlaid does (GF-GAME-12).
+        for (int32_t id : g.players[size_t(prev)].tavernHeroes)
+            if (id != -1 && (id < 0 || size_t(id) >= g.heroes.size())) {
+                hooks.failed = "nextPlayer: a tavern hero id outside the heroes (a write outside them)";
+                return kNotReproduced;
+            }
         for (int32_t id : g.players[size_t(prev)].tavernHeroes)
             if (id != -1) g.heroes[size_t(id)].flags &= ~kRecruitReserved;
         // CTurnDuration::clear GOG 0x557d60 through the host (the real-time timer is the screen's).
         if (IsLocalHuman(st, prev) && hooks.turnDurationClear) hooks.turnDurationClear();
         // game::saveGame GOG 0x4beea0 (the autosave) through the host.
-        if (IsLocalHuman(st, prev) && data.autosave && hooks.autosave) hooks.autosave(prev);
+        // saveGame's own advManager::demobilizeCurrHero(0, 1) first (not a won campaign scenario's save): the hero is
+        // back on its cell in the file and on the screen before deactivateCurrHero below.
+        if (IsLocalHuman(st, prev) && data.autosave) {
+            if (adv::DemobilizeCurrHero(t.w.hc, false, true) != 0) {
+                hooks.failed = "the autosave's demobilizeCurrHero";
+                return kNotReproduced;
+            }
+            if (hooks.autosave) hooks.autosave(prev);
+        }
+        // m_players[g_netLocalGamePos].m_deathCountDown > 0: decremented after the autosave (game.cpp nextPlayer;
+        // GF-VIC-02: the autosave holds the countdown before it).
+        if (size_t(local) < st.rest.players.size()) {
+            uint8_t& countdown = st.rest.players[size_t(local)].raw[map::player_field::kDeathCountDown];
+            if (int8_t(countdown) > 0) --countdown;
+        }
         // deactivateCurrTown(0) (advManager::deactivateCurrTown GOG 0x417570; the previous player is still the current
         // one), deactivateCurrHero(0).
         g.players[size_t(prev)].currentTown = -1;
@@ -1010,8 +1159,24 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
     const int32_t count = m.PlayerCount();
     auto newDay = [&]() -> int {
         dc.currentPlayer = count;  // g_netLocalGamePos stands at the player count during perDay
+        dc.currentRecord = prev;   // g_currentPlayer is still the player whose turn ended (GF-GAME-13)
         dc.activePlayer = true;
-        if (adv::PerDay(g, dc) != 0) {
+        // perDay's checkEndGame(0) after the "accumulate resources" victory: the host's, else the game's own with
+        // g_netLocalGamePos 8 and g_currentPlayer the previous player (as after the network game's perDay below).
+        std::function<int()> hostEnd = dc.checkEndGame;
+        if (!hostEnd)
+            dc.checkEndGame = [&]() -> int {
+                Turn t(st, data, session, ai, prev);
+                t.w.oc.localPlayer = count;
+                t.w.vc.currentPlayer = prev;
+                const int ended = game::CheckEndGame(g, 0, t.w.vc);
+                t.Keep();
+                return ended;
+            };
+        const int day = adv::PerDay(g, dc);
+        dc.checkEndGame = hostEnd;
+        dc.currentRecord = -1;
+        if (day != 0) {
             hooks.failed = "perDay";
             return kNotReproduced;
         }
@@ -1065,6 +1230,7 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
     const int32_t p = pos;
     st.currentPlayer = p;
     // CTurnUpdateMsg (its constructor inlined) to every player through the host: a computer's turn starts.
+    // host: netTurnUpdate - transmitRemoteData GOG 0x5545f0 (&msg, 0x7f, false, true).
     if (data.remoteOn && !g.players[size_t(p)].human && hooks.netTurnUpdate) hooks.netTurnUpdate(p);
     ClearEventRecords(g, p);
     // Full movement for the player's heroes, tavern heroes and garrison heroes (these also wake up).
@@ -1124,7 +1290,13 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
         return kNotReproduced;
     }
     if (!IsLocalHuman(st, p)) {
+        // host: defaultPointer - mouseManager::setPointer GOG 0x50cca0 (2, DEFAULT_SET)
+        if (hooks.defaultPointer) hooks.defaultPointer(2);
+        // by design: advManager::hideRoute GOG 0x419300 (1, 0, 1) - not called: g_currentPlayer is a computer and
+        // g_aiHeroMoveActive is 0 between the turns (philAI's moveHero clears it), so its owner test returns at once.
         TurnOnAiMusic(g);
+        // host: noDialogMenus — setNoDialogMenus GOG 0x4f81e0 (0).
+        if (hooks.noDialogMenus) hooks.noDialogMenus(0);
         ShowComputerScreen();
         if (hooks.showComputerScreen) hooks.showComputerScreen();
         session.adv.completeDrawEnabled = 0;
@@ -1168,6 +1340,10 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
             *hooks.playerTurn = p;
         }
     } else {
+        // host: noDialogMenus — setNoDialogMenus GOG 0x4f81e0 (1).
+        if (hooks.noDialogMenus) hooks.noDialogMenus(1);
+        // host: flushInput — inputManager::flush GOG 0x4ec570.
+        if (hooks.flushInput) hooks.flushInput();
         session.visibilityBit = uint16_t(1u << p);
         session.curWatchPlayer = p;
         // The "player's turn" window between human players (0x4c7748): with g_blackoutPlayer and more than one human
@@ -1181,7 +1357,9 @@ int NextPlayer(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSe
     }
     // CTurnDuration::start GOG 0x557d90 through the host.
     if (IsLocalHuman(st, p) && hooks.turnDurationStart) hooks.turnDurationStart();
-    return DoNewTurn(st, data, session, ai, hooks);
+    const int v = DoNewTurn(st, data, session, ai, hooks);
+    if (IsLocalHuman(st, p) && hooks.forceNewHover) hooks.forceNewHover();
+    return v;
 }
 
 int RunGame(GameState& st, adv::NewDayContext& dc, const TurnData& data, AiSession& session, AiTurnHooks& ai,

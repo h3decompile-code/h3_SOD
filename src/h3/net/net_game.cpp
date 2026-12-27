@@ -2,7 +2,11 @@
 // GOG addresses.
 #include "h3/net/net_game.h"
 
+#include "h3/mod/hdplus.h"
+
 #include <cstdio>
+
+#include "h3/mod/hdplus.h"
 
 namespace h3::net {
 
@@ -38,6 +42,42 @@ int32_t RecordI32(const uint8_t* rec, int at) {
 }
 void SetRecordI32(uint8_t* rec, int at, int32_t v) { std::memcpy(rec + at, &v, 4); }
 uint8_t Bit(int32_t pos) { return uint8_t(1u << (uint32_t(pos) & 31)); }  // `1 << pos` into a byte (x86 shl)
+}  // namespace
+
+uint8_t* NetGameState::DisabledByte(int32_t i) {
+    if (i == -2) return &numPlayers;
+    if (i == -1) return &numDeadPlayers;
+    if (i >= 0 && i < kNumPlayers) return reinterpret_cast<uint8_t*>(&playerDisabled[size_t(i)]);
+    uint16_t* const date[] = {&day, &week, &month};  // game +0x1f63e, +0x1f640, +0x1f642
+    if (i >= kNumPlayers && i < kNumPlayers + 6) return reinterpret_cast<uint8_t*>(date[(i - kNumPlayers) / 2]) + (i & 1);
+    return nullptr;
+}
+
+std::optional<bool> NetGameState::HumanAnyRecord(int32_t p) const {
+    if (p >= 0 && p < kNumPlayers) return IsHumanRecord(p);
+    if (!overlaidRecordByte) return std::nullopt;
+    const std::optional<uint8_t> b = overlaidRecordByte(p, uint32_t(player_field::kIsHuman));
+    if (!b) return std::nullopt;
+    return *b != 0;
+}
+
+std::optional<std::string> NetGameState::NameAnyRecord(int32_t p) const {
+    std::string name;
+    for (uint32_t off = uint32_t(player_field::kName);; ++off) {
+        // The byte's record: a name of 0..7 that runs past its record reads the next one (player 8's is overlaid).
+        int32_t q = p;
+        uint32_t at = off;
+        while (q >= 0 && q < kNumPlayers && at >= uint32_t(kPlayerRecordSize)) ++q, at -= uint32_t(kPlayerRecordSize);
+        std::optional<uint8_t> b;
+        if (q >= 0 && q < kNumPlayers) b = Player(q)[at];
+        else if (overlaidRecordByte) b = overlaidRecordByte(q, at);
+        if (!b) return std::nullopt;
+        if (*b == 0) return name;
+        name.push_back(char(*b));
+    }
+}
+
+namespace {
 
 // strcpy into a player record's name: the bytes run on into the record's next fields as the original's do.
 void CopyName(NetGameState& s, int player, const char* text) {
@@ -118,6 +158,10 @@ bool ComputeAdvNetControl(NetGameState& s) {
         return true;
     }
     const int32_t cur = s.netLocalGamePos;
+    // A seat outside 0..7 (a network game loaded from a save whose current player is outside them, OORU3-T3): the
+    // original's second loop never meets it again - a hang - unless m_playerDisabled[cur] (a byte outside the flags)
+    // sends it to the first live human, and advManager::open then reads unknown memory. App::LoadGame refuses such a
+    // load on both machines, so this is not reached.
     if (cur < 0 || cur >= kNumPlayers) return false;
     auto localHuman = [&s](int32_t p) { return p >= 0 && p < kNumPlayers && s.IsLocalHumanRecord(p); };
     if (s.playerDisabled[size_t(cur)]) {
@@ -136,15 +180,18 @@ bool ComputeAdvNetControl(NetGameState& s) {
     return true;
 }
 
-// getNextHumanPlayer GOG 0x4f4ba0 (game::isHuman GOG 0x4ce940 inlined). A start below -1 reads the byte before the
-// disabled flags (C's % keeps the sign): refused as -2.
+// getNextHumanPlayer GOG 0x4f4ba0 (game::isHuman GOG 0x4ce940 inlined). A start below -1 reads the bytes before the
+// disabled flags (C's % keeps the sign): m_numDeadPlayers / m_numPlayers, then unknown: refused as -2.
 int32_t GetNextHumanPlayer(const NetGameState& s, int32_t start) {
     int32_t checked = 0;
     const int32_t originalStart = start;
     start = (start + 1) % 8;
     for (;;) {
-        if (start < 0) return -2;
-        if (s.IsHuman(start) && !s.playerDisabled[size_t(start)]) break;
+        // A negative start (C's % keeps the sign) reads m_playerDisabled[start]: -1 / -2 are m_numDeadPlayers /
+        // m_numPlayers (DisabledByte), below them unknown: refused as -2.
+        const uint8_t* const disabled = s.DisabledByte(start);
+        if (!disabled) return -2;
+        if (s.IsHuman(start) && !*disabled) break;
         start = (start + 1) % 8;
         ++checked;
         if (checked >= kNumPlayers) return -1;
@@ -299,6 +346,8 @@ uint8_t HandleMPlayerLaunch(NetGameState& s, NetGameHost& h) {
 // g_config +0xd4), then initRemote (inlined) and this machine's player created. CHourGlass (inlined) runs from the
 // connect to the end. not ported: CLogFile::log 0x404df0 (empty).
 // not ported (the host's): NewSMapHeader::get GOG 0x4c5e00, CDPlayLobby::connect GOG 0x498cd0 (NetGameHost::LobbyConnect)
+// host: HourGlassStart - startMouseThread GOG 0x577790 (the inlined CHourGlass's constructor)
+// host: HourGlassStop - stopMouseThread GOG 0x577810 (its destructor)
 uint8_t LobbyLaunchConnect(NetGameState& s, NetGameHost& h) {
     std::strcpy(s.mapName, s.setupFilename);
     h.MapHeaderGet(s.setupPath, s.setupFilename);
@@ -450,6 +499,9 @@ void HandleNewHost(NetGameState& s, NetGameHost& h) {
 // not ported: CLogFile::log 0x404df0 (empty).
 // not ported (the host's or the dialog's): TDialogBox::~TDialogBox GOG 0x48fe90
 // not ported (the host's or the dialog's): CTextDialog::CTextDialog GOG 0x4907e0
+// host: TextDialogOpen - CTextDialog::setup GOG 0x490820 (the box's text, then open)
+// host: TextDialogOpen - heroWindow::open GOG 0x5feae0 (the box opened)
+// host: TextDialogClose - heroWindow::close GOG 0x5fec60 (the box closed)
 void OnPlayerDropUpdateMsg(NetGameState& s, NetGameHost& h, uint32_t dpid) {
     h.SetPointer(1, 1);
     h.TextDialogOpen(h.GeneralText(kTextPlayerDropReload));
@@ -458,6 +510,14 @@ void OnPlayerDropUpdateMsg(NetGameState& s, NetGameHost& h, uint32_t dpid) {
     if (!h.LoadGame(s.scFile, 0, 0)) h.LoadGame(s.rcFile, 0, 0);
     h.TextDialogClose();
     h.HourGlassStop();
+    if (h.DeferDropReload(dpid)) {
+        h.HourGlassStop();  // the hourglass's destructor
+        return;
+    }
+    OnPlayerDropUpdateResume(s, h, dpid);
+}
+
+void OnPlayerDropUpdateResume(NetGameState& s, NetGameHost& h, uint32_t dpid) {
     UpdateCurrentPlayers(s, h);
     const int32_t playerPos = GetGamePosFromDpid(s, dpid);
     if (playerPos != -1) ClearNetInfo(s, h, playerPos);
@@ -478,7 +538,19 @@ void OnPlayerDropUpdateMsg(NetGameState& s, NetGameHost& h, uint32_t dpid) {
 
 // handlePlayerDead GOG 0x556780. Inlined here: getNextHumanPlayer GOG 0x4f4ba0.
 void HandlePlayerDead(NetGameState& s, NetGameHost& h, int32_t deadGuy, uint8_t showMsg) {
-    s.playerDisabled[size_t(deadGuy)] = 1;
+    // host: PlayerName - game::getPlayerName GOG 0x4ceb60 (the defeated player's name)
+    // m_playerDisabled[deadGuy] with the peer's unchecked position (GF-NET-OOR-1): DisabledByte's neighbouring fields;
+    // past them unknown. A position outside 0..7 in the dialog draws frame deadGuy of the eight player flags (the
+    // sprite's frame table read past its end: unknown memory). Both refused before any effect.
+    uint8_t* const flag = s.DisabledByte(deadGuy);
+    const bool flagDialog = deadGuy != s.localGamePos && !s.goSolo && showMsg;
+    if (!flag || (flagDialog && (deadGuy < 0 || deadGuy >= kNumPlayers))) {
+        s.refused = "a dead player " + std::to_string(deadGuy) +
+                    (flag ? ": the defeat dialog's flag frame outside the eight" : ": m_playerDisabled's byte is not known");
+        return;
+    }
+    *flag = 1;
+    if (deadGuy < 0 || deadGuy >= kNumPlayers) s.disabledNeighbourWritten = true;
     if (deadGuy == s.localGamePos) {
         RemoteCleanupNet(s, h);
         if (showMsg) {
@@ -554,34 +626,15 @@ void HandleRemoteDeadPlayerExit(NetGameState& s, NetGameHost& h, int32_t dpGameP
                 s.curPlayerBit = Bit(next);
                 const uint8_t* p = s.Player(s.netLocalGamePos);
                 const int numHeroes = int8_t(p[player_field::kNumHeroes]);
-                for (int i = 0; i < numHeroes; ++i) {
-                    const int32_t id = RecordI32(p, player_field::kHeroes + 4 * i);
-                    uint8_t* hero = h.HeroRecord(id);
-                    const int32_t mobility = h.HeroMobility(id);
-                    SetRecordI32(hero, kHeroMovePoints, mobility);
-                    SetRecordI32(hero, kHeroMaxMovePoints, mobility);
-                }
+                for (int i = 0; i < numHeroes; ++i) h.ResetHeroMobility(RecordI32(p, player_field::kHeroes + 4 * i), false);
                 for (int i = 0; i < 2; ++i) {
                     const int32_t id = RecordI32(p, player_field::kRecruits + 4 * i);
-                    if (id != -1) {
-                        uint8_t* hero = h.HeroRecord(id);
-                        const int32_t mobility = h.HeroMobility(id);
-                        SetRecordI32(hero, kHeroMovePoints, mobility);
-                        SetRecordI32(hero, kHeroMaxMovePoints, mobility);
-                    }
+                    if (id != -1) h.ResetHeroMobility(id, false);
                 }
                 const int numTowns = int8_t(p[player_field::kNumTowns]);
                 for (int i = 0; i < numTowns; ++i) {
-                    const int32_t townId = int8_t(p[player_field::kTownIds + i]);
-                    const uint8_t* town = h.TownRecord(townId);
-                    const int32_t garrison = RecordI32(town, kTownGarrisonHero);
-                    if (garrison >= 0) {
-                        uint8_t* hero = h.HeroRecord(garrison);
-                        const int32_t mobility = h.HeroMobility(garrison);
-                        SetRecordI32(hero, kHeroMovePoints, mobility);
-                        SetRecordI32(hero, kHeroMaxMovePoints, mobility);
-                        hero[kHeroIsSleeping] = 0;
-                    }
+                    const int32_t garrison = h.TownGarrisonHero(int8_t(p[player_field::kTownIds + i]));
+                    if (garrison >= 0) h.ResetHeroMobility(garrison, true);
                 }
             }
             if (!h.TransmitSaveGame(next, 0, true, false)) h.ShutDown();
@@ -592,6 +645,30 @@ void HandleRemoteDeadPlayerExit(NetGameState& s, NetGameHost& h, int32_t dpGameP
         HandlePlayerDead(s, h, dpGamePos, showMsg);
     }
 }
+
+void NetGameHost::ResetHeroMobility(int32_t heroId, bool wake) {
+    uint8_t* hero = HeroRecord(heroId);
+    const int32_t mobility = HeroMobility(heroId);
+    SetRecordI32(hero, kHeroMovePoints, mobility);
+    SetRecordI32(hero, kHeroMaxMovePoints, mobility);
+    if (wake) hero[kHeroIsSleeping] = 0;
+}
+
+void NetGameHost::PlaceRemoteRecruit(int32_t heroId, int16_t x, int16_t y, int16_t z, int8_t owner) {
+    // type_obscuring_object::m_x / m_y / m_z, hero::m_flags, m_facing (kFacingE), m_owner.
+    constexpr size_t kX = 0, kY = 2, kZ = 4, kFlags = 0x105, kFacing = 0x47, kOwner = 0x22;
+    constexpr uint8_t kFacingE = 2;
+    uint8_t* hero = HeroRecord(heroId);
+    std::memcpy(hero + kX, &x, sizeof x);
+    std::memcpy(hero + kY, &y, sizeof y);
+    std::memcpy(hero + kZ, &z, sizeof z);
+    SetRecordI32(hero, kFlags, 0);
+    hero[kFacing] = kFacingE;
+    hero[kOwner] = uint8_t(owner);
+    HeroObscureCell(heroId);
+}
+
+int32_t NetGameHost::TownGarrisonHero(int32_t town) { return RecordI32(TownRecord(town), kTownGarrisonHero); }
 
 // sendMapChange GOG 0x482390.
 // not ported (the host's or the dialog's): transmitRemoteData GOG 0x5545f0
@@ -627,6 +704,40 @@ NetMsg* NetMsgHandlerPause::CheckHandleNet(NetGameState&, NetGameHost&, uint8_t,
 
 // CNetMsgHandlerPause::handleNetMsg GOG 0x555180.
 NetMsg* NetMsgHandlerPause::HandleNetMsg(NetGameState&, NetGameHost&, NetMsg*) { return nullptr; }
+
+// CDPlayHeroes::setNetMsgHandler GOG 0x553770 with CNetMsgHandler::copy GOG 0x555150.
+void SetSessionNetMsgHandler(void** slot, NetMsgHandlerBase* h) {
+    NetMsgHandlerBase* old = static_cast<NetMsgHandlerBase*>(*slot);
+    *slot = h;
+    if (old && h) h->Copy(*old);
+}
+
+// CNetMsgHandler::~CNetMsgHandler GOG 0x5578d0.
+void DestroySessionNetMsgHandler(void** slot, NetMsgHandlerBase& h) {
+    if (slot && *slot == &h) SetSessionNetMsgHandler(slot, nullptr);
+}
+
+// CNetMsgHandlerPause::CNetMsgHandlerPause GOG 0x557e30.
+void ConstructSessionPause(void** slot, NetMsgHandlerPause& p) {
+    p.inPopup = 0;
+    p.abortPopupMsg = nullptr;
+    if (slot) {
+        p.save = static_cast<NetMsgHandlerBase*>(*slot);
+        SetSessionNetMsgHandler(slot, &p);
+    }
+}
+
+// CNetMsgHandlerPause::~CNetMsgHandlerPause GOG 0x557ee0, then CNetMsgHandler::~CNetMsgHandler GOG 0x5578d0.
+void ViewHeroLeavePopup(int32_t remoteOn, void** slot) {
+    if (!remoteOn || !slot) return;
+    // Inlined here: CDPlayHeroes::getNetMsgHandler GOG 0x5537a0.
+    if (auto* h = static_cast<NetMsgHandlerBase*>(*slot)) h->inPopup = 0;
+}
+
+void DestroySessionPause(void** slot, NetMsgHandlerPause& p) {
+    if (slot) SetSessionNetMsgHandler(slot, p.save);
+    DestroySessionNetMsgHandler(slot, p);
+}
 
 NetMsg* NetMsgHandlerBase::HandleNetMsg(NetGameState& s, NetGameHost& h, NetMsg* msg) {
     return BaseHandleNetMsg(s, h, msg);
@@ -679,6 +790,7 @@ NetMsg* AdvMgrNetMsgHandler::HandleNetMsg(NetGameState& s, NetGameHost& h, NetMs
         // CGameTransmitInitMsg: fileSize +0x14, crc +0x18, thisPlayerDead +0x1c, isDiff +0x20, makeOrig +0x21.
         if (h.ReceiveSaveGame(I32(msg, 0x14), I32(msg, 0x18), msg->from, 1, reinterpret_cast<const uint8_t*>(msg)[0x20])) {
             if (I32(msg, 0x1c)) HandleRemoteDeadPlayerExit(s, h, msg->from, 1);
+            if (!s.refused.empty()) break;
             LoadRemote(s, h, reinterpret_cast<const uint8_t*>(msg)[0x21]);
         }
         break;
@@ -690,7 +802,15 @@ NetMsg* AdvMgrNetMsgHandler::HandleNetMsg(NetGameState& s, NetGameHost& h, NetMs
         h.DoNetCombat(msg);
         break;
     case kRsTurnUpdate: {
+        // The peer's position is not checked: outside 0..7 the record is the one laid over the game object
+        // (GF-NET-OOR-1); its isHuman and name bytes are read before any effect, the step refused where unknown.
         const int32_t pos = I32(msg, 0x14);
+        const std::optional<bool> human = s.HumanAnyRecord(pos);
+        const std::optional<std::string> name = human && *human ? s.NameAnyRecord(pos) : std::optional<std::string>("");
+        if (!human || !name) {
+            s.refused = "a turn update's player " + std::to_string(pos) + ": its record's bytes are not known";
+            break;
+        }
         s.netLocalGamePos = pos;
         s.currentPlayer = pos;
         s.curPlayerBit = Bit(pos);
@@ -698,8 +818,8 @@ NetMsg* AdvMgrNetMsgHandler::HandleNetMsg(NetGameState& s, NetGameHost& h, NetMs
             s.bottomViewType = 0;
             h.UpdBottomView(true, true, true);
         }
-        if (s.IsHumanRecord(s.currentPlayer)) {
-            h.ChatSystemMsg(Format(h.GeneralText(kTextPlayerTurnItsFormat), s.Name(s.currentPlayer)));
+        if (*human) {
+            h.ChatSystemMsg(Format(h.GeneralText(kTextPlayerTurnItsFormat), name->c_str()));
             s.playerTurn = s.netLocalGamePos;
         }
         break;
@@ -801,9 +921,13 @@ void AdvMgrNetMsgHandler::HandleGiftMsg(NetGameState& s, NetGameHost& h, const N
 // onClaimMine, onClaimTown, onBuildBoat, onEraseObject, onDeadHero, onRecruitHero, onDeadPlayer, onClaimGenerator,
 // onClaimGarrison, onClaimShipYard), game::getHero GOG 0x4317d0 (null for -1). type_point::operator!= GOG 0x482340
 // is the host's HeroAt.
+// not ported (the host's): advManager::getCell GOG 0x412bd0 (onEraseObject's: the host's EraseObject)
 // not ported (the host's or the dialog's): game::getCell GOG 0x42ed80
 // not ported (the host's or the dialog's): type_obscuring_object::getLocation GOG 0x42ec70
 void ProcessMapChangeNew(NetGameState& s, NetGameHost& h, const NetMsg* change) {
+    // host: HeroDeallocate - hero::deallocate GOG 0x4d9ec0 (CMCDeadHero)
+    // host: PlayerName - game::getPlayerName GOG 0x4ceb60 (CMCDeadPlayer's dialog)
+        // host: HeroObscureCell - type_obscuring_object::obscureCell GOG 0x4d75d0 (CMCRecruitHero: PlaceRemoteRecruit's)
     const uint8_t* p = reinterpret_cast<const uint8_t*>(change);
     auto u32 = [&](int at) { return uint32_t(I32(change, at)); };
     switch (change->subType) {
@@ -848,17 +972,10 @@ void ProcessMapChangeNew(NetGameState& s, NetGameHost& h, const NetMsg* change) 
     case kRsRecruitHero: {  // CMCRecruitHero: the hero +0x14, the point +0x18, the player +0x1c
         const uint32_t pt = u32(0x18);  // game::getCell's lookup of it is inlined and unused
         const int32_t heroId = I32(change, 0x14);
-        uint8_t* hero = h.HeroRecord(heroId);
         auto sext = [](uint32_t v, int bits) { return int32_t(v << (32 - bits)) >> (32 - bits); };
         const int16_t x = int16_t(sext(pt & 0x3ff, 10)), y = int16_t(sext((pt >> 16) & 0x3ff, 10)),
                       z = int16_t(sext((pt >> 26) & 0xf, 4));
-        std::memcpy(hero + 0, &x, 2);  // type_obscuring_object::m_x / m_y / m_z
-        std::memcpy(hero + 2, &y, 2);
-        std::memcpy(hero + 4, &z, 2);
-        SetRecordI32(hero, 0x105, 0);  // hero::m_flags
-        hero[0x47] = 2;                // hero::m_facing: kFacingE
-        hero[0x22] = uint8_t(I32(change, 0x1c));  // hero::m_owner
-        h.HeroObscureCell(heroId);
+        h.PlaceRemoteRecruit(heroId, x, y, z, int8_t(I32(change, 0x1c)));
         break;
     }
     case kRsDeadPlayer: {  // CMCDeadPlayer: the player +0x14
@@ -914,6 +1031,7 @@ void OnHideHero(NetGameState&, NetGameHost& h, const NetMsg* change) {
 // soundManager::stopMP3, mouseManager::setPointer, loadPlaySample / clearMemSample, normalDialogTimeOut,
 // CTurnDuration::isExpired GOG 0x557aa0.
 void PopupPlayerTurnInfo(NetGameState& s, NetGameHost& h) {
+    // host: PlayerName - playerData::getName GOG 0x4badb0 (the local player's name)
     if (h.IsIconic()) h.ShowWindowRestore();
     h.StopMp3();
     h.SetForegroundWindow();
@@ -947,6 +1065,7 @@ void PopupPlayerTurnInfo(NetGameState& s, NetGameHost& h) {
 // not ported (the host's or the dialog's): computeAdvNetControl GOG 0x41a660
 // not ported (the host's or the dialog's): transmitRemoteData GOG 0x5545f0
 void StartLocalPlayerTurn(NetGameState& s, NetGameHost& h) {
+    // host: DoNewTurn - game::doNewTurn GOG 0x4cc7d0
     h.StartLocalPlayerTurnHook();
     if (s.playerDisabled[size_t(s.netLocalGamePos)]) h.ComputeAdvNetControl();
     if (s.IsLocalHumanRecord(s.currentPlayer)) {
@@ -969,6 +1088,7 @@ void StartLocalPlayerTurn(NetGameState& s, NetGameHost& h) {
         h.Transmit(&msg.h, kAll, false, true);
         h.TurnDurationStart();
         PopupPlayerTurnInfo(s, h);
+        if (mod::HdPlus() && s.remoteOn) h.SaveTurnBegin();  // HD.TE at 0x419ea8 (the host leaves the hot seat out)
         s.playerTurn = GetLocalPlayerGamePos(s);
         s.weMoved = 1;
     }
@@ -1035,19 +1155,23 @@ bool AllPlayersReady(const NetGameState& s, const WaitForReadyPlayers& w) {
     return true;
 }
 
+// CWaitForReadyPlayersDlg's layout: m_startTime +0x78, m_lastMsg +0x7c, the pause handler +0x80, m_playerReady +0x90.
+constexpr int32_t kReadyToStartTime = 0x90 - 0x78, kReadyToHandler = 0x90 - 0x80;
+
 // CWaitForReadyPlayersDlg::handleMessage GOG 0x555190. Inlined here: onPlayerDrop (remote.cpp:1813),
 // CMessageKill::~CMessageKill GOG 0x474680 (the message destroyed on every exit), CReadyToPlayMsg's constructor.
 // not ported (the dialog's): CAnimatedDlg::tickAnimation GOG 0x554e10, CTextDialog::exitDialog GOG 0x490b20
 // not ported (the host's): CDPlayHeroes::transmitRemoteData GOG 0x553220 (the host's Transmit)
+// host: ReceiveChat - game::getPlayerName GOG 0x4ceb60 (receiveChat, inlined by GOG: the "%s: %s" chat line)
 int32_t WaitForReadyPlayersHandle(NetGameState& s, NetGameHost& h, WaitForReadyPlayers& w) {
-    if (int32_t(h.Time() - w.lastMsg) > 1000) {
+    if (!mod::WaitsStill(h.Time() - w.lastMsg, 1001)) {
         if (!h.IsHost()) {
             const NetMsg ready(kRsReadyToPlay, sizeof(NetMsg));
             h.Transmit(&ready, kAll, false, true);
             w.lastMsg = h.Time();
         }
     }
-    if (int32_t(h.Time() - w.startTime) >= 3000) {
+    if (!mod::WaitsStill(h.Time() - w.startTime, 3000)) {
         NetMsg* msg = h.GetRemoteData();
         if (msg) {
             int32_t result = 0;
@@ -1065,10 +1189,23 @@ int32_t WaitForReadyPlayersHandle(NetGameState& s, NetGameHost& h, WaitForReadyP
                 h.NormalDialog(h.GeneralText(kTextSessionDestroyed), kPlainDialog);
                 h.ShutDown();
                 break;
-            case kRsReadyToPlay:
-                w.playerReady[size_t(msg->from)] = 1;
+            case kRsReadyToPlay: {
+                const int32_t from = msg->from;  // m_playerReady[from] = 1 (+0x90), unchecked
+                if (from >= 0 && from < kNumPlayers) {
+                    w.playerReady[size_t(from)] = 1;
+                } else if (from >= -kReadyToStartTime && from < -kReadyToHandler) {  // m_startTime / m_lastMsg
+                    const int32_t at = from + kReadyToStartTime;
+                    constexpr int32_t kFieldBytes = int32_t(sizeof(uint32_t)), kByteBits = 8;
+                    constexpr uint32_t kByteMask = 0xffu;
+                    uint32_t& field = at < kFieldBytes ? w.startTime : w.lastMsg;
+                    const int shift = kByteBits * (at % kFieldBytes);
+                    field = (field & ~(kByteMask << shift)) | (1u << shift);
+                } else {
+                    w.strayReadyFrom = from;
+                }
                 if (AllPlayersReady(s, w) && h.IsHost()) result = 1;
                 break;
+            }
             case kRsAllReadyToPlay:
                 result = 1;
                 break;
@@ -1100,8 +1237,11 @@ int32_t LevelPickWaitHandle(NetGameState& s, NetGameHost& h, LevelPickWait& w) {
     case kRsHeroLevelUpdate: {
         // CHeroLevelUpdateMsg: the hero +0x14, the skill levels +0x18 (28), the primary skills +0x34 (4), the count +0x38.
         const int32_t heroId = I32(msg, 0x14);
-        if (heroId != -1) {
-            uint8_t* hero = h.HeroRecord(heroId);
+        // getHero(id): only -1 is NULL; any other id indexes m_heroes unchecked (GF-NET-12: an id outside 0..155 writes
+        // into the game object around the hero array, not modelled - the host gives no record and the copy is skipped;
+        // docs/findings.md).
+        uint8_t* hero = heroId != -1 ? h.HeroRecord(heroId) : nullptr;
+        if (hero) {
             const uint8_t* p = reinterpret_cast<const uint8_t*>(msg);
             std::memcpy(hero + 0xc9, p + 0x18, 28);   // hero::m_skillLevel
             std::memcpy(hero + 0x476, p + 0x34, 4);   // hero::m_stats
@@ -1144,6 +1284,7 @@ int32_t LevelPickWaitHandle(NetGameState& s, NetGameHost& h, LevelPickWait& w) {
 // not ported (the host's or the dialog's): CAnimatedDlg::tickAnimation GOG 0x554e10
 // not ported (the host's or the dialog's): CTextDialog::exitDialog GOG 0x490b20
 // not ported (the host's or the dialog's): t_complex_net_message::readMessage GOG 0x512e00
+// host: ReceiveChat - game::getPlayerName GOG 0x4ceb60 (receiveChat, inlined by GOG: the "%s: %s" chat line)
 int32_t RemoteBattleWaitHandle(NetGameState& s, NetGameHost& h, RemoteBattleWait& w) {
     NetMsg* msg = h.GetRemoteData();
     if (!msg) return 0;

@@ -127,6 +127,8 @@ uint64_t Bits48(const uint8_t* b) {  // bit i = byte i >> 3, bit i & 7
 
 // TObjectType::setImageName: the name's index (a new name gets the next one, and its .msk goes into the registry);
 // then +34..+4B from the registry entry.
+// Inlined here: ResourceManager::PointToSpriteResource GOG 0x55cf50 (lods.Find) and ReadFromBitmapResource GOG 0x55d0d0
+// (ReadStream of the mask's 14 bytes)
 int SetImageName(ObjectTypeRecord& rec, const std::string& name, ObjectImageRegistry& images, const res::LodSet& lods,
                  int mode) {
     const uint32_t before = uint32_t(images.names.size());
@@ -144,11 +146,12 @@ int SetImageName(ObjectTypeRecord& rec, const std::string& name, ObjectImageRegi
         if (dot == std::string::npos) msk += ".msk";
         else msk.replace(dot, std::string::npos, ".msk");
         int entry = -1;
+        // Inlined here: LODFile::pointAt GOG 0x4faa70 (the lookup: Find's FindIndex; the seek: ReadStream below)
         int lod = lods.Find(mode, res::LodList::Sprites, msk.c_str(), &entry);
         if (lod < 0) lod = lods.Find(mode, res::LodList::Sprites, "default.msk", &entry);
         if (lod >= 0) {  // ReadFromBitmapResource: 1, 1, 6, 6 bytes
-            std::vector<uint8_t> m;
-            if (!lods.Lod(lod).Read(entry, m) || m.size() < 14) return kNotReproduced;
+            std::vector<uint8_t> m;  // a short uncompressed entry: the archive's next bytes (GF-IO13-B5)
+            if (!lods.Lod(lod).ReadStream(entry, kMaskBytes, m)) return kNotReproduced;
             im.width = int8_t(m[0]);  // MOVSX
             im.height = int8_t(m[1]);
             im.colors = Bits48(&m[2]);
@@ -178,6 +181,7 @@ int ParseObjectType(const char* line, ObjectTypeRecord& rec, ObjectImageRegistry
     if (SetImageName(rec, name, images, lods, mode) != 0) return kNotReproduced;
     // passability := the line's mask | ~colors (bitset<48>::flip keeps bits 0..47).
     rec.passability = passability | (~rec.colors & kMask48);
+    // Inlined here: TObjectType::_setTriggerMask GOG 0x514a60.
     // _setTriggerMask: entrances := the line's mask & ~passability; the first one scanning rows from the bottom,
     // columns from the right.
     rec.entrances = entrances & ~rec.passability & kMask48;
@@ -205,6 +209,8 @@ int ParseObjectType(const char* line, ObjectTypeRecord& rec, ObjectImageRegistry
 
 int ParseObjectTypeTable(const res::TextFile& text, std::vector<ObjectTypeRecord>& out, ObjectImageRegistry& images,
                          const res::LodSet& lods, int mode) {
+    // Inlined here: ResourceManager::GetText GOG 0x55bdd0 is the caller's (LoadTextFileCached hands the text in).
+    // Inlined here: philAI::philAI GOG 0x524360 (a folded empty constructor: returns this, no effect).
     if (text.Count() == 0) return kNotReproduced;  // line 0 of an empty line vector
     const int32_t count = Atoi(text.Line(0));
     if (count < 0) return kNotReproduced;                      // unsigned: about 4e9 records
@@ -223,6 +229,7 @@ const std::string& ObjectImageName(const ObjectImageRegistry& images, uint32_t i
     return image < images.names.size() ? images.names[image] : empty;
 }
 
+// CObjectType::CObjectType GOG 0x506080 (TObjectType): the library's template from the table's record.
 ObjectTemplate MakeLibraryTemplate(const ObjectTypeRecord& rec, const ObjectImageRegistry& images) {
     ObjectTemplate t;
     t.defName = ObjectImageName(images, rec.image);

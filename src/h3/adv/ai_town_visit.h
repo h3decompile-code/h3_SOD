@@ -57,6 +57,12 @@ struct TownVisitWorld {
     const char* failedStep = nullptr;         // the first refusal (diagnostics)
 };
 
+// buySpecialBuilding's experience test (aiEnterTown, GOG 0x52575c..0x525894): the cost converted to float (FSTP
+// float) below the x87 product of the experience (Dungeon 1000.0f, Stronghold / Fortress float(the level's experience
+// increment)) and the hero's value of experience. The product is kept unrounded (53-bit precision control: a product
+// of two floats is exact in a double), so a cost the float product rounds onto is still bought.
+bool ExperienceWorthCost(int32_t cost, float experience, float ratio);
+
 // armyGroup::mergeArmies(source): while some source stack gains (AI value · count, less the weakest own stack's value
 // when it cannot join), the best joins (add, the source slot dismissed) or swaps places with the weakest stack.
 // false: a creature past the table.

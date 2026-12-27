@@ -128,10 +128,12 @@ struct Horde {
 struct TownConstants {
     uint64_t allowed[kTownTypeCount] = {};                         // 0x697740 (0x696760)
     uint64_t requirements[kTownTypeCount][kBuildingCount] = {};    // 0x6977e8 (0x696808)
-    // 0x6a8c20 (0x6a7c60): the buildings each building includes, [t * 44 + b]. The original indexes it with .h3m
-    // building 44 ("none") too: the last entry is the first dwelling cost that follows the table in memory
-    // (BuildingCosts::dwelling[0][0], wood and mercury).
-    uint64_t included[kTownTypeCount * kBuildingCount + 1] = {};
+    // 0x6a8c20 (0x6a7c60; GOG 0x6a8bb8): the buildings each building includes, [t * 44 + b]. The original indexes it
+    // with .h3m building 44 ("none") and with a town type past 8 (TH-Q1) too: the entries after the 396 are the dwelling
+    // costs that follow the table in memory (BuildingCosts::dwelling, 126 * 0x1c bytes = 441 qwords, up to GOG
+    // 0x6aa0e0), so types 9..18 read them (IncludedAt).
+    static constexpr int kIncludedPastCosts = kTownTypeCount * kTownCreatureCount * 0x1c / 8;
+    uint64_t included[kTownTypeCount * kBuildingCount + kIncludedPastCosts] = {};
     Horde hordes[kTownTypeCount][kHordesPerTown];                  // 0x6887f0 (0x687810)
     int32_t hordeBuildings[kHordeBuildingCount + 1] = {};          // 0x642e30 (0x641e08)
     int32_t mapBuildings[kTownTypeCount][kMapBuildingCount] = {};  // 0x688910 (0x687930): .h3m bit -> building
@@ -142,6 +144,15 @@ struct TownConstants {
 // false: an address is outside the exe's data, a list runs past it, a list names a building outside 0..63, or the
 // building bit table is not 1 << k. costs: the building costs (their first dwelling entry follows the included table).
 bool LoadTownConstants(const res::ExeImage& exe, const TownExeData& data, const BuildingCosts& costs, TownConstants& out);
+
+// The included table read flat (type * 44 + building) as the original does, the dwelling costs after it included
+// (TH-Q1: a town type 9..18). nullopt: before the table, or past the dwelling costs (memory not modelled).
+std::optional<uint64_t> IncludedAt(const TownConstants& c, int64_t index);
+
+// town::updateFullBuildingMask (inlined in buildBuilding GOG 0x5bede0 and the ship's update): builtIncluded = built
+// plus the included masks of every built building, read flat for the signed type byte (IncludedAt). false: an entry
+// not modelled (a negative type, or past type 18); the town is left with builtIncluded = built then.
+bool UpdateFullBuildingMask(TownState& t, const TownConstants& c);
 
 // town::hasBuilding GOG 0x4305a0 [H3Town::IsBuildingBuilt](id, withIncluded): the building's bit in built (or
 // builtIncluded). id: 0..63.
@@ -164,6 +175,14 @@ int TownMapArt(const TownState& t);
 // reproduced): b outside 0..43, a town type outside 0..8, or the horde chain past its fourth building (the original
 // reads the word after the table).
 bool CreateBuilding(TownState& t, int b, const TownConstants& c, const std::vector<CreatureInfo>& creatures);
+
+// town::createBuilding's result (its return: the building installed - a horde building becomes the upgraded horde when
+// the upgraded dwelling is there, an upgraded dwelling turns its horde into the upgraded one), from the town's built
+// mask as createBuilding steps it; the town is not changed (townManager::buildObj's newBuilding). The horde slots'
+// levels are read only where createBuilding reads them (its g_bitNumber reads), as the original does. nullopt: b
+// outside 0..43 or a town type outside 0..8 (not reproduced), or crash set: the horde chain past its fourth building
+// (the original reads the word after g_hordeBuildings, a code address, and faults indexing g_bitNumber with it).
+std::optional<int> CreatedBuildingId(const TownState& t, int b, const TownConstants& c, bool& crash);
 
 // town::changeGeneratorBonus(creature, delta): the first of the town type's 14 creatures equal to it gets delta in
 // dwellingBonus, a base creature also in its upgrade's entry. type: 0..8.

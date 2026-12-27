@@ -4,6 +4,7 @@
 #include <map>
 
 #include "h3/content/text.h"
+#include "h3/mod/builtin_options.h"
 #include "h3/mod/mod_keys.h"
 
 namespace h3::mod {
@@ -14,6 +15,11 @@ constexpr const char* kSettingsVersionKey = "SettingsVersion";
 constexpr const char* kPresetKey = "Preset";
 constexpr const char* kCustomKey = "Custom";
 constexpr const char* kShowAdvancedKey = "ShowAdvanced";
+// "Values=all": the section lists the value of every option its writer knew, so an option without a key was added
+// since. A section without it is from before: it lists only the values that differed from the declared defaults.
+constexpr const char* kValuesKey = "Values";
+constexpr const char* kOwnPrefix = "Own.";  // + the option's key: its value in the player's own set, put aside
+constexpr const char* kValuesAll = "all";
 constexpr const char* kSectionPrefix = "Mod.";
 constexpr const char* kRulesSuffix = ".Rules";
 constexpr const char* kEnabledKey = "Enabled";
@@ -35,6 +41,35 @@ std::string IniText(const json::Value& v) {
         return s;
     }
     return "";
+}
+
+// The built-in groups' options when their sections were last written without "Values=all" (master 786fe3c0). In such
+// a file a missing key of these means "off"; every other option came later. Closed: new options are not added here.
+constexpr const char* kSodSpBeforeValuesAll[] = {
+    "disablePlague", "disableDoubleGrowth", "disableWeeklyGrowth", "fixResourcesOverflow", "fixPrimaryOverflow",
+    "fixCreaturesOverflow", "qcOverflow", "movementBugs", "admiralBugFix", "heroFusion", "hireable", "eventBug",
+    "nagaBank", "vanish", "earthquake", "enchantersFix", "anchorBug", "fixTurretBug", "aiCheats", "aiNecromancy",
+    "fastBattleBugs", "aiMagicMirror", "development"};
+constexpr const char* kHdBeforeValuesAll[] = {
+    "fixRandHeroRandCreatures", "fixTavernRumours", "fixRmgStartingHeroInPrison", "fixRmgAnyUnknownErrors",
+    "fixReplayAi7Days", "sodTownPortalConfirm", "sodReplay", "sodHeroBoatDummy", "sodNewMapClearRecords",
+    "sodShipyardsOffMap", "sodCellGuards", "asyncSounds", "mapGrid", "skipMapMessages", "extCombatMgr",
+    "askQuickBattle", "cursorShadowAlwaysOn", "spellBook"};
+
+// Whether the writer of a section without "Values=all", at settings version `stored`, had the option: the lists above
+// for the built-in groups; for a mod its `sinceVersion`, where an option renamed since counts as the old one.
+bool ExistedInOldSection(const ModDecl& d, const OptionDecl& o, int stored) {
+    auto in = [&](const auto& keys) {
+        return std::any_of(std::begin(keys), std::end(keys), [&](const char* k) { return o.key == k; });
+    };
+    if (d.builtin && d.id == kSodSpGroupId) return in(kSodSpBeforeValuesAll);
+    if (d.builtin && d.id == kHdGroupId) return in(kHdBeforeValuesAll);
+    if (o.sinceVersion <= stored) return true;
+    for (const Migration& m : d.migrations)
+        if (m.from >= stored)
+            for (const auto& [oldKey, newKey] : m.rename)
+                if (newKey == o.key) return true;
+    return false;
 }
 
 // The raw ini values of one section through the migration chain from `from` to the current settings version.
@@ -83,6 +118,29 @@ void Migrate(const ModDecl& d, int from, std::map<std::string, std::string>& raw
     }
 }
 
+// The options that moved to another built-in group (MovedOptions): a file from before has them in the old one. Theirs is the
+// player's value, in the old group's own set too. Not from the former set "Standard" (no preset): its values were nobody's choice.
+IniFile WithMovedOptions(const IniFile& ini) {
+    IniFile out = ini;
+    for (const auto& [before, now] : MovedOptions()) {
+        const size_t a = before.find('.'), b = now.find('.');
+        const std::string key = before.substr(a + 1), home = SectionName(now.substr(0, b), true), newKey = now.substr(b + 1);
+        const IniFile::Section* from = out.Find(SectionName(before.substr(0, a), true));
+        const IniFile::Section* to = out.Find(home);
+        const std::string* preset = from ? from->Find(kPresetKey) : nullptr;
+        if (!preset || preset->empty() || (to && to->Find(newKey))) continue;
+        const std::string *value = from->Find(key), *own = from->Find(kOwnPrefix + key);
+        if (!value) continue;
+        std::vector<std::pair<std::string, std::string>> values;
+        if (to) values = to->values;
+        else values = {{kSettingsVersionKey, "1"}, {kPresetKey, kOursShippedPreset}, {kValuesKey, kValuesAll}};
+        values.emplace_back(newKey, *value);
+        if (own && *own != *value) values.emplace_back(kOwnPrefix + newKey, *own);
+        out.Replace(home, std::move(values));
+    }
+    return out;
+}
+
 }  // namespace
 
 ModStore& Mods() {
@@ -103,14 +161,22 @@ void ModStore::SetPackages(std::vector<ModPackage> packages, content::TextStore*
         s.values.resize(s.pkg.decl.options.size());
         for (size_t o = 0; o < s.values.size(); ++o) s.values[o] = s.pkg.decl.options[o].def;
         for (const PanelDecl& panel : s.pkg.decl.panels) s.panelKeys.push_back(panel.hotkey);
-        s.active = !s.pkg.broken && modsOn_;
+        s.enabled = s.pkg.decl.defaultEnabled;
+        s.active = s.activeAtStart = !s.pkg.broken && s.enabled && modsOn_;
         mods_.push_back(std::move(s));
     }
     for (int m = 0; m < Count(); ++m)
         if (!mods_[size_t(m)].pkg.broken) {
-            const std::string& dp = mods_[size_t(m)].pkg.decl.defaultPreset;
-            if (!dp.empty()) ApplyPreset(m, dp);
-            mods_[size_t(m)].custom = false;
+            // the start values: the default preset's (set directly: a mod that starts switched off, as the
+            // built-in groups do, takes them too)
+            ModState& s = mods_[size_t(m)];
+            const std::string& dp = s.pkg.decl.defaultPreset;
+            if (!dp.empty() && s.pkg.decl.FindPreset(dp)) {
+                s.preset = dp;
+                for (size_t o = 0; o < s.values.size(); ++o)
+                    if (s.pkg.decl.options[o].type != OptType::kAction) s.values[o] = PresetValue(m, int(o), dp);
+            }
+            s.custom = false;
         }
 }
 
@@ -140,7 +206,12 @@ std::string ModStore::ModName(int m) const {
 std::vector<int> ModStore::Order() const {
     std::vector<int> order(static_cast<size_t>(Count()));
     for (int m = 0; m < Count(); ++m) order[size_t(m)] = m;
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return ModName(a) < ModName(b); });
+    // the game's own groups first, in their declared order; then the mods by name
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+        const bool ba = mods_[size_t(a)].pkg.decl.builtin, bb = mods_[size_t(b)].pkg.decl.builtin;
+        if (ba || bb) return ba && !bb;
+        return ModName(a) < ModName(b);
+    });
     return order;
 }
 
@@ -149,6 +220,17 @@ OptValue& ModStore::Slot(int m, int o) {
     if (context_.inGame && s.pkg.decl.options[size_t(o)].scope == Scope::kRule && !s.gameRules.empty())
         return s.gameRules[size_t(o)];
     return s.values[size_t(o)];
+}
+
+bool ModStore::SettingApart(int m, int o) const {
+    const ModState& s = mods_[size_t(m)];
+    const OptionDecl& d = s.pkg.decl.options[size_t(o)];
+    if (!s.pkg.decl.keepMidGame || !context_.inGame || d.scope != Scope::kRule) return false;
+    return !d.midGame || (context_.multiplayer && !d.keepMidGame);
+}
+
+const OptValue& ModStore::Setting(int m, int o) const {
+    return SettingApart(m, o) ? mods_[size_t(m)].values[size_t(o)] : Value(m, o);
 }
 
 const OptValue& ModStore::Value(int m, int o) const { return const_cast<ModStore*>(this)->Slot(m, o); }
@@ -169,6 +251,7 @@ bool ModStore::Enabled(int m, int o) const {
 
 OptValue ModStore::Effective(int m, int o) const {
     const OptionDecl& d = mods_[size_t(m)].pkg.decl.options[size_t(o)];
+    if (d.inDevelopment) return d.def;
     if (d.disabledValue && !Enabled(m, o)) return *d.disabledValue;
     return Value(m, o);
 }
@@ -178,12 +261,15 @@ bool ModStore::Editable(int m, int o) const {
     if (s.pkg.broken || !s.active) return false;
     if (lockedBy && !lockedBy(m, o).empty()) return false;
     const OptionDecl& d = s.pkg.decl.options[size_t(o)];
+    if (d.inDevelopment) return false;
     if (d.scope != Scope::kRule || !context_.inGame) return true;
-    return d.midGame && !context_.multiplayer;
+    // a player's own switch (OptionDecl::keepMidGame) is nobody's rule: HD's system options turn it in every game
+    return d.midGame && (d.keepMidGame || !context_.multiplayer);
 }
 
 bool ModStore::DiffersFromDefault(int m, int o) const {
-    return Value(m, o) != mods_[size_t(m)].pkg.decl.options[size_t(o)].def;
+    const OptionDecl& d = mods_[size_t(m)].pkg.decl.options[size_t(o)];
+    return !d.inDevelopment && Value(m, o) != d.def;
 }
 
 void ModStore::Batch(int m, ChangeReason reason, const std::function<void()>& change) {
@@ -236,8 +322,18 @@ bool ModStore::Set(int m, int o, const OptValue& v, ChangeReason reason, std::st
     if (!ValueValid(d, v, why)) return false;
     if (Value(m, o) == v) return true;
     const ChangeReason r = context_.inGame && d.scope == Scope::kRule ? ChangeReason::kMidGame : reason;
-    Batch(m, r, [&] { Slot(m, o) = v; });
+    const std::vector<OptValue> before = s.gameRules;
+    Batch(m, r, [&] {
+        Slot(m, o) = v;
+        KeepMidGame(m, before);
+    });
     s.custom = true;
+    // The set put aside follows the change: one made without DropOwn (a key in a battle, the mod's own code) loses nothing.
+    if (TwoSets(m) && s.own.size() == s.values.size()) {
+        s.own[size_t(o)] = v;
+        const std::vector<int> all = AllOptions(m);
+        if (std::all_of(all.begin(), all.end(), [&](int i) { return s.own[size_t(i)] == PresetValue(m, i, s.preset); })) DropOwn(m);
+    }
     return true;
 }
 
@@ -256,14 +352,86 @@ OptValue ModStore::PresetValue(int m, int o, const std::string& presetId) const 
 void ModStore::ApplyPreset(int m, const std::string& presetId) {
     ModState& s = mods_[size_t(m)];
     if (s.pkg.broken) return;
+    if (Custom(m) && !(TwoSets(m) && HasOwn(m))) {  // a set already aside has the changes too (Set)
+        s.own.clear();
+        for (const int o : AllOptions(m)) s.own.push_back(Setting(m, o));
+    }
     s.preset = s.pkg.decl.FindPreset(presetId) ? presetId : "";
+    PutPreset(m, AllOptions(m));
+    // a kept change is the setting itself: a locked option left at another value leaves the set changed
+    s.custom = context_.inGame && s.pkg.decl.keepMidGame && OffPreset(m);
+}
+
+void ModStore::ApplyOwn(int m) {
+    ModState& s = mods_[size_t(m)];
+    if (s.pkg.broken || s.own.size() != s.values.size()) return;
+    const std::vector<OptValue> own = s.own;
+    PutValues(m, AllOptions(m), [&](int o) { return own[size_t(o)]; });
+    s.custom = true;
+}
+
+bool ModStore::TwoSets(int m) const {
+    const ModDecl& d = mods_[size_t(m)].pkg.decl;
+    return d.builtin || d.presets.empty();
+}
+
+bool ModStore::ReplacesOwn(int m, int o, const OptValue& v) const {
+    const ModState& s = mods_[size_t(m)];
+    if (!TwoSets(m) || s.own.size() != s.values.size() || Custom(m) || Value(m, o) == v) return false;
+    bool differs = false, same = true;  // from the set in force; as the change makes it
+    for (const int i : AllOptions(m)) {
+        if (s.pkg.decl.options[size_t(i)].type == OptType::kAction) continue;
+        const OptValue &own = s.own[size_t(i)], &now = Setting(m, i);
+        differs = differs || own != now;
+        same = same && own == (i == o ? v : now);
+    }
+    return differs && !same;
+}
+
+std::vector<int> ModStore::AllOptions(int m) const {
     std::vector<int> all;
-    for (size_t o = 0; o < s.pkg.decl.options.size(); ++o) all.push_back(int(o));
+    for (size_t o = 0; o < mods_[size_t(m)].pkg.decl.options.size(); ++o) all.push_back(int(o));
+    return all;
+}
+
+void ModStore::PutPreset(int m, const std::vector<int>& list) {
+    PutValues(m, list, [&](int o) { return PresetValue(m, o, mods_[size_t(m)].preset); });
+}
+
+void ModStore::PutValues(int m, const std::vector<int>& list, const std::function<OptValue(int o)>& value) {
+    ModState& s = mods_[size_t(m)];
+    const std::vector<OptValue> before = s.gameRules;
     Batch(m, ChangeReason::kPreset, [&] {
-        for (int o : all)
-            if (Editable(m, o)) Slot(m, o) = PresetValue(m, o, s.preset);
+        for (int o : list) {
+            const OptionDecl& d = s.pkg.decl.options[size_t(o)];
+            if (d.inDevelopment && s.active && !context_.inGame)
+                s.values[size_t(o)] = value(o);
+            else if (SettingApart(m, o) && s.active && !d.inDevelopment)
+                s.values[size_t(o)] = value(o);  // the running game keeps its own
+            else if (Editable(m, o))
+                Slot(m, o) = value(o);
+        }
+        KeepMidGame(m, before);
     });
-    s.custom = false;
+}
+
+void ModStore::KeepMidGame(int m, const std::vector<OptValue>& before) {
+    ModState& s = mods_[size_t(m)];
+    if (!context_.inGame || before.size() != s.gameRules.size()) return;
+    for (size_t o = 0; o < s.gameRules.size(); ++o) {
+        const OptionDecl& d = s.pkg.decl.options[o];
+        if ((s.pkg.decl.keepMidGame || d.keepMidGame) && d.scope == Scope::kRule && s.gameRules[o] != before[o])
+            s.values[o] = s.gameRules[o];
+    }
+}
+
+bool ModStore::OffPreset(int m) const {
+    const ModState& s = mods_[size_t(m)];
+    for (size_t o = 0; o < s.pkg.decl.options.size(); ++o)
+        if (s.pkg.decl.options[o].type != OptType::kAction && (!lockedBy || lockedBy(m, int(o)).empty()) &&
+            Setting(m, int(o)) != PresetValue(m, int(o), s.preset))
+            return true;
+    return false;
 }
 
 void ModStore::RestoreDefaults(int m) { ApplyPreset(m, mods_[size_t(m)].preset); }
@@ -271,14 +439,12 @@ void ModStore::RestoreDefaults(int m) { ApplyPreset(m, mods_[size_t(m)].preset);
 void ModStore::RestoreDefaults(int m, const std::vector<int>& options) {
     ModState& s = mods_[size_t(m)];
     if (s.pkg.broken) return;
-    Batch(m, ChangeReason::kPreset, [&] {
-        for (int o : options)
-            if (Editable(m, o)) Slot(m, o) = PresetValue(m, o, s.preset);
-    });
-    bool same = true;
-    for (size_t o = 0; o < s.pkg.decl.options.size(); ++o)
-        if (Value(m, int(o)) != PresetValue(m, int(o), s.preset)) same = false;
-    if (same) s.custom = false;
+    const bool follows = Custom(m) && TwoSets(m) && s.own.size() == s.values.size();
+    PutPreset(m, options);
+    if (!OffPreset(m))
+        s.custom = false;
+    else if (follows)
+        for (const int o : options) s.own[size_t(o)] = Setting(m, o);
 }
 
 void ModStore::StartGame() {
@@ -299,10 +465,29 @@ void ModStore::EndGame() {
     for (int m = 0; m < Count(); ++m) ApplySwitch(m, false);
 }
 
+std::vector<int> ModStore::LoadGameRules(int m, const std::map<int, OptValue>& values, ChangeReason reason) {
+    ModState& s = mods_[size_t(m)];
+    std::vector<int> set;
+    if (!context_.inGame || !s.active || s.gameRules.size() != s.pkg.decl.options.size()) return set;
+    Batch(m, reason, [&] {
+        for (const auto& [o, v] : values) {
+            if (o < 0 || size_t(o) >= s.gameRules.size()) continue;
+            const OptionDecl& d = s.pkg.decl.options[size_t(o)];
+            if (d.scope != Scope::kRule || d.inDevelopment || !ValueValid(d, v, nullptr)) continue;
+            s.gameRules[size_t(o)] = v;
+            set.push_back(o);
+        }
+    });
+    return set;
+}
+
 ModStore::SwitchTime ModStore::SwitchTimeOf(int m) const {
     const ModDecl& d = mods_[size_t(m)].pkg.decl;
     if (d.needsRestart) return SwitchTime::kRestart;
     if (!context_.inGame || !d.HasRules()) return SwitchTime::kNow;
+    // SoD_SP and HD Mod are loaded or not at the original's start-up: never in a running game, even where every
+    // option of the group may change. Our own mod goes by its options, as any mod.
+    if (d.id == kSodSpGroupId || d.id == kHdGroupId) return SwitchTime::kNextGame;
     // a mod with rules switches during a game only where every rule of it may change mid-game (single player)
     const bool allMidGame = std::all_of(d.options.begin(), d.options.end(),
                                         [](const OptionDecl& o) { return o.scope != Scope::kRule || o.midGame; });
@@ -311,9 +496,11 @@ ModStore::SwitchTime ModStore::SwitchTimeOf(int m) const {
 
 void ModStore::ApplySwitch(int m, bool force) {
     ModState& s = mods_[size_t(m)];
-    const bool want = s.enabled && modsOn_ && !s.pkg.broken;
+    const bool want = Wanted(m);
     if (want == s.active) return;
-    if (!force && SwitchTimeOf(m) != SwitchTime::kNow) return;
+    // HD's packs are read at the next start; their entry opens for changes at once (ActiveHdPacks asks a store of its
+    // own at the start)
+    if (!force && !s.pkg.decl.hdPack && SwitchTimeOf(m) != SwitchTime::kNow) return;
     s.active = want;
     if (want && context_.inGame && s.pkg.decl.HasRules() && s.gameRules.empty()) s.gameRules = s.values;
     if (onActivation) onActivation(m, want);
@@ -561,13 +748,23 @@ void ModStore::ApplyIniValues(int m, const IniFile::Section* section, bool rules
     if (section)
         for (const auto& [k, v] : section->values)
             if (k != kSettingsVersionKey && k != kPresetKey && k != kCustomKey && k != kShowAdvancedKey &&
-                k != kEnabledKey && k.rfind(kPanelKeyPrefix, 0) != 0)
+                k != kEnabledKey && k != kValuesKey && k.rfind(kOwnPrefix, 0) != 0 && k.rfind(kPanelKeyPrefix, 0) != 0)
                 raw[k] = v;
     if (storedVersion < d.settingsVersion) Migrate(d, storedVersion, raw);
+    const std::string* values = section ? section->Find(kValuesKey) : nullptr;
+    const bool all = values && *values == kValuesAll;
     for (size_t o = 0; o < d.options.size(); ++o) {
         const OptionDecl& od = d.options[o];
         if ((od.scope == Scope::kRule) != rules || od.type == OptType::kAction) continue;
-        // start from the declared default: only values that differ from it are written
+        // an option the file does not know takes the selected preset's value; the others start from the declared
+        // default (a missing key of an old section, the cells of a table that are not listed)
+        const std::string cells = od.key + ".";
+        const auto cell0 = raw.lower_bound(cells);
+        const bool listed = raw.count(od.key) || (cell0 != raw.end() && cell0->first.rfind(cells, 0) == 0);
+        if (!listed && (!section || all || !ExistedInOldSection(d, od, storedVersion))) {
+            s.values[o] = PresetValue(m, int(o), s.preset);
+            continue;
+        }
         OptValue v = od.def;
         if (od.type == OptType::kTable) {
             const std::string prefix = od.key + ".";
@@ -597,7 +794,8 @@ void ModStore::ApplyIniValues(int m, const IniFile::Section* section, bool rules
     }
 }
 
-void ModStore::ReadIni(const IniFile& ini, const std::function<void(const std::string&)>& log) {
+void ModStore::ReadIni(const IniFile& file, const std::function<void(const std::string&)>& log) {
+    const IniFile ini = WithMovedOptions(file);
     const IniFile::Section* global = ini.Find(kModsSection);
     const std::string* globalOn = global ? global->Find(kEnabledKey) : nullptr;
     modsOn_ = !globalOn || *globalOn != "0";
@@ -609,8 +807,8 @@ void ModStore::ReadIni(const IniFile& ini, const std::function<void(const std::s
         const IniFile::Section* rules = ini.Find(SectionName(d.id, true));
         // the switch and the panels' hotkeys; at start-up every switch applies at once (nothing is loaded yet)
         const std::string* on = ui ? ui->Find(kEnabledKey) : nullptr;
-        s.enabled = !on || *on != "0";
-        s.active = s.enabled && modsOn_;
+        s.enabled = on ? *on != "0" : d.defaultEnabled;
+        s.active = s.activeAtStart = s.enabled && modsOn_;
         for (size_t p = 0; p < d.panels.size(); ++p) {
             const std::string* key = ui ? ui->Find(kPanelKeyPrefix + d.panels[p].id + kPanelKeySuffix) : nullptr;
             std::string norm;
@@ -627,13 +825,27 @@ void ModStore::ReadIni(const IniFile& ini, const std::function<void(const std::s
             s.iniProblems.push_back(problem);
             if (log) log("mods: " + problem);
         }
-        ApplyIniValues(m, ui, false, version(ui), log);
-        ApplyIniValues(m, rules, true, version(rules), log);
         const IniFile::Section* first = ui ? ui : rules;
         const std::string* preset = first->Find(kPresetKey);
-        s.preset = preset && d.FindPreset(*preset) ? *preset : "";
+        s.preset = preset && d.FindPreset(*preset) ? *preset : "";  // before the values: a new option takes its value
+        ApplyIniValues(m, ui, false, version(ui), log);
+        ApplyIniValues(m, rules, true, version(rules), log);
+        // HD Mod and SoD_SP have one set, the shipped one: "Standard" (every option as in the original) is the mod
+        // switched off. A file that says it keeps its values, as changes of the shipped set.
+        if (d.builtin && s.preset.empty()) s.preset = d.defaultPreset;
         const std::string* custom = first->Find(kCustomKey);
-        s.custom = custom && *custom == "1";
+        // also when a preset has other values than when the file was written: the stored ones win
+        s.custom = (custom && *custom == "1") || OffPreset(m);
+        s.own.clear();
+        for (const IniFile::Section* section : {ui, rules})
+            for (size_t o = 0; section && o < d.options.size(); ++o) {
+                const std::string* text = section->Find(kOwnPrefix + d.options[o].key);
+                OptValue v;
+                if (!text || !ValueFromIni(d.options[o], *text, v, nullptr) || !ValueValid(d.options[o], v, nullptr)) continue;
+                if (s.own.empty())  // an option without a value of its own there: the preset's
+                    for (const int i : AllOptions(m)) s.own.push_back(PresetValue(m, i, s.preset));
+                s.own[o] = v;
+            }
         const std::string* adv = ui ? ui->Find(kShowAdvancedKey) : nullptr;
         s.showAdvanced = adv && *adv == "1";
     }
@@ -651,21 +863,30 @@ void ModStore::WriteIni(IniFile& ini) const {
             values.emplace_back(kPresetKey, s.preset);
             if (s.custom) values.emplace_back(kCustomKey, "1");
             if (!rules && s.showAdvanced) values.emplace_back(kShowAdvancedKey, "1");
-            if (!rules && !s.enabled) values.emplace_back(kEnabledKey, "0");
+            if (!rules && s.enabled != d.defaultEnabled) values.emplace_back(kEnabledKey, s.enabled ? "1" : "0");
             if (!rules)
                 for (size_t p = 0; p < d.panels.size(); ++p)
                     if (s.panelKeys[p] != d.panels[p].hotkey)
                         values.emplace_back(kPanelKeyPrefix + d.panels[p].id + kPanelKeySuffix, s.panelKeys[p]);
+            // every value, the defaults too: "switched off" must differ from "not known yet"
+            values.emplace_back(kValuesKey, kValuesAll);
             for (size_t o = 0; o < d.options.size(); ++o) {
                 const OptionDecl& od = d.options[o];
                 if ((od.scope == Scope::kRule) != rules || od.type == OptType::kAction) continue;
                 const OptValue& v = s.values[o];
-                if (v == od.def) continue;
                 if (od.type == OptType::kTable) {
+                    // the table's own key (the number of cells) lists a table without changed cells too
+                    values.emplace_back(od.key, std::to_string(v.cells.size()));
                     for (const auto& [cell, x] : v.cells) values.emplace_back(od.key + "." + cell, std::to_string(x));
                     continue;
                 }
                 values.emplace_back(od.key, ValueToIni(od, v));
+            }
+            // the set put aside; the sets of tables are not kept over a restart
+            for (size_t o = 0; o < s.own.size(); ++o) {
+                const OptionDecl& od = d.options[o];
+                if ((od.scope == Scope::kRule) == rules && od.type != OptType::kAction && od.type != OptType::kTable)
+                    values.emplace_back(kOwnPrefix + od.key, ValueToIni(od, s.own[o]));
             }
             ini.Replace(SectionName(d.id, rules), std::move(values));
         }

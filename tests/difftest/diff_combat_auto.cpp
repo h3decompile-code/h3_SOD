@@ -1,9 +1,11 @@
 // Diff tests of the adventure AI's battle estimate and the auto-resolved battle (h3/combat/auto_combat) on the shared
 // stand (combat_stand.h).
 #include "difftest/combat_stand.h"
+#include "difftest/hd_army_bias.h"
 #include "difftest/h3m_objects_stand.h"
 #include "h3/adv/terrain_cost.h"
 #include "h3/combat/auto_combat.h"
+#include "h3/mod/options.h"
 
 using namespace combat_stand;
 
@@ -71,6 +73,7 @@ AiArmy RandomArmy(std::mt19937& r, const AttackStand& s) {
         a.types[size_t(i)] = type;
         a.counts[size_t(i)] = int32_t(r() % 4 ? 1 + r() % 60 : 1 + r() % 2000);
     }
+    hdbias::BiasArmy(a.types.data(), a.counts.data(), 7, r, true);  // the HD stand's H3_HD_ARMY_BIAS (QCoverflow)
     return a;
 }
 
@@ -85,6 +88,31 @@ void SpellHero(std::mt19937& r, HeroState& h) {
     for (int sk : {1, 10, 14, 15, 16, 17, 19, 25}) h.secSkill[sk] = combat_stand::SkillLevel(r, sk);
     for (int k = 0; k < 4; ++k) h.primarySkill[k] = int8_t(r() % 8 == 0 ? int8_t(r()) : int8_t(r() % 25));
 }
+
+// For a scope: one creature of the armies with speed 0 in both tables, which only SoD_SP's guard (LoHook 0x42437d on
+// initializeCreatures' division) lets through; without the guard nothing.
+class SpeedZero {
+public:
+    SpeedZero(AttackStand& s, const AiArmy& army, uint32_t pick) {
+        constexpr uint32_t kRow = 0x74, kSpeed = 0x50;
+        const int32_t type = army.types[pick % army.types.size()];
+        if (!h3::mod::ZeroSpeedDivisorGuard() || type < 0 || size_t(type) >= s.stats.size()) return;
+        ours_ = &s.stats[size_t(type)].speed;
+        theirs_ = reinterpret_cast<int32_t*>(uintptr_t(*At<uint32_t>(ca::kCreaturesPtr) + uint32_t(type) * kRow + kSpeed));
+        was_ = *ours_, theirsWas_ = *theirs_;
+        *ours_ = *theirs_ = 0;
+    }
+    ~SpeedZero() {
+        if (ours_) *ours_ = was_, *theirs_ = theirsWas_;
+    }
+    SpeedZero(const SpeedZero&) = delete;
+    SpeedZero& operator=(const SpeedZero&) = delete;
+    bool On() const { return ours_ != nullptr; }
+
+private:
+    int32_t *ours_ = nullptr, *theirs_ = nullptr;
+    int32_t was_ = 0, theirsWas_ = 0;
+};
 
 }  // namespace
 
@@ -118,7 +146,7 @@ TEST(Diff_CombatAutoResolve) {
     h3::Random rng;
     Counter estimate, resolve, rngs;
     int refused = 0, cast = 0, wiped = 0, changed = 0, withTown = 0, onGround = 0, noDefender = 0, stacksSet = 0;
-    int emptySides = 0;
+    int emptySides = 0, slowOnes = 0;
     std::mt19937 r22(2222);  // coverage round 22's Sorcery specialists (their own stream)
     std::vector<int32_t> sorcerers;
     for (size_t id = 0; id < s.db.heroSpecialties.size() && id < 156; ++id)
@@ -188,6 +216,8 @@ TEST(Diff_CombatAutoResolve) {
         if (!battle) {
             HeroState heroes[2] = {w.heroes[0], w.heroes[1]};
             AiArmy ours[2] = {armies[0], armies[1]};
+            const SpeedZero slow(s, armies[it % 2], uint32_t(it) * 2654435761u >> 16);
+            slowOnes += slow.On();
             const CombatContext c = s.Context(w.b.field, mapKind);
             const std::optional<bool> o = AiAutoCombat(&heroes[0], w.hasHero[1] ? &heroes[1] : nullptr, ours[0],
                                                        ours[1], hasTown ? &town : nullptr, special, c, rng);
@@ -263,6 +293,10 @@ TEST(Diff_CombatAutoResolve) {
     std::printf("  estimates %d (mana spent %d, armies changed %d, wiped %d, with a town %d, on special ground %d, "
                 "without a defender %d), auto-resolved battles %d (stacks set %d), refused %d\n",
                 estimate.runs, cast, changed, wiped, withTown, onGround, noDefender, resolve.runs, stacksSet, refused);
+    if (h3::mod::ZeroSpeedDivisorGuard()) {
+        std::printf("  a creature of speed 0 in %d estimates\n", slowOnes);
+        CHECK(slowOnes > 100);
+    }
     for (const Counter* k : {&estimate, &resolve, &rngs}) CHECK_EQ(k->bad, 0);
     CHECK(cast > 0 && changed > 0 && wiped > 0 && withTown > 0 && onGround > 0 && noDefender > 0 && stacksSet > 0);
 }
@@ -348,6 +382,7 @@ TEST(Diff_CombatAiValueOfCombat) {
             att.armyTypes[i] = empty ? -1 : type;
             att.armyCounts[i] = empty ? 0 : int32_t(r() % 4 ? 1 + r() % 60 : 1 + r() % 1500);
         }
+        hdbias::BiasArmy(att.armyTypes, att.armyCounts, 7, r, true);  // the HD stand's H3_HD_ARMY_BIAS (QCoverflow)
         const bool hasDefender = !quickOp && r() % 2;
         AiArmy defArmy = RandomArmy(r, s);
         if (quickOp) {  // a guard the hero can beat, a hero near its next level

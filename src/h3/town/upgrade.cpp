@@ -2,7 +2,10 @@
 
 #include <cmath>
 
+#include "h3/game/hero_level.h"
+#include "h3/game/player_did.h"
 #include "h3/game/town_data.h"
+#include "h3/game/town_past.h"
 
 namespace h3::town {
 
@@ -22,30 +25,37 @@ constexpr int32_t kGold = content::Raw(content::Resource::Gold);  // the last re
 bool RoeElemental(int32_t type, int32_t mapKind) { return mapKind == kRoeMap && type >= kFirstElemental && type <= kLastElemental; }
 
 // The creature record's town and level (type -1: the static data before the table). false: past the table.
-bool TownLevel(int32_t type, const std::vector<game::CreatureInfo>& creatures, int32_t& town, int32_t& level) {
+bool TownLevel(int32_t type, const std::vector<game::CreatureInfo>& creatures, int32_t& town, int32_t& level,
+               const game::HeroTables* past = nullptr) {
     if (type == -1) {
         town = kNoCreatureTown;
         level = kNoCreatureLevel;
         return true;
     }
-    if (type < 0 || size_t(type) >= creatures.size()) return false;
+    if (type < 0 || size_t(type) >= creatures.size()) {
+        // akCreatureTypeTraits[type].m_town / m_level (+0, +4) past the table (QR1-T9): the row the original reads.
+        if (!past) return false;
+        const std::optional<int32_t> t = game::CreatureRowI32(*past, type, 0), l = game::CreatureRowI32(*past, type, 4);
+        if (!t || !l) return false;
+        town = *t;
+        level = *l;
+        return true;
+    }
     town = creatures[size_t(type)].town;
     level = creatures[size_t(type)].level;
     return true;
 }
 
-// g_dwellingType read flat (town * 14 + index, as the original indexes it). nullopt: outside the table.
-std::optional<int32_t> Dwelling(int32_t town, int32_t index) {
-    const int32_t i = town * game::kTownCreatureCount + index;
-    if (i < 0 || i >= game::kTownTypeCount * game::kTownCreatureCount) return std::nullopt;
-    return (&game::kTownCreatures[0][0])[i];
-}
+// g_dwellingType read flat (town * 14 + index, as the original indexes it): past the 9 rows the exe's .data after them
+// (TH-Q1: a past-table creature's town field, game::TownCreatureAt). nullopt: before the table, or past what is known.
+std::optional<int32_t> Dwelling(int32_t town, int32_t index) { return game::TownCreatureAt(town, index); }
 
 // getCreatureDwellingIndex (inlined): the creature's index in its town's 14 creatures (its level, or level + 7), or
 // -1. The town's row is read flat (creatures 122..128 have town 8 and level -1). nullopt: past the tables.
-std::optional<int32_t> DwellingIndex(int32_t type, const std::vector<game::CreatureInfo>& creatures) {
+std::optional<int32_t> DwellingIndex(int32_t type, const std::vector<game::CreatureInfo>& creatures,
+                                     const game::HeroTables* past = nullptr) {
     int32_t town = 0, level = 0;
-    if (!TownLevel(type, creatures, town, level)) return std::nullopt;
+    if (!TownLevel(type, creatures, town, level, past)) return std::nullopt;
     if (town == -1) return -1;
     std::optional<int32_t> d = Dwelling(town, level);
     if (!d) return std::nullopt;
@@ -62,9 +72,10 @@ int32_t Ftol(double v) { return int32_t(int64_t(std::trunc(v))); }
 
 const std::array<float, game::kDwellingLevelCount> kUpgradeCostFactor = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f};
 
-std::optional<bool> IsBaseCreature(int32_t type, int32_t mapKind, const std::vector<game::CreatureInfo>& creatures) {
+std::optional<bool> IsBaseCreature(int32_t type, int32_t mapKind, const std::vector<game::CreatureInfo>& creatures,
+                                   const game::HeroTables* past) {
     if (RoeElemental(type, mapKind)) return false;
-    const std::optional<int32_t> index = DwellingIndex(type, creatures);
+    const std::optional<int32_t> index = DwellingIndex(type, creatures, past);
     if (!index) return std::nullopt;
     return *index >= 0 && *index < game::kDwellingLevelCount;
 }
@@ -122,24 +133,30 @@ std::optional<int32_t> ViewArmyUpgrade(const ArmyRef& group, int32_t slot, const
             row = &(*past)[size_t(hero->id) - specialties.size()];  // oor-recheck-game: the exe's row past the table
         if (!row) return std::nullopt;
         const game::HeroSpecialty& s = *row;
-        // A row past the table (ids 156..255) may hold heap pointers of the hero records laid over it: a field the
-        // check reads that is unknown is refused (the original compares a pointer value).
-        if (s.unknown & 1u) return std::nullopt;
-        if (s.type == kCreatureUpgradeSpecialty && (s.unknown & ((1u << 1) | (1u << 5) | (1u << 6)))) return std::nullopt;
-        if (s.type == kCreatureUpgradeSpecialty) {
-            bool match = type == s.bonusId;
-            if (!match) {
-                const std::optional<int32_t> u = UpgradedCreature(s.bonusId, mapKind, creatures);
+        // A row past the table (ids 156..255) may hold heap pointers of the hero records laid over it (TH-Q2). An
+        // unknown m_type is a pointer, never 6: the specialty is skipped. Otherwise the chain of game.cpp:6675-6679
+        // reads each field only when the comparisons before it failed: an unknown m_creature / m_upgradeAlternateSubject
+        // is never a creature type, but upgradedCreatureType of it indexes the creature table by a pointer (refused);
+        // an unknown m_upgradeResult is refused only when it is taken.
+        constexpr uint8_t kCreatureBit = 1u << 1, kAlternateBit = 1u << 5, kResultBit = 1u << 6;
+        if (!(s.unknown & 1u) && s.type == kCreatureUpgradeSpecialty) {
+            auto matches = [&](int32_t subject, bool unknown) -> std::optional<bool> {
+                if (!unknown && type == subject) return true;
+                if (unknown) return std::nullopt;  // upgradedCreatureType(a heap pointer)
+                const std::optional<int32_t> u = UpgradedCreature(subject, mapKind, creatures);
                 if (!u) return std::nullopt;
-                match = type == *u;
+                return type == *u;
+            };
+            std::optional<bool> match = matches(s.bonusId, (s.unknown & kCreatureBit) != 0);
+            if (!match) return std::nullopt;
+            if (!*match) {
+                match = matches(s.upgrade2, (s.unknown & kAlternateBit) != 0);
+                if (!match) return std::nullopt;
             }
-            if (!match) match = type == s.upgrade2;
-            if (!match) {
-                const std::optional<int32_t> u = UpgradedCreature(s.upgrade2, mapKind, creatures);
-                if (!u) return std::nullopt;
-                match = type == *u;
+            if (*match) {
+                if (s.unknown & kResultBit) return std::nullopt;
+                upgrade = s.upgradeTo;
             }
-            if (match) upgrade = s.upgradeTo;
         }
     }
     return upgrade;
@@ -160,9 +177,11 @@ int ViewArmyResult(ArmyRef group, int32_t slot, int32_t upgrade, int32_t dialogR
                    const std::vector<game::CreatureInfo>& creatures) {
     if (slot < 0 || slot >= game::kArmySlotCount) return kNotReproduced;
     if (dialogReturn == kViewArmyDismiss) {
+        const game::Doing doing(game::Did::kDismissStack);
         group.types[slot] = -1;
         group.counts[slot] = 0;
     } else if (dialogReturn == kViewArmyUpgrade) {
+        const game::Doing doing(game::Did::kUpgrade);
         const std::optional<std::array<int32_t, game::kResourceCount>> cost =
             UpgradeCost(group.types[slot], upgrade, group.counts[slot], creatures);
         if (!cost) return kNotReproduced;
@@ -173,7 +192,7 @@ int ViewArmyResult(ArmyRef group, int32_t slot, int32_t upgrade, int32_t dialogR
 }
 
 int HillFortRecalculate(HillFort& f, const game::HeroState& hero, const map::PlayerState& payer, int32_t mapKind,
-                        const std::vector<game::CreatureInfo>& creatures) {
+                        const std::vector<game::CreatureInfo>& creatures, const game::HeroTables* past) {
     bool upgradeAllValid = false, allUpgraded = true;
     f.totalCost.fill(0);
     for (int i = 0; i < game::kArmySlotCount; ++i) {
@@ -182,9 +201,9 @@ int HillFortRecalculate(HillFort& f, const game::HeroState& hero, const map::Pla
         s.type = hero.armyTypes[i];
         s.count = hero.armyCounts[i];
         int32_t town = 0;
-        if (!TownLevel(s.type, creatures, town, s.level)) return kNotReproduced;
+        if (!TownLevel(s.type, creatures, town, s.level, past)) return kNotReproduced;
         s.cost.fill(0);
-        const std::optional<bool> base = IsBaseCreature(s.type, mapKind, creatures);
+        const std::optional<bool> base = IsBaseCreature(s.type, mapKind, creatures, past);
         if (!base) return kNotReproduced;
         if (*base) {
             upgradeAllValid = true;
@@ -234,6 +253,7 @@ int HillFortUpgradeSlot(HillFort& f, int32_t which, game::HeroState& hero, map::
     if (!*base) return 0;
     const std::optional<int32_t> upgraded = UpgradedCreature(s.type, mapKind, creatures);
     if (!upgraded) return kNotReproduced;
+    const game::Doing doing(game::Did::kUpgrade, hero.id);
     hero.armyTypes[which] = *upgraded;
     for (int r = 0; r < game::kResourceCount; ++r) payer.resources[size_t(r)] -= s.cost[size_t(r)];
     return 0;

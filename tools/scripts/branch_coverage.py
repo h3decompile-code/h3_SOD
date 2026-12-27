@@ -9,7 +9,12 @@ Data (re/coverage/, committed, gzip):
                       func,start,size,flow,ins,calls  (hex without 0x; calls: the block's call targets; flow: C conditional jump, J jump, X switch, R return,
                       F fall-through)
   gog_cmps.csv.gz     the functions' comparisons with a constant (layer 2, boundary values): func,addr,mnem,op,imm,bits
-  hits.csv.gz         the blocks the diff tests reached (merged H3_COVERAGE outputs): block,test (the first test)
+  hits.csv.gz         the blocks the diff tests reached (merged H3_COVERAGE outputs): block,test (the first test),
+                      compared (1: a case compared it without a refusal of ours; 0: reached only in cases ours
+                      refused; empty: the run did not say, an H3_COVERAGE file without the column)
+  test_refusals.csv.gz per test, from the coverage runs' logs (`refusals`): test,refused (the refusal counts its stand
+                      printed, summed),log. The stand-in for `compared` where the harness's value is missing, and the
+                      check of a `compared` 1 outside the combat tests (refusals there are not all noted).
 
 Outputs (re/audit/):
   branch_gaps.csv     one row per block of a ported function that no test reaches: func,name,tier,block,size,flow,
@@ -25,10 +30,15 @@ Input (re/audit/, by hand):
   branch_triage.csv   func,from,to,reason,note: a reason for the blocks of a function in [from, to] (both empty: the whole
                       function). Applied to rows that are open or auto-tagged; a row edited in branch_gaps.csv wins.
 
+Strict coverage (docs/parity-plan.md P4 item 2): a block counts as covered only when a test compared it without a
+refusal of ours, and the `host` / `visible` reasons are tags, not exemptions: those blocks are open work for the twin
+play (P2) and the host-effect records. The report's "Strict coverage" section gives both measures.
+
 Usage:
   python -I tools/scripts/branch_coverage.py import <ghidra blocks.csv> <ghidra cmps.csv>
   python -I tools/scripts/branch_coverage.py starts            # build/coverage/gog_block_starts.txt for h3_difftest
   python -I tools/scripts/branch_coverage.py hits <run.csv>... [--replace]   # merge H3_COVERAGE outputs
+  python -I tools/scripts/branch_coverage.py refusals <run log>... # per-test refusals from the runs' stdout logs
   python -I tools/scripts/branch_coverage.py report            # rewrite branch_gaps.csv (keeps reasons) and the summary
   python -I tools/scripts/branch_coverage.py boundary          # tests/difftest/boundary_values.inc (layer 2)
   python -I tools/scripts/branch_coverage.py --check [--ports <ports.csv>]  # fails on a gap of a ported function
@@ -124,18 +134,70 @@ def load_hits():
     return {int(r['block'], 16): r['test'] for r in read_gz('hits.csv.gz')}
 
 
+def load_compared():
+    """{block: '1' | '0' | ''} from hits.csv.gz's `compared` column ('' everywhere for an older file)."""
+    if not os.path.exists(COV + 'hits.csv.gz'):
+        return {}
+    return {int(r['block'], 16): r.get('compared') or '' for r in read_gz('hits.csv.gz')}
+
+
 def cmd_hits(paths, replace):
     hits = {} if replace else load_hits()
+    compared = {} if replace else load_compared()
     disarmed = set()
     for p in paths:
         for r in csv.DictReader(open(p, encoding='utf-8')):
             a = int(r['block'], 16)
             if r['test'] == '!disarmed':
                 disarmed.add(a)
-            else:
-                hits.setdefault(a, r['test'])
-    write_gz('hits.csv.gz', ['block', 'test'], sorted(('%x' % a, t) for a, t in hits.items()))
+                continue
+            c = r.get('compared') or ''
+            # Compared once is enough (its test is then the one that compared it); a refused hit only fills an unknown.
+            if c == '1' and compared.get(a, '') != '1':
+                hits[a] = r['test']
+            hits.setdefault(a, r['test'])
+            if c == '1' or (c == '0' and compared.get(a, '') == ''):
+                compared[a] = c
+    write_gz('hits.csv.gz', ['block', 'test', 'compared'],
+             sorted(('%x' % a, t, compared.get(a, '')) for a, t in hits.items()))
     print('hits: %d blocks reached (%d disarmed, not reached before the disarm)' % (len(hits), len(disarmed - set(hits))))
+
+
+# A stand's refusal counts in its stdout: `refused 12`, `12 refused`, `3 not reproduced`, `refused: why: 4`,
+# `refused at file.cpp:120: 4`, `(refused at the end 2)`. A line naming a refusal without a number counts as one.
+REFUSAL_LINE = re.compile(r'refus|not reproduced', re.I)
+REFUSAL_COUNTS = [re.compile(r'(\d+)\s+(?:refused|not reproduced|refusals?)\b', re.I),
+                  re.compile(r'\brefused(?:\s+(?:at the end|by op))?\s+(\d+)', re.I),
+                  re.compile(r'\brefused\b[^,;()]*:\s*(\d+)\s*$', re.I)]
+
+
+def refusal_count(line):
+    nums = [int(m.group(1)) for rx in REFUSAL_COUNTS for m in rx.finditer(line)]
+    return sum(nums) if nums else 1
+
+
+def load_test_refusals():
+    p = COV + 'test_refusals.csv.gz'
+    return {r['test']: int(r['refused']) for r in read_gz('test_refusals.csv.gz')} if os.path.exists(p) else {}
+
+
+def cmd_refusals(paths):
+    """Per test, the refusals its stand printed, from coverage-run logs; the newest log of a test wins."""
+    per = {}
+    for p in sorted(paths, key=os.path.getmtime):
+        cur, got = None, {}
+        for line in open(p, encoding='utf-8', errors='replace'):
+            m = re.match(r'^\[ RUN\s*\] (\S+)', line)
+            if m:
+                cur = m.group(1)
+                got[cur] = got.get(cur, 0)
+                continue
+            if cur and REFUSAL_LINE.search(line) and not line.startswith('['):
+                got[cur] += refusal_count(line)
+        for t, n in got.items():
+            per[t] = (n, os.path.basename(p))
+    write_gz('test_refusals.csv.gz', ['test', 'refused', 'log'], sorted((t, n, lg) for t, (n, lg) in per.items()))
+    print('test_refusals: %d tests, %d with refusals' % (len(per), sum(1 for n, _ in per.values() if n)))
 
 
 PORTS = AUDIT + 'ports.csv'
@@ -322,6 +384,7 @@ def write_summary(blocks, hits, ports, rows):
         for t in ('logic', 'ui', 'sound/video', 'net/debug'):
             fn, b, r = per[t]
             f.write('| %s | %d | %d | %d | %.1f | %d |\n' % (t, fn, b, r, 100.0 * r / max(b, 1), b - r))
+        strict_section(f, blocks, hits, ports, rows)
         f.write('\n## Gaps by reason\n\n| tier | reason | blocks |\n|---|---|---:|\n')
         for (t, rs), n in sorted(reasons.items()):
             f.write('| %s | %s | %d |\n' % (t, rs, n))
@@ -336,6 +399,61 @@ def write_summary(blocks, hits, ports, rows):
         part = sorted((x for x in perfn if x[0] == 'logic' and 0 < x[1] < x[2]), key=lambda x: -x[1])
         for t, miss, n, g, name, who in part[:120]:
             f.write('| %s | %s | %d | %d | %s |\n' % (h(g), name, miss, n, who))
+
+
+CLOSED = ('dead', 'unreachable', 'crash', 'error', 'eh')
+# The tests whose port side is the combat module (h3/combat, h3/ui/combat): every refusal there is noted
+# (h3/core/refusal.h), so the harness's per-segment `compared` is exact for them. Elsewhere a refusal may return
+# nullopt without a note: a `compared` 1 counts only when the test printed no refusal either (test_refusals).
+TRACED = re.compile(r'Combat|Battle|Siege')  # reasons that close a gap; host, visible, test, open do not
+
+
+def strict_section(f, blocks, hits, ports, rows):
+    """P4 item 2: covered = compared without a refusal; host / visible gaps are open work."""
+    compared = load_compared()
+    refused = load_test_refusals()
+
+    def kind(b):
+        c = compared.get(b, '')
+        t = hits.get(b)
+        if c == '0':
+            return 'refused'
+        if c == '1' and (TRACED.search(t or '') or refused.get(t) == 0):
+            return 'compared'
+        if t not in refused:
+            return 'unknown'
+        return 'compared' if refused[t] == 0 else 'refused'
+
+    per = collections.defaultdict(collections.Counter)
+    for g, (name, level, who, file) in ports.items():
+        bl = blocks.get(g)
+        if not bl:
+            continue
+        tr = tier_of(name, file)
+        for b in bl:
+            per[tr]['blocks'] += 1
+            if b[0] in hits:
+                per[tr][kind(b[0])] += 1
+    gap = collections.Counter((r['tier'], r['reason'] in CLOSED) for r in rows)
+    tags = collections.Counter((r['tier'], r['reason']) for r in rows)
+    f.write('\n## Strict coverage (docs/parity-plan.md P4 item 2)\n\n'
+            'A block counts only when a test compared it without a refusal of ours. The harness writes `compared` per '
+            'block (coverage.h Segment): 1 when it was reached between two refusal::Clear calls (or in a test\'s last '
+            'segment) with no refusal noted by ours, 0 when every such segment refused. The 1 counts for the combat '
+            'tests (TRACED: every refusal of the combat module is noted); for the others only when the test also '
+            'printed no refusal (test_refusals.csv.gz). Where hits.csv.gz has no `compared` value, the block counts '
+            'when the first test that reached it printed no refusal: a lower bound. `unknown`: the first test is in no '
+            'log. Open work: not reached blocks whose reason is not dead / unreachable / crash / '
+            'error / eh (so `host`, `visible`, `test` and `open` are open, for P2).\n\n')
+    f.write('| tier | blocks | reached (today) | % | compared | % | first test refused | unknown | open gaps | '
+            'of them host / visible |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---|\n')
+    for t in ('logic', 'ui', 'sound/video', 'net/debug'):
+        c = per[t]
+        reached = c['compared'] + c['refused'] + c['unknown']
+        f.write('| %s | %d | %d | %.1f | %d | %.1f | %d | %d | %d | %d / %d |\n' % (
+            t, c['blocks'], reached, 100.0 * reached / max(c['blocks'], 1), c['compared'],
+            100.0 * c['compared'] / max(c['blocks'], 1), c['refused'], c['unknown'], gap[(t, False)],
+            tags[(t, 'host')], tags[(t, 'visible')]))
 
 
 def cmd_check():
@@ -403,6 +521,8 @@ def main(argv):
         cmd_starts()
     elif argv[0] == 'hits':
         cmd_hits([a for a in argv[1:] if a != '--replace'], '--replace' in argv)
+    elif argv[0] == 'refusals':
+        cmd_refusals(argv[1:])
     elif argv[0] == 'report':
         cmd_report()
     elif argv[0] == 'boundary':

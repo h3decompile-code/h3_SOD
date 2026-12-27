@@ -1,4 +1,6 @@
 #include "h3/combat/damage.h"
+#include "h3/core/refusal.h"
+#include "h3/mod/options.h"
 
 #include <cmath>
 #include <cstdio>
@@ -11,7 +13,6 @@ namespace {
 constexpr int32_t kDeathBlowChance = 20;      // Dread Knight: percent
 constexpr int32_t kGoldGolemPercent = 15;     // the spell damage a Gold Golem takes
 constexpr int32_t kDiamondGolemDivisor = 20;  // a Diamond Golem takes 1/20
-constexpr int32_t kTopCreatureLevel = 6;     // creature levels 0..6
 constexpr int32_t kShotRangeHexes = 10;      // a shot farther than this is not optimal (half damage)
 constexpr int32_t kSlayerAttack = 8;         // Slayer's attack bonus against its kings
 constexpr int32_t kMoatDefensePenalty = 3;   // defense lost by a stack standing in the moat
@@ -62,6 +63,7 @@ int32_t HexDistance(int32_t from, int32_t to) {
 }
 
 std::string FormatRounded(int32_t value, int32_t reference) {  // formatRounded 0x4931d0 (0x493420)
+    // Inlined here: formatString GOG 0x50c600 (snprintf)
     char buf[32];
     if (reference < 1000) {
         std::snprintf(buf, sizeof buf, "%d", value);
@@ -114,17 +116,19 @@ std::optional<int32_t> HeroSpellBonus(const game::HeroState& h, int32_t spell, i
     case SpellId::StoneSkin:
     case SpellId::Prayer:
     case SpellId::Haste:
-        if (creatureLevel < 0 || creatureLevel > kTopCreatureLevel) return std::nullopt;
-        return c.constants->spellBonusA[creatureLevel];
+    case SpellId::Slayer: {
+        // The level indexes the table unchecked (QR-Q8-5): past it the exe's words (SpellBonusAt).
+        const std::optional<int32_t> bonus =
+            SpellBonusAt(*c.constants, FromRaw<SpellId>(spell) == SpellId::Slayer, creatureLevel);
+        if (!bonus) return H3_REFUSED;
+        return *bonus;
+    }
     case SpellId::DisruptingRay:
         return 2;
     case SpellId::Fortune:
         return 3 - base;
-    case SpellId::Slayer:
-        if (creatureLevel < 0 || creatureLevel > kTopCreatureLevel) return std::nullopt;
-        return c.constants->spellBonusB[creatureLevel];
     default: {
-        if (creatureLevel + 1 == 0) return std::nullopt;
+        if (creatureLevel + 1 == 0) return H3_REFUSED;
         const int32_t v = Mul(int32_t(h.level) / (creatureLevel + 1), base);
         return Ftol(std::ceil(double(v) * kSpellBonusStep));
     }
@@ -190,6 +194,7 @@ bool ShotThroughWall(const BattleStack& shooter, int32_t from, int32_t to, const
 }
 
 bool ShotNotOptimal(const BattleStack& shooter, const BattleStack& target, const CombatContext& c) {
+    // Inlined here: army::getSecondGridIndex GOG 0x4466a0 (OtherHex, after the double-wide tests)
     if (const game::HeroState* h = Controller(shooter, *c.field))
         if (Wears(*h, ArtifactId::GoldenBow, c) || Wears(*h, ArtifactId::BowOfTheSharpshooter, c)) return false;
     if (IsCreature(shooter, CreatureId::ArrowTower) || IsCreature(shooter, CreatureId::Sharpshooter)) return false;
@@ -215,7 +220,7 @@ std::optional<int32_t> AdjustedAttack(const BattleStack& s, const BattleStack* e
             a = Add(a, kSlayerAttack);
             if (const game::HeroState* h = Controller(s, *c.field)) {
                 const std::optional<int32_t> b = HeroSpellBonus(*h, kSpellSlayer, s.info.level, 8, c);
-                if (!b) return std::nullopt;
+                if (!b) return H3_REFUSED;
                 a = Add(a, *b);
             }
         }
@@ -245,16 +250,16 @@ int32_t AdjustedDefense(const BattleStack& s, const BattleStack* attacker, bool 
 std::optional<int32_t> AttackModifier(const BattleStack& s, const BattleStack* enemy, bool shooting,
                                       const CombatContext& c) {
     const std::optional<int32_t> a = AdjustedAttack(s, enemy, shooting, c);
-    if (!a) return std::nullopt;
+    if (!a) return H3_REFUSED;
     // akCreatureTypeTraits[type] unchecked (UI round 22: the exe's row past the table; unknown memory refused).
     const std::optional<CreatureStats> row = CreatureStatsAt(c, s.type);
-    if (!row) return std::nullopt;
+    if (!row) return H3_REFUSED;
     return Sub(*a, row->attack);
 }
 
 std::optional<int32_t> DefenseModifier(const BattleStack& s, const CombatContext& c) {
     const std::optional<CreatureStats> row = CreatureStatsAt(c, s.type);  // as AttackModifier
-    if (!row) return std::nullopt;
+    if (!row) return H3_REFUSED;
     return Sub(AdjustedDefense(s, nullptr, true, c), row->defence);
 }
 
@@ -267,7 +272,7 @@ std::optional<int32_t> BaseDamage(const BattleStack& s, bool average, const Comb
     int32_t low = s.info.damageLow, high = s.info.damageHigh;
     if (IsCreature(s, CreatureId::Ballista)) {  // times the hero's attack + 1
         const game::HeroState* h = Controller(s, *c.field);
-        if (!h) return std::nullopt;
+        if (!h) return H3_REFUSED;
         const int8_t a = h->primarySkill[Raw(PrimarySkill::Attack)];
         low = Mul(low, (a > kPrimarySkillCap ? kPrimarySkillCap : a > 0 ? int32_t(a) : 0) + 1);
         high = Mul(high, a > kPrimarySkillCap ? kPrimarySkillCap + 1 : a > 0 ? int32_t(a) + 1 : 1);
@@ -288,9 +293,12 @@ std::optional<int32_t> BaseDamage(const BattleStack& s, bool average, const Comb
     return sum;
 }
 
+// by design: TCombatWindow::combatMessage GOG 0x472e90 - the hate message is HitStack's (attack.cpp, DamageEvents)
 std::optional<int32_t> AttackerBonus(const BattleStack& s, int32_t base, bool shooting, const BattleStack* target,
                                      bool showHint, int32_t hexes, const CombatContext& c, DamageEvents* ev) {
-    if (!target) return std::nullopt;  // the target is read before any check
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (c.field->hidden)
+    // left out: formatString GOG 0x50c600 — the hate message is the caller's (HitStack, from DamageEvents::hateHint)
+    if (!target) return H3_REFUSED;  // the target is read before any check
     const BattleStack& t = *target;
     int32_t bonus = 0;
     if ((IsCreature(s, CreatureId::Cavalier) || IsCreature(s, CreatureId::Champion)) &&
@@ -298,7 +306,7 @@ std::optional<int32_t> AttackerBonus(const BattleStack& s, int32_t base, bool sh
         bonus = Ftol(double(base) * double(hexes) * kAttackStep);
     if (s.isLucky > 0) bonus = Add(bonus, base);
     const std::optional<int32_t> atk = AdjustedAttack(s, &t, shooting, c);
-    if (!atk) return std::nullopt;
+    if (!atk) return H3_REFUSED;
     const int32_t def = AdjustedDefense(t, &s, true, c);
     if (*atk >= def) {
         double f = double(Sub(*atk, def)) * kAttackStep;
@@ -364,7 +372,7 @@ std::optional<int32_t> AttackerBonus(const BattleStack& s, int32_t base, bool sh
         int32_t r = Ftol(double(p) * double(float(base)) + double(float(bonus)));
         if (Has(s, kSpellBless)) {
             const std::optional<int32_t> b = HeroSpellBonus(*h, kSpellBless, s.info.level, base, c);
-            if (!b) return std::nullopt;
+            if (!b) return H3_REFUSED;
             r = Add(r, *b);
         }
         return r;
@@ -372,11 +380,18 @@ std::optional<int32_t> AttackerBonus(const BattleStack& s, int32_t base, bool sh
     return bonus;
 }
 
+// by design: TCombatWindow::combatMessage GOG 0x472e90 and combatManager::spellEffect GOG 0x496840 - the ballista
+// by design: and death blow messages and the death blow's effect are HitStack's (attack.cpp, from DamageEvents).
 std::optional<int32_t> AttackerDamageBonuses(const BattleStack& s, int32_t base, bool shooting, const BattleStack& target,
                                              bool simulate, int32_t hexes, const CombatContext& c, Random& rng,
                                              DamageEvents* ev) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (c.field->hidden)
+    // left out: formatString GOG 0x50c600 — the ballista and death blow messages are the caller's (HitStack, from DamageEvents)
+    // left out: army::getArmyName GOG 0x440100 — the death blow message is the caller's (HitStack, from DamageEvents)
+    // left out: loadPlaySample GOG 0x59a470, waitEndSample GOG 0x59a4c0 — the death blow's Deathblo.wav is the
+    // caller's (HitStack, from DamageEvents)
     std::optional<int32_t> bonus = AttackerBonus(s, base, shooting, &target, !simulate, hexes, c, ev);
-    if (!bonus) return std::nullopt;
+    if (!bonus) return H3_REFUSED;
     if (IsCreature(s, CreatureId::DreadKnight)) {  // death blow
         if (!simulate && rng.Range(1, kPercentMax) <= kDeathBlowChance) {
             *bonus = Add(*bonus, base);
@@ -384,7 +399,7 @@ std::optional<int32_t> AttackerDamageBonuses(const BattleStack& s, int32_t base,
         }
     } else if (IsCreature(s, CreatureId::Ballista)) {  // Artillery
         const game::HeroState* h = Controller(s, *c.field);
-        if (!h) return std::nullopt;
+        if (!h) return H3_REFUSED;
         const int8_t level = h->secSkill[Raw(SecondarySkill::Artillery)];
         if (!simulate && rng.Range(1, kPercentMax) <= c.constants->artillery[level + kSignedByteBias]) {
             *bonus = Add(*bonus, base);
@@ -398,7 +413,7 @@ std::optional<double> AttackerDamageReduction(const BattleStack& s, const Battle
                                               const CombatContext& c) {
     double r = 1.0;
     const std::optional<int32_t> atk = AdjustedAttack(s, &target, shooting, c);
-    if (!atk) return std::nullopt;
+    if (!atk) return H3_REFUSED;
     const int32_t def = AdjustedDefense(target, &s, true, c);
     if (def > *atk) {
         const double t = kOneD - double(Sub(def, *atk)) * kDefenseStep;
@@ -442,9 +457,9 @@ std::optional<int32_t> EstimatedDamage(const BattleStack& s, const BattleStack* 
                                        int32_t hexes, const CombatContext& c) {
     if (!target) return 0;
     const std::optional<int32_t> bonus = AttackerBonus(s, base, shooting, target, false, hexes, c);
-    if (!bonus) return std::nullopt;
+    if (!bonus) return H3_REFUSED;
     const std::optional<double> red = AttackerDamageReduction(s, *target, shooting, c);
-    if (!red) return std::nullopt;
+    if (!red) return H3_REFUSED;
     int32_t d = Ftol(double(Add(*bonus, base)) * *red);
     d = Ftol(double(d) * DefenderDamageReduction(*target, shooting, c));
     return d > 0 ? d : 1;
@@ -480,7 +495,7 @@ std::optional<int32_t> SorceryDamage(const game::HeroState& h, int32_t spell, in
     d = float((double(f) + double(kOneF)) * double(d));
     if (target) {
         const std::optional<int32_t> b = HeroSpellBonus(h, spell, target->info.level, Ftol(d), c);
-        if (!b) return std::nullopt;
+        if (!b) return H3_REFUSED;
         d = float(double(float(*b)) + double(d));
     }
     return Ftol(d);
@@ -519,6 +534,7 @@ int32_t CreatureSpellDamage(int32_t damage, int32_t spell, int32_t creature) {
 }
 
 int32_t ProtectionDamage(int32_t damage, int32_t spell, const BattleStack* target, const CombatContext& c) {
+    // Inlined here: combatManager::modifySpellDamageForSpells GOG 0x5a7bb0 (this helper is its body).
     if (!target) return damage;
     const uint32_t school = (*c.spells)[size_t(spell)].school;
     const double d = double(float(damage));
@@ -529,12 +545,16 @@ int32_t ProtectionDamage(int32_t damage, int32_t spell, const BattleStack* targe
     return damage;
 }
 
+// by design: TCombatWindow::combatMessage GOG 0x472e90 - printResult is the callers' (BattleView::SpellDamageMessage)
 std::optional<int32_t> SpellDamageOnTarget(int32_t damage, int32_t spell, const game::HeroState* caster,
                                            const BattleStack* target, const CombatContext& c) {
+    // left out: combatManager::isQuickCombat GOG 0x46a4a0 — printResult is the callers' (TargetSpellDamage, the obstacles: SpellDamageMessage)
+    // left out: formatString GOG 0x50c600 — the printResult message is the callers' (BattleView::SpellDamageMessage)
+    // left out: army::getArmyName GOG 0x440100 — the printResult message is the callers' (BattleView::SpellDamageMessage)
     int32_t v = damage;
     if (caster) {
         const std::optional<int32_t> d = SorceryDamage(*caster, spell, damage, target, c);
-        if (!d) return std::nullopt;
+        if (!d) return H3_REFUSED;
         v = *d;
     }
     if (target) {
@@ -551,16 +571,16 @@ std::optional<int32_t> AdjustDamage(const BattleStack& s, const BattleStack* tar
     if (!target) return 0;
     const BattleStack& t = *target;
     const std::optional<int32_t> bonus = AttackerDamageBonuses(s, base, shooting, t, simulate, hexes, c, rng, ev);
-    if (!bonus) return std::nullopt;
+    if (!bonus) return H3_REFUSED;
     int32_t d = Add(*bonus, base);
     if (fireShield) {
         const int32_t health = (t.info.flags & kClone) ? 1 : Sub(Mul(t.info.hitPoints, t.count), t.healthLost);
         const std::optional<int32_t> fs = FireShieldDamage(d, s, t, health, c);
-        if (!fs) return std::nullopt;
+        if (!fs) return H3_REFUSED;
         *fireShield = *fs;
     }
     const std::optional<double> red = AttackerDamageReduction(s, t, shooting, c);
-    if (!red) return std::nullopt;
+    if (!red) return H3_REFUSED;
     d = Ftol(double(d) * *red);
     d = Ftol(double(d) * DefenderDamageReduction(t, shooting, c));
     return d > 0 ? d : 1;
@@ -580,7 +600,7 @@ std::optional<int32_t> AverageDamageAgainst(const BattleStack& s, const BattleSt
     const int32_t base = Ftol(double(count) * AverageDamage(s));
     Random unused;  // simulated: no rolls
     std::optional<int32_t> r = AdjustDamage(s, &target, base, shooting, true, hexes, nullptr, c, unused);
-    if (!r) return std::nullopt;
+    if (!r) return H3_REFUSED;
     const int32_t health =
         (target.info.flags & kClone) ? 1 : Sub(Mul(target.info.hitPoints, target.count), target.healthLost);
     if (*r < 1) *r = 1;
@@ -591,25 +611,28 @@ std::optional<int32_t> AverageDamageAgainst(const BattleStack& s, const BattleSt
 
 std::optional<std::pair<int32_t, int32_t>> DamagePreview(const BattleStack& s, const BattleStack* target, bool shooting,
                                                         int32_t hexes, const CombatContext& c) {
-    int32_t low = Mul(s.info.damageLow, s.count), high = Mul(s.info.damageHigh, s.count);
+    // left out: formatString GOG 0x50c600 — the "%s-%s" text is DamagePreviewText's (EstimatedDamageText calls both)
+    int32_t count = s.count;
+    if (mod::SodSpLoaded() && s.spellDuration[kSpellForgetfulness] > 0 && count > 1) count >>= 1;  // SoD_SP's LoHook 0x492f78
+    int32_t low = Mul(s.info.damageLow, count), high = Mul(s.info.damageHigh, count);
     Random unused;
     if (!Has(s, kSpellBless) && !Has(s, kSpellCurse)) {
         if (IsCreature(s, CreatureId::Ballista)) {
             const game::HeroState* h = Controller(s, *c.field);
-            if (!h) return std::nullopt;
+            if (!h) return H3_REFUSED;
             const int8_t a = h->primarySkill[Raw(PrimarySkill::Attack)];
             low = Mul(low, (a > kPrimarySkillCap ? kPrimarySkillCap : a > 0 ? int32_t(a) : 0) + 1);
             high = Mul(high, a > kPrimarySkillCap ? kPrimarySkillCap + 1 : a > 0 ? int32_t(a) + 1 : 1);
         }
     } else {
         const std::optional<int32_t> b = BaseDamage(s, true, c, unused);
-        if (!b) return std::nullopt;
+        if (!b) return H3_REFUSED;
         low = high = *b;
     }
     const std::optional<int32_t> l = AdjustDamage(s, target, low, shooting, true, hexes, nullptr, c, unused);
-    if (!l) return std::nullopt;
+    if (!l) return H3_REFUSED;
     const std::optional<int32_t> h = AdjustDamage(s, target, high, shooting, true, hexes, nullptr, c, unused);
-    if (!h) return std::nullopt;
+    if (!h) return H3_REFUSED;
     return std::make_pair(*l, *h);
 }
 
@@ -637,10 +660,14 @@ bool CancelSpell(BattleStack& s, int32_t spell) {
     return true;
 }
 
+DamageObserver g_damageObserver = nullptr;
+
 std::optional<int32_t> ApplyPhysicalDamage(BattleStack& s, int32_t amount) {
+    if (g_damageObserver) g_damageObserver(s, amount);
+    // Inlined here: army::cancelIndividualSpell GOG 0x444510 (CancelSpell: blind, stone gaze, paralyze)
     const int32_t hp = s.info.hitPoints;
     const int32_t total = Add(amount, s.healthLost);
-    if (hp == 0 || (hp == -1 && total == INT32_MIN)) return std::nullopt;
+    if (hp == 0 || (hp == -1 && total == INT32_MIN)) return H3_REFUSED;
     int32_t killed = total / hp;
     s.healthLost = total % hp;
     if (s.info.flags & kClone) {
@@ -662,6 +689,7 @@ void RollLuck(BattleStack& s, const BattleField& f, Random& rng, bool* luckHint)
     s.isLucky = 0;
     if (!f.heroes[size_t(ControllingSide(s))] || s.luck <= 0) return;
     const int32_t chance = s.luck < kLuckChanceCap + 1 ? s.luck : kLuckChanceCap;
+    // rng: GOG 0x43f955 0x441837 (rangeAttack and doAttack)
     if (rng.Range(1, kLuckDie) <= chance) {
         s.isLucky = 1;
         if (luckHint && !f.hidden) *luckHint = true;

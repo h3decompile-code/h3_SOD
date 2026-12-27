@@ -25,7 +25,7 @@ constexpr int kCheckW = 32, kCheckH = 24;  // sysopchk.def
 constexpr int kLabelGap = 4;
 constexpr int kStatusH = 20;
 constexpr int kOkW = 64, kOkH = 30;       // iOKAY.def
-constexpr int kSaveW = 128, kSaveH = 20;  // gspbut2.def
+constexpr int kSaveW = 128, kSaveH = 30;
 constexpr int kBottomMargin = 22;
 constexpr int kButtonGap = 16;
 constexpr int kHalf = 2;
@@ -47,9 +47,8 @@ class QuickPanel : public WindowEx {
 public:
     QuickPanel(Ui& u, PanelSource& source, const PanelTexts& texts)
         : WindowEx(u, (kScreenWidth - kWinW) / kHalf, (kScreenHeight - kWinH) / kHalf, kWinW, kWinH,
-                   kWinSaveBackground),
+                   kWinSaveBackground | kWinShadowed),
           source_(source), texts_(texts) {
-        grey_ = GreyTextColor(ui);
         AddDialogFrame(*this, kFrameIds);
         const std::string title = source_.Title();
         Put(std::make_unique<TextWidget>(u, kMargin, kTitleY, kWinW - kMargin - kMargin, kTitleH, title.c_str(),
@@ -60,9 +59,8 @@ public:
         Put(std::make_unique<Button>(u, kWinW / kHalf - kButtonGap / kHalf - kOkW, by, kOkW, kOkH, kOkId, "iOKAY.def",
                                      0, 1, false, kScanEnter, kButtonStyle))
             ->SetHotkey(kScanEscape);
-        Put(std::make_unique<TextButton>(u, kWinW / kHalf + kButtonGap / kHalf, by + (kOkH - kSaveH) / kHalf, kSaveW,
-                                         kSaveH, kSaveId, "gspbut2.def", texts_.save.c_str(), "smalfont.fnt", 0, 1,
-                                         false, 0, kButtonStyle, kColorPrimary));
+        Put(std::make_unique<LeatherButton>(u, kWinW / kHalf + kButtonGap / kHalf, by + (kOkH - kSaveH) / kHalf, kSaveW, kSaveH, kSaveId,
+                texts_.save.c_str()));
         Rebuild();
     }
     ~QuickPanel() override { Clear(false); }
@@ -124,7 +122,10 @@ private:
         content_.clear();
         rolloverId = -1;
     }
-    void Redraw() { DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh); }
+    // Not before Open: its saved background must be the screen under the window, not the window itself.
+    void Redraw() {
+        if (status & 1) DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
+    }
 
     void Rebuild() {
         Clear();
@@ -143,29 +144,32 @@ private:
                 const int x0 = kMargin + col * (columnW + kColumnGap);
                 const int y0 = kGridTop + (row - first_) * kRowH;
                 const int id = kItemIds + i * kItemStride;
-                const std::string statusLine = it.enabled ? FirstSentence(it.hint) : it.reason;
+                const std::string statusLine = FirstSentence(it.hint);  // a click on a disabled one tells the reason
                 const std::string rclick = it.label + "\n\n" + it.hint + (it.enabled ? "" : "\n\n" + it.reason);
                 int labelX = x0;
                 if (it.kind == PanelItem::Kind::kToggle) {
-                    auto* check = Add(std::make_unique<IconWidget>(ui, x0, y0 + (kRowH - kCheckH) / kHalf, kCheckW,
-                                                                   kCheckH, id + kPartCheck, "sysopchk.def",
-                                                                   it.on ? 1 : 0, 0, false, 0, IconWidget::kPlain));
+                    auto* check = Add(std::make_unique<CheckBox>(ui, x0, y0 + (kRowH - kCheckH) / kHalf, id + kPartCheck, it.on));
                     check->SetHelpText(statusLine.c_str(), rclick.c_str(), true);
-                    if (!it.enabled) check->status = int16_t(check->status | kStDimmed);
+                    if (!it.enabled) check->status = int16_t(check->status | kStDimmed), Add(HintOver(*check));
                     labelX += kCheckW + kLabelGap;
                 }
                 const std::string text = it.kind == PanelItem::Kind::kToggle ? it.label
                                                                              : it.label + ": {" + it.value + "}";
-                Add(std::make_unique<TextWidget>(ui, labelX, y0, x0 + columnW - labelX, kRowH, text.c_str(),
-                                                 "medfont.fnt", it.enabled ? kColorPrimary : grey_, id + kPartLabel,
+                // a long one in the small font, whose two lines the row holds
+                const std::string shown = it.kind == PanelItem::Kind::kToggle ? it.label : it.label + ": " + it.value;
+                res::Font* medium = ui.GetFont("medfont.fnt");
+                const bool fits = medium->StringWidth(shown.c_str()) <= x0 + columnW - labelX;
+                ui.Dispose(medium);
+                Add(std::make_unique<Label>(ui, labelX, y0, x0 + columnW - labelX, kRowH, text.c_str(),
+                                                 fits ? "medfont.fnt" : "smalfont.fnt", it.enabled ? kColorPrimary : Label::kGrey, id + kPartLabel,
                                                  kJustifyLeft, 0, kTextStyle))
                     ->SetHelpText(statusLine.c_str(), rclick.c_str(), true);
             }
         if (scroll) {
             auto* s = Add(std::make_unique<ReportingSlider>(ui, kWinW - kMargin - kScrollW, kGridTop, kScrollW,
                                                             kRows * kRowH, kScrollId, rowsNeeded - kRows + 1,
-                                                            [this](int state) { scrollTo_ = state; }));
-            s->SetState(first_);
+                                                            [this](int state) { scrollTo_ = state; }, kRows));
+            s->Place(first_);
         }
         Redraw();
     }
@@ -194,7 +198,6 @@ private:
     StatusBar* status_ = nullptr;
     int first_ = 0;      // the first visible row
     int scrollTo_ = -1;  // a scroll bar move, applied after the drag
-    int grey_ = kColorPrimaryDim;
 };
 
 }  // namespace
@@ -287,6 +290,10 @@ bool ModPanelSource::Activate(int item, std::string* why) {
     default:
         if (why) *why = content::CoreGameText("mods.panel.valueOnly");
         return false;
+    }
+    if (store_.ReplacesOwn(mod_, o, v)) {
+        if (ask && !ask(content::CoreGameText("mods.preset.replace"))) return true;
+        store_.DropOwn(mod_);
     }
     std::string problem;
     if (!store_.Set(mod_, o, v, mod::ChangeReason::kUser, &problem)) {

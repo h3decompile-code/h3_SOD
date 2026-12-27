@@ -1,8 +1,14 @@
+#include "h3/mod/hdplus.h"
 #include "h3/ui/combat/combat_screen.h"
+#include "h3/combat/hd_quick_finish.h"
+#include "h3/ui/combat/hd_hover.h"
+#include "h3/core/refusal.h"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 #include "h3/combat/ai_targets.h"
 #include "h3/combat/battle_start.h"
@@ -72,7 +78,8 @@ const game::WallSection* WallTraits(const CombatScreen& s, const Battle& b, int3
 
 // A refusal of the screen: what the original reads outside its arrays (counted, nothing drawn).
 void RefuseAt(CombatScreen& s, int line) {
-    if (!s.refused++) s.refusedAt = line;
+    ::h3::refusal::Note("ui/combat/combat_screen.cpp", line);
+    if (!s.refused++) s.refusedAt = line, s.refusedFile = "combat_screen.cpp";
 }
 #define Refuse(s) RefuseAt(s, __LINE__)
 
@@ -132,6 +139,12 @@ int DrawCreature(CombatScreen& s, const res::Def& sprite, int seq, int frame, in
 
 int DrawCombatHero(CombatScreen& s, const res::Def& sprite, int seq, int frame, int x, int y, CombatLimits* limits,
                    bool flipped) {
+    // CSprite::DrawCreature reads s[seq]->f[frame] unchecked: a picture without that group or frame (QR1-T11a: a spell
+    // animation or an obstacle drawn as the hero, its fidget or cast sequence) is not reproduced.
+    if (!SpriteFrame(sprite, seq, frame)) {
+        Refuse(s);
+        return 0;
+    }
     if (!CreatureExtent(s, sprite, seq, frame, x, y, limits, flipped)) return 0;
     SpriteDrawCreature(sprite, s.ui->blend, seq, frame, 0, 0, int(sprite.width), int(sprite.height), s.ui->Screen(), x,
                        y, flipped, 0);
@@ -150,19 +163,10 @@ bool ObjectExtent(CombatScreen& s, CombatLimits& limits) {
 int DrawSpellEffect(CombatScreen& s, const res::Def& sprite, int frame, int x, int y, bool flipped, bool alpha) {
     CombatLimits limits{x, y, x + int32_t(sprite.width) - 1, y + int32_t(sprite.height) - 1};
     if (!ObjectExtent(s, limits)) return 0;
+    // Inlined here: CSprite::DrawSpellEffect GOG 0x47c170 (the sequence's frame; DefDrawTransparent is the frame's)
     if (const res::DefFrame* f = SpriteFrame(sprite, 0, frame)) {
         Bitmap16& screen = s.ui->Screen();
-        res::DefBlit bl;
-        bl.sx = 0;
-        bl.sy = 0;
-        bl.sw = int32_t(sprite.width);
-        bl.sh = limits.maxY - y + 1;
-        bl.dst = reinterpret_cast<uint8_t*>(screen.Map(0, 0));
-        bl.dx = x;
-        bl.dy = y;
-        bl.dW = screen.Width();
-        bl.dH = screen.Height();
-        bl.pitch = screen.Pitch();
+        const res::DefBlit bl = BlitTo(screen, 0, 0, int32_t(sprite.width), limits.maxY - y + 1, x, y);
         res::DefDrawTransparent(*f, bl, sprite.pal16, s.ui->blend, flipped, alpha);
     } else {
         Refuse(s);
@@ -174,15 +178,19 @@ int DrawSpriteObject(CombatScreen& s, const res::Def& sprite, int frame, int x, 
     CombatLimits limits{x, y, x + int32_t(sprite.width) - 1, y + int32_t(sprite.height) - 1};
     if (!ObjectExtent(s, limits)) return 0;
     if (!SpriteFrame(sprite, 0, frame)) Refuse(s);
-    SpriteDraw(sprite, s.ui->blend, 0, frame, 0, 0, int(sprite.width), limits.maxY - y + 1, s.ui->Screen(), x, y,
-               flipped, true);
+    int toX = x, toY = y;  // unclipped at the field's edge, as DrawObject's
+    Bitmap16& surface = s.ui->wm->Surface(toX, toY);
+    SpriteDraw(sprite, s.ui->blend, 0, frame, 0, 0, int(sprite.width), limits.maxY - y + 1, surface, toX, toY, flipped,
+               true);
     return 1;
 }
 
 int DrawWall(CombatScreen& s, const res::Pcx8& image, int x, int y, int width, int height, int dx, int dy) {
     CombatLimits limits{dx, dy, dx + width - 1, dy + height - 1};
     if (!ObjectExtent(s, limits)) return 0;
-    DrawPcx8(image, x, y, width, limits.maxY - dy + 1, s.ui->Screen(), dx, dy, true);
+    int toX = dx, toY = dy;  // unclipped at the field's edge, as DrawObject's
+    Bitmap16& surface = s.ui->wm->Surface(toX, toY);
+    DrawPcx8(image, x, y, width, limits.maxY - dy + 1, surface, toX, toY, true);
     return 1;
 }
 
@@ -193,7 +201,9 @@ int DrawObject(CombatScreen& s, const res::Pcx8Resource* image, int x, int y) {
     }
     CombatLimits limits{x, y, x + image->pcx.width - 1, y + image->pcx.height - 1};
     if (!ObjectExtent(s, limits)) return 0;
-    DrawPcx8(image->pcx, 0, 0, image->pcx.width, limits.maxY - y + 1, s.ui->Screen(), x, y, true);
+    int toX = x, toY = y;  // HD moves the picture and does not clip it at the field's edge (HD_SOD 0x010134e0)
+    Bitmap16& surface = s.ui->wm->Surface(toX, toY);
+    DrawPcx8(image->pcx, 0, 0, image->pcx.width, limits.maxY - y + 1, surface, toX, toY, true);
     return 1;
 }
 
@@ -258,6 +268,7 @@ void DrawObstacleAt(CombatScreen& s, const Battle& b, int32_t hex, bool underlay
 }
 
 int DrawMoatOverlay(CombatScreen& s, const Battle& b, int32_t index) {
+    if (!Layout().Plain()) return 0;  // HD.UI.HiRezCore makes the function a bare return (0x495590: `ret 4`)
     const game::WallSection* traits = WallTraits(s, b, kWallMoat);
     if (!traits) {
         Refuse(s);
@@ -372,6 +383,7 @@ void DrawWallAt(CombatScreen& s, Battle& b, int32_t hexIndex, int32_t dx) {
 
 void DrawOccupant(CombatScreen& s, Battle& b, int32_t index, int32_t priority, bool numBoxOnly) {
     if (!ValidHex(index)) return;
+    // Inlined here: hexcell::getArmy GOG 0x4e7170 (CellArmy)
     const StackRef r = CellArmy(b, index);
     if (r.side < 0 || r.side > 1 || r.index < 0 || r.index >= combat::kStacksPerSide) {
         Refuse(s);
@@ -643,10 +655,16 @@ void LoadStackResources(CombatScreen& s, Battle& b, StackRef r) {
         case CreatureId::Titan: case CreatureId::StormElemental: name = "cprgtix.def"; break;
         default: break;
         }
-        if (!name) {  // missileName uninitialised in the original
-            Refuse(s);
+        // The default arm (GOG 0x43ddfa: a shooter outside the switch, only a hacked type) never sets missileName: it
+        // loads [ebp-4], the prologue's `push ecx` slot (this, never written), so GetSprite reads the army record's
+        // first bytes as the name. No archive holds it: two "could not find" boxes (the host's onMissing) and NULL; the
+        // battle goes on with no missile (+0x168 = NULL), refused only where a shot uses it (BT-Q8-1).
+        std::array<uint8_t, combat::kBattleStackSize> record{};
+        if (!name) combat::StackToBytes(st, record.data());
+        if (!name && !std::memchr(record.data(), 0, record.size())) {
+            Refuse(s);  // the name runs past the record: memory after it
         } else {
-            missile = s.ui->GetSprite(name);
+            missile = s.ui->GetSprite(name ? name : reinterpret_cast<const char*>(record.data()));
             st.resources[1] = missile ? 1 : 0;
         }
     }
@@ -679,21 +697,37 @@ void LoadObstacleSprite(CombatScreen& s, const Battle& b, size_t obstacle) {
 
 std::optional<int32_t> CombatHeroTown(const CombatScreen& s, const game::HeroState& h) {
     const auto& db = *s.data.db;
-    if (h.id < 0 || size_t(h.id) >= db.heroes.size()) return std::nullopt;
+    if (h.id < 0 || size_t(h.id) >= db.heroes.size()) return H3_REFUSED;
     const int32_t sex = db.heroes[size_t(h.id)].female;
-    if (sex < 0 || sex > 1) return std::nullopt;
+    if (sex < 0 || sex > 1) return H3_REFUSED;
     int32_t town;
     if (h.heroClass >= 0 && size_t(h.heroClass) < db.heroClasses.size()) {
         town = db.heroClasses[size_t(h.heroClass)].town;
     } else {
         // A class past the 18 rows (a hacked save's int32): the bytes the original reads there (oor-close-siege).
-        if (!s.data.start) return std::nullopt;
+        if (!s.data.start) return H3_REFUSED;
         const combat::HeroSpriteName r = combat::HeroSpriteRead(*s.data.start, h.heroClass, sex);
-        if (r.read != combat::OorRead::Runs) return std::nullopt;
+        if (r.read != combat::OorRead::Runs) return H3_REFUSED;
         town = r.town;
     }
-    if (town < 0 || town >= kCombatTowns) return std::nullopt;
+    if (town < 0 || town >= kCombatTowns) return H3_REFUSED;
     return town;
+}
+
+std::optional<CombatHeroSprite> CombatHeroSpriteOf(const CombatScreen& s, const game::HeroState& h) {
+    const auto& db = *s.data.db;
+    if (h.id < 0 || size_t(h.id) >= db.heroes.size()) return H3_REFUSED;
+    const int32_t sex = db.heroes[size_t(h.id)].female;
+    if (sex < 0 || sex > 1) return H3_REFUSED;
+    if (const std::optional<int32_t> town = CombatHeroTown(s, h))
+        return CombatHeroSprite{s.data.tables->heroSprites[size_t(*town)][size_t(sex)],
+                                s.data.tables->heroCast[size_t(*town)][size_t(sex)]};
+    if ((h.heroClass >= 0 && size_t(h.heroClass) < db.heroClasses.size()) || !s.data.start) return H3_REFUSED;
+    const combat::HeroSpriteRecord r = combat::HeroSpriteRecordRead(*s.data.start, h.heroClass, sex);
+    if (!r.known) return H3_REFUSED;
+    CombatHeroSprite out{r.name, std::nullopt};
+    if (r.castKnown) out.cast = CombatScreenTables::HeroCast{r.castX, r.castY, r.castFrame};
+    return out;
 }
 
 void OpenCombatScreen(CombatScreen& s, Battle& b) {
@@ -726,15 +760,17 @@ void OpenCombatScreen(CombatScreen& s, Battle& b) {
         s.heroSprites[side] = s.flagSprites[side] = nullptr;
         const game::HeroState* h = b.field.heroes[side];
         if (!h) continue;
-        const std::optional<int32_t> town = CombatHeroTown(s, *h);
-        if (!town) {
+        const std::optional<CombatHeroSprite> picture = CombatHeroSpriteOf(s, *h);
+        if (!picture) {
             Refuse(s);
             continue;
         }
-        const int32_t sex = s.data.db->heroes[size_t(h->id)].female;
-        s.heroSprites[side] = ui.GetSprite(s.data.tables->heroSprites[size_t(*town)][size_t(sex)].c_str());
+        s.heroSprites[side] = ui.GetSprite(picture->name.c_str());
+        // A name past the records that is no DEF: GetSprite gives 0 and drawCombatHero dereferences it.
+        if (!s.heroSprites[side]) Refuse(s);
         s.flagSprites[side] = ui.GetSprite(side == 0 ? "CmFlagL.def" : "CmFlagR.def");
         if (s.flagSprites[side] && ui.playerPalette)
+            // Inlined here: CSprite::GetPalette GOG 0x47bcc0 (pal16)
             SetPlayerPaletteColors(s.flagSprites[side]->pal16, *ui.playerPalette, b.playerIds[side]);
     }
     LoadArcherSprites(s, b);
@@ -779,6 +815,7 @@ void CloseCombatScreen(CombatScreen& s, Battle& b) {
     ReleaseAs(ui, s.numBox);
     ReleaseAs(ui, s.cellGrid);
     ReleaseAs(ui, s.cellShadow);
+    ReleaseAs(ui, s.hdReachShadow);
     s.preGrid.reset();
     s.postGrid.reset();
     s.mouseBackground.reset();
@@ -793,10 +830,12 @@ void ResetLimitCreature(CombatScreen& s, Battle& b) {
 }
 
 void UpdateCombatArea(CombatScreen& s, const Battle& b) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden, set from its inputs at the start)
     if (!b.field.hidden && s.combatShowIt) s.ui->wm->UpdateScreen(0, 0, kCombatAreaLimits.Width(), kCombatAreaLimits.Height());
 }
 
 void UpdateCombatArea(CombatScreen& s, const Battle& b, const CombatLimits& l) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (!b.field.hidden && s.combatShowIt) s.ui->wm->UpdateScreen(l.minX, l.minY, l.Width(), l.Height());
 }
 
@@ -827,8 +866,9 @@ int32_t StackFrontX(const CombatScreen& s, const Battle& b, const BattleStack& s
     return st.orientation == 0 ? b.squareX[size_t(st.position)] - offset : b.squareX[size_t(st.position)] + offset;
 }
 
+// army::drawToBuffer GOG 0x43e140
 void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, bool numBoxOnly) {
-    if (b.battleOver != 0 || b.field.hidden) return;
+    if (b.battleOver != 0 || b.field.hidden) return;  // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0
     BattleStack& st = b.At(r);
     res::Def* icon = s.stackSprites[size_t(r.side)][size_t(r.index)];
     if (!icon) {
@@ -863,7 +903,7 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
         if (b.blueHighlight && st.position == b.creatureAtMousePos) highlight = 0x70;
         if (b.activeStack == r) highlight = 0x60;
         if (stackfield::AreaEffectTarget(st)) highlight = 0x70;
-        const res::Palette16 saved = icon->pal16;
+        const res::Palette16 saved = icon->pal16;  // Inlined here: CSprite::GetPalette GOG 0x47bcc0
         bool restore = false;
         const res::PixelFormat fmt = UiFormat();
         const float pe = stackfield::PaletteEffect(st);
@@ -918,7 +958,7 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
         }
         bool crowded = (b.field.obstacleBits[size_t(neighbour)] & kCellBlocked) != 0;
         if (CellHasArmy(b, neighbour)) {
-            const StackRef n = CellArmy(b, neighbour);
+            const StackRef n = CellArmy(b, neighbour);  // Inlined here: hexcell::getArmy GOG 0x4e7170
             if (n.side >= 0 && n.side <= 1 && n.index >= 0 && n.index < combat::kStacksPerSide &&
                 !stackfield::IsMoving(b.At(n)))
                 crowded = true;
@@ -932,20 +972,19 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
         const int32_t boxX = x + (st.orientation == 0 ? -xoff : xoff);
         const int32_t boxY = y + yoff;
         if (DrawObject(s, s.numBox, boxX, boxY)) {
-            Bitmap16& screen = s.ui->Screen();
+            int toX = boxX, toY = boxY;  // the box beside the field's edge is whole on a larger screen (0x010203e0)
+            Bitmap16& screen = s.ui->wm->Surface(toX, toY);
             if (st.activeSpellCount == 0)
-                screen.Colorize(boxX + 1, boxY + 1, 0x1c, 9, 0.75f, 0.8f);
+                screen.Colorize(toX + 1, toY + 1, 0x1c, 9, 0.75f, 0.8f);
             else
-                screen.Colorize(boxX + 1, boxY + 1, 0x1c, 9, float((Karma(s, st) + 1.0) * double(0.1667f)), 0.8f);
+                screen.Colorize(toX + 1, toY + 1, 0x1c, 9, float((Karma(s, st) + 1.0) * double(0.1667f)), 0.8f);
             char text[12];
             std::snprintf(text, sizeof text, "%d", stackfield::CountOverride(st) == -1 ? st.count
                                                                                          : stackfield::CountOverride(st));
             if (s.tinyFont) {
-                res::TextSurface surface;
-                surface.buf = reinterpret_cast<uint8_t*>(screen.Map(0, 0));
-                surface.pitch = screen.Pitch();
+                const res::TextSurface surface = screen.Text();
                 bool hung = false, notReproduced = false;
-                s.tinyFont->DrawBoundedString(text, surface, boxX, boxY, 0x1e, 0xf, 4, 1, -1, &hung, &notReproduced);
+                s.tinyFont->DrawBoundedString(text, surface, toX, toY, 0x1e, 0xf, 4, 1, -1, &hung, &notReproduced);
                 if (hung || notReproduced) Refuse(s);
             }
         }
@@ -986,6 +1025,9 @@ void DrawStack(CombatScreen& s, Battle& b, StackRef r, int32_t x, int32_t y, boo
 
 std::optional<bool> SetupGridForArmy(CombatScreen& s, Battle& b, StackRef r, combat::CombatSearch& search,
                                      const combat::PathConstants& pk, const combat::CombatContext& c) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden, set from its inputs at the start)
+    // Inlined here: hexcell::getArmy GOG 0x4e7170 (CellArmy)
+    // not ported: army::getAttackMask GOG 0x523b20 - a pure read (mode 2, own cells) whose result is discarded
     if (b.field.hidden) return true;
     const BattleStack& st = b.At(r);
     if (st.type == kArrowTowerType) return true;
@@ -993,7 +1035,7 @@ std::optional<bool> SetupGridForArmy(CombatScreen& s, Battle& b, StackRef r, com
     b.gridShade.fill(0);
     const int32_t side = combat::ControllingSide(st);
     if (!combat::SeedCombatPosition(b, search, r, side, combat::StackSpeed(st), b.tacticsPhase != 0, -1, pk, c))
-        return std::nullopt;
+        return H3_REFUSED;
     const BattleStack& me = b.At(r);
     for (int32_t i = 0; i < kHexCount; ++i) {
         if (i == me.position) {
@@ -1003,7 +1045,7 @@ std::optional<bool> SetupGridForArmy(CombatScreen& s, Battle& b, StackRef r, com
         } else if (b.availableLeft[size_t(i)] || b.availableRight[size_t(i)]) {
             if (CellHasArmy(b, i)) {
                 const StackRef o = CellArmy(b, i);
-                if (o.side < 0 || o.side > 1 || o.index < 0 || o.index >= combat::kStacksPerSide) return std::nullopt;
+                if (o.side < 0 || o.side > 1 || o.index < 0 || o.index >= combat::kStacksPerSide) return H3_REFUSED;
                 if (b.At(o).side != side) b.gridShade[size_t(i)] = 1;
             } else {
                 b.gridShade[size_t(i)] = 3;
@@ -1016,21 +1058,25 @@ std::optional<bool> SetupGridForArmy(CombatScreen& s, Battle& b, StackRef r, com
 std::optional<int32_t> UpdateGrid(CombatScreen& s, Battle& b, bool postGridIsClean, bool setupGrid,
                                   bool isComputerAction, combat::CombatSearch& search,
                                   const combat::PathConstants& pk, const combat::CombatContext& c) {
+    // not called here: combatManager::isComputerAction GOG 0x474ba0 - by design: the caller passes it in
+    // (CombatView::UpdateGrid / ActionStart: combat::IsComputerAction).
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (b.field.hidden) return 0;
     if (setupGrid) {
         const StackRef current{int8_t(b.currentMonSide), int8_t(b.currentMonIndex)};
         if (b.currentMonSide < 0 || b.currentMonSide > 1 || b.currentMonIndex < 0 ||
             b.currentMonIndex >= combat::kStacksPerSide)
-            return std::nullopt;
+            return H3_REFUSED;
         const int32_t side = combat::ControllingSide(b.At(current));
         if (isComputerAction || side < 0 || side > 1 || !b.localHuman[size_t(side)]) {
-            if (side < 0 || side > 1) return std::nullopt;
+            if (side < 0 || side > 1) return H3_REFUSED;
             b.gridShade.fill(0);
         } else if (!SetupGridForArmy(s, b, current, search, pk, c)) {
-            return std::nullopt;
+            return H3_REFUSED;
         }
     }
     if (postGridIsClean) s.gridPosted = 0;
+    if (s.ui->skipBattleFrames && !postGridIsClean) return 0;  // the whole background is drawn anew after it
     if (!s.prefs.shadeLevel && !b.tacticsPhase && !s.prefs.showGrid && !b.debugFlags[2]) return 0;
     int32_t update = 0;
     Bitmap16& post = *s.postGrid;
@@ -1104,6 +1150,7 @@ void GetBackdrop(Ui& ui, const char* name, Bitmap16& dst) {
 }
 
 void DrawBackground(CombatScreen& s, Battle& b) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (b.field.hidden || s.backgroundDrawn) return;
     Ui& ui = *s.ui;
     Bitmap16& post = *s.postGrid;
@@ -1132,6 +1179,9 @@ void DrawBackground(CombatScreen& s, Battle& b) {
     combat::PathConstants pk;
     combat::CombatContext c;
     UpdateGrid(s, b, true, false, false, unused, pk, c);
+    // HD.UI.Ext.CombatMgr bit 2: the HiHook on this updateGrid call (0x4939d3, HD_SOD 0x010b3a00) draws the reach of
+    // the stack under the pointer while Ctrl / Shift is held (ui/combat/hd_hover.h).
+    if (combat::HdQuickFinishOn()) HdDrawReach(s, b, s.hdSetupGrid);
     post.Draw(0, 0, 800, 556, ui.Screen(), 0, 0, false);
     s.backgroundDrawn = 1;
 }
@@ -1180,6 +1230,16 @@ void UpdateMouseGrid(CombatScreen& s, Battle& b, int32_t newIndex, const std::ve
 }
 
 void UpdateMouseGrid(CombatScreen& s, Battle& b, int32_t newIndex, bool allowDuringAction) {
+    if (combat::HdQuickFinishOn()) {
+        // HD.UI.Ext.CombatMgr bit 2: the HiHook 0x493f10 (HD_SOD 0x010b4570) in place of the original
+        // (ui/combat/hd_hover.h).
+        const std::optional<HdMouseGridCall> c = HdMouseGridHexes(combat::HdCombatHoverState(), b, newIndex,
+                                                                  allowDuringAction, s.processingAction != 0,
+                                                                  s.prefs.shadeLevel != 0);
+        if (!c) return Refuse(s);
+        if (c->call) UpdateMouseGrid(s, b, c->hex, c->hexes, c->force);
+        return;
+    }
     if (s.processingAction && !allowDuringAction) return;
     std::vector<int32_t> hexes;
     if (ValidHex(newIndex) && !InvisibleColumn(newIndex))
@@ -1189,10 +1249,35 @@ void UpdateMouseGrid(CombatScreen& s, Battle& b, int32_t newIndex, bool allowDur
     UpdateMouseGrid(s, b, newIndex, hexes, false);
 }
 
+// drawFrame's wait for the frame's time.
+static void DelayFrame(CombatScreen& s, int32_t delay) {
+    Ui& ui = *s.ui;
+    ui.DelayTil(ui.timers[0]);
+    const float mod = CombatSpeedFactor(s).value_or(1.0f);
+    const int32_t interval = combat::Ftol(double(delay) * double(mod));
+    const int32_t lag = int32_t(ui.Time() - ui.timers[0]);
+    ui.timers[0] += uint32_t(interval > lag ? interval : lag);
+}
+
 void DrawFrame(CombatScreen& s, Battle& b, bool update, bool limitCreatureEffect, bool limitDraw, int32_t delay,
                bool refreshBackground, bool doDelayTil) {
     if (b.battleOver || b.field.hidden || !s.combatShowIt) return;
     Ui& ui = *s.ui;
+    if (ui.skipBattleFrames) {
+        if (doDelayTil) DelayFrame(s, delay);
+        if (limitCreatureEffect || limitDraw) s.limitToExtent = 0;
+        return;
+    }
+    if (doDelayTil && ui.passBattleFrame && ui.passBattleFrame()) {
+        ui.battleFrameMissed = true;
+        DelayFrame(s, delay);
+        if (limitCreatureEffect || limitDraw) s.limitToExtent = 0;
+        return;
+    }
+    if (std::exchange(ui.battleFrameMissed, false)) {
+        limitCreatureEffect = limitDraw = false;
+        s.limitToExtent = 0;
+    }
     if (limitCreatureEffect) {
         ComputeMaxExtent(s, b);
         s.limitToExtent = 1;
@@ -1264,13 +1349,27 @@ void DrawFrame(CombatScreen& s, Battle& b, bool update, bool limitCreatureEffect
                     DrawWallAt(s, b, hex, xChange);
                 } else if (priority == kDrawCorpse) {
                     const combat::DeadList& dead = b.dead[size_t(hex)];
-                    for (int32_t body = 0; body < dead.count && body < combat::kDeadPerHex; ++body) {
-                        const StackRef d{dead.side[body], dead.index[body]};
-                        if (d.side < 0 || d.side > 1 || d.index < 0 || d.index >= combat::kStacksPerSide) {
+                    // i < m_bodiesInHex with no bound (CMB-F06): past 14 the rows read the cell's next bytes.
+                    for (int32_t body = 0; body < dead.count; ++body) {
+                        // Inlined here: hexcell::getDeadArmy GOG 0x4e71b0 (a side below 0 is the original's null
+                        // army, read at once: refused; otherwise the flat index side * 21 + slot, unchecked)
+                        const std::optional<int8_t> side = combat::DeadRowByte(b, hex, combat::kDeadRowSide, body);
+                        const std::optional<int8_t> slot = combat::DeadRowByte(b, hex, combat::kDeadRowSlot, body);
+                        if (!side || !slot) {  // the cell's bytes we do not hold
+                            Refuse(s);
+                            break;
+                        }
+                        const StackRef d = *side < 0 ? StackRef{int8_t(combat::kBadSide), 0} : combat::DeadStack(*side, *slot);
+                        if (d.Bad()) {
                             Refuse(s);
                             continue;
                         }
-                        if (dead.second[body] != b.At(d).orientation)
+                        const std::optional<int8_t> second = combat::DeadRowByte(b, hex, combat::kDeadRowSecond, body);
+                        if (!second) {
+                            Refuse(s);
+                            break;
+                        }
+                        if (*second != b.At(d).orientation)
                             DrawStack(s, b, d, b.squareX[size_t(hex)], b.squareY[size_t(hex)], false);
                     }
                 } else if (priority == kDrawObstacle) {
@@ -1283,21 +1382,16 @@ void DrawFrame(CombatScreen& s, Battle& b, bool update, bool limitCreatureEffect
             if (const game::WallSection* t = WallTraits(s, b, kWallDoorRope))
                 DrawObject(s, s.wallImages[kWallDoorRope][1], t->x, t->y);
         }
+        if (s.pollSound) s.pollSound();  // pollSound GOG 0x4ed490 after each row (host: the screen's pollSound)
     }
     if (fortified) {
         DrawWallAt(s, b, 200, -1);
         DrawWallAt(s, b, 251, -1);
     }
     if (s.window) s.window->DrawChatText();
+    // host: DrawSubwindows - combatManager::drawCreatureAndHeroSubwindows GOG 0x495650 (CombatWindowLink's)
     if (s.prefs.armyInfoLevel && s.window) s.window->DrawSubwindows();
-    if (doDelayTil) {
-        ui.DelayTil(ui.timers[0]);
-        const int32_t speed = s.prefs.speed;
-        const float mod = speed >= 0 && speed < 3 ? s.data.tables->speedMod[size_t(speed)] : 1.0f;
-        const int32_t interval = combat::Ftol(double(delay) * double(mod));
-        const int32_t lag = int32_t(ui.Time() - ui.timers[0]);
-        ui.timers[0] += uint32_t(interval > lag ? interval : lag);
-    }
+    if (doDelayTil) DelayFrame(s, delay);
     if (update) {
         if (!limitCreatureEffect && !limitDraw) {
             UpdateCombatArea(s, b);
@@ -1395,13 +1489,61 @@ int32_t FidgetFrequency(const BattleStack& st) {
 // safeRandom GOG 0x50b1d0: random(min, max); in a network game (g_remoteOn) the clock instead (GameTime::get() modulo
 // the range), so that the animations do not move the machines' shared random sequence.
 static int32_t SafeRandom(const CombatScreen& s, Random& rng, int32_t lo, int32_t hi) {
-    if (!s.remoteOn) return rng.Range(lo, hi);
+    if (!s.remoteOn) return mod::SafeStream(rng).Range(lo, hi);
     if (hi == lo) return hi;
     if (hi < lo) return lo;
     return lo + int32_t(s.ui->Time() % uint32_t(hi - lo + 1));
 }
 
+int32_t ShownCombatSpeed(const CombatScreen& s) { return s.ui->watchedBattleSpeed >= 0 ? s.ui->watchedBattleSpeed : s.prefs.speed; }
+
+std::optional<float> CombatSpeedFactor(const CombatScreen& s) {
+    static constexpr std::array<float, size_t(mod::kSodSpLastCombatSpeed) + 1> kSodSpSpeeds = {
+        1.0f, 0.63f, 0.4f, 0.3f, 0.2f, 0.1f, 0.075f, 0.05f, 0.025f, 0.01f};
+    const int32_t speed = ShownCombatSpeed(s);
+    if (speed < 0 || speed > mod::LastCombatSpeed()) return std::nullopt;
+    if (!mod::SodSpLoaded()) return s.data.tables->speedMod[size_t(speed)];
+    if (speed > 2) mod::NoteChange("SoD_SP loaded: a combat speed past the game's three");
+    return kSodSpSpeeds[size_t(speed)];
+}
+
+std::array<uint32_t, combat::kSides * combat::kStacksPerSide>& WaitingStackTimes() {
+    static std::array<uint32_t, combat::kSides * combat::kStacksPerSide> times{};
+    return times;
+}
+
+// H3.CombatAnimation's HiHook on cycleCombatScreen (0x495c50, handler 0x10001000), before the original: every stack
+// standing in its waiting sequence (2) steps to that sequence's next frame, at most once in 95 ms and up to 10 ms
+// more at random; the time of the next step may lie ahead, which the unsigned difference takes as long past, so such a
+// stack steps again at once. Then a frame limited to the marked stacks. (Its LoHook in loadArmies clears the marks
+// of a new battle: combat::LoadArmies.)
+static void AnimateWaitingStacks(CombatScreen& s, Battle& b, Random& rng) {
+    constexpr uint32_t kStepTime = 95;
+    constexpr int32_t kMaxExtraTime = 10;
+    for (int32_t side = 0; side < combat::kSides; ++side)
+        for (int32_t slot = 0; slot < b.stackCount[size_t(side)] && slot < combat::kSideStacks; ++slot) {
+            BattleStack& st = b.stacks[size_t(side)][size_t(slot)];
+            if (st.type == kArrowTowerType || (st.info.flags & kImmobilized) || combat::Incapacitated(st) ||
+                st.count == 0 || stackfield::FrameType(st) != kWait)
+                continue;
+            const res::Def* icon = s.stackSprites[size_t(side)][size_t(slot)];
+            const int32_t frames = icon ? SpriteFrames(*icon, kWait) : 0;
+            if (frames == 0) continue;
+            const uint32_t now = s.ui->Time();
+            uint32_t& last = WaitingStackTimes()[size_t(side * combat::kStacksPerSide + slot)];
+            if (now - last < kStepTime) continue;
+            b.redraw[size_t(side * combat::kSideStacks + slot)] = 1;
+            stackfield::FrameIndex(st) = (stackfield::FrameIndex(st) + 1) % frames;
+            last = uint32_t(SafeRandom(s, rng, 0, kMaxExtraTime)) + now;
+            mod::NoteChange("H3.CombatAnimation");
+        }
+    ComputeMaxExtent(s, b);
+    DrawFrame(s, b, true, false, false, 0, true, false);
+}
+
 bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
+    if (mod::SodSp(&mod::Options::SodSp::combatAnimation)) AnimateWaitingStacks(s, b, rng);
+    // host: Time — GameTime::get GOG 0x4f82e0 (ui.Time: the host's clock)
     Ui& ui = *s.ui;
     ResetLimitCreature(s, b);
     for (size_t side = 0; side < combat::kSides; ++side)
@@ -1468,6 +1610,8 @@ bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
         uint8_t& dohPlayed = b.reactionPlayed[side];
         uint8_t& yeahPlayed = b.reactionPlayed[combat::kSides + side];
         auto localPlayer = [&]() {
+            // Inlined here: game::isLocalHuman GOG 0x4ce970 (a player outside 0..7 is not; else playerData::isLocalHuman,
+            // taken for each player into s.localHumanPlayers when the screen opens - neither flag changes in a battle)
             const int32_t current = b.currentActiveSide;
             const int32_t player = current == 0 || current == 1 ? b.playerIds[size_t(current)] : -1;
             return player >= 0 && player < kPlayerColors && s.localHumanPlayers[size_t(player)] != 0;
@@ -1552,12 +1696,13 @@ bool CycleCombatScreen(CombatScreen& s, Battle& b, Random& rng) {
 }
 
 bool DoAnimations(CombatScreen& s, Battle& b, Random& rng) {
+    // host: Time — GameTime::get GOG 0x4f82e0 (ui.IsPast / CycleCombatScreen's ui.Time: the host's clock)
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (b.field.hidden) return true;
     Ui& ui = *s.ui;
     if (ui.IsPast(ui.timers[0])) {
         if (s.pollSound) s.pollSound();
-        const int32_t speed = s.prefs.speed;
-        const float mod = speed >= 0 && speed < 3 ? s.data.tables->speedMod[size_t(speed)] : 1.0f;
+        const float mod = CombatSpeedFactor(s).value_or(1.0f);
         ui.timers[0] = NextFrameTime(ui, ui.timers[0], combat::Ftol(double(mod) * 100.0));  // x87: not rounded to float
     }
     if (ui.IsPast(ui.timers[8]) && !s.processingAction) {
@@ -1573,6 +1718,7 @@ bool DoAnimations(CombatScreen& s, Battle& b, Random& rng) {
 // ---- Animation primitives ----
 
 void SetupAnimation(CombatScreen& s, Battle& b, StackRef r) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (b.field.hidden) return;
     BattleStack& st = b.At(r);
     if (!ValidHex(st.position)) {
@@ -1593,6 +1739,7 @@ void SetupAnimation(CombatScreen& s, Battle& b, StackRef r) {
 }
 
 bool PlayAnimation(CombatScreen& s, Battle& b, StackRef r, int32_t sequence, int32_t frames, int32_t startFrame) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden)
     if (b.field.hidden) return true;
     Ui& ui = *s.ui;
     BattleStack& st = b.At(r);
@@ -1600,16 +1747,19 @@ bool PlayAnimation(CombatScreen& s, Battle& b, StackRef r, int32_t sequence, int
     if (!icon || !ValidHex(st.position)) return false;
     if (frames < 0) frames = SpriteFrames(*icon, sequence) - startFrame;
     stackfield::FrameType(st) = sequence;
-    const int32_t speed = s.prefs.speed;
-    if (speed < 0 || speed >= 3) return false;  // the table is indexed unchecked
-    const float mod = s.data.tables->speedMod[size_t(speed)];
+    const std::optional<float> factor = CombatSpeedFactor(s);
+    if (!factor) return false;  // the table is indexed unchecked
+    const float mod = *factor;
     int32_t delay;
     if (sequence == 0) {
         const int32_t walkFrames = SpriteFrames(*icon, 0);
-        if (walkFrames == 0) return false;  // a float division by zero (the integer indefinite)
         int32_t walkTime;
         std::memcpy(&walkTime, st.creatureAnimation + 0x48, 4);
-        delay = combat::Ftol(double(float(walkTime)) * double(mod) / double(float(walkFrames)));
+        // A walk group with no frames (R-3): the x87 division by 0.0 gives an infinity (or a NaN for a zero walk
+        // time), which _ftol turns into the integer indefinite, whose low word Ftol returns: 0. Then nframes is
+        // -startFrame, so no frame runs unless the caller asked for some.
+        delay = walkFrames == 0 ? combat::Ftol(std::numeric_limits<double>::infinity())
+                                : combat::Ftol(double(float(walkTime)) * double(mod) / double(float(walkFrames)));
     } else {
         delay = combat::Ftol(double(mod) * 100.0);
     }
@@ -1662,6 +1812,7 @@ res::Def* LoadSpellEffect(CombatScreen& s, int32_t effect) {
 }
 
 bool SpellEffectOnStack(CombatScreen& s, Battle& b, int32_t effect, StackRef target, int32_t delay, bool wince) {
+    // Inlined here: combatManager::isQuickCombat GOG 0x46a4a0 (b.field.hidden, set from its inputs at the start)
     if (b.field.hidden || effect < 0 || effect >= kMagicAnimations) return true;
     if (s.data.tables->spellEffects[size_t(effect)].sprite.empty()) return true;
     BattleStack& st = b.At(target);
@@ -1684,6 +1835,7 @@ bool SpellEffectOnStack(CombatScreen& s, Battle& b, int32_t effect, StackRef tar
         stackfield::FrameIndex(st) = 0;
         if (frame >= powFrames) DrawFrame(s, b, true, false, false, 0, true, false);
     }
+    // host: s.immersion - playImmEffect GOG 0x4b69f0 (the force-feedback effect by name, count 1)
     if (s.immersion) s.immersion(s.data.tables->spellEffects[size_t(effect)].name.c_str());
     while (frame < powFrames) {
         s.powFrameIndex = frame;
@@ -1696,6 +1848,7 @@ bool SpellEffectOnStack(CombatScreen& s, Battle& b, int32_t effect, StackRef tar
 }
 
 bool SpellEffectOnHex(CombatScreen& s, Battle& b, int32_t effect, int32_t hex, int32_t delay, bool leaveLastFrame) {
+    delay = mod::TurboDelay(delay, ShownCombatSpeed(s));  // SoD_SP's HiHook 0x496590 (GOG 0x496a10)
     if (b.field.hidden || effect < 0 || effect >= kMagicAnimations) return true;
     const CombatScreenTables::SpellEffect& traits = s.data.tables->spellEffects[size_t(effect)];
     if (traits.sprite.empty()) return true;
@@ -1712,22 +1865,13 @@ bool SpellEffectOnHex(CombatScreen& s, Battle& b, int32_t effect, int32_t hex, i
     // edi, [ebp+14h]); its callers push 0 or 1 - the effect drawn at (0, 0) or (1, 1) (uitest14; it was refused).
     default: x = y = leaveLastFrame ? 1 : 0; break;
     }
+    // host: s.immersion - playImmEffect GOG 0x4b69f0 (the force-feedback effect by name, count 1)
     if (s.immersion) s.immersion(traits.name.c_str());
     for (int32_t frame = 0; frame < SpriteFrames(*pow, 0); ++frame) {
         DrawFrame(s, b, false, false, false, delay, true, true);
         if (const res::DefFrame* f = SpriteFrame(*pow, 0, frame)) {
             Bitmap16& screen = s.ui->Screen();
-            res::DefBlit bl;
-            bl.sx = 0;
-            bl.sy = 0;
-            bl.sw = w;
-            bl.sh = h;
-            bl.dst = reinterpret_cast<uint8_t*>(screen.Map(0, 0));
-            bl.dx = x;
-            bl.dy = y;
-            bl.dW = screen.Width();
-            bl.dH = screen.Height();
-            bl.pitch = screen.Pitch();
+            const res::DefBlit bl = BlitTo(screen, 0, 0, w, h, x, y);
             res::DefDrawTransparent(*f, bl, pow->pal16, s.ui->blend, false, (traits.flags >> 8) & 1);
         }
         UpdateCombatArea(s, b);  // scrollTo never redraws on a fixed screen
@@ -1788,41 +1932,42 @@ std::optional<bool> MarkAreaHighlights(CombatScreen& s, Battle& b, int32_t spell
                                        const combat::CombatContext& c) {
     constexpr int32_t kFrostRing = Raw(content::SpellId::FrostRing), kInferno = Raw(content::SpellId::Inferno);
     static const int32_t kBerserkRadius[4] = {0, 0, 1, 2};  // g_berserkRadius by mastery
-    if (!combat::MarkSpellArea(b, spell, hex, mastery, c)) return std::nullopt;
+    if (!combat::MarkSpellArea(b, spell, hex, mastery, c)) return H3_REFUSED;
     bool changed = false;
     for (int32_t side = 0; side < combat::kSides; ++side)
         for (int32_t i = 0; i < b.stackCount[size_t(side)]; ++i) {
-            if (i >= combat::kStacksPerSide) return std::nullopt;
+            if (i >= combat::kStacksPerSide) return H3_REFUSED;
             BattleStack& st = b.stacks[size_t(side)][size_t(i)];
             if (st.info.flags & kImmobilized) continue;
             const std::optional<bool> valid =
                 combat::ValidSpellTarget(b, spell, b.currentActiveSide, StackRef{int8_t(side), int8_t(i)}, true, c, 0);
-            if (!valid) return std::nullopt;
+            if (!valid) return H3_REFUSED;
             if (!*valid) continue;
             const size_t at = size_t(side) * combat::kSideStacks + size_t(i);  // m_effected[2][20]
-            if (at >= b.massSpellTarget.size()) return std::nullopt;
+            if (at >= b.massSpellTarget.size()) return H3_REFUSED;
             if (SetInsideAreaEffect(s, b, side, i, b.massSpellTarget[at])) changed = true;
         }
     if (s.prefs.showMouseHex) {
         std::vector<int32_t> hexes;
         if (spell == combat::kSpellBerserk) {
-            // combatManager::markBerserkAreaEffect GOG 0x5a4430 (hexes): the cells within the radius, on the field.
-            if (mastery < 0 || mastery > 3) return std::nullopt;  // g_berserkRadius past its table
+            // Inlined here: combatManager::markBerserkAreaEffect GOG 0x5a4430 (hexes): the cells within the radius,
+            // on the field.
+            if (mastery < 0 || mastery > 3) return H3_REFUSED;  // g_berserkRadius past its table
             const std::optional<std::vector<int32_t>> area = combat::AreaHexes(hex, kBerserkRadius[mastery], true);
-            if (!area) return std::nullopt;
+            if (!area) return H3_REFUSED;
             for (int32_t h : *area)
                 if (h >= 0 && h < kHexCount) hexes.push_back(h);
         } else {
             const std::optional<std::vector<int32_t>> area =
                 combat::AreaHexes(hex, spell == kInferno ? 2 : 1, spell != kFrostRing);
-            if (!area) return std::nullopt;
+            if (!area) return H3_REFUSED;
             hexes = *area;
         }
         for (size_t i = hexes.size(); i-- > 0;) {
             const int32_t h = hexes[i];
             if (h < 0 || h >= kHexCount) continue;
             const StackRef t = combat::CellStack(b, h);
-            if (t.Bad()) return std::nullopt;
+            if (t.Bad()) return H3_REFUSED;
             if (!t.Null() && !stackfield::AreaEffectTarget(b.At(t))) hexes.erase(hexes.begin() + std::ptrdiff_t(i));
         }
         UpdateMouseGrid(s, b, hex, hexes, true);

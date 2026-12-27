@@ -7,6 +7,7 @@
 #include "h3/map/game_setup.h"
 #include "h3/map/h3m_objects.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 
 namespace h3mtest {
 
@@ -191,7 +192,7 @@ LoadMapStand::Result LoadMapStand::Load(const std::vector<uint8_t>& bytes, size_
     if (theirs != (r == 0)) d = std::string("result ") + (theirs ? "true" : "false");
     else if (theirsFile.Position() != oursFile.Position()) d = "position";
     // The RNG: one draw on each side, then both reseeded alike so the states stay equal for what follows.
-    else if (ref::CallCdecl<int>(o::kRand) != rng.Next()) d = "RNG state";
+    else if (!rngtrace::SameRng(o::kRand, rng)) d = "RNG state";
     ref::CallCdecl<void>(o::kSrand, seed ^ 0x5bd1e995u);
     rng.Seed(seed ^ 0x5bd1e995u);
     const MapObjects& s = ours.map.objects;

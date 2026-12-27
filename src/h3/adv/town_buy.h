@@ -59,6 +59,10 @@ std::optional<bool> CanBuy(const game::TownState& t, int32_t b, int32_t localPla
 // (+0x121, by the town's number as a signed byte). 0 or kNotReproduced: a town number past 47 (bitset::test throws),
 // the refusals of giveExperience (a local human's level-up window) and getMaxMana.
 int ApplySpecialBuildingEffect(map::NewMapGame& g, game::TownState& t, game::HeroState& h, TownBuyContext& c);
+// Whether town::applySpecialBuildingEffect reads its hero for this town: one of its tests above passes up to the hero's
+// fields. doTownGate hands it getHero(m_visitingHeroId), NULL for -1 (a visitor the teleport did not place): the
+// original faults exactly when this is true and does nothing otherwise.
+bool SpecialBuildingEffectReadsHero(const game::TownState& t);
 
 // town::buildBuilding(b, setBuiltFlag, applySpecialEffect) on g.towns[town]: createBuilding; builtThisTurn 1 (difficulty
 // 2+ or a town of a human ally) or 2 unless b is 20; the built-and-included mask; a mage guild level b + 1 for b 0..4

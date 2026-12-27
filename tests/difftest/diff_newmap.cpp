@@ -33,6 +33,11 @@
 #include "difftest/h3m_load_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_marks.h"
+#endif
+#include "difftest/rng_trace.h"
+#include "h3/map/player_record.h"
 #include "h3/game/database.h"
 #include "h3/game/hero_level.h"
 #include "h3/game/hero_state.h"
@@ -476,12 +481,37 @@ std::string CompareSetups(const uint8_t* g, const NewMapGame& game, const std::a
 std::string CompareRecords(uint8_t* g, const NewMapGame& game) {
     const h3mtest::ImageVec v = h3mtest::Vec(g + nm::kRecords, 4);
     const size_t ns = game.shroudRecords.size(), nh = game.showHeroRecords.size(), np = game.playRecords.size();
+    if (std::getenv("H3_TRACE") && v.count != ns + nh + np)
+        for (size_t i = 0; i < v.count; ++i) {
+            const uint8_t* r = Ptr(v.At(i, 4));
+            const h3mtest::ImageVec e = h3mtest::Vec(r + 8, 8);
+            if (U32At(r) == uint32_t(nm::kShroudVtable))
+                std::printf("    image %zu: shroud of player %d, %zu cells, the first %08x\n", i, r[4], e.count, e.count ? U32At(e.begin) : 0);
+            else
+                std::printf("    image %zu: %08x of player %d, hero %zd at %08x\n", i, U32At(r), r[4],
+                            (ptrdiff_t(U32At(r + 8)) - ptrdiff_t(uintptr_t(HeroAt(g, 0)))) / 0x492, U32At(r + 0x10));
+        }
+    if (std::getenv("H3_TRACE") && v.count != ns + nh + np)
+        for (size_t i = 0; i < np; ++i)
+            std::printf("    ours play %zu: kind %d player %d, %zu cells, hero %d\n", i, int(game.playRecords[i].kind),
+                        game.playRecords[i].player, game.playRecords[i].shroud.entries.size(), game.playRecords[i].show.hero);
     if (v.count != ns + nh + np) return "record count " + std::to_string(v.count) + "/" + std::to_string(ns + nh + np);
     auto u16 = [](const uint8_t* q) { return uint16_t(q[0] | q[1] << 8); };
+    const auto sameShow = [g](const uint8_t* r, const ShowHeroRecord& o) {
+        return r && U32At(r) == uint32_t(nm::kShowHeroVtable) && r[4] == o.currentPlayer &&
+               U32At(r + 8) == uint32_t(uintptr_t(HeroAt(g, o.hero))) && r[0xc] == o.player &&
+               int8_t(r[0xd]) == o.oldOwner && (U32At(r + 0x10) & kPositionBits) == (o.position & kPositionBits) &&
+               (U32At(r + 0x14) & kPositionBits) == (o.oldPosition & kPositionBits) && r[0x18] == o.unk18 &&
+               r[0x19] == o.inBoat;
+    };
     // newMap's shroud records, then perDay's (play records: the cover of darkness, resetAllPlayerVisibility).
     for (size_t i = 0; i < ns + np; ++i) {
         const size_t at = i < ns ? i : i + nh;
         const uint8_t* e = Ptr(v.At(at, 4));
+        if (i >= ns && game.playRecords[i - ns].kind == PlayRecord::kShowHero) {  // (HD+.MapRules: between the looks)
+            if (!sameShow(e, game.playRecords[i - ns].show)) return "play record " + std::to_string(i - ns) + " (show hero)";
+            continue;
+        }
         if (i >= ns && game.playRecords[i - ns].kind != PlayRecord::kShroud) return "play record " + std::to_string(i - ns);
         const ShroudRecord& o = i < ns ? game.shroudRecords[i] : game.playRecords[i - ns].shroud;
         if (!e || U32At(e) != uint32_t(nm::kShroudVtable) || e[4] != o.player) return "shroud record " + std::to_string(i);
@@ -495,14 +525,7 @@ std::string CompareRecords(uint8_t* g, const NewMapGame& game) {
         }
     }
     for (size_t i = 0; i < nh; ++i) {
-        const uint8_t* r = Ptr(v.At(ns + i, 4));
-        const ShowHeroRecord& o = game.showHeroRecords[i];
-        const bool same = r && U32At(r) == uint32_t(nm::kShowHeroVtable) && r[4] == o.currentPlayer &&
-                          U32At(r + 8) == uint32_t(uintptr_t(HeroAt(g, o.hero))) && r[0xc] == o.player &&
-                          int8_t(r[0xd]) == o.oldOwner && (U32At(r + 0x10) & kPositionBits) == (o.position & kPositionBits) &&
-                          (U32At(r + 0x14) & kPositionBits) == (o.oldPosition & kPositionBits) && r[0x18] == o.unk18 &&
-                          r[0x19] == o.inBoat;
-        if (!same) return "show-hero record " + std::to_string(i);
+        if (!sameShow(Ptr(v.At(ns + i, 4)), game.showHeroRecords[i])) return "show-hero record " + std::to_string(i);
     }
     return {};
 }
@@ -544,8 +567,12 @@ std::string CompareObjectLists(const uint8_t* g, const NewMapGame& game) {
     if (!d.empty()) return d;
     const ImageVec ids = Vec(g + nm::kGateIds, 4);
     if (ids.count != w.gates.exits.size()) return "gate exit count";
-    for (size_t i = 0; i < ids.count; ++i)
-        if (I32At(ids.At(i, 4)) != w.gates.exits[i]) return "gate exits";
+    // A gate puts -1 here; a monolith of subtype 10 its packed point, which carries the stack bits of randomizeEvents
+    // like the other point lists (as diff_h3m_random.cpp compares them; a user map in H3_FULL): compared without them.
+    for (size_t i = 0; i < ids.count; ++i) {
+        const uint32_t mask = w.gates.exits[i] == -1 ? ~0u : kPointMask;
+        if ((uint32_t(I32At(ids.At(i, 4))) ^ uint32_t(w.gates.exits[i])) & mask) return "gate exits";
+    }
     if (int8_t(g[nm::kObelisks]) != w.obeliskCount) return "obelisk count";
     return {};
 }
@@ -737,7 +764,9 @@ TEST(Diff_NewMap_UserMaps) {
     *hold.p = 0;
     int daysCompared = 0, daysNotReproduced = 0;
     int garrisonKnowledge = 0;  // cov19: towns given a garrison hero with Knowledge <= 0
+    std::map<std::string, int> manaHeroes;  // SP-08: the mana loop's crafted heroes and towns, by kind
     int resourceWins = 0;       // cov20: days ending with the "accumulate resources" victory met (ours)
+    int oddResourceMaps = 0;    // QR-Q8-1: maps with the victory's resource type past 0..6
     PerDayEndGamePatch endGamePatch;
     CHECK(endGamePatch.Ok());
     g_perDayEndGames = 0;
@@ -749,10 +778,15 @@ TEST(Diff_NewMap_UserMaps) {
     size_t gates = 0, grails = 0, recruits = 0, quests = 0, dead = 0, chosenUsed = 0, bonusArts = 0, tutorials = 0, campaigns = 0;
     std::map<std::string, int> rumourKinds;
     std::vector<std::string> notReproducedMaps;
-    for (size_t mi = 0; mi < maps.size(); ++mi) {
+    // GF-GAME-03: with H3_FULL every map runs 5 times (pass p: difficulty (map + p) % 5 and the other options drawn
+    // from the case index: human / AI seats, bonuses, handicaps, the chosen heroes, the map kind argument, the
+    // tutorial and campaign states); the sample runs every 8th map once.
+    const size_t passes = test::Full() ? 5 : 1;
+    for (size_t mi = 0; mi < maps.size() * passes; ++mi) {
+        const size_t mapIndex = mi % maps.size(), pass = mi / maps.size();
         h3::res::GzReader gz;
-        if (!gz.Open(maps[mi].string())) continue;
-        const std::string name = maps[mi].filename().string();
+        if (!gz.Open(maps[mapIndex].string())) continue;
+        const std::string name = maps[mapIndex].filename().string() + (pass ? " pass " + std::to_string(pass) : "");
         if (const char* only = std::getenv("H3_NEWMAP_ONLY"); only && name.find(only) == std::string::npos) continue;
         const std::vector<uint8_t>& bytes = gz.Data();
         std::mt19937 r(uint32_t(mi * 2654435761u + 99));
@@ -854,7 +888,7 @@ TEST(Diff_NewMap_UserMaps) {
             game.bonus[size_t(p)] = 0;
         }
         WritePlayers(g, game);
-        game.difficulty = int8_t(mi % 5);
+        game.difficulty = int8_t((mapIndex + pass) % 5);
         {  // the tutorial (both tavern slots take class 1 on day 1: 8 heroes, so at most 4 players) on some small games
             int slots = 0;
             for (int p = 0; p < kPlayerCount; ++p) {
@@ -951,6 +985,8 @@ TEST(Diff_NewMap_UserMaps) {
             savetest::ReadImageGame(g, before);
             e2etest::AdoptVisits(before, game);
         }
+        game.visits.universities = {1, uint8_t(1 + mi % 255), 3};  // HD+'s marks of the last game
+        const std::vector<uint8_t> lastMarks = game.visits.universities;
         const int result = NewMap(oursFile, withChosen ? &chosen : nullptr, mapKindArg, game, ctx);
         s.st.rc.onMissing = nullptr;
         if (result != 0) {
@@ -975,7 +1011,14 @@ TEST(Diff_NewMap_UserMaps) {
         *At<int32_t>(nm::kWeekCreature) = game.weekCreature;
         *At<int32_t>(nm::kMonthType) = game.monthType;
         *At<int32_t>(nm::kMonthCreature) = game.monthCreature;
+#ifdef H3_HD_STAND
+        hdmarks::Give(lastMarks);
+#endif
         const bool ran = GuardedNewMap(g, &theirsFile, withChosen ? chosen.data() : nullptr, mapKindArg);
+#ifdef H3_HD_STAND
+        if (const std::string d = hdmarks::Compare(game.visits.universities); ran && !d.empty())
+            test::Fail(__FILE__, __LINE__, name + ": " + d);
+#endif
         if (!ran) {
             ++faulted;
             std::printf("  the image faulted: %s\n", name.c_str());
@@ -1020,7 +1063,7 @@ TEST(Diff_NewMap_UserMaps) {
                             : ourResErrors != h3mtest::g_resErrors ? "resource errors"
                                                                     : "");
         }
-        add("RNG", ref::CallCdecl<int>(h3mtest::o::kRand) != game.rng.Next() ? "state" : "");
+        add("RNG", !rngtrace::SameRng(h3mtest::o::kRand, game.rng) ? "state" : "");
         if (d.empty()) {  // the whole game object and the globals (the categories above name a difference better)
             e2etest::AdoptGarbage(g, game, nullptr);
             add("whole", wholecmp::CompareGame(g, game, ctx.currentPlayer, *At<uint8_t>(ref::Addr{0x69955c, 0x698584})));
@@ -1106,6 +1149,87 @@ TEST(Diff_NewMap_UserMaps) {
                 Put32(info + 0x40, 6);
                 Put32(info + 0x44, uint32_t(amount));
             }
+            // QR-Q8-1: the other active-player maps (mi % 10 == 7) get the victory with a resource type past 0..6 and an amount
+            // of 0 / 1 / 0x7fffffff by turns: m_resources[type] reads the player record's other fields (7, 8: the visit
+            // flags; 60: the next player's record), ours through map::PlayerRecordDword from the image's records.
+            if (mi % 10 == 7 && ctx.activePlayer) {
+                static const int32_t kTypes[] = {7, 8, 60};
+                static const int32_t kAmounts[] = {0, 1, 0x7fffffff};
+                // (player 7's record has no next one: 60 there is refused, so player 7 takes 8)
+                const int32_t type = ctx.currentPlayer == 7 && (mi / 10) % 3 == 2 ? 8 : kTypes[(mi / 10) % 3];
+                const int32_t amount = kAmounts[(mi / 30) % 3];
+                game.map.header.SetU8(0x30, 2);
+                game.map.header.SetU8(0x32, 1);
+                game.map.header.SetI32(0x40, type);
+                game.map.header.SetI32(0x44, amount);
+                uint8_t* info = g + h3mtest::a::kMapInfo;
+                info[0x30] = 2;
+                info[0x32] = 1;
+                Put32(info + 0x40, uint32_t(type));
+                Put32(info + 0x44, uint32_t(amount));
+                ++oddResourceMaps;
+            }
+            // SP-08: perDay's mana loop (GetSpellPointsRestored, the Wizard's Well, the mage guilds' refill) on every
+            // other map: a third of the heroes get Mysticism 0..3, the level 1 / 20 / 74 / 75 / 100, the Charm /
+            // Talisman / Mystic Orb of Mana or the Wizard's Well (a combination: its parts count too) in the misc
+            // slots, the mana 0 / below / at / above the maximum / twice it; some towns get one of them as the
+            // visiting or garrison hero (a hacked save's record) with the mage guild built or not. Both sides.
+            if (mi % 2 == 0) {
+                std::mt19937 rm(uint32_t(mi * 977 + 31));
+                static const int16_t kLevels[] = {1, 20, 74, 75, 100};
+                static const int32_t kManaArts[] = {73, 74, 75, 138};  // Charm, Talisman, Mystic Orb of Mana; Wizard's Well
+                std::vector<int32_t> crafted;
+                for (size_t i = 0; i < game.heroes.size(); ++i) {
+                    HeroState& h = game.heroes[i];
+                    if (rm() % 3) continue;
+                    h.secSkill[8] = int8_t(rm() % 4);
+                    h.level = kLevels[rm() % 5];
+                    for (int slot = 9; slot <= 12; ++slot) h.bodyArtifacts[slot] = {-1, -1};
+                    const uint32_t arts = rm() % 5;
+                    for (uint32_t k = 0; k < arts && k < 4; ++k) h.bodyArtifacts[9 + k] = {kManaArts[rm() % 4], -1};
+                    const std::optional<int32_t> max = h3::adv::MaxSpellPoints(h, tables);
+                    if (!max) continue;
+                    const uint32_t m = rm() % 5;
+                    const int32_t mana = m == 0 ? 0 : m == 1 ? *max - 1 : m == 2 ? *max : m == 3 ? *max + 1 : *max * 2;
+                    h.spellPoints = int16_t(mana);
+                    WriteHero(HeroAt(g, int(i)), h);
+                    crafted.push_back(int32_t(i));
+                    ++manaHeroes[std::string("mysticism ") + char('0' + h.secSkill[8])];
+                    ++manaHeroes[std::string("mana ") + char('0' + m)];
+                    if (arts) ++manaHeroes["mana artifacts"];
+                    if (h3::game::WearsArtifact(h, 138, tables)) ++manaHeroes["wizard's well"];
+                }
+                uint8_t* tb = const_cast<uint8_t*>(Ptr(g + nm::kTowns + 4));
+                for (size_t t = 0; t < game.towns.size() && tb && !crafted.empty(); ++t) {
+                    h3::game::TownState& town = game.towns[t];
+                    if (rm() % 2) continue;
+                    const int32_t id = crafted[rm() % crafted.size()];
+                    bool used = false;
+                    for (const h3::game::TownState& o : game.towns) used |= o.visitingHero == id || o.garrisonHero == id;
+                    if (used) continue;
+                    const bool garrison = rm() % 2 == 0;
+                    int32_t& slot = garrison ? town.garrisonHero : town.visitingHero;
+                    if (slot != -1) continue;
+                    slot = id;
+                    const bool guild = rm() % 2 == 0;
+                    if (guild) {
+                        town.built |= h3::game::BuildingBit(0);
+                        town.builtIncluded |= h3::game::BuildingBit(0);
+                    } else {
+                        town.built &= ~h3::game::BuildingBit(0);
+                        town.builtIncluded &= ~h3::game::BuildingBit(0);
+                    }
+                    uint8_t* rec = tb + t * h3::game::kTownStateSize;
+                    Put32(rec + (garrison ? 0x0c : 0x10), uint32_t(id));
+                    for (const auto& [off, bits] : {std::pair<uint32_t, uint64_t>{0x150, town.built}, {0x158, town.builtIncluded}})
+                        std::memcpy(rec + off, &bits, 8);
+                    ++manaHeroes[std::string(garrison ? "garrison" : "visiting") + (guild ? ", mage guild" : ", no guild")];
+                }
+            }
+            h3::map::ScopedPlayerRecordSource recordSource([g](int p, h3::map::PlayerRecordBytes& rec) {
+                std::memcpy(rec.data(), PlayerAt(g, p), rec.size());
+                return true;
+            });
             dc.checkEndGame = [&resourceWins] {
                 ++resourceWins;
                 return 0;
@@ -1136,7 +1260,7 @@ TEST(Diff_NewMap_UserMaps) {
                                    *At<int32_t>(nm::kMonthType) != game.monthType || *At<int32_t>(nm::kMonthCreature) != game.monthCreature))
                     dd = "week/month globals";
                 addDay("lists", h3mtest::CompareLists(game.map.map.objects, ls.lists, h3mtest::Vec(ls.fm + 0x10, 12).begin, true));
-                addDay("RNG", ref::CallCdecl<int>(h3mtest::o::kRand) != game.rng.Next() ? "state" : "");
+                addDay("RNG", !rngtrace::SameRng(h3mtest::o::kRand, game.rng) ? "state" : "");
                 if (dd.empty()) ++daysCompared;
                 else dd = "day " + std::to_string(day + 1) + " " + dd;
             }
@@ -1181,11 +1305,20 @@ TEST(Diff_NewMap_UserMaps) {
                 compared, notLoaded, nr, faulted, towns, heroesOnMap, townHeroes, levelUps, shroud, banks, markets, gates,
                 grails, quests, recruits, dead, bonusArts, chosenUsed, tutorials, campaigns);
     for (const auto& e : rumourKinds) std::printf(" %s %d", e.first.c_str(), e.second);
+    std::printf("\n  GF-GAME-03: %zu maps x %zu passes (difficulties and options by pass)", maps.size(), passes);
     std::printf("\n  perDay: %d days compared, %d maps where a day is not reproduced\n", daysCompared, daysNotReproduced);
     std::printf("  %d towns with a garrison hero of Knowledge <= 0%c", garrisonKnowledge, 10);
     std::printf("  \"accumulate resources\" met at the day's income: ours %d, the image's checkEndGame %d%c", resourceWins,
                 g_perDayEndGames, 10);
+    std::printf("  QR-Q8-1: %d maps with the resource type past 0..6%c", oddResourceMaps, 10);
     CHECK_EQ(resourceWins, g_perDayEndGames);
+    std::printf("  SP-08 mana:");
+    for (const auto& e : manaHeroes) std::printf(" %s %d,", e.first.c_str(), e.second);
+    std::printf("%c", 10);
+    for (const char* a : {"mysticism 0", "mysticism 3", "mana 0", "mana 1", "mana 2", "mana 3", "mana 4", "mana artifacts",
+                          "wizard's well", "garrison, mage guild", "garrison, no guild", "visiting, mage guild",
+                          "visiting, no guild"})
+        NEED_REACHED(std::string("SP-08 arm not reached: ") + a, manaHeroes.count(a) != 0);
     for (const auto& e : notReproduced) std::printf("  not reproduced at %s: %d\n", e.first.c_str(), e.second);
     for (const std::string& n : notReproducedMaps) std::printf("    %s\n", n.c_str());
     CHECK_EQ(bad, 0);

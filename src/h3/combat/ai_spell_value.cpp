@@ -1,4 +1,5 @@
 #include "h3/combat/ai_spell_value.h"
+#include "h3/core/refusal.h"
 
 #include <cmath>
 
@@ -8,6 +9,7 @@
 #include "h3/combat/damage.h"
 #include "h3/combat/spell_effects.h"
 #include "h3/game/hero_level.h"
+#include "h3/mod/options.h"
 
 namespace h3::combat {
 
@@ -40,7 +42,7 @@ std::optional<int32_t> MaxMana(const game::HeroState& h, const CombatContext& c)
     const int8_t kn = h.primarySkill[Raw(PrimarySkill::Knowledge)];
     const int32_t knowledge = kn > kPrimarySkillCap ? kPrimarySkillCap : (kn <= 0 ? 1 : kn);
     const std::optional<double> factor = game::IntelligencePower(h, *c.tables);
-    if (!factor) return std::nullopt;
+    if (!factor) return H3_REFUSED;
     return int32_t(int64_t(std::trunc(*factor * double(float(knowledge * kManaPerKnowledge)))));
 }
 
@@ -48,15 +50,16 @@ std::optional<int32_t> MaxMana(const game::HeroState& h, const CombatContext& c)
 // hero's army types' rows first (MakeSpellValue's stack value loop).
 int32_t AiValueOf(int32_t type, const CombatContext& c) { return CreatureStatsAt(c, type).value_or(CreatureStats{}).aiValue; }
 
+// type_spellvalue::getDamageSpellValue GOG 0x5270e0.
 std::optional<int32_t> DamageSpellValue(const SpellValue& v, int32_t spell, int32_t mastery, int32_t times,
                                         int32_t combatValue, const CombatContext& c) {
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
     const std::optional<int32_t> aiValue = MasteryAiValue(c, spell, mastery);
-    if (!aiValue) return std::nullopt;
+    if (!aiValue) return H3_REFUSED;
     int32_t damage = *aiValue * (v.power + mastery);
     if (spell == kTitansBolt) damage = sp.effect[0];
     const std::optional<int32_t> modified = SorceryDamage(*v.hero, spell, damage, nullptr, c);
-    if (!modified) return std::nullopt;
+    if (!modified) return H3_REFUSED;
     double ratio = double(*modified * 10);
     ratio /= double(combatValue);
     if (times >= kCurveRows) times = kCurveRows - 1;
@@ -68,6 +71,7 @@ std::optional<int32_t> DamageSpellValue(const SpellValue& v, int32_t spell, int3
     return Ftol(double(combatValue) * byRatio);
 }
 
+// type_spellvalue::getMassDamageSpellValue GOG 0x5271c0.
 std::optional<int32_t> MassDamageSpellValue(const SpellValue& v, int32_t spell, int32_t mastery, int32_t times,
                                             const CombatContext& c) {
     int32_t total = 0;
@@ -76,17 +80,18 @@ std::optional<int32_t> MassDamageSpellValue(const SpellValue& v, int32_t spell, 
         if (type == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, type);  // the exe's row past the table (UI round 22)
         const std::optional<float> work = SpellWorkChanceOf(spell, type, v.hero, nullptr, c);
-        if (!row || !work) return std::nullopt;
+        if (!row || !work) return H3_REFUSED;
         const double chance = double(*work);
         total = Ftol(double(row->aiValue) * double(v.hero->armyCounts[i]) * (1.0 - chance) + double(total));
     }
     if (total == 0) return 0;
     const std::optional<int32_t> d = DamageSpellValue(v, spell, mastery, times, total, c);
-    if (!d) return std::nullopt;
+    if (!d) return H3_REFUSED;
     const int32_t value = total - v.stackValue + *d;
     return value < 0 ? 0 : value;
 }
 
+// type_spellvalue::getEnchantmentValue GOG 0x527290.
 std::optional<int32_t> EnchantmentValue(const SpellValue& v, int32_t spell, int32_t mastery, int32_t times,
                                         const CombatContext& c) {
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
@@ -106,7 +111,7 @@ std::optional<int32_t> EnchantmentValue(const SpellValue& v, int32_t spell, int3
     int32_t total = 0;
     for (int32_t i = 0; i < int32_t(v.list.size()) && i < times; ++i) {
         if (sp.target > 0 && SpellWorkChance(spell, v.list[size_t(i)].type, v.hero, nullptr, c) == 0.0f) continue;
-        if (!aiValue) return std::nullopt;
+        if (!aiValue) return H3_REFUSED;
         total += *aiValue * v.list[size_t(i)].value * totalDuration;
     }
     return total / 700;
@@ -125,6 +130,7 @@ int32_t SummoningValue(const SpellValue& v, int32_t damage, int32_t times) {
 }  // namespace
 
 std::optional<SpellValue> MakeSpellValue(const game::HeroState& hero, int32_t magicTerrain, const CombatContext& c) {
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (the army loop below)
     SpellValue v;
     v.hero = &hero;
     v.magicTerrain = magicTerrain;
@@ -133,14 +139,15 @@ std::optional<SpellValue> MakeSpellValue(const game::HeroState& hero, int32_t ma
         const int32_t type = hero.armyTypes[i];
         if (type == -1) continue;
         const std::optional<CreatureStats> row = CreatureStatsAt(c, type);  // the exe's row past the table (UI round 22)
-        if (!row) return std::nullopt;
-        v.stackValue += row->aiValue * hero.armyCounts[i];
+        if (!row) return H3_REFUSED;
+        v.stackValue = int32_t(uint32_t(v.stackValue) + uint32_t(row->aiValue) * uint32_t(hero.armyCounts[i]));
     }
+    v.stackValue = mod::QcOverflowArmyValue(v.stackValue);  // a real call of the exe (SoD_SP's QCoverflow)
     const int8_t p = hero.primarySkill[Raw(PrimarySkill::SpellPower)];
     v.power = p > kPrimarySkillCap ? kPrimarySkillCap : p > 0 ? p : 1;
     v.duration = v.power + SpellDurationBonus(hero, c);
     const std::optional<int32_t> mana = MaxMana(hero, c);
-    if (!mana) return std::nullopt;
+    if (!mana) return H3_REFUSED;
     v.mana = *mana;
     for (int i = 0; i < kHeroArmySlots; ++i) {
         CreatureValue cv;
@@ -155,10 +162,11 @@ std::optional<SpellValue> MakeSpellValue(const game::HeroState& hero, int32_t ma
 }
 
 std::optional<int32_t> RawSpellValue(const SpellValue& v, int32_t spell, const CombatContext& c) {
+    // Inlined here: hero::getSpecialTerrain GOG 0x4e4fa0 (v.magicTerrain, read when the type_spellvalue was made)
     const game::SpellInfo& sp = (*c.spells)[size_t(spell)];
     const std::optional<int32_t> mastery = adv::SpellExpertise(*v.hero, spell, v.magicTerrain, *c.tables);
     const std::optional<int32_t> cost = adv::SpellCost(*v.hero, spell, nullptr, -1, *c.tables);
-    if (!mastery || !cost) return std::nullopt;
+    if (!mastery || !cost) return H3_REFUSED;
     if (*cost > v.mana) return 0;
     const int32_t times = *cost > 0 ? v.mana / *cost : 1000;
     switch (sp.flags & kSpellValueClassMask) {
@@ -172,12 +180,12 @@ std::optional<int32_t> RawSpellValue(const SpellValue& v, int32_t spell, const C
         return EnchantmentValue(v, spell, *mastery, times, c);
     case kSpellValueSummoning: {
         const std::optional<int32_t> aiValue = MasteryAiValue(c, spell, *mastery);
-        if (!aiValue) return std::nullopt;
+        if (!aiValue) return H3_REFUSED;
         return SummoningValue(v, *aiValue * (v.power + *mastery), times);
     }
     case kSpellValueSpecial: {
         const std::optional<int32_t> aiValue = MasteryAiValue(c, spell, *mastery);
-        if (!aiValue) return std::nullopt;
+        if (!aiValue) return H3_REFUSED;
         return Ftol((std::sqrt(double(times)) * 0.001 + 0.009) * double(*aiValue * v.stackValue));
     }
     default:
@@ -195,7 +203,7 @@ std::optional<int32_t> BestSpellValue(const SpellValue& v, uint32_t bits, const 
         if (!(sp.flags & bits)) continue;
         if (capped && sp.level > kRecantersCloakMaxLevel) continue;
         const std::optional<int32_t> value = RawSpellValue(v, spell, c);
-        if (!value) return std::nullopt;
+        if (!value) return H3_REFUSED;
         if (*value > best) best = *value;
     }
     return best;
@@ -203,15 +211,15 @@ std::optional<int32_t> BestSpellValue(const SpellValue& v, uint32_t bits, const 
 
 std::optional<int32_t> SchoolValue(const game::HeroState& hero, int skill, int32_t magicTerrain, const CombatContext& c) {
     std::optional<SpellValue> v = MakeSpellValue(hero, magicTerrain, c);
-    if (!v) return std::nullopt;
+    if (!v) return H3_REFUSED;
     const std::optional<int32_t> base = BestSpellValue(*v, kSpellValueClassMask, c);
-    if (!base) return std::nullopt;
+    if (!base) return H3_REFUSED;
     game::HeroState raised = hero;
     const int8_t level = hero.secSkill[skill];
     raised.secSkill[skill] = level == 0 ? int8_t(Raw(SecondarySkillLevel::Expert)) : int8_t(level + 1);
     v->hero = &raised;
     const std::optional<int32_t> up = BestSpellValue(*v, kSpellValueClassMask, c);
-    if (!up) return std::nullopt;
+    if (!up) return H3_REFUSED;
     return *up - *base;
 }
 

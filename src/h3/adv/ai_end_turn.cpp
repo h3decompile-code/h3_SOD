@@ -1,4 +1,6 @@
 #include "h3/adv/ai_end_turn.h"
+#include "h3/game/town_past.h"
+#include "h3/map/game_memory.h"
 #include "h3/map/player_record.h"
 
 #include <algorithm>
@@ -59,10 +61,12 @@ const TownState* ListTown(const map::NewMapGame& g, int8_t index) {
 
 // The town's creature of a dwelling level 0..13 (g_dwellingType). nullptr: a town type or creature past the tables.
 const game::CreatureInfo* DwellingCreature(const TownState& t, int level, const std::vector<game::CreatureInfo>& cr) {
-    if (t.type >= game::kTownTypeCount || level < 0 || level > kLastTownCreature) return nullptr;
-    const int32_t c = game::kTownCreatures[t.type][level];
-    if (c < 0 || size_t(c) >= cr.size()) return nullptr;
-    return &cr[size_t(c)];
+    if (level < 0 || level > kLastTownCreature) return nullptr;
+    // The signed type byte: 9..127 read g_dwellingType's .data after the 9 rows (TH-Q1); a creature past the table is
+    // not modelled here (refused).
+    const std::optional<int32_t> c = game::TownCreatureAt(int8_t(t.type), level);
+    if (!c || *c < 0 || size_t(*c) >= cr.size()) return nullptr;
+    return &cr[size_t(*c)];
 }
 
 // sumPlayerDwellings(player): growth · AI value over the player's towns' 14 dwellings (wrapping).
@@ -102,6 +106,8 @@ struct Purchase {
     }
     // town::getCastleGrowthBonus(creature).
     static int32_t CastleGrowthBonus(const TownState& t, const game::CreatureInfo& cr) {
+        // Inlined here: town::getCastleGrowthBonus GOG 0x5bf570 (a copy over the AI's town: the castle's full growth,
+        // the citadel's half).
         if (t.built & BuildingBit(kCastle)) return cr.grow;
         if (t.built & BuildingBit(kCitadel)) return cr.grow / 2;
         return 0;
@@ -166,13 +172,16 @@ struct Purchase {
         case kCapitol: return Hall(t, b);
         case kResourceSilo: {  // valueOfSilo: 7 · aiResourceCost(player, the silo's income)
             if (Threatened(t)) return -1;
-            if (t.type >= game::kTownTypeCount) return std::nullopt;
+            // getSiloIncome of the signed type byte: 9..127 the .data after the rows (TH-Q1).
+            const std::optional<std::array<int32_t, 7>> silo = SiloIncomeRow(int8_t(t.type));
+            if (!silo) return std::nullopt;
             AiPlayer ap;
             ap.resourceValue = p.aiResourceValue;
-            return Mul(AiResourceCost(ap, kSiloIncome[t.type].data()), 7);
+            return Mul(AiResourceCost(ap, silo->data()), 7);
         }
         case kHorde1:
         case kHorde2: {  // valueOfHorde
+            // Inlined here: valueOfHorde GOG 0x42b790
             if (Threatened(t)) return -1;
             int32_t creature = -1;
             int16_t bonus = 0;
@@ -186,6 +195,7 @@ struct Purchase {
         }
         case kHorde1Upgraded:
         case kHorde2Upgraded: {  // valueOfHordeUpgrade
+            // Inlined here: valueOfHordeUpgrade GOG 0x42b800
             if (Threatened(t)) return -1;
             int32_t creature = -1;
             int16_t bonus = 0;
@@ -201,6 +211,7 @@ struct Purchase {
         default: break;
         }
         if (b >= kDwelling1 && b <= kDwelling7) {  // valueOfDwelling(town, b − 30)
+            // Inlined here: valueOfDwelling GOG 0x42b520
             if (Threatened(t)) return -1;
             const int level = b - kDwelling1;
             const game::CreatureInfo* cr = DwellingCreature(t, level, creatures);
@@ -212,6 +223,7 @@ struct Purchase {
             return Mul(cr->aiValue, growth);
         }
         if (b >= kDwelling1Upgraded && b <= kDwelling7Upgraded) {  // valueOfDwellingUpgrade(town, b − 30)
+            // Inlined here: valueOfDwellingUpgrade GOG 0x42b5b0
             if (Threatened(t)) return -1;
             const int base = b - kDwelling1Upgraded;
             const game::CreatureInfo* low = DwellingCreature(t, base, creatures);
@@ -248,10 +260,10 @@ struct Purchase {
                     // heroes[k] unchecked: a hacked count reads the record's next fields (map::PlayerHeroAt).
                     const std::optional<int32_t> slot = map::PlayerHeroAt(p.heroes, t.owner, k);
                     if (!slot) return std::nullopt;
-                    const int32_t id = *slot;
-                    if (id < 0 || size_t(id) >= g.heroes.size()) return std::nullopt;
-                    const int32_t cls = g.heroes[size_t(id)].heroClass;
-                    if (cls == kNecromancerClass || mod::AiCheatsDeathKnight(cls)) value = Add(value, 1000);
+                    // ADV-F11a: an id past the 156 records reads the game's tail (heroClass +0x30); -1 is NULL.
+                    const std::optional<int32_t> cls = map::HeroRecordI32(g, *slot, 0x30);
+                    if (!cls) return std::nullopt;
+                    if (*cls == kNecromancerClass || mod::AiCheatsDeathKnight(*cls)) value = Add(value, 1000);
                 }
                 return value;
             }
@@ -263,8 +275,10 @@ struct Purchase {
                 int32_t value = 0;
                 const int32_t* types = t.garrisonTypes;
                 const int32_t* counts = t.garrisonCounts;
-                if (t.garrisonHero != -1) {
-                    if (t.garrisonHero < 0 || size_t(t.garrisonHero) >= g.heroes.size()) return std::nullopt;
+                // town::getArmy GOG 0x5c1460: `m_garrisonHeroId < 0` takes the garrison, so a hacked id <= -2 too
+                // (AI-F06); an id past the heroes reads past the array (not reproduced).
+                if (t.garrisonHero >= 0) {
+                    if (size_t(t.garrisonHero) >= g.heroes.size()) return std::nullopt;
                     types = g.heroes[size_t(t.garrisonHero)].armyTypes;
                     counts = g.heroes[size_t(t.garrisonHero)].armyCounts;
                 }
@@ -274,7 +288,7 @@ struct Purchase {
                     if (!cr) return std::nullopt;
                     value = Add(value, Mul(cr->aiValue, counts[i]));
                 }
-                return value / 20;
+                return mod::QcOverflowArmyValue(value) / 20;  // a real call of getAIValue (SoD_SP's QCoverflow)
             }
             break;
         default:
@@ -307,6 +321,8 @@ struct Purchase {
 
 std::optional<ProhibitedCreatures> FillProhibited(const map::NewMapGame& g, int32_t player, int32_t localPlayer,
                                                   const AiPlayerWorld& w) {
+    // Inlined here: game::isHuman GOG 0x4ce940 (PlayerState::human)
+    // Inlined here: getMonsterCost GOG 0x54e7c0 (the creature's cost row)
     if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
     const map::PlayerState& p = g.players[size_t(player)];
     const std::vector<game::CreatureInfo>& creatures = *w.creatures;
@@ -357,6 +373,9 @@ std::optional<ProhibitedCreatures> FillProhibited(const map::NewMapGame& g, int3
 }
 
 int PurchaseBuilding(AiTurnContext& c, int32_t player, const ProhibitedCreatures& prohibited) {
+    // Inlined here: armyGroup::getAIValue GOG 0x44ac80 (the town army's AI value of the value-of-building switch)
+    // Inlined here: town::getSiloIncome GOG 0x5c1280 (kSiloIncome by town type)
+    // Inlined here: town::getArmy GOG 0x5c1460 (the garrison hero's army, else the town's)
     if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     map::NewMapGame& g = *c.world.game;
     Purchase e{c, player, g, c.world, *c.world.creatures};
@@ -453,6 +472,11 @@ int PurchaseBuilding(AiTurnContext& c, int32_t player, const ProhibitedCreatures
 }
 
 int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient) {
+    // host: c.isLocalHuman - playerData::isLocalHuman GOG 0x4bad80
+    // Inlined here: playerData::isHuman GOG 0x4bada0 (to.human)
+    // host: c.giftDialog - formatString GOG 0x50c600 (the gift windows' texts)
+    // host: c.transmit - transmitRemoteData GOG 0x5545f0
+    // host: c.turnTimerOn - CTurnDuration::isOn GOG 0x557a80
     if (player < 0 || player >= map::kPlayerCount || recipient < 0 || recipient >= map::kPlayerCount)
         return kNotReproduced;
     map::NewMapGame& g = *c.world.game;
@@ -492,18 +516,41 @@ int MakeGift(AiTurnContext& c, int32_t player, int32_t recipient) {
             p.resources[r] -= surplus[r];
             given.push_back({int32_t(r), surplus[r]});
         }
-    // The windows of a local human recipient: the gift, then what the giver is short of (a negative surplus).
+    const bool local = !c.isLocalHuman || c.isLocalHuman(recipient);
+    if (!local) {
+        // A remote human (g_remoteOn): a message per resource given, then per resource the giver is short of.
+        if (!c.remoteOn || !c.transmit) return 0;
+        constexpr int32_t kRsGift = 1074, kRsGiftRequest = 1075;
+        constexpr uint32_t kGiftSize = 0x20, kRequestSize = 0x1c;
+        auto message = [&](int32_t type, uint32_t size, int32_t resource, int32_t amount) {
+            std::vector<uint8_t> m(size, 0);
+            const int32_t fields[] = {-1, 0, type, int32_t(size), 0, c.localPlayer, resource, amount};
+            std::memcpy(m.data(), fields, size);
+            c.transmit(m, recipient);
+        };
+        for (const auto& [resource, amount] : given) message(kRsGift, kGiftSize, resource, amount);
+        for (size_t r = 0; r < size_t(kAiResourceCount); ++r)
+            if (surplus[r] < 0) message(kRsGiftRequest, kRequestSize, int32_t(r), 0);
+        return 0;
+    }
+    // The windows of a local human recipient: the gift, then what the giver is short of (a negative surplus; the
+    // window times out after 15 s while the turn timer is on).
     if (c.giftDialog) {
-        c.giftDialog(recipient, ai.team, given, false);
+        c.giftDialog(recipient, ai.team, given, false, 0);
         std::vector<std::pair<int32_t, int32_t>> requested;
         for (size_t r = 0; r < size_t(kAiResourceCount); ++r)
             if (surplus[r] < 0) requested.push_back({int32_t(r), 0});
-        if (!requested.empty()) c.giftDialog(recipient, ai.team, requested, true);
+        // The request closes by itself after 15 s under the turn timer (GOG 0x429751: isOn, then 0x3a98).
+        constexpr int32_t kRequestTimeout = 15000;
+        const int32_t timeout = c.turnTimerOn && c.turnTimerOn() ? kRequestTimeout : 0;
+        if (!requested.empty()) c.giftDialog(recipient, ai.team, requested, true, timeout);
     }
     return 0;
 }
 
 int AiEndTurn(map::NewMapGame& g, int32_t player, EndTurnWorld& w) {
+    // Inlined here: playerData::isHuman GOG 0x4bada0 (PlayerState::human)
+    // host: c.resourceWarning - formatString GOG 0x50c600 (the negative resources' warning)
     if (player < 0 || player >= map::kPlayerCount) return kNotReproduced;
     AiTurnContext& c = *w.turn;
     EconomyContext ec = EconomyOf(g, w.tables->specialties, c.buy && c.buy->level ? c.buy->level->constants : nullptr);
@@ -542,6 +589,12 @@ int AiEndTurn(map::NewMapGame& g, int32_t player, EndTurnWorld& w) {
             if (ally(q) && g.players[size_t(q)].human && MakeGift(c, player, q) != 0) return kNotReproduced;
         break;
     }
+    // The warning of the resources below 0 (the original's normalDialog; AiTurnContext::resourceWarning).
+    std::vector<std::pair<int32_t, int32_t>> negative;
+    for (int32_t r = 0; r < kAiResourceCount; ++r)
+        if (g.players[size_t(player)].resources[size_t(r)] < 0)
+            negative.emplace_back(r, g.players[size_t(player)].resources[size_t(r)]);
+    if (!negative.empty() && c.resourceWarning) c.resourceWarning(negative);
     return 0;
 }
 

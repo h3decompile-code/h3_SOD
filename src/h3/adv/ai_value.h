@@ -35,6 +35,13 @@ struct AiPlayer {
 // 53-bit precision: double products and sums).
 int32_t AiResourceCost(const AiPlayer& p, const int32_t* cost);
 
+// OORR-Q7-10: g_aiPlayers[player].m_resourceValue (GOG 0x692950 + 0x98 * player + 0x60) read unchecked for a player
+// outside 0..7 (an ownerless hero of a hacked save: aiResourceCost(hero->m_owner, ...), the purchaser's cost weights).
+// Players -1..-6 put the seven doubles on the tail of g_aiEventVisibilityValues (GOG 0x6925ac, 232 dwords set once
+// at startup) and the four .bss bytes between it and g_aiPlayers (0x69294c, never written: 0); the others on run-time
+// exe globals (nullopt: not reproduced).
+std::optional<std::array<double, 7>> AiOverlaidResourceValues(int32_t player);
+
 // The game date (game+0x1f63e day, +0x1f640 week, +0x1f642 month), as type_quest::hasExpired reads it.
 struct GameDate {
     uint16_t day = 1, week = 1, month = 1;
@@ -70,5 +77,12 @@ std::optional<int32_t> QuestAiPaymentValue(const map::Quest& q, int32_t player, 
 
 // hero::hasArtifact(id): in one of the 19 body slots or the 64 backpack entries.
 bool HasArtifact(const game::HeroState& h, int32_t artifact);
+
+// Which of an artifact quest's required artifacts the hero lacks (true: missing). The original tests each one against
+// the hero. With SoD_SP's Development (HiHooks on type_artifact_quest's isSatisfied and doProgressDialog vtable slots
+// 0x641890 / 0x641898, handlers 0x10010630 / 0x100107e0) a copy of the hero (0x406410) is tested and each artifact it
+// has is removed from the copy (hero::removeArtifact(id): not a spell scroll; the backpack first, else a body slot),
+// so two required copies need two owned ones.
+std::vector<bool> QuestArtifactsMissing(const map::Quest& q, const game::HeroState& h);
 
 }  // namespace h3::adv

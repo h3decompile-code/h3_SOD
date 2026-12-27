@@ -115,6 +115,7 @@ public:
     void SetFocus(bool state) override;
     virtual void OnNextEdit();
     virtual void OnPrevEdit();
+    virtual bool EnterIsNextEdit() const { return true; }
     MpEdit* nextEdit = nullptr;  // +0x70
     MpEdit* prevEdit = nullptr;  // +0x74
 
@@ -136,6 +137,7 @@ public:
 class HotSeatEdit : public MpEdit {
 public:
     using MpEdit::MpEdit;
+    bool EnterIsNextEdit() const override;
     int OnKeyPress(Message& msg) override;
     void OnKillFocus() override;
 };

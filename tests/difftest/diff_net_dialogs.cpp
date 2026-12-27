@@ -22,6 +22,7 @@
 #include "difftest/net_stub_host.h"
 #include "difftest/ref_image.h"
 #include "difftest/screen_stand.h"
+#include "difftest/rng_trace.h"
 #include "h3/ui/net_dialogs.h"
 #include "h3/ui/sprite.h"
 #include "test.h"
@@ -31,19 +32,19 @@ namespace res = h3::res;
 
 namespace {
 namespace nd {  // GOG addresses
-constexpr uint32_t kAnimatedCtor = 0x554a50, kAnimatedSetup = 0x554b10, kTick = 0x554e10, kAnimatedHandle = 0x554d90;
-constexpr uint32_t kWaitReady = 0x554f10, kReadyHandle = 0x555190;
-constexpr uint32_t kLevelCtor = 0x556ab0, kWaitForLevels = 0x556ba0, kLevelHandle = 0x556c20;
-constexpr uint32_t kBattleCtor = 0x556f20, kBattleWait = 0x557090, kBattleHandle = 0x5570f0;
-constexpr uint32_t kExitDialog = 0x490b20, kTextDialogSetup = 0x490820;
-constexpr uint32_t kSmackCtor = 0x557410, kSmackDtor = 0x557430, kSmackSetup = 0x557460, kSmackStart = 0x557480,
+constexpr uistand::GogAddr kAnimatedCtor = 0x554a50, kAnimatedSetup = 0x554b10, kTick = 0x554e10, kAnimatedHandle = 0x554d90;
+constexpr uistand::GogAddr kWaitReady = 0x554f10, kReadyHandle = 0x555190;
+constexpr uistand::GogAddr kLevelCtor = 0x556ab0, kWaitForLevels = 0x556ba0, kLevelHandle = 0x556c20;
+constexpr uistand::GogAddr kBattleCtor = 0x556f20, kBattleWait = 0x557090, kBattleHandle = 0x5570f0;
+constexpr uistand::GogAddr kExitDialog = 0x490b20, kTextDialogSetup = 0x490820;
+constexpr uistand::GogAddr kSmackCtor = 0x557410, kSmackDtor = 0x557430, kSmackSetup = 0x557460, kSmackStart = 0x557480,
                    kSmackPct = 0x5574b0, kSmackStop = 0x5575e0, kSmackSave = 0x557600, kSmackRestore = 0x5576b0;
-constexpr uint32_t kTransferCtor = 0x557720;
-constexpr uint32_t kOpenSmacker = 0x598af0, kDrawSmacker = 0x598e80, kCloseSmacker = 0x599050, kGotoSmacker = 0x5990a0;
-constexpr uint32_t kMemberTransmit = 0x553220;
-constexpr uint32_t kTransmit = 0x5545f0, kDPlay = 0x69d808, kDPlayVtable = 0x640d04, kRandomSeed = 0x67fb94;
-constexpr uint32_t kMediumFont = 0x698a0c, kGeneralTextPtr = 0x6a5d5c;
-constexpr uint32_t kAddWindow = 0x6023b0, kRemoveWindow = 0x6024a0;
+constexpr uistand::GogAddr kTransferCtor = 0x557720;
+constexpr uistand::GogAddr kOpenSmacker = 0x598af0, kDrawSmacker = 0x598e80, kCloseSmacker = 0x599050, kGotoSmacker = 0x5990a0;
+constexpr uistand::GogAddr kMemberTransmit = 0x553220;
+constexpr uistand::GogAddr kTransmit = 0x5545f0, kDPlay = 0x69d808, kDPlayVtable = 0x640d04, kRandomSeed = 0x67fb94;
+constexpr uistand::GogAddr kMediumFont = 0x698a0c, kGeneralTextPtr = 0x6a5d5c;
+constexpr uistand::GogAddr kAddWindow = 0x6023b0, kRemoveWindow = 0x6024a0;
 constexpr ref::Addr kSrand = {0x61841f, 0x6174af}, kRand = {0x61842c, 0x6174bc};  // ENG addresses (the CRT)
 }  // namespace nd
 
@@ -70,7 +71,8 @@ void RefDestroy(void* obj) {
 // The calls both sides make outside the dialogs.
 std::vector<std::string> g_refCalls, g_myCalls;
 void __fastcall RefOpenSmacker(int id, int x, int y, int w, int h, int loop, int a7, int a8) {
-    g_refCalls.push_back("open " + std::to_string(id) + " " + std::to_string(x) + "," + std::to_string(y) + " " +
+    g_refCalls.push_back("open " + std::to_string(id) + " " + std::to_string(x - uistand::CanvasX()) + "," +
+                         std::to_string(y - uistand::CanvasY()) + " " +
                          std::to_string(w) + "x" + std::to_string(h) + " " + std::to_string(loop) + " " +
                          std::to_string(a7 & 0xff) + " " + std::to_string(a8 & 0xff));
 }
@@ -116,7 +118,7 @@ public:
 // The image's wait handlers: the animation's tick, then an exit after g_exitAfter messages.
 int g_exitAfter = 1, g_refHandled = 0, g_myHandled = 0;
 int __fastcall RefWaitHandle(void* self, void*, void* msg) {
-    ref::CallThis<int>(nd::kAnimatedHandle, self, msg);
+    ref::CallThis<void>(nd::kTick, self);  // (their handlers call tickAnimation, not CAnimatedDlg's own)
     if (++g_refHandled >= g_exitAfter) return ref::CallThis<int>(nd::kExitDialog, self, msg);
     return 0;
 }
@@ -176,7 +178,7 @@ struct Stand {
     std::string Rng() {
         std::string d;
         if (uistand::At<int32_t>(nd::kRandomSeed) != seed) d += "g_randomSeed ";
-        if (ref::CallCdecl<int>(nd::kRand) != rng.Next()) d += "rand ";
+        if (!rngtrace::SameRng(nd::kRand, rng)) d += "rand ";
         return d;
     }
     std::string Calls() {
@@ -234,7 +236,7 @@ TEST(Diff_NetDialogs_Animated) {
         mine.SetupAnimated(text.c_str(), t.medium, name.c_str(), seq);
         std::string d;
         const uint8_t* rw = refWin.data();
-        if (Rd<int32_t>(rw, 0x18) != mine.x || Rd<int32_t>(rw, 0x1c) != mine.y || Rd<int32_t>(rw, 0x20) != mine.width ||
+        if (Rd<int32_t>(rw, 0x18) - uistand::CanvasX() != mine.x || Rd<int32_t>(rw, 0x1c) - uistand::CanvasY() != mine.y || Rd<int32_t>(rw, 0x20) != mine.width ||
             Rd<int32_t>(rw, 0x24) != mine.height)
             d += "window " + std::to_string(Rd<int32_t>(rw, 0x18)) + "," + std::to_string(Rd<int32_t>(rw, 0x1c)) + " " +
                  std::to_string(Rd<int32_t>(rw, 0x20)) + "x" + std::to_string(Rd<int32_t>(rw, 0x24)) + " vs " +
@@ -251,11 +253,19 @@ TEST(Diff_NetDialogs_Animated) {
             d += s.Compare();
             for (int k = Between(r, 1, 12); k > 0 && d.empty(); --k) {
                 uistand::g_clock += uint32_t(Between(r, 0, 400));
+                // Now and then more than 25 days after the last frame: HD+ compares without a sign in tickAnimation
+                // alone, not in the copy of it inside CAnimatedDlg::handleMessage.
+                const bool byMessage = (k + c) % 2 != 0;
+                if ((k + c) % 5 == 0) uistand::g_clock += 0x90000000u;
                 const uint32_t c0 = uistand::g_clock;
-                ref::CallThis<void>(nd::kTick, static_cast<void*>(refWin.data()));
+                Message message;
+                uint8_t refMessage[0x20] = {};
+                if (byMessage) ref::CallThis<int>(nd::kAnimatedHandle, static_cast<void*>(refWin.data()), static_cast<void*>(refMessage));
+                else ref::CallThis<void>(nd::kTick, static_cast<void*>(refWin.data()));
                 const uint32_t c1 = uistand::g_clock;
                 uistand::g_clock = c0;
-                mine.TickAnimation();
+                if (byMessage) mine.HandleMessage(message);
+                else mine.TickAnimation();
                 ++ticks;
                 if (c1 != uistand::g_clock) d += "clock ";
                 if (Rd<int32_t>(rw, 0x64) != mine.spriteFrame || Rd<uint32_t>(rw, 0x58) != mine.lastTick)
@@ -327,7 +337,7 @@ TEST(Diff_NetDialogs_Waits) {
         alignas(4) static uint8_t token[4];
         const bool withParked = kind == 0 || (kind == 1 && (uint32_t(c) * 2654435761u >> 9) % 3 == 0);
         {
-            const uint32_t fields[4] = {0x640f04, uint32_t(c & 1), uint32_t(uintptr_t(token)), 0};
+            const uint32_t fields[4] = {uistand::GogAddr(0x640f04), uint32_t(c & 1), uint32_t(uintptr_t(token)), 0};
             std::memcpy(parked, fields, sizeof fields);
             scrstand::Put32(refDPlay + 0xf0, withParked ? uint32_t(uintptr_t(parked)) : 0u);
         }
@@ -386,7 +396,7 @@ TEST(Diff_NetDialogs_Waits) {
                 d += "the wait's fields ";
         }
         if (withParked) {
-            if (Rd<uint32_t>(refDPlay, 0xf0) != uint32_t(uintptr_t(parked)) || Rd<uint32_t>(parked, 0) != 0x640f04)
+            if (Rd<uint32_t>(refDPlay, 0xf0) != uint32_t(uintptr_t(parked)) || Rd<uint32_t>(parked, 0) != uistand::GogAddr(0x640f04))
                 d += "the parked handler ";
         }
         scrstand::Put32(refDPlay + 0xf0, 0);
@@ -435,10 +445,11 @@ TEST(Diff_NetDialogs_Transfer) {
         GameTransferDialog dlg(s.st.ui, t.world, video, sending);
         dlg.Setup(text.c_str(), t.medium);
         const uint8_t* rd = refDlg.data();
-        if (Rd<int32_t>(rd, 0x18) != dlg.x || Rd<int32_t>(rd, 0x1c) != dlg.y || Rd<int32_t>(rd, 0x20) != dlg.width ||
+        const int cx = uistand::CanvasX(), cy = uistand::CanvasY();
+        if (Rd<int32_t>(rd, 0x18) - cx != dlg.x || Rd<int32_t>(rd, 0x1c) - cy != dlg.y || Rd<int32_t>(rd, 0x20) != dlg.width ||
             Rd<int32_t>(rd, 0x24) != dlg.height)
             d += "transfer window ";
-        if (Rd<int32_t>(rd, 0x58) != dlg.smack.x || Rd<int32_t>(rd, 0x5c) != dlg.smack.y || rd[0x65] != dlg.smack.sending ||
+        if (Rd<int32_t>(rd, 0x58) - cx != dlg.smack.x || Rd<int32_t>(rd, 0x5c) - cy != dlg.smack.y || rd[0x65] != dlg.smack.sending ||
             rd[0x66] != dlg.smack.drawText || rd[0x6c] != dlg.sending)
             d += "transfer video's place ";
         RefDestroy(refDlg.data());
@@ -450,7 +461,7 @@ TEST(Diff_NetDialogs_Transfer) {
             GameTransferSmack mine(s.st.ui, t.world, video);
             const int x = Between(r, 0, 630), y = Between(r, 0, 430);
             const uint8_t drawText = uint8_t(r() % 4 != 0);
-            ref::CallThis<void>(nd::kSmackSetup, static_cast<void*>(refSmack), x, y, uint32_t(sending), uint32_t(drawText));
+            ref::CallThis<void>(nd::kSmackSetup, static_cast<void*>(refSmack), x + uistand::CanvasX(), y + uistand::CanvasY(), uint32_t(sending), uint32_t(drawText));
             mine.Setup(x, y, sending, drawText);
             for (int k = Between(r, 1, 10); k > 0 && d.empty(); --k) {
                 const int op = int(r() % 5);

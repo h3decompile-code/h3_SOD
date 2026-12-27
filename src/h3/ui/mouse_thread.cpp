@@ -30,14 +30,14 @@ void StopMouseThread(MouseThreadState& s, MouseThreadHost& host) {
     host.SetThreadPointer(0, kMouseThreadPointerSet);  // mouseManager::setPointer 0x50cca0
 }
 
-// CHourGlass::CHourGlass GOG 0x557f80 (with CHourGlass::start inlined): the thread, or mouseManager::setPointer
-// GOG 0x50cca0 frame 1 of the adventure set.
+// CHourGlass::CHourGlass GOG 0x557f80 (with CHourGlass::start inlined): the thread, or the pointer's frame 1 of the
+// adventure set.
 void StartHourGlass(HourGlass& h, bool thread, MouseThreadState& s, MouseThreadHost& host) {
     h.thread = thread;
     if (thread)
         StartMouseThread(s, host);
     else
-        host.SetThreadPointer(1, kMouseThreadPointerSet);
+        host.SetThreadPointer(1, kMouseThreadPointerSet);  // host: SetThreadPointer - mouseManager::setPointer GOG 0x50cca0
 }
 
 // CHourGlass::~CHourGlass GOG 0x557fc0 (CHourGlass::stop inlined): the thread stopped, or the pointer's frame 0.
@@ -45,7 +45,7 @@ void StopHourGlass(const HourGlass& h, MouseThreadState& s, MouseThreadHost& hos
     if (h.thread)
         StopMouseThread(s, host);
     else
-        host.SetThreadPointer(0, kMouseThreadPointerSet);  // mouseManager::setPointer GOG 0x50cca0
+        host.SetThreadPointer(0, kMouseThreadPointerSet);  // host: SetThreadPointer - mouseManager::setPointer GOG 0x50cca0
 }
 
 }  // namespace h3::ui

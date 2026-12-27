@@ -1,6 +1,8 @@
 #pragma once
 // Combat tables: town walls (H3WallSection) and ballistics with movement. Reference is ENG SoD 3.2 HD (RUS in
 // parentheses), spec is re/notes/traits.md §7.3, §7.5.
+// not called here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 — the caller (game/database.cpp Traits / HeldTraits:
+// res::LoadTextTable) loads walls.txt, ballist.txt and movement.txt and passes the tables in.
 #include <cstdint>
 #include <string>
 #include <vector>

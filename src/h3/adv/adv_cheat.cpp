@@ -9,6 +9,8 @@
 #include "h3/adv/new_day.h"
 #include "h3/combat/attack.h"
 #include "h3/game/hero_skills.h"
+#include "h3/mod/options.h"
+#include "h3/mod/sodsp_state.h"
 
 namespace h3::adv {
 
@@ -33,10 +35,12 @@ int Refuse(const char** refused, const char* what) {
 }  // namespace
 
 // checkAdvCheatCode GOG 0x402450 (std::string& chatString).
-// Inlined here: TCheatCode::TCheatCode(const char*) (TCheatCode::encode GOG 0x402a30: combat::EncodeCheatCode),
-// TCheatCode::compare (_strcmpi), game::getCurrHero, game::getNumMapLevels, markGameAsCheated, hero::addSpell GOG
-// 0x4d9330 (game::AddSpell), hero::getExperienceIncrement() (getExperienceIncrement GOG 0x4da420 of m_level).
-int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused) {
+static int AdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused) {
+    // Inlined here: TCheatCode::TCheatCode(const char*) (TCheatCode::encode GOG 0x402a30: combat::EncodeCheatCode),
+    // TCheatCode::compare (_strcmpi), game::getCurrHero, game::getNumMapLevels, markGameAsCheated.
+    // Inlined here: hero::addSpell GOG 0x4d9330 (game::AddSpell)
+    // Inlined here: hero::getExperienceIncrement GOG 0x4da420 (of m_level: the ExperienceForLevel difference)
+    if (mod::SodSpFeature(mod::kFeatureNoCombatCheats)) return 0;  // SoD_SP's HiHook 0x402450
     map::NewMapGame& g = *w.game;
     if (w.currentPlayer < 0 || w.currentPlayer >= map::kPlayerCount)
         return Refuse(refused, "checkAdvCheatCode: g_currentPlayer is NULL");
@@ -99,6 +103,7 @@ int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused)
             if (!cap) return Refuse(refused, "checkAdvCheatCode: the level limit");
             capped = int32_t(uint32_t(hero->experience) + uint32_t(increment)) > *cap;
         }
+        mod::CheatExperienceScope sodspCheat;  // SoD_SP's HiHook 0x4025f5 marks this call (its experience guard)
         if (!game::GiveExperience(*hero, increment, true, *w.level)) return Refuse(refused, "checkAdvCheatCode: giveExperience");
         if (capped && hero->owner >= 0 && hero->owner < game::kPlayerCount && w.level->localHuman[size_t(hero->owner)]) {
             const std::string& f = w.general && kTextExperienceLimit < w.general->size() ? (*w.general)[kTextExperienceLimit]
@@ -161,7 +166,7 @@ int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused)
     } else if (is("ajpgurervfabfcbba") && hero) {  // nwcthereisnospoon
         cheatUsed = true;
         hero->spellPoints = 999;
-        if (hero->bodyArtifacts[kSpellbookSlot].id != kSpellbook) {  // hero::isWieldingArtifact GOG 0x4d91f0
+        if (hero->bodyArtifacts[kSpellbookSlot].id != kSpellbook) {  // Inlined here: hero::isWieldingArtifact GOG 0x4d91f0 (slot 17)
             if (!w.artifacts) return Refuse(refused, "checkAdvCheatCode: the artifact context");
             if (give(kSpellbook, true) != 0) return Refuse(refused, "checkAdvCheatCode: giveArtifact");
         }
@@ -172,6 +177,7 @@ int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused)
         if (!w.buildAllBuildings) return Refuse(refused, "checkAdvCheatCode: g_buildAllBuildings");
         *w.buildAllBuildings = *w.buildAllBuildings == 0;
     } else if (is("ajpcuvfurecevpr")) {  // nwcphisherprice: no cheat mark
+        if (mod::Current().hd.loaded) return 0;  // _HD3_.dll jumps over this arm (ENG 0x402947)
         if (!w.saturated) return Refuse(refused, "checkAdvCheatCode: the saturated palette's flag");
         *w.saturated = *w.saturated == 0;
         if (w.graphics) w.graphics(*w.saturated != 0);
@@ -183,6 +189,27 @@ int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused)
         if (w.cheater) *w.cheater = 1;  // markGameAsCheated
         if (w.campaignCheater) *w.campaignCheater = 1;
     }
+    return 0;
+}
+
+// HD+'s HiHook on it (0x402450, handler 0x0109a2c0): the word "nwctheone" runs the three cheats below through the
+// original, one after another, and a current hero on land gets Fly at expert level for the day.
+int CheckAdvCheatCode(std::string& line, AdvCheatWorld& w, const char** refused) {
+    static constexpr const char kAllWord[] = "ajpgurbar";  // nwctheone
+    static constexpr const char* kItsCheats[] = {"nwctrinity", "nwcnebuchadnezzar", "nwcwhatisthematrix"};
+    constexpr int32_t kExpertFly = 3;
+    if (!mod::HdMapRules() || mod::SodSpFeature(mod::kFeatureNoCombatCheats) ||
+        _stricmp(combat::EncodeCheatCode(line.c_str()).c_str(), kAllWord) != 0)
+        return AdvCheatCode(line, w, refused);
+    mod::NoteChange("HD+: the cheat word of three cheats");
+    for (const char* cheat : kItsCheats) {
+        line = cheat;
+        if (const int r = AdvCheatCode(line, w, refused); r != 0) return r;
+    }
+    const int32_t id = w.game->players[size_t(w.currentPlayer)].currentHero;
+    if (id == -1) return 0;
+    game::HeroState& hero = w.game->heroes[size_t(id)];
+    if (!(hero.flags & hero_flag::kInBoat)) hero.flyPower = kExpertFly;
     return 0;
 }
 

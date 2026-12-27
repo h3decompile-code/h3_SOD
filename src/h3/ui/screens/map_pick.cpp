@@ -1,6 +1,7 @@
 #include "h3/ui/screens/map_pick.h"
 
 #include "h3/adv/pathfinder.h"
+#include "h3/mod/options.h"
 #include "h3/ui/normal_dialog.h"
 
 namespace h3::ui::screens {
@@ -11,11 +12,18 @@ constexpr int kArrowPointer = 0, kDimensionDoorPointer = 41, kSkuttleBoatPointer
 constexpr int kAdventureSet = 1;                   // mouseManager::ADVENTURE_SET
 constexpr uint16_t kBlockedCell = 0x100, kTrigger = 0x1000;  // NewmapCell's flags: m_flags0011 bit 8, m_isTrigger
 constexpr int32_t kBoatObject = 8;
-constexpr int kCellSize = 32;
+constexpr int kCellSize = 32, kCellShift = 5;
 constexpr int kTextSelectDestination = 687;        // genrltxt.txt
 constexpr int kTownPortal = 9;                     // SPELL_TOWN_PORTAL
 constexpr int kInfernoPortalBuilding = 22;         // EXTRA_1_ID (the Castle Gate)
 constexpr int kColorPrimaryHighlight = 2, kColorHeading = 7;  // font::PRIMARY_HIGHLIGHT, font::HEADING
+
+// HD.DimDoor.CX0 / CX1 / CY0 / CY1: the cells of the 800x600 view around the centre cell.
+bool InDoorReach(int cellX, int cellY) {
+    const int left = Layout().viewCX - 10, top = Layout().viewCY - 9;
+    return cellX > left && cellX < left + 20 && cellY > top && cellY < top + 19;
+}
+bool g_inDoorReach = false;  // HD_SOD 0x011145c0: the last move was inside (kept from one window to the next)
 
 TownGateWindow* g_townGateWindow = nullptr;  // g_townGateWindow 0x6aa608
 const RegisterWindowGlobal kRegister_g_townGateWindow(&g_townGateWindow);
@@ -33,18 +41,25 @@ void TownGateSliderCallback(int state, Window*) {
 
 // TDimensionDoorWindow::TDimensionDoorWindow GOG 0x4916f0 / TSkuttleBoatWindow::TSkuttleBoatWindow GOG 0x491af0.
 MapPickWindow::MapPickWindow(ScreenWorld& w, const MapPickWorld& p, Kind k)
-    : AdvPopup(w, 0, 0, 800, 600, 1), pick(p), kind(k) {
+    : AdvPopup(w, 0, 0, Layout().w, Layout().h, 1), pick(p), kind(k) {
+    fullScreen = true;  // over the adventure map, in its coordinates
     // CAdvPopup::CAdvPopup 0x41b040 is AdvPopup's, border 0x44ff10 ours; the vector's reserve / push_back (0x54d120)
-    // std::vector; memError 0x4f42c0 (an allocation failure) cannot happen here.
+    // std::vector. not needed: memError 0x4f42c0 (an allocation failure: std::bad_alloc here).
     widgets.reserve(2);
     Own(std::make_unique<Border>(ui, pick.mapX, pick.mapY, pick.mapWidth, pick.mapHeight, 0, 1));
     for (Widget* wd : widgets)
         if (wd) AddWidget(wd, -1);
+    mod::HdDimDoorRect() = true;  // HD_SOD 0x010161f0 on both constructor calls (0x41d326, 0x41cfa8)
 }
 
 // TDimensionDoorWindow::~TDimensionDoorWindow GOG 0x491890 / ~TSkuttleBoatWindow GOG 0x491c90: the vector's widgets
 // (Window's destructor), then CAdvPopup::~CAdvPopup 0x41b120.
-MapPickWindow::~MapPickWindow() = default;
+MapPickWindow::~MapPickWindow() { mod::HdDimDoorRect() = false; }  // HD_SOD 0x01016220 (0x41d346, 0x41cfcb)
+
+void MapPickWindow::PlaceFrom(const ScreenLayout& was, int& px, int& py) const {
+    px += (Layout().viewCX - was.viewCX) * ScreenLayout::kTile;
+    py += (Layout().viewCY - was.viewCY) * ScreenLayout::kTile;
+}
 
 const map::MapCell* MapPickWindow::HoveredCell() const {
     // advManager::get_mouse_map_point and getCell(point) 0x412bd0 (inlined): an invalid point gives cell (0, 0, 0).
@@ -66,8 +81,21 @@ const map::MapCell* MapPickWindow::HoveredCell() const {
 // cancel arm, and it picks a boat's trigger cell instead of a free one.
 int MapPickWindow::WindowHandler(Message& msg) {
     // CAdvPopup::windowHandler 0x41b1c0 is AdvPopup's; advManager::completeDraw / updateScreen the host's;
-    // advManager::inMapArea (inlined: x tested against the widget's y + width, the original's),
+    // host: Time — GameTime::get GOG 0x4f82e0 (Ui::Time / ElapsedSince / IsPast: the app's clock)
+    // Inlined here: advManager::inMapArea GOG 0x407ac0 (x tested against the widget's y + width, the original's);
     // advManager::get_mouse_map_point 0x407b10 (HoveredCell) and mouseManager::setPointer 0x50cca0 (the host's).
+    // HD: on a larger screen the two spells reach as far as at 800x600 (HD_SOD 0x01015b30 over both window handlers, ENG
+    // 0x491480 and 0x491880): a move or a click outside that rectangle never comes to the handler; leaving it gives
+    // the arrow once and forgets the hovered cell.
+    if (!Layout().Plain() && (msg.id == kMsgMouseMove || (msg.id == kMsgWidget && msg.codeX == kEvSelect))) {
+        const bool inside = InDoorReach(msg.mouseX >> kCellShift, msg.mouseY >> kCellShift);
+        if (!inside && g_inDoorReach) {
+            world.host->SetPointer(kArrowPointer, kAdventureSet);
+            *pick.lastHoverX = *pick.lastHoverY = 0;
+        }
+        g_inDoorReach = inside;
+        if (!inside) return kConsume;
+    }
     const int result = AdvPopup::WindowHandler(msg);
     if (result) return result;
     if (ui.ElapsedSince(pick.animationTimer ? *pick.animationTimer : ui.timers[0]) > 0 && pick.completeDraw)
@@ -160,21 +188,21 @@ TownGateWindow::TownGateWindow(ScreenWorld& w, bool spell) : AdvPopup(w, 247, 65
                             : nullptr;
     const char* selectTown = adventureSpell ? world.General(kTextSelectDestination) : nullptr;
     widgets.reserve(17);
-    Own(std::make_unique<BitmapBorder>(ui, 0, 0, width, height, kBackground, "TPGate.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(ui, 0, 15, width, 30, title, "bigfont.fnt", kColorHeading, kTitle, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(ui, 14, 125, 262, 20, selectTown, "smalfont.fnt", kColorPrimary, kSelectText, 1, 0, 8));
+    Own(std::make_unique<BitmapBorder>(ui, 0, 0, width, height, kBackground, "TPGate.pcx", kPictureBorder));
+    Own(std::make_unique<TextWidget>(ui, 0, 15, width, 30, title, "bigfont.fnt", kColorHeading, kTitle, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(ui, 14, 125, 262, 20, selectTown, "smalfont.fnt", kColorPrimary, kSelectText, 1, 0, kTextKind));
     for (int i = 0; i < kTownEntries; ++i)
         Own(std::make_unique<TextWidget>(ui, 14, 155 + 25 * i, 262, 20, nullptr, "smalfont.fnt", kColorPrimary, kTown0 + i,
-                                         1, 0, 8));
-    Own(std::make_unique<BitmapBorder>(ui, 14, 151, 262, 24, kSelector, "TPGateS.pcx", 0x800));
+                                         1, 0, kTextKind));
+    Own(std::make_unique<BitmapBorder>(ui, 14, 151, 262, 24, kSelector, "TPGateS.pcx", kPictureBorder));
     if (adventureSpell)
         Own(std::make_unique<IconWidget>(ui, 111, 44, 83, 61, kIcon, "SpellScr.def", 9, 0, false, 0, IconWidget::kPlain));
     else
         Own(std::make_unique<IconWidget>(ui, 78, 40, 150, 70, kIcon, "hallinfr.def", 22, 0, false, 0, IconWidget::kPlain));
     Own(std::make_unique<Slider>(ui, 277, 120, 16, 258, kSlider, 10, &TownGateSliderCallback, Slider::kBrown, kTownEntries,
                                  false));
-    Own(std::make_unique<Button>(ui, 15, 402, 64, 30, kOk, "iOkay.def", 0, 1, false, 28, 2));
-    Own(std::make_unique<Button>(ui, 228, 402, 64, 30, kCancel, "iCancel.def", 0, 1, false, 1, 2));
+    Own(std::make_unique<Button>(ui, 15, 402, 64, 30, kOk, "iOkay.def", 0, 1, false, 28, kButtonStyle));
+    Own(std::make_unique<Button>(ui, 228, 402, 64, 30, kCancel, "iCancel.def", 0, 1, false, 1, kButtonStyle));
     for (Widget* wd : widgets)
         if (wd) AddWidget(wd, -1);
     BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, kBackground, world.localPlayer);

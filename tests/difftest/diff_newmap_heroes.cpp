@@ -22,6 +22,11 @@
 #include "difftest/h3m_load_stand.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
+#include "h3/adv/adv_spells.h"
+#include "h3/content/ids.h"
+#include "h3/adv/hero_context.h"
+#include "difftest/rng_trace.h"
+#include "difftest/ui_stand.h"
 #include "h3/adv/terrain_cost.h"
 #include "h3/game/database.h"
 #include "h3/game/hero_level.h"
@@ -33,6 +38,9 @@
 #include "h3/map/town_setup.h"
 #include "h3/res/gzip.h"
 #include "h3/mod/options.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_options.h"
+#endif
 #include "test.h"
 
 using namespace h3::game;
@@ -172,7 +180,7 @@ std::string CompareTowns(const uint8_t* g, const std::vector<TownState>& ours) {
     return {};
 }
 
-bool SameRng(h3::Random& rng) { return ref::CallCdecl<int>(h3mtest::o::kRand) == rng.Next(); }
+bool SameRng(h3::Random& rng) { return rngtrace::SameRng(h3mtest::o::kRand, rng); }
 void Seed(h3::Random& rng, uint32_t seed) {
     ref::CallCdecl<void>(h3mtest::o::kSrand, seed);
     rng.Seed(seed);
@@ -189,12 +197,21 @@ struct SavedGlobal {
 // The image's event records: show-hero records against ours (the hero pointer as an index, the stack bits of the
 // positions apart).
 void ClearRecords(uint8_t* g) { std::memcpy(g + nh::kRecords + 8, g + nh::kRecords + 4, 4); }
-std::string CompareShowRecords(uint8_t* g, const std::vector<ShowHeroRecord>& ours) {
-    const uint8_t* b = Ptr(g + nh::kRecords + 4);
-    const size_t n = b ? size_t(Ptr(g + nh::kRecords + 8) - b) / 4 : 0;
-    if (n != ours.size()) return "record count " + std::to_string(n) + "/" + std::to_string(ours.size());
+// `looks`: the shroud records made with them (HD+.MapRules: a hero put into a town looks around at once).
+std::string CompareShowRecords(uint8_t* g, const std::vector<ShowHeroRecord>& ours,
+                               const std::vector<h3::map::ShroudRecord>& looks = {}) {
+    const std::vector<const uint8_t*> all =
+        h3mtest::RecordsByKind(g + nh::kRecords, uint32_t(ref::Addr{0x63df7c, 0x63cf5c}), looks.size() + ours.size());
+    const size_t n = all.size() - std::min(all.size(), looks.size());
+    if (all.size() != ours.size() + looks.size())
+        return "record count " + std::to_string(all.size()) + "/" + std::to_string(looks.size()) + "+" + std::to_string(ours.size());
+    for (size_t i = 0; i < looks.size(); ++i) {
+        const h3mtest::ImageVec c = h3mtest::Vec(all[i] + 8, 8);
+        if (c.count != looks[i].entries.size() || std::memcmp(c.begin, looks[i].entries.data(), c.count * 8) != 0)
+            return "look " + std::to_string(i);
+    }
     for (size_t i = 0; i < n; ++i) {
-        const uint8_t* r = Ptr(b + 4 * i);
+        const uint8_t* r = all[looks.size() + i];
         const ShowHeroRecord& o = ours[i];
         const bool same = U32At(r) == uint32_t(nh::kShowHeroVtable) && r[4] == o.currentPlayer &&
                           U32At(r + 8) == uint32_t(uintptr_t(HeroAt(g, o.hero))) && r[0xc] == o.player &&
@@ -446,7 +463,7 @@ TEST(Diff_NewMapHeroes_Constants) {
     CHECK(std::memcmp(At<void>(d.experienceGrowth), &c.experienceGrowth, 8) == 0);
     CHECK(std::memcmp(At<void>(d.scouting - 512), c.scouting, sizeof c.scouting) == 0);
     CHECK(std::memcmp(At<void>(d.archeryValue - 512), c.archeryValue, sizeof c.archeryValue) == 0);
-    CHECK(std::memcmp(At<void>(d.firstAidValue - 512), c.firstAidValue, sizeof c.firstAidValue) == 0);
+    CHECK(std::memcmp(At<void>(d.estatesAiValue - 512), c.estatesAiValue, sizeof c.estatesAiValue) == 0);
     CHECK(std::memcmp(At<void>(d.pathfindingDivisor), &c.pathfindingDivisor, 8) == 0);
     CHECK(std::memcmp(At<void>(d.navigationDivisor), &c.navigationDivisor, 8) == 0);
     CHECK(std::memcmp(At<void>(d.schools), c.schools, sizeof c.schools) == 0);
@@ -462,6 +479,64 @@ TEST(Diff_NewMapHeroes_Constants) {
                 c.experience[0], c.experience[1], c.experience[2], c.experience[11], *ExperienceForLevel(13, c),
                 *ExperienceForLevel(100, c), c.experienceGrowth, c.scouting[128], c.scouting[129], c.scouting[130],
                 c.scouting[131]);
+    CHECK_EQ(bad, 0);
+}
+
+// TH-A1: siegeArtifactToCreature GOG 0x550360 (fastcall engine): its jump table at 0x55038c reads 0x55036f, 0x550375,
+// 0x550381, 0x55037b for the artifacts 3..6, i.e. catapult 0x91, ballista 0x92, ammo cart (5) 0x94, first aid tent (6)
+// 0x93, and -1 outside 3..6 - the decompilation's mapping (no swapped entries in the GOG exe). Our two tables
+// (ai_town_visit.cpp's and ai_event.cpp's kSiegeCreature) are the same; checked here against the image for -2..12.
+TEST(Diff_SiegeArtifactToCreature) {
+    h3mtest::MapStand st(test::OriginalDir());
+    Stand s(st);
+    if (!s.ok) SKIP("no game data");
+    constexpr uistand::GogAddr kSiegeArtifactToCreature = 0x550360;
+    using h3::content::CreatureId;
+    const int32_t expected[4] = {h3::content::Raw(CreatureId::Catapult), h3::content::Raw(CreatureId::Ballista),
+                                 h3::content::Raw(CreatureId::AmmoCart), h3::content::Raw(CreatureId::FirstAidTent)};
+    CHECK_EQ(expected[2], 0x94);
+    CHECK_EQ(expected[3], 0x93);
+    for (int engine = -2; engine <= 12; ++engine) {
+        const int32_t theirs = ref::CallFast<int32_t>(kSiegeArtifactToCreature, engine);
+        const int32_t ours = engine >= 3 && engine <= 6 ? expected[engine - 3] : -1;
+        if (theirs != ours)
+            test::Fail(__FILE__, __LINE__, "engine " + std::to_string(engine) + ": " + std::to_string(theirs) + "/" +
+                                               std::to_string(ours));
+    }
+}
+
+// TH-A3: random(min, max) GOG 0x50b230 (fastcall): min == max returns max and max < min returns min with no rand()
+// call (asm: the two compares before `call rand`); otherwise min + rand() % (max - min + 1) (idiv). Range(5, 5),
+// Range(5, 4) and random bounds: the result and the generator's state after equal the image's.
+TEST(Diff_RandomRangeBounds) {
+    h3mtest::MapStand st(test::OriginalDir());
+    Stand s(st);
+    if (!s.ok) SKIP("no game data");
+    constexpr uistand::GogAddr kRandom = 0x50b230;  // fastcall random(min, max)
+    std::mt19937 r(0x50b230);
+    h3::Random rng;
+    int bad = 0, equalBounds = 0, reversed = 0;
+    const int n = 2 + test::Cases(4000);
+    for (int c = 0; c < n && bad < 8; ++c) {
+        int lo = 5, hi = c == 0 ? 5 : 4;
+        if (c >= 2) {
+            const int kind = int(r() % 4);
+            lo = int(r() % 200) - 100;
+            hi = kind == 0 ? lo : kind == 1 ? lo - 1 - int(r() % 50) : lo + int(r() % 300);
+        }
+        equalBounds += lo == hi;
+        reversed += hi < lo;
+        Seed(rng, uint32_t(r()));
+        const int theirs = ref::CallFast<int>(kRandom, lo, hi);
+        const int ours = rng.Range(lo, hi);
+        std::string d;
+        if (theirs != ours) d = "the result " + std::to_string(theirs) + "/" + std::to_string(ours);
+        else if (!SameRng(rng)) d = "the generator's state after";
+        if (!d.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "random(" + std::to_string(lo) + ", " + std::to_string(hi) + "): " + d);
+    }
+    std::printf("  %d calls: %d with min == max, %d with max < min\n", n, equalBounds, reversed);
+    CHECK(equalBounds > 0 && reversed > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -484,6 +559,10 @@ TEST(Diff_NewMapHeroes_Levels) {
     std::mt19937 r(61);
     h3::Random rng, heroRng;
     int bad = 0, runs[8] = {}, notReproduced = 0, levelUps = 0, capped = 0;
+    // DI-Q7-2 (its own stream): getSkillValue with the army weighed (complexChoice 1), now and then a hacked creature
+    // type in the army (past the table: its traits row read unchecked), for the skills that weigh only the army.
+    std::mt19937 hack(0xd1072);
+    int armyValues = 0, hackedTypes = 0;
     for (int round = 0; round < test::Cases(12000); ++round) {
         HeroWorld w = RandomWorld(r);
         WorldBuffers wb;
@@ -561,6 +640,29 @@ TEST(Diff_NewMapHeroes_Levels) {
                 if (d.empty() && want && *want != (ref::CallFast<uint8_t>(nh::kWantsSkill, static_cast<void*>(e), sk, 0) != 0))
                     d = "wantsSkill " + std::to_string(sk);
             }
+            {
+                static const int kArmySkills[] = {0, 1, 2, 4, 5, 6, 9, 10, 19, 20, 22, 23, 26};
+                HeroState hacked = h;
+                bool past = false;
+                if (hack() % 2) {
+                    const int k = int(hack() % kArmySlotCount);
+                    static const int32_t kTypes[] = {150, 160, 200, 255, 1000, -2};
+                    hacked.armyTypes[k] = kTypes[hack() % (sizeof kTypes / sizeof kTypes[0])];
+                    hacked.armyCounts[k] = int32_t(hack() % 100);
+                    past = true;
+                }
+                WriteHero(e, hacked);
+                for (int sk : kArmySkills) {
+                    if (!d.empty()) break;
+                    const std::optional<int32_t> v = SkillValue(hacked, sk, lw, true);
+                    if (!v) continue;
+                    ++armyValues;
+                    hackedTypes += past;
+                    if (*v != ref::CallFast<int32_t>(nh::kSkillValue, static_cast<void*>(e), sk, 1))
+                        d = "getSkillValue (army) " + std::to_string(sk);
+                }
+                WriteHero(e, h);
+            }
             const int a = int(r() % kSecondarySkillCount), b = int(r() % kSecondarySkillCount);
             const std::optional<int32_t> chosen = ChooseSecondarySkill(h, a, b, lw);
             if (d.empty() && chosen && *chosen != ref::CallFast<int32_t>(nh::kChooseSkill, static_cast<void*>(e), a, b, 0))
@@ -616,6 +718,129 @@ TEST(Diff_NewMapHeroes_Levels) {
     std::printf("  runs: giveExperience %d, checkLevel %d, getSkillAward %d, values %d, scouting %d, RemoveArtifact %d, "
                 "addToBackpack %d (%d not reproduced); %d level-ups, %d capped\n",
                 runs[0] + runs[1], runs[2], runs[3], runs[4], runs[5], runs[6], runs[7], notReproduced, levelUps, capped);
+    std::printf("  getSkillValue with the army: %d values, %d of them with a creature type past the table (DI-Q7-2)\n",
+                armyValues, hackedTypes);
+    CHECK(hackedTypes > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// RNG-G1 (re/tasks/rng.md): hero::checkLevel's draws on a grid - every hero class 0..17 x the level gained 2..74 x the
+// secondary-skill states (none, 1, 3 and 7 skills, all 8 slots, all 8 at expert, banned skills on the map's list, Wisdom
+// and the magic schools banned) x 3 seeds; an AI hero (owner -1) one experience point past the level's threshold.
+// Compared: the hero, the RNG (state and the trace of draws, rng_trace.h) and sRand's seed. Every 8th case unless H3_FULL.
+TEST(Diff_RngLevelUps) {
+    h3mtest::MapStand st(test::OriginalDir());
+    Stand s(st);
+    if (!s.ok) SKIP("no game data");
+    uint8_t* g = h3mtest::NewGame();
+    h3mtest::MapStand::Use(g);
+    const HeroTables t = s.Tables();
+    SavedGlobal<int32_t> flag(nh::kNewMapFlag);
+    SavedGlobal<uint32_t> seedGlobal(nh::kLastSeed);
+    double savedStats[4];
+    std::memcpy(savedStats, At<void>(nh::kTerrainStats), sizeof savedStats);
+    *flag.p = 1;
+    HeroWorld w;
+    w.rus = !Eng();
+    WorldBuffers wb;
+    PutWorld(g, w, wb);
+    constexpr int kLevels = 73, kStates = 8, kSeeds = 3;
+    std::vector<int> all(size_t(kHeroClassCount * kLevels * kStates * kSeeds));
+    for (size_t i = 0; i < all.size(); ++i) all[i] = int(i);
+    const std::vector<int> cases = test::Sample(all, 8);
+    h3::Random rng, heroRng;
+    int bad = 0, compared = 0, notReproduced = 0, levelUps = 0;
+    // TH-G4 (a stream of its own, the grid unchanged otherwise): one case in three with the levels of the last Wisdom
+    // (+0x90) and the last magic school (+0x3f) at random in 0..level, one in four (from level 7) gaining 2..6 levels
+    // at once, one banned-skills case in four with every skill banned but one.
+    std::mt19937 g4(0x4da9a0u);
+    int sweptLast = 0, multiLevel = 0, allButOne = 0;
+    for (int c : cases) {
+        const int seedIndex = c % kSeeds, state = c / kSeeds % kStates, level = 2 + c / (kSeeds * kStates) % kLevels,
+                  cls = c / (kSeeds * kStates * kLevels);
+        std::mt19937 r(uint32_t(c) * 2654435761u + 7);
+        HeroLevelWorld lw;
+        lw.tables = &t;
+        lw.constants = &s.levelConsts;
+        lw.world = &w;
+        std::array<uint8_t, kSecondarySkillCount> banned{};
+        if (state == 6)
+            for (uint8_t& b : banned) b = uint8_t(r() % 2);
+        // (the default sample, every 8th case, meets only states 0, 2 and 5: c = 8k gives c / 3 % 8 in {0, 2, 5})
+        if ((state == 6 && g4() % 4 == 0) || (state < 6 && g4() % 16 == 0)) {
+            const size_t keep = g4() % banned.size();
+            for (size_t k = 0; k < banned.size(); ++k) banned[k] = k != keep;
+            ++allButOne;
+        }
+        if (state == 7)
+            for (int k : {7 /* Wisdom */, 14, 15, 16, 17 /* the schools */}) banned[size_t(k)] = 1;
+        std::memcpy(g + nh::kBanned, banned.data(), banned.size());
+        lw.bannedSkills = banned.data();
+        lw.maxHeroLevel = 0;
+        g[nh::kMapInfo + 0x0b] = 0;
+        for (double& v : lw.terrain) v = 0.5;
+        std::memcpy(At<void>(nh::kTerrainStats), lw.terrain, sizeof lw.terrain);
+        lw.rng = &rng;
+        lw.lastSeed = uint32_t(r());
+        *seedGlobal.p = lw.lastSeed;
+        const int id = cls * 8 + int(r() % 8);
+        HeroState h;
+        InitializeHero(h, int16_t(id), t, heroRng);
+        h.heroClass = cls;
+        h.owner = -1;
+        h.level = int16_t(level - 1);
+        const std::optional<int32_t> need = ExperienceForLevel(level, s.levelConsts);
+        if (!need) {
+            ++notReproduced;
+            continue;
+        }
+        h.experience = *need;
+        h.levelSeed = uint8_t(r());
+        std::memset(h.secSkill, 0, sizeof h.secSkill);
+        std::memset(h.secSkillPosition, 0, sizeof h.secSkillPosition);
+        h.secSkillCount = 0;
+        static const int kKnown[kStates] = {0, 1, 3, 7, 8, 8, 2, 4};
+        for (int n = 0, guard = 0; n < kKnown[state] && guard < 200; ++guard) {
+            const int sk = int(r() % kSecondarySkillCount);
+            if (h.secSkill[sk] || (state == 7 && banned[size_t(sk)])) continue;
+            LearnSecondarySkill(h, sk, state == 5 ? 3 : 1 + int(r() % 3));
+            ++n;
+        }
+        if (g4() % 3 == 0) {
+            h.unk90 = uint8_t(g4() % uint32_t(level + 1));
+            h.unk3f = int16_t(g4() % uint32_t(level + 1));
+            ++sweptLast;
+        }
+        if (level >= 7 && g4() % 4 == 0) {
+            h.level = int16_t(h.level - int16_t(1 + g4() % 5));
+            ++multiLevel;
+        }
+        uint8_t* e = HeroAt(g, id);
+        WriteHero(e, h);
+        Seed(rng, uint32_t(r()) ^ uint32_t(seedIndex * 0x9e3779b9u));
+        const int16_t before = h.level;
+        if (!CheckLevel(h, lw)) {
+            ++notReproduced;
+            continue;
+        }
+        ref::CallThis<void>(nh::kCheckLevel, static_cast<void*>(e));
+        ++compared;
+        levelUps += h.level > before;
+        std::string d = DiffHero(e, h);
+        if (d.empty() && !SameRng(rng)) d = "RNG state (" + rngtrace::LastReport() + ")";
+        if (d.empty() && *seedGlobal.p != lw.lastSeed) d = "sRand seed";
+        if (!d.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "class " + std::to_string(cls) + " level " + std::to_string(level) + " state " +
+                                               std::to_string(state) + " seed " + std::to_string(seedIndex) + ": " + d);
+    }
+    ClearWorld(g);
+    std::memcpy(At<void>(nh::kTerrainStats), savedStats, sizeof savedStats);
+    h3mtest::MapStand::Use(st.gameObj.data());
+    std::printf("  %d of %zu cases compared (%d not reproduced), %d level-ups; TH-G4: %d with the last Wisdom / school "
+                "levels swept, %d gaining several levels, %d with all skills but one banned\n",
+                compared, cases.size(), notReproduced, levelUps, sweptLast, multiLevel, allButOne);
+    CHECK(sweptLast > 0 && multiLevel > 0 && allButOne > 0);
+    CHECK_EQ(notReproduced, 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -659,16 +884,95 @@ std::vector<LevelUpCall> g_imageWindows;
 std::vector<int32_t> g_answers;
 size_t g_answerAt = 0;
 uint8_t g_windowManager[0x100];
-void* __fastcall FakeWindowCtor(void* self, void*, void*, int32_t primary, int32_t icon1, int32_t icon2) {
+// OORD-4 rows 74-75 (hero::checkLevel GOG 0x4dac67 / 0x4dac76): checkLevel tests `!g_inSetup && m_owner >= 0` again
+// after the window for the timeout's AI choice. g_dropOwner: the modal loop takes the hero from its owner (m_owner -1)
+// before a timeout answer, as a message handled while the window is up could; ours' window does the same.
+uint8_t* g_levelUpHero = nullptr;
+bool g_dropOwner = false;
+void* __fastcall FakeWindowCtor(void* self, void*, void* hero, int32_t primary, int32_t icon1, int32_t icon2) {
     g_imageWindows.push_back({primary, icon1, icon2});
+    g_levelUpHero = static_cast<uint8_t*>(hero);
     return self;
 }
 void __fastcall FakeDoModal(void*, void*, int) {
     const int32_t v = g_answerAt < g_answers.size() ? g_answers[g_answerAt++] : 0;
     std::memcpy(g_windowManager + 0x38, &v, 4);
+    if (g_dropOwner && v == h3::game::kDialogTimeout && g_levelUpHero) g_levelUpHero[0x22] = 0xff;  // HeroState::owner (+0x22)
 }
 void __fastcall FakeWindowDtor(void*, void*) {}
 void __fastcall FakeLaunchSample(const char*, int, int) {}
+}  // namespace
+
+namespace {
+namespace xl {
+constexpr ref::Addr kNormalDialog = {0x4f6c00, 0};  // fastcall normalDialog(text, type, 10 more)
+constexpr ref::Addr kGeneralText = {0x6a5dc4, 0};   // genrltxt.txt resource: line pointers at +0x20
+}  // namespace xl
+struct LimitDialog {
+    std::string text;
+    std::array<int32_t, 11> args{};
+    bool operator==(const LimitDialog& o) const { return text == o.text && args == o.args; }
+};
+std::vector<LimitDialog> g_limitDialogs;
+void __fastcall ImageLimitDialog(const char* text, int type, int x, int y, int rt1, int re1, int rt2, int re2, int special,
+                                 int timeout, int rt3, int re3) {
+    g_limitDialogs.push_back({text ? text : "", {type, x, y, rt1, re1, rt2, re2, special, timeout, rt3, re3}});
+}
+// genrltxt.txt for the image, replaced for the test: line i is "<i:%s>" (the same lines go to our side).
+struct LimitTexts {
+    uint32_t* slot;
+    uint32_t saved;
+    uint8_t res[0x40] = {};
+    std::vector<std::string> text;
+    std::vector<const char*> lines;
+    LimitTexts() : slot(At<uint32_t>(xl::kGeneralText)), saved(*slot) {
+        for (int i = 0; i < 1000; ++i) text.push_back("<" + std::to_string(i) + ":%s>");
+        for (const std::string& l : text) lines.push_back(l.c_str());
+        const uint32_t p = uint32_t(uintptr_t(lines.data()));
+        std::memcpy(res + 0x20, &p, 4);
+        *slot = uint32_t(uintptr_t(res));
+    }
+    ~LimitTexts() { *slot = saved; }
+    LimitTexts(const LimitTexts&) = delete;
+    LimitTexts& operator=(const LimitTexts&) = delete;
+};
+// The image's secondary skill names (the records behind the pointer at GOG 0x67dcf0: 0x10 each, the name first) and
+// level names (g_secondarySkillLevels GOG 0x6a7570, 3 entries), replaced for the test with short strings and put back.
+// hero::checkLevel sprintf's them into a 0x200-byte stack buffer; left as other tests leave them (pointers into texts
+// they freed) a long string overruns the buffer and the image faults (the Diff_HeroLevelUpWindow crash of the sampled
+// suite, 2026-12-05).
+struct LevelUpSkillTexts {
+    static constexpr ref::Addr kSkillTraits = {0x67dcf0, 0};  // TSSkillTraits*
+    static constexpr ref::Addr kLevelNames = {0x6a75d8, 0};   // const char* [3]
+    uint8_t* table = nullptr;
+    std::vector<uint32_t> savedNames;
+    uint32_t savedLevels[3] = {};
+    std::vector<std::string> names{std::string("<skill>")};
+    const char* levels[3] = {"<basic>", "<advanced>", "<expert>"};
+    LevelUpSkillTexts() {
+        table = reinterpret_cast<uint8_t*>(uintptr_t(*At<uint32_t>(kSkillTraits)));
+        const uint32_t name = uint32_t(uintptr_t(names[0].c_str()));
+        if (table)
+            for (size_t k = 0; k < kSecondarySkillCount; ++k) {
+                uint32_t old;
+                std::memcpy(&old, table + 0x10 * k, 4);
+                savedNames.push_back(old);
+                std::memcpy(table + 0x10 * k, &name, 4);
+            }
+        uint32_t* l = At<uint32_t>(kLevelNames);
+        for (int k = 0; k < 3; ++k) {
+            savedLevels[k] = l[k];
+            l[k] = uint32_t(uintptr_t(levels[k]));
+        }
+    }
+    ~LevelUpSkillTexts() {
+        for (size_t k = 0; k < savedNames.size(); ++k) std::memcpy(table + 0x10 * k, &savedNames[k], 4);
+        uint32_t* l = At<uint32_t>(kLevelNames);
+        for (int k = 0; k < 3; ++k) l[k] = savedLevels[k];
+    }
+    LevelUpSkillTexts(const LevelUpSkillTexts&) = delete;
+    LevelUpSkillTexts& operator=(const LevelUpSkillTexts&) = delete;
+};
 }  // namespace
 
 // hero::checkLevel outside game::newMap for a hero of a local human: the level-up window's arguments and the skill the
@@ -684,6 +988,8 @@ TEST(Diff_HeroLevelUpWindow) {
     SavedGlobal<int32_t> flag(nh::kNewMapFlag);
     SavedGlobal<uint32_t> seedGlobal(nh::kLastSeed);
     SavedGlobal<uint32_t> wm(lu::kWindowManager);
+    LimitTexts texts;
+    LevelUpSkillTexts skillTexts;
     *wm.p = uint32_t(uintptr_t(g_windowManager));
     *flag.p = 0;
     EntryJump j1(lu::kWindowCtor, reinterpret_cast<const void*>(&FakeWindowCtor)),
@@ -692,7 +998,7 @@ TEST(Diff_HeroLevelUpWindow) {
         j4(lu::kLaunchSample, reinterpret_cast<const void*>(&FakeLaunchSample));
     std::mt19937 r(707);
     h3::Random rng, heroRng;
-    int bad = 0, runs = 0, windows = 0, notReproduced = 0;
+    int bad = 0, runs = 0, windows = 0, notReproduced = 0, droppedOwners = 0;
     for (int round = 0; round < test::Cases(6000); ++round) {
         HeroWorld w = RandomWorld(r);
         w.campaign = false;
@@ -737,17 +1043,29 @@ TEST(Diff_HeroLevelUpWindow) {
         }
         std::vector<LevelUpCall> ours;
         size_t at = 0;
+        g_dropOwner = r() % 4 == 0;
+        // aiChooseSecondarySkill's simple arm (after a dropped owner) values Pathfinding / Navigation by aiExamineMap's
+        // terrain statistics: the image's as they are.
+        std::memcpy(lw.terrain, At<void>(nh::kTerrainStats), sizeof lw.terrain);
+        if (g_dropOwner)  // the timeout's answer (the turn timer's 15 s) in half of the windows
+            for (int32_t& a : g_answers)
+                if (r() % 2) a = h3::game::kDialogTimeout;
         lw.levelUpWindow = [&](const HeroState&, int32_t primary, int32_t icon1, int32_t icon2) {
             ours.push_back({primary, icon1, icon2});
-            return at < g_answers.size() ? g_answers[at++] : 0;
+            const int32_t v = at < g_answers.size() ? g_answers[at++] : 0;
+            if (g_dropOwner && v == h3::game::kDialogTimeout) h.owner = -1;  // as FakeDoModal does to the image's hero
+            return v;
         };
         if (!CheckLevel(h, lw)) {
             ++notReproduced;
+            g_dropOwner = false;
             continue;
         }
         g_imageWindows.clear();
         g_answerAt = 0;
         ref::CallThis<void>(nh::kCheckLevel, static_cast<void*>(e));
+        droppedOwners += g_dropOwner && h.owner == -1;
+        g_dropOwner = false;
         ++runs;
         windows += int(ours.size());
         std::string d = DiffHero(e, h);
@@ -758,8 +1076,267 @@ TEST(Diff_HeroLevelUpWindow) {
     }
     ClearWorld(g);
     h3mtest::MapStand::Use(st.gameObj.data());
-    std::printf("  %d runs, %d windows, %d not reproduced\n", runs, windows, notReproduced);
+    std::printf("  %d runs, %d windows, %d not reproduced; the owner taken in the window before a timeout: %d\n", runs,
+                windows, notReproduced, droppedOwners);
     CHECK(windows > 100);
+    CHECK_EQ(bad, 0);
+}
+
+
+// TH-F3: hero::giveExperience GOG 0x4e33b0 with showCapWindow as its callers pass it - the battle's winner (a local
+// human: check 0 after the results window; another: check 1), the Battle Scholar Academy (1, 1), a map pickup through
+// the visits (check 0 or 1, the window shown by Visit with the same text and arguments) - x the experience below the
+// level limit, crossing it, already at it x the owner a local human or not (18 cases), then random ones. The limit's
+// window (normalDialog(genrltxt 2 with the name, 1, -1, -1, 0x11, 0, ...)), the hero and the level-up windows equal.
+TEST(Diff_HeroExperienceLimit) {
+    h3mtest::MapStand st(test::OriginalDir());
+    Stand s(st);
+    if (!s.ok) SKIP("no game data");
+    uint8_t* g = h3mtest::NewGame();
+    h3mtest::MapStand::Use(g);
+    const HeroTables t = s.Tables();
+    SavedGlobal<int32_t> flag(nh::kNewMapFlag);
+    SavedGlobal<uint32_t> seedGlobal(nh::kLastSeed);
+    SavedGlobal<uint32_t> wm(lu::kWindowManager);
+    *wm.p = uint32_t(uintptr_t(g_windowManager));
+    *flag.p = 0;
+    LevelUpSkillTexts skillTexts;
+    LimitTexts texts;
+    EntryJump j1(lu::kWindowCtor, reinterpret_cast<const void*>(&FakeWindowCtor)),
+        j2(lu::kDoModal, reinterpret_cast<const void*>(&FakeDoModal)),
+        j3(lu::kWindowDtor, reinterpret_cast<const void*>(&FakeWindowDtor)),
+        j4(lu::kLaunchSample, reinterpret_cast<const void*>(&FakeLaunchSample)),
+        j5(xl::kNormalDialog, reinterpret_cast<const void*>(&ImageLimitDialog));
+    std::mt19937 r(0x4e33b0);
+    h3::Random rng, heroRng;
+    int bad = 0, runs = 0, limitWindows = 0, levelUps = 0, overflowRuns = 0, guarded = 0;
+    const int fixed = 18, n = fixed + test::Cases(600);
+    for (int c = 0; c < n && bad < 8; ++c) {
+        // The fixed cases: caller (battle, academy, pickup) x position (below, crossing, at) x local human or not.
+        const int caller = c < fixed ? c / 6 : int(r() % 3);
+        const int position = c < fixed ? (c / 2) % 3 : int(r() % 3);
+        const bool human = c < fixed ? c % 2 == 0 : r() % 2 == 0;
+        HeroWorld w = RandomWorld(r);
+        w.campaign = false;
+        WorldBuffers wb;
+        PutWorld(g, w, wb);
+        HeroLevelWorld lw;
+        lw.tables = &t;
+        lw.constants = &s.levelConsts;
+        lw.world = &w;
+        // A computer's level-up outside newMap weighs its army (the combat AI's school values, not this stand's):
+        // the computer's cases run as in setup (g_inSetup 1, aiChooseSecondarySkill without the army) on both sides.
+        lw.inSetup = human ? 0 : 1;
+        *flag.p = lw.inSetup;
+        // With SoD_SP loaded (an HD stand option run, task A2) a third of the random cases run without a level limit
+        // near the 32-bit experience limit: SoD_SP's guard (LoHook 0x4e37b5), with its cheat / Tree markers.
+        const bool overflow = h3::mod::SodSpLoaded() && c >= fixed && c % 3 == 0;
+        std::array<uint8_t, kSecondarySkillCount> banned{};
+        if (overflow)
+            for (uint8_t& b : banned) b = uint8_t(r() % 3 == 0);
+        std::memcpy(g + nh::kBanned, banned.data(), banned.size());
+        lw.bannedSkills = banned.data();
+        lw.maxHeroLevel = overflow ? 0 : uint8_t(2 + r() % 20);
+        g[nh::kMapInfo + 0x0b] = lw.maxHeroLevel;
+        for (double& v : lw.terrain) v = double(r() % 1001) / 1000.0;  // aiExamineMap's statistics on both sides
+        std::memcpy(At<void>(nh::kTerrainStats), lw.terrain, sizeof lw.terrain);
+        lw.rng = &rng;
+        lw.lastSeed = uint32_t(r());
+        *seedGlobal.p = lw.lastSeed;
+        const std::optional<int32_t> cap = ExperienceForLevel(overflow ? 2 : lw.maxHeroLevel, s.levelConsts);
+        if (!cap) continue;
+        const int id = int(r() % kHeroCount);
+        HeroState h = GameHero(r, id, t, w, heroRng);
+        h.owner = int8_t(r() % 8);
+        h.heroClass = int32_t(r() % kHeroClassCount);
+        int32_t amount = 0;
+        if (position == 0) {  // below: experience + amount <= cap
+            h.experience = int32_t(r() % uint32_t(*cap / 2 + 1));
+            amount = int32_t(1 + r() % uint32_t(*cap - h.experience));
+        } else if (position == 1) {  // crossing
+            h.experience = int32_t(r() % uint32_t(*cap));
+            amount = *cap - h.experience + int32_t(1 + r() % 5000);
+        } else {  // at the cap (or past it: a save from another limit)
+            h.experience = *cap + (r() % 4 == 0 ? int32_t(r() % 1000) : 0);
+            amount = int32_t(1 + r() % 5000);
+        }
+        int markers = 0;
+        if (overflow) {
+            static const int32_t kNear[] = {0x7fd4a34b, 0x7ff1cf4f, 0x7ff3a2a1, 0x7ffd17e4, 0x7ffebbd1, 0x6be2ee1f};
+            h.experience = kNear[r() % 6] - int32_t(r() % 20000);
+            amount = int32_t(1 + r() % 30000);
+            markers = int(r() % 4);  // bit 0 the cheat, bit 1 the Tree
+            for (int k = 0; k < kSecondarySkillCount; ++k) h.secSkill[k] = int8_t(r() % 5 == 0 ? r() % 4 : 0);
+        }
+        const std::optional<int32_t> lv = LevelForExperience(h.experience, s.levelConsts);
+        if (!lv) continue;
+        h.level = int16_t(*lv);
+        if (overflow && markers && r() % 2) {
+            static const int16_t kSpecial[] = {0, 0x4a, 0x58, 100, 0x6c, 0x364, 0xe94, 0x1720, 0x1918, 7};
+            h.level = kSpecial[r() % 10];
+        }
+        h3::mod::CheatExperience() = (markers & 1) != 0;
+        h3::mod::TreeExperience() = (markers & 2) != 0;
+#ifdef H3_HD_STAND
+        if (uint8_t* m = hdopt::SodSpGameState::At(hdopt::SodSpGameState::kMarkers)) *m = uint8_t(markers << 1);
+#endif
+        for (int p = 0; p < 8; ++p) {
+            uint8_t* pl = g + nh::kPlayers + 0x168 * size_t(p);
+            pl[0xe2] = 1;
+            pl[0xe1] = uint8_t(human && p == h.owner);
+            lw.localHuman[size_t(p)] = uint8_t(human && p == h.owner);
+        }
+        // The callers' arguments: battle (check = !localHuman), academy (1), pickup (0 or 1).
+        const bool check = caller == 0 ? !human : caller == 1 ? true : r() % 2 == 0;
+        uint8_t* e = HeroAt(g, id);
+        WriteHero(e, h);
+        Seed(rng, uint32_t(r()));
+        g_answers.clear();
+        for (int k = 0; k < 40; ++k) g_answers.push_back(r() % 2 ? kLevelUpFirstSkill : kLevelUpSecondSkill);
+        std::vector<LevelUpCall> ours;
+        size_t at = 0;
+        lw.levelUpWindow = [&](const HeroState&, int32_t primary, int32_t icon1, int32_t icon2) {
+            ours.push_back({primary, icon1, icon2});
+            return at < g_answers.size() ? g_answers[at++] : 0;
+        };
+        std::vector<LimitDialog> ourDialogs;
+        lw.limitWindow = [&](const HeroState& hh) {
+            ourDialogs.push_back({ExperienceLimitText(hh, texts.text), {1, -1, -1, 0x11, 0, -1, 0, -1, 0, -1, 0}});
+        };
+        const int32_t plainSum = int32_t(uint32_t(h.experience) + uint32_t(amount));
+        std::optional<int32_t> mine;
+        if (caller == 2) {  // the visits' way (Visit::GiveExperience): capped, then the visit's own Message
+            bool capped = false;
+            mine = GiveExperience(h, amount, check, lw, false, &capped);
+            if (mine && capped && lw.localHuman[size_t(h.owner)])
+                ourDialogs.push_back({ExperienceLimitText(h, texts.text), {1, -1, -1, 0x11, 0, -1, 0, -1, 0, -1, 0}});
+        } else {
+            mine = GiveExperience(h, amount, check, lw, true);
+        }
+        if (!mine) {
+            if (bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": not reproduced");
+            continue;
+        }
+        g_imageWindows.clear();
+        g_answerAt = 0;
+        g_limitDialogs.clear();
+        const int32_t theirs = ref::CallThis<int32_t>(nh::kGiveExperience, static_cast<void*>(e), amount, int(check), 1);
+        h3::mod::CheatExperience() = h3::mod::TreeExperience() = false;
+#ifdef H3_HD_STAND
+        if (uint8_t* m = hdopt::SodSpGameState::At(hdopt::SodSpGameState::kMarkers)) *m = 0;
+#endif
+        ++runs;
+        overflowRuns += int(overflow);
+        guarded += int(overflow && h.experience != plainSum);
+        limitWindows += int(ourDialogs.size());
+        levelUps += int(ours.size());
+        std::string d = DiffHero(e, h);
+        if (d.empty() && theirs != *mine) d = "the result " + std::to_string(theirs) + "/" + std::to_string(*mine);
+        if (d.empty() && !(g_imageWindows == ours)) d = "the level-up windows";
+        if (d.empty() && !(g_limitDialogs == ourDialogs)) d = "the limit's window";
+        if (d.empty() && !SameRng(rng)) d = "RNG state";
+        if (d.empty() && c < fixed && (position != 0 && human) != (ourDialogs.size() == 1)) d = "the window expected";
+        if (!d.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " (caller " + std::to_string(caller) +
+                                               ", position " + std::to_string(position) + "): " + d);
+    }
+    ClearWorld(g);
+    h3mtest::MapStand::Use(st.gameObj.data());
+    std::printf("  %d runs, %d limit windows, %d level-up windows\n", runs, limitWindows, levelUps);
+    if (overflowRuns)
+        std::printf("  SoD_SP's experience guard: %d cases near the limit, %d with the experience changed\n",
+                    overflowRuns, guarded);
+    CHECK(limitWindows >= 6);
+    CHECK_EQ(bad, 0);
+}
+
+namespace {
+namespace us {
+constexpr ref::Addr kUseSpell = {0x4d9540, 0};        // thiscall hero::useSpell(cost)
+constexpr ref::Addr kHeroLocator = {0x403560, 0};     // thiscall advWindow::updateHeroLocator(which, draw, update)
+constexpr ref::Addr kAdvManager = {0x6992b8, 0};      // advManager*: +0x34 m_status, +0x44 m_advWindow
+constexpr ref::Addr kCurrentPlayer = {0x69ccfc, 0};   // playerData* g_currentPlayer
+int g_locators = 0, g_locatorArgs = 0;
+void __fastcall RecHeroLocator(void*, void*, int which, int draw, int update) {
+    ++g_locators;
+    g_locatorArgs += which == -1 && draw == 1 && update == 1;
+}
+alignas(4) uint8_t g_adv[0x100];
+}  // namespace us
+}  // namespace
+
+// TH-F9: hero::useSpell GOG 0x4d92d0 (the mana less the cost, at least 0, then updateHeroLocator(-1, 1, 1) with the
+// adventure manager active and g_currentPlayer a local human) against adv::UseSpellCost: the costs of View Air, Fly,
+// Water Walk and random ones, mana above and below the cost, the manager active or not, the current player a local
+// human or not (or another player's hero). Compared: the mana and the redraws.
+TEST(Diff_HeroUseSpell) {
+    h3mtest::MapStand st(test::OriginalDir());
+    Stand s(st);
+    if (!s.ok) SKIP("no game data");
+    uint8_t* g = h3mtest::NewGame();
+    h3mtest::MapStand::Use(g);
+    const HeroTables t = s.Tables();
+    SavedGlobal<uint32_t> adv(us::kAdvManager), current(us::kCurrentPlayer);
+    *adv.p = uint32_t(uintptr_t(us::g_adv));
+    EntryJump j(us::kHeroLocator, reinterpret_cast<const void*>(&us::RecHeroLocator));
+    std::mt19937 r(0x4d92d0);
+    h3::Random heroRng;
+    h3::map::NewMapGame game;
+    int bad = 0, runs = 0, redraws = 0;
+    const int n = 12 + test::Cases(400);
+    for (int c = 0; c < n && bad < 8; ++c) {
+        // The fixed cases: View Air (5), Fly (6), Water Walk (7) cast by a local human current player with the manager
+        // active, then the same with a computer player and with the manager not active; then random ones.
+        static const int kSpells[] = {5, 6, 7};
+        const int fixedKind = c < 9 ? c / 3 : -1;
+        HeroWorld w = RandomWorld(r);
+        WorldBuffers wb;
+        PutWorld(g, w, wb);
+        const int id = int(r() % kHeroCount);
+        HeroState h = GameHero(r, id, t, w, heroRng);
+        h.owner = int8_t(r() % 8);
+        const int32_t cp = fixedKind >= 0 ? h.owner : int32_t(r() % 8);
+        const bool human = fixedKind == 0 || fixedKind == 2 || (fixedKind < 0 && r() % 2);
+        const bool active = fixedKind != 2 && (fixedKind >= 0 || r() % 4 != 0);
+        int32_t cost = int32_t(r() % 40);
+        if (fixedKind >= 0) {
+            const auto& sp = (*t.spells)[size_t(kSpells[c % 3])];
+            cost = sp.cost[r() % 4];
+        }
+        h.spellPoints = int16_t(r() % 3 == 0 ? r() % 10 : r() % 120);
+        uint8_t* e = HeroAt(g, id);
+        WriteHero(e, h);
+        h3::adv::HeroContextWorld cw;
+        cw.game = &game;
+        cw.currentPlayer = cp;
+        cw.advActive = uint8_t(active);
+        for (int p = 0; p < 8; ++p) {
+            uint8_t* pl = g + nh::kPlayers + 0x168 * size_t(p);
+            const bool localHuman = human && p == cp;
+            pl[0xe2] = uint8_t(localHuman || r() % 2);  // human
+            pl[0xe1] = uint8_t(localHuman);             // local
+            if (localHuman) pl[0xe2] = 1;
+            game.players[size_t(p)].human = pl[0xe2];
+            cw.isLocal[size_t(p)] = pl[0xe1];
+        }
+        *current.p = uint32_t(uintptr_t(g + nh::kPlayers + 0x168 * size_t(cp)));
+        const int32_t status = active ? 1 : int32_t(r() % 2 ? 0 : 2);
+        std::memcpy(us::g_adv + 0x34, &status, 4);
+        h3::adv::UseSpellCost(h, cost, cw);
+        us::g_locators = us::g_locatorArgs = 0;
+        ref::CallThis<void>(us::kUseSpell, static_cast<void*>(e), cost);
+        ++runs;
+        redraws += cw.heroLocatorRedraws;
+        std::string d = DiffHero(e, h);
+        if (d.empty() && (us::g_locators != cw.heroLocatorRedraws || us::g_locatorArgs != cw.heroLocatorRedraws))
+            d = "updateHeroLocator " + std::to_string(us::g_locators) + "/" + std::to_string(cw.heroLocatorRedraws);
+        if (d.empty() && fixedKind >= 0 && (fixedKind == 0) != (cw.heroLocatorRedraws == 1)) d = "the redraw expected";
+        if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
+    }
+    ClearWorld(g);
+    h3mtest::MapStand::Use(st.gameObj.data());
+    std::printf("  %d useSpell calls, %d hero list redraws\n", runs, redraws);
+    CHECK(redraws > 3);
     CHECK_EQ(bad, 0);
 }
 
@@ -843,7 +1420,7 @@ TEST(Diff_NewMapHeroes_Initialize) {
         InitializeHero(heroes[size_t(i)], int16_t(i), t, heroRng);
         WriteHero(HeroAt(g, i), heroes[size_t(i)]);
     }
-    int bad = 0, runs = 0, notReproduced = 0, customExp = 0, artifacts = 0;
+    int bad = 0, runs = 0, notReproduced = 0, customExp = 0, artifacts = 0, sp24Cases = 0, sp24Runs = 0, sp24Refused = 0;
     for (int round = 0; round < test::Cases(6000); ++round) {
         HeroWorld w = RandomWorld(r);
         WorldBuffers wb;
@@ -857,6 +1434,19 @@ TEST(Diff_NewMapHeroes_Initialize) {
         heroes[151].level = int16_t(r() % 3 == 0 ? r() % 60 : 1 + r() % 20);
         WriteHero(HeroAt(g, 151), heroes[151]);
         RandomSetup(r, id, sc.Setup(id), sc.biographies[size_t(id)]);
+        // SP-24 (its own RNG, the stream above unchanged): one setup in six gets a Spell Scroll in misc slot 1 whose
+        // spell is past 0..69: updateSpellList writes the byte at +0x430 + spell of this record (70..97, -1..-1072
+        // but the biography), of the next records (98..) or of the previous ones (below -1072).
+        std::mt19937 sp24(uint32_t(round) * 2654435761u + 24);
+        const bool scrollPast = sp24() % 6 == 0;
+        if (scrollPast) {
+            static const int32_t kSpells[] = {70, 75, 97, -1, -40, -86, 98, 120, 0x500, -1100, -0x900, 30000};
+            constexpr size_t kMisc1 = 0x68 + 8 * 9;
+            sc.Setup(id)[0x67] = 1;
+            Put32(sc.Setup(id) + kMisc1, 1);
+            Put32(sc.Setup(id) + kMisc1 + 4, uint32_t(kSpells[sp24() % 12]));
+            ++sp24Cases;
+        }
         uint8_t* e = SetupAt(g, id);
         std::memcpy(e, sc.Setup(id), h3::map::kBiographyOffset);
         std::memcpy(e + h3::map::kBiographyOffset + 16, sc.Setup(id) + h3::map::kBiographyOffset + 16,
@@ -882,6 +1472,7 @@ TEST(Diff_NewMapHeroes_Initialize) {
         HeroState& h = heroes[size_t(id)];
         if (h3::map::InitializeHeroFromSetup(h, id, c) == kNotReproduced) {
             ++notReproduced;
+            sp24Refused += scrollPast;
             WriteHero(HeroAt(g, id), h);
             continue;
         }
@@ -890,16 +1481,29 @@ TEST(Diff_NewMapHeroes_Initialize) {
         customExp += sc.Setup(id)[0x1a] != 0;
         artifacts += sc.Setup(id)[0x67] != 0;
         std::string d = DiffHero(HeroAt(g, id), h);
+        if (scrollPast) {  // the scroll's byte may land in any record: compare them all
+            ++sp24Runs;
+            for (int k = 0; k < kHeroCount && d.empty(); ++k)
+                if (k != id) {
+                    d = DiffHero(HeroAt(g, k), heroes[size_t(k)]);
+                    if (!d.empty()) d = "SP-24 record " + std::to_string(k) + ": " + d;
+                }
+        }
         if (d.empty() && !SameRng(rng)) d = "RNG state";
         if (d.empty() && *seedGlobal.p != c.level.lastSeed) d = "sRand seed";
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "round " + std::to_string(round) + ", hero " + std::to_string(id) + ": " + d);
         if (!d.empty()) WriteHero(HeroAt(g, id), h);
+        if (!d.empty() && scrollPast)
+            for (int k = 0; k < kHeroCount; ++k) WriteHero(HeroAt(g, k), heroes[size_t(k)]);
     }
     ClearWorld(g);
     h3mtest::MapStand::Use(st.gameObj.data());
     std::printf("  %d runs (%d not reproduced): %d with custom experience, %d with custom artifacts\n", runs, notReproduced,
                 customExp, artifacts);
+    std::printf("  SP-24: %d setups with a scroll spell past 0..69: %d compared (all records), %d refused\n", sp24Cases,
+                sp24Runs, sp24Refused);
     CHECK_EQ(bad, 0);
+    CHECK(sp24Runs > 0);
 }
 
 // town::giveSpells on random towns (types, mage guilds, built masks with the guild and Conflux's grail, guild levels
@@ -1006,6 +1610,7 @@ TEST(Diff_NewMapHeroes_TownSpellsAndPlacement) {
         uint8_t* fm = g + h3mtest::o::kFullMap;
         Put32(fm + 0xd0, uint32_t(uintptr_t(cells.data())));
         Put32(fm + 0xd4, uint32_t(size));
+        fm[0xd8] = uint8_t(body.underground);
         uint8_t* tb = static_cast<uint8_t*>(ImageNew(towns.size() * kTownStateSize + 4));
         std::memset(tb, 0, towns.size() * kTownStateSize);
         for (size_t i = 0; i < towns.size(); ++i) WriteTown(tb + i * kTownStateSize, towns[i]);
@@ -1047,6 +1652,7 @@ TEST(Diff_NewMapHeroes_TownSpellsAndPlacement) {
         h.owner = int8_t(r() % 3 == 0 ? -1 : int(r() % 8));
         WriteHero(HeroAt(g, id), h);
         const bool place = r() % 2 != 0;
+        if (place && h3::mod::HdMapRules()) continue;  // the placed hero looks around: this game has no map for it (Maps)
         const int32_t player = int32_t(r() % 8);
         const uint32_t position = uint32_t(r() % size) | uint32_t(r() % size) << 16 | uint32_t(r() % 2) << 26;
         const bool flagArg = r() % 2 != 0;
@@ -1342,6 +1948,7 @@ TEST(Diff_NewMapHeroes_Maps) {
             }
         }
         // processOnMapHeroes.
+        const size_t shroudBefore = shroud.size();
         if (h3::map::ProcessOnMapHeroes(c) == kNotReproduced) {
             ++notReproduced[1];
             std::printf("  not reproduced (processOnMapHeroes): %s\n", name.c_str());
@@ -1381,7 +1988,7 @@ TEST(Diff_NewMapHeroes_Maps) {
         if (d.empty()) d = h3mtest::ComparePlacedCells(m.map.body, ls.fm);
         if (d.empty()) d = CompareTowns(g, towns);
         if (d.empty()) d = ComparePlayers(g, players);
-        if (d.empty()) d = CompareShowRecords(g, showRecords);
+        if (d.empty()) d = CompareShowRecords(g, showRecords, {shroud.begin() + ptrdiff_t(shroudBefore), shroud.end()});
         if (d.empty() && !SameRng(ls.rng)) d = "RNG state";
         if (d.empty() && *seedGlobal.p != c.level.lastSeed) d = "sRand seed";
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, name + ": createTownHeroes: " + d);

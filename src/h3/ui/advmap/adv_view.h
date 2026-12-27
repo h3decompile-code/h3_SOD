@@ -21,10 +21,16 @@
 #include <functional>
 #include <vector>
 
+#include "h3/av/poll_sound.h"
 #include "h3/map/newmap.h"
 #include "h3/res/def.h"
 #include "h3/res/loader.h"
 #include "h3/ui/bitmap16.h"
+#include "h3/ui/layout.h"
+
+namespace h3::ui {
+class HdPictures;
+}
 
 namespace h3::ui::advmap {
 
@@ -49,6 +55,11 @@ struct AdvMapSprites {
     std::array<const res::Def*, 3> froth{};               // +0x160: abm01_ ... abm03_
     std::array<const res::Def*, kPlayerCount> flags{};    // +0x16c: af00 ... af07
     std::array<std::array<const res::Def*, kPlayerCount>, 3> boatFlags{};  // +0x18c: abf01l ... (boat type, player)
+    // m_cachedGraphics: the 38 resources of g_advCachedGraphicNames GOG 0x65f4c4 (diboxbck.pcx ... HALLFORT.def), kept
+    // in the cache while the adventure screen is open. Nothing draws through these references; holding them matters
+    // because the cache shares DEF frames by their frame names: a DEF loaded later takes the cached one's pixels for a
+    // frame of the same name (imrl42.def gets imrlb.def's, ilck42.def ilckb.def's) under its own palette.
+    std::vector<res::ResourceItem*> cachedGraphics;
 };
 
 // The DEF names of advManager::open 0x406fd0's loads in its order (the exe's tables 0x65f55c..0x65f67c and its
@@ -60,11 +71,15 @@ struct AdvMapSpriteName {
     const res::Def** slot;
 };
 std::vector<AdvMapSpriteName> AdvMapSpriteNames(AdvMapSprites& s);
-bool LoadAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s);
-// pollSound GOG 0x4ed490's colour-cycling arm (g_timers[7]): the water (ground 8) and lava (7) tilesets' and the clear,
-// mud and lava rivers' animated colours, each range one step up (CSprite::ColorCycle GOG 0x47bcd0 with -1). The DEFs
-// are the cache's: their palettes change for every user, as in the original.
-void CycleAdvMapColors(const AdvMapSprites& s);
+// progress: open's incProgressBar(1) calls between them, nine segments of the loading bar.
+bool LoadAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s, const std::function<void()>& progress = {});
+// pollSound GOG 0x4ed490's colour-cycling arm (g_timers[7], h3::av::PollSound): the tileset it names - the water
+// (ground 8) and lava (7) tilesets and the clear, mud and lava rivers (river 1, 3, 4) - or null when it is not loaded
+// (g_advManager +0x80, +0x7c, +0x8c, +0x94, +0x98). CycleAdvMapSprite steps one range of it one up
+// (CSprite::ColorCycle GOG 0x47bcd0 with -1). The DEFs are the cache's: their palettes change for every user, as in the
+// original.
+const res::Def* AdvMapCycleSprite(const AdvMapSprites& s, av::CycleSprite which);
+void CycleAdvMapSprite(const AdvMapSprites& s, av::CycleSprite which, int32_t first, int32_t last);
 void ReleaseAdvMapSprites(res::ResourceContext& ctx, AdvMapSprites& s);
 // advManager::close GOG 0x4077e0's sprites: with g_adventureGraphicsPreserveMode 0x699548 at most 0 the radar, the
 // shroud's edges, the heroes, the moving object, the boats, their froth and flags and the players' flags; always the
@@ -122,10 +137,16 @@ struct AdvMapWorld {
     map::NewMapGame* game = nullptr;
     const AdvMapSprites* sprites = nullptr;
     Bitmap16* screen = nullptr;              // g_windowManager->m_screenBitmap
+    const res::Pcx8* eventPicture = nullptr;  // SoD_SP's FMEvent.pcx (null: the hidden events are not shown)
+    // The view's size, centre and clipping: the screen's layout, or the original's where the view is drawn on the
+    // centred 800x600 canvas (View World); docs/hires-layout.md.
+    ScreenLayout layout;
     res::BlendMasks blend;
     const res::Palette16* systemPalette = nullptr;  // g_systemPalette: [64 + owner] is a player's colour
     const uint8_t* cloudType = nullptr;      // g_cloudType 0x65f694: 256 shroud edge frames (+100: mirrored)
     int32_t mapWidth = 0, mapHeight = 0;     // g_mapWidth / g_mapHeight
+    std::function<bool()> hidden;  // not the original's: nobody sees the view now, only what a draw leaves behind is done
+    bool wholeMap = false;  // not the original's: drawn as if every cell were seen (a watched recording)
     uint8_t visibilityBit = 0;               // g_mapVisibilityBit 0x69ccbc: the local team's bits
     int32_t currentHero = -1;                // g_currentPlayer->m_currHeroId (game::getCurrHeroId)
     int32_t localPlayer = 0;                 // game::getLocalPlayerGamePos
@@ -145,20 +166,26 @@ struct AdvMapWorld {
     bool goSolo = false;                     // g_goSolo 0x691209
     int32_t inViewWorld = 0;                 // g_inViewWorld 0x6aac3c
     float viewWorldScale = 11.84f;           // g_viewWorldScaleFloat 0x68c6b8: 16, 11.84 or 7.68 pixels a cell
+    // HD's pictures of a large screen (Ui::hd): with radar_h / radar_v the radar's view frame is HD's (HdRadarFrame).
+    const HdPictures* hd = nullptr;
     res::ResourceContext* res = nullptr;     // showHeroesLogo's aishield.pcx
-    std::function<void(int x, int y, int w, int h)> updateScreen;  // g_windowManager->updateScreen
-    // The outside world: the sound poll; with g_remoteOn, whether a network popup blocks drawing
-    // (g_dPlay->getNetMsgHandler()->isInPopup() && !g_completeDrawMessageBypass && !g_drawingPuzzle); completeDraw's
+    std::function<void(int x, int y, int w, int h)> updateScreen;  // heroWindowManager::updateScreen GOG 0x602bd0
+    const uint8_t* messageBypass = nullptr;  // g_completeDrawMessageBypass 0x696a04 (null: 0)
+    // The outside world: the sound poll; with g_remoteOn, whether the session's handler is in a popup
+    // (g_dPlay && g_dPlay->getNetMsgHandler() && ->isInPopup(); each caller adds its own terms); completeDraw's
     // tail - the chat line (g_chatMan.updateWidget, drawChatText), the bottom view (updBottomView(0, 1, 1)) and the
     // FPS line of debugShowFps.
     std::function<void()> pollSound;
     std::function<bool()> netPopupBlocks;
+    // CChatManager::updateWidget GOG 0x553d00 (the chat widget, 1, 20), then TAdventureMapWindow::drawChatText GOG
+    // 0x403f20.
     std::function<void()> drawChat;
     std::function<void()> updateBottomView;
     std::function<void()> showFps;
 };
 
-// The per-cell passes: (srcX, srcY, z) the map cell, (destX, destY) the cell of the view, -1..19 x -1..17.
+// The per-cell passes: (srcX, srcY, z) the map cell, (destX, destY) the cell of the view, -1..19 x -1..17
+// (-1..layout.viewW x -1..layout.viewH).
 void DrawGround(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, int destX, int destY);
 void DrawRiver(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, int destX, int destY);
 void DrawRoad(AdvMapView& v, const AdvMapWorld& w, int srcX, int srcY, int z, int destX, int destY);
@@ -183,6 +210,12 @@ void DrawCursorAlpha(AdvMapView& v, const AdvMapWorld& w);
 bool HasFlag(int objType);
 
 void DrawAdventureMapGems(const AdvMapWorld& w);
+// HD.UI.MapGrid's grid (HD_SOD 0x01037ce0): drawn only while mod::HdDrawMapGrid() is set; dx / dy: HD's view growth
+// past 800x600 (0 here).
+void DrawMapGrid(Bitmap16& screen, int dx, int dy);
+// HD's frame of the cells Dimension Door reaches on a screen larger than 800x600 (mod::HdDimDoorRect()), drawn after
+// completeDraw(..., forceDraw, ...) whether it drew or not; then ShowRect cleared as HD does.
+void DrawDimDoorRect(const AdvMapWorld& w, bool forceDraw);
 
 // completeDraw(startX, startY, z, forceDraw, updateBottomView): the passes over the view's 21 x 19 cells from
 // (startX - 1, startY - 1). Nothing without forceDraw while drawing is disabled (and no network game).
@@ -190,10 +223,18 @@ void CompleteDraw(AdvMapView& v, const AdvMapWorld& w, int startX, int startY, i
                   bool updateBottomView);
 // completeDraw(forceDraw): from the radar origin, with the bottom view.
 void CompleteDraw(AdvMapView& v, const AdvMapWorld& w, bool forceDraw);
+// advManager::puzzleDraw (inlined in viewPuzzle GOG 0x41a92e..0x41a9b6): completeDraw(startX, startY, z, 0, 0) with
+// g_drawingPuzzle set (the terrain and the puzzle's objects only), then the arrow tileset's frame 0 (the grail's mark)
+// by CSprite::DrawTile GOG 0x47bf50 at ((ultX - startX) * 32 + (32 - width) / 2, (ultY - startY) * 32 + (32 - height) / 2).
+// On HD's larger view the start moves by that view's centre and the whole view is drawn (HD's patches of the origin,
+// 0x4ce744 and 0x4ce762).
+void PuzzleDraw(AdvMapView& v, AdvMapWorld& w, int startX, int startY, int z, int ultX, int ultY);
 
 // game::showHeroesLogo 0x4ca780: once (heroLogoShowing), aishield.pcx over the radar and that rectangle to the screen
 // (nothing while a network popup is up).
 void ShowHeroesLogo(AdvMapView& v, const AdvMapWorld& w);
+// SoD_SP's AIMinimap in single player: the computer's turn leaves the radar drawn (ShowHeroesLogo, UpdateRadar).
+bool RadarInComputerTurn();
 
 // advManager::updateRadar GOG 0x412c40 (origin, updateFlag, partialUpdate, viewMines, viewHeroes, viewTowns; Diff_AdvMap's
 // updateRadar cases against the image): the mini-map - every seen cell
@@ -208,6 +249,21 @@ void UpdateRadar(AdvMapView& v, const AdvMapWorld& w, Point origin, bool updateF
 // radar origin (m_radarOrigin).
 void UpdateRadar(AdvMapView& v, const AdvMapWorld& w, bool updateFlag, bool partialUpdate, bool viewMines,
                  bool viewHeroes, bool viewTowns);
+
+// HD.SoD's view frame on the radar (updateRadar's HiHook 0x412ba0 -> HD_SOD 0x01016790, its tail 0x0101790c /
+// 0x01018bf4): a dashed rectangle as large as the view really is, (W - 192) x (H - 40) pixels of the screen in cells
+// of 32 (View World: of its scale, truncated), times 144 / the map's size, rounded; none when both sides reach 0x120.
+// The rectangle is built (HD_SOD 0x0100c2c0) at the full size and then cut by the radar's right and lower edges and
+// by an origin off the map's left or upper edge; in View World it is built at the cut size, so it stays closed.
+struct HdRadarFrame {
+    bool shown = false;
+    int frameW = 0, frameH = 0;  // the rectangle built
+    int srcX = 0, srcY = 0;      // the part of it drawn
+    int w = 0, h = 0;
+    int x = 0, y = 0;            // where, on the screen
+};
+HdRadarFrame HdRadarFrameAt(int screenW, int screenH, int mapW, int mapH, int originX, int originY, bool inViewWorld,
+                            float viewWorldScale, int rectX, int rectY);
 
 // ---- The view-world screen (homm3-decomp viewwrld.cpp; GOG addresses) ----
 // The passes vwDrawGround 0x5fa1e0, vwDrawRiver 0x5f9220, vwDrawRoad 0x5f95b0, vwDrawUnderlay 0x5f9ed0,
@@ -271,7 +327,7 @@ void VwCompleteDraw(AdvMapView& v, const AdvMapWorld& w, const ViewWorldState& s
 // timer has run out (the timer then moves on by at least 180 ms), the Windows message pump. timer: g_timers[0].
 struct TickHost {
     std::function<uint32_t()> time;         // GameTime::get
-    std::function<void()> processMessage;   // process1WindowsMessage
+    std::function<void()> processMessage;   // process1WindowsMessage GOG 0x4f7fb0
 };
 void UpdateScreen(AdvMapView& v, const AdvMapWorld& w, uint32_t& timer, const TickHost& host);
 

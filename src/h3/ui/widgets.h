@@ -3,7 +3,7 @@
 // GOG addresses).
 //   border 0x44ff10 (main 0x44ff60), coloredBorderFrame 0x450130 (draw 0x4501e0, main 0x450240), bitmapBorder - a PCX
 //   picture - 0x4502d0 (draw 0x450450, setImage 0x4504c0, setPlayerPaletteColors 0x450520, main 0x450550),
-//   bitmapBorder16 - a 16-bit picture - 0x450690 (draw 0x4507b0, main 0x450860);
+//   bitmapBorder16 - a 16-bit picture - 0x450690 (draw 0x4507b0, main);
 //   textWidget 0x5bc280 (main 0x5bc440, draw 0x5bc5f0), bitmapBackedTextWidget 0x5bc760 (draw 0x5bc7f0);
 //   iconWidget - a DEF frame - 0x4ea720 (main 0x4ea810, draw 0x4eab40, setIconFrame 0x4eaff0, setSprite 0x4eb030,
 //   nextRandomFrame 0x4eb060, nextRandomSiegeEngineFrame 0x4eb250);
@@ -28,6 +28,9 @@
 
 namespace h3::ui {
 
+// The last argument of the constructors: a bitmapBorder's, a textWidget's, a button's kind.
+inline constexpr int kPictureBorder = 0x800, kTextKind = 8, kButtonStyle = 2;
+
 // font::TColor values the widgets use.
 enum TextColor : int { kColorPrimary = 1, kColorPrimaryDim = 3 };
 
@@ -37,6 +40,7 @@ void SetPlayerPaletteColors(res::Palette888& pal, const res::Palette888& players
 
 class Border : public Widget {
 public:
+    // border::border GOG 0x44ff10
     Border(Ui& ui, int x, int y, int w, int h, int id, int style) : Widget(ui, x, y, w, h, id, style) {}
     int Main(Message& msg) override;
     virtual bool HandleClick(bool down, bool right) { (void)down, (void)right; return false; }
@@ -44,8 +48,12 @@ public:
 
 class ColoredBorderFrame : public Border {
 public:
+    // coloredBorderFrame::coloredBorderFrame GOG 0x450130
     ColoredBorderFrame(Ui& ui, int x, int y, int w, int h, int id, int color, int style)
-        : Border(ui, x, y, w, h, id, style), color(color) {}
+        : Border(ui, x, y, w, h, id, style), color(color) {
+        // Inlined here: widget::initialize GOG 0x5fe480 (the original default-constructs the border, then sets the
+        // position, size, id and style: what the Border -> Widget base initializers do).
+    }
     int Main(Message& msg) override;
     void Draw() const override;
     int color = 0;
@@ -96,6 +104,9 @@ public:
 
 protected:
     void DrawText(const char* s, int x, int y, int w, int h, int color, uint32_t justify, int cursor) const;
+
+private:
+    bool HdOpensAddress(const Message& msg) const;
 };
 
 class BitmapBackedTextWidget : public TextWidget {
@@ -115,8 +126,8 @@ public:
     ~IconWidget() override;
     int Main(Message& msg) override;
     void Draw() const override;
-    int RealWidth() const override { return static_cast<int>(sprite->width); }
-    int RealHeight() const override { return static_cast<int>(sprite->height); }
+    int RealWidth() const override { return static_cast<int>(Shown()->width); }
+    int RealHeight() const override { return static_cast<int>(Shown()->height); }
     virtual bool HandleClick(bool down, bool right) { (void)down, (void)right; return false; }
     void SetIconFrame(int f);
     void SetIconSequence(int s) {
@@ -130,6 +141,11 @@ public:
     void NextRandomSiegeEngineFrame(Random& rng);
 
     res::Def* sprite = nullptr;
+    // HD.UI.Ext.SpellScroll writes its own DEF into the widget's sprite field (+0x30) for a scroll's picture and puts
+    // artifact.def back before the next update; the widget keeps its own (released at the end) and draws this one
+    // while it is set. Not owned.
+    const res::Def* hdSprite = nullptr;
+    const res::Def* Shown() const { return hdSprite ? hdSprite : sprite; }
     int frame = 0;
     int seqId = 0;
     bool flipped = false;
@@ -154,6 +170,7 @@ public:
     int Deselect(Message& msg);
     void SetPalette(const char* name);
     void SetPlayerColors(int player);
+    // button::setHotkey GOG 0x4e1370 (the hotkey vector's push_back).
     void SetHotkey(int code) { hotKeys.push_back(code); }
 
     res::Def* icon = nullptr;
@@ -178,6 +195,7 @@ public:
 
 class FuncButton : public Button {
 public:
+    // type_func_button::type_func_button GOG 0x456d30
     FuncButton(Ui& ui, int x, int y, int w, int h, int id, const char* image, DialogHandler handler, int normal,
                int selected)
         : Button(ui, x, y, w, h, id, image, normal, selected, false, 0, 2), handler(handler) {}
@@ -204,6 +222,9 @@ public:
     virtual void OnValueChanged() {}
     int Select(Message& msg, bool dragging);
     int Deselect(Message& msg);
+    // HD's wheel (HD_SOD 0x01023270 on the vftable's main): the pointer level with the bar - in its height, or in its
+    // width when it lies - moves it by the notches.
+    void Wheel(const Message& msg);
     void KeyAccel(int f1, int f2, int f3, int f4, int key);
 
     res::Def* sprite = nullptr;
@@ -241,7 +262,7 @@ public:
 };
 
 // type_text_scroller (0x5c; GOG constructor 0x5b9fb0, open 0x5ba2e0, destructor 0x5ba3b0, main 0x5ba4c0, refresh
-// 0x5ba600, setText 0x5ba6e0): a column of text widgets, one per visible line, and a slider at the right edge when
+// 0x5ba600, setText): a column of text widgets, one per visible line, and a slider at the right edge when
 // the text needs more lines. It draws nothing itself; its first draw keeps the screen under it for the redraws.
 class TextScroller : public Widget {
 public:
@@ -269,6 +290,7 @@ public:
     int Main(Message& msg) override;
     void Draw() const override;
     void OnSetFocus() override { SetFocus(true); }
+    // textEntryWidget::onKillFocus GOG 0x5bba60
     void OnKillFocus() override { SetFocus(false); }
     void SetText(const char* t) override;
     virtual void SetFocus(bool state);
@@ -294,6 +316,21 @@ public:
 
 private:
     void SaveBackground() const;
+    // HD.UI.Ext.TextEditBox bit 2 (the HiHook on textEntryWidget::main). True: the message is taken (result).
+    bool HdMain(Message& msg, int& result);
+    void HdPaste();
+    void HdCopy();
+    void HdDeleteWord();
+    void HdWordLeft();
+    void HdWordRight();
+    void HdCaretAt(int mouseX);
+    void HdRedraw();
 };
+
+// wzx_HW's HiHook on textEntryWidget::main (0x5bb500, handler 0x10004cf0; Options::Hd::plus): a key of the numeric pad
+// becomes the digit's own key, so that a field takes it. It asks Windows for the pad's digit key: a press while that key is
+// held, and every release while it is not - so the release of an arrow (the same scan code) turns into a digit's too, and
+// a window with a text field (the town with HD's chat line) never sees an arrow released. As the mod does it.
+void HdNumpadDigit(Message& msg, UiHost& host);
 
 }  // namespace h3::ui

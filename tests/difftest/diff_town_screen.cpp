@@ -6,20 +6,29 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "difftest/chat_lines.h"
 #include "difftest/blank_text.h"
+#include "difftest/cache_guard.h"
 #include "difftest/h3m_objects_stand.h"
 #include "difftest/h3m_stand.h"
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
 #include "difftest/throw_catch.h"
+#include "difftest/town_stand.h"
+#include "difftest/rng_trace.h"
+#include "app/control/image_file.h"
+#include "h3/map/game_memory.h"
 #include "h3/game/town_data.h"
 #include "h3/ui/screens/blacksmith.h"
 #include "h3/ui/screens/thieves_guild.h"
+#include "h3/ui/screens/town_exchange.h"
 #include "h3/ui/screens/town_screen.h"
 #include "test.h"
 
@@ -72,7 +81,7 @@ int RandomPlayers(std::mt19937& r, scrstand::Screens& s, int goldLow, int goldHi
     return local;
 }
 
-constexpr uint32_t kDoBlacksmith = 0x5d1d30, kDoShipyard = 0x5d2720, kBlacksmithArtifactsVa = 0x6aa9f8;
+constexpr uistand::GogAddr kDoBlacksmith = 0x5d1d30, kDoShipyard = 0x5d2720, kBlacksmithArtifactsVa = 0x6aa9f8;
 constexpr int kWarMachineSlot[3] = {13, 15, 14};  // ballista (4), first aid tent (6), ammo cart (5): the body slots
 
 }  // namespace
@@ -146,7 +155,7 @@ TEST(Diff_TownBlacksmith) {
         uistand::g_clock = clock0;
         ref::CallFast<void>(kDoBlacksmith, hero, int(town.type));
         uistand::g_clock = clock0;
-        RunBlacksmith(s.world, hero, town.type, &art);
+        s.AfterRefusal([&] { RunBlacksmith(s.world, hero, town.type, &art); });
 
         std::string d = s.Compare();
         if (d.empty()) d = s.CompareHeroes();
@@ -247,7 +256,7 @@ TEST(Diff_TownShipyard) {
 
 namespace {
 namespace tg {  // GOG addresses
-constexpr uint32_t kCtor = 0x5c8190, kDtor = 0x5c9690;
+constexpr uistand::GogAddr kCtor = 0x5c8190, kDtor = 0x5c9690;
 constexpr uint32_t kPlayerCount = 0x1f634, kIsDead = 0x1f636, kObelisks = 0x4e3e9;
 }  // namespace tg
 
@@ -283,7 +292,8 @@ TEST(Diff_TownThievesGuild) {
     if (!orig) SKIP("no constructor bytes");
     uistand::BytePatch realCtor(tg::kCtor, std::vector<uint8_t>(orig, orig + 5));  // undo the stand's fake
     std::mt19937 r(7373);
-    int bad = 0, cases = 0, refused = 0, views = 0, heroesShown = 0, creaturesShown = 0, allNine = 0;
+    int bad = 0, cases = 0, refused = 0, views = 0, heroesShown = 0, creaturesShown = 0, allNine = 0, wild = 0;
+    int idProbes = 0, idRefused = 0, idFaults = 0;
     std::map<int, int> refusedAt;
     const int n = test::Cases(160);
     for (int c = 0; c < n && bad < 8; ++c) {
@@ -341,6 +351,33 @@ TEST(Diff_TownThievesGuild) {
                 ++pl.townCount;
             }
         }
+        // BT-Q7-8: a hacked army slot type outside the table (a save can carry any int32): the original reads
+        // akCreatureTypeTraits[type] unchecked - static exe rows (-8..-1 and past 150) count in the strength ranks
+        // and the best creature; ours reads them through game::CreatureRowI32, refusing only unknown memory.
+        // The best creature (4+ guilds) of a type outside the table draws TwCrPort.def frame type+2 from heap memory
+        // in the image (a fault there): wild types other than -2 (AI value 0, never the best) keep the guilds below 4.
+        bool lowGuilds = false;
+        if (r() % 4 == 0) {
+            static const int32_t kWild[] = {-2, -3, -5, -8, 150, 151, 153, 160, 300, 555, -300};
+            const int32_t type = kWild[r() % (sizeof kWild / sizeof kWild[0])];
+            lowGuilds = type != -2;
+            std::vector<int> heroes;
+            for (int p = 0; p < 8; ++p)
+                for (int k = 0; k < g.players[size_t(p)].heroCount; ++k) heroes.push_back(g.players[size_t(p)].heroes[size_t(k)]);
+            if (!heroes.empty() && r() % 2) {
+                h3::game::HeroState& h = g.heroes[size_t(heroes[r() % heroes.size()])];
+                const int slot = int(r() % 7);
+                h.armyTypes[slot] = type;
+                h.armyCounts[slot] = int32_t(1 + r() % 50);
+                ++wild;
+            } else if (!g.towns.empty()) {
+                h3::game::TownState& t = g.towns[r() % g.towns.size()];
+                const int slot = int(r() % 7);
+                t.garrisonTypes[slot] = type;
+                t.garrisonCounts[slot] = int32_t(1 + r() % 50);
+                ++wild;
+            }
+        }
         s.SyncGame();
         uint8_t* game = s.refGame;
         game[tg::kPlayerCount] = g.playerCount;
@@ -350,8 +387,43 @@ TEST(Diff_TownThievesGuild) {
             scrstand::Put32(game + scrstand::g::kGamePlayers + scrstand::g::kPlayerSize * p + 0x34,
                             uint32_t(g.players[size_t(p)].aiType));
         s.Reset(uint32_t(r()));
-        const int guilds = r() % 3 == 0 ? -1 : int(r() % 7);
+        const int guilds = lowGuilds ? int(r() % 4) : r() % 3 == 0 ? -1 : int(r() % 7);
         allNine += guilds >= 5 || (guilds == -1 && NumThievesGuilds(s.world, local) >= 5);
+
+        // QR-F-12, a stream of its own (one case in six): every listed hero's record id (+0x1a) set past the heroes
+        // array (156..2^31-1, a hacked save). setupThievesGuild's getHero(id) then reads a record past the array: its
+        // portrait index is heap or unmapped (re/notes/q7-asm-qr.md). Ours must refuse without reading past
+        // game->heroes; the image runs under CallGuarded only where ours refused.
+        static std::mt19937 idStream(0x5de0f9);
+        if (idStream() % 6 == 0) {
+            const int probeGuilds = int(1 + idStream() % 6);  // the best heroes are listed from one guild on
+            const int32_t probeId = idStream() % 2 ? int32_t(156 + idStream() % 100) : int32_t(idStream() >> 1);
+            std::vector<std::pair<int, int32_t>> saved;
+            for (int p = 0; p < 8; ++p)
+                for (int k = 0; k < g.players[size_t(p)].heroCount; ++k) {
+                    const int hi = g.players[size_t(p)].heroes[size_t(k)];
+                    saved.push_back({hi, g.heroes[size_t(hi)].id});
+                    g.heroes[size_t(hi)].id = probeId;
+                    scrstand::Put32(s.RefHero(hi) + 0x1a, uint32_t(probeId));
+                }
+            s.world.refused = s.world.crashed = false;
+            { ThievesGuildWindow mine(s.world, probeGuilds); }
+            const bool myRefused = s.world.refused;
+            if (myRefused && !saved.empty()) {
+                std::vector<uint8_t> pwin(0x100, 0);
+                const uint32_t fault = throwcatch::CallGuarded(
+                    [&] { ref::CallThis<void*>(tg::kCtor, static_cast<void*>(pwin.data()), probeGuilds); });
+                idFaults += fault != 0;
+                ++idRefused;
+            }
+            for (const auto& [hi, id] : saved) {
+                g.heroes[size_t(hi)].id = id;
+                scrstand::Put32(s.RefHero(hi) + 0x1a, uint32_t(id));
+            }
+            s.world.refused = s.world.crashed = false;
+            idProbes += !saved.empty();
+            continue;
+        }
 
         std::vector<Rect> targets;
         for (int k = 0; k < 8; ++k) {
@@ -396,9 +468,137 @@ TEST(Diff_TownThievesGuild) {
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": " + d);
     }
     for (const auto& [line, k] : refusedAt) std::printf("  refused at line %d: %d\n", line, k);
+    std::printf("  %d with a hacked army type\n", wild);
     std::printf("  %d guilds (%d not reproduced, %d with all nine rows), %d heroes and %d creatures shown, %d views\n",
                 cases, refused, allNine, heroesShown, creaturesShown, views);
+    std::printf("  QR-F-12: %d hero-id probes, %d refused by ours (%d of them faulted in the image)\n", idProbes,
+                idRefused, idFaults);
     CHECK(heroesShown > 0 && creaturesShown > 0 && allNine > 0);
+    CHECK_EQ(idRefused, idProbes);
+    CHECK_EQ(bad, 0);
+}
+
+// OORR-Q7-5: getCategoryStats with m_numPlayers 9 or 10 (a save's raw byte): "players" 8 and 9 are the bytes after
+// m_players[7] (player 8: m_towns' vector, then hero 0; player 9: hero 0), their m_playerDisabled bytes the date's
+// day word. Random thieves'-guild games as above with hero 0's bytes under player 9's hero and town lists made valid
+// lists (or hacked counts); every category 0..8 of ours (PlayerCategoryStat per player) against the image's
+// getCategoryStats over 9 or 10 players. The image runs only where ours reproduces every player (a refusal of ours is
+// an id the original turns into NULL or an unknown byte).
+TEST(Diff_CategoryStatsTenPlayers) {
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    constexpr ref::Addr kCategoryStats = {0x5df270, 0x5df650};  // fastcall getCategoryStats(cat, i32* values, i8* order)
+    constexpr uint32_t kSetupHandicap = 0x1f6a0 + 8;
+    // Player 9's record on hero 0 (game +0x21778 - +0x21620): +0x01 count, +0x08 ids, +0x3e town count, +0x40 towns.
+    constexpr size_t kP9 = 0x21778 - 0x21620;
+    std::mt19937 r(5150);
+    int bad = 0, compared = 0, refused = 0, alive8 = 0, alive9 = 0, listed9 = 0;
+    const int n = test::Cases(240);
+    for (int c = 0; c < n && bad < 8; ++c) {
+        h3::map::NewMapGame& g = s.game;
+        RandomPlayers(r, s, 0, 30000);
+        for (auto& p : g.players) {
+            for (auto& v : p.resources) v = int32_t(r() % 40);
+            p.resources[6] = int32_t(r() % 50000);
+            p.human = uint8_t(r() % 3 == 0);
+            p.heroCount = 0;
+            p.heroes.fill(-1);
+        }
+        g.isDead = {};
+        for (int p = 0; p < 8; ++p) g.isDead[size_t(p)] = uint8_t(r() % 4 == 0);
+        for (auto& o : g.visits.obelisks) o = uint8_t(r() % 3 == 0 ? r() : 0);
+        for (size_t i = 0; i < g.heroes.size(); ++i) {
+            g.heroes[i] = h3::game::HeroState();
+            g.heroes[i].id = int(i);
+        }
+        int nextHero = 1 + int(r() % 20);
+        for (int p = 0; p < 8; ++p) {
+            if (g.isDead[size_t(p)]) continue;
+            const int count = int(r() % 4);
+            for (int k = 0; k < count && nextHero < h3::game::kHeroCount; ++k) {
+                RandomHero(r, s, nextHero, p);
+                g.players[size_t(p)].heroes[size_t(k)] = nextHero;
+                g.players[size_t(p)].heroCount = int8_t(k + 1);
+                nextHero += 1 + int(r() % 3);
+            }
+        }
+        g.towns.clear();
+        for (int t = 0, towns = int(r() % 8); t < towns; ++t) {
+            h3::game::TownState town;
+            town.type = uint8_t(r() % 9);
+            town.number = uint8_t(t);
+            town.owner = int8_t(r() % 4 == 0 ? -1 : r() % 9 == 0 ? 9 : int(r() % 8));
+            if (r() % 2) town.built |= h3::game::BuildingBit(5);
+            town.builtIncluded |= town.built;
+            for (int k = 0; k < 7; ++k) {
+                town.garrisonTypes[k] = r() % 3 ? -1 : scrstand::RealCreature(s.port, int(r() % 145));
+                town.garrisonCounts[k] = town.garrisonTypes[k] == -1 ? 0 : int32_t(1 + r() % 100);
+            }
+            g.towns.push_back(town);
+        }
+        // Hero 0's bytes under player 9's lists: up to 3 heroes and 2 towns of the game, or a hacked count.
+        RandomHero(r, s, 0, -1);
+        std::array<uint8_t, h3::game::kHeroStateSize> b{};
+        h3::game::HeroToBytes(g.heroes[0], b.data());
+        const int heroes9 = r() % 6 == 0 ? int(int8_t(r())) : int(r() % 4);
+        b[kP9 + 1] = uint8_t(heroes9);
+        for (int k = 0; k < 4; ++k) {
+            const uint32_t id = uint32_t(1 + r() % (h3::game::kHeroCount - 1));
+            std::memcpy(b.data() + kP9 + 8 + 4 * k, &id, 4);
+        }
+        b[kP9 + 0x3e] = uint8_t(g.towns.empty() ? 0 : r() % 3);
+        for (int k = 0; k < 2; ++k) b[kP9 + 0x40 + k] = uint8_t(g.towns.empty() ? 0 : r() % g.towns.size());
+        h3::game::HeroFromBytes(b.data(), g.heroes[0]);
+        std::array<uint8_t, h3::game::kHeroStateSize> back{};
+        h3::game::HeroToBytes(g.heroes[0], back.data());
+        if (std::memcmp(back.data() + kP9, b.data() + kP9, 0x60) != 0) {
+            test::Fail(__FILE__, __LINE__, "hero 0's bytes under player 9 do not round-trip");
+            break;
+        }
+        // The day word: its low byte disables player 8, the high byte player 9.
+        static const uint16_t kDays[] = {0, 0x100, 3, 0x103, 5};
+        g.date.day = kDays[r() % 5];
+        const int count = 9 + int(r() % 2);
+        g.playerCount = uint8_t(count);
+        s.SyncGame();
+        uint8_t* game = s.refGame;
+        game[tg::kPlayerCount] = uint8_t(count);
+        std::memcpy(game + tg::kIsDead, g.isDead.data(), 8);
+        std::memcpy(game + tg::kObelisks, g.visits.obelisks.data(), 48);
+        h3::map::GameMemory m(g);
+        for (int p = 8; p < 10; ++p) game[kSetupHandicap + p] = m.U8(int64_t(kSetupHandicap) + p).value_or(0);
+        alive8 += (g.date.day & 0xff) == 0;
+        alive9 += count == 10 && (g.date.day >> 8) == 0;
+        listed9 += count == 10 && (g.date.day >> 8) == 0 && heroes9 > 0;
+        for (int category = 0; category <= 8; ++category) {
+            std::array<int32_t, 10> ours{};
+            bool ok = true;
+            for (int p = 0; p < count && ok; ++p) {
+                const std::optional<int32_t> v = h3::ui::screens::PlayerCategoryStat(s.world, category, p);
+                if (!v) ok = false;
+                else ours[size_t(p)] = *v;
+            }
+            if (!ok) {
+                ++refused;
+                continue;
+            }
+            int32_t values[10] = {};
+            int8_t order[10] = {};
+            ref::CallFast<void>(kCategoryStats, category, static_cast<void*>(values), static_cast<void*>(order));
+            ++compared;
+            for (int p = 0; p < count; ++p)
+                if (values[p] != ours[size_t(p)] || order[p] != p) {
+                    if (bad++ < 8)
+                        test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " category " + std::to_string(category) +
+                                                           " player " + std::to_string(p) + ": " + std::to_string(values[p]) +
+                                                           " / " + std::to_string(ours[size_t(p)]));
+                    break;
+                }
+        }
+    }
+    std::printf("  %d category runs compared, %d not reproduced; player 8 alive %d, player 9 alive %d (%d with heroes)\n",
+                compared, refused, alive8, alive9, listed9);
+    CHECK(compared > 0 && alive9 > 0 && listed9 > 0);
     CHECK_EQ(bad, 0);
 }
 
@@ -428,22 +628,22 @@ void HeroArmy(std::mt19937& r, h3::game::HeroState& h, const scrstand::PortData&
     }
 }
 bool SameRng(h3::Random& rng) {
-    const int theirs = ref::CallCdecl<int>(ref::GogOf(0x61842c));
-    return theirs == rng.Next();
+    return rngtrace::SameRng(ref::Addr{0x61842c, 0}, rng);
 }
 }  // namespace
 
 namespace {
 namespace ts {  // GOG addresses
-constexpr uint32_t kManagerCtor = 0x5c3310, kDoDialog = 0x4b0a10, kAddManager = 0x4b0b20, kExecutive = 0x699500;
-constexpr uint32_t kStartMouseThread = 0x577790, kStopMouseThread = 0x577810, kServiceSounds = 0x59a7d0,
+constexpr uistand::GogAddr kManagerCtor = 0x5c3310, kDoDialog = 0x4b0a10, kAddManager = 0x4b0b20, kExecutive = 0x699500;
+constexpr uistand::GogAddr kStartMouseThread = 0x577790, kStopMouseThread = 0x577810, kServiceSounds = 0x59a7d0,
                    kStartMp3 = 0x59acb0, kLoadPlaySample = 0x59a470, kWaitEndSample = 0x59a4c0,
                    kQuickViewRecruit = 0x551750, kTownOutlines = 0x698784, kPendingBuild = 0x67832c, kBlacksmithArtifacts = 0x6aa9f8;
 constexpr uint32_t kCells = 0x1fc40, kMapSize = 0x1fc44;
-constexpr uint32_t kStablesBonusEng = 0x698ae4;
+constexpr ref::Addr kStablesBonus = {0x698ae4, 0};
+constexpr uistand::GogAddr kInCampaign = 0x69774c;
 constexpr int kMapEdge = 36;
 // The market's globals (doMarket's windows) and the game's merchant artifacts and dead players.
-constexpr uint32_t kDoMarket = 0x5ea130, kMkWindow = 0x6aaaa4, kMkSource = 0x6aaac4, kMkCount = 0x6aaa98, kMkHero = 0x6aaa78,
+constexpr uistand::GogAddr kDoMarket = 0x5ea130, kMkWindow = 0x6aaaa4, kMkSource = 0x6aaac4, kMkCount = 0x6aaa98, kMkHero = 0x6aaa78,
                    kMkArtifacts = 0x6aaa74, kMkBackpackStart = 0x6aaa70, kMkSelected = 0x6aaa90, kMkLeft = 0x6aaacc,
                    kMkLeftDenominated = 0x6aaaac, kMkRatioInverted = 0x6aaa80, kMkGiveQuantity = 0x6aaac0,
                    kMkMaxTradeUnits = 0x6aaa94, kMkRightAmount = 0x6aaab0;
@@ -461,7 +661,7 @@ int __fastcall TracedManagerMain(void* self, void*, uistand::RefMessage* msg) {
     }
     std::printf("    ref main %x %x %x %x (%d)\n", msg->id, msg->codeX, msg->codeY, msg->qualifier, remap);
     std::fflush(stdout);
-    return ref::CallThis<int>(0x5d3240, self, static_cast<void*>(msg));
+    return ref::CallThis<int>(uistand::ImageAddress(0x5d3240), self, static_cast<void*>(msg));
 }
 
 void DumpStuck() {
@@ -478,7 +678,7 @@ void DumpStuck() {
     std::printf("    [stuck] town window %p:", static_cast<const void*>(win));
     for (int k = 0; k < 0x50; k += 4) std::printf(" %08x", h3mtest::U32At(win + k));
     std::printf("\n");
-    void* exit = ref::CallThis<void*>(0x5feff0, const_cast<uint8_t*>(win), 0x7800);
+    void* exit = ref::CallThis<void*>(uistand::ImageAddress(0x5feff0), const_cast<uint8_t*>(win), 0x7800);
     const uint8_t* b = static_cast<const uint8_t*>(exit);
     std::printf("    [stuck] exit button %p:", exit);
     for (int k = 0; b && k < 0x30; k += 4) std::printf(" %08x", h3mtest::U32At(b + k));
@@ -488,6 +688,19 @@ void DumpStuck() {
 
 void RecordRef(const std::string& c) {
     if (scrstand::Screens* s = scrstand::Current()) s->refCalls.push_back(c);
+}
+// TH-F4/F5: the image's pollSound, serviceSounds, g_turnDuration.pause / resume and playImmEffect, in order.
+std::vector<std::string> g_refEffects, g_myEffects;
+void __cdecl RefPollSound() { g_refEffects.push_back("poll"); }
+void __fastcall RefServiceSounds(void*, void*) { g_refEffects.push_back("service"); }
+void __fastcall RefTurnPause(void*, void*) { g_refEffects.push_back("turn pause"); }
+void __fastcall RefTurnResume(void*, void*) { g_refEffects.push_back("turn resume"); }
+void __fastcall RefKbChangeMenu(uint32_t) {  // TH-T6: the menu change with the blits so far (UiStandHost's record)
+    if (uistand::Stand* st = uistand::Current()) g_refEffects.push_back("menu " + std::to_string(st->refBlits.size()));
+}
+uint8_t __fastcall RefImmEffect(const char* name, int) {
+    g_refEffects.push_back(std::string("imm ") + (name ? name : ""));
+    return 0;
 }
 void __cdecl FakeStartMouseThread() { uistand::Current()->refPointers.push_back(1 | (1 << 16)); }
 void __cdecl FakeStopMouseThread() { uistand::Current()->refPointers.push_back(0 | (1 << 16)); }
@@ -530,8 +743,8 @@ void __fastcall FakeSkeletonModal(const uint8_t* self, void*, int) {
     RecordRef("transformer " + std::to_string(RefHeroIndexOf(reinterpret_cast<const uint8_t*>(uintptr_t(h3mtest::U32At(self + 0xac))))) +
               " " + std::to_string(RefViewedTown()));
 }
-// TTownGateWindow::addTown in doTownGate (the towns offered) and its doModal: cancelled (the move is the adventure
-// game's: Diff_E2E's human turns); the list recorded with the call.
+// TTownGateWindow::addTown in doTownGate (the towns offered) and its doModal: cancelled, or a town taken (g_gatePick;
+// the move's adventure-game parts are stand-ins, Diff_E2E's human turns run them); the list recorded with the call.
 std::vector<int> g_gateTowns;
 void __fastcall FakeGateAddTown(void*, void*, int town) { g_gateTowns.push_back(town); }
 // handleHallClick's checkEndGame(0) (its tail jump, GOG 0x5d31e0): recorded, the game not ended (as ours).
@@ -540,13 +753,37 @@ void __fastcall FakeHallCheckEndGame(int) { ++g_hallCheckEndGame; }
 // town::buildBuilding's game::convertObject(the town's cell) (GOG 0x5bf0b8: a new fort or capitol changes the town on
 // the map; the stand has no map objects): recorded with the viewed town, as ours' stand-in (TownBuyContext::convertObject).
 void __fastcall FakeConvertObject(void*, void*, void*) { RecordRef("convertObject " + std::to_string(RefViewedTown())); }
+// L1-06: the choice (as TestHost::gatePick): -1 cancels, otherwise the offered town at g_gatePick % count.
+int g_gatePick = -1;
 void __fastcall FakeGateModal(void*, void*) {
     std::string c = "townGate " + std::to_string(RefViewedTown());
     for (const int id : g_gateTowns) c += " " + std::to_string(id);
+    const int32_t ret = g_gatePick < 0 || g_gateTowns.empty() ? -1 : g_gateTowns[size_t(g_gatePick) % g_gateTowns.size()];
     g_gateTowns.clear();
     RecordRef(c);
-    const int32_t cancel = -1;
-    std::memcpy(scrstand::Current()->st.refWm + 0x38, &cancel, 4);
+    std::memcpy(scrstand::Current()->st.refWm + 0x38, &ret, 4);
+}
+// L1-06: doTownGate's moveHero (GOG 0x5d8626 advManager::teleportTo(hero, point, 0, 0, 0, 0), 0x5d862e the new town's
+// giveSpells(0)) is the adventure game's: stand-ins on both sides (TestHost::TownGate). The visitor recorded and put
+// on the new town's entrance (m_townToView already set) as its visitor; giveSpells recorded.
+void __fastcall FakeGateTeleport(void*, void*, uint8_t* hero, uint32_t point, int, int, int, int) {
+    scrstand::Screens* s = scrstand::Current();
+    const int id = RefHeroIndexOf(hero), to = RefViewedTown();
+    const int x = int(point & 0x3ff), y = int((point >> 16) & 0x3ff), z = int((point >> 26) & 0xf);
+    RecordRef("teleport " + std::to_string(id) + " " + std::to_string(x) + " " + std::to_string(y) + " " +
+              std::to_string(z));
+    g_refEffects.push_back("gate moved");
+    const int16_t xyz[3] = {int16_t(x), int16_t(y), int16_t(z)};
+    std::memcpy(hero, xyz, 6);
+    const uint32_t mixed = (h3mtest::U32At(hero + 7) & ~0x3c0f03ffu) | (point & 0x3c0f03ffu);
+    std::memcpy(hero + 7, &mixed, 4);
+    const int32_t none = -1;
+    for (size_t ti = 0; ti < s->game.towns.size(); ++ti)
+        if (h3mtest::I32At(s->RefTown(int(ti)) + 0x10) == id && int(ti) != to) std::memcpy(s->RefTown(int(ti)) + 0x10, &none, 4);
+    std::memcpy(s->RefTown(to) + 0x10, &id, 4);
+}
+void __fastcall FakeGateGiveSpells(const uint8_t* town, void*, int) {
+    RecordRef("giveSpells " + std::to_string(scrstand::Current()->RefTownIndexOf(town)));
 }
 
 // A VC6 std::string (allocator byte, _Ptr, _Len, _Res) over a buffer whose byte before the text is the reference count.
@@ -657,6 +894,57 @@ void AdoptFreshBoatRecords(scrstand::Screens& s, h3::map::NewMapGame& g) {
     }
 }
 
+// The town screen's surroundings on the image's side, for this file's test and hd_diff_exchange.cpp's.
+namespace townstand {
+void PatchHost(scrstand::Screens& s, std::vector<uint8_t>& exec, std::vector<uint8_t>& adv) {
+    uistand::Stand& st = s.st;
+    st.SetGlobal(ts::kExecutive, uint32_t(uintptr_t(exec.data())));
+    st.SetGlobal(uistand::g::kAdvManager, uint32_t(uintptr_t(adv.data())));
+    st.SetGlobal(ts::kTownOutlines, 1);
+    for (int k = 0; k < 9; ++k) {
+        st.SetGlobal(ts::kBlacksmithArtifacts + 8 * k, uint32_t(kBlacksmithArtifacts[size_t(k)]));
+        st.SetGlobal(ts::kBlacksmithArtifacts + 8 * k + 4, uint32_t(-1));
+    }
+    st.SetGlobal(ts::kPendingBuild, uint32_t(-1));
+    st.Patch(ts::kStartMouseThread, uistand::Jump(ts::kStartMouseThread, reinterpret_cast<const void*>(&FakeStartMouseThread)));
+    st.Patch(ts::kStopMouseThread, uistand::Jump(ts::kStopMouseThread, reinterpret_cast<const void*>(&FakeStopMouseThread)));
+    st.Patch(ts::kServiceSounds, uistand::Jump(ts::kServiceSounds, reinterpret_cast<const void*>(&RefServiceSounds)));
+    st.Patch(uistand::g::kPollSound, uistand::Jump(uistand::g::kPollSound, reinterpret_cast<const void*>(&RefPollSound)));
+    st.Patch(uistand::ImageAddress(0x557dd0), uistand::Jump(uistand::ImageAddress(0x557dd0), reinterpret_cast<const void*>(&RefTurnPause)));    // CTurnDuration::pause
+    st.Patch(uistand::ImageAddress(0x557df0), uistand::Jump(uistand::ImageAddress(0x557df0), reinterpret_cast<const void*>(&RefTurnResume)));   // CTurnDuration::resume
+    st.Patch(uistand::ImageAddress(0x4b69f0), uistand::Jump(uistand::ImageAddress(0x4b69f0), reinterpret_cast<const void*>(&RefImmEffect)));    // playImmEffect
+    st.Patch(uistand::ImageAddress(0x4f8180), uistand::Jump(uistand::ImageAddress(0x4f8180), reinterpret_cast<const void*>(&RefKbChangeMenu)));  // kbChangeMenu
+    st.Patch(ts::kStartMp3, uistand::Jump(ts::kStartMp3, reinterpret_cast<const void*>(&FakeStartMp3)));
+    st.Patch(ts::kLoadPlaySample, uistand::Jump(ts::kLoadPlaySample, reinterpret_cast<const void*>(&FakeLoadPlaySample)));
+    st.Patch(ts::kWaitEndSample, {0xC2, 0x08, 0x00});
+    st.Patch(ts::kQuickViewRecruit, uistand::Jump(ts::kQuickViewRecruit, reinterpret_cast<const void*>(&FakeQuickViewRecruit)));
+    for (uint32_t a : {ts::kMkWindow, ts::kMkSource, ts::kMkCount, ts::kMkHero, ts::kMkArtifacts, ts::kMkBackpackStart,
+                       ts::kMkSelected, ts::kMkLeft, ts::kMkLeftDenominated, ts::kMkRatioInverted, ts::kMkGiveQuantity,
+                       ts::kMkMaxTradeUnits, ts::kMkRightAmount})
+        st.SetGlobal(a, uistand::At<uint32_t>(a));
+    // The windows townmgr.cpp and tradpost.cpp build (the blacksmith's, the tavern's, the markets'): their last
+    // hovered widget is left unset by the constructors (the heap's old bytes; the ports start at -1).
+    s.FillNewFrom(uistand::ImageAddress(0x5c2ea0), ts::kDoMarket + 0x49c);
+    st.Patch(uistand::ImageAddress(0x5d2f39), CallTo(uistand::ImageAddress(0x5d2f39), reinterpret_cast<const void*>(&FakeUniversityModal)));
+    st.Patch(uistand::ImageAddress(0x5d3020), CallTo(uistand::ImageAddress(0x5d3020), reinterpret_cast<const void*>(&FakeSkeletonModal)));
+    st.Patch(uistand::ImageAddress(0x5d8573), CallTo(uistand::ImageAddress(0x5d8573), reinterpret_cast<const void*>(&FakeGateModal)));
+    st.Patch(uistand::ImageAddress(0x5d855a), CallTo(uistand::ImageAddress(0x5d855a), reinterpret_cast<const void*>(&FakeGateAddTown)));
+    st.Patch(uistand::ImageAddress(0x5d8626), CallTo(uistand::ImageAddress(0x5d8626), reinterpret_cast<const void*>(&FakeGateTeleport)));
+    st.Patch(uistand::ImageAddress(0x5d862e), CallTo(uistand::ImageAddress(0x5d862e), reinterpret_cast<const void*>(&FakeGateGiveSpells)));
+    // L1-06: the dialogs' order against the screen's updates (the Castle Gate's special effect after the fade).
+    s.refEffects = &g_refEffects;
+    s.host.dialogMarks = true;
+    st.Patch(uistand::ImageAddress(0x5d31e0), uistand::Jump(uistand::ImageAddress(0x5d31e0), reinterpret_cast<const void*>(&FakeHallCheckEndGame)));
+    st.Patch(uistand::ImageAddress(0x5bf0b8), CallTo(uistand::ImageAddress(0x5bf0b8), reinterpret_cast<const void*>(&FakeConvertObject)));
+}
+std::vector<std::string>& RefEffects() { return g_refEffects; }
+std::vector<std::string>& MyEffects() { return g_myEffects; }
+h3::game::TownState MadeTown(std::mt19937& r, const h3::game::TownConstants& tc) { return RandomTown(r, tc); }
+void PutTownName(uint8_t* town, const std::string& name, std::vector<std::vector<char>>& keep) {
+    PutVc6String(town + h3::game::kTownNameOffset, name, keep);
+}
+}  // namespace townstand
+
 // The town screen (townManager on executive::doDialog on both sides, TTownScreenWindow with the panorama, the strips and
 // the bottom panel): random towns of every type and the local player's other towns (the locators), buildings built or
 // not, garrisons, garrison and visiting heroes of the local player or others, the growth bonuses (castles, hordes,
@@ -670,35 +958,23 @@ TEST(Diff_TownScreen) {
     scrstand::Screens s;
     if (!s.Ok()) SKIP("GOG with game data only");
     uistand::Stand& st = s.st;
+    // The image keeps references the town screens never release (the faulted type-past-8 probes: 5 on iam015.def).
+    // The adventure window's town-list arrows stayed cached for later tests, and Diff_UiWidgets (a text button on
+    // iam015.def) and Diff_ComputerScreen (the town list's down arrow) drew the image's used copy against our fresh
+    // one. Only these keys go: releasing every leftover (2321 items) left the image's live objects pointing at freed
+    // ones (Diff_MapSacrificeWindow after this test drew other pixels).
+    cacheguard::Guard guard(st.cache, {"iam014", "iam015"});
     std::vector<uint8_t> exec(0x100, 0), adv(0x1000, 0);
-    st.SetGlobal(ts::kExecutive, uint32_t(uintptr_t(exec.data())));
-    st.SetGlobal(uistand::g::kAdvManager, uint32_t(uintptr_t(adv.data())));
-    st.SetGlobal(ts::kTownOutlines, 1);
-    for (int k = 0; k < 9; ++k) {
-        st.SetGlobal(ts::kBlacksmithArtifacts + 8 * k, uint32_t(kBlacksmithArtifacts[size_t(k)]));
-        st.SetGlobal(ts::kBlacksmithArtifacts + 8 * k + 4, uint32_t(-1));
-    }
-    st.SetGlobal(ts::kPendingBuild, uint32_t(-1));
-    st.Patch(ts::kStartMouseThread, uistand::Jump(ts::kStartMouseThread, reinterpret_cast<const void*>(&FakeStartMouseThread)));
-    st.Patch(ts::kStopMouseThread, uistand::Jump(ts::kStopMouseThread, reinterpret_cast<const void*>(&FakeStopMouseThread)));
-    st.Patch(ts::kServiceSounds, {0xC3});
-    st.Patch(ts::kStartMp3, uistand::Jump(ts::kStartMp3, reinterpret_cast<const void*>(&FakeStartMp3)));
-    st.Patch(ts::kLoadPlaySample, uistand::Jump(ts::kLoadPlaySample, reinterpret_cast<const void*>(&FakeLoadPlaySample)));
-    st.Patch(ts::kWaitEndSample, {0xC2, 0x08, 0x00});
-    st.Patch(ts::kQuickViewRecruit, uistand::Jump(ts::kQuickViewRecruit, reinterpret_cast<const void*>(&FakeQuickViewRecruit)));
-    for (uint32_t a : {ts::kMkWindow, ts::kMkSource, ts::kMkCount, ts::kMkHero, ts::kMkArtifacts, ts::kMkBackpackStart,
-                       ts::kMkSelected, ts::kMkLeft, ts::kMkLeftDenominated, ts::kMkRatioInverted, ts::kMkGiveQuantity,
-                       ts::kMkMaxTradeUnits, ts::kMkRightAmount})
-        st.SetGlobal(a, uistand::At<uint32_t>(a));
-    // The windows townmgr.cpp and tradpost.cpp build (the blacksmith's, the tavern's, the markets'): their last
-    // hovered widget is left unset by the constructors (the heap's old bytes; the ports start at -1).
-    s.FillNewFrom(0x5c2ea0, ts::kDoMarket + 0x49c);
-    st.Patch(0x5d2f39, CallTo(0x5d2f39, reinterpret_cast<const void*>(&FakeUniversityModal)));
-    st.Patch(0x5d3020, CallTo(0x5d3020, reinterpret_cast<const void*>(&FakeSkeletonModal)));
-    st.Patch(0x5d8573, CallTo(0x5d8573, reinterpret_cast<const void*>(&FakeGateModal)));
-    st.Patch(0x5d855a, CallTo(0x5d855a, reinterpret_cast<const void*>(&FakeGateAddTown)));
-    st.Patch(0x5d31e0, uistand::Jump(0x5d31e0, reinterpret_cast<const void*>(&FakeHallCheckEndGame)));
-    st.Patch(0x5bf0b8, CallTo(0x5bf0b8, reinterpret_cast<const void*>(&FakeConvertObject)));
+    townstand::PatchHost(s, exec, adv);
+    s.host.effects = &g_myEffects;
+    st.host.effects = &g_myEffects;
+    struct EffectsOff {
+        scrstand::Screens& s;
+        ~EffectsOff() {
+            s.host.effects = nullptr;
+            s.st.host.effects = nullptr;
+        }
+    } effectsOff{s};
     const uint8_t headerVictory = s.game.map.header.U8(0x30);
     const std::array<int32_t, 3> headerGrail{s.game.map.header.I32(0x48), s.game.map.header.I32(0x4c),
                                              s.game.map.header.I32(0x50)};
@@ -708,19 +984,34 @@ TEST(Diff_TownScreen) {
     h3::Random rng;
     st.ui.rng = &rng;
     int bad = 0, cases = 0, refused = 0, dialogs = 0, calls = 0, merged = 0, heroMoves = 0, changed = 0, windows = 0,
-        stackBits = 0, builds = 0, aimed = 0, markets = 0, crashes = 0, boatsBought = 0, docks = 0, gates = 0, gatesListed = 0,
+        stackBits = 0, builds = 0, aimed = 0, markets = 0, crashes = 0, boatsBought = 0, docks = 0, gates = 0, gatesListed = 0, gateMoves = 0, gateEffects = 0,
         yogs = 0, recruitClicks = 0, grails = 0, guild5 = 0, grailWins = 0, hallBuys = 0, capitols = 0;
+    // HD.TE's chat over the town (only in the runs with HD's town manager): its lines and its field's keys.
+    std::unique_ptr<chatstand::Lines> chat;
+    if (h3::mod::Current().hd.extTownMgr) chat = std::make_unique<chatstand::Lines>(s);
+    std::mt19937 chatStream(0xbfc70);
+    int minusTowns = 0, minusCrashed = 0, minusRefused = 0, minusCompared = 0;  // BT-Q8-4
     std::mt19937 capitolStream(0x5d6bf8);  // uitest19: Rampart's and Necropolis' capitol (its own stream)
-    int typeProbes = 0, typeFaults = 0, typeRefused = 0;  // uitest21
+    int typeProbes = 0, typeImageRuns = 0, typeFaults = 0, typeRefused = 0;  // uitest21
     int oorCases[2] = {};
     int blankCases = 0;  // oor-recheck: genrltxt.txt blanked
+    int effectPolls = 0, effectPops = 0, effectTimers = 0;  // TH-F4/F5
     std::map<int, int> refusedAt;
     const int n = test::Cases(320);
+    // TH-G11: after the blank-text cases, a grid of town screens: town type 0..8 x the built mask {nothing, every
+    // allowed building, 20 random allowed ones} (the shipyard, its boat and Dungeon's academy left out as above), the
+    // local player's first town viewed; the script hovers one point of every drawn building in turn, then rests on
+    // the last one for ten loop turns (the clock moves on with every read: the animation, the outline's cycle) and
+    // Escape closes the screen. 27 cases, 198 under H3_FULL; compared as the others (screens, host effects).
+    const int gridCases = test::Full() ? 198 : 27;
+    int gridRun = 0, gridHovers = 0;
     // oor-recheck: n / 4 blank-text cases after the n random ones (the random cases' draws stay as they were).
     // H3_TS_TRACE: each case's number on stderr before it runs (a crash of the one-process suite here took the
     // process down without the crash filter's report).
     static const bool trace = std::getenv("H3_TS_TRACE") != nullptr;
-    for (int c = 0; c < n + n / 4 && bad < 8; ++c) {
+    for (int c = 0; c < n + n / 4 + gridCases && bad < 8; ++c) {
+        const bool gridCase = c >= n + n / 4;
+        const int gc = c - (n + n / 4);
         if (trace) {
             std::fprintf(stderr, "[ts] case %d\n", c);
             std::fflush(stderr);
@@ -880,6 +1171,7 @@ TEST(Diff_TownScreen) {
         // (doTownGate's addTown over the other Infernos with the gate and no visitor). From a stream of its own.
         static std::mt19937 gateStream(5521);
         g_gateTowns.clear();
+        g_gatePick = s.host.gatePick = -1;
         const bool gateCase = gateStream() % 4 == 0;
         if (gateCase)
             for (int ti = 0; ti < townCount; ++ti) {
@@ -890,6 +1182,13 @@ TEST(Diff_TownScreen) {
                 t.built |= h3::game::BuildingBit(22);
                 t.builtIncluded |= h3::game::BuildingBit(22);
                 if (t.visitingHero >= 0 && gateStream() % 3 == 0) t.visitingHero = -1;  // the hero stays on the map
+                // L1-06 (a stream of its own): the Order of Fire (21) built on two gate towns in three, so a move
+                // meets its first-visit message (+1 spell power) after changeTown's fade.
+                static std::mt19937 gateFireStream(0x5d86b3);
+                if (gateFireStream() % 3) {
+                    t.built |= h3::game::BuildingBit(21);
+                    t.builtIncluded |= h3::game::BuildingBit(21);
+                }
             }
         // Yog in campaign 14 (uitest9, a stream of its own): on an eighth of the cases one of the local player's
         // towns gets hero 45 as its visitor (or garrison hero; the town's own hero moved to that id), no spell book,
@@ -1029,7 +1328,7 @@ TEST(Diff_TownScreen) {
         scrstand::g_buyBuildSetsObj = hallBuy;
         hallBuys += hallBuy;
         g.bigCampaignIndex = yogTown >= 0 ? 14 : 21;
-        uistand::At<uint8_t>(0x69774c) = uint8_t(yogTown >= 0);  // g_inCampaign
+        uistand::At<uint8_t>(ts::kInCampaign) = uint8_t(yogTown >= 0);  // g_inCampaign
         scrstand::Put32(s.refGame + 0x1f45c, uint32_t(yogTown >= 0 ? 14 : 21));
         // oor-recheck (town-ai, its own stream): the cases after the n random ones are blank-text cases (blank_text.h,
         // below; the crafted out-of-range cases excepted). The town is shaped for the empty texts' arms: a Dungeon of
@@ -1038,7 +1337,7 @@ TEST(Diff_TownScreen) {
         // 0x5d2c76), and in half of them the town gets a garrison hero without a visitor while its owner holds 8 heroes
         // (moveHeroFromGarrison's hero-limit message 0x5d52f0); the view goes there.
         static std::mt19937 blankStream(0x5c605f);
-        const bool blankCase = c >= n && oorKind < 0;
+        const bool blankCase = c >= n && !gridCase && oorKind < 0;
         int blankView = -1;
         bool blankLimit = false;  // a garrison hero whose owner holds 8 heroes: its portraits clicked first
         if (blankCase && yogTown < 0 && grailTown < 0 && guildTown < 0) {
@@ -1093,10 +1392,40 @@ TEST(Diff_TownScreen) {
                     t.builtIncluded |= h3::game::BuildingBit(14);
                 }
         if (blankCase) current = local;
+        // TH-G11: the grid case's town (the local player's first; the view goes there below).
+        int gridView = -1;
+        if (gridCase) {
+            gridView = g.playerTowns[size_t(local)].towns[0];
+            h3::game::TownState& t = g.towns[size_t(gridView)];
+            const int type = gc % 9, mask = gc / 9 % 3;
+            const h3::game::TownConstants& tc = s.port.townConstants;
+            uint64_t out = h3::game::BuildingBit(6) | h3::game::BuildingBit(20);
+            if (type == 5) out |= h3::game::BuildingBit(23);
+            t.type = uint8_t(type);
+            t.buildable = tc.allowed[type];
+            t.built = 0;
+            if (mask == 1) t.built = tc.allowed[type] & ~out;
+            if (mask == 2) {
+                std::mt19937 rg(uint32_t(gc) * 7907u + 13u);
+                for (int k = 0; k < 20; ++k) {
+                    const int b = int(rg() % 44);
+                    if (tc.allowed[type] & h3::game::BuildingBit(b) & ~out) t.built |= h3::game::BuildingBit(b);
+                }
+            }
+            t.builtIncluded = t.built;
+            for (int b = 0; b < h3::game::kBuildingCount; ++b)
+                if (t.built & h3::game::BuildingBit(b)) t.builtIncluded |= tc.included[type * h3::game::kBuildingCount + b];
+            t.builtIncluded &= ~out;
+            t.mageLevel = 0;
+            for (int b = 0; b < 5; ++b)
+                if (t.builtIncluded & h3::game::BuildingBit(b)) t.mageLevel = int8_t(b + 1);
+            t.portalCreature = type == 5 ? h3::game::kTownCreatures[gc % 9][gc % 14] : -1;
+            current = local;
+        }
         s.SetPlayers(local, local, current);
         // The event records (game+0x4e7ac: the shroud records game::setVisibility appends) emptied on both sides: a
         // case ours refuses is not compared, and what the image appended there would show in a later case.
-        ref::CallThis<void>(0x49d630, static_cast<void*>(s.refGame));  // game::clearEventRecords
+        ref::CallThis<void>(uistand::ImageAddress(0x49d630), static_cast<void*>(s.refGame));  // game::clearEventRecords
         g.shroudRecords.clear();
         g.showHeroRecords.clear();
         g.playRecords.clear();
@@ -1120,20 +1449,39 @@ TEST(Diff_TownScreen) {
         if (guildTown >= 0) view = guildTown;
         if (oorView >= 0) view = oorView;
         if (blankView >= 0) view = blankView;
+        if (gridView >= 0) view = gridView;
+        // BT-Q8-4 (a stream of its own): one case in eight a hacked town list with a -1 appended inside the count (on
+        // both sides): a locator shows it, a click or Kp2 / Kp8 onto it opens getTown(-1) = NULL, a right click
+        // TQuickTownWindow(NULL) - the image faults (0x53022e, setupTown), ours must refuse as a crash first.
+        static std::mt19937 minusTown(0x5d4257);
+        bool minusCase = false;
+        if (minusTown() % 8 == 0 && !gridCase && g.players[size_t(local)].townCount < 48) {
+            h3::map::PlayerTowns& pt = g.playerTowns[size_t(local)];
+            const int k = g.players[size_t(local)].townCount;
+            pt.towns[size_t(k)] = -1;
+            g.players[size_t(local)].townCount = int8_t(k + 1);
+            pt.count = int8_t(k + 1);
+            uint8_t* e = s.refGame + scrstand::g::kGamePlayers + scrstand::g::kPlayerSize * size_t(local);
+            e[0x3e] = uint8_t(k + 1);
+            e[0x40 + k] = 0xff;
+            minusCase = true;
+            ++minusTowns;
+        }
         const uint32_t resetSeed = uint32_t(r());
         s.Reset(resetSeed);
+        if (chat) s.world.chat = nullptr;  // not for the probe below: a drawing takes the old lines away
         s.SetCastleOpen(0);
         std::fill(s.refTownManager.begin(), s.refTownManager.end(), uint8_t(0));
         ref::CallThis<void*>(ts::kManagerCtor, static_cast<void*>(s.refTownManager.data()));
         if (std::getenv("H3_TRACE")) {
             const uint32_t* vt = reinterpret_cast<const uint32_t*>(uintptr_t(h3mtest::U32At(s.refTownManager.data())));
             for (int k = 0; k < 8; ++k)
-                g_managerVtable[k] = vt[k] == 0x5d3240 ? uint32_t(uintptr_t(&TracedManagerMain)) : vt[k];
+                g_managerVtable[k] = vt[k] == uistand::ImageAddress(0x5d3240) ? uint32_t(uintptr_t(&TracedManagerMain)) : vt[k];
             scrstand::Put32(s.refTownManager.data(), uint32_t(uintptr_t(g_managerVtable)));
         }
         s.ViewTown(view);
         const uint32_t seed = uint32_t(r());
-        ref::CallCdecl<void>(ref::GogOf(0x61841f), seed);
+        ref::CallCdecl<void>(ref::Addr{0x61841f, 0}, seed);
         rng.Seed(seed);
 
         // The contexts of the purchases and windows.
@@ -1152,6 +1500,7 @@ TEST(Diff_TownScreen) {
         rw.tables = &s.port.heroTables;
         rw.localPlayer = local;
         rw.currentPlayer = current;
+        rw.watchPlayer = s.world.watchPlayer;
         rw.artifacts = &art;
         rw.rng = &rng;
         h3::adv::OwnershipContext own;
@@ -1168,7 +1517,7 @@ TEST(Diff_TownScreen) {
         };
         buy.own = &own;
         buy.costs = &s.port.db.buildingCosts;
-        buy.stablesBonus = uistand::At<int32_t>(ref::GogOf(ts::kStablesBonusEng));
+        buy.stablesBonus = uistand::At<int32_t>(ts::kStablesBonus);
         buy.effectMessage = [&s](int32_t owner, int32_t text, int32_t pictureType, int32_t pictureExtra) {
             if (owner < 0 || owner >= 8 || !s.world.LocalHuman(owner)) return;
             NormalDialogArgs a;
@@ -1207,6 +1556,7 @@ TEST(Diff_TownScreen) {
         std::vector<std::pair<int, int>> guildPoints;          // the mage guild's (Yog cases)
         std::vector<std::pair<int, int>> hallPoints;           // the town hall's (Grail cases)
         std::vector<std::pair<int, int>> dwellingPoints;       // a built dwelling's (recruit cases)
+        std::vector<std::pair<int, int>> gridPoints;           // one point of every drawn building (TH-G11)
         {
             const auto towns1 = g.towns;
             const auto heroes1 = g.heroes;
@@ -1230,6 +1580,7 @@ TEST(Diff_TownScreen) {
                         if (at.count(b)) guildPoints = at[b];
                     for (int b = 30; b < 44; ++b)
                         if (at.count(b)) dwellingPoints.insert(dwellingPoints.end(), at[b].begin(), at[b].end());
+                    for (const auto& [b, pts] : at) gridPoints.push_back(pts[pts.size() / 2]);
                     for (const auto& [b, pts] : at) {
                         const bool special = b == 5 || (b >= 14 && b <= 17) || (b >= 21 && b <= 23) || (dockCase && b == 6);
                         for (int k = special ? 9 : 3; k > 0; --k) hot.push_back({b, pts[r() % pts.size()]});
@@ -1243,8 +1594,9 @@ TEST(Diff_TownScreen) {
             s.world.townToView = view;
             s.world.castleOpen = castle1;
             s.Reset(resetSeed);
+            if (chat) chat->Fill(chatStream, chatStream() % 3 ? int(chatStream() % 24) : 0);
             s.SetCastleOpen(0);
-            ref::CallCdecl<void>(ref::GogOf(0x61841f), seed);
+            ref::CallCdecl<void>(ref::Addr{0x61841f, 0}, seed);
             rng.Seed(seed);
         }
 
@@ -1328,7 +1680,15 @@ TEST(Diff_TownScreen) {
             const auto& at = gatePoints[gateStream() % gatePoints.size()];
             PostAt(gateStream, s, Rect{at.first, at.second, 1, 1}, 0);
             PostAt(gateStream, s, Rect{at.first, at.second, 1, 1}, 1);
+            // L1-06 (a stream of its own): on two gate clicks in three a town is taken when one is offered: the move,
+            // changeTown(1) with the fade, then the new town's special building effects (an Order of Fire not yet
+            // visited: its message after the fade).
+            static std::mt19937 gatePickStream(0x5d8686);
+            if (gatePickStream() % 3) g_gatePick = s.host.gatePick = int(gatePickStream() % 64);
         }
+        if (chat && chatStream() % 4 == 0) chat->PostKeys(chatStream);
+        if (h3::mod::Current().hd.plus)  // HD+ (0x5d4644): the watched player's town under a right click on the list
+            for (int k = 0; k < 3; ++k) PostAt(chatStream, s, Rect{744, 430 + 32 * k, 48, 32}, 2);
         for (int i = Between(r, 6, 40); i > 0; --i) {
             const Rect& t = targets[r() % targets.size()];
             const int kind = int(r() % 10);
@@ -1394,6 +1754,22 @@ TEST(Diff_TownScreen) {
             }
             ++oorCases[oorKind];
         }
+        if (gridCase) {  // TH-G11's script: every building hovered, then ten turns on the last one
+            s.refScript.clear();
+            s.myScript.clear();
+            s.generator = nullptr;
+            s.Post(lost);
+            Message m;
+            m.id = kMsgMouseMove;
+            for (const auto& at : gridPoints) {
+                m.codeX = m.mouseX = at.first;
+                m.codeY = m.mouseY = at.second;
+                s.Post(m);
+                ++gridHovers;
+            }
+            for (int k = 0; k < 10; ++k) s.Post(m);
+            ++gridRun;
+        }
         // The build cheat's latch (main drains it): a dwelling built with buildObj's fizzle and outline cycle.
         tw.pendingBuild = -1;
         if (r() % 3 == 0) {
@@ -1429,7 +1805,7 @@ TEST(Diff_TownScreen) {
             tw.pendingBuild = 4;
             ++guild5;
         }
-        if (oorKind >= 0) tw.pendingBuild = -1;
+        if (oorKind >= 0 || gridCase) tw.pendingBuild = -1;
         uistand::At<int32_t>(ts::kPendingBuild) = tw.pendingBuild;
         // The Fortress shipyard with a boat (20): its hover outline TOFDck1.pcx is two pixels narrower than the sprite,
         // the original's last row reads two heap bytes past the picture (undefined; ours reads 0). The outlines
@@ -1462,18 +1838,27 @@ TEST(Diff_TownScreen) {
         // objects in setupTown (townObject's sprintf of the building name 0x61da42, or GetNumFrames of a DEF not found
         // 0x5c2f1d). Ours must refuse as a crash. H3_U21_PROBE=<first type> sweeps type first + c over every case
         // (all 247 values checked on 2026-11-26, re/notes/uitest21-types.md).
+        // FULL-CRASH-14: the image runs only in that sweep. Past its tables setupTown follows whatever the entries
+        // hold, the heap and writable data among them (other values in every run): one that reached a long text had
+        // sprintf write over the globals after g_text (g_inputManager: the next town screen died in
+        // inputManager::flush) or over the stack up to its top (the CRT's write_char, 0x61dd2a), which the guard
+        // cannot undo - later cases crashed at random. Every probe checks ours' refusal.
         static std::mt19937 typeStream(0x5c5c75);
-        const bool typeProbe = typeStream() % 12 == 0;
+        const bool typeProbe = typeStream() % 12 == 0 && !gridCase;
         const uint8_t probeType = uint8_t(9 + typeStream() % 247);
         if (typeProbe || std::getenv("H3_U21_PROBE")) {
             const int view = s.world.townToView;
             uint8_t* rt = s.RefTown(view);
             const uint8_t saved = rt[4];
-            rt[4] = std::getenv("H3_U21_PROBE") ? uint8_t(std::atoi(std::getenv("H3_U21_PROBE")) + c) : probeType;
+            const bool sweep = std::getenv("H3_U21_PROBE") != nullptr;
+            rt[4] = sweep ? uint8_t(std::atoi(std::getenv("H3_U21_PROBE")) + c) : probeType;
             g.towns[size_t(view)].type = rt[4];
-            const uint32_t fault = throwcatch::CallGuarded([&] {
-                ref::CallThis<int>(ts::kDoDialog, static_cast<void*>(exec.data()), static_cast<void*>(s.refTownManager.data()));
-            });
+            uint32_t fault = 0;
+            if (sweep)
+                fault = throwcatch::CallGuarded([&] {
+                    ref::CallThis<int>(ts::kDoDialog, static_cast<void*>(exec.data()),
+                                       static_cast<void*>(s.refTownManager.data()));
+                });
             s.world.refused = s.world.crashed = false;
             {
                 TownManager mine(s.world, tw);
@@ -1485,12 +1870,13 @@ TEST(Diff_TownScreen) {
                 continue;
             }
             ++typeProbes;
+            typeImageRuns += sweep;
             typeFaults += fault != 0;
             typeRefused += s.world.crashed;
             if (trace)
                 std::fprintf(stderr, "[ts] probe case %d type %d: fault %08x at %08x\n", c, int(rt[4]), fault,
                              throwcatch::g_faultAt);
-            if (fault == 0 || !s.world.crashed || std::getenv("H3_U21_PROBE"))
+            if (sweep || !s.world.crashed)
                 std::printf("  uitest21 probe case %d type %d: image fault %08x at %08x, ours %s\n", c, int(rt[4]), fault,
                             throwcatch::g_faultAt, s.world.crashed ? "refused" : "ran");
             rt[4] = saved;
@@ -1504,6 +1890,8 @@ TEST(Diff_TownScreen) {
         // moveHeroFromGarrison 0x5d52f0).
         blanktext::BlankGeneralText blank(const_cast<h3::game::GameDatabase*>(s.world.db)->texts, blankCase);
         blankCases += blank.On();
+        g_refEffects.clear();
+        g_myEffects.clear();
         // Ours first: where the original faults (the split mode left on over a change of town: redrawTownScreen
         // reads m_srcStrip through NULL) ours refuses and the image is not run.
         const int view0 = s.world.townToView;
@@ -1518,6 +1906,7 @@ TEST(Diff_TownScreen) {
             myView = s.world.townToView;
         }
         if (s.world.crashed) {
+            minusCrashed += minusCase;
             ++crashes;
             ++cases;
             ++refused;
@@ -1526,10 +1915,32 @@ TEST(Diff_TownScreen) {
             continue;
         }
         uistand::g_clock = clock0;
-        if (!std::getenv("H3_MINE_ONLY"))  // debugging: our side alone
+        if (minusCase) {  // BT-Q8-4: ours did not reach the -1; the image runs guarded (a fault is a failure)
+            const uint32_t fault = throwcatch::CallGuarded([&] {
+                ref::CallThis<int>(ts::kDoDialog, static_cast<void*>(exec.data()), static_cast<void*>(s.refTownManager.data()));
+            });
+            if (fault && s.world.refused) {  // ours refused first (e.g. viewArmy's hasGivenArtifact over the -1:
+                ++cases;                      // the image's getTown(-1) NULL at 0x4bad2b)
+                ++refused;
+                ++minusRefused;
+                ++refusedAt[s.world.refusedAt];
+                s.world.townToView = view0;
+                continue;
+            }
+            if (fault) {
+                ++cases;
+                if (bad++ < 8)
+                    test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + ": BT-Q8-4 the image faulted at " +
+                                                       std::to_string(throwcatch::g_faultAt) + ", ours ran");
+                s.world.townToView = view0;
+                continue;
+            }
+            ++minusCompared;
+        } else if (!std::getenv("H3_MINE_ONLY")) {  // debugging: our side alone
             ref::CallThis<int>(ts::kDoDialog, static_cast<void*>(exec.data()), static_cast<void*>(s.refTownManager.data()));
+        }
         if (std::getenv("H3_TRACE"))
-            std::printf("  outlined: image %d, ours %d\n", uistand::At<int32_t>(0x6aa9e8), myOutlined);
+            std::printf("  outlined: image %d, ours %d\n", uistand::At<int32_t>(uistand::ImageAddress(0x6aa9e8)), myOutlined);
         for (size_t ti = 0; ti < g.towns.size(); ++ti) {
             const h3::game::TownState &a = towns0[ti], &b = g.towns[ti];
             heroMoves += a.garrisonHero != b.garrisonHero || a.visitingHero != b.visitingHero;
@@ -1549,12 +1960,48 @@ TEST(Diff_TownScreen) {
                 ++gates;
                 gatesListed += std::count(call.begin(), call.end(), ' ') > 1;
             }
+            gateMoves += call.rfind("teleport", 0) == 0;
+        }
+        // L1-06: the moves met by a special-building message after them (the dialog marks' order is compared above).
+        {
+            bool moved = false;
+            for (const std::string& e : g_myEffects) {
+                if (e.rfind("dialog", 0) == 0 && moved) {
+                    ++gateEffects;
+                    break;
+                }
+                moved |= e == "gate moved";
+            }
         }
         const int adopted = AdoptNewBoats(s, g, boatsFull ? 64 : 0);
         boatsBought += adopted;
         if (adopted) AdoptFreshBoatRecords(s, g);
         docks += dockCase;
         std::string d = s.Compare();
+        if (d.empty() && chat && chat->refSent != chat->mySent) d = "the chat lines sent";
+        // Against HD's pictures the polls are not compared: HD's fades and waits take another number of rounds (its
+        // 0x4edb20 callers' frames), and nothing but the sound's service depends on it.
+        if (scrstand::Screens::pictures) {
+            effectPolls += int(std::count(g_myEffects.begin(), g_myEffects.end(), "poll"));
+            for (auto* list : {&g_refEffects, &g_myEffects}) {
+                list->erase(std::remove(list->begin(), list->end(), "poll"), list->end());
+                for (std::string& e : *list)
+                    for (const char* kind : {"menu ", "dialog "})  // (the number is the blits so far; HD blits otherwise)
+                        if (e.rfind(kind, 0) == 0) e = kind;
+            }
+        }
+        if (d.empty() && g_refEffects != g_myEffects) {  // TH-F4/F5: polls, serviceSounds, the turn timer, GuiPop
+            size_t i = 0;
+            while (i < g_refEffects.size() && i < g_myEffects.size() && g_refEffects[i] == g_myEffects[i]) ++i;
+            d = "host effects " + std::to_string(g_refEffects.size()) + " vs " + std::to_string(g_myEffects.size()) +
+                ", first difference at " + std::to_string(i) + ": " + (i < g_refEffects.size() ? g_refEffects[i] : "-") +
+                " / " + (i < g_myEffects.size() ? g_myEffects[i] : "-");
+        }
+        for (const std::string& e : g_myEffects) {
+            effectPolls += e == "poll";
+            effectPops += e == "imm GuiPop";
+            effectTimers += e == "turn pause";
+        }
         if (d.empty() && h3mtest::Vec(s.refGame + kGameBoats, kBoatSize).count != g.map.map.objects.boats.size())
             d = "the boats' count";
         if (d.empty() && g_hallCheckEndGame != own.checkEndGameCalls)
@@ -1619,26 +2066,126 @@ TEST(Diff_TownScreen) {
     std::printf("  %d town screens (%d not reproduced, %d towns changed), %d message boxes, %d other windows' calls, %d "
                 "window calls on our side, %d markets opened, %d where the original faults (not run)\n",
                 cases, refused, changed, dialogs, calls, windows, markets, crashes);
+    std::printf("  BT-Q8-4: %d town lists with a -1 (%d crashed and %d refused where the image faults, %d ran alike)\n",
+                minusTowns, minusCrashed, minusRefused, minusCompared);
+    CHECK(minusCrashed > 0);
     std::printf("  %d heroes placed with the stack's bits in their position, %d clicks aimed at buildings\n", stackBits,
                 aimed);
     std::printf("  %d armies changed (merges, swaps, recruits), %d towns whose heroes moved, %d buildings built\n", merged,
                 heroMoves, builds);
-    std::printf("  %d cases with docks, %d boats bought, %d Castle Gate windows (%d with towns), %d Yog guild clicks, %d dwellings clicked to recruit\n",
-                docks, boatsBought, gates, gatesListed, yogs, recruitClicks);
+    std::printf("  %d cases with docks, %d boats bought, %d Castle Gate windows (%d with towns, %d moves, %d with a message after), %d Yog guild clicks, %d dwellings clicked to recruit\n",
+                docks, boatsBought, gates, gatesListed, gateMoves, gateEffects, yogs, recruitClicks);
     std::printf("  %d Grail cases with the hall clicked first, %d Dungeons building the fifth guild level\n", grails, guild5);
     std::printf("  uitest13: %d out-of-range garrison stacks, %d crafted growth panels, %d Grail victories, %d cases buying "
                 "in the hall\n", oorCases[0], oorCases[1], grailWins, hallBuys);
     std::printf("  uitest19: %d Rampart / Necropolis capitols chosen\n", capitols);
-    std::printf("  uitest21 crash probe: %d town screens of a type past 8, %d faults in the image, %d refused by ours\n", typeProbes,
-                typeFaults, typeRefused);
+    std::printf("  uitest21 crash probe: %d town screens of a type past 8, %d refused by ours; the image run on %d (the "
+                "sweep), %d faults\n", typeProbes, typeRefused, typeImageRuns, typeFaults);
     std::printf("  oor-recheck: %d town screens with genrltxt.txt's lines empty\n", blankCases);
+    std::printf("  TH-F4/F5: %d pollSound calls, %d GuiPop effects, %d turn timer pauses compared\n", effectPolls,
+                effectPops, effectTimers);
+    CHECK(effectPolls > 0 && effectPops > 0 && effectTimers > 0);
+    std::printf("  TH-G11: %d grid town screens (types x nothing / all / 20 random built), %d buildings hovered\n", gridRun,
+                gridHovers);
+    CHECK_EQ(gridRun, gridCases);
     CHECK(blankCases > 0);
     CHECK(typeProbes > 0);
-    CHECK_EQ(typeFaults, typeProbes);
+    CHECK_EQ(typeFaults, typeImageRuns);
     CHECK_EQ(typeRefused, typeProbes);
-    uistand::At<uint8_t>(0x69774c) = 0;  // g_inCampaign
+    uistand::At<uint8_t>(ts::kInCampaign) = 0;  // g_inCampaign
     scrstand::Put32(s.refGame + 0x1f45c, 21u);
     s.game.bigCampaignIndex = 21;
     CHECK(dialogs > 0 && calls > 0 && windows > 0 && changed > 0 && merged > 0 && heroMoves > 0 && builds > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// Our mod's button in a town (ours only: neither the original nor HD Mod has it) on the town's panel, one picture for
+// all nine kinds of towns, in the colours of every player, in 16 and 32 bits: the button and the piece of the line it
+// wipes are the only pixels that change; not shown, none. Its three faces differ; drawn again they stay the same.
+// H3_PICTURE_DIR: the panels are written there.
+TEST(Town_ExchangeButtonPanel) {
+    using namespace h3::ui;
+    scrstand::Screens s;
+    if (!s.Ok()) SKIP("GOG with game data only");
+    uistand::Stand& st = s.st;
+    constexpr int kPlayers = 8, kW = 800, kH = 600, kPanelY = 374, kPanelH = 226, kPanel = 1000;
+    constexpr int kLeft = 235, kRight = 309, kTop = 456, kBottom = 478;  // the button and the line's two pieces
+    enum Look { kHidden, kUsable, kPressed, kUnusable, kAgain, kLooks };
+    std::unique_ptr<Bitmap16> held = std::move(st.wm->screen);
+    struct Back {
+        uistand::Stand& st;
+        std::unique_ptr<Bitmap16>& held;
+        bool deep = Bitmap16::deep;
+        ~Back() { st.wm->screen = std::move(held), Bitmap16::deep = deep; }
+    } back{st, held};
+    // The players' own colours: the stand's palettes are empty.
+    const h3::res::Palette565Resource* own = h3::res::LoadPalette565(st.ctx, "Players.pal");
+    CHECK(own && h3::res::LoadPalette888(st.ctx, "Players.pal", st.playerPalette24));
+    if (!own) return;
+    st.playerPalette = own->colors;
+    std::set<uint32_t> panels;  // a pixel of the panel in each colour
+    int bad = 0;
+    for (const bool deep : {false, true}) {
+        Bitmap16::deep = deep;
+        st.wm->screen = std::make_unique<Bitmap16>(kW, kH);
+        Bitmap16& screen = *st.wm->screen;
+        const size_t row = size_t(kW) * size_t(screen.PixelBytes());
+        std::vector<uint8_t> sheet;
+        for (int player = 0; player < kPlayers; ++player) {
+            BitmapBorder panel(st.ui, 0, kPanelY, kW, kPanelH, kPanel, "townscrn.pcx", 0x800);
+            screens::ExchangeButton button(st.ui);
+            Window win(st.ui, 0, 0, kW, kH, 0);
+            win.AddWidget(&panel, -1), win.AddWidget(&button, -1);
+            Message colours;
+            colours.id = kMsgWidget, colours.codeX = kCmdSetPlayerColors, colours.codeY = kPanel, colours.extra = player;
+            win.BroadcastMessage(colours);
+            const auto shot = [&](Look look) {
+                button.Show(look != kHidden, look != kUnusable);
+                button.status = int16_t(look == kPressed ? button.status | kStSelected : button.status & ~kStSelected);
+                if (look != kAgain) panel.Draw();
+                button.Draw();
+                std::vector<uint8_t> p;
+                for (int y = 0; y < kH; ++y) p.insert(p.end(), screen.Bytes(0, y), screen.Bytes(0, y) + row);
+                return p;
+            };
+            panel.Draw();
+            std::vector<uint8_t> bare;
+            for (int y = 0; y < kH; ++y) bare.insert(bare.end(), screen.Bytes(0, y), screen.Bytes(0, y) + row);
+            constexpr int kPlainX = 238, kPlainY = 460;
+            if (deep) panels.insert(screen.PixelRgb(kPlainX, kPlainY));
+            std::vector<uint8_t> shots[kLooks];
+            for (const Look look : {kHidden, kPressed, kUnusable, kUsable, kAgain}) shots[look] = shot(look);
+            const auto fail = [&](const std::string& what) {
+                if (bad++ < 8) test::Fail(__FILE__, __LINE__, "player " + std::to_string(player) + (deep ? ", 32 bits: " : ", 16 bits: ") + what);
+            };
+            if (shots[kHidden] != bare) fail("not shown, the panel changes");
+            if (shots[kAgain] != shots[kUsable]) fail("drawn again it is another picture");
+            if (shots[kUsable] == shots[kPressed] || shots[kUsable] == shots[kUnusable] || shots[kPressed] == shots[kUnusable]) fail("two faces are the same");
+            for (const Look look : {kUsable, kPressed, kUnusable})
+                for (int y = 0, outside = 0; y < kH && !outside; ++y)
+                    for (int x = 0; x < kW && !outside; ++x) {
+                        const size_t at = size_t(y) * row + size_t(x) * size_t(screen.PixelBytes());
+                        if (x >= kLeft && x < kRight && y >= kTop && y < kBottom) continue;
+                        if (std::memcmp(&bare[at], &shots[look][at], size_t(screen.PixelBytes()))) fail("a pixel beside it changes: " + std::to_string(x) + ", " + std::to_string(y)), outside = 1;
+                    }
+            constexpr int kFromX = 225, kToX = 385, kFromY = 440, kToY = 490;
+            for (int y = kFromY; y < kToY; ++y)
+                for (const Look look : {kUsable, kPressed, kUnusable}) {
+                    Bitmap16 one;
+                    one.ReferenceBytes(kW, kH, int(row), shots[look].data(), deep);
+                    for (int x = kFromX; x < kToX; ++x) {
+                        const uint32_t c = one.PixelRgb(x, y);
+                        for (const int shift : {16, 8, 0}) sheet.push_back(uint8_t(c >> shift));
+                    }
+                }
+            if (const char* dir = std::getenv("H3_PICTURE_DIR"); dir && player == kPlayers - 1) {
+                const int w = (kToX - kFromX) * 3, h = (kToY - kFromY) * kPlayers;
+                const std::vector<uint8_t> png = app::control::EncodePng(sheet, w, h);
+                std::ofstream(std::string(dir) + (deep ? "/exchange_button_32.png" : "/exchange_button_16.png"), std::ios::binary)
+                    .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+            }
+        }
+    }
+    CHECK_EQ(panels.size(), size_t(kPlayers));
     CHECK_EQ(bad, 0);
 }

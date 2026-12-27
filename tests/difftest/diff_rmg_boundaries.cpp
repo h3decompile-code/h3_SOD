@@ -13,6 +13,7 @@
 #include "difftest/ref_image.h"
 #include "difftest/throw_catch.h"
 #include "difftest/leak_trace.h"
+#include "difftest/rng_trace.h"
 #include "h3/res/loader.h"
 #include "h3/res/lodset.h"
 #include "h3/rmg/terrain_painter.h"
@@ -83,6 +84,16 @@ void* __cdecl ZeroingNew(uint32_t size) {
     return p;
 }
 
+// RMG-23a: the stack test slot's allowed towns hold the residue of the last heap call at that depth in the game (never
+// all zero); the stack is zeroed here, so the slot gets the residue the port models (free's return address 0x0061960a
+// in bytes 3..6) at the constructor call 0x53e149.
+constexpr uint32_t kZoneCtor = 0x5329e0, kTestSlotCtorCall = 0x53e149;
+void* __fastcall ResidueZoneCtorStack(void* self, void*, uint8_t* slot) {
+    static const uint8_t kResidue[9] = {0, 0, 0, 0x0a, 0x96, 0x61, 0, 0, 0};
+    std::memcpy(slot + 0x41, kResidue, sizeof kResidue);
+    return ref::CallThis<void*>(kZoneCtor, self, slot);
+}
+
 __declspec(noinline) void ZeroStack() {
     volatile uint8_t buffer[0x10000];
     for (auto& b : buffer) b = 0;
@@ -142,6 +153,14 @@ TEST(Diff_RmgZoneTerrain) {
         const int32_t rel = int32_t(reinterpret_cast<uintptr_t>(&ZeroingNew) - (g::kOperatorNew + 5));
         newEntry[0] = 0xE9;
         std::memcpy(newEntry + 1, &rel, 4);
+    }
+    uint8_t* slotCall = reinterpret_cast<uint8_t*>(uintptr_t(kTestSlotCtorCall));
+    uint8_t savedSlotCall[5];
+    std::memcpy(savedSlotCall, slotCall, 5);
+    {
+        const int32_t rel =
+            int32_t(reinterpret_cast<uintptr_t>(&ResidueZoneCtorStack) - (kTestSlotCtorCall + 5));
+        std::memcpy(slotCall + 1, &rel, 4);
     }
     std::mt19937 rng(5150);
     int bad = 0, layouts = 0, faults = 0, stray = 0;
@@ -254,13 +273,14 @@ TEST(Diff_RmgZoneTerrain) {
                     "/" + std::to_string(o.terrain) + "/" + std::to_string(o.frame) + std::to_string(o.flipX) +
                     std::to_string(o.flipY);
         }
-        if (d.empty() && ref::CallCdecl<int>(g::kRand) != mine.Next()) d = "RNG state";
+        if (d.empty() && !rngtrace::SameRng(g::kRand, mine)) d = "RNG state";
         cellsCompared += items;
         if (!d.empty() && bad++ < 5)
             test::Fail(__FILE__, __LINE__, templates[ti]->name + " " + std::to_string(size) + "x" +
                                                std::to_string(levels) + " water " + std::to_string(water) + ": " + d);
     }
     std::memcpy(newEntry, savedNew, 5);
+    std::memcpy(slotCall, savedSlotCall, 5);
     std::printf("  %d layouts (%d faulted alike, %d with writes off the map), %zu cells\n", layouts, faults, stray,
                 cellsCompared);
     CHECK_EQ(bad, 0);

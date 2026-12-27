@@ -2,11 +2,17 @@
 
 #include <cstdio>
 
+#include "h3/mod/hdplus.h"
 #include "h3/town/town_rules.h"
 
 namespace h3::ui::screens {
 
 namespace {
+// HD's pictures of the page and its status line on a larger screen (HD_SOD 0x01044e47..0x01044fe0).
+const char* HdBackground(int town) {
+    return town == 0 ? "hd_thbcs.pcx" : town == 1 || town >= 7 ? "hd_thbrm.pcx" : "hd_thbtw.pcx";
+}
+constexpr int kHdStatusY = HdStatusLine::kY;
 constexpr int kSlotX[7] = {34, 131, 228, 325, 422, 519, 616};
 constexpr int kSlotY[5] = {37, 141, 245, 349, 453};
 constexpr int kHallX[9][18] = {
@@ -43,33 +49,40 @@ using namespace hall_ids;  // the building ids (hall.h)
 bool HallBuilding(int b) { return b >= 0 && b <= kLastBuilding && b != kShip && b != kGrail && b != kDecor27 && b != kDecor28 && b != kDecor29; }
 }  // namespace
 
+// THallWindow::THallWindow GOG 0x5c9be0
 HallWindow::HallWindow(ScreenWorld& w, TownManagerState& t, int which) : AdvPopup(w, 0, 0, 800, 600, 0), town(t) {
+    mouseOutside = true;
     Ui& u = *w.ui;
     if (which >= 0 && which < 9) {
         const HallKind& k = kKinds[which];
-        Own(std::make_unique<BitmapBorder>(u, 0, 0, 800, 600, 0, k.background, 0x800));
+        Own(std::make_unique<BitmapBorder>(u, 0, 0, 800, 600, 0, u.HdPicture(k.background, HdBackground(which)), kPictureBorder));
         for (int i = 0; i < k.slots; ++i) {
             const int x = kSlotX[kHallX[which][i]], y = kSlotY[kHallY[which][i]];
             Own(std::make_unique<IconWidget>(u, x - 1, y + 71, 150, 17, kFrame0 + i, "TPTHBar.def", 0, 0, false, 0, 0x10));
             Own(std::make_unique<TextWidget>(u, which == 0 ? x : x - 1, y + 71, 150, 17, nullptr, "smalfont.fnt", 1,
-                                             kName0 + i, 1, 0, 8));
+                                             kName0 + i, 1, 0, kTextKind));
             Own(std::make_unique<IconWidget>(u, x, y, 150, 70, kIcon0 + i, k.pictures, 0, 0, false, 0, 0x10));
             Own(std::make_unique<IconWidget>(u, x + 135, y + 54, 16, 16, kButton0 + i, "TPTHChk.def", 0, 0, false, 0, 0x10));
         }
     }
-    Own(std::make_unique<BitmapBorder>(u, 3, 555, 741, 18, kRolloverFirst, "TStatBar.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 3, 555, 741, 18, nullptr, "smalfont.fnt", 1, kRolloverText, 1, 0, 8));
-    Own(std::make_unique<TextWidget>(u, 0, 0, 800, 30, w.General(kTextHall), "bigfont.fnt", 1, 503, 1, 0, 8));
-    Button* exit = Own(std::make_unique<Button>(u, 748, 556, 48, 40, kExit, "TPMage1.def", 0, 1, true, 28, 2));
+    const int statusY = u.HdScreens() ? kHdStatusY : 555;
+    Own(std::make_unique<BitmapBorder>(u, 3, statusY, 741, 18, kRolloverFirst, u.HdPicture("TStatBar.pcx", "hd_tstat.pcx"),
+                                       kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, 3, statusY, 741, 18, nullptr, "smalfont.fnt", 1, kRolloverText, 1, 0, kTextKind));
+    Own(std::make_unique<TextWidget>(u, 0, 0, 800, 30, w.General(kTextHall), "bigfont.fnt", 1, 503, 1, 0, kTextKind));
+    // Inlined here: TTextResource::GetText GOG 0x5cc8d0 (General)
+    Button* exit = Own(std::make_unique<Button>(u, 748, 556, 48, 40, kExit, "TPMage1.def", 0, 1, true, 28, kButtonStyle));
     exit->SetHotkey(1);
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
 
 void SetupCastle(ScreenWorld& world, TownManagerState& town, Window& window) {
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer)
     window.BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, world.localPlayer);
     const game::TownState& t = world.Town();
     const std::optional<town::HallView> v =
-        town::SetupHall(t, *world.game, world.localPlayer, *world.townConstants, world.db->buildingCosts);
+        town::SetupHall(t, *world.game, mod::ShownPlayer(world.NetLocalPlayer(), world.watchPlayer), *world.townConstants,
+                        world.db->buildingCosts);  // HD+ (0x46133e): the watched player's resources
     if (!v) {
         world.Refuse(__LINE__);
         return;
@@ -136,8 +149,8 @@ int HallWindow::WindowHandler(Message& msg) {
                         if (!capitol) world.Refuse(__LINE__);
                         if (capitol.value_or(false)) world.G(HallInfo(world, 0)), done = true;
                     } else if (building == kShipyard) {
-                        // town::canBuildDock GOG 0x5bf4e0: the town has a boat site.
-                        if (t.boatX == game::kNoDock) world.G(HallInfo(world, 1)), done = true;
+                        // town::canBuildDock: the town has a boat site.
+                        if (!game::TownCanBuildDock(t)) world.G(HallInfo(world, 1)), done = true;
                     }
                     if (!done) {
                         const std::optional<bool> ever = town::CanEverBuild(t, building, *world.game, *world.townConstants);
@@ -173,7 +186,7 @@ int HallWindow::WindowHandler(Message& msg) {
             m.text = text.c_str();
             BroadcastMessage(m);
             DrawWindow(false, kRolloverFirst, kRolloverText);
-            ui.wm->UpdateScreen(8, 0x22c, 0x2de, 0x12);
+            ui.wm->UpdateScreen(8, ui.HdScreens() ? kHdStatusY : 0x22c, 0x2de, 0x12);
             return kConsume;
         }
     }
@@ -212,11 +225,16 @@ int HallWindow::WindowHandler(Message& msg) {
 void RunHall(ScreenWorld& world, TownManagerState& town) {
     HallWindow window(world, town, world.Town().type);
     SetupCastle(world, town, window);
-    ResourceDisplay bank(world, &window, true);
+    ResourceDisplay bank(world, &window, true, ResourceDisplay::HdBar::kTown);
     bank.Update(true, false);
     window.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
     world.ui->wm->UpdateScreen();
     window.DoModal(false);
 }
+
+Window::Whose HallWindow::OriginalPlace(int& px, int& py) const {
+    return ResourceDisplay::PlacesOf(ui, true, ResourceDisplay::HdBar::kTown).ToOriginal(px, py);
+}
+void HallWindow::PlaceHere(int& px, int& py) const { ResourceDisplay::PlacesOf(ui, true, ResourceDisplay::HdBar::kTown).ToHere(px, py); }
 
 }  // namespace h3::ui::screens

@@ -5,6 +5,8 @@
 #include <cstring>
 
 #include "h3/rmg/generator.h"
+#include "h3/mod/options.h"
+#include "h3/mod/sodsp_state.h"
 #include "h3/rmg/rmg_ids.h"
 
 #include "h3/res/gzip_writer.h"
@@ -57,6 +59,35 @@ void AssignTeams(int32_t teamCount, int32_t playerCount, int32_t firstTeam, cons
 
 }  // namespace
 
+const char* TownChoiceName(int32_t player, int32_t choice) {
+    // The original names the town by the player's index (the retail bug: red's choice is always "castle").
+    // SoD_SP loaded (writeMapHeader +0x302 LoHook 0x54a4a2, handler 0x10004f20): by the choice's low byte as a signed
+    // char, `eax = *(char*)&m_townChoices[p] << 2` before `mov edi, [eax + 0x68277c]`; outside the nine names it reads
+    // other data (refused). HD+'s module wzx_HW does the same (0x54a49f, HW_SOD.dll 0x10023100).
+    if (!mod::SodSpLoaded() && !mod::Current().hd.randomMapRules) return kTownNames[player];
+    const int32_t name = int8_t(choice);
+    if (name < 0 || name >= kRmgTownTypeCount) throw NotReproduced{"SoD_SP's town choice name past the table"};
+    if (name != player) mod::NoteChange("SoD_SP: writeMapHeader's town choice name");
+    return kTownNames[name];
+}
+
+int32_t ZoneLayout::PlayerIndexAt(int32_t index) const {
+    constexpr int32_t kTailEnd = kPlayerIndexMapSize + 8;              // m_opaque0f04's eight dwords: 9..16
+    constexpr int32_t kTownChoicesEnd = kTailEnd + kRmgPlayerCount;  // m_townChoices: 17..24
+    if (index >= 0 && index < kPlayerIndexMapSize) return playerIndexMap[index];
+    if (index >= kPlayerIndexMapSize && index < kTailEnd && playerIndexTailSet[index - kPlayerIndexMapSize])
+        return playerIndexTail[index - kPlayerIndexMapSize];
+    if (index >= kTailEnd && index < kTownChoicesEnd) return townChoices[index - kTailEnd];
+    if (index == kTownChoicesEnd) return nextObjectId;  // +0xf44
+    throw NotReproduced{"a template player past the player map (uninitialized generator memory)"};
+}
+
+int32_t ZoneLayout::TownChoiceAt(int32_t player) const {
+    if (player >= 0 && player < kRmgPlayerCount) return townChoices[player];
+    if (player == kRmgPlayerCount) return nextObjectId;  // +0xf44
+    throw NotReproduced{"a town choice past m_townChoices"};
+}
+
 size_t Generator::MapPlayers(size_t selected) {
     // generate's frame (ebp-0x34..ebp-1): players[8] at 0x00, humanSlots[8] at 0x20, allSlots[8] at 0x28, the
     // selected template index at 0x30. A player or computer zone without a player index (-1) writes humanSlots[-1]
@@ -76,16 +107,29 @@ size_t Generator::MapPlayers(size_t selected) {
             byteAt(0x28 + slot->playerIndex) = 1;
         }
     }
-    std::fill(std::begin(playerIndexMap), std::end(playerIndexMap), -1);
+    std::fill(std::begin(playerIndexMap), std::end(playerIndexMap), -1);  // (the memset's nine entries only)
     int32_t players[kRmgPlayerCount], count = 0;
     for (int32_t p = 0; p < kRmgPlayerCount; ++p)
         if (fixedHumanPlayers[p]) players[count++] = p;
     for (int32_t p = 0; p < kRmgPlayerCount; ++p)
         if (!fixedHumanPlayers[p]) players[count++] = p;
     std::memcpy(frame, players, sizeof players);
+    // m_playerIndexMap[++slot] unchecked: a search that ran off the eight seats leaves slot at 8, and each player after
+    // it takes the next index - 9..16 the m_opaque0f04 dwords (+0xf04), 17..24 m_townChoices, 25 m_nextObjectId.
     auto setMap = [&](int32_t index, int32_t player) {
-        if (index < kPlayerIndexMapSize) playerIndexMap[index] = player;
-        else if (index > 16) throw NotReproduced{"player map"};  // 9..16 are m_opaque0f04, never read
+        constexpr int32_t kTailEnd = kPlayerIndexMapSize + kRmgPlayerCount, kTownChoicesEnd = kTailEnd + kRmgPlayerCount;
+        if (index < kPlayerIndexMapSize) {
+            playerIndexMap[index] = player;
+        } else if (index < kTailEnd) {
+            playerIndexTail[index - kPlayerIndexMapSize] = player;
+            playerIndexTailSet[index - kPlayerIndexMapSize] = true;
+        } else if (index < kTownChoicesEnd) {
+            townChoices[index - kTailEnd] = player;
+        } else if (index == kTownChoicesEnd) {
+            nextObjectId = player;
+        } else {
+            throw NotReproduced{"player map"};
+        }
     };
     int32_t slot = 0, player;
     for (player = 0; player < humanPlayerCount; ++player) {
@@ -190,7 +234,16 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
     w.U8(1);
     w.U32(width);
     w.U8(levels > 1);
-    w.String("Random Map");
+    w.String(hd.title.empty() ? "Random Map" : hd.title);
+    // HD+'s LoHook 0x54a1a0 (HD_SOD 0x0109a190), at the function's entry: the description shows a number drawn from the
+    // game's stream near the seed.
+    const uint32_t realSeed = uint32_t(randomSeed);
+    const bool hdPlusRules = mod::Current().hd.randomMapRules;
+    if (hdPlusRules) {
+        constexpr uint32_t kFarthestBelow = 0x8000, kNearestBelow = 0x1000;
+        randomSeed = rng.Range(int32_t(realSeed - kFarthestBelow), int32_t(realSeed - kNearestBelow));
+        mod::NoteChange("HD+: the seed in a random map's description");
+    }
     char buffer[64];
     std::string description = "Map created by the Random Map Generator.  Template was " + templateName +
                               ", Random seed was ";
@@ -209,8 +262,25 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
     for (int32_t p = 0; p < kRmgPlayerCount; ++p) {
         if (fixedHumanPlayers[p]) description += std::string(", ") + kPlayerNames[p] + " is human";
         if (townChoices[p] != -1)
-            description += std::string(", ") + kPlayerNames[p] + " town choice is " + kTownNames[p];
+            description += std::string(", ") + kPlayerNames[p] + " town choice is " + TownChoiceName(p, townChoices[p]);
     }
+    // writeMapHeader's `char description[500]` sits at [ebp-0x324] (RMG-04a, GOG 0x549cb0): sprintf / strcat write
+    // strlen + 1 bytes unchecked. Up to 691 characters the overrun stays in locals written before they are read again
+    // (mainTowns [ebp-0x130] and legalAlignments [ebp-0xb0] cleared after the write, the hero flags' bytes [ebp-0xd0],
+    // the bit vector [ebp-0x90], the zeroed [ebp-0x88..-0x78]) and mapName's allocator byte [ebp-0x74]; from 692 on it
+    // reaches mapName's _Ptr [ebp-0x70], which the inlined destructor dereferences at the end (_Ptr[-1] read and
+    // decremented: unknown memory) - and a longer one the strcat loop's own counters. Such a description (a template
+    // name of roughly 160 to 520 characters or more, by the seats and town choices; rmg.txt does not limit it) is
+    // refused.
+    constexpr size_t kLongestHarmlessDescription = 691;
+    if (hdPlusRules) {
+        // LoHooks 0x54a50c, 0x54a52c (0x0109a1e0, 0x0109a270): behind the text, the seed itself as eight nibbles, the
+        // lowest first, and a zero, all counted in the string's length.
+        constexpr int kNibbles = 8, kNibbleBits = 4, kNibbleMask = 0xf;
+        for (int nibble = 0; nibble < kNibbles; ++nibble) description += char(realSeed >> nibble * kNibbleBits & kNibbleMask);
+        description += '\0';
+    }
+    if (description.size() > kLongestHarmlessDescription) throw NotReproduced{"map description past its stack buffer"};
     w.String(description);
     w.U8(1);
     if (mapVersion >= kMapAb) w.U8(0);
@@ -223,9 +293,13 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
         const TemplateZone& tz = *zone.templateZone;
         int32_t player = tz.playerIndex;
         if (player < 0) continue;
-        if (player >= kRmgPlayerCount) throw NotReproduced{"template player index"};
-        player = playerIndexMap[player + 1];
+        // asm 0x54a0da..0x54a0e5: m_playerIndexMap[player + 1] unchecked (DI2-Q7-2: past it m_opaque0f04, then
+        // m_townChoices; PlayerIndexAt).
+        player = PlayerIndexAt(player + 1);
         if (player < 0 || !zone.hasPrimaryTown) continue;
+        // A seat past 7 (a town choice 8 read as a seat) indexes the frame's 8-entry canBeHuman / canBeComputer /
+        // mainTowns / legalAlignments past their ends: not emulated.
+        if (player >= kRmgPlayerCount) throw NotReproduced{"a header seat past the frame's arrays"};
         if (tz.kind == kZoneHuman && !canBeHuman[player]) {
             ++generatedHumanTowns;
             canBeHuman[player] = 1;
@@ -273,7 +347,11 @@ void Generator::WriteMapHeader(std::vector<uint8_t>& out) {
     if (!computerTeamCount) computerTeamCount = computerPlayerCount;
     if (!humanTeamCount) humanTeamCount = humanPlayerCount;
     if (!computerPlayerCount) humanTeamCount = std::max(humanTeamCount, 2);
-    if (humanTeamCount >= humanPlayerCount && computerTeamCount >= computerPlayerCount) {
+    if (hd.teams) {
+        w.U8(kRmgPlayerCount);
+        w.Bytes(hd.teams->data(), hd.teams->size());
+        mod::NoteChange("HD.UI.Ext.ScenarioMgr: a random map's teams");
+    } else if (humanTeamCount >= humanPlayerCount && computerTeamCount >= computerPlayerCount) {
         w.U8(0);
     } else {
         int8_t teams[kRmgPlayerCount] = {};
@@ -478,10 +556,12 @@ void Generator::WriteSpellScroll(Writer& w, const Object& o) {
     w.U8(0), w.U8(o.spell), w.U16(0), w.U8(0);
 }
 
+uint32_t WitchHutSkills() { return mod::HdMapRules() ? mod::kHdWitchHutSkills : uint32_t(kWitchHutSkills); }
+
 // The witch hut's write: the allowed skills (AB: the first 16 skills but Navigation and Necromancy, 0xefdf).
 void Generator::WriteWitchHut(Writer& w, const Object& o) {
     WriteObjectBase(w, o);
-    if (mapVersion >= kMapAb) w.U32(kWitchHutSkills);
+    if (mapVersion >= kMapAb) w.U32(WitchHutSkills());
 }
 
 // The object's write (a virtual call).
@@ -553,7 +633,10 @@ GenerateResult GenerateToFile(GeneratorRequest& request, const GeneratorData& da
     if (strength > 5) strength = 5;
     if (request.humanPlayers + request.computerPlayers < 2) request.humanPlayers = 1, request.computerPlayers = 1;
     Generator generator(data, request, strength, seed, rng, progress);
+    if (mod::Current().hd.fixRmgStartingHeroInPrison)
+        PrisonExclusionFrom(mod::RmgLobbyHeroes(), generator.prisonExcluded);  // HD's LoHook 0x54c4db
     generator.checkpoint = checkpoint;
+    generator.hd = request.hd;
     for (int32_t seat = 0; seat < kRmgPlayerCount; ++seat) {
         if (request.humanSeats[seat]) generator.fixedHumanPlayers[seat] = 1;
         generator.townChoices[seat] = request.townChoices[seat];
@@ -567,6 +650,7 @@ GenerateResult GenerateToFile(GeneratorRequest& request, const GeneratorData& da
 GenerateResult GenerateRandomMap(GeneratorRequest& request, const GeneratorData& data, int32_t seed, Random& rng,
                                  const std::string& path, std::vector<uint8_t>* memory, ProgressBar* progress) {
     res::GzWriter file;
+    // Inlined here: TGzFile::TGzFile GOG 0x4d6c50 (the gz file's member initializers; Open opens it)
     if (!(memory ? file.OpenMemory("wb6") : file.Open(path, "wb6"))) return GenerateResult::OpenFailed;
     std::vector<uint8_t> stream;
     GenerateResult result = GenerateToFile(request, data, seed, rng, stream, nullptr, progress);

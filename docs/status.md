@@ -1,53 +1,36 @@
-# Project status
+# Project status (the mod line)
 
-Updated: 2026-11-27 (working project `c83d4836`). The detailed working log is [findings.md](findings.md); every
-subsystem has a write-up in [re/notes](../re/notes).
+## The original: frozen
 
-## Goal
+Branch `main`, tag `original-freeze-1`.
+- **Porting**: 3662 of the 3672 functions of the game code are ported or replaced by our own implementation (99.7%).
+  The other 10 are never called by the original.
+- **Tests**: 535 diff tests pass in the full run against the original exe; both audits pass.
+- Since the freeze, `main` only gets fixes of bugs the original also has. Each fix comes with a diff test.
 
-A complete reimplementation of Heroes of Might and Magic III: The Shadow of Death 3.2 as a new C++ program whose
-behavior matches the original 1:1, then a mod version on top of it that stays compatible with the original's maps and
-saves.
+## The mod version: in progress
 
-## Reference
+Branch `mod`.
 
-The original English `HEROES3.EXE` of GOG Complete (engine 3.2, 2,732,032 bytes, MSVC 6). The diff tests load this
-exe; addresses in code and notes are its addresses unless a file says otherwise (several tables also carry the
-addresses of the English SoD 3.2 exe that HD Mod runs and of the Russian SoD 3.2 build, see
-[re/README.md](../re/README.md)). The matching decompilation [homm3-decomp](https://github.com/sushi-shi/homm3-decomp)
-(CC0) of the same exe was the main reading aid; every ported function is confirmed against the exe itself.
+| Part | State |
+|---|---|
+| HD Mod and SoD_SP as options | Large parts are done: the high resolutions and the 32-bit picture, HD's windows and interface additions, SoD_SP's options and fixes. Each option is compared with the real mod in both states. Some injections are still open (`re/patchmap/hd_test_ledger.csv`). Left out on purpose: the "Balance and gameplay" pack, the online lobby, simultaneous turns, the tournament parts |
+| Extended Logic (our mod) | started: the exchange of heroes in a town |
+| Mods window, third-party mod packages | done: options, sets, reset, saved games and network games carry the options |
+| Recordings and the replay viewer | a test feature, switched on for each game by hand: recording (the players' clicks and keys; actions later), the viewer's panel and list, one row per press, battles entered, pause, rewind, play on from a step on the map or in a battle |
+| Interface texts | English and Russian (`lang/`) |
+| Control API and MCP server | done: `h3_mcp`, `re/notes/mcp-control.md` |
+| x64 build | the mod version builds and runs as a 64-bit program. The diff tests stay 32-bit: they load the original exe |
+| Refactoring by layers | in progress: content enums, a model facade, a frozen-build oracle that compares whole games with the frozen original (`re/notes/oracle-replay.md`) |
 
-## Method
-
-1. Read the function (homm3-decomp, the assembly, our Ghidra database with names and types from H3API and homm3-decomp).
-2. Port it to C++ (`src/h3/...`), keeping the original's data layouts where saves or out-of-range values depend on them.
-3. Diff test (`tests/difftest`): the harness loads the original exe into its own 32-bit process at `0x400000`, puts
-   the same state into both, calls the original and ours, and compares results, memory and, for drawing code, pixels.
-4. Audits keep the port honest: a call-graph audit (every callee of an original function is called or marked) and
-   branch coverage (every block of a ported function not reached by a test has a recorded reason: dead, proven
-   unreachable, a crash of the original, ...). Tables in [re/audit](../re/audit).
-
-## Done
-
-- **Porting**: 3662 of the 3672 functions of the game code are ported or replaced by our own implementation (99.7%;
-  STL / iostream internals by `std`, DirectDraw by our output, and so on); the other 10 are never called by the
-  original.
-- **The game** `h3_game` runs on our code end to end: startup, main menu, lobby (single, hot seat, network), new
-  games and saves of every version, adventure map, object visits, towns, heroes, battles (visible and hidden),
-  adventure and combat AI, random map generator, campaigns, sound and video, the Windows menu bar.
-- **Tests**: 535 diff tests, all passing in the full run (`H3_FULL=1`: every installed map and save); unit tests;
-  both audits pass.
-- **The freeze**: this state is tagged `original-freeze-1` (branch `main`): from here `main` only gets fixes of bugs
-  the original also has.
-- **Out-of-range values**: hex-edited maps and saves (ids past the tables, odd player numbers) behave as in the
-  original: reads past the exe's tables are modeled, crashes of the original are documented
-  ([re/audit](../re/audit)).
-- **Analysis**: names, signatures, vtables and types from H3API and homm3-decomp ported onto three builds (English
-  GOG, English SoD 3.2 run by HD Mod, Russian SoD 3.2); a map of all HD Mod / SoD_SP patches by address; the whole
-  Ghidra markup exported as text ([re/exports/markup](../re/exports/markup/README.md)).
+How the game is compared with the original, and how to report a difference: [README](../README.md#how-close-it-is-to-the-original).
+Each difference found becomes a test and a fix. A fix of a bug the original line shares goes into `main` too.
 
 ## Next
 
-1. The mod version (branch `mod`): refactoring by layers, HD Mod and SoD_SP behavior as options tested in both states,
-   a control API with an MCP server, mods.
-2. Later: Russian texts of the exe, a map editor, a release with an installer for an owned copy of the game.
+1. The rest of HD Mod and SoD_SP, then more Extended Logic features.
+2. Recordings of the game's actions instead of clicks (old recordings keep opening); branching a game off at any step of a replay.
+3. Comparing whole recorded games of the computer players with the original (`re/notes/paragon-replay.md`).
+4. Later: a map editor, more languages.
+
+Details of every subsystem are in [re/notes](../re/notes) and [findings.md](findings.md).

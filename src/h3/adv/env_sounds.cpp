@@ -1,12 +1,15 @@
 #include "h3/adv/env_sounds.h"
 
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
 #include "h3/adv/adv_ids.h"
 #include "h3/adv/terrain_cost.h"
+#include "h3/av/game_sound.h"
 #include "h3/game/adventure_data.h"
 #include "h3/map/h3m_objects.h"
+#include "h3/res/exe_image.h"
 
 namespace h3::adv {
 
@@ -75,13 +78,6 @@ constexpr TypeSound kGenerator1Sounds[] = {
     {114, 14}, {115, 16},
 };
 
-// g_creatureGenerator1Types 0x63d570: the creature of each first-dwelling subtype (game::kDwellingCreatures). nullopt:
-// a subtype past the table (the original reads the exe's data around it).
-std::optional<int32_t> Generator1Creature(int32_t subtype) {
-    if (subtype < 0 || subtype >= game::kDwellingSubtypeCount) return std::nullopt;
-    return game::kDwellingCreatures[subtype];
-}
-
 int32_t Lookup(const TypeSound* table, size_t count, int32_t key, int32_t fallback) {
     for (size_t i = 0; i < count; ++i)
         if (table[i].type == key) return table[i].sound;
@@ -102,7 +98,8 @@ void CheckLoadSample(const EnvSoundWorld& w, EnvSounds& s, int32_t id) {
 
 }  // namespace
 
-std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y, int32_t z) {
+std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y, int32_t z,
+                                  const game::HeroTables* tables) {
     const map::MapBody& b = g.map.map.body;
     const int64_t at = (int64_t(z) * b.size + y) * b.size + x;  // NewfullMap::cell: the map's own size
     if (at < 0 || at >= int64_t(b.cells.size())) return std::nullopt;
@@ -129,8 +126,20 @@ std::optional<int32_t> GetSoundId(const map::NewMapGame& g, int32_t x, int32_t y
             if (c.objectSubtype == 1) return kAntiMagicGarrisonSound;
             return kNoEnvSound;
         case kCreatureGenerator1: {
-            const std::optional<int32_t> creature = Generator1Creature(c.objectSubtype);
-            if (!creature) return std::nullopt;
+            // g_creatureGenerator1Types[cell subtype] (movsx word), unchecked: game::Generator1CreatureAt.
+            const std::optional<int32_t> creature = game::Generator1CreatureAt(tables, c.objectSubtype);
+            if (!creature) {
+                // A word of the import address table: the loader writes a DLL function's address (no creature of the
+                // switch) over each entry and leaves the zero terminators between the DLLs' lists (creature 0).
+                if (!tables || !tables->exe || !tables->generator1Types) return std::nullopt;
+                const uint32_t va = tables->generator1Types + uint32_t(c.objectSubtype) * uint32_t(sizeof(uint32_t));
+                const uint8_t* word = tables->exe->At(va, sizeof(uint32_t));
+                if (!word || !tables->exe->InImportTable(va, sizeof(uint32_t))) return std::nullopt;
+                uint32_t v;
+                std::memcpy(&v, word, sizeof v);
+                if (v != 0) return kSwordsmanGeneratorSound;
+                return Lookup(kGenerator1Sounds, std::size(kGenerator1Sounds), 0, kSwordsmanGeneratorSound);
+            }
             return Lookup(kGenerator1Sounds, std::size(kGenerator1Sounds), *creature, kSwordsmanGeneratorSound);
         }
         case kCreatureGenerator4:
@@ -159,7 +168,7 @@ int InsertSound(const EnvSoundWorld& w, EnvSounds& s, int32_t x, int32_t y, int3
     // sound only (the host's EnvSoundHost): soundManager::stopSample GOG 0x599e80, soundManager::memorySample GOG
     // 0x59a210, ResourceManager::GetSample GOG 0x55c720 (checkLoadSample).
     if (x < 0 || y < 0 || z < 0 || x >= w.mapWidth || y >= w.mapHeight) return 0;
-    const std::optional<int32_t> found = GetSoundId(*w.game, x, y, z);
+    const std::optional<int32_t> found = GetSoundId(*w.game, x, y, z, w.tables);
     if (!found) return map::kNotReproduced;
     const int32_t id = *found;
     if (id == kNoEnvSound) return 0;
@@ -272,6 +281,29 @@ void TrimLoopingSounds(const EnvSoundWorld& w, EnvSounds& s, int32_t maxSoundsAl
             s.loaded[size_t(i)] = false;
         }
     }
+}
+
+std::string PickupSampleName(int32_t drawn) {
+    char name[16];
+    std::snprintf(name, sizeof name, "pickup%02d.82M", drawn);
+    return name;
+}
+
+void FizzleCenterSound(bool completeDrawEnabled, int whichSound, Random& rng) {
+    if (!completeDrawEnabled) return;
+    std::string name;
+    if (whichSound == int(FizzleSound::kKillFade)) {
+        name = "killfade.82M";
+    } else if (whichSound == int(FizzleSound::kPickup)) {
+        constexpr int32_t kFirst = 1, kLast = 7;  // pickup01..07
+        // rng: GOG 0x4acbdc 0x4ac98d 0x49e1e1 0x49e98b 0x49ec99 0x49ef55 0x49f721 0x4a0e27 0x4a11f2 0x4a23bb 0x4a4143
+        // 0x4a4982 0x4a4b3a 0x4a4d18 0x4a4f6f 0x4a51e6 0x4a53c6 0x4a5df4 0x4a5ff9 0x4a6663 0x4a9be0
+        // (fizzleCenter and its inlined copies)
+        name = PickupSampleName(rng.Range(kFirst, kLast));
+    } else {
+        return;
+    }
+    av::LaunchSample(name.c_str(), av::kNoTimeLimit, av::kSampleChannel);
 }
 
 // advManager::eventSound GOG 0x4ab410: the switch over the object types (adventureobjecttype.h's numbers).

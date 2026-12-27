@@ -12,32 +12,47 @@ original function is attributed to our code at one of three levels:
   module    only the file-level comment: the whole module is the port
 
 For each attributed original, each of its direct callees is:
-  covered   claimed by a function the port reaches, or named in a comment inside the port or in an unclaimed helper
-            it reaches (an inlined callee is covered by naming it there), or (module level) named anywhere in the
-            module's comments
+  covered   claimed by a function the port reaches, or a callback member standing for it is called, or (module level)
+            claimed in the module's file-level comments, or named with the callee's address in an `Inlined here`
+            comment of the port (logic only: a sound/video callee cannot be inlined)
+  hosted    named with a `host: <callback>` marker: our host performs the effect through that callback, which must exist
+            (a function or a callback member) and be called by the port -> marked_calls.csv; otherwise a missing row
+            with the status `host`
+  covers    named in a `covers: <name> <addr> via A -> B -> C` comment of the port: the chain is checked (A called
+            from the port's reach, each link calling the next, C claiming the callee) -> covered_via.csv; a broken
+            chain is a missing row with the status `covers`
   marked    named in a comment of the port together with a marker word (`not ported:`, `stub`, `partial`, `skips`,
             `ui only`, ... see re/notes/audit.md): a deliberate gap -> marked_calls.csv
   missing   neither -> missing_calls.csv, with the status `unreached` (ported elsewhere but this port does not reach
-            it: the likeliest real omission), `mentioned` (only named in some other comment) or `unported`
+            it: the likeliest real omission), `near` (the port reaches the callee's module, not its function),
+            `mentioned` (only named in some other comment) or `unported`
+A plain comment naming a callee (with no marker) gives no credit (the strict rule, 2026-11-30: a comment never stands
+in for a call); such rows carry `rule` = strict.
 
-Reaching follows our call graph (called names resolved by name, same file first) through helpers that claim no
-original of their own and through functions claiming the same original; a function claiming another original is a
-leaf. A module-level port reaches from every function of the module.
+Reaching follows our call graph (called names resolved by name and by the way they are called: `F(` free functions and
+the caller's class, `x.F(` / `x->F(` methods, `Q::F(` Q's class or namespace; a free call prefers the caller's
+namespace; same file first for common names) through helpers that claim no original of their own and through functions
+claiming the same original, at most MAX_DEPTH (4, env H3_AUDIT_DEPTH) calls deep. A function claiming another original
+is a leaf, unless that original is no direct callee and shares callees with this one (GOG inlined it here). A
+same-named method is taken as an override of the port only when it claims no other original. A module-level port
+reaches from every function of the module. `--explain <GOG>` prints how each callee of one original
+is covered, with the call path.
 
 Addresses: `GOG 0x..`, `ENG 0x..`, `RUS 0x..` name the build; in a module whose header says "Reference in Heroes3.exe
 (RUS" a bare address is RUS; elsewhere a bare address is GOG when a GOG function starts there,
 unless it is the ENG twin of the address before it ("moveHero 0x4805e0 (0x47ff00)") or the name before it fits the
 ENG function better; otherwise ENG (translated with re/match/gog_eng_map.csv). Only function starts count.
 
-Outputs (re/audit/): missing_calls.csv (ranked: tier, then status), marked_calls.csv, ports.csv (original -> our
+Outputs (re/audit/): missing_calls.csv (ranked: tier, then status), marked_calls.csv, covered_via.csv, ports.csv (original -> our
 function or module), summary.md. Tiers: 1 init/clear/reset, 2 state writes, 3 other logic, 4 UI, 5 sound/video,
 6 network/debug (from the callee's name and homm3-decomp unit).
 
 Usage:
   python -I tools/scripts/callgraph_audit.py [--root <repo>] [--decomp <homm3-decomp-src>] [--check]
-    [--update-baseline]
+    [--update-baseline] [--explain <GOG address>]
 --check fails when a missing row is not in re/audit/baseline.csv (key: original + callee): a new or changed port skips
-a callee without calling or marking it. --update-baseline rewrites the baseline (only after triaging the new rows).
+a callee without calling or marking it. --update-baseline rewrites the baseline (only after triaging the new rows);
+its `rule` column keeps where each accepted row came from (old, strict, reach, host, later).
 """
 import argparse
 import collections
@@ -50,6 +65,18 @@ import sys
 MARKERS = re.compile(r'(not ported|not called|\bstub|\bpartial|\bskip|left out|ui[- ]only|sound[- ]only|'
                      r'video[- ]only|not needed|deliberately|\brefus|kNotReproduced|headless|not reproduced|'
                      r'by design|drawing only|leaves? out|omit)', re.I)
+# `host: <callback>` with the callee's address: our host performs the callee's effect (a sample, a redraw, a dialog)
+# through the named callback; the audit checks that the callback exists and that the port reaches a call of it.
+HOST = re.compile(r'\bhost:\s*(?:[A-Za-z_]\w*\s*(?:::|->|\.)\s*)*([A-Za-z_]\w*)')
+# `Inlined here: <name> <addr>` (or "inlined"): the callee's body is written out in the port. Covers logic; a sound or
+# video callee (tier 5) cannot be inlined, it needs a call, `host:` or a gap marker.
+INLINED = re.compile(r'\binlin(?:ed|es|e)\b', re.I)
+# `covers: <name> <addr> via A -> B -> C` (one comment line): the port issues the callee's effect through a chain of our
+# functions deeper than the reach walk follows, or through a port the walk treats as a leaf. The audit checks the chain:
+# A is called from the port (within the reach), each link calls the next, and the last one claims the callee (or is a
+# callback member standing for it). A checked chain covers the callee (covered_via.csv); a broken one is a missing row
+# with the status `covers`.
+COVERS = re.compile(r'\bcovers:\s.*?\bvia\s+([A-Za-z_~][\w:~]*(?:\s*->\s*[A-Za-z_~][\w:~]*)*)')
 ADDR = re.compile(r'(?:\b(GOG|ENG|RUS)\b[ :]*)?\b0x(?:00)?([4-6][0-9a-fA-F]{5})\b')
 KEYWORDS = {'if', 'while', 'for', 'switch', 'return', 'sizeof', 'catch', 'static_cast', 'reinterpret_cast',
             'const_cast', 'dynamic_cast', 'decltype', 'alignof', 'alignas', 'noexcept', 'throw', 'new', 'delete',
@@ -210,12 +237,22 @@ class Original:
 # ---------------------------------------------------------------- our sources
 
 class Func:
-    __slots__ = ('qname', 'name', 'file', 'line', 'end', 'claims', 'mentions', 'marks', 'calls', 'stub', 'module')
+    __slots__ = ('qname', 'name', 'file', 'line', 'end', 'claims', 'mentions', 'marks', 'calls', 'stub', 'module',
+                 'inlined', 'hosts', 'covers', 'callkinds', 'cls', 'ns')
 
     def __init__(self, qname, file, line):
         self.qname, self.name, self.file, self.line = qname, qname.split('::')[-1], file, line
         self.end = line
-        self.claims, self.mentions, self.marks, self.calls = set(), set(), {}, set()
+        # mentions: {GOG: (file, line)} of addresses in the body's comments with no marker (no credit any more);
+        # inlined: {GOG: text} of `Inlined here` comments; hosts: {GOG: (callback, text)} of `host:` comments.
+        self.claims, self.mentions, self.marks, self.calls = set(), {}, {}, set()
+        self.inlined, self.hosts = {}, {}
+        self.covers = {}  # {GOG: ([chain names], text)} of `covers: ... via A -> B` comments
+        # callkinds: {name: {'free' | 'member' | 'q:<qualifier>'}}: how each name is called (`F(`, `x.F(` / `x->F(`,
+        # `Q::F(`), so that a free call does not resolve to a same-named method of an unrelated class.
+        self.callkinds = collections.defaultdict(set)
+        self.cls = qname.rsplit('::', 1)[0].split('::')[-1] if '::' in qname else ''
+        self.ns = ''  # the innermost named namespace (`adv` of h3::adv)
         self.stub = False
         self.module = None
 
@@ -364,9 +401,12 @@ class Sources:
         self.funcs = []
         self.decls = []        # (file, name, claims, stub, marks)
         self.file_claims = []  # (file, line, gog, text, marked, name before the address)
+        self.file_hosts = []   # (file, gog, callback, text): file-level `host:` markers
         self.all_mentions = collections.defaultdict(list)
         self.hooks = collections.defaultdict(set)  # callback member name -> the originals it stands for
         self.file_hooks = set()
+        self.hook_names = set()  # every callback member's name (for `host:` markers)
+        self.bases = collections.defaultdict(set)  # class name -> its base classes' names (the last `::` part)
         files = []
         for d in dirs:
             for dirpath, _, fs in os.walk(os.path.join(root, d)):
@@ -476,6 +516,8 @@ class Sources:
             return got
 
         scope = []  # 'ns' | 'class'
+        nss = []  # (scope depth, namespace name)
+        self._nss = nss
         classes = []  # (scope depth, class name)
         i, n = 0, len(toks)
         head_start = 0
@@ -484,6 +526,8 @@ class Sources:
             if t in (';', '}'):
                 if t == '}' and scope:
                     scope.pop()
+                    while nss and nss[-1][0] > len(scope):
+                        nss.pop()
                     while classes and classes[-1][0] > len(scope):
                         classes.pop()
                 if t == ';' and rel.endswith('.h'):
@@ -496,6 +540,9 @@ class Sources:
                 words = [x for x, _ in head]
                 if words[:1] == ['namespace'] or words[:1] == ['extern']:
                     scope.append('ns')
+                    named = [w for w in words[1:] if re.match(r'[A-Za-z_]\w*$', w)]
+                    nss.append((len(scope), named[-1] if named and words[0] == 'namespace' else
+                                nss[-1][1] if nss else ''))
                 elif any(w in ('class', 'struct', 'union') for w in words[:4]) and '(' not in words and \
                         '=' not in words:
                     scope.append('class')
@@ -503,8 +550,26 @@ class Sources:
                     cname = next((w for w in words[k + 1:] if re.match(r'[A-Za-z_]', w) and
                                   w not in ('alignas', '__declspec', 'final')), '')
                     classes.append((len(scope), cname))
+                    # The base classes (`class X : public A, protected ns::B<T>`): unqualified calls in X's methods
+                    # also find A's and B's methods (2026-12-16, AUD-UI-13).
+                    if ':' in words[k + 1:]:
+                        depth = 0
+                        last = None
+                        for w in words[words.index(':', k + 1) + 1:] + [',']:
+                            if w == '<':
+                                depth += 1
+                            elif w == '>':
+                                depth -= 1
+                            elif depth == 0 and w == ',':
+                                if last:
+                                    self.bases[cname].add(last)
+                                last = None
+                            elif depth == 0 and re.match(r'[A-Za-z_]\w*$', w) and \
+                                    w not in ('public', 'private', 'protected', 'virtual'):
+                                last = w
                 else:
                     fh = function_head(head)
+                    inits = []
                     if fh:
                         qname, init = fh
                         if init is not None:
@@ -517,6 +582,7 @@ class Sources:
                                 if toks[j][0] == '{':
                                     break
                                 j += 1
+                            inits = toks[head_start + init + 1:j]
                             i = j
                     end = matching(toks, i, '{', '}')
                     if fh and i < n:
@@ -524,7 +590,7 @@ class Sources:
                         if classes and scope and scope[-1] == 'class' and '::' not in qn:
                             qn = classes[-1][1] + '::' + qn
                         self._function(rel, qn, head[0][1], toks[i][1], toks[end][1], toks[i + 1:end],
-                                       header_lines, cby, used)
+                                       header_lines, cby, used, inits)
                     i = end + 1
                     head_start = i
                     continue
@@ -547,16 +613,33 @@ class Sources:
         # File-level comments: everything not used by a function or a declaration.
         for ln in sorted(cby):
             for t in cby[ln]:
+                host = HOST.search(t)
+                cov = COVERS.search(t)
                 for g, nm in self.comment_addrs(t):
                     self.all_mentions[g].append((rel, ln))
-                    if ln not in used:
+                    if cov:
+                        continue  # `covers:` belongs to a function; at file level it claims nothing
+                    if ln not in used and host:
+                        self.file_hosts.append((rel, g, host.group(1), t.strip()[:160]))
+                    elif ln not in used:
                         self.file_claims.append((rel, ln, g, t.strip(), bool(MARKERS.search(t)), nm))
 
-    def _scan(self, texts):
+    def _scan(self, texts, hosts=None, covers=None):
         claims, marks, stub = set(), {}, False
         for t in texts:
             marked = bool(MARKERS.search(t))
+            host = HOST.search(t)
+            cov = COVERS.search(t)
             for g, _ in self.comment_addrs(t):
+                if cov:
+                    if covers is not None:
+                        covers.setdefault(g, (re.split(r'\s*->\s*', cov.group(1)), t.strip()[:160]))
+                    continue  # not a claim
+                if host:
+                    if hosts is not None:
+                        hosts.setdefault(g, (host.group(1), t.strip()[:160]))
+                    marks.setdefault(g, t.strip()[:160])  # not a claim
+                    continue
                 if marked:
                     marks.setdefault(g, t.strip()[:160])
                 claims.add(g)
@@ -564,30 +647,64 @@ class Sources:
                 stub = True
         return claims, marks, stub
 
-    def _function(self, rel, qname, head_line, body_line, end_line, body, header_lines, cby, used):
+    def _function(self, rel, qname, head_line, body_line, end_line, body, header_lines, cby, used, inits=()):
         fn = Func(qname, rel, head_line)
+        fn.ns = self._nss[-1][1] if self._nss else ''
         fn.end = end_line
         hl = header_lines(head_line) + list(range(head_line, body_line + 1))
         used.update(hl)
-        claims, marks, fn.stub = self._scan([t for ln in hl for t in cby.get(ln, [])])
+        claims, marks, fn.stub = self._scan([t for ln in hl for t in cby.get(ln, [])], fn.hosts, fn.covers)
         # A header's address with a marker ("not ported: x 0x...") marks a gap rather than claiming x.
         fn.claims = claims - set(marks)
-        fn.marks = marks
+        fn.marks = {g: t for g, t in marks.items() if g not in fn.hosts}
         for ln in range(body_line + 1, end_line + 1):
             used.add(ln)
             for t in cby.get(ln, []):
                 marked = bool(MARKERS.search(t))
+                host = HOST.search(t)
+                inl = bool(INLINED.search(t))
+                cov = COVERS.search(t)
                 for g, _ in self.comment_addrs(t):
-                    if marked:
+                    if cov:
+                        fn.covers.setdefault(g, (re.split(r'\s*->\s*', cov.group(1)), t.strip()[:160]))
+                    elif host:
+                        fn.hosts.setdefault(g, (host.group(1), t.strip()[:160]))
+                    elif marked:
                         fn.marks.setdefault(g, t.strip()[:160])
+                    elif inl:
+                        fn.inlined.setdefault(g, t.strip()[:160])
                     else:
-                        fn.mentions.add(g)
-        words = [x for x, _ in body]
+                        fn.mentions.setdefault(g, (rel, ln))
+        # A constructor's initializer list (2026-12-16, AUD-UI-13): a base or member initializer `Name(...)` /
+        # `Name{...}` at the list's top level runs Name's constructor only (kind 'ctor': a member `color(c)` resolves
+        # to nothing); calls inside the initializers' arguments count as in the body.
+        iw = [x for x, _ in inits]
+        top = set()
+        depth = 0
+        for k, w in enumerate(iw):
+            if w in ('(', '{'):
+                depth += 1
+            elif w in (')', '}'):
+                depth -= 1
+            elif depth == 0 and re.match(r'[A-Za-z_]', w) and k + 1 < len(iw) and iw[k + 1] in ('(', '{') and \
+                    (k == 0 or iw[k - 1] in (',', '::')):
+                top.add(k)
+                fn.calls.add(w)
+                fn.callkinds[w].add('ctor')
+        words = [w if k not in top else ',' for k, w in enumerate(iw)] + [';'] + [x for x, _ in body]
+        local_types = {}  # a local's name -> its declared type (`Type name`, `Type* name`, `Type& name`)
         for k, w in enumerate(words):
             if not re.match(r'[A-Za-z_]', w) or w in KEYWORDS:
                 continue
             nxt = words[k + 1] if k + 1 < len(words) else ''
             prev = words[k - 1] if k else ''
+            if w[0].isupper() and prev in ('', ';', '{', '}', '::', ')', 'const'):
+                j = k + 1
+                while j < len(words) and words[j] in ('*', '&'):
+                    j += 1
+                if j + 1 < len(words) and re.match(r'[a-z_]\w*$', words[j]) and words[j] not in KEYWORDS and \
+                        words[j + 1] in ('(', ';', '{', '=', ','):
+                    local_types[words[j]] = w
             if w in ('make_unique', 'make_shared') and nxt == '<':
                 # std::make_unique<T>(...): T's constructor (the last name before the closing '>').
                 j = k + 2
@@ -595,12 +712,33 @@ class Sources:
                     j += 2
                 if j < len(words) and re.match(r'[A-Za-z_]', words[j]):
                     fn.calls.add(words[j])
+                    fn.callkinds[words[j]].add('any')
+                    # The object is destroyed by its owner or at the scope's end: T's destructor (2026-12-16).
+                    fn.calls.add('~' + words[j])
+                    fn.callkinds['~' + words[j]].add('dtor')
+            if (w[0].isupper() and re.match(r'[a-z_]\w*$', nxt) and nxt not in KEYWORDS and k + 2 < len(words) and
+                    words[k + 2] in ('(', ';', '{') and prev in ('', ';', '{', '}', '::', ')')):
+                # A local `Type name(...)` / `Type name;` / `Type name{...}`: Type's constructor runs (2026-12-14; like
+                # make_unique above). It resolves only to a constructor (a method of class Type named Type), so a
+                # plain struct, or a nested type sharing a method's name (`HeroWorld::Town wt;`), adds nothing.
+                fn.calls.add(w)
+                fn.callkinds[w].add('ctor')
+                fn.calls.add('~' + w)  # and destroyed at the scope's end (2026-12-16)
+                fn.callkinds['~' + w].add('dtor')
+            kind = 'member' if prev in ('.', '->') else ('q:' + words[k - 2]) if prev == '::' and k >= 2 else 'free'
+            if kind == 'member' and k >= 2 and words[k - 2] in local_types and (k < 3 or words[k - 3] not in ('.', '->', '::')):
+                # A method of a local whose type is declared in the function (2026-12-16, AUD-UI-13): the type's
+                # own and its bases' methods, as C++ looks it up (`source.Draw(...)` of a Bitmap16, not a widget's).
+                kind = 'r:' + local_types[words[k - 2]]
             if nxt == '(' or (nxt == '<' and prev in ('.', '->', '::', '=', '(', ',', 'return', ';', '{', '}')):
                 fn.calls.add(w)
+                fn.callkinds[w].add(kind)
             elif prev in ('&', '(', ',', '=', '{', 'return') and nxt in (',', ')', ';', '}'):
                 fn.calls.add(w)  # a function passed by name (callbacks, tables)
+                fn.callkinds[w].add('any')
             elif prev in ('.', '->') and nxt in (',', ')'):
                 fn.calls.add(w)  # a callback member passed to a caller (`Call(w.host->castSpell, spell)`)
+                fn.callkinds[w].add('member')
         self.funcs.append(fn)
 
     def _declaration(self, rel, head, header_lines, cby, used):
@@ -615,10 +753,12 @@ class Sources:
             return
         hl = header_lines(head[0][1]) + list(range(head[0][1], head[-1][1] + 1))
         texts = [t for ln in hl for t in cby.get(ln, [])]
-        claims, marks, stub = self._scan(texts)
-        if claims:
+        hosts = {}
+        claims, marks, stub = self._scan(texts, hosts)
+        if claims or hosts:
             used.update(ln for ln in hl if ln in cby)
-            self.decls.append((rel, fh[0].split('::')[-1], claims - set(marks), stub, marks, hl))
+            self.decls.append((rel, fh[0].split('::')[-1], claims - set(marks), stub,
+                               {g: t for g, t in marks.items() if g not in hosts}, hl, hosts))
 
     def _hook(self, head, words, header_lines, cby, used):
         """A callback member (std::function or a function pointer) whose comment names the original it stands for:
@@ -640,6 +780,7 @@ class Sources:
         if not names:
             return
         self.file_hooks.update(names)
+        self.hook_names.update(names)
         name = names[-1]
         hl = header_lines(head[0][1]) + list(range(head[0][1], head[-1][1] + 1))
         claims, marks, _ = self._scan([t for ln in hl for t in cby.get(ln, [])])
@@ -648,7 +789,7 @@ class Sources:
             self.hooks[name] |= claims - set(marks)
 
     def _attach_declarations(self):
-        for rel, name, claims, stub, marks, _ in self.decls:
+        for rel, name, claims, stub, marks, _, hosts in self.decls:
             mod = self.module_of[rel]
             same = [f for f in self.module_funcs[mod] if f.name == name]
             if not same:
@@ -658,6 +799,8 @@ class Sources:
                 # No definition found (an inline in a class, a pure virtual): the claim stays at module level.
                 for g in claims:
                     self.file_claims.append((rel, 0, g, 'declaration ' + name, False, name))
+                for g, (cb, t) in hosts.items():
+                    self.file_hosts.append((rel, g, cb, t))
                 continue
             # A group comment over several declarations: a claim goes to the module function of its name if any.
             rest = set()
@@ -674,12 +817,17 @@ class Sources:
                 f.stub = f.stub or stub
                 for g, t in marks.items():
                     f.marks.setdefault(g, t)
+                for g, t in hosts.items():
+                    f.hosts.setdefault(g, t)
 
     def _attach_file_claims(self):
         """File-level addresses: to the module function of the same name, else to the module."""
         self.module_claims = collections.defaultdict(set)   # module -> GOG addresses (port at module level)
         self.module_marks = collections.defaultdict(dict)   # module -> {GOG: text}
         self.module_where = {}
+        self.module_hosts = collections.defaultdict(dict)   # module -> {GOG: (callback, text)}
+        for rel, g, cb, text in self.file_hosts:
+            self.module_hosts[self.module_of[rel]].setdefault(g, (cb, text))
         self.name_attached = 0
         for rel, ln, g, text, marked, nm in self.file_claims:
             mod = self.module_of[rel]
@@ -703,13 +851,67 @@ class Sources:
                 self.module_claims[mod].add(g)
                 self.module_where.setdefault((mod, g), '%s:%d' % (rel, ln))
 
+    def ancestors(self, cls):
+        out, todo = set(), [cls]
+        while todo:
+            for b in self.bases.get(todo.pop(), ()):
+                if b not in out:
+                    out.add(b)
+                    todo.append(b)
+        return out
+
     def callees(self, fn):
-        """Our functions a function may call (by name; within the file when the name is common)."""
+        """Our functions a function may call (by name and the way it is called; within the file when the name is
+        common). A free call `F(...)` resolves to free functions and to methods of the caller's own class, `x.F(...)`
+        to methods, `Q::F(...)` to Q's; when nothing fits, to every function of the name."""
         out = []
         for nm in fn.calls:
             cands = self.by_name.get(nm)
+            kinds = fn.callkinds.get(nm) or {'any'}
+            if not cands and kinds == {'ctor'}:
+                # a class with no constructor of its own (`using Base::Base`, or the compiler's): its bases' ones
+                out.extend(c for b in self.ancestors(nm) for c in self.by_name.get(b, []) if c.cls == b)
+                continue
             if not cands:
                 continue
+            if 'any' not in kinds:
+                pick = []
+                typed = False
+                rk = [k[2:] for k in kinds if k.startswith('r:')]
+                if rk and len(rk) == len(kinds):
+                    # the type, its bases and (a virtual call) the classes derived from it
+                    own = set(rk).union(*[self.ancestors(t) for t in rk])
+                    own |= {c.cls for c in cands if c.cls and own & self.ancestors(c.cls)}
+                    pick = [c for c in cands if c.cls in own]
+                    if pick:
+                        out.extend(pick)
+                        continue
+                    kinds = {'member'}  # a type with no such method of ours (a library type): any method
+                if kinds == {'free'} and fn.cls:
+                    # C++ lookup: an unqualified call in a method finds the class's and its bases' members first.
+                    own = {fn.cls} | self.ancestors(fn.cls)
+                    pick = [c for c in cands if c.cls in own]
+                    if pick:
+                        out.extend(pick)
+                        continue
+                for c in cands:
+                    for k in kinds:
+                        if (k == 'member' and c.cls) or (k == 'free' and (not c.cls or c.cls == fn.cls)) or \
+                                (k == 'ctor' and c.cls == nm) or (k == 'dtor' and '~' + c.cls == nm) or (k.startswith('q:') and (c.cls == k[2:] or c.ns == k[2:])):
+                            pick.append(c)
+                            break
+                if not pick:  # `Base::F(` of a class that inherits F: the bases' F (C++ qualified lookup)
+                    qs = [k[2:] for k in kinds if k.startswith('q:')]
+                    pick = [c for c in cands if c.cls and any(c.cls in self.ancestors(q) for q in qs)]
+                if not pick:  # `ns::F(` of a namespace the parser did not see: the free functions
+                    pick = [c for c in cands if not c.cls and any(k.startswith('q:') for k in kinds)]
+                # A free call prefers the caller's own namespace (adv::CastSpell over combat::CastSpell).
+                if kinds == {'free'} and fn.ns:
+                    pick = [c for c in pick if c.ns == fn.ns] or pick
+                if pick:
+                    cands = pick
+                elif kinds in ({'ctor'}, {'dtor'}):
+                    continue  # a local of a type with no constructor (destructor) of ours
             if len(cands) > 4:
                 same = [c for c in cands if c.file == fn.file] or [c for c in cands if c.module == fn.module]
                 if same:
@@ -741,7 +943,11 @@ def tier(orig, a):
     return 3, 'logic'
 
 
-def audit(orig, src):
+MAX_DEPTH = int(os.environ.get('H3_AUDIT_DEPTH', '4'))
+
+
+def audit(orig, src, explain=None):
+    """explain: a GOG address; prints how each of its callees is covered (the reached function and the path)."""
     fn_claims = collections.defaultdict(list)
     for fn in src.funcs:
         for g in fn.claims:
@@ -752,19 +958,24 @@ def audit(orig, src):
             if g not in fn_claims:
                 mod_claims[g].append(mod)
     ported_anywhere = set(fn_claims) | set(mod_claims)
-    rows, marked, ports = [], [], []
+    rows, marked, ports, hosted, covered_via = [], [], [], [], []
     for g in sorted(ported_anywhere):
         if orig.ignored(g):
             continue
         covered, marks, stub = set(), {}, False
+        mentions, inlined, hosts, reached_calls = {}, {}, {}, set()
+        covers = {}
         if g in fn_claims:
             port, level = list(fn_claims[g]), 'function'
             mods = set()
-            # A virtual of a host interface (a default body in the class): its overrides are the port too.
+            # A virtual of a host interface (a default body in the class): its overrides are the port too. Only methods
+            # that claim no other original: a same-named method porting something else (combat's Sim::CastSpell next
+            # to advManager::castSpell's HumanTurn::CastSpell) is another port, not an override.
             for f in fn_claims[g]:
                 cands = src.by_name.get(f.name, [])
                 if '::' in f.qname and 1 < len(cands) <= 6:
-                    port += [c for c in cands if '::' in c.qname and c.qname != f.qname and c not in port]
+                    port += [c for c in cands if '::' in c.qname and c.qname != f.qname and c not in port and
+                             (not c.claims or g in c.claims)]
         else:
             mods = set(mod_claims[g])
             port, level = [f for m in mods for f in src.module_funcs[m]], 'module'
@@ -772,28 +983,81 @@ def audit(orig, src):
                 covered |= src.module_claims[m]
                 for k, v in src.module_marks[m].items():
                     marks.setdefault(k, v)
+                for k, v in src.module_hosts[m].items():
+                    hosts.setdefault(k, v)
         direct = set(orig.calls.get(g, []))
-        seen, todo = set(), list(port)
+        # Breadth first, at most MAX_DEPTH calls from the port: a port calls its callee's port directly or through a
+        # few helpers; longer chains are artefacts of the by-name resolution (`x.ProcessMessage(` reaches every
+        # class's ProcessMessage) and gave false credit (advManager::castSpell's samples through the combat screen).
+        seen, todo = set(), collections.deque((f, 0) for f in port)
         port_ids = {id(f) for f in port}
         reached_modules = set(mods)
+        parent, how = {}, {}  # id(fn) -> the function it was reached from; callee -> what covers it
         while todo:
-            fn = todo.pop()
+            fn, depth = todo.popleft()
             if id(fn) in seen:
                 continue
             seen.add(id(fn))
             reached_modules.add(fn.module)
             covered |= fn.claims
-            if fn.claims and g not in fn.claims and id(fn) not in port_ids and fn.claims & direct:
-                continue  # a port of a callee of the original: its own callees are its own audit
-            # (a port of an original that GOG inlines here, not a direct callee, is walked through like a helper)
-            covered |= fn.mentions
+            if explain == g:
+                for c in fn.claims:
+                    how.setdefault(c, fn)
+            if fn.claims and g not in fn.claims and id(fn) not in port_ids and (
+                    fn.claims & direct or not any(set(orig.calls.get(x, [])) & direct for x in fn.claims)):
+                continue  # a port of another original: its own callees are its own audit
+            # (a port of an original that GOG inlines here, not a direct callee, is walked through like a helper: one
+            # whose own callees are callees of this original too. Before 2026-11-30 every port of a non-callee was
+            # walked through, so a port reaching any unrelated port that plays a sample got the sample's credit:
+            # doEventResource's launchSample, the resource pickup's sound, was hidden that way.)
+            # A plain comment naming a callee gives no credit any more (the strict rule, 2026-11-30); it is kept to
+            # tell the newly exposed rows (`rule` strict) from the old ones.
+            for k, v in fn.mentions.items():
+                mentions.setdefault(k, v)
+            for k, v in fn.inlined.items():
+                inlined.setdefault(k, v)
+            for k, v in fn.hosts.items():
+                hosts.setdefault(k, v)
+            for k, v in fn.covers.items():
+                covers.setdefault(k, v)
+            reached_calls |= fn.calls
             for nm in fn.calls:
                 covered |= src.hooks.get(nm, set())
+                if explain == g:
+                    for c in src.hooks.get(nm, set()):
+                        how.setdefault(c, (fn, 'callback ' + nm))
             for k, v in fn.marks.items():
                 marks.setdefault(k, v)
             if id(fn) in port_ids and fn.stub and level == 'function':
                 stub = True
-            todo.extend(src.callees(fn))
+            if depth >= MAX_DEPTH:
+                continue
+            for c in src.callees(fn):
+                if id(c) not in seen:
+                    parent.setdefault(id(c), fn)
+                    todo.append((c, depth + 1))
+        if explain == g:
+            print('%s %s: port %s' % (hexa(g), orig.label(g), ', '.join(f.qname for f in port[:5])))
+            for c in dict.fromkeys(orig.calls.get(g, [])):
+                if orig.ignored(c):
+                    continue
+                h = how.get(c)
+                if isinstance(h, tuple):
+                    fn, what = h
+                else:
+                    fn, what = h, 'claimed'
+                if fn is None:
+                    state = ('implicit' if c in orig.implicit else 'module comment' if c in covered else
+                             'marked' if c in marks else 'host: ' + hosts[c][0] if c in hosts else
+                             'covers: ' + ' -> '.join(covers[c][0]) if c in covers else
+                             'inlined comment' if c in inlined else 'comment only' if c in mentions else 'missing')
+                    print('  %s %-40s %s' % (hexa(c), orig.label(c)[:40], state))
+                    continue
+                chain, f = [], fn
+                while f is not None and len(chain) < 12:
+                    chain.append('%s (%s:%d)' % (f.qname, f.file, f.line))
+                    f = parent.get(id(f))
+                print('  %s %-40s %s by %s' % (hexa(c), orig.label(c)[:40], what, ' <- '.join(chain)))
         if level == 'function':
             primary = min(port, key=lambda f: (g not in f.claims, len(f.claims), f.file, f.line))
             who, where = primary.qname, '%s:%d' % (primary.file, primary.line)
@@ -811,12 +1075,47 @@ def audit(orig, src):
             if c == g or orig.ignored(c) or c in covered or c in orig.implicit:
                 continue
             tr, kind = tier(orig, c)
+            if c in inlined and tr != 5:
+                continue  # written out in the port (`Inlined here: ...`)
             row = {
                 'tier': tr, 'kind': kind, 'level': level, 'our_function': who, 'file': where,
                 'original': hexa(g), 'original_name': orig.label(g),
                 'callee': hexa(c), 'callee_eng': hexa(orig.gog2eng[c]) if c in orig.gog2eng else '',
-                'callee_name': orig.label(c),
+                'callee_name': orig.label(c), 'rule': '',
             }
+            if c in covers:
+                chain, text = covers[c]
+                broken = check_chain(src, chain, c, reached_calls)
+                if not broken:
+                    row['why'] = text
+                    covered_via.append(row)
+                    continue
+                row['status'] = 'covers'
+                row['rule'] = 'covers'
+                row['why'] = ('covers chain %s: %s; %s' % (' -> '.join(chain), broken, text))[:220]
+                rows.append(row)
+                continue
+            if c in hosts:
+                cb, text = hosts[c]
+                exists = cb in src.by_name or cb in src.hook_names
+                if exists and cb in reached_calls:
+                    row['why'] = text
+                    hosted.append(row)
+                    continue
+                row['status'] = 'host'
+                row['rule'] = 'host'
+                row['why'] = ('host callback %s %s: %s' % (
+                    cb, 'is not called from this port' if exists else 'does not exist', text))[:220]
+                rows.append(row)
+                continue
+            note = ''
+            if c in mentions or c in inlined:
+                # Covered before by a comment alone: newly exposed by the strict rule.
+                row['rule'] = 'strict'
+                if c in mentions:
+                    note = 'named only in a comment at %s:%d' % mentions[c]
+                else:
+                    note = 'an `inlined` comment cannot stand for a sound/video call: %s' % inlined[c][:80]
             if c in marks:
                 row['why'] = marks[c]
                 marked.append(row)
@@ -839,15 +1138,43 @@ def audit(orig, src):
             else:
                 row['status'], row['why'] = 'unported', 'not ported anywhere'
                 rows.append(row)
-    order = {'unreached': 0, 'unported': 1, 'near': 2, 'mentioned': 3}
+            if note and 'status' in row:
+                row['why'] = note + '; ' + row['why']
+    order = {'unreached': 0, 'unported': 1, 'near': 2, 'mentioned': 3, 'host': 4, 'covers': 5}
     lv = {'function': 0, 'module': 1}
     rows.sort(key=lambda r: (r['tier'], order[r['status']], lv[r['level']], r['file'], r['original'], r['callee']))
     marked.sort(key=lambda r: (r['file'], r['original'], r['callee']))
-    return rows, marked, ports, fn_claims, mod_claims
+    hosted.sort(key=lambda r: (r['file'], r['original'], r['callee']))
+    marked += hosted  # done by the host through a callback the port calls (`host:`)
+    covered_via.sort(key=lambda r: (r['file'], r['original'], r['callee']))
+    return rows, marked, ports, fn_claims, mod_claims, covered_via
+
+
+def check_chain(src, chain, callee, reached_calls):
+    """'' when a `covers:` chain holds: its first link is called from the port's reach, each link calls the next, and
+    the last link claims the callee (or is a callback member standing for it); else what breaks."""
+    names = [x.split('::')[-1] for x in chain]
+    if names[0] not in reached_calls:
+        return '%s is not called from this port' % chain[0]
+    for a, b in zip(names, names[1:]):
+        fa = src.by_name.get(a, [])
+        if not fa:
+            return '%s is no function of ours' % a
+        if not any(b in f.calls for f in fa):
+            return '%s does not call %s' % (a, b)
+    last = names[-1]
+    if callee in src.hooks.get(last, set()):
+        return ''
+    fl = src.by_name.get(last, [])
+    if not fl:
+        return '%s is no function of ours' % last
+    if not any(callee in f.claims for f in fl):
+        return '%s does not claim the callee' % last
+    return ''
 
 
 FIELDS = ['tier', 'kind', 'status', 'level', 'our_function', 'file', 'original', 'original_name', 'callee',
-          'callee_eng', 'callee_name', 'why']
+          'callee_eng', 'callee_name', 'rule', 'why']
 
 
 def write_csv(path, rows, fields):
@@ -895,6 +1222,7 @@ def main():
     ap.add_argument('--check', action='store_true')
     ap.add_argument('--update-baseline', action='store_true')
     ap.add_argument('--top', type=int, default=80)
+    ap.add_argument('--explain', default=None, help='a GOG address: how each of its callees is covered')
     a = ap.parse_args()
     root = a.root.replace('\\', '/')
     decomp = a.decomp
@@ -906,11 +1234,15 @@ def main():
                 break
     orig = Original(root, decomp)
     src = Sources(orig, root, ['src/h3', 'src/app'])
-    rows, marked, ports, fn_claims, mod_claims = audit(orig, src)
+    rows, marked, ports, fn_claims, mod_claims, covered_via = audit(orig, src,
+                                                                    int(a.explain, 16) if a.explain else None)
+    if a.explain:
+        return 0
     out = (a.out or root + '/re/audit').replace('\\', '/') + '/'
     os.makedirs(out, exist_ok=True)
     write_csv(out + 'missing_calls.csv', rows, FIELDS)
     write_csv(out + 'marked_calls.csv', marked, [f for f in FIELDS if f != 'status'])
+    write_csv(out + 'covered_via.csv', covered_via, [f for f in FIELDS if f not in ('status', 'rule')])
     with open(out + 'ports.csv', 'w', newline='', encoding='utf-8') as f:
         w = csv.writer(f, lineterminator='\n')
         w.writerow(['original', 'original_eng', 'original_name', 'level', 'our_function', 'file', 'claims'])
@@ -919,18 +1251,29 @@ def main():
                         where, claims])
     write_summary(out + 'summary.md', src, rows, marked, fn_claims, mod_claims, a.top)
     print('originals attributed: %d to functions (%d by name), %d to modules only; our functions %d; '
-          'missing calls %d, marked %d' % (len(fn_claims), src.name_attached, len(mod_claims), len(src.funcs),
-                                          len(rows), len(marked)))
+          'missing calls %d, marked %d, covered via a chain %d' % (
+              len(fn_claims), src.name_attached, len(mod_claims), len(src.funcs), len(rows), len(marked),
+              len(covered_via)))
     tiers = collections.Counter((r['tier'], r['kind'], r['status']) for r in rows)
     for k in sorted(tiers):
         print('  tier %d %-12s %-10s %d' % (k[0], k[1], k[2], tiers[k]))
     base_path = root + '/re/audit/baseline.csv'
     if a.update_baseline:
+        # rule: where an accepted row came from. `old` = in the baseline before the strict rule (2026-11-30);
+        # `strict` = a comment named the callee (no credit any more); `reach` = the narrowed call resolution exposed
+        # it; `host` = a `host:` marker whose callback is missing or not called; `later` = accepted afterwards.
+        # A row keeps the rule it had; the P1 triage (re/notes/parity-p1.md) works down the non-`old` rows.
+        prev = {}
+        if os.path.exists(base_path):
+            for r in csv.DictReader(open(base_path, encoding='utf-8')):
+                prev[r['original'] + ' ' + r['callee']] = r.get('rule') or 'old'
+        first = not any(v != 'old' for v in prev.values())
         with open(base_path, 'w', newline='', encoding='utf-8') as f:
             w = csv.writer(f, lineterminator='\n')
-            w.writerow(['original', 'callee', 'original_name', 'callee_name'])
+            w.writerow(['original', 'callee', 'original_name', 'callee_name', 'tier', 'rule'])
             for r in sorted(rows, key=key):
-                w.writerow([r['original'], r['callee'], r['original_name'], r['callee_name']])
+                rule = prev.get(key(r)) or r.get('rule') or ('reach' if first else 'later')
+                w.writerow([r['original'], r['callee'], r['original_name'], r['callee_name'], r['tier'], rule])
         print('baseline written: %d rows' % len(rows))
     if a.check:
         if not os.path.exists(base_path):

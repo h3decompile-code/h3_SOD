@@ -30,6 +30,12 @@
 #include "h3/map/h3m_scenario.h"
 #include "h3/res/loader.h"
 
+namespace h3::game {
+struct HeroState;
+struct HeroTables;
+struct TownState;
+}
+
 namespace h3::map {
 
 constexpr int kObjectNotPorted = -3;
@@ -200,6 +206,10 @@ struct MapObjects {
 
 struct GameStart;  // h3m_heroes.h
 
+constexpr size_t kSetupRecordSize = 0x1cc;  // SGameSetupOptions, game+0x1f6a0
+constexpr int64_t kGameBeforeSetup = 0x1f454;  // game::m_difficultyRating, right after the 156 hero setups
+constexpr size_t kGameBeforeSetupSize = 0x24c;  // up to SGameSetupOptions (game+0x1f6a0)
+
 struct ObjectReadContext {
     const std::vector<ObjectTemplate>* templates = nullptr;  // NewfullMap+0x00
     int32_t version = kVersionSoD;    // readObject's argument and pH3Main->mapInfo.version (the same value)
@@ -219,34 +229,84 @@ struct ObjectReadContext {
     // resource mode *g_lodSearchModePtr ([0x69928c]) and mapKind (game+0x1f698: 0 RoE, 1 AB, 2 SoD).
     const MapHeader* header = nullptr;
     std::array<int32_t, 8> townTypes{};  // the same game field as GameStart::townType (heroes); keep them equal
+    // SGameSetupOptions (game+0x1f6a0, 0x1cc bytes) as the lobby left it. A random town's sample player or owner
+    // outside 0..7 reads it, and mapInfo after it, through the slot and town type arrays (GF-IO-01); the live fields
+    // (townTypes - start->townType when start is set -, start->heroMaybeBefore and heroMaybe) are laid over it.
+    // nullptr: those reads are not reproduced. A hero's owner outside -1..7 also writes into it (GF-IO-03a).
+    std::array<uint8_t, kSetupRecordSize>* setup = nullptr;
+    // mapInfo for those writes (the same record as `header`); nullptr: a write into mapInfo is not reproduced.
+    MapHeader* writableHeader = nullptr;
     int32_t resourceMode = 3;
     int32_t mapKind = 2;
     // Seer huts and quest guards (h3m_quests.h):
     const game::SeerHutTexts* seerHut = nullptr;  // the seer names ([0x69e780] -> 0x69fb08) and the seer text columns
     const std::vector<game::ArtifactInfo>* artifacts = nullptr;  // artifact names (RoE seer hut texts)
     std::array<uint8_t, game::kArtifactCount>* artifactBanned = nullptr;  // game+0x4e2b4: quest artifacts are banned
+    // GF-IO13-B2: the game's fields around artifactBanned (GameTailByte, h3m_scenario.h) that a quest artifact outside
+    // 0..143 writes through the unchecked index; `scenario` gives the scenario's own (heroOwner .. artifactBanned).
+    ScenarioTail tail;
     GameStart* start = nullptr;  // heroes: lobby heroes, playersInfo (read and written), hero classes
     // The file argument's value: the quest and hero readers reuse its stack slot for unchecked reads, so its bytes are
     // what a short read leaves in place.
     uint32_t filePointer = 0;
+    // The exe-row models (generator1Types, CreatureRowAt) for a first dwelling's subtype past the table (ADV-F33).
+    const game::HeroTables* tables = nullptr;
+    // A hero object's id past the 156 setups writes its setup record (game + 0xa4 + id*0x334) into what follows them
+    // (GF-IO-03c, BT-Q7-4). game::setupOrigData has initialized the hero records and randomizeHeroPool drawn their
+    // armies before newMap's loadMap, so ids 167+ write into those records as they stand: `heroes` (game+0x21620,
+    // through HeroToBytes / HeroFromBytes; the biographies' VC6 strings refused). nullptr: not reproduced.
+    std::vector<game::HeroState>* heroes = nullptr;
+    // RoE's hero byte 0x81 (id 156) writes over the game fields between the setups and SGameSetupOptions
+    // (game+0x1f454..+0x1f6a0: difficultyRating, SCampaign, the save name, the player counts and flags, the date, the
+    // black market, the grail, the game version): their bytes as the game holds them. A write into one of their VC6
+    // containers (SCampaign's string and four vectors, the black market vector) is reproduced only where it leaves the
+    // byte as it was. nullptr: not reproduced.
+    std::array<uint8_t, kGameBeforeSetupSize>* beforeSetup = nullptr;
 };
 
+// The container bytes of the game+0x1f454..+0x1f6a0 block (offsets into ObjectReadContext::beforeSetup): SCampaign's
+// m_campaignFilename (+0x14) and its four vectors (+0x3c..+0x7b), m_blackMarkets (+0x1f680).
+bool BeforeSetupContainer(size_t k);
+
+// The game object's SGameSetupOptions (+0x1f6a0, 0x1cc bytes) and mapInfo (+0x1f86c, 0x304 bytes), which the readers'
+// unchecked player indexes reach (GF-IO-01, GF-IO-03).
+constexpr int64_t kGameSetup = 0x1f6a0, kGameHeader = 0x1f86c;
+
+// mapInfo's container regions (VC6 vectors, map and strings: allocator byte, heap pointers, sizes) by mapInfo offset:
+// the port's header does not hold them as bytes.
+bool HeaderContainerByte(size_t off);
+
+// The game byte at `at` (a game+ offset): ctx.setup with its live fields laid over it (ctx.townTypes; ctx.start's
+// heroMaybeBefore and heroMaybe), or ctx.header outside its containers (VC6 vectors, map and strings). false: memory the
+// context does not hold (no setup record, a container, or outside both records).
+bool GameSetupOrHeaderByte(const ObjectReadContext& ctx, int64_t at, int& out);
+bool GameSetupOrHeaderI32(const ObjectReadContext& ctx, int64_t at, int32_t& out);  // little-endian, 4 such bytes
+// The writes into the same bytes (the live fields through ctx.start, mapInfo through ctx.writableHeader); false where
+// GameSetupOrHeaderByte would refuse the read or the record is not writable here. Nothing is written then.
+bool SetGameSetupOrHeaderI32(const ObjectReadContext& ctx, int64_t at, int32_t v);
+// The byte itself (writable), nullptr where GameSetupOrHeaderByte refuses or the record is not writable here.
+uint8_t* GameSetupOrHeaderBytePtr(const ObjectReadContext& ctx, int64_t at);
+
 // generator::initialize 0x4b8560 (0x4b8670) with generator::grow 0x4b8760 (0x4b8870): the creatures of the dwelling's
-// type/subtype, their growth as the available counts, 3 × growth of level 4+ creatures as guards, then the owner. 0 or
-// kNotReproduced (a subtype past the exe tables, a creature past the table, or an owner whose player has towns or who
-// is outside 0..7).
+// type/subtype, their growth as the available counts, 3 × growth of level 4+ creatures as guards, then the owner. A
+// first dwelling's subtype past the table reads the exe there and a creature past the table its row
+// (ctx.tables: game::Generator1CreatureAt, CreatureInfoAt). 0 or kNotReproduced (no such model, unknown memory, a
+// fourth dwelling's subtype past its .data table, or an owner whose player has towns or who is outside 0..7).
 int InitDwelling(Dwelling& d, int32_t owner, const ObjectReadContext& ctx);
 
 // type_obscuring_object::obscureCell 0x4d7840 (0x4d7550)(type, setup) for a boat: nothing if it already obscures a cell;
 // otherwise the position goes into the bitfields (x:10, y:10, z:4, read back as signed), the cell's object type,
 // entrance flag (0x1000) and data are saved in the boat and replaced by {type, setup}, and the entrance flag is set.
-// false (not reproduced): a cell outside the cell array, or a town entrance underneath (the original then writes the
-// setup into the town, through NULL for a town cell with data −1; towns are not modelled).
-bool ObscureCell(Boat& b, int32_t type, uint32_t setup, MapBody& body);
+// A town entrance underneath: the original writes the setup into the town's visiting hero (+0x10) through getTown of
+// the cell's data; towns null (the loader), data −1 (NULL) or past the towns: false (not reproduced). false also for a
+// cell outside the cell array.
+bool ObscureCell(Boat& b, int32_t type, uint32_t setup, MapBody& body, std::vector<game::TownState>* towns = nullptr);
 // type_obscuring_object::restoreCell 0x4d7950 (0x4d7660): nothing if the boat obscures no cell; otherwise the saved
 // object type, entrance flag and data go back into the cell at the stored position. false as for ObscureCell (the
-// original writes −1 into a town found underneath).
-bool RestoreCell(Boat& b, MapBody& body);
+// original writes −1 into the visiting hero of a town found underneath).
+bool RestoreCell(Boat& b, MapBody& body, std::vector<game::TownState>* towns = nullptr);
+// The boat's stored position (+0x07, the bitfields signed) as x, y, z.
+void ObscuredXyz(const Boat& b, int32_t& cx, int32_t& cy, int32_t& cz);
 
 // CObject::getObjectTypePtr GOG 0x4fec10: the object's template (&objectTypes[typeIndex]). The original does not check
 // the index; nullptr here for one past the list (its read would go past the vector).
@@ -262,11 +322,18 @@ bool FindTrigger(const MapObject& o, const ObjectTemplate& t, const ObjectReadCo
 // error inside the data, or a case the original handles with undefined behaviour).
 int ReadMapObject(MapFile& f, MapObject& o, uint32_t index, MapObjects& s, const ObjectReadContext& ctx);
 
+// SoD_SP's map maker's marker (readResourceData's LoHook 0x4ffbdd; h3/mod/sodsp_blob.h): with the pack loaded, a
+// Random Resource at (mapWidth, 0, 0) on a type 0x4c / subtype 13, 2 x 2 template with passability 0x7f3fffffffff and
+// the DEF "AVWdwrx0.def" (case ignored).
+bool SodSpBlobMarker(const MapObject& o, const ObjectTemplate& t, int32_t mapWidth);
+
 struct MapObjectsReadContext {
     TemplateContext templates;                  // .msk lookup, objectID remap, object names, messages
     res::ResourceContext* resources = nullptr;  // the template DEFs
     ObjectReadContext objects;                  // objects.templates is set to the list being read
-    std::function<void()> rebuildIndex;         // NewfullMap::rebuildObjectTypeIndex 0x504910 (library templates)
+    // NewfullMap::rebuildObjectTypeIndex 0x504910 (library templates); false: a template type outside the library
+    // (m_objectTypeIndex[type] unchecked: the image reads past the array and faults or matches garbage).
+    std::function<bool()> rebuildIndex;
     std::function<void()> progress;             // incProgressBar(1) 0x4ed930 (0x4ed630)
 };
 

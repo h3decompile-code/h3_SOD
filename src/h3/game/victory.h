@@ -95,7 +95,8 @@ struct VictoryContext {
                                            // (playerDead clears them), the hero tables for hero::deallocate
     EndGameState* state = nullptr;
     std::vector<EndGameDialog>* dialogs = nullptr;  // the dialogs shown, in order (none recorded when null)
-    // A host that shows the dialogs as they come (h3_game's human turn): called after the record.
+    // A host that shows the dialogs as they come (normalDialog GOG 0x4f6570; h3_game's human turn): called after the
+    // record.
     std::function<void(const EndGameDialog&)> show;
     bool adventureControl = true;  // g_thisNetGotAdventureControl [0x697788] (0x6977d8)
     bool remoteOn = false;         // g_remoteOn [0x69954c] (0x69959c): the network's arms
@@ -103,10 +104,19 @@ struct VictoryContext {
     struct Net {
         // not ported (the host's): transmitRemoteData GOG 0x5545f0 (msg, toWho, 0, 1): the whole message
         std::function<void(const std::vector<uint8_t>& msg, int32_t toWho)> transmit;
-        // not ported (the host's): handleRemoteDeadPlayerExit GOG 0x4f4c00 (h3/net HandleRemoteDeadPlayerExit)
-        std::function<void(int32_t player, uint8_t showMsg)> remoteDeadPlayerExit;
+        // not ported (the host's): handleRemoteDeadPlayerExit GOG 0x4f4c00 (h3/net HandleRemoteDeadPlayerExit). Returns
+        // the globals after it (nullopt: unchanged): g_netLocalGamePos (the seat it may move: checkPlayerLoss reads it
+        // afresh), g_remoteOn (its own arm's remoteCleanup clears it) and g_curPlayerBit (its own arm's next seat;
+        // handlePlayerDead's arm keeps the dead seat's: doNewTurn's events go on testing it).
+        struct AfterExit {
+            int32_t netLocalGamePos = 0;
+            bool remoteOn = true;
+            uint8_t curPlayerBit = 0;
+        };
+        std::function<std::optional<AfterExit>(int32_t player, uint8_t showMsg)> remoteDeadPlayerExit;
         // (the map changes - CMCDeadPlayer, the claims' - go through own->sendMapChange)
     } net;
+    int32_t curPlayerBitAfterExit = -1;  // g_curPlayerBit after remoteDeadPlayerExit (-1: none ran)
     int32_t mpProtocol = 0;        // g_mpNetProtocol [0x6989f0] (0x698a40): 3 is hot seat
     int32_t localGamePos = 0;      // g_localGamePos [0x699554] (0x6995a4)
     // g_currentPlayer's index when it is not own->localPlayer's record (the checks read its heroes, towns and
@@ -117,6 +127,11 @@ struct VictoryContext {
     std::array<std::string, kPlayerCount> playerColors;    // the colour names [0x6a7df8] (getPlayerName's default)
     std::array<std::string, kResourceCount> resourceNames;  // g_resourceNames
     std::string emptyPlayerName;                        // [0x677d30]: a human player's name that is replaced
+    // Set by PlayerDataName when a default-named player's colour byte is outside 0..7 (GF-GAME-11): the original
+    // strcpy's from g_colors[colour], the run-time .bss pointers around the table (text buffers, heap, or NULL: a
+    // fault). Not reproduced; the name is left as it was. The same when the colour name does not fit m_name[21]
+    // (the unbounded strcpy runs into the record's next fields). Never cleared here: the host clears and checks it.
+    mutable bool playerNameRefused = false;
     std::string allMonstersText = "You have defeated all of the monsters plaguing this land!";  // [0x67f7b8]
     std::string survivedText = "You have managed to survive!";                                  // [0x67f798]
     const std::vector<std::string>* directions = nullptr;  // g_directions [0x6a5c48] (arraytxt's cDirections, 9)
@@ -231,6 +246,10 @@ bool OnSameTeam(const map::NewMapGame& g, int32_t a, int32_t b);
 std::string GetPlayerName(map::NewMapGame& g, int32_t p, const VictoryContext& c);
 // playerData::getName of one record (the rules above; the name compared without case).
 std::string PlayerDataName(map::PlayerState& ps, const VictoryContext& c);
+// game::getLocalPlayer GOG 0x4ce9b0 (m_players[getLocalPlayerGamePos()]) then playerData::getName: the high score's
+// default name (highScoreManager::addScoreToHighScore GOG 0x4e91d0; hot seat: the net seat when human, else the last
+// human). nullopt: a position outside the players (the original reads past m_players, L2B-D02).
+std::optional<std::string> LocalPlayerName(map::NewMapGame& g, const VictoryContext& c);
 // getNextHumanPlayer GOG 0x4f4ba0 (start): the next seat after start (mod 8) that is human and not dead, -1 when
 // none is within the eight checks or it is start itself. nullopt for a negative start: (start + 1) % 8 is negative and
 // the original reads the dead flags before their array.

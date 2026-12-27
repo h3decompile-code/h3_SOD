@@ -64,7 +64,7 @@ void ShowComputerScreen(ComputerScreen& c) {
         UpdBottomView(*c.bottomView, w, true, true, true);
         w.UpdateResourceDisplay(true, true);
         w.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
-        w.ui.wm->UpdateScreen(0, 0, 800, 600);
+        w.ui.wm->UpdateFull(0, 0, Layout().w, Layout().h);
     }
     if (!CurrentHuman(c) && c.showHeroesLogo) c.showHeroesLogo();
 }
@@ -94,7 +94,7 @@ void WaitForPlayer(ComputerScreen& c, const char* text, int player) {
     w.UpdateButtons(true, false);
     w.resourceDisplay->Clear();
     if (c.showHeroesLogo) c.showHeroesLogo();
-    w.ui.wm->UpdateScreen(0, 0, 800, 600);
+    w.ui.wm->UpdateFull(0, 0, Layout().w, Layout().h);
     w.world.completeDrawAllCells = 0;
     screens::NormalDialogArgs a;
     a.text = text ? text : "";

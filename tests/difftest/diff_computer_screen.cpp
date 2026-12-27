@@ -33,18 +33,18 @@ using namespace h3::ui::advmap;
 namespace {
 
 namespace cs {  // GOG addresses
-constexpr uint32_t kWaitForPlayer = 0x4ca840, kShowComputer = 0x4ca5b0, kCancelComputer = 0x4ca530;
-constexpr uint32_t kShowLogo = 0x4ca780, kAdvCtor = 0x401510, kAdvDtor = 0x402b10, kDrawWindow = 0x5ff020;
-constexpr uint32_t kUpdateScreen = 0x602bd0, kUpdBottomView = 0x415de0, kOverride = 0x415d60;
-constexpr uint32_t kCompleteDraw = 0x40f870, kUpdateRadar = 0x413790, kAdvUpdateScreen = 0x40f270;
-constexpr uint32_t kStopMp3 = 0x59b010, kLoadPlaySample = 0x59a470, kWaitEndSample = 0x59a4c0;
-constexpr uint32_t kGetNetMsgHandler = 0x5537a0, kHeroQuickView = 0x416590, kTownQuickView = 0x4167a0;
-constexpr uint32_t kLaunchSample = 0x59a590, kSendChat = 0x5547c0, kCheatCode = 0x402450;
-constexpr uint32_t kAdvManager = 0x699268, kSoundManager = 0x6993c4, kDPlay = 0x69d808, kConfig = 0x698758;
-constexpr uint32_t kBlackoutComputer = 0x698790, kBlackoutPlayer = 0x6993dc, kNumHumans = 0x699274;
-constexpr uint32_t kRemoteOn = 0x69954c, kCompleteDrawEnabled = 0x6989c0, kCompleteDrawAllCells = 0x699538;
-constexpr uint32_t kCurrentPlayer = 0x69ccb0, kLastHover = 0x65f228, kLastLevel = 0x65f234, kLastImage = 0x65f240;
-constexpr uint32_t kGoSolo = 0x691209, kVisibilityBit = 0x69ccbc;
+constexpr uistand::GogAddr kWaitForPlayer = 0x4ca840, kShowComputer = 0x4ca5b0, kCancelComputer = 0x4ca530;
+constexpr uistand::GogAddr kShowLogo = 0x4ca780, kAdvCtor = 0x401510, kAdvDtor = 0x402b10, kDrawWindow = 0x5ff020;
+constexpr uistand::GogAddr kUpdateScreen = 0x602bd0, kUpdBottomView = 0x415de0, kOverride = 0x415d60;
+constexpr uistand::GogAddr kCompleteDraw = 0x40f870, kUpdateRadar = 0x413790, kAdvUpdateScreen = 0x40f270;
+constexpr uistand::GogAddr kStopMp3 = 0x59b010, kLoadPlaySample = 0x59a470, kWaitEndSample = 0x59a4c0;
+constexpr uistand::GogAddr kGetNetMsgHandler = 0x5537a0, kHeroQuickView = 0x416590, kTownQuickView = 0x4167a0;
+constexpr uistand::GogAddr kLaunchSample = 0x59a590, kSendChat = 0x5547c0, kCheatCode = 0x402450;
+constexpr uistand::GogAddr kAdvManager = 0x699268, kSoundManager = 0x6993c4, kDPlay = 0x69d808, kConfig = 0x698758;
+constexpr uistand::GogAddr kBlackoutComputer = 0x698790, kBlackoutPlayer = 0x6993dc, kNumHumans = 0x699274;
+constexpr uistand::GogAddr kRemoteOn = 0x69954c, kCompleteDrawEnabled = 0x6989c0, kCompleteDrawAllCells = 0x699538;
+constexpr uistand::GogAddr kCurrentPlayer = 0x69ccb0, kLastHover = 0x65f228, kLastLevel = 0x65f234, kLastImage = 0x65f240;
+constexpr uistand::GogAddr kGoSolo = 0x691209, kVisibilityBit = 0x69ccbc;
 constexpr uint32_t kGameTeams = 0x1f879, kGameDead = 0x1f636;
 constexpr int kPlaySounds = 0x84, kLogoShowing = 0x38c;
 }  // namespace cs
@@ -161,9 +161,9 @@ TEST(Diff_ComputerScreen) {
     st.Patch(cs::kLoadPlaySample, uistand::Jump(cs::kLoadPlaySample, reinterpret_cast<const void*>(&RecLoadPlaySample)));
     st.Patch(cs::kWaitEndSample, uistand::Jump(cs::kWaitEndSample, reinterpret_cast<const void*>(&RecWaitEndSample)));
     st.Patch(cs::kGetNetMsgHandler, uistand::Jump(cs::kGetNetMsgHandler, reinterpret_cast<const void*>(&RecGetNetMsgHandler)));
-    st.SetGlobal(0x698a04, uint32_t(uintptr_t(uistand::Stand::RefGetFont("tiny.fnt"))));
-    st.SetGlobal(0x698a08, uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));
-    st.SetGlobal(0x698a0c, uint32_t(uintptr_t(uistand::Stand::RefGetFont("medfont.fnt"))));
+    st.SetGlobal(uistand::GogAddr(0x698a04), uint32_t(uintptr_t(uistand::Stand::RefGetFont("tiny.fnt"))));
+    st.SetGlobal(uistand::GogAddr(0x698a08), uint32_t(uintptr_t(uistand::Stand::RefGetFont("smalfont.fnt"))));
+    st.SetGlobal(uistand::GogAddr(0x698a0c), uint32_t(uintptr_t(uistand::Stand::RefGetFont("medfont.fnt"))));
     std::vector<uint8_t> refAdv(0x400, 0), refSound(0x100, 0);
     st.SetGlobal(cs::kAdvManager, uint32_t(uintptr_t(refAdv.data())));
     st.SetGlobal(cs::kSoundManager, uint32_t(uintptr_t(refSound.data())));
@@ -260,18 +260,20 @@ TEST(Diff_ComputerScreen) {
         ref::CallThis<void*>(cs::kAdvCtor, rw);
         Wr32(refAdv.data(), 0x44, uint32_t(uintptr_t(rw)));
         ref::CallThis<void>(cs::kDrawWindow, rw, 1, kAllWidgetsLow, kAllWidgetsHigh);
-        ref::CallThis<void>(cs::kUpdateScreen, static_cast<void*>(st.refWm), 0, 0, 800, 600);
+        const uistand::Surface& surface = uistand::g_surface;  // the window is the whole screen's (HD: of any size)
+        const int updateW = surface.picture ? surface.w : 800, updateH = surface.picture ? surface.h : 600;
+        ref::CallThis<void>(cs::kUpdateScreen, static_cast<void*>(st.refWm), 0, 0, updateW, updateH);
         auto mine = std::make_unique<AdvWindow>(w);
         mine->DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
-        st.wm->UpdateScreen();
+        st.wm->UpdateFull(0, 0, updateW, updateH);
 
         // Our side's world for showHeroesLogo (adv_radar.cpp): the radar widget's rectangle, the screen, the LODs.
         AdvMapView view;
         AdvMapWorld mapWorld;
-        mapWorld.screen = &st.ui.Screen();
+        mapWorld.screen = st.wm->Full() ? st.wm->Full() : &st.ui.Screen();
         mapWorld.res = &st.ctx;
         mapWorld.radarRect = {mine->radarWidget->x, mine->radarWidget->y, mine->radarWidget->width, mine->radarWidget->height};
-        mapWorld.updateScreen = [&](int x, int y, int cw, int ch) { st.wm->UpdateScreen(x, y, cw, ch); };
+        mapWorld.updateScreen = [&](int x, int y, int cw, int ch) { st.wm->UpdateFull(x, y, cw, ch); };
         bool dPlay = false;
         mapWorld.netPopupBlocks = [&] { return dPlay && !g_handlerNull && g_handler[4] != 0; };
 
@@ -300,6 +302,25 @@ TEST(Diff_ComputerScreen) {
         cs.waitEndSample = [&](uint64_t sample, int time) { myLog.push_back(Fmt("waitEndSample %d %d", int(sample == kSample), time)); };
 
         std::string d = s.Compare();
+        // H3_PROBE_OUT=<dir>: both screens of the first case whose first draw differs (an order-dependence probe).
+        if (!d.empty() && bad == 0 && std::getenv("H3_PROBE_OUT")) {
+            std::printf("  probe: protocol %d local %d netLocal %d current %d; image's local pos %d\n",
+                        uistand::At<int32_t>(scrstand::g::kNetProtocol), uistand::At<int32_t>(scrstand::g::kLocalGamePos),
+                        uistand::At<int32_t>(scrstand::g::kNetLocalGamePos), uistand::At<int32_t>(scrstand::g::kCurrentPlayer),
+                        ref::CallThis<int>(uistand::GogAddr(0x4cea20), s.refGame));
+        }
+        if ((!d.empty() || std::getenv("H3_PROBE_ALWAYS")) && bad == 0 && cases == 0 && std::getenv("H3_PROBE_OUT"))
+            for (int side = 0; side < 2; ++side) {
+                const std::vector<uint16_t>& scr = side ? s.st.myScreen : s.st.refScreen;
+                FILE* f = std::fopen((std::string(std::getenv("H3_PROBE_OUT")) + (side ? "/cs_my.ppm" : "/cs_ref.ppm")).c_str(), "wb");
+                if (!f) continue;
+                std::fprintf(f, "P6 800 600 255\n");
+                for (uint16_t px : scr) {
+                    const uint8_t rgb[3] = {uint8_t((px >> 11) << 3), uint8_t(((px >> 5) & 63) << 2), uint8_t((px & 31) << 3)};
+                    std::fwrite(rgb, 1, 3, f);
+                }
+                std::fclose(f);
+            }
         const int steps = Between(r, 3, 12);
         for (int k = 0; k < steps && d.empty() && !s.Refused(); ++k) {
             // The globals of this call on both sides.
@@ -328,6 +349,11 @@ TEST(Diff_ComputerScreen) {
             uistand::At<int32_t>(cs::kRemoteOn) = cs.remoteOn;
             uistand::At<uint32_t>(cs::kDPlay) = dPlay ? 0x10u : 0u;  // only tested against null (getNetMsgHandler trapped)
             uistand::At<int32_t>(cs::kBlackoutComputer) = cs.blackoutComputer;
+            // Whole pictures: a band below the original's 600 rows not on the screen yet, which an update of the whole
+            // surface shows.
+            if (const uistand::Surface& whole = uistand::g_surface; whole.picture && whole.h > 700)
+                for (size_t w = s.st.refScreen.size() - size_t(whole.Pitch()) / 2 * 20; w < s.st.refScreen.size(); ++w)
+                    s.st.refScreen[w] = s.st.myScreen[w] = uint16_t(w * 7919u + uint32_t(k));
             const int logoBefore = view.heroLogoShowing;
             // Both sides start from the same clock (the bottom view's deadline reads it); the image's end is compared.
             const uint32_t clock0 = uistand::g_clock;

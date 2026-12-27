@@ -96,6 +96,11 @@ bool PlayScenarioEpilogue(const CampaignState& s, const Campaign& c, ScenarioTex
 // SCampaign::campaignComplete: every scenario completed.
 bool CampaignComplete(const CampaignState& s);
 
+// SCampaign::getCurrentScenario GOG 0x57c780 (&m_mapScores[m_currentMap]: the signed byte unchecked, movsx) and its
+// m_completed. A hacked save's current map outside the scores reads the heap around the vector's buffer: nullopt (the
+// read leaves the modelled memory: not reproduced).
+std::optional<bool> CurrentScenarioCompleted(const CampaignState& s);
+
 // ScenarioStruct::usesCrossoverPool(pool) (hasMap and the option's canUseCrossoverPool) and getMaxCrossoverHeroes.
 // nullopt: a read the original makes outside its arrays (no start option, a player or scenario index outside them).
 std::optional<bool> UsesCrossoverPool(const Scenario& sc, int32_t pool, const CampaignState& s);

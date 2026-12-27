@@ -2,6 +2,7 @@
 // ai_melee, ai_order) on the shared stand (combat_stand.h).
 #include "difftest/combat_stand.h"
 #include "h3/combat/battle_loop.h"
+#include "h3/core/refusal.h"
 
 using namespace combat_stand;
 
@@ -982,6 +983,9 @@ TEST(Diff_CombatAi_MeleeAction) {
     int negativeCharges = 0;
     // Every case in the sample too (about 5 s): 0x422001 is met once in the 4000.
     for (int it = 0; it < 4000; ++it) {
+        // COV-4: each case its own coverage segment (the blocks the image reaches count as compared in the cases ours
+        // did not refuse; one segment for the whole test left every block of a test with a refusal not compared).
+        h3::refusal::Clear();
         bool blocking = false;
         World w;
         RandomWorld(r, s, w);
@@ -1236,9 +1240,10 @@ TEST(Diff_CombatAi_ShooterAction) {
     const uint32_t savedPf = *pfSlot;
     *pfSlot = uint32_t(uintptr_t(sa));
     std::mt19937 r(1616);
+    std::mt19937 rw(0x41eea0);  // OU-3: sieges whose walls all have more than 100 hit points (its own stream)
     h3::Random rng;
     Counter runs, rngs;
-    int refused = 0;
+    int refused = 0, strongWallCases = 0, strongWallShots = 0;
     std::array<int, 11> actions{};
     for (int it = 0; it < test::Cases(4000); ++it) {
         World w;
@@ -1288,6 +1293,21 @@ TEST(Diff_CombatAi_ShooterAction) {
             a.info.flags |= kShooter;
             a.info.shots = int32_t(1 + r() % 10);
         }
+        // OU-3: now and then a Cyclops (King) in a siege whose walls all have more than 100 hit points (an edited
+        // WALLS.TXT): chooseCyclopsAction's weakest stays 100, sRandom(1, 0) is drawn and the loop ends at 4, walls[4]
+        // the .rdata word after the table (GOG 0x63abe0: 6).
+        const bool strongWalls = f.siege > 0 && rw() % 3 == 0;
+        if (strongWalls) {
+            for (int32_t& wl : b.wallLevel) wl = int32_t(101 + rw() % 100);
+            BattleStack& a = b.At(us);
+            const int32_t type = rw() % 2 ? 0x5e : 0x5f;
+            const uint32_t wide = a.info.flags & kDoubleWide;
+            a.type = type;
+            a.info = s.stats[size_t(type)];
+            a.info.flags = (a.info.flags & ~kDoubleWide) | wide | kShooter;
+            a.info.shots = int32_t(1 + rw() % 10);
+            ++strongWallCases;
+        }
         const bool simulated = r() % 2;
         WriteWorld(s, w);
         Put32(s.cm + kCmArmyGroups, 0);
@@ -1314,6 +1334,7 @@ TEST(Diff_CombatAi_ShooterAction) {
         ref::CallThis<void>(kChooseShooterAction, Vp(s.cm), Vp(s.Stack(us)), uint32_t(simulated), side);
         const std::string d = DiffWorld(s, ours, snapshot);
         if (ours.b.nextAction >= 0 && ours.b.nextAction < 11) ++actions[size_t(ours.b.nextAction)];
+        strongWallShots += strongWalls && ours.b.nextAction == 9;
         runs.Check(d.empty(), "it " + Str(it) + " us " + Str(int(us.side)) + "/" + Str(int(us.index)) + " type " +
                                   Str(b.At(us).type) + ": " + d);
         rngs.Check(SameRng(rng), "it " + Str(it) + " rng");
@@ -1322,6 +1343,9 @@ TEST(Diff_CombatAi_ShooterAction) {
     s.Game()[kGameDifficulty] = savedDifficulty;
     std::printf("  chooseShooterAction %d (shoot %d, defend %d, wall %d), refused %d\n", runs.runs, actions[7],
                 actions[3], actions[9], refused);
+    std::printf("  cyclopes in sieges with every wall above 100 hit points (OU-3) %d, wall shots %d\n", strongWallCases,
+                strongWallShots);
+    CHECK(strongWallShots > 0);
     for (const Counter* k : {&runs, &rngs}) CHECK_EQ(k->bad, 0);
 }
 
@@ -1580,7 +1604,7 @@ TEST(Diff_CombatAi_CompAi) {
         const uint32_t seed = r();
         Seed(rng, seed);
         CombatSearch q;
-        const std::optional<bool> ro = doBerserk ? BerserkAttack(ours.b, q, us, target, difficulty, pk)
+        const std::optional<bool> ro = doBerserk ? BerserkAttack(ours.b, q, us, target, difficulty, pk, rng)
                                        : doGo    ? GoBerserk(ours.b, q, us, difficulty, pk, c, rng)
                                                  : DoCompAi(ours.b, q, difficulty, pk, c, rng);
         if (!ro) {

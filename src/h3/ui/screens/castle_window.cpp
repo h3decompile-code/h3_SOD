@@ -83,8 +83,10 @@ void SetText(ScreenWorld& w, Window& win, int id, const std::string& text) {
 }
 }  // namespace
 
+// TCastleWindow::TCastleWindow GOG 0x5d86f0
 CastleWindow::CastleWindow(ScreenWorld& w, TownManagerState& t, const town::RecruitWorld& recruitWorld)
     : AdvPopup(w, 0, 0, 800, 600, 0), town(t), rw(recruitWorld) {
+    mouseOutside = true;
     Ui& u = *w.ui;
     game::TownState& tw = w.Town();
     const game::GameTexts& tx = w.db->texts;
@@ -93,23 +95,23 @@ CastleWindow::CastleWindow(ScreenWorld& w, TownManagerState& t, const town::Recr
             w.Refuse(__LINE__);
     }
     use8 = tw.type == kDungeon && game::IsBuildingBuilt(tw, kPortal, false) && tw.portalCreature != -1;
-    Own(std::make_unique<BitmapBorder>(u, 0, 0, 800, 600, 0, use8 ? "TPCastl8.pcx" : "TPCastl7.pcx", 0x800));
+    Own(std::make_unique<BitmapBorder>(u, 0, 0, 800, 600, 0, use8 ? u.HdPicture("TPCastl8.pcx", "hd_tpca8.pcx") : u.HdPicture("TPCastl7.pcx", "hd_tpca7.pcx"), kPictureBorder));
     if (game::IsBuildingBuilt(tw, kFort, false))
         castleType = kFort;
     else if (game::IsBuildingBuilt(tw, kCitadel, false))
         castleType = kCitadel;
     else
         castleType = kCastle;
-    Own(std::make_unique<TextWidget>(u, 0, 0, 800, 30, BuildingName(tx, tw.type, castleType), "bigfont.fnt", 1, 0, 1, 0, 8));
+    Own(std::make_unique<TextWidget>(u, 0, 0, 800, 30, BuildingName(tx, tw.type, castleType), "bigfont.fnt", 1, 0, 1, 0, kTextKind));
     const int rows = use8 ? kPortalRow + 1 : kPortalRow;
     auto bitmaps = [&](Column c, int y0, int wd, int h, const char* first, const char* eighth) {
         for (int k = 0; k < rows; ++k)
-            Own(std::make_unique<BitmapBorder>(u, c.X(k, use8), RowY(k, y0), wd, h, -1, k == kPortalRow ? eighth : first, 0x800));
+            Own(std::make_unique<BitmapBorder>(u, c.X(k, use8), RowY(k, y0), wd, h, -1, k == kPortalRow ? eighth : first, kPictureBorder));
     };
     auto texts = [&](Column c, int y0, int wd, int h, int id0, uint32_t justify, const char* text, const char* eighth) {
         for (int k = 0; k < rows; ++k)
             Own(std::make_unique<TextWidget>(u, c.X(k, use8), RowY(k, y0), wd, h, k == kPortalRow ? eighth : text, "smalfont.fnt",
-                                             1, id0 + k, justify, 0, 8));
+                                             1, id0 + k, justify, 0, kTextKind));
     };
     bitmaps({271, 665, 467}, 25, 23, 121, "TPCaInfo.pcx", "TPCaInfo.pcx");
     const char* background = kCastleBackgrounds[tw.type + 1];
@@ -168,11 +170,15 @@ CastleWindow::CastleWindow(ScreenWorld& w, TownManagerState& t, const town::Recr
     static const int kLabelText[6] = {kTextAttack, kTextDefense, kTextDamage, kTextHealth, kTextSpeed, kTextGrowth};
     for (int l = 0; l < 6; ++l) {
         const char* label = w.General(kLabelText[l]);
+        // Inlined here: TTextResource::GetText GOG 0x5cc8d0 (General)
         texts(values, kLabelY[l], 91, 30, kLabel0 + 8 * l, 0, label, label);
     }
-    Own(std::make_unique<BitmapBorder>(u, 3, 555, 741, 18, kStatusBorder, "TStatBar.pcx", 0x800));
-    Own(std::make_unique<TextWidget>(u, 3, 555, 741, 18, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, 8));
-    Button* exit = Own(std::make_unique<Button>(u, 748, 556, 48, 40, kExit, "TPMage1.def", 0, 1, true, 28, 2));
+    // HD's status line under its resource bar (HD_SOD 0x010452e7..0x010453b0).
+    const int statusY = u.HdScreens() ? HdStatusLine::kY : 555;
+    Own(std::make_unique<BitmapBorder>(u, 3, statusY, 741, 18, kStatusBorder, u.HdPicture("TStatBar.pcx", "hd_tstat.pcx"),
+                                       kPictureBorder));
+    Own(std::make_unique<TextWidget>(u, 3, statusY, 741, 18, nullptr, "smalfont.fnt", 1, kStatusText, 1, 0, kTextKind));
+    Button* exit = Own(std::make_unique<Button>(u, 748, 556, 48, 40, kExit, "TPMage1.def", 0, 1, true, 28, kButtonStyle));
     exit->SetHotkey(1);
     for (Widget* wd : widgets) AddWidget(wd, -1);
 }
@@ -199,13 +205,15 @@ void CastleWindow::SetRolloverText(const Message& msg) {
     }
     SetText(world, *this, kStatusText, text);
     DrawWindow(false, kStatusBorder, kStatusText);
-    ui.wm->UpdateScreen(10, 0x22c, 0x2d6, 0x13);
+    ui.wm->UpdateScreen(10, ui.HdScreens() ? HdStatusLine::kY : 0x22c, 0x2d6, 0x13);
 }
 
 void CastleWindow::Recruit(int row) {
+    // host: RunTownRecruit — executive::doDialog GOG 0x4b0a10 (recruitUnit's loop: RunTownRecruit's ExecutiveDialog)
     const game::TownState& t = world.Town();
     const int dwelling = town.currentDwelling[size_t(row)];
     if (!game::IsBuildingBuilt(t, kDwelling0 + dwelling, true)) return;
+    const ScreenWorld::OwnRefusals own(world);
     RunTownRecruit(world, rw, world.townToView, dwelling, 1);
     if (world.refused) return;
     bank->Update(true, true);
@@ -214,6 +222,7 @@ void CastleWindow::Recruit(int row) {
 }
 
 int CastleWindow::WindowHandler(Message& msg) {
+    // host: RunRecruit — executive::doDialog GOG 0x4b0a10 (the portal's recruitUnit loop: RunRecruit's ExecutiveDialog)
     const int result = AdvPopup::WindowHandler(msg);
     if (result) return result;
     if (msg.id == kMsgWidget) {
@@ -226,7 +235,9 @@ int CastleWindow::WindowHandler(Message& msg) {
             if (row >= 0 && row < game::kDwellingLevelCount) {
                 Recruit(row);
             } else if (row == kPortalRow) {
+                const ScreenWorld::OwnRefusals own(world);
                 bool none = false;
+                // Inlined here: recruitUnit::recruitUnit GOG 0x551350 (the portal's unit: PortalRecruit's fields, g_timers[0] below)
                 std::optional<town::RecruitUnit> unit = town::PortalRecruit(rw, world.townToView, none);
                 if (!unit) {
                     world.Refuse(__LINE__);
@@ -272,6 +283,7 @@ void SetupWell(ScreenWorld& world, TownManagerState& town, CastleWindow& w) {
     const game::TownState& t = world.Town();
     const game::GameTexts& tx = world.db->texts;
     world.castleOpen = 1;
+    // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (world.localPlayer, host-supplied).
     w.BroadcastMessage(kMsgWidget, kCmdSetPlayerColors, 0, world.localPlayer);
     for (int i = 0; i < game::kDwellingLevelCount; ++i) {
         town.currentDwelling[size_t(i)] = uint8_t(game::IsBuildingBuilt(t, kDwelling0 + kDwellingUpgradeStep + i, true) ? i + kDwellingUpgradeStep : i);
@@ -325,9 +337,10 @@ void SetupWell(ScreenWorld& world, TownManagerState& town, CastleWindow& w) {
 }
 
 void RunCastle(ScreenWorld& world, TownManagerState& town, const town::RecruitWorld& rw) {
+    const ScreenWorld::OwnRefusals own(world);
     CastleWindow window(world, town, rw);
     SetupWell(world, town, window);
-    ResourceDisplay bank(world, &window, true);
+    ResourceDisplay bank(world, &window, true, ResourceDisplay::HdBar::kTown);
     window.bank = &bank;
     bank.Update(true, false);
     window.DrawWindow(true, kAllWidgetsLow, kAllWidgetsHigh);
@@ -335,5 +348,10 @@ void RunCastle(ScreenWorld& world, TownManagerState& town, const town::RecruitWo
     if (world.refused) return;
     window.DoModal(false);
 }
+
+Window::Whose CastleWindow::OriginalPlace(int& px, int& py) const {
+    return ResourceDisplay::PlacesOf(ui, true, ResourceDisplay::HdBar::kTown).ToOriginal(px, py);
+}
+void CastleWindow::PlaceHere(int& px, int& py) const { ResourceDisplay::PlacesOf(ui, true, ResourceDisplay::HdBar::kTown).ToHere(px, py); }
 
 }  // namespace h3::ui::screens

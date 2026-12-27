@@ -26,12 +26,18 @@ struct QuickViewWorld {
     // akCreatureTypeTraits[-1].AI_value: TQuickHeroWindow's disguise scan reads it for an empty first slot (the record
     // before the table: the exe's static data at 0x6703b8 - 0x74 + 0x40).
     int32_t aiValueBeforeTable = 0;
+    // The windows' places are the whole screen's (the adventure map), not the centred 800x600 canvas's.
+    bool wholeScreen = false;
     // The adventure manager's fields and the session's globals.
     int32_t curWatchPlayer = 0;     // g_curWatchPlayer 0x69778c
     int32_t netLocalGamePos = 0;    // g_netLocalGamePos 0x69cca8
     bool debugViewAll = false;      // advManager::m_debugViewAll
     int32_t radarOriginX = 0, radarOriginY = 0, radarOriginZ = 0;  // advManager::m_radarOrigin
     std::array<int32_t, 8> alignment{};  // game->m_setup.m_alignment (the lobby's town choice per player)
+    // TH-F10: the setup record (game +0x1f6a0, 0x1cc bytes) and mapInfo (+0x1f86c) after it, which the Expert disguise's
+    // m_alignment[owner] reads for a hacked owner 8..127 (owner 111..127 lands in mapInfo). nullptr: not reproduced.
+    const std::array<uint8_t, 0x1cc>* setupRecord = nullptr;
+    const map::MapHeader* header = nullptr;
     const std::vector<game::SpellInfo>* spells = nullptr;  // hero::isInIdentifyRange (Visions' effect)
 };
 
@@ -42,7 +48,16 @@ public:
                  kMana = 2010, kArmy1 = 2011 };
     QuickHeroWindow(const QuickViewWorld& world, const game::HeroState& hero, int viewLevel);
     ~QuickHeroWindow() override;
+    // The window's place when a screen opens it by its own click (App::QuickHero): over the town or the hero screen.
+    struct Place {
+        int x, y;
+    };
+    static Place ScreenPlace(const Ui& ui, bool overTown);
 };
+
+// SoD_SP's HiHook 0x530db8: the garrison's numbers in full with Alt alone held (qualifiers: CurrentQualifiers), in a
+// single-player game the map maker allows it in; else viewLevel.
+int GarrisonViewLevel(int viewLevel, int qualifiers);
 
 class QuickTownWindow : public Window {
 public:
@@ -53,11 +68,10 @@ public:
     QuickTownWindow(const QuickViewWorld& world, const map::Garrison& garrison, int viewLevel);
     ~QuickTownWindow() override;
     void InitializeArmyDisplay(const int32_t types[7], const int32_t counts[7], int viewLevel);
-    // center(x, y): the window's centre at (x, y), kept on the screen.
-    void Center(int newX, int newY);
 
 private:
     const QuickViewWorld& world_;
+    const int (*armyPos_)[2] = nullptr;  // HD's places of the army; null: the original's
 };
 
 class QuickCreatureWindow : public DialogBox {
@@ -93,7 +107,9 @@ struct MonsterView {
 std::optional<MonsterView> MonsterQuickViewChoice(const QuickViewWorld& w, const map::MapCell& cell, int cellx, int celly);
 
 // The windows' places: limit(w / 2, x, 799 - w / 2) - w / 2 (and the same for y); the drop shadow off when asked.
-void PlaceQuickView(Window& window, int x, int y, bool shadow);
+// `margin`: how far the limits stand inside the screen.
+void PlaceQuickView(Window& window, int x, int y, bool shadow, bool wholeScreen = false, int margin = 1);
+int MonsterViewMargin(const QuickViewWorld& w);
 
 // advManager::heroQuickView / townQuickView / garrisonQuickView / monsterQuickView: the window built and shown with
 // doQuickView; townQuickView's debug view of another player's town shows TownDebugText in a quick dialog (the host's

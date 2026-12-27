@@ -109,7 +109,7 @@ TEST(Diff_CrashProbe_ZeroFrameSprites) {
     }
     // The zero-frame DEF on both sides.
     h3::res::Def* myZero = h3::res::LoadDef(s.st.rc, "smbal.def");
-    void* refZero = ref::CallFast<void*>(ref::GogOf(zs::kGetSprite), "smbal.def");
+    void* refZero = ref::CallFast<void*>(ref::Addr{zs::kGetSprite, 0}, "smbal.def");
     if (!myZero || !refZero) {
         test::Fail(__FILE__, __LINE__, "smbal.def");
         return;
@@ -125,7 +125,7 @@ TEST(Diff_CrashProbe_ZeroFrameSprites) {
     saved.push_back(std::make_unique<advstand::SavedGlobal>(zs::kScaleLine, 128));
     uistand::BytePatch noPointer(zs::kSetPointer, {0xC2, 0x08, 0x00});
     h3::res::Def* myIcons = h3::res::LoadDef(s.st.rc, "VWsymbol.def");
-    void* refIcons = ref::CallFast<void*>(ref::GogOf(zs::kGetSprite), "VWsymbol.def");
+    void* refIcons = ref::CallFast<void*>(ref::Addr{zs::kGetSprite, 0}, "VWsymbol.def");
     if (!myIcons || !refIcons) {
         test::Fail(__FILE__, __LINE__, "VWsymbol.def");
         return;

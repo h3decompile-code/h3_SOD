@@ -29,6 +29,7 @@
 #include "h3/map/town_setup.h"
 #include "h3/res/gzip_writer.h"
 #include "h3/save/save_ids.h"
+#include "h3/save/sodsp_save.h"
 
 namespace h3::save {
 
@@ -155,6 +156,32 @@ struct SaveExtras {
     bool whirlpoolsBuffer = false, gatePositionsBuffer = false, gateExitsBuffer = false, universitiesBuffer = false;
 };
 
+// GF-IO-26: game+0x4e7ac's storage (m_eventRecords, VC6's vector<type_event_record*>: _First +4, _Last +8, _End +0xc)
+// as the game object keeps it - not saved, so it outlives a failed load, the next load and a new game. The capacity is
+// what the vector's own checks see, (_End - _First) >> 2 (SAR); room is what the heap block really holds. They differ
+// only after loadRecordedEvents' reserve of a count whose n * 4 wraps (a negative count: operator new(0), the
+// smallest heap entry, two pointers; _End = _First + n * 4 lies before _First or far after it): the room checks then
+// never grow the block and every push at index >= room writes past it (heap corruption; GF-IO-23 saw the image fault
+// later in the small-block heap, GOG 0x45c8ec). No original function: the bookkeeping of that vector's three pointers.
+struct RecordStorage {
+    bool block = false;    // _First != NULL
+    int32_t capacity = 0;  // (_End - _First) >> 2
+    int32_t room = 0;      // the pointers the block holds
+    // A reserve left the capacity past the block: the next push at index >= room overruns it.
+    bool Poisoned() const { return block && (capacity < 0 || capacity > room); }
+};
+// The pointers operator new(0)'s block holds (VC6's small-block heap: a 16-byte entry with its size word at both ends).
+constexpr int32_t kEmptyRecordBlockRoom = 2;
+// vector::reserve(n) inlined in game::loadRecordedEvents GOG 0x49db40..0x49dbd9 (after clearEventRecords: size 0):
+// capacity() (0 without a block) compared unsigned with n; below it the block is replaced by operator new(max(n, 0)
+// * 4) (the product wraps) and _End = _First + n * 4. false: that block passes kHostBlockLimit (the image's operator
+// new may fail and the loop write through NULL: unknown).
+bool ReserveRecords(RecordStorage& st, int32_t n);
+// vector::insert(end, 1, x) GOG 0x54d120 (push_back of a record) at `size`: the room check (_End - _Last) >> 2 < 1
+// compared unsigned; a full vector grows to size + max(size, 1). false: the push writes at index >= room, past the
+// block (only a poisoned capacity gets there).
+bool PushRecord(RecordStorage& st, uint32_t size);
+
 struct SaveGameState {
     // SavedGameHeader (built on game::save's stack by SavedGameHeader::reset 0x4bc010 (0x4bc110)).
     uint8_t campaign = 0;               // u8 [0x69779c] (0x6967bc): magic "H3SVC" instead of "H3SVG", the campaign block
@@ -200,19 +227,23 @@ struct SaveGameState {
     std::vector<std::array<uint8_t, 0x10>> universities;    // game+0x4e3c8. RAW
     std::vector<CreatureBank> creatureBanks;                // game+0x4e3d8
     std::vector<EventRecord> records;                       // game+0x4e7ac
+    RecordStorage recordStorage;                            // game+0x4e7ac's block (not saved: GF-IO-26)
     // The save of the game with HD Mod and SoD_SP (the test saves). Inferred from those saves — the hooks' own code
     // lives in the plugins and is not ported: SoD_SP's LoHooks in saveSignPool 0x4b8f67, saveMinePool 0x4b926d and
     // saveGarrisonPool 0x4b95ad write the three counts as dwords, and HD+ (its HiHook of game::save) appends a block
     // after the records (ending in "HD3", "TLL"), kept here as bytes. The plain game: false and empty.
     bool sodSpCounts = false;
     std::vector<uint8_t> hdTail;
+    // SoD_SP's event as NewfullMap::load's HiHook decoded it (read with SoD_SP loaded: SaveDialect::SodSp or game::load
+    // with rules.sodsp loaded); applied to the session by the game's load (SodSpApplyLoadedEvent).
+    SodSpLoadedEvent sodSpEvent;
 };
 
 // H3GzFile::WriteString16 0x4bb820 (0x4bb920) (__fastcall): the length as a word, then (for a positive word) the
 // string's C string copied into a zeroed buffer of word + 1 bytes and written with the word as length. Returns the
 // word, or −1: a failed write (the length write below 2 bytes unsigned, the data write below the word signed) or a
-// negative word (the original returns the word; every caller only tests its sign). kNotReproduced: a length above
-// 0x7fff whose word is positive (the original's copy overruns the buffer).
+// negative word (the original returns the word; every caller only tests its sign). kNotReproduced: a positive word
+// below the C string's length (a size above 0x7fff; the original's strcpy overruns the buffer).
 int WriteString16(SaveFile& f, const std::string& s);
 
 // armyGroup::save 0x44a6d0 (0x44af60): types (0x1c), counts (0x1c). 0 or −1.
@@ -253,7 +284,10 @@ int SaveEventRecord(SaveFile& f, const EventRecord& e);
 
 // game::save. 0, −1 (a failed write the original checks; the file then ends there) or kNotReproduced (see the parts;
 // also the tile vision shorter than (underground + 1)·width·height·2 or a record type outside 1..11).
+// With SoD_SP loaded its HiHook decides first (SodSpPrepareSave: its event in the timed events, the extended format).
 int SaveGame(const SaveGameState& s, SaveFile& f);
+// game::save's body alone, without SoD_SP's hook: the state as it is (the diff tests' conversion of a user save).
+int SaveGameData(const SaveGameState& s, SaveFile& f);
 
 // TGzFile as H3Main::SaveGame passes it to game::save: write is gzwrite (res::GzWriter, opened with "wb6+", or "wb0+"
 // when SaveGame's fourth argument is false). H3Main::SaveGame itself (the file name, the hero demobilization, the copy

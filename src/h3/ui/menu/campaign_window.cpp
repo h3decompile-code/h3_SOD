@@ -4,6 +4,9 @@
 #include <cstdlib>
 #include <memory>
 
+#include "h3/ui/menu/menu_system_options.h"
+#include "h3/ui/screens/sodsp_options_window.h"
+
 namespace h3::ui::menu {
 
 namespace {
@@ -42,7 +45,9 @@ void Show(Widget* w) { w->SendMessage(kCmdSetStatus, kStActive | kStDrawn); }
 }  // namespace
 
 void SelectCampaign(campaign::CampaignState& c, int index, const char* file, int scenarioCount) {
-    // CampaignHeaderStruct::load GOG 0x488880: the caller's host->ScenarioCount reads the header (scenarioCount).
+    // not called here: CampaignHeaderStruct::load GOG 0x488880 - the caller's host->ScenarioCount reads the header
+    // (scenarioCount).
+    // not ported: freeData GOG 0x4887e0 - memory only (the local header's destructor; the host's bytes are a vector).
     c.results.clear();
     c.currentCampaign = index;
     c.currentMap = 0;
@@ -52,10 +57,13 @@ void SelectCampaign(campaign::CampaignState& c, int index, const char* file, int
     for (int i = 0; i < scenarioCount; ++i) c.results.push_back(campaign::ScenarioResult{});
 }
 
+// TCampaignWindow::TCampaignWindow GOG 0x45ea40
 CampaignWindow::CampaignWindow(CampaignWorld& w, bool newGame, int set)
     : Window(*w.menu->screens->ui, 0, 0, 800, 600, 0), world(w) {
     g_campaignWindow = this;
+    hdLook = kHdMenu;
     campaign::CampaignState& c = *w.campaign;
+    // Inlined here: SCampaign::SCampaign GOG 0x489500 (CampaignState{}'s member initializers, assigned when newGame).
     if (newGame) c = campaign::CampaignState{};
     const auto done = [&](int i) { return c.completed[size_t(i)] != 0; };
     int last = 0;
@@ -90,34 +98,38 @@ CampaignWindow::CampaignWindow(CampaignWorld& w, bool newGame, int set)
         w.menu->screens->Refuse(__LINE__);  // `last` as the stack had it
         break;
     }
-    Own(std::make_unique<BitmapBorder16>(ui, 0, 0, 800, 600, kBackground, set == kSoD ? "campbkx2.pcx" : "campback.pcx", 0x800));
-    Own(std::make_unique<Button>(ui, 658, 480, 132, 106, kCancel, "cmpscan.def", 0, 1, false, 0, 2));
+    Own(std::make_unique<BitmapBorder16>(ui, 0, 0, 800, 600, kBackground, set == kSoD ? "campbkx2.pcx" : "campback.pcx", kPictureBorder));
+    Own(std::make_unique<Button>(ui, 658, 480, 132, 106, kCancel, "cmpscan.def", 0, 1, false, 0, kButtonStyle));
     for (int row = 0; row < 20; ++row) {
         if (!available[size_t(row)]) continue;
         const Preview& p = kPreviews[row];
+        // Inlined here: TCampaignWindow::openPreview GOG 0x45e7c0 (the video, its kept state, the picture)
         world.menu->Screens().VideoOpen(p.video, p.x, p.y, kPreviewWidth, kPreviewHeight, 1, 0, 1);
+        w.host->PreviewKeep(row);
         BitmapBorder16* picture =
-            Own(std::make_unique<BitmapBorder16>(ui, p.x, p.y, kPreviewWidth, kPreviewHeight, p.widgetId, p.image, 0x800));
+            Own(std::make_unique<BitmapBorder16>(ui, p.x, p.y, kPreviewWidth, kPreviewHeight, p.widgetId, p.image, kPictureBorder));
         if (!picture->image) w.menu->screens->Refuse(__LINE__);  // the resource manager's error box (a game without it)
     }
     if ((set == kRoE && !available[6]) || set == kAB || (set == kSoD && !available[19]))
-        Own(std::make_unique<BitmapBorder16>(ui, 385, 401, 238, 143, kBackground, "campnosc.pcx", 0x800));
+        Own(std::make_unique<BitmapBorder16>(ui, 385, 401, 238, 143, kBackground, "campnosc.pcx", kPictureBorder));
     if (!available[kAbSealed] && set == kAB)
-        Own(std::make_unique<BitmapBorder16>(ui, 30, 414, 204, 119, kBackground, "camp1fwX.pcx", 0x800));
+        Own(std::make_unique<BitmapBorder16>(ui, 30, 414, 204, 119, kBackground, "camp1fwX.pcx", kPictureBorder));
     const game::GameTexts& texts = w.menu->screens->db->texts;
     for (int i = firstCampaign; i <= last; ++i) {
         const Preview& p = kPreviews[i];
         if (done(i))
-            Own(std::make_unique<BitmapBorder>(ui, p.x + 6, p.y + 74, 42, 40, i - firstCampaign + kCheckFirst, "CampChk.pcx", 0x800));
+            Own(std::make_unique<BitmapBorder>(ui, p.x + 6, p.y + 74, 42, 40, i - firstCampaign + kCheckFirst, "CampChk.pcx", kPictureBorder));
         Own(std::make_unique<TextWidget>(ui, p.textX, p.textY, p.textWidth, 34,
                                          screens::HelpText(texts, kHelpCampaignWindow, i + 1, false), "medfont.fnt",
-                                         kHeadingHighlight, i - firstCampaign + kPreviewFirst, 5, 0, 8));
+                                         kHeadingHighlight, i - firstCampaign + kPreviewFirst, 5, 0, kTextKind));
     }
     for (Widget* wd : widgets) AddWidget(wd, -1);
     HideText();
 }
 
+// TCampaignWindow::~TCampaignWindow GOG 0x45f210
 CampaignWindow::~CampaignWindow() {
+    world.host->PreviewsClose();
     g_campaignWindow = nullptr;
     DeleteWidgets();
 }
@@ -136,6 +148,7 @@ int CampaignWindow::CampaignHandler(Message& msg) {
     CampaignWindow* w = g_campaignWindow;
     CampaignWorld& cw = w->world;
     Ui& ui = w->ui;
+    screens::SodSpOptionsKey(cw.menu->Screens(), msg, kMsgKeyUp);
     bool exitFlag = false;
     if (cw.host->PreviewNeedsUpdate()) {
         w->DrawWindow(false, 0x80, 0x86);
@@ -192,8 +205,6 @@ int CampaignWindow::CampaignHandler(Message& msg) {
 namespace {
 CampaignSetWindow* g_campaignSetWindow = nullptr;
 const RegisterWindowGlobal kRegister_g_campaignSetWindow(&g_campaignSetWindow);
-// g_campaignSetRoeRect / CusRect / ExitRect 0x63bbf0 (read from the exe: homm3-decomp has 576 for the exit plate).
-constexpr int16_t kRoeRect[4] = {494, 116, 287, 130}, kCusRect[4] = {554, 358, 169, 110}, kExitRect[4] = {582, 464, 126, 108};
 constexpr int kHelpSod = 735, kHelpArm = 725, kHelpRoe = 726, kHelpCus = 727, kHelpExit = 728;
 
 // The plates' callbacks 0x457280 / 0x4572f0 / 0x457360 / 0x4573d0 / 0x457440: a right click shows the plate's help
@@ -222,22 +233,34 @@ int CusHandler(Message& m) { return PlateHandler(m, kHelpCus, CampaignSetWindow:
 int ExitHandler(Message& m) { return PlateHandler(m, kHelpExit, CampaignSetWindow::kCancel); }
 }  // namespace
 
+// TCampaignSetWindow::TCampaignSetWindow GOG 0x456ec0
 CampaignSetWindow::CampaignSetWindow(MenuWorld& w, int videoGameState) : Window(*w.screens->ui, 0, 0, 800, 600, 0), world(w) {
     g_campaignSetWindow = this;
+    hdLook = kHdMenu;
+    // HD's window is not cut at the 800x600 picture: the Russian plates reach past it, over the frame.
+    if (ui.hd) fullScreen = true, x = Layout().centerX, y = Layout().centerY;
     hasAb = videoGameState == 3;
     widgets.reserve(4);
+    // The three tables g_campaignSetRoeRect / CusRect / ExitRect 0x63bbf0 and the constructor's own numbers. The
+    // MegaPack's handler (HiHook 0x456ba0) sets the places of the ids 100 and 101 after the constructor: without
+    // Armageddon's Blade id 101 is the Restoration of Erathia plate, which so gets the Blade's place.
+    const MenuPlaces& p = PlacesOf(w.state->layout);
+    const MenuRect& second = p.setAb;
+    const MenuRect& roe = !hasAb && w.state->layout == MenuLayout::MegaPack ? second : p.setRoe;
+    constexpr int kScanS = 0x1f, kScanA = 0x1e, kScanR = 0x13, kScanC = 0x2e;  // the plates' keys
     int id = kSodPlate;
-    Own(std::make_unique<FuncButton>(ui, 534, 8, 201, 119, id++, "CSSsod.def", &SodHandler, 0, 1))->SetHotkey(0x1f);
-    if (hasAb) Own(std::make_unique<FuncButton>(ui, 486, 242, 305, 119, id++, "CSSarm.def", &ArmHandler, 0, 1))->SetHotkey(0x1e);
-    Own(std::make_unique<FuncButton>(ui, kRoeRect[0], kRoeRect[1], kRoeRect[2], kRoeRect[3], id++, "CSSroe.def", &RoeHandler, 0, 1))
-        ->SetHotkey(0x13);
-    Own(std::make_unique<FuncButton>(ui, kCusRect[0], kCusRect[1], kCusRect[2], kCusRect[3], id++, "CSScus.def", &CusHandler, 0, 1))
-        ->SetHotkey(0x2e);
-    Own(std::make_unique<FuncButton>(ui, kExitRect[0], kExitRect[1], kExitRect[2], kExitRect[3], id, "CSSexit.def", &ExitHandler, 0, 1))
+    Own(std::make_unique<FuncButton>(ui, p.setSod.x, p.setSod.y, p.setSod.w, p.setSod.h, id++, "CSSsod.def", &SodHandler, 0, 1))->SetHotkey(kScanS);
+    if (hasAb) Own(std::make_unique<FuncButton>(ui, second.x, second.y, second.w, second.h, id++, "CSSarm.def", &ArmHandler, 0, 1))->SetHotkey(kScanA);
+    Own(std::make_unique<FuncButton>(ui, roe.x, roe.y, roe.w, roe.h, id++, "CSSroe.def", &RoeHandler, 0, 1))
+        ->SetHotkey(kScanR);
+    Own(std::make_unique<FuncButton>(ui, p.setCustom.x, p.setCustom.y, p.setCustom.w, p.setCustom.h, id++, "CSScus.def", &CusHandler, 0, 1))
+        ->SetHotkey(kScanC);
+    Own(std::make_unique<FuncButton>(ui, p.setExit.x, p.setExit.y, p.setExit.w, p.setExit.h, id, "CSSexit.def", &ExitHandler, 0, 1))
         ->SetHotkey(1);
     AddWidgetsToMessageStream();
 }
 
+// TCampaignSetWindow::~TCampaignSetWindow GOG 0x457230
 CampaignSetWindow::~CampaignSetWindow() {
     DeleteWidgets();
     g_campaignSetWindow = nullptr;
@@ -251,7 +274,10 @@ void CampaignSetWindow::DoModal(bool) {
 // heroWindowHandler: the window's handleMessage.
 int CampaignSetWindow::SetHandler(Message& msg) { return g_campaignSetWindow->HandleMessage(msg); }
 
+constexpr MenuRect kPlatesUpdate = {482, 9, 308, 562};
 int CampaignSetWindow::HandleMessage(Message& msg) {
+    screens::SodSpOptionsKey(world.Screens(), msg, kMsgKeyUp);
+    SystemOptionsHook(world, msg);
     bool hoverChanged = false;
     ui.host->PollSound();
     if (msg.id == kMsgMouseMove) {
@@ -266,7 +292,10 @@ int CampaignSetWindow::HandleMessage(Message& msg) {
     }
     if (world.host->VideoNeedsUpdate() || hoverChanged) {
         DrawWindow(false, kSodPlate, hasAb ? kSodPlate + 4 : kSodPlate + 3);
-        ui.wm->UpdateScreen(482, 9, 308, 562);
+        using Hd = HdMenuColumn;
+        if (ui.hd) ui.wm->UpdateScreen(x + Hd::kX, y + Hd::kY, Hd::kW, Hd::kH);
+        else ui.wm->UpdateScreen(kPlatesUpdate.x, kPlatesUpdate.y, kPlatesUpdate.w, kPlatesUpdate.h);
+        const WindowManager::CentredScope centred(*ui.wm);  // the video lies on the 800x600
         world.host->VideoDrawRects();
     }
     return kConsume;

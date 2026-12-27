@@ -23,8 +23,17 @@
 // The window draws the game it is given (screens::ScreenWorld: the game, the tables, the session's players); the
 // quick views (advManager::heroQuickView 0x416590 / townQuickView 0x4167a0), the quest log's quest test (the seer
 // huts' and quest guards' questActiveforPlayer), the sounds and the cheat scanner are the host's.
+// not ported: FUN_004014b0 GOG 0x4014b0 - open's catch (...) funclet inside 0x401400..0x4014c5: runs only when the
+// immersion effect's construction or start throws (the host's force-feedback mouse).
+// not ported: open's TImmMouseEffect::TImmMouseEffect GOG 0x4b6dc0 and TImmMouseEffect::start GOG 0x4b6f30, close's
+// not ported: TImmMouseEffect::~TImmMouseEffect GOG 0x4b6e40, onSleepChange's start GOG 0x4b6f30 / stop GOG 0x4b6f50 -
+// not ported: the immersion mouse is the platform's pointer, like WinMain's initImmMouse GOG 0x4b6890 (h3_game sets up
+// no device; h3/av ForceFeedback has the calls, Diff_ForceFeedback; without the hardware every effect is a no-op).
+// ui only: heroWindow::open GOG 0x5feae0 and heroWindow::onSleepChange GOG 0x5ff5f0 - open's and onSleepChange's base
+// ui only: calls around the immersion effect (the window's opening and the sleep state are the host's window manager's).
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -33,16 +42,24 @@
 #include "h3/ui/screens/screen.h"
 #include "h3/ui/widgets.h"
 
+namespace h3::adv {
+struct HdStatusMessage;
+}
+namespace h3::ui {
+class DialogTextSource;
+}
+
 namespace h3::ui::advmap {
 
 enum AdvWidgetId : int {
     kMapId = 0, kRadarId = 1, kSelectionWindowId = 2, kKingdomOverviewId = 3, kElevationToggleId = 4, kQuestLogId = 5,
     kSleepId = 6, kMoveId = 7, kCastSpellId = 8, kAdventureOptionsId = 9, kSystemOptionsId = 10, kNextHeroId = 11,
-    kEndTurnId = 12, kHeroUpId = 13, kHeroDownId = 14, kHero0Id = 15, kHeroMovement0Id = 20, kHeroMana0Id = 25,
-    kTownUpId = 30, kTownDownId = 31, kTown0Id = 32, kChatTextId = 37, kChatEditId = 38, kHeroLocator0Id = 39,
+    kEndTurnId = 12, kHeroUpId = 13, kHeroDownId = 14, kTownUpId = 30, kTownDownId = 31, kChatTextId = 37, kChatEditId = 38,
+    // The lists' rows: Lists().portrait0 (15..), movement0, mana0, town0, locator0 (h3/ui/layout.h).
+    // HD's own buttons beside the long lists (h3/ui/layout.h AdvLists): the adventure options' five actions.
+    kViewWorldId = 0x3f, kReplayId = 0x40, kPuzzleId = 0x41, kDigId = 0x42, kScenarioInfoId = 0x43,
     kRolloverTextId = 200, kHelpWidget1001Id = 1001, kHelpWidget1015Id = 1015
 };
-constexpr int kHeroButtons = 5, kTownButtons = 5;
 
 class AdvWindowHost {
 public:
@@ -114,9 +131,81 @@ public:
     uint32_t lastStepTime = 0;
 };
 
+// Block B0 part 3: HD.TE's two type_dialog_icon records (HD_SOD 0x01119d54, 0x01119d4c) as the bottom view's
+// constructor hook reads them: +0 the type (-1: no icon), the sprite's name (+8, a String: null when never assigned),
+// the caption (+0x18, a String) and the frame (+0x28).
+struct HdStatusIconRecord {
+    int type = -1;
+    bool defNull = true;  // the name String's pointer is null (FUN_010b1520's reset, no set)
+    std::string def;
+    bool captionNull = true;
+    std::string caption;
+    int frame = -1;
+};
+
+// One widget of HD's layout: its rectangle after the hook and what the hook changed.
+struct HdStatusWidget {
+    int16_t x = 0, y = 0, width = 0, height = 0;
+    uint16_t cleared = 0;  // widget::sendMessage(WIDGET_CLEAR_STATUS, flags): the flags cleared
+    bool fontSet = false;  // the font disposed and replaced
+    std::string font;
+    bool justifySet = false;  // textWidget +0x4c
+    uint32_t justify = 0;
+    bool textSet = false;  // textWidget's setText (vtable +0x34)
+    std::string text;
+    bool spriteSet = false;  // iconWidget's sprite disposed and replaced, the frame (+0x34) written
+    std::string sprite;
+    int frame = 0;
+};
+
+// HdStatusLayout's input: the view's rectangle, the type, HD's records and the original constructor's three widgets
+// after its res = 0 run (absolute rectangles: TSubWindow::addWidget has moved them).
+struct HdStatusInput {
+    int x = 0, y = 0, width = 0, height = 0;  // TSubWindow +4..+0x10
+    int type = -1;
+    HdStatusIconRecord icons[2];
+    HdStatusWidget text, icon, quantity;  // 0x834 (the message), 0x837 (resour82.def), 0x836 (the amount)
+    std::string quantityFont = "smalfont.fnt";  // the amount's font, whose name the second caption is made with
+    // ResourceManager::GetSprite(name)'s width (+0x30) and height (+0x34); false: no sprite (HD reads through null).
+    std::function<bool(const std::string& name, int& width, int& height)> spriteSize;
+};
+
+struct HdStatusLayoutResult {
+    bool hd = false;            // the type is outside 0..6: HD's layout (else the original constructor's)
+    bool refused = false;       // HD reads through a null pointer (a missing sprite, a null name)
+    bool fillCaption = false;   // icon 0's caption was null: " " assigned to the record
+    HdStatusWidget text, icon, quantity;
+    bool second = false;        // the second icon's two widgets were made
+    // new iconWidget(0, 0, 0, 0, 0x839, name, frame, 0, 0, 0, 0x10) and its final state
+    std::string secondSprite;
+    int secondFrame = 0;
+    HdStatusWidget secondIcon;
+    // new textWidget(0, 0, 1, 1, caption, the amount's font, 1, 0x838, 1, 0, 0) and its final state
+    bool secondCaptionNull = true;
+    std::string secondCaption, secondFont;
+    HdStatusWidget secondText;
+};
+
+// TBottomViewResourceMessage's HiHook 0x450ef0 -> HD_SOD 0x010b20a0 (HD.TE, always installed: Options::Hd::loaded).
+// Types 0..6: the original constructor. Else the original constructor with res = 0, quantity = 0, then HD's layout:
+// type -1 the message alone in tiny.fnt (colour 5), the icons hidden; otherwise icon 0 (and icon 1 beside it) under
+// the message with the captions under them, type 0x3f0 icon 0's caption as the message, 0x7d9 the caption across the
+// view and the icon hidden.
+HdStatusLayoutResult HdStatusLayout(const HdStatusInput& in);
+constexpr int kHdStatusSecondIconId = 0x839, kHdStatusSecondTextId = 0x838;
+constexpr int kHdStatusTypeCaptionAsText = 0x3f0, kHdStatusTypeCaptionAcross = 0x7d9;
+
 class BottomViewResourceMessage : public BottomView {
 public:
     BottomViewResourceMessage(AdvWindowWorld& w, AdvWindow* parent, int res, int quantity, const std::string& message);
+    // HD.TE's hook (Options::Hd::loaded): with a type outside 0..6, HD's layout over the records (icon 0's caption
+    // may be filled with " ").
+    BottomViewResourceMessage(AdvWindowWorld& w, AdvWindow* parent, int res, int quantity, const std::string& message,
+                              HdStatusIconRecord* hdIcons);
+
+private:
+    void Build(int res, int quantity, const std::string& message);
+    void ApplyHd(int type, HdStatusIconRecord* hdIcons);
 };
 
 class BottomViewMessage : public BottomView {
@@ -161,6 +250,7 @@ private:
 class AdvChatEdit : public ChatEdit {
 public:
     AdvChatEdit(AdvWindowWorld& w, Ui& ui);
+    void Draw() const override;
     AdvWindowWorld& world;
 };
 
@@ -176,6 +266,7 @@ public:
     static int ConvertId2HelpId(int id);
     // processRightSelect(msg): the quick views of the heroes and towns, else the widget's help popup.
     bool ProcessRightSelect(int id);
+    bool ShowHdMovement(int id);
     bool ProcessHover(int hx, int hy);
     void DoHeroKnob(bool up);
     void DoTownKnob(bool up);
@@ -193,8 +284,12 @@ public:
     void UpdateResourceDisplay(bool draw, bool update);
     void DrawChatText(bool update);
     void UpdateButtons(bool draw, bool update);
+    // The mouse wheel over the towns' list (HD's HD.UI.Ext.AdvMgr): one step, up for a positive delta. False: not there.
+    bool Wheel(int mx, int my, int delta);
     // The rollover line set, drawn and updated (processHover's drawRolloverText; h3_game's).
     void SetRolloverLine(const char* text);
+    // The same while a window over the map keeps this one's widgets asleep (they take no message then).
+    void SetRolloverLineAsleep(const char* text);
 
     AdvWindowWorld& world;
     Widget* radarWidget = nullptr;           // +0x4c
@@ -206,13 +301,19 @@ public:
     int topHero = 0;                         // +0x64
     int topTown = 0;                         // +0x68
     uint8_t animateInBackground = 0;         // +0x6c
-    std::array<BitmapBorder*, kHeroButtons> heroPortraits{};  // +0x70
-    std::array<BitmapBorder*, kHeroButtons> heroLocators{};   // +0x84
+    std::vector<BitmapBorder*> heroPortraits;  // +0x70 (5; HD's 8)
+    std::vector<BitmapBorder*> heroLocators;   // +0x84
     std::unique_ptr<BottomView> bottomView;  // +0x98
 
 private:
+    void AddTownArrows();
+    void AddLists();        // the heroes' four rows, the towns' row and their arrows
+    void PlaceLongLists();  // HD's 8 heroes and 7 towns
+    void PlaceForLayout();  // the widgets' places on a screen larger than 800x600
     map::PlayerState& LocalPlayer() const;
     int PlayerHero(int index) const;  // playerData::m_heroes[index] (past the array the record's next fields; -1: refused)
+    int RowHero(int row) const;       // the hero of the list's row (HD's eight rows do not scroll)
+    void ShowCurrentHeroFrame();
     int PlayerTown(int index) const;  // playerData::m_townIds[index]
     void SetText(int id, const char* text);
 };
@@ -229,7 +330,18 @@ struct BottomViewState {
     int resourceType = 0;      // +0x3a0
     int resourceQuantity = 0;  // +0x3a4
     std::string message;       // +0x3a8
+    // Block B0 part 3 (Options::Hd::loaded): HD.TE's two icon records, which the resource message's constructor hook
+    // reads for a type outside 0..6 (HD's statics: they keep the last status line's icons).
+    HdStatusIconRecord hdIcons[2];
 };
+// Block B0 part 3: HD.TE's status(text, type, value, ms) FUN_010b1fe0 - +0x398 = BOTTOM_VIEW_RESMSG, +0x39c = now +
+// ms, +0x3a0 = type, +0x3a4 = value, +0x3a8 = text, updBottomView(1, 1, 1) - with the records already set in s.hdIcons.
+void HdStatus(BottomViewState& s, AdvWindow& win, const std::string& text, int type, int value, int ms);
+// HD's records as 0x010b2870 / 0x010b3080 leave them for a status line: FUN_010b1520's reset, type_dialog_icon::set
+// (DialogIcon::Set) where the line set the icon, then the handler's own writes (sprite, frame, caption). False: Set
+// reads past a name table (the caller refuses).
+bool MakeHdStatusRecords(Ui& ui, const adv::HdStatusMessage& m, const res::Font& smallFont, DialogTextSource* texts,
+                         HdStatusIconRecord out[2]);
 void OverrideBottomView(BottomViewState& s, AdvWindowWorld& w, int view, int time);
 void UpdBottomView(BottomViewState& s, AdvWindow& win, bool forceUpdate, bool drawWindow, bool update);
 bool UpdBottomViewEnemyTurn(BottomViewState& s, AdvWindow& win, bool forceUpdate);

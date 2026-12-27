@@ -50,6 +50,7 @@ std::optional<bool> CanBuild(const TownState& t, int32_t b, const std::vector<To
     if (!(t.buildable & mask)) return false;
     if (b == kShipyard) return t.boatX != kNoDock;  // the shipyard needs a boat cell
     if (b == kCapitol) {  // the capitol: one per player
+    // Inlined here: playerData::hasCapitol GOG 0x4b9f40
         if (!owner.towns) return std::nullopt;
         // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
         for (int i = 0; i < owner.count; ++i) {

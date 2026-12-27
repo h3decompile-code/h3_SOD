@@ -86,7 +86,9 @@ struct MapObjects;
 struct ObjectReadContext;
 
 // readObject, type 83: a TSeerHut is read and appended to NewfullMap+0x60, setup := its index, and its quest (if any)
-// is appended to NewfullMap+0xB0. 0 or kNotReproduced (an artifact outside 0..143 for artifactBanned, a short read
+// is appended to NewfullMap+0xB0. 0 or kNotReproduced (a quest artifact whose unchecked artifactBanned write lands
+// outside the game fields GameTailByte gives - below the hero owners (game+0x4df18) or past the sign vector's padding
+// (+0x4e37b), GF-IO13-B2 - a short read
 // into an uninitialized count or element, a string length std::string throws on, or the seer name choice when there
 // are as many huts as names — rand() % 0 — or more).
 int ReadSeerHutObject(MapFile& f, MapObject& o, MapObjects& s, const ObjectReadContext& ctx);

@@ -12,6 +12,7 @@
 // "Defaults" restores the mod's selected preset (answer 8); any change after a preset marks the mod "Custom".
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -51,12 +52,14 @@ public:
         std::vector<OptValue> gameRules;  // rule values of the running game (inGame)
         std::string preset;               // the selected preset ("" = the declared defaults)
         bool custom = false;              // changed after the preset was applied
+        std::vector<OptValue> own;        // the player's own set, kept while the preset is in force (empty: none)
         bool showAdvanced = false;
         std::vector<std::string> iniProblems;  // invalid ini values replaced by defaults (logged)
         // The on / off switch (section 14.3): `enabled` is the player's choice, `active` whether the mod is loaded
         // now (data, code, options). They differ while a switch waits for the next game or a restart.
         bool enabled = true;
         bool active = true;
+        bool activeAtStart = true;  // `active` as the settings file gave it: what this run started with
         std::vector<std::string> panelKeys;  // per declared panel: its hotkey chord ("" unbound)
     };
 
@@ -76,7 +79,8 @@ public:
     bool HasText(int m, const std::string& id) const;
     std::string ModName(int m) const;
 
-    // The switches (section 14.3): the global "Mods on / off" and one per mod. Off means not loaded: no options, no
+    // The switches (section 14.3): the global "Mods on / off" (HD Mod and SoD_SP too: off is the original game) and one
+    // per mod. Off means not loaded: no options, no
     // code (the runtime unloads the DLL), no conditions or key bindings. A mod with only ui / system options switches
     // at once; one with rules waits for the next game while a game runs, unless every rule of it may change
     // mid-game in single player; `needsRestart` waits for a restart. A broken mod is never active.
@@ -85,6 +89,11 @@ public:
     SwitchTime SetEnabled(int m, bool on);
     SwitchTime SwitchTimeOf(int m) const;
     bool Active(int m) const { return mods_[size_t(m)].active; }
+    // What the switches ask for; Active() follows when the change takes effect.
+    bool Wanted(int m) const {
+        const ModState& s = mods_[size_t(m)];
+        return modsOn_ && s.enabled && !s.pkg.broken;
+    }
     // Called when a mod becomes active or inactive (the runtime loads or unloads its logic).
     std::function<void(int m, bool active)> onActivation;
 
@@ -101,7 +110,9 @@ public:
     std::function<std::string(int m, int o)> lockedBy;
 
     // h3_mod.ini: the mods' sections read (values validated; problems in iniProblems and `log`), and written back
-    // (only the loaded, not broken mods' sections are replaced).
+    // (only the loaded, not broken mods' sections are replaced). WriteIni lists every value and marks the section
+    // "Values=all"; ReadIni gives an option the section does not know (added by an update) the selected preset's
+    // value. A section without the mark lists only the values that differ from the declared defaults.
     void ReadIni(const IniFile& ini, const std::function<void(const std::string&)>& log = {});
     void WriteIni(IniFile& ini) const;
     bool LoadIniFile(const std::string& path, const std::function<void(const std::string&)>& log = {});
@@ -113,6 +124,9 @@ public:
     // A new game copies the starting rule values (events kGameStart); EndGame drops the game's copy.
     void StartGame();
     void EndGame();
+    // A loaded game's own rule values, or a network host's, into the game's copy, one batch of `reason`; the stored values
+    // stay. Invalid values, options in development and anything but rules are left out. Returns the options set.
+    std::vector<int> LoadGameRules(int m, const std::map<int, OptValue>& values, ChangeReason reason = ChangeReason::kGameLoad);
 
     // The value in the current context (the game's rule copy inside a game) and the effective value (disabledValue
     // while enabledIf is false).
@@ -130,7 +144,18 @@ public:
     void SetShowAdvanced(int m, bool on);
     // Presets: "" = the declared defaults. Defaults = the selected preset again; a page's Defaults resets only the
     // listed options.
+    // The player's own set is put aside first; ApplyOwn brings it back. An option that may not change now keeps its value.
     void ApplyPreset(int m, const std::string& presetId);
+    void ApplyOwn(int m);
+    // The mod has its own set and the player's, no other to choose from.
+    bool TwoSets(int m) const;
+    // Whether this change would begin another own set while the player has one put aside that differs: DropOwn once agreed.
+    // Without DropOwn the set stays aside and takes the change (Set): the next ApplyOwn brings both.
+    bool ReplacesOwn(int m, int o, const OptValue& v) const;
+    void DropOwn(int m) { mods_[size_t(m)].own.clear(); }
+    bool HasOwn(int m) const { return !mods_[size_t(m)].own.empty(); }
+    // Whether the values are the player's own: some option differs from the preset's, those a map locks not counted.
+    bool Custom(int m) const { return mods_[size_t(m)].custom && OffPreset(m); }
     void RestoreDefaults(int m);
     void RestoreDefaults(int m, const std::vector<int>& options);
     OptValue PresetValue(int m, int o, const std::string& presetId) const;
@@ -173,6 +198,17 @@ private:
     void Batch(int m, ChangeReason reason, const std::function<void()>& change);
     // Whether the switch's wish can apply now; applies it when it can (events through onActivation).
     void ApplySwitch(int m, bool force);
+    // After a change in a running game: ModDecl::keepMidGame's options stored too (never a locked one: not editable).
+    void KeepMidGame(int m, const std::vector<OptValue>& before);
+    // ModDecl::keepMidGame in a running game, an option closed until its end (fixed for a game, a network game's rule): the
+    // player's setting is the stored value, the game's copy is the game's. A set of options chosen meanwhile is stored.
+    bool SettingApart(int m, int o) const;
+    const OptValue& Setting(int m, int o) const;
+    // A preset's value into the options `list` that may change (one in development: into its stored value).
+    void PutPreset(int m, const std::vector<int>& list);
+    void PutValues(int m, const std::vector<int>& list, const std::function<OptValue(int o)>& value);
+    std::vector<int> AllOptions(int m) const;
+    bool OffPreset(int m) const;  // a stored value (in a game: a current one) differs from the selected preset's; a locked one never
     // Every active key binding: (owner "<mod>.<key>" or "<mod>.panel.<id>", chord).
     std::vector<std::pair<std::string, std::string>> Bindings() const;
     void ApplyIniValues(int m, const IniFile::Section* section, bool rules, int storedVersion,

@@ -4,11 +4,17 @@
 // (initializeZones .. createRivers) is redirected through a thunk that snapshots the image's generator afterwards:
 // every map cell, every object, the zones, the prototypes' reference counts, the generator's counters and the RNG;
 // the port's checkpoints are compared with them in order, then the written .h3m streams byte for byte.
+#include <windows.h>
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -18,6 +24,8 @@
 #include "difftest/h3m_stand.h"
 #include "difftest/ref_image.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
+#include "difftest/rmg_maps.h"
 #include "h3/game/database.h"
 #include "h3/map/h3m_library.h"
 #include "h3/res/exe_image.h"
@@ -27,24 +35,53 @@
 #include "h3/rmg/generator.h"
 #include "h3/rmg/rmg_template.h"
 #include "test.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_options.h"
+#include "difftest/hd_stand.h"
+#endif
 
 using namespace h3::res;
 using h3::rmg::Stage;
 
 namespace {
-namespace g {  // GOG addresses
-constexpr uint32_t kSrand = 0x617e4f, kRand = 0x617e5c;
-constexpr uint32_t kOperatorNew = 0x616ed2, kNhMalloc = 0x61a417;
-constexpr uint32_t kBaseCtor = 0x536070, kBaseCtorEnd = 0x53616b;
-constexpr uint32_t kGenerate = 0x549930, kGenerateEnd = 0x549cab;
-constexpr uint32_t kGenerateRequest = 0x54c090;  // thiscall(TRandomMapRequest*, const char* fileName, progress)
-constexpr uint32_t kGenerateToFile = 0x54bf60;  // thiscall(TRandomMapRequest*, TAbstractFile*, progress) -> result
-constexpr uint32_t kRmgDirections = 0x69cdc0, kShipyardOffsets = 0x69ce00, kTileDirections = 0x6a80a8;
-constexpr uint32_t kPatternRuleCtor = 0x5b3780, kTableRuleCtor = 0x5b3a20, kPatternTableCtor = 0x5b3940;
-constexpr uint32_t kPatternTable = 0x6a4158, kRules = 0x642bd8;
-constexpr uint32_t kRock = 0x6424a8, kLand = 0x642628, kDirt = 0x6428a0, kSand = 0x642a10, kWater = 0x642ad0;
-constexpr uint32_t kLineTableCtor = 0x4f9be0, kRoadTable = 0x69e650, kRoadPatterns = 0x6411ac;
-constexpr uint32_t kRiverTable = 0x69e5d0, kRiverPatterns = 0x641140;
+// The addresses of this file are the GOG exe's; h3_hdstand (H3_HD_STAND) runs the exe HD Mod regenerates (ENG HD): the
+// same code, moved by a constant in each stretch.
+constexpr uint32_t At(uint32_t gog) {
+#ifdef H3_HD_STAND
+    struct Stretch {
+        uint32_t from, to;
+        int32_t move;
+    };
+    constexpr Stretch kStretches[] = {
+        {0x4f9000, 0x4fa000, 0x690},  {0x530000, 0x535000, 0x4d0}, {0x535000, 0x54d000, 0x4f0}, {0x5b3780, 0x5b3800, 0x310},
+        {0x5b3900, 0x5b3b00, 0x300},  {0x60a000, 0x617d00, 0x5c0}, {0x617d00, 0x61b000, 0x5d0}, {0x640000, 0x643000, 0x10},
+        {0x69c000, 0x69e000, 0x50},   {0x69e5d0, 0x69e600, 0x58}, {0x69e650, 0x69e6a0, 0x40},  {0x6a4000, 0x6a4200, 0xc8},  {0x6a8000, 0x6a8200, 0x68},
+    };
+    for (const Stretch& s : kStretches)
+        if (gog >= s.from && gog < s.to) return gog + uint32_t(s.move);
+    throw "no such stretch";  // (at compile time: an error)
+#else
+    return gog;
+#endif
+}
+
+namespace g {
+constexpr uint32_t kSrand = At(0x617e4f), kRand = At(0x617e5c);
+constexpr uint32_t kOperatorNew = At(0x616ed2), kNhMalloc = At(0x61a417), kOperatorDelete = At(0x60ab30);
+// type_random_map: the cell array's operator new in the constructor 0x530fb0 (the only `new TRmgMapItem[]`); its
+// delete[] (TRmgMapItem's destructor 0x530ee0 pushed for the eh vector destructor iterator 0x617cbc, then operator
+// delete) is inlined in the destructors of the map and of the generators that hold one (11 sites).
+constexpr uint32_t kCellsNewCall = At(0x531007), kCellDtor = At(0x530ee0), kVectorDtorIterator = At(0x617cbc);
+constexpr uint32_t kBaseCtor = At(0x536070), kBaseCtorEnd = At(0x53616b);
+constexpr uint32_t kGenerate = At(0x549930), kGenerateEnd = At(0x549cab);
+constexpr uint32_t kGenerateRequest = At(0x54c090);  // thiscall(TRandomMapRequest*, const char* fileName, progress)
+constexpr uint32_t kGenerateToFile = At(0x54bf60);  // thiscall(TRandomMapRequest*, TAbstractFile*, progress) -> result
+constexpr uint32_t kRmgDirections = At(0x69cdc0), kShipyardOffsets = At(0x69ce00), kTileDirections = At(0x6a80a8);
+constexpr uint32_t kPatternRuleCtor = At(0x5b3780), kTableRuleCtor = At(0x5b3a20), kPatternTableCtor = At(0x5b3940);
+constexpr uint32_t kPatternTable = At(0x6a4158), kRules = At(0x642bd8);
+constexpr uint32_t kRock = At(0x6424a8), kLand = At(0x642628), kDirt = At(0x6428a0), kSand = At(0x642a10), kWater = At(0x642ad0);
+constexpr uint32_t kLineTableCtor = At(0x4f9be0), kRoadTable = At(0x69e650), kRoadPatterns = At(0x6411ac);
+constexpr uint32_t kRiverTable = At(0x69e5d0), kRiverPatterns = At(0x641140);
 }  // namespace g
 namespace init {
 constexpr ref::Addr kArtMasksCtor = {0x44c8d0, 0x44d180}, kArtCombosCtor = {0x44c630, 0x44cee0};
@@ -73,7 +110,44 @@ void* __cdecl ZeroingNew(uint32_t size) {
     return p;
 }
 
+// RMG-23 measurement (H3_RMG_NOZERO=1 with H3_RMG_IMAGE_ONLY=1, Diff_RmgGenerate): the image's operator new and the
+// stack below generate are left as they are, and TRmgZone's constructor 0x5329e0 called from buildZoneBoundaries
+// (the stack test slot and the new'd water slots) logs the slot's m_allowedTowns (+0x41, 9 bytes) it reads.
+bool NoZero() {
+    static const bool on = std::getenv("H3_RMG_NOZERO") != nullptr;
+    return on;
+}
+struct AllowedTownsLog {
+    int calls[2] = {0, 0}, nonzero[2] = {0, 0}, randTaken[2] = {0, 0};
+    uint32_t firstAt = 0;
+} g_allowedLog;
+constexpr uint32_t kZoneCtor = At(0x5329e0);
+void* LogZoneCtor(int site, void* self, const uint8_t* slot) {
+    int set = 0;
+    for (int k = 0; k < 9; ++k) set += slot[0x41 + k] != 0;
+    ++g_allowedLog.calls[site];
+    if (set) ++g_allowedLog.nonzero[site], ++g_allowedLog.randTaken[site];
+    if (set && g_allowedLog.nonzero[0] + g_allowedLog.nonzero[1] <= 8) {
+        std::printf("    allowed towns read at %s: ", site ? "a water slot (new)" : "the stack test slot");
+        for (int k = 0; k < 9; ++k) std::printf("%02x", slot[0x41 + k]);
+        std::printf("\n");
+    }
+    return ref::CallThis<void*>(kZoneCtor, self, slot);
+}
+void* __fastcall LogZoneCtorStack(void* self, void*, const uint8_t* slot) { return LogZoneCtor(0, self, slot); }
+
+// RMG-23a: the stack test slot's allowed towns hold the residue of the last heap call at that depth in the game (never
+// all zero); the stand zeroes the stack, so the slot gets the residue the port models (free's return address
+// 0x0061960a in bytes 3..6) right before the constructor reads it.
+void* __fastcall ResidueZoneCtorStack(void* self, void*, uint8_t* slot) {
+    static const uint8_t kResidue[9] = {0, 0, 0, 0x0a, 0x96, 0x61, 0, 0, 0};
+    std::memcpy(slot + 0x41, kResidue, sizeof kResidue);
+    return ref::CallThis<void*>(kZoneCtor, self, slot);
+}
+void* __fastcall LogZoneCtorWater(void* self, void*, const uint8_t* slot) { return LogZoneCtor(1, self, slot); }
+
 __declspec(noinline) void ZeroStack() {
+    if (NoZero()) return;
     volatile uint8_t buffer[0x20000];
     for (auto& b : buffer) b = 0;
 }
@@ -107,9 +181,59 @@ struct Patch {
 
 uint32_t CallTarget(uint32_t at) { return at + 5 + Get<uint32_t>(at, 1); }
 
+// ORDER-DEP2: the image's map cell arrays (type_random_map's `new TRmgMapItem[width * height * levels]`: the
+// generator's map and each treasure group's) in a region of their own. The original indexes them without a check
+// (getMapItem). Out of the heap, what lay around an array was other blocks: a road predecessor (-1,-1,-1), the cell
+// (height+1)*width+1 cells before the array, was read and written in another block - harmless in a fresh process,
+// but in a long chain an entry of the image's small-block heap or of a Windows heap (FULL-CRASH-16's second run: the
+// freeze line's Diff_E2E_HumanCrashProbes died with 0xC0000374, a replay with an access violation inside the
+// small-block heap; H3_SBH_CHECK found an entry broken right after Diff_RmgGenerate@0/10's request #1910, "predecessor
+// off the map", and never with the test alone; with this region the image writes into the reserved pages there). Now
+// the array has zeroed committed memory right before it and after it (kCellsMargin, with ZeroingNew's slack: the
+// cells a row or a cell off the array read as zero, as the port's phantom cells and scratch cell take them, and what
+// the image writes there stays there) and reserved pages (never committed) past that: an access farther off always
+// faults (guarded: a fault alike or a refusal, as the test counts it), whatever the tests before left in the heap.
+struct GuardedBlock {
+    uint32_t block;
+    void* base;
+};
+std::vector<GuardedBlock> g_guardedCells;
+constexpr uint32_t kCellsMargin = 0x2000;  // 170 cells: a row of the widest map and a cell
+void* __cdecl GuardedCellsNew(uint32_t size) {
+    const uint32_t guard = (2 * size + 0x10000 + 0xffff) & ~0xffffu;  // past a whole level before and after
+    const uint32_t commit = kCellsMargin + ((size + 0x100 + 0xfff) & ~0xfffu) + kCellsMargin;
+    uint8_t* base = static_cast<uint8_t*>(VirtualAlloc(nullptr, 2 * guard + commit, MEM_RESERVE, PAGE_NOACCESS));
+    if (!base) return ZeroingNew(size);
+    if (!VirtualAlloc(base + guard - kCellsMargin, commit, MEM_COMMIT, PAGE_READWRITE)) {
+        VirtualFree(base, 0, MEM_RELEASE);
+        return ZeroingNew(size);
+    }
+    g_guardedCells.push_back({uint32_t(uintptr_t(base + guard)), base});
+    return base + guard;
+}
+void __cdecl GuardedCellsDelete(void* p) {
+    for (size_t i = 0; i < g_guardedCells.size(); ++i)
+        if (g_guardedCells[i].block == uint32_t(uintptr_t(p))) {
+            VirtualFree(g_guardedCells[i].base, 0, MEM_RELEASE);
+            g_guardedCells.erase(g_guardedCells.begin() + ptrdiff_t(i));
+            return;
+        }
+    ref::CallCdecl<void>(g::kOperatorDelete, p);
+}
+// The arrays of generators a fault left behind (never destroyed), given back with the patches.
+void FreeGuardedCells() {
+    for (const GuardedBlock& b : g_guardedCells) VirtualFree(b.base, 0, MEM_RELEASE);
+    g_guardedCells.clear();
+}
+
 // The CRT RNG state of the image: _getptd()->_holdrand (+0x14); rand starts with the call to _getptd.
 uint32_t ImageRandState() {
+    if (rngtrace::On()) return rngtrace::ImageState();  // rand's entry is the trace's jump
+#ifdef H3_HD_STAND
+    constexpr uint32_t getptd = 0x61d8c3;  // rand's entry may be HD+'s jump
+#else
     static const uint32_t getptd = CallTarget(g::kRand);
+#endif
     return Get<uint32_t>(ref::CallCdecl<uint32_t>(getptd), 0x14);
 }
 
@@ -139,21 +263,21 @@ struct Snapshot {
 // Scholar, Shrine, SpellScroll, WitchHut, Hero.
 int KindOfVtable(uint32_t vt) {
     switch (vt) {
-    case 0x640a74: return 0;
-    case 0x640a84: return 1;
-    case 0x640a94: return 2;
-    case 0x640aa4: return 3;
-    case 0x640ab4: return 4;
-    case 0x640ac4: return 5;
-    case 0x640ad4: return 6;
-    case 0x640b04: return 7;
-    case 0x640af4: return 8;
-    case 0x640ae4: return 9;
-    case 0x640b24: return 10;
-    case 0x640b34: return 11;
-    case 0x640b44: return 12;
-    case 0x640b54: return 13;
-    case 0x640b14: return 14;
+    case At(0x640a74): return 0;
+    case At(0x640a84): return 1;
+    case At(0x640a94): return 2;
+    case At(0x640aa4): return 3;
+    case At(0x640ab4): return 4;
+    case At(0x640ac4): return 5;
+    case At(0x640ad4): return 6;
+    case At(0x640b04): return 7;
+    case At(0x640af4): return 8;
+    case At(0x640ae4): return 9;
+    case At(0x640b24): return 10;
+    case At(0x640b34): return 11;
+    case At(0x640b44): return 12;
+    case At(0x640b54): return 13;
+    case At(0x640b14): return 14;
     default: return 100;
     }
 }
@@ -516,7 +640,7 @@ void ImageRemoveProbe(uint32_t gen) {
         const uint32_t list[3] = {p, o, p};
         std::memcpy(reinterpret_cast<void*>(uintptr_t(buf)), list, 12);
         SetVector(item, buf, buf + 12, buf + 16);  // the old buffer leaks (a test)
-        ref::CallThis<void>(0x54bc50, gen, o);     // removeObject
+        ref::CallThis<void>(At(0x54bc50), gen, o);     // removeObject
         g_probe = RemoveProbe{true, i, oi, pi};
         g_probeSnap = ImageSnapshot(gen, int32_t(Stage::CreateRivers));
         // The cell keeps [P, P]: emptied (as removing O alone leaves it) before writeMap and the destructor.
@@ -629,32 +753,32 @@ struct StageCall {
 constexpr int kStageCallCount = 28;
 const StageCall kStageCalls[kStageCallCount] = {
     {0, 0, 0, nullptr},
-    {0x53bcb0, g::kGenerate, g::kGenerateEnd, StageThunk1},
-    {0x53e050, g::kGenerate, g::kGenerateEnd, StageThunk2},
-    {0x53e6a0, g::kGenerate, g::kGenerateEnd, StageThunk3},
-    {0x544a50, g::kGenerate, g::kGenerateEnd, StageThunk4},
-    {0x544ae0, g::kGenerate, g::kGenerateEnd, StageThunk5},
-    {0x544920, g::kGenerate, g::kGenerateEnd, StageThunk6},
-    {0x5446a0, g::kGenerate, g::kGenerateEnd, StageThunk7},
-    {0x545f60, g::kGenerate, g::kGenerateEnd, StageThunk8},
-    {0x5405d0, g::kGenerate, g::kGenerateEnd, StageThunk9},
-    {0x547360, g::kGenerate, g::kGenerateEnd, StageThunk10},
-    {0x5439e0, g::kGenerate, g::kGenerateEnd, StageThunk11},
-    {0x531310, g::kGenerate, g::kGenerateEnd, StageThunk12},
-    {0x537970, g::kGenerate, g::kGenerateEnd, StageThunk13},
-    {0x548290, g::kGenerate, g::kGenerateEnd, StageThunk14},
-    {0x549870, g::kGenerate, g::kGenerateEnd, StageThunk15},
-    {0x5466e0, 0x547360, 0x5477c0, StageThunk16},  // assembleTreasureGroup in placeZoneTreasures
-    {0x5470d0, 0x547360, 0x5477c0, StageThunk17},  // placeTreasureGroup in placeZoneTreasures
-    {0x546190, 0x546520, 0x5466d6, StageThunk18},  // createTreasureObject in fillTreasureGroup
-    {0x535970, 0x546520, 0x5466d6, StageThunk19},  // tryAddObject in fillTreasureGroup
-    {0x535110, 0x5466e0, 0x546933, StageThunk20},  // addGuard in assembleTreasureGroup
-    {0x54b8c0, 0x5338e0, 0x5339b4, StageThunk21},  // placeKeyTentGuard in type_key_tent::completePlacement
-    {0x54b490, 0x533a50, 0x533a83, StageThunk22},  // placeSeerHutForArtifact in t_quest_artifact::completePlacement
-    {0x54b300, 0x54b490, 0x54b8be, StageThunk23},  // placeQuestGroup in placeSeerHutForArtifact
-    {0x540b20, 0x5466e0, 0x546933, StageThunk24},  // createGuard in assembleTreasureGroup
-    {0x535110, 0x54b8c0, 0x54bc45, StageThunk25},  // addGuard in placeKeyTentGuard
-    {0x54b300, 0x54b8c0, 0x54bc45, StageThunk26},  // placeQuestGroup in placeKeyTentGuard
+    {At(0x53bcb0), g::kGenerate, g::kGenerateEnd, StageThunk1},
+    {At(0x53e050), g::kGenerate, g::kGenerateEnd, StageThunk2},
+    {At(0x53e6a0), g::kGenerate, g::kGenerateEnd, StageThunk3},
+    {At(0x544a50), g::kGenerate, g::kGenerateEnd, StageThunk4},
+    {At(0x544ae0), g::kGenerate, g::kGenerateEnd, StageThunk5},
+    {At(0x544920), g::kGenerate, g::kGenerateEnd, StageThunk6},
+    {At(0x5446a0), g::kGenerate, g::kGenerateEnd, StageThunk7},
+    {At(0x545f60), g::kGenerate, g::kGenerateEnd, StageThunk8},
+    {At(0x5405d0), g::kGenerate, g::kGenerateEnd, StageThunk9},
+    {At(0x547360), g::kGenerate, g::kGenerateEnd, StageThunk10},
+    {At(0x5439e0), g::kGenerate, g::kGenerateEnd, StageThunk11},
+    {At(0x531310), g::kGenerate, g::kGenerateEnd, StageThunk12},
+    {At(0x537970), g::kGenerate, g::kGenerateEnd, StageThunk13},
+    {At(0x548290), g::kGenerate, g::kGenerateEnd, StageThunk14},
+    {At(0x549870), g::kGenerate, g::kGenerateEnd, StageThunk15},
+    {At(0x5466e0), At(0x547360), At(0x5477c0), StageThunk16},  // assembleTreasureGroup in placeZoneTreasures
+    {At(0x5470d0), At(0x547360), At(0x5477c0), StageThunk17},  // placeTreasureGroup in placeZoneTreasures
+    {At(0x546190), At(0x546520), At(0x5466d6), StageThunk18},  // createTreasureObject in fillTreasureGroup
+    {At(0x535970), At(0x546520), At(0x5466d6), StageThunk19},  // tryAddObject in fillTreasureGroup
+    {At(0x535110), At(0x5466e0), At(0x546933), StageThunk20},  // addGuard in assembleTreasureGroup
+    {At(0x54b8c0), At(0x5338e0), At(0x5339b4), StageThunk21},  // placeKeyTentGuard in type_key_tent::completePlacement
+    {At(0x54b490), At(0x533a50), At(0x533a83), StageThunk22},  // placeSeerHutForArtifact in t_quest_artifact::completePlacement
+    {At(0x54b300), At(0x54b490), At(0x54b8be), StageThunk23},  // placeQuestGroup in placeSeerHutForArtifact
+    {At(0x540b20), At(0x5466e0), At(0x546933), StageThunk24},  // createGuard in assembleTreasureGroup
+    {At(0x535110), At(0x54b8c0), At(0x54bc45), StageThunk25},  // addGuard in placeKeyTentGuard
+    {At(0x54b300), At(0x54b8c0), At(0x54bc45), StageThunk26},  // placeQuestGroup in placeKeyTentGuard
     {g::kGenerateToFile, g::kGenerateRequest, g::kGenerateRequest + 0x8c, ZeroThenGenerateToFile},
 };
 
@@ -803,8 +927,37 @@ struct ImagePatches {
             else if (cov::Byte(at) == 0xE8) timeVa = CallTarget(at);
         if (!timeVa) return;
         patches.emplace_back().Jump(timeVa, reinterpret_cast<const void*>(&FakeTime));
-        patches.emplace_back().Jump(g::kOperatorNew, reinterpret_cast<const void*>(&ZeroingNew));
-        for (uint32_t at = 0x530000; at + 5 <= 0x54c100; ++at) {
+        if (!NoZero()) {
+            patches.emplace_back().Jump(g::kOperatorNew, reinterpret_cast<const void*>(&ZeroingNew));
+            if (cov::Byte(g::kCellsNewCall) == 0xE8 && CallTarget(g::kCellsNewCall) == g::kOperatorNew) {
+                patches.emplace_back().Call(g::kCellsNewCall, reinterpret_cast<const void*>(&GuardedCellsNew));
+                for (uint32_t at = At(0x530000); at + 5 <= At(0x54c100); ++at) {
+                    if (cov::Byte(at) != 0x68 || Get<uint32_t>(at, 1) != g::kCellDtor) continue;
+                    uint32_t k = at + 5;
+                    while (k < at + 32 && !(cov::Byte(k) == 0xE8 && CallTarget(k) == g::kVectorDtorIterator)) ++k;
+                    if (k == at + 32) continue;  // the constructor's push (the vector constructor iterator)
+                    for (uint32_t del = k + 5; del < k + 24; ++del)
+                        if (cov::Byte(del) == 0xE8 && CallTarget(del) == g::kOperatorDelete) {
+                            patches.emplace_back().Call(del, reinterpret_cast<const void*>(&GuardedCellsDelete));
+                            break;
+                        }
+                }
+            }
+            for (uint32_t at = At(0x53e050); at + 5 <= At(0x53e69d); ++at)
+                if (cov::Byte(at) == 0xE8 && CallTarget(at) == kZoneCtor) {
+                    patches.emplace_back().Call(at, reinterpret_cast<const void*>(&ResidueZoneCtorStack));
+                    break;  // the first is the stack slot's (0x53e149); the water slots' stays (fresh zero memory)
+                }
+        } else {
+            int sites = 0;
+            for (uint32_t at = At(0x53e050); at + 5 <= At(0x53e69d); ++at)
+                if (cov::Byte(at) == 0xE8 && CallTarget(at) == kZoneCtor)
+                    patches.emplace_back().Call(at, reinterpret_cast<const void*>(
+                                                        sites++ ? &LogZoneCtorWater : &LogZoneCtorStack));
+            std::printf("  H3_RMG_NOZERO: no zeroing; %d TRmgZone constructor sites in buildZoneBoundaries logged\n",
+                        sites);
+        }
+        for (uint32_t at = At(0x530000); at + 5 <= At(0x54c100); ++at) {
             if (cov::Byte(at) != 0xE8) continue;
             const uint32_t target = CallTarget(at);
             for (int k = 1; k < kStageCallCount; ++k)
@@ -817,6 +970,7 @@ struct ImagePatches {
     }
     ~ImagePatches() {
         for (auto it = patches.rbegin(); it != patches.rend(); ++it) it->Restore();
+        FreeGuardedCells();
     }
 };
 
@@ -918,6 +1072,9 @@ const ChosenRequest kChosenRequests[] = {
     {144, 1, 1, 1, 1, 0, 0, 3, 0, 4, {-1, -1, -1, 0, -1, -1, 4, -1}, 871538727},     // 53de52 53df0f
     {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}, 0},  // (the list's end)
 };
+
+// OORR-Q7-18: a fault on both sides must leave the same RNG state too (one rand() taken before positionZone's % 0).
+bool g_rngAtFault = false;
 
 struct Tally {
     int bad = 0, maps = 0, failedAlike = 0, faultsAlike = 0, notReproduced = 0, stray = 0, progressReports = 0;
@@ -1024,8 +1181,16 @@ void RunRequest(Stand& st, const h3::rmg::GeneratorRequest& r, int32_t seed, boo
                              std::to_string(r.humanPlayers) + " computers " + std::to_string(r.computerPlayers) +
                              " seed " + std::to_string(seed);
     ++t.maps;
+    if (notRepro && theirFault && snap == g_imageSnaps.size()) {
+        // Ours refused where the image faulted after the same checkpoints (an off-map predecessor read before the
+        // cell array, ...): a crash alike.
+        ++t.faultsAlike;
+        return;
+    }
     if (notRepro) {
-        if (++t.notReproduced <= 5) std::printf("  not reproduced: %s (%s)\n", what.c_str(), notReproWhat);
+        if (++t.notReproduced <= 5)
+            std::printf("  not reproduced: %s (%s); the image: result %d, fault %08x, checkpoint %d of %d\n",
+                        what.c_str(), notReproWhat, theirResult, theirFault, int(snap), int(g_imageSnaps.size()));
         return;
     }
     if (strays) {
@@ -1033,7 +1198,8 @@ void RunRequest(Stand& st, const h3::rmg::GeneratorRequest& r, int32_t seed, boo
         return;
     }
     if (diff.empty() && (theirFault || ourFault)) {
-        if (theirFault && ourFault && snap == g_imageSnaps.size()) {
+        if (theirFault && ourFault && snap == g_imageSnaps.size() &&
+            (!g_rngAtFault || rngtrace::SameRng(g::kRand, random))) {
             ++t.faultsAlike;
             return;
         }
@@ -1054,7 +1220,7 @@ void RunRequest(Stand& st, const h3::rmg::GeneratorRequest& r, int32_t seed, boo
         diff = "stream differs at byte " + std::to_string(i) + " of " + std::to_string(theirs.data.size()) + "/" +
                std::to_string(mine.size());
     }
-    if (diff.empty() && ref::CallCdecl<int>(g::kRand) != random.Next()) diff = "RNG state at the end";
+    if (diff.empty() && !rngtrace::SameRng(g::kRand, random)) diff = "RNG state at the end";
     if (diff.empty() && withBar && theirEvents != ourBar.events) {
         size_t i = 0;
         while (i < theirEvents.size() && i < ourBar.events.size() && theirEvents[i] == ourBar.events[i]) ++i;
@@ -1091,7 +1257,9 @@ TEST(Diff_RmgGenerate) {
     const bool imageOnly = std::getenv("H3_RMG_IMAGE_ONLY") != nullptr;
     std::mt19937 rng(seedEnv ? unsigned(std::atoi(seedEnv)) : 20261024u);
     Tally t;
-    const int requests = countEnv ? std::atoi(countEnv) : test::Cases(400);
+    // RMG-20: 100 random requests sampled, 2000 under H3_FULL (sizes, levels, water, versions, players, teams, monster
+    // strength, seats and town choices drawn by RandomRequest; every template is Diff_RngRmgTemplates').
+    const int requests = countEnv ? std::atoi(countEnv) : test::Full() ? 2000 : test::Cases(400);
     const char* fromEnv = std::getenv("H3_RMG_FROM");
     const int from = fromEnv ? std::atoi(fromEnv) : 0;
     WatchList();
@@ -1099,6 +1267,7 @@ TEST(Diff_RmgGenerate) {
         h3::rmg::GeneratorRequest r = RandomRequest(rng);
         const int32_t seed = int32_t(rng() & 0x7fffffff);
         if (n < from) continue;  // H3_RMG_FROM: start at a given request (debugging)
+        if (!test::InPart(size_t(n))) continue;  // the suite runner's split (the stream is drawn in full above)
         // Every other request reports its progress (the lobby's TRandomMapProgress), on both sides. Every third has
         // the image's cells preallocated, the one after it the remove probe (round 26, see g_preallocCells).
         g_preallocCells = n % 3 == 0;
@@ -1108,10 +1277,16 @@ TEST(Diff_RmgGenerate) {
         g_preallocCells = g_removeProbe = false;
         if (!WatchList().empty()) WatchReport(r, seed);
     }
-    if (!seedEnv && !countEnv && !fromEnv)
+    if (!seedEnv && !countEnv && !fromEnv) {
+        size_t k = size_t(requests);
         for (const ChosenRequest& c : kChosenRequests)
-            if (c.size != 0 && t.bad < 3) RunRequest(st, RequestOf(c), c.seed, c.seed % 2 == 1, "chosen", t);
+            if (test::InPart(k++) && c.size != 0 && t.bad < 3) RunRequest(st, RequestOf(c), c.seed, c.seed % 2 == 1, "chosen", t);
+    }
     g_recording = false;
+    if (NoZero())
+        std::printf("  H3_RMG_NOZERO: the stack test slot read %d times (%d with allowed towns set: a rand() taken), "
+                    "the water slots %d times (%d with allowed towns set)\n",
+                    g_allowedLog.calls[0], g_allowedLog.nonzero[0], g_allowedLog.calls[1], g_allowedLog.nonzero[1]);
     std::printf("  %d requests (%d stage sites): %d failed alike, %d faulted alike, %d not reproduced, %d off the map; %zu bytes; "
                 "%d progress reports; %d preallocated, %d remove probes\n",
                 t.maps, stageSites, t.failedAlike, t.faultsAlike, t.notReproduced, t.stray, t.bytes, t.progressReports,
@@ -1206,7 +1381,7 @@ enum : size_t {
 // One template of the file (the rows from its name row to the next name row), fitted to every size and redrawn.
 // `level`: 0 the template as shipped, 1 its cells redrawn within the shipped ranges, 2 with boundary values too.
 std::string CustomTemplates(const Rows& all, std::mt19937& rng, int level, std::string* name, bool wide,
-                            bool targeted = false) {
+                            bool targeted = false, int forcedKind = -1) {
     std::vector<size_t> starts;
     for (size_t i = 3; i < all.size(); ++i)
         if (!all[i][0].empty() && all[i][0][0] != ' ') starts.push_back(i);
@@ -1296,6 +1471,53 @@ std::string CustomTemplates(const Rows& all, std::mt19937& rng, int level, std::
     // The targeted cases (round 18, from 800000 on): 10 no town in any zone (no road targets without water: the
     // original reads m_roadTargets[0] through NULL), 11 every zone rich (three 20000..30000 bands, density 20, no
     // monsters: prisons until the heroes run out), 12 nine towns of each column, 13 eight of each mine.
+    // DI2-Q7 (cases 1200000 + k, forcedKind): 14 a zone's first two treasure densities 2147483647 (their sum wraps
+    // to -2: placeZoneTreasures' sqrt of -800 is NaN, _ftol's 0 the spacing), 15 a zone's ownership column (13) past
+    // the eight players (writeMapHeader, initializeZones and the town placement read m_playerIndexMap past its nine
+    // entries: m_opaque0f04, m_townChoices, m_nextObjectId).
+    if (forcedKind == 14 || forcedKind == 15) {
+        bool any = false;
+        for (size_t i = 3; i < rows.size(); ++i) {
+            std::vector<std::string>& r = rows[i];
+            if (r.size() < kColCount || r[kColId].empty()) continue;
+            if (rng() % 2 && !(i + 1 == rows.size() && !any)) continue;
+            any = true;
+            if (forcedKind == 14) {
+                for (size_t band = 0; band < 3; ++band) {
+                    r[kColTreasureBands + 3 * band] = "500";
+                    r[kColTreasureBands + 3 * band + 1] = "3000";
+                    r[kColTreasureBands + 3 * band + 2] = band < 2 ? "2147483647" : "0";
+                }
+            } else {
+                r[13] = oneOf({9, 9, 10, 12, 18, 19, 21, 25, 26});
+            }
+        }
+        *name += forcedKind == 14 ? " overflowing densities" : " ownership past the players";
+    }
+    // OORR-Q7-2 (cases 1300000 + k, forcedKind 16): the template's first row with an empty column 0 (an edited
+    // rmg.txt). loadTemplates keeps it (its size and zone cells are set), m_name stays an empty VC6 string with a NULL
+    // buffer, and writeMapHeader's sprintf takes c_str's "" arm: "Template was , Random seed was ...".
+    if (forcedKind == 16) {
+        rows[3][0].clear();
+        *name += " empty name";
+    }
+    // OORR-Q7-18 (cases 1400000 + k, forcedKinds 17 and 18): the first zone of size 1, every other 268435454 (sum
+    // 0x0FFFFFFF: canPlaceZone's 8 * sum wraps, getRmgDistance's squares overflow), so no sample around the first zone
+    // is accepted: positionZone's candidate vector stays empty (filterZonePositions' NULL arms 0x53b50a / 0x53b819)
+    // and rand() % 0 faults at 0x53bb69 on both sides with one rand() taken. 18: two levels with every human zone
+    // Castle-only (the underground start is refused, 0x53b371 is reached too).
+    if (forcedKind == 17 || forcedKind == 18) {
+        bool first = true;
+        for (size_t i = 3; i < rows.size(); ++i) {
+            std::vector<std::string>& r = rows[i];
+            if (r.size() < kColCount || r[kColId].empty()) continue;
+            r[kColSize] = first ? "1" : "268435454";
+            first = false;
+            if (forcedKind == 18 && !r[kColHuman].empty())
+                for (size_t k = 0; k < 9; ++k) r[kColTownKinds + k] = k == 0 ? "x" : "";
+        }
+        *name += forcedKind == 17 ? " huge zones" : " huge zones castle humans";
+    }
     if (wide) {
         const uint32_t kind = targeted ? 10 + rng() % 4 : rng() % 10;
         for (size_t i = 3; i < rows.size(); ++i) {
@@ -1342,6 +1564,14 @@ std::string CustomTemplates(const Rows& all, std::mt19937& rng, int level, std::
 // for a treasure group whose outline vector was never allocated: TRmgTreasureGroup::addGuard's NULL arm), 900074
 // (fillZoneArea's early arm at 0x53d497, three decorations thinned). Round 21: 603387 (two mask thinnings: tryPlaceMine's
 // guard cell with an allocated objects vector, 0x545c0a; both sides then fault alike).
+// RMG-04a (cases 1100000 + k): a template renamed so that writeMapHeader's description is kLongDescriptions[k]
+// characters long - past the original's 500-byte buffer, up to the longest it survives (691); 692 and 800 reach
+// mapName's string pointer in its frame, which ours refuses (the image is not run: its destructor would write through
+// the description's text).
+constexpr int kLongDescriptions[] = {501, 600, 690, 691, 692, 800};
+constexpr int kLongDescriptionCount = int(sizeof kLongDescriptions / sizeof kLongDescriptions[0]);
+constexpr int kLongestHarmlessDescription = 691;
+
 const int kCustomCases[] = {1,      8,      13,     28,     38,     75,     85,     494,    764,    869,    946,
                             1147,   100507, 200046, 300012, 300024, 300027, 300055, 300056, 300076, 300100, 300103,
                             300136, 300179, 300249, 300271, 300319, 300483, 300732, 301015, 400231, 600060, 600147,
@@ -1406,17 +1636,33 @@ TEST(Diff_RmgCustomTemplates) {
     if (!countEnv) {  // the wide cases and the damaged texts; round 21: the disabled treasure artifacts
         for (int n = 0; n < test::Cases(56); ++n) cases.push_back(100000 + n), cases.push_back(200000 + n);
         for (int n = 0; n < test::Cases(16); ++n) cases.push_back(1000000 + n);
+        for (int k = 0; k < kLongDescriptionCount; ++k) cases.push_back(1100000 + k);
+        for (int k = 0; k < test::Cases(48); ++k) cases.push_back(1200000 + k);
+        for (int k = 0; k < test::Cases(24); ++k) cases.push_back(1300000 + k);
+        for (int k = 0; k < test::Cases(16); ++k) cases.push_back(1400000 + k);
     }
+    int longCompared = 0, longRefused = 0;
+    int di2Compared[2] = {0, 0}, di2Refused[2] = {0, 0}, emptyNameCompared = 0, emptyNameOther = 0;
+    int hugeFaults = 0, hugeAlike = 0, hugeOther = 0;
     Tally t;
     WatchList();
-    for (int n : cases) {
+    for (size_t ci = 0; ci < cases.size(); ++ci) {
+        const int n = cases[ci];
+        if (!test::InPart(ci)) continue;  // the suite runner's split (every case is self-contained)
         if (t.bad >= 3) break;
         std::mt19937 rng(uint32_t(977 * n + 31));
         std::string name;
         // Cases from 100000 on are "wide": whole-template changes and request values the lobby never sends.
-        const bool disabledArts = n >= 1000000;  // round 21: shipped templates, artifacts disabled (below)
-        const bool wide = n >= 100000 && !disabledArts;
-        std::string text = CustomTemplates(all, rng, disabledArts ? 0 : n % 3, &name, wide, n >= 800000 && n < 900000);
+        const int longDescription = n >= 1100000 && n < 1100000 + kLongDescriptionCount ? kLongDescriptions[n - 1100000] : 0;
+        const bool di2 = n >= 1200000 && n < 1300000;  // DI2-Q7-1 / DI2-Q7-2 (CustomTemplates' kinds 14, 15)
+        const bool emptyName = n >= 1300000 && n < 1400000;  // OORR-Q7-2 (CustomTemplates' kind 16)
+        const bool hugeZones = n >= 1400000 && n < 1500000;  // OORR-Q7-18 (CustomTemplates' kinds 17, 18)
+        const bool disabledArts = n >= 1000000 && !longDescription && !di2 && !emptyName && !hugeZones;  // round 21: shipped templates, artifacts disabled (below)
+        const bool wide = n >= 100000 && !disabledArts && !longDescription;
+        std::string text = CustomTemplates(all, rng,
+                                           disabledArts || longDescription || di2 || emptyName || hugeZones ? 0 : n % 3,
+                                           &name, wide, n >= 800000 && n < 900000,
+                                           di2 ? 14 + n % 2 : emptyName ? 16 : hugeZones ? 17 + n % 2 : -1);
         // Cases from 200000 on are damaged texts (the readers' arms for a sheet without rows, rows without cells and a
         // rule list that ends early): 0 an empty rmg.txt, 1 its three header rows alone, 2 rows of one cell before
         // and between the template's rows, 3 an empty rand_trn.txt, 4 its header rows alone, 5 a rule list cut by a
@@ -1465,7 +1711,79 @@ TEST(Diff_RmgCustomTemplates) {
         // A monster strength outside the lobby's -2..2 (the guards' strength clamps). A map version past 2 or a
         // water content past 3 is refused by ours (NotReproduced: the original indexes its tables with them).
         if (wide && rng() % 3 == 0) r.monsterStrength = int(rng() % 2 ? 3 + rng() % 2 : -3 - int(rng() % 2));
-        const int32_t seed = int32_t(rng() & 0x7fffffff);
+        if (hugeZones) r.levels = 1 + n % 2;  // (the templates are sized 1..32 here, any level count fits)
+        int32_t seed = int32_t(rng() & 0x7fffffff);
+        if (longDescription) {
+            // Ours alone over the template named "x" gives the description's length without the name; the name then
+            // takes the rest (every other part of the description is the request's and the generation's, not the
+            // name's). -2: ours refused, -3: ours faulted (guarded as in RunRequest).
+            auto descriptionLength = [&](const std::string& tableText) {
+                h3::res::TextTable lt;
+                lt.Parse(reinterpret_cast<const uint8_t*>(tableText.data()), tableText.size());
+                const h3::res::TextTable* kept = st.data.rmgTxt;
+                st.data.rmgTxt = &lt;
+                h3::rmg::GeneratorRequest q = r;
+                std::vector<uint8_t> out;
+                h3::Random rnd;
+                int32_t length = -1;
+                const uint32_t fault = throwcatch::CallGuarded([&] {
+                    try {
+                        // (the header: version, a byte, the width, the levels' byte, "Random Map" with its length)
+                        constexpr size_t kDescriptionLength = 4 + 1 + 4 + 1 + 4 + 10;
+                        if (h3::rmg::GenerateToFile(q, st.data, seed, rnd, out) == h3::rmg::GenerateResult::Ok &&
+                            out.size() >= kDescriptionLength + 4)
+                            std::memcpy(&length, out.data() + kDescriptionLength, 4);
+                    } catch (const h3::rmg::NotReproduced&) {
+                        length = -2;
+                    } catch (const std::exception&) {
+                    }
+                });
+                if (fault) length = -3;
+                st.data.rmgTxt = kept;
+                return length;
+            };
+            Rows named = SplitTable(std::vector<uint8_t>(text.begin(), text.end()));
+            named[3][0] = "x";
+            // (a request this template generates a map for: redrawn a few times)
+            int32_t base = -1;
+            for (int attempt = 0; attempt < 20 && base < 0; ++attempt) {
+                if (attempt) {
+                    r = RandomRequest(rng);
+                    for (int tries = 0; tries < 30; ++tries) {
+                        h3::rmg::TemplateRequest tr;
+                        tr.width = r.width, tr.height = r.height, tr.levels = r.levels, tr.waterContent = r.waterContent;
+                        tr.humanPlayers = r.humanPlayers, tr.computerPlayers = r.computerPlayers, tr.mapVersion = r.mapVersion;
+                        if (!h3::rmg::LoadTemplates(table, tr).empty()) break;
+                        r.humanPlayers = int(rng() % 9);
+                        r.computerPlayers = int(rng() % (9 - r.humanPlayers));
+                        for (int seat = 0, fixed = 0; seat < 8; ++seat)
+                            r.humanSeats[seat] = fixed < r.humanPlayers && rng() % 4 == 0 && ++fixed;
+                    }
+                    seed = int32_t(rng() & 0x7fffffff);
+                }
+                base = descriptionLength(JoinTable(named)) - 1;
+            }
+            if (base < 0 || base >= longDescription) {
+                std::printf("  case %d: no generation to rename (%d)\n", n, int(base));
+                continue;
+            }
+            named[3][0] = std::string(size_t(longDescription - base), 'x');
+            text = JoinTable(named);
+            table = h3::res::TextTable();
+            table.Parse(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+            name += " description " + std::to_string(longDescription);
+            if (longDescription > kLongestHarmlessDescription) {
+                const int32_t got = descriptionLength(text);
+                if (got != -2) {
+                    std::printf("  case %d: a description of %d characters not refused (%d)\n", n, longDescription,
+                                int(got));
+                    ++t.bad;
+                }
+                ++longRefused;
+                continue;
+            }
+            ++longCompared;
+        }
         FILE* fp = std::fopen(file.c_str(), "wb");
         CHECK(fp != nullptr);
         if (!fp) break;
@@ -1492,7 +1810,7 @@ TEST(Diff_RmgCustomTemplates) {
         const std::vector<h3::map::ObjectTypeRecord>* shippedObjectsTable = st.data.objectsTxt;
         std::vector<h3::map::ObjectTypeRecord> objectsTable;
         const std::string objectsFile = resources.dir + "objects.txt";
-        const bool modifiedObjects = n >= 300000 && (n < 800000 || n >= 900000) && !disabledArts;
+        const bool modifiedObjects = n >= 300000 && (n < 800000 || n >= 900000) && !disabledArts && !longDescription;
         if (modifiedObjects) {
             const std::string whole(shippedObjects.begin(), shippedObjects.end());
             std::vector<std::string> lines;
@@ -1631,8 +1949,18 @@ TEST(Diff_RmgCustomTemplates) {
             }
             name += " disabled " + std::to_string(treasure.size() - std::min(keep, treasure.size()));
         }
-        const int badBefore = t.bad;
+        const int badBefore = t.bad, mapsBefore = t.maps, refusedBefore = t.notReproduced, faultsBefore = t.faultsAlike;
+        g_rngAtFault = hugeZones;
         RunRequest(st, r, seed, n % 2 == 1, "case " + std::to_string(n) + " (" + name + ")", t, imageOnly);
+        if (di2) di2Compared[n % 2] += t.maps - mapsBefore - (t.notReproduced - refusedBefore);
+        if (di2) di2Refused[n % 2] += t.notReproduced - refusedBefore;
+        if (emptyName) (t.maps - mapsBefore == 1 && t.notReproduced == refusedBefore ? emptyNameCompared : emptyNameOther)++;
+        g_rngAtFault = false;
+        // (a layout whose request fails before positionZone - too many players for the template - ends alike)
+        if (hugeZones)
+            (t.bad != badBefore || t.notReproduced != refusedBefore ? hugeOther
+             : t.faultsAlike != faultsBefore                       ? hugeFaults
+                                                                   : hugeAlike)++;
         if (disabledArts)
             for (int a = 0; a < 144; ++a) {
                 artTable[a * 0x20 + 0x1c] = savedDisabled[size_t(a)];
@@ -1661,6 +1989,13 @@ TEST(Diff_RmgCustomTemplates) {
     std::remove(file.c_str());
     std::printf("  %d cases: %d failed alike, %d faulted alike, %d not reproduced, %d off the map; %zu bytes\n", t.maps,
                 t.failedAlike, t.faultsAlike, t.notReproduced, t.stray, t.bytes);
+    std::printf("  long descriptions: %d compared, %d refused by ours\n", longCompared, longRefused);
+    std::printf("  DI2-Q7: overflowing densities %d compared, %d refused; ownership past the players %d compared, "
+                "%d refused\n", di2Compared[0], di2Refused[0], di2Compared[1], di2Refused[1]);
+    std::printf("  OORR-Q7-2 empty template name: %d compared, %d refused\n", emptyNameCompared, emptyNameOther);
+    std::printf("  OORR-Q7-18 huge zone sizes: %d faulted alike (RNG equal), %d ended alike before it, %d other\n",
+                hugeFaults, hugeAlike, hugeOther);
+    CHECK_EQ(hugeOther, 0);  // no such layout differs or is refused
     CHECK_EQ(t.bad, 0);
 }
 
@@ -1806,3 +2141,252 @@ TEST(Diff_RmgLoadGenerated) {
     CHECK_EQ(bad, 0);
     CHECK(same > 0);
 }
+
+// RNG-G6 (re/tasks/rng.md): the generator over every template of the shipped rmg.txt, one at a time (CustomTemplates
+// level 0: the template as shipped, its size range widened to fit every size) x sizes S/M/L/XL x one or two levels x
+// 4 seeds. Each map through RunRequest: the stage checkpoints, the written .h3m bytes and the RNG (its state and the
+// trace of draws since the last comparison, rngtrace::SameRng). The grid is walked template by template with a stride
+// (every 28th case by default: about one map per template; every 6th under H3_FULL: about 5 per template, ~290 maps);
+// the stride's offset moves the sizes, levels and seeds from template to template.
+TEST(Diff_RngRmgTemplates) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    Stand& st = TheStand();
+    if (!st.ready) SKIP(st.error.c_str());
+    ImagePatches patches;
+    CHECK(patches.timeVa != 0);
+    throwcatch::ThrowCatcher catcher;
+    std::vector<uint8_t> shipped;
+    for (int l = 0; l < LodSet::kLodCount && shipped.empty(); ++l) {
+        const LodArchive& lod = st.set.Lod(l);
+        if (!lod.IsOpen()) continue;
+        for (size_t e = 0; e < lod.Entries().size(); ++e)
+            if (_stricmp(lod.Entries()[e].name, "rmg.txt") == 0) {
+                lod.Read(int(e), shipped);
+                break;
+            }
+    }
+    CHECK(!shipped.empty());
+    if (shipped.empty()) return;
+    const Rows all = SplitTable(shipped);
+    // The templates' first rows (as CustomTemplates finds them).
+    std::vector<size_t> starts;
+    for (size_t i = 3; i < all.size(); ++i)
+        if (!all[i][0].empty() && all[i][0][0] != ' ') starts.push_back(i);
+    ResourceDir resources;
+    const std::string file = resources.dir + "rmg.txt";
+    g_recording = true;
+    constexpr int kCombos = 4 * 2 * 4;  // sizes x levels x seeds
+    const int stride = test::Full() ? 6 : 28;
+    const int sizes[] = {36, 72, 108, 144};
+    Tally t;
+    int noRequest = 0;
+    std::map<std::string, int> perTemplate;
+    const char* only = std::getenv("H3_RNG_CASE");  // one case (by its number) to diagnose
+    for (int c = only ? std::atoi(only) : 0; c < int(starts.size()) * kCombos && t.bad < 3; c += stride) {
+        if (only && c != std::atoi(only)) break;
+        const int tpl = c / kCombos, combo = c % kCombos;
+        const int size = sizes[combo % 4], levels = 1 + combo / 4 % 2, seedIndex = combo / 8;
+        std::mt19937 rng(uint32_t(c * 131 + 7));
+        std::string name;
+        std::string text;
+        {
+            // CustomTemplates picks rng() % templates and (level 0) draws nothing more: a stream whose first value
+            // picks template tpl.
+            uint32_t s = 0;
+            for (;; ++s) {
+                std::mt19937 probe(s);
+                if (probe() % starts.size() == size_t(tpl)) break;
+            }
+            std::mt19937 chooser(s);
+            text = CustomTemplates(all, chooser, 0, &name, false);
+        }
+        h3::res::TextTable table;
+        table.Parse(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        h3::rmg::GeneratorRequest r = RandomRequest(rng);
+        r.width = r.height = size;
+        r.levels = levels;
+        bool takes = false;
+        for (int tries = 0; tries < 60 && !takes; ++tries) {
+            h3::rmg::TemplateRequest tr;
+            tr.width = r.width, tr.height = r.height, tr.levels = r.levels, tr.waterContent = r.waterContent;
+            tr.humanPlayers = r.humanPlayers, tr.computerPlayers = r.computerPlayers, tr.mapVersion = r.mapVersion;
+            takes = !h3::rmg::LoadTemplates(table, tr).empty();
+            if (takes) break;
+            r.humanPlayers = int(rng() % 9);
+            r.computerPlayers = int(rng() % (9 - r.humanPlayers));
+            r.waterContent = int(rng() % 4);
+            r.mapVersion = int(rng() % 3);
+            for (int s = 0, fixed = 0; s < 8; ++s) r.humanSeats[s] = fixed < r.humanPlayers && rng() % 4 == 0 && ++fixed;
+        }
+        if (!takes) {  // no lobby request the template takes at this size (its player slots): counted
+            ++noRequest;
+            continue;
+        }
+        const int32_t seed = int32_t(rng() & 0x7fffffff);
+        FILE* fp = std::fopen(file.c_str(), "wb");
+        CHECK(fp != nullptr);
+        if (!fp) break;
+        std::fwrite(text.data(), 1, text.size(), fp);
+        std::fclose(fp);
+        PurgeImageResource("rmg.txt");
+        const h3::res::TextTable* shippedTable = st.data.rmgTxt;
+        st.data.rmgTxt = &table;
+        const int badBefore = t.bad;
+        RunRequest(st, r, seed, seedIndex % 2 == 1,
+                   "template " + std::to_string(tpl) + " (" + name + ") size " + std::to_string(size) + " levels " +
+                       std::to_string(levels) + " seed " + std::to_string(seedIndex),
+                   t);
+        st.data.rmgTxt = shippedTable;
+        ++perTemplate[name];
+        if (t.bad != badBefore) std::printf("  case %d: %s\n", c, RequestText(r, seed).c_str());
+    }
+    g_recording = false;
+    PurgeImageResource("rmg.txt");
+    std::remove(file.c_str());
+    std::printf("  %zu templates, %zu of them run; %d maps: %d failed alike, %d faulted alike, %d not reproduced, %d "
+                "off the map; %zu bytes; %d cases without a request the template takes\n",
+                starts.size(), perTemplate.size(), t.maps, t.failedAlike, t.faultsAlike, t.notReproduced, t.stray,
+                t.bytes, noRequest);
+    CHECK(t.maps > 0);
+    CHECK_EQ(t.notReproduced, 0);  // a refusal is a failure
+    CHECK_EQ(t.bad, 0);
+}
+
+// Split across the suite runner's workers: RmgGenerate by request number (the request stream is drawn in full in
+// every part), RmgCustomTemplates by case (each its own stream).
+TEST_PARTS(Diff_RmgGenerate);
+TEST_PARTS(Diff_RmgCustomTemplates);
+
+// AI-13 / AI-19: the generated maps the E2E stands play (rmg_maps.h).
+bool rmgtest::GenerateMapBytes(h3::rmg::GeneratorRequest request, int32_t seed, std::vector<uint8_t>& inflated,
+                               std::string& error) {
+    Stand& st = TheStand();
+    if (!st.ready) return error = st.error, false;
+    h3::Random random;
+    std::vector<uint8_t> stream;
+    h3::rmg::GenerateResult result = h3::rmg::GenerateResult::GenerationFailed;
+    bool refused = false;
+    const uint32_t fault = throwcatch::CallGuarded([&] {
+        try {
+            result = h3::rmg::GenerateToFile(request, st.data, seed, random, stream);
+        } catch (const h3::rmg::NotReproduced&) {
+            refused = true;
+        }
+    });
+    if (fault || refused) return error = fault ? "the generator faulted" : "the generator refused", false;
+    if (result != h3::rmg::GenerateResult::Ok) return error = "generation failed", false;
+    h3::res::GzReader gz;
+    gz.OpenMemory(stream.data(), stream.size());
+    inflated = gz.Data();
+    if (inflated.empty()) return error = "the stream does not inflate", false;
+    return true;
+}
+
+#ifdef H3_HD_STAND
+// HD's part of the generator (h3/rmg/hd_setup.h) with HD's own hooks in the image: whole maps with the scenario window's
+// template, teams, roads and title (HD.UI.Ext.ScenarioMgr, HD.Misc.RenameRandMap) and with HD+'s rules, each switched on
+// or off by case. The seed of time() is the case's (HD+'s own one: HdRandomMap_Seed).
+TEST(HdRandomMap_WholeMaps) {
+    Stand& st = TheStand();
+    if (!st.ready) SKIP(st.error.c_str());
+    // 0x619691: fopen, which reads HD.File.RMG for rmg.txt.
+    // HD_SOD.dll's globals (offsets): the kind of roads - 1 past the draw, the teams, the title of the header.
+    constexpr uint32_t kRoads = 0x114928, kTeams = 0x11494c, kTitle = 0x119fc8;
+    const std::vector<uint32_t> windowHooks = {0x54878b, 0x54a8b3, 0x619691}, titlePatches = {0x54a24d, 0x54a25d},
+                                rulesHooks = {0x53c47f, 0x53c4b0, 0x54a1a0, 0x54a50c, 0x54a52c, 0x54a49f, 0x50c7c0};
+    uint8_t* hdsod = reinterpret_cast<uint8_t*>(GetModuleHandleA("HD_SOD.dll"));
+    int32_t* templateFile = hdopt::HdVariable("HD.File.RMG");
+    if (!hdsod || !templateFile || !*templateFile) SKIP("no HD_SOD.dll");
+    char* const theirFile = reinterpret_cast<char*>(uintptr_t(*templateFile));
+    const std::string savedFile = theirFile;
+    // The folders of templates, each run in turn; the empty name is the game's own rmg.txt.
+    std::vector<std::string> templates{""};
+    const std::string folder = hd::HdDir() + "\\_HD3_Data\\Templates\\";
+    WIN32_FIND_DATAA found;
+    if (const HANDLE h = FindFirstFileA((folder + "*").c_str(), &found); h != INVALID_HANDLE_VALUE) {
+        do {
+            const std::string file = folder + found.cFileName + "\\rmg.txt";
+            if (found.cFileName[0] != '.' && GetFileAttributesA(file.c_str()) != INVALID_FILE_ATTRIBUTES) templates.push_back(file);
+        } while (FindNextFileA(h, &found));
+        FindClose(h);
+    }
+    const h3::mod::Options savedOptions = h3::mod::Current();
+    const h3::res::TextTable* shipped = st.data.rmgTxt;
+    throwcatch::ThrowCatcher catcher;
+    g_recording = true;
+    std::mt19937 rng(20261225);
+    Tally t;
+    int withWindow = 0, withRules = 0, withTemplate = 0, cases = test::Cases(320);
+    std::set<std::string> taken;
+    for (int n = 0; n < cases && t.bad < 5; ++n) {
+        h3::rmg::GeneratorRequest r = RandomRequest(rng);
+        const int32_t seed = int32_t(rng() & 0x7fffffff);
+        const bool window = n % 4 != 0, rules = rng() % 2 != 0;
+        std::vector<uint32_t> keep;
+        h3::res::TextTable table;
+        st.data.rmgTxt = shipped;
+        theirFile[0] = '\0';
+        if (window) {
+            keep.insert(keep.end(), windowHooks.begin(), windowHooks.end());
+            keep.insert(keep.end(), titlePatches.begin(), titlePatches.end());
+            r.hd.roadType = int32_t(rng() % 4);
+            const int32_t road = r.hd.roadType;
+            std::memcpy(hdsod + kRoads, &road, 4);
+            r.hd.teams.emplace();
+            for (int8_t& team : *r.hd.teams) team = int8_t(rng() % 8);
+            std::memcpy(hdsod + kTeams, r.hd.teams->data(), 8);
+            r.hd.title = "\x12\x01Player " + std::to_string(rng() % 1000) + "\x02" "2026.12.25 10;30\x02" "A template";
+            std::strcpy(reinterpret_cast<char*>(hdsod + kTitle), r.hd.title.c_str());
+            const std::string& file = templates[size_t(n) % templates.size()];
+            if (!file.empty()) {
+                std::strcpy(theirFile, file.c_str());
+                std::ifstream in(file, std::ios::binary);
+                const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                table.Parse(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+                st.data.rmgTxt = &table;
+                ++withTemplate;
+                // A size and players the template takes.
+                const int sizes[] = {36, 72, 108, 144};
+                for (int tries = 0; tries < 400; ++tries) {
+                    h3::rmg::TemplateRequest tr;
+                    tr.width = r.width, tr.height = r.height, tr.levels = r.levels, tr.waterContent = r.waterContent;
+                    tr.humanPlayers = r.humanPlayers, tr.computerPlayers = r.computerPlayers, tr.mapVersion = r.mapVersion;
+                    if (!h3::rmg::LoadTemplates(table, tr).empty()) {
+                        taken.insert(file);
+                        break;
+                    }
+                    r.width = r.height = sizes[rng() % 4], r.levels = 1 + int(rng() % 2);
+                    r.humanPlayers = int(rng() % 9), r.computerPlayers = int(rng() % (9 - r.humanPlayers));
+                    r.waterContent = int(rng() % 4), r.mapVersion = tries < 200 ? 2 : int(rng() % 3);
+                    for (int seat = 0, fixed = 0; seat < 8; ++seat)
+                        r.humanSeats[seat] = fixed < r.humanPlayers && rng() % 4 == 0 && ++fixed;
+                }
+            }
+            ++withWindow;
+        }
+        if (rules) keep.insert(keep.end(), rulesHooks.begin(), rulesHooks.end()), ++withRules;
+        h3::mod::Current() = savedOptions;
+        h3::mod::Current().hd.randomMapRules = rules;
+        PurgeImageResource("rmg.txt");
+        hd::OriginalWith mode(keep);
+        if (size_t(mode.Found()) != keep.size()) test::Fail(__FILE__, __LINE__, "hooks missing: " + std::to_string(mode.Found()));
+        ImagePatches patches;
+        CHECK(patches.timeVa != 0);
+        const std::string tag = "#" + std::to_string(n) + (window ? " window" : "") + (rules ? " rules" : "") + " '" +
+                                (window ? templates[size_t(n) % templates.size()].substr(theirFile[0] ? folder.size() : 0) : "") + "'";
+        RunRequest(st, r, seed, false, tag, t);
+    }
+    g_recording = false;
+    PurgeImageResource("rmg.txt");
+    std::strcpy(theirFile, savedFile.c_str());
+    st.data.rmgTxt = shipped;
+    h3::mod::Current() = savedOptions;
+    std::printf("  %d maps (%d with the window's setup, %d of them with a template of %zu, %zu of those taken, %d with HD+'s rules): %d failed "
+                "alike, %d faulted alike, %d not reproduced, %d off the map; %zu bytes\n",
+                t.maps, withWindow, withTemplate, templates.size() - 1, taken.size(), withRules, t.failedAlike, t.faultsAlike, t.notReproduced,
+                t.stray, t.bytes);
+    CHECK(t.maps - t.failedAlike - t.faultsAlike - t.stray > cases / 4);
+    CHECK_EQ(t.bad, 0);
+    CHECK_EQ(t.notReproduced, 0);
+}
+#endif

@@ -1,6 +1,8 @@
 // The generator's roads between towns and shipyards, and rivers from water wheels to joins and outlets.
 // Reference: GOG HEROES3.EXE (homm3-decomp src/rmg.cpp; the adapters type_road_map 0x532360.. and type_river_map
 // 0x532520..).
+#include <cstdio>
+
 #include "h3/rmg/generator.h"
 #include "h3/rmg/line_painter.h"
 #include "h3/rmg/rmg_ids.h"
@@ -95,9 +97,13 @@ TilePoint Tile(const MapPosition& p) { return {uint32_t(p.x), uint32_t(p.y)}; }
 
 }  // namespace
 
-MapCell& Generator::Walk(const MapPosition& p) {
-    if (p.x < 0 || p.x >= width || p.y < 0 || p.y >= height || p.z < 0 || p.z >= levels)
-        throw NotReproduced{"predecessor off the map"};
+MapCell& Generator::Walk(const MapPosition& p, const char* site) {
+    if (p.x < 0 || p.x >= width || p.y < 0 || p.y >= height || p.z < 0 || p.z >= levels) {
+        constexpr size_t kTextSize = 96;  // the diagnostic text: the call site and the off-map predecessor
+        static char text[kTextSize];
+        std::snprintf(text, sizeof text, "predecessor off the map (%s): %d,%d,%d", site, p.x, p.y, p.z);
+        throw NotReproduced{text};
+    }
     return Item(p);
 }
 
@@ -182,7 +188,7 @@ bool Generator::PaintRoad(MapPosition position, int32_t roadType) {
         const int32_t level = position.z;
         MapPosition previous = position;
         while (true) {
-            const MapCell& existing = Walk(position);
+            const MapCell& existing = Walk(position, "paintRoad existing");
             if (existing.roadType != roadType) break;
             if (existing.cost == 0) return painted;
             previous = position;
@@ -194,7 +200,7 @@ bool Generator::PaintRoad(MapPosition position, int32_t roadType) {
         LinePainter painter(&view, RoadPatterns(), roadType, Tile(position), rng);
         painted = true;
         for (;;) {
-            const MapCell& c = Walk(position);
+            const MapCell& c = Walk(position, "paintRoad run");
             if (c.cost == 0) return painted;
             position = {c.previousX, c.previousY, c.previousZ};
             if (position.z != level || (previous.x != position.x && previous.y != position.y)) break;
@@ -206,7 +212,8 @@ bool Generator::PaintRoad(MapPosition position, int32_t roadType) {
 }
 
 void Generator::CreateRoads() {
-    const int32_t roadType = rng.Next() % 3 + 1;
+    // HD's HiHook on the rand() call answers with the kind drawn at Begin: no draw here.
+    const int32_t roadType = hd.roadType == HdMapSetup::kOriginalRoads ? rng.Next() % 3 + 1 : hd.roadType;
     if (roadTargets.empty()) throw NotReproduced{"no road targets"};
     for (size_t first = 0; first < roadTargets.size() - 1; ++first) {
         const MapPosition source = roadTargets[first];
@@ -263,7 +270,7 @@ void Generator::CreateRiverToJoin(MapPosition source) {
     LinePainter painter(&view, RiverPatterns(), riverType, Tile(next), rng);
     while (c->cost > 0) {
         position = {c->previousX, c->previousY, c->previousZ};
-        c = &Walk(position);
+        c = &Walk(position, "createRiverToJoin");
         painter.DrawTo(Tile(position));
     }
 }
@@ -394,7 +401,7 @@ void Generator::CreateRiverToOutlet(MapPosition source) {
     }
     while (c->cost > 0) {
         position = {c->previousX, c->previousY, c->previousZ};
-        c = &Walk(position);
+        c = &Walk(position, "createRiverToOutlet");
         c->riverOutletTarget = true;
         painter.DrawTo(Tile(position));
     }

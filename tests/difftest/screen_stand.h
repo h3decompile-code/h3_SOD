@@ -35,12 +35,12 @@
 namespace scrstand {
 
 namespace g {  // GOG addresses
-constexpr uint32_t kTownManager = 0x6994fc, kNetProtocol = 0x6989f0, kLocalGamePos = 0x699554;
-constexpr uint32_t kNetLocalGamePos = 0x69cca8, kCurrentPlayer = 0x69ccb0, kWatchPlayer = 0x69778c;
-constexpr uint32_t kTurnDuration = 0x69d630, kRemoteOn = 0x69954c, kInCampaign = 0x69774c, kCurPlayerBit = 0x69ccc4;
-constexpr uint32_t kCastleOpen = 0x6aa9d8;
-constexpr uint32_t kDoDialog = 0x602520, kHeroWindowHandler = 0x5ff500, kDrawWindow = 0x5ff020, kUpdateScreen = 0x602bd0;
-constexpr uint32_t kSetWinText = 0x5ffa30;
+constexpr uistand::GogAddr kTownManager = 0x6994fc, kNetProtocol = 0x6989f0, kLocalGamePos = 0x699554;
+constexpr uistand::GogAddr kNetLocalGamePos = 0x69cca8, kCurrentPlayer = 0x69ccb0, kWatchPlayer = 0x69778c;
+constexpr uistand::GogAddr kTurnDuration = 0x69d630, kRemoteOn = 0x69954c, kInCampaign = 0x69774c, kCurPlayerBit = 0x69ccc4;
+constexpr uistand::GogAddr kCastleOpen = 0x6aa9d8;
+constexpr uistand::GogAddr kDoDialog = 0x602520, kHeroWindowHandler = 0x5ff500, kDrawWindow = 0x5ff020, kUpdateScreen = 0x602bd0;
+constexpr uistand::GogAddr kSetWinText = 0x5ffa30;
 // Game object fields.
 constexpr uint32_t kGamePlayers = 0x20ad0, kPlayerSize = 0x168, kGameDate = 0x1f63e, kMapKind = 0x1f698;
 constexpr uint32_t kTownsBegin = 0x21614;
@@ -70,6 +70,10 @@ struct PortData {
     h3::combat::BuildingMasks buildingMasks;
 };
 
+// Our tables from the loaded exe and the stand's LOD files, once per process (a stand of our side only may ask for them:
+// hd_diff_town.cpp on the HD stand).
+PortData& LoadPortData(uistand::Stand& st);
+
 // A creature for the tests' armies and sprites: the table's placeholder rows (sprites "bad1".."bad4") become the
 // creature before them (the image would show a "sprite not found" error).
 int RealCreature(const PortData& d, int creature);
@@ -87,6 +91,7 @@ public:
     void SplitArmyBetween(int srcHero, int srcSlot, int destHero, int destSlot) override;
     void AdvButtons(bool enable) override;
     void AdvBottomView() override;
+    void SelectHero(int hero) override;
     void ViewCreature(int creature, int x, int y, bool buttons, bool quickView) override;
     int HeroMagicTerrain(int hero) override;
     int BuyBuild(int building, bool infoOnly, bool quickView) override;
@@ -113,6 +118,31 @@ public:
     // the image's isExpired does. Reset() clears it.
     bool TurnExpired() override;
     bool turnExpired = false;
+    // TH-F4/F5: the town screen's host effects, in order, when `effects` is set (the stand's UiStandHost records its
+    // pollSound calls into the same list).
+    void TurnTimerPause() override { Effect("turn pause"); }
+    void TurnTimerResume() override { Effect("turn resume"); }
+    void ImmEffect(const char* name) override { Effect(std::string("imm ") + (name ? name : "")); }
+    void ServiceSounds() override { Effect("service"); }
+    // TH-F7: the screens' cached samples (a token stands for the sample).
+    void* GetSample(const char* name) override {
+        Effect(std::string("get ") + (name ? name : ""));
+        return &sampleToken;
+    }
+    void MemorySample(void*) override { Effect("memory"); }
+    void StopSample(void*) override { Effect("stop"); }
+    void DisposeSample(void*) override { Effect("dispose"); }
+    int sampleToken = 0;
+    void Effect(const std::string& e) {
+        if (effects) effects->push_back(e);
+    }
+    std::vector<std::string>* effects = nullptr;
+    // L1-06: when set, each normalDialog is also recorded into `effects` as "dialog <blits so far>" (its order against
+    // the screen's updates; Screens::refEffects is the image's list).
+    bool dialogMarks = false;
+    // L1-06: TownGate's choice: -1 cancels; otherwise the offered town at gatePick % count is taken and the visitor
+    // moved there by the stand-in of moveHero (FakeGateTeleport / FakeGateGiveSpells in diff_town_screen.cpp).
+    int gatePick = -1;
     int magicTerrain = -1;  // what the image's hero::getSpecialTerrain returns too
     // A test's stand-in for what heroView does to the game (uitest14: the hero dismissed in the hero screen); called
     // with the hero's index after the call is recorded.
@@ -133,12 +163,40 @@ public:
     Screens(const Screens&) = delete;
     Screens& operator=(const Screens&) = delete;
     bool Ok() const { return ok_; }
+    // Set by the HD stand's run option "modfiles" (hd_main.cpp): what each new stand keeps while it lives (HD's folders on
+    // both sides).
+    static inline std::function<std::shared_ptr<void>(h3::res::ResourceContext&)> made;
+    // The window ends with the mouse message's y as the dialog's result (a surface's or a canvas's coordinate).
+    bool returnIsMouseY = false;
+    // The whole-picture tests (hd_picture.h): told when a side takes its next message (what it shows then is what the
+    // player sees after the one before), and Compare's answer in its place.
+    struct Pictures {
+        virtual ~Pictures() = default;
+        virtual void Prepare(h3::map::NewMapGame& game) = 0;  // before the game goes to the image
+        virtual void Reset(Screens& s) = 0;
+        virtual void NextMessage(Screens& s, bool image) = 0;
+        virtual std::string Compare(Screens& s) = 0;
+    };
+    static inline Pictures* pictures = nullptr;
 
     // A new test case: both screens cleared to the same random content (uistand::Stand::Reset), the records, answers
     // and scripts emptied, the game state left alone.
     void Reset(uint32_t seed);
     // The case went through what the port does not reproduce (a screen's refusal, a text drawing stopped).
     bool Refused() const { return world.refused || st.ui.textNotReproduced != 0 || st.ui.faultedDraws != 0; }
+    // Every other time our screen met something not reproduced before this window: the window opens and works all the same.
+    // Afterwards only what the window itself refused counts for Refused().
+    template <class F>
+    auto AfterRefusal(F&& window) {
+        const bool earlier = afterRefusal_ = !afterRefusal_;
+        if (!earlier) return window();
+        world.refused = true, world.refusedAt = 0;
+        struct Back {
+            const h3::ui::screens::ScreenWorld& w;
+            ~Back() { w.refused = w.refusedAt != 0; }
+        } back{world};
+        return window();
+    }
     // The session's globals on both sides.
     void SetPlayers(int local, int watch, int current);
     void SetCastleOpen(int open);
@@ -173,6 +231,7 @@ public:
     // "" or the first difference: the screens, the blitted rectangles, the pointers, the dialogs, the other windows'
     // calls, the window manager's return.
     std::string Compare();
+    std::string CompareCalls();  // the same without the pictures
 
     uistand::Session session;
     uistand::Stand& st;
@@ -180,11 +239,14 @@ public:
     h3::map::NewMapGame game;
     TestHost host;
     h3::ui::screens::ScreenWorld world;
+    bool afterRefusal_ = false;
     uint8_t* refGame = nullptr;
     std::vector<uint8_t> refTownManager;
     std::vector<h3::ui::screens::NormalDialogArgs> refDialogs;
     std::deque<int> refAnswers;
     std::vector<std::string> refCalls;
+    static Screens* Current();  // the stand whose image side runs
+    std::vector<std::string>* refEffects = nullptr;  // L1-06: the image's "dialog <blits>" marks (TestHost::dialogMarks)
     std::deque<h3::ui::Message> refScript, myScript;
     // Once the script is used up the feeders post Escape (down and up in turn): windows whose own loop the test
     // cannot limit end on their cancel key.
@@ -214,6 +276,7 @@ public:
 
 private:
     bool ok_ = false;
+    std::shared_ptr<void> extra_;  // `made`
     bool refTurnExpired_ = false;  // ExpireTurn(true) wrote g_turnDuration
     std::vector<uint8_t> refTowns_;
     // The whole game objects as SyncGame left them (wholecmp): CompareHeroes then compares every byte either side

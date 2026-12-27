@@ -1,5 +1,6 @@
-# The x64 routine check after a block: h3_unit and h3_control_smoke from build\x64 (tools\build_x64.cmd or
-# tools\build_both.cmd first). The diff tests, the HD stand and the oracle are x86-only (run_suite.ps1).
+# The x64 routine check after a block: h3_unit, h3_control_smoke and h3_mods_menu_smoke from build\x64
+# (tools\build_x64.cmd or tools\build_both.cmd first). The diff tests, the HD stand and the oracle are x86-only
+# (run_suite.ps1).
 # Usage: powershell -ExecutionPolicy Bypass -File tools\scripts\run_x64_checks.ps1 [-Minutes 15]
 # Each test runs at Idle priority with H3_AV_MUTE=1 under a watchdog (on time-out only its own PID tree is killed).
 # Prints each test's last lines and exit code; the script's exit code is 0 when both pass (77 = skipped counts as
@@ -45,5 +46,9 @@ $s = Invoke-Checked 'h3_control_smoke' (Join-Path $bin 'tests\h3_control_smoke.e
     (Join-Path $bin 'src\h3_game.exe'), (Join-Path $bin 'src\h3_mcp.exe'))
 $s | Select-Object -SkipLast 1
 if ($s[-1] -ne 0 -and $s[-1] -ne 77) { $rc = 1 }
+$v = Invoke-Checked 'h3_mods_menu_smoke' (Join-Path $bin 'tests\h3_mods_menu_smoke.exe') @(
+    (Join-Path $bin 'src\h3_game.exe'))
+$v | Select-Object -SkipLast 1
+if ($v[-1] -ne 0 -and $v[-1] -ne 77) { $rc = 1 }
 "x64 checks: $(if ($rc) { 'FAILED' } else { 'passed' })"
 exit $rc

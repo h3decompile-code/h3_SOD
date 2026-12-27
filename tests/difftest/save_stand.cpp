@@ -8,6 +8,9 @@
 #include <map>
 
 #include "difftest/h3m_stand.h"
+#ifdef H3_HD_STAND
+#include "difftest/hd_options.h"
+#endif
 
 namespace savetest {
 
@@ -92,15 +95,61 @@ void ReadArmy(const uint8_t* p, int32_t types[7], int32_t counts[7]) {
 
 }  // namespace
 
+namespace {
+// Given-back buffers (Recording's comment); a few of each, none past 64 MB.
+struct BufferPool {
+    std::vector<std::vector<uint8_t>> bytes;
+    std::vector<std::vector<Call>> calls;
+};
+BufferPool& Pool() {  // per thread, never freed (a static Recording may end after the thread's objects)
+    thread_local BufferPool* p = new BufferPool;
+    return *p;
+}
+template <class T>
+void Take(std::vector<std::vector<T>>& pool, std::vector<T>& v) {
+    if (pool.empty()) return;
+    v.swap(pool.back());
+    pool.pop_back();
+    v.clear();
+}
+template <class T>
+void GiveBack(std::vector<std::vector<T>>& pool, std::vector<T>& v) {
+    if (v.capacity() == 0 || v.capacity() * sizeof(T) > (64u << 20) || pool.size() >= 8) return;
+    v.clear();
+    pool.push_back(std::move(v));
+}
+}  // namespace
+
+Recording::Recording() {
+    Take(Pool().bytes, data);
+    Take(Pool().bytes, undefined);
+    Take(Pool().calls, calls);
+}
+
+Recording::~Recording() {
+    GiveBack(Pool().bytes, data);
+    GiveBack(Pool().bytes, undefined);
+    GiveBack(Pool().calls, calls);
+}
+
 int32_t Recording::Record(const void* p, int32_t len) {
     Call c;
     c.offset = data.size();
     c.len = len;
     c.null = p == nullptr;
     if (p && len > 0 && len < (1 << 28)) {
-        const uint8_t* b = static_cast<const uint8_t*>(p);
-        data.insert(data.end(), b, b + len);
-        undefined.resize(data.size(), 0);
+        // Most calls write 1..4 bytes: grow by doubling, then a plain resize + memcpy (vector::insert's range path
+        // was ~17% of an e2e test's time).
+        // Small ones byte by byte (push_back's inline path; memcpy/memset calls for 1..4 bytes cost more).
+        const size_t n = data.size(), m = size_t(len);
+        if (data.capacity() - n < m) data.reserve(std::max(data.capacity() * 2, n + m));
+        if (m <= 16) {
+            const uint8_t* b = static_cast<const uint8_t*>(p);
+            for (size_t k = 0; k < m; ++k) data.push_back(b[k]);
+        } else {
+            data.resize(n + m);
+            std::memcpy(data.data() + n, p, m);
+        }
     }
     const int64_t index = int64_t(calls.size());
     calls.push_back(c);
@@ -110,23 +159,46 @@ int32_t Recording::Record(const void* p, int32_t len) {
 void Recording::MarkUndefined(int32_t from, int32_t count) {
     if (calls.empty()) return;
     const Call& c = calls.back();
+    // Grown here only: the bytes past its end are defined (CompareRecordings reads it so).
+    if (undefined.size() < data.size()) undefined.resize(data.size(), 0);
     for (int32_t i = from; i < from + count && i < c.len; ++i)
         if (i >= 0 && c.offset + size_t(i) < undefined.size()) undefined[c.offset + size_t(i)] = 1;
 }
 
 int ImageSave(uint8_t* game, Recording& r) {
     FakeFile f{g_fakeVtable, &r};
-    return ref::CallThis<int>(s::kGameSave, static_cast<void*>(game), static_cast<void*>(&f));
+#ifdef H3_HD_STAND
+    hdopt::SyncSodSpSaveRand();  // SoD_SP's game::save hook draws its rand: seeded as ours (mod::SodSpBeginSave)
+#endif
+    const int result = ref::CallThis<int>(s::kGameSave, static_cast<void*>(game), static_cast<void*>(&f));
+#ifdef H3_HD_STAND
+    // SoD_SP's HiHook handler returns the original's result as a byte (al; the rest of eax is its own): the game
+    // ignores game::save's result (game::saveGame), so only the byte is compared.
+    if (hdopt::SaveLinkState().code && h3::mod::SodSpLoaded()) return int8_t(result);
+#endif
+    return result;
 }
 
 std::string CompareRecordings(const Recording& image, const Recording& ours) {
     const size_t n = image.calls.size() < ours.calls.size() ? image.calls.size() : ours.calls.size();
+    // The usual case: the same calls and all bytes equal. With every length and NULL flag alike the calls lie at the
+    // same offsets, so one memcmp of the whole data stands for the per-call ones (same result, no per-call memcmp).
+    if (image.calls.size() == ours.calls.size() && image.data.size() == ours.data.size() &&
+        std::memcmp(image.data.data(), ours.data.data(), image.data.size()) == 0) {
+        size_t i = 0;
+        while (i < n && image.calls[i].len == ours.calls[i].len && image.calls[i].null == ours.calls[i].null) ++i;
+        if (i == n) return {};
+    }
     for (size_t i = 0; i < n; ++i) {
         const Call &a = image.calls[i], &b = ours.calls[i];
         if (a.len != b.len || a.null != b.null)
             return "call " + std::to_string(i) + " (at " + std::to_string(b.offset) + "): length " +
                    std::to_string(a.len) + (a.null ? " NULL" : "") + " / " + std::to_string(b.len) + (b.null ? " NULL" : "");
         if (a.len <= 0 || a.len >= (1 << 28) || a.null) continue;
+        // Equal bytes cannot differ whatever ours marks undefined: the byte loop only for a call that differs.
+        if (a.offset + size_t(a.len) <= image.data.size() && b.offset + size_t(b.len) <= ours.data.size() &&
+            std::memcmp(image.data.data() + a.offset, ours.data.data() + b.offset, size_t(a.len)) == 0)
+            continue;
         for (int32_t k = 0; k < a.len; ++k) {
             const size_t ia = a.offset + size_t(k), ib = b.offset + size_t(k);
             if (ib < ours.undefined.size() && ours.undefined[ib]) continue;
@@ -139,8 +211,20 @@ std::string CompareRecordings(const Recording& image, const Recording& ours) {
             }
         }
     }
-    if (image.calls.size() != ours.calls.size())
-        return "call count " + std::to_string(image.calls.size()) + " / " + std::to_string(ours.calls.size());
+    if (image.calls.size() != ours.calls.size()) {
+        std::string tail;
+        for (size_t i = n; i < image.calls.size() && i < n + 24; ++i) {
+            tail += " " + std::to_string(image.calls[i].len);
+            if (image.calls[i].len > 0 && image.calls[i].len <= 8)
+                for (int32_t k = 0; k < image.calls[i].len; ++k) {
+                    char h[4];
+                    std::snprintf(h, sizeof h, "%02x", image.data[image.calls[i].offset + size_t(k)]);
+                    tail += k ? h : std::string(":") + h;
+                }
+        }
+        return "call count " + std::to_string(image.calls.size()) + " / " + std::to_string(ours.calls.size()) +
+               " (the longer's next calls:" + tail + ")";
+    }
     return {};
 }
 
@@ -427,6 +511,26 @@ void PutFullMap(Arena& a, uint8_t* f, const SaveGameState& st) {
     }
     uint8_t* ev = PutVcVector(a, f + fm::kEvents, m.events.size() * 0x34, false);
     for (size_t i = 0; i < m.events.size(); ++i) PutTimedEvent(a, ev + 0x34 * i, m.events[i]);
+    // With SoD_SP's game::save link (an HD stand option run, task A2) its handler drops its event (the string's
+    // destructor) and appends one (the vector grows, the old block freed): the list and its strings live in the
+    // image's heap then (malloc ENG 0x617492; ENG only: the stand).
+    if (h3::mod::SodSpLoaded() && !m.events.empty()) {
+        auto exeAlloc = [](size_t n) { return static_cast<uint8_t*>(reinterpret_cast<void*(__cdecl*)(size_t)>(uintptr_t(0x617492))(n)); };
+        uint8_t* block = exeAlloc(m.events.size() * 0x34);
+        std::memcpy(block, ev, m.events.size() * 0x34);
+        PPtr(f + fm::kEvents + 4, block);
+        PPtr(f + fm::kEvents + 8, block + m.events.size() * 0x34);
+        PPtr(f + fm::kEvents + 12, block + m.events.size() * 0x34);
+        for (size_t i = 0; i < m.events.size(); ++i) {
+            const std::string& text = m.events[i].text;
+            if (text.empty()) continue;
+            uint8_t* buf = exeAlloc(text.size() + 2);  // [refcount 0][chars][NUL]
+            buf[0] = 0;
+            std::memcpy(buf + 1, text.data(), text.size());
+            buf[text.size() + 1] = 0;
+            PPtr(block + 0x34 * i + 4, buf + 1);
+        }
+    }
     uint8_t* te = PutVcVector(a, f + fm::kTownEvents, o.townEvents.size() * 0x50, false);
     for (size_t i = 0; i < o.townEvents.size(); ++i) {
         uint8_t* e = te + 0x50 * i;

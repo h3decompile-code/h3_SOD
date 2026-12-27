@@ -16,8 +16,10 @@
 #include <random>
 #include <string>
 
+#include "difftest/hd_plus_watch.h"
 #include "difftest/advmap_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/hd_marks.h"
 #include "difftest/newmap_stand.h"
 #include "difftest/ref_image.h"
 #include "h3/res/gzip.h"
@@ -30,17 +32,17 @@ using namespace h3::ui::advmap;
 namespace {
 
 namespace hv {  // GOG addresses
-constexpr uint32_t kSetRollover = 0x40b150, kWindowBroadcast = 0x5fee40;
-constexpr uint32_t kInitAdvObjNames = 0x5b92d0, kInitResources = 0x5b9310, kInitMineNames = 0x5b9340;
-constexpr uint32_t kInitTentColors = 0x5b9880, kInitArrayText = 0x5b9cc0, kInitGenerators = 0x405d20;
-constexpr uint32_t kInitExtraInfo = 0x405d80;
-constexpr uint32_t kCurWatchPlayer = 0x69778c, kNetLocalGamePos = 0x69cca8, kInCampaign = 0x69774c;
-constexpr uint32_t kQuickViewText = 0x6a79ec, kOwnedBy = 0x6a5898, kTentColors = 0x6a7520, kInfoNames = 0x69127c;
-constexpr uint32_t kGenerators1 = 0x6914fc, kGenerators4 = 0x691354, kMines = 0x6a74d0, kArmySizes = 0x6a5bb8;
-constexpr uint32_t kTreePrices = 0x6a64d8, kTownTypes = 0x6a74f0;
+constexpr advstand::g::GogAddr kSetRollover = 0x40b150, kWindowBroadcast = 0x5fee40;
+constexpr advstand::g::GogAddr kInitAdvObjNames = 0x5b92d0, kInitResources = 0x5b9310, kInitMineNames = 0x5b9340;
+constexpr advstand::g::GogAddr kInitTentColors = 0x5b9880, kInitArrayText = 0x5b9cc0, kInitGenerators = 0x405d20;
+constexpr advstand::g::GogAddr kInitExtraInfo = 0x405d80;
+constexpr advstand::g::GogAddr kCurWatchPlayer = 0x69778c, kNetLocalGamePos = 0x69cca8, kInCampaign = 0x69774c;
+constexpr advstand::g::GogAddr kQuickViewText = 0x6a79ec, kOwnedBy = 0x6a5898, kTentColors = 0x6a7520, kInfoNames = 0x69127c;
+constexpr advstand::g::GogAddr kGenerators1 = 0x6914fc, kGenerators4 = 0x691354, kMines = 0x6a74d0, kArmySizes = 0x6a5bb8;
+constexpr advstand::g::GogAddr kTreePrices = 0x6a64d8, kTownTypes = 0x6a74f0;
 // advManager::quickInfo with its normalDialog and getQuickviewSize, the terrain names and the debug level.
-constexpr uint32_t kQuickInfo = 0x4137c0, kNormalDialog = 0x4f6570, kQuickviewSize = 0x4f62a0;
-constexpr uint32_t kInitTerrainNames = 0x5b92a0, kTerrainNames = 0x6a5e84, kDebugLevel = 0x6989c8;
+constexpr advstand::g::GogAddr kQuickInfo = 0x4137c0, kNormalDialog = 0x4f6570, kQuickviewSize = 0x4f62a0;
+constexpr advstand::g::GogAddr kInitTerrainNames = 0x5b92a0, kTerrainNames = 0x6a5e84, kDebugLevel = 0x6989c8;
 // Game object fields.
 constexpr uint32_t kInfoFlags = 0x4e344, kKeymasters = 0x4e364, kObelisks = 0x4e3e9;
 }  // namespace hv
@@ -197,8 +199,8 @@ public:
     EditedTexts& operator=(const EditedTexts&) = delete;
 
 private:
-    static constexpr uint32_t kSeer = 0x69f0e8, kGuard = 0x69e728, kObjNames = 0x6a79ec, kTerrains = 0x6a5e84;
-    static constexpr uint32_t kBankTraits = 0x67029c;  // g_constCreatureBankTraits (a pointer)
+    static constexpr advstand::g::GogAddr kSeer = 0x69f0e8, kGuard = 0x69e728, kObjNames = 0x6a79ec, kTerrains = 0x6a5e84;
+    static constexpr advstand::g::GogAddr kBankTraits = 0x67029c;  // g_constCreatureBankTraits (a pointer)
     struct Saved {
         uint8_t* at;
         uint8_t bytes[16];
@@ -223,7 +225,7 @@ private:
 }  // namespace
 
 TEST(Diff_AdvMapHover) {
-    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("GOG (or the HD stand) only");
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
     if (maps.empty()) SKIP("no maps");
@@ -254,6 +256,34 @@ TEST(Diff_AdvMapHover) {
     std::vector<std::string> bankNames;
     for (const h3::game::CreatureBankSetup& b : s.db.creatureBanks) bankNames.push_back(b.name);
     texts.bankNames = &bankNames;
+    // SP-F61 (ours only: the image faults in formatString on it): a guard army with creature 150 (g_creatureTypeLast,
+    // the row past the 150-row table) alone or among others in the full list, alone in the total: not reproduced (the
+    // total of a mixed army names "creatures", not 150: 6 of the 10); types 151, -2 and 149 keep their texts.
+    {
+        int undefined150 = 0, others = 0;
+        for (const bool full : {false, true})
+            for (const int32_t other : {-1, 5, 151, -2, 149}) {
+                h3::map::Army a;
+                for (int k = 0; k < 7; ++k) a.types[k] = -1, a.counts[k] = 0;
+                a.types[0] = 150, a.counts[0] = 12;
+                if (other != -1) a.types[3] = other, a.counts[3] = 3;
+                try {
+                    ArmyHelpText(texts, a, full);
+                } catch (...) {
+                    ++undefined150;
+                }
+                a.types[0] = other == -1 ? 151 : other;
+                try {
+                    ArmyHelpText(texts, a, full);
+                    ++others;
+                } catch (...) {
+                }
+            }
+        std::printf("  SP-F61: %d of 10 guard armies with creature 150 not reproduced (6 expected), %d of 10 others described\n",
+                    undefined150, others);
+        CHECK_EQ(undefined150, 6);
+        CHECK_EQ(others, 10);
+    }
     // The quest texts as newMap's setDefaultText had them (its context is the stand's, on our game).
     h3::map::QuestTextContext questCtx;
     questCtx.texts = &s.questTexts;
@@ -292,7 +322,7 @@ TEST(Diff_AdvMapHover) {
             for (size_t k = 0; k < saved.size(); ++k) std::memcpy(table + 0x10 * k, &saved[k], 4);
         }
     } skillNames;
-    skillNames.table = reinterpret_cast<uint8_t*>(uintptr_t(At<uint32_t>(0x67dcf0)));
+    skillNames.table = reinterpret_cast<uint8_t*>(uintptr_t(At<uint32_t>(advstand::g::GogAddr(0x67dcf0))));
     if (skillNames.table)
         for (size_t k = 0; k < s.db.secondarySkills.size() && k < 28; ++k) {
             uint32_t old;
@@ -529,7 +559,7 @@ TEST(Diff_AdvMapHover) {
                 std::string theirs;
                 if (!ours) {
                     ++counts["quest log not reproduced"];
-                } else if (!logOf(0x574070, huts + i * 0x13, theirs) || theirs != *ours) {
+                } else if (!logOf(uint32_t(advstand::g::GogAddr(0x574070)), huts + i * 0x13, theirs) || theirs != *ours) {
                     fail(name + " seer hut " + std::to_string(i) + " log: '" + theirs + "' / '" + *ours + "'");
                 } else {
                     ++counts["quest log lines alike"];
@@ -542,7 +572,7 @@ TEST(Diff_AdvMapHover) {
                 std::string theirs;
                 if (!ours) {
                     ++counts["quest log not reproduced"];
-                } else if (!logOf(0x572d60, guards + i * 5, theirs) || theirs != *ours) {
+                } else if (!logOf(uint32_t(advstand::g::GogAddr(0x572d60)), guards + i * 5, theirs) || theirs != *ours) {
                     fail(name + " quest guard " + std::to_string(i) + " log: '" + theirs + "' / '" + *ours + "'");
                 } else {
                     ++counts["quest log lines alike"];
@@ -556,6 +586,7 @@ TEST(Diff_AdvMapHover) {
             if (h.z >= 0 && h.owner >= 0 && h.owner < 8) mapHeroes.push_back(h.id);
         HoverWorld hw;
         hw.texts = &texts;
+        hw.artifacts = &s.db.artifacts;  // (read with HD.TE's names of the artifacts only)
         const size_t step = test::Full() ? 1 : 3;
         for (size_t ci = size_t(r() % step); ci < body.cells.size() && bad < 10; ci += step) {
             if (ci % 61 == 0 || ci < step) {
@@ -575,11 +606,20 @@ TEST(Diff_AdvMapHover) {
                 hw.curWatchPlayer = Between(r, -1, 7);
                 hw.netLocalGamePos = r() % 8 == 0 ? -1 : Between(r, 0, 7);  // -1: no seat (the guarded reads)
                 At<int32_t>(hv::kCurWatchPlayer) = hw.curWatchPlayer;
+                hdopt::HdPlusWatch();
                 At<int32_t>(hv::kNetLocalGamePos) = hw.netLocalGamePos;
                 h3::adv::VisitState& v = game.visits;
                 for (size_t i = 0; i < v.infoFlags.size(); ++i) g[hv::kInfoFlags + i] = v.infoFlags[i] = uint8_t(r());
                 for (size_t i = 0; i < v.keymasters.size(); ++i) g[hv::kKeymasters + i] = v.keymasters[i] = uint8_t(r());
                 for (size_t i = 0; i < v.obelisks.size(); ++i) g[hv::kObelisks + i] = v.obelisks[i] = uint8_t(r());
+                if (h3::mod::HdMapRules()) {  // HD+'s marks of the universities, a stream of their own
+                    std::mt19937 rm(uint32_t(mi * 104729 + ci));
+                    v.universities.assign(rm() % 40, 0);
+                    for (uint8_t& b : v.universities) b = uint8_t(rm());
+#ifdef H3_HD_STAND
+                    hdmarks::Give(v.universities);
+#endif
+                }
                 for (int q = 0; q < 8; ++q) {
                     h3::adv::VisitState::Player& vp = v.players[size_t(q)];
                     vp.gardens = r();
@@ -608,7 +648,9 @@ TEST(Diff_AdvMapHover) {
                 as.WriteWorld(w);
             }
             const h3::map::MapCell& cell = body.cells[ci];
-            const int rx = r() % 8 == 0 ? 9 : Between(r, -1, 19), ry = r() % 8 == 0 ? 8 : Between(r, -1, 17);
+            const h3::ui::ScreenLayout& lay = w.layout;
+            const int rx = r() % 8 == 0 ? lay.viewCX : Between(r, -1, lay.viewW);
+            const int ry = r() % 8 == 0 ? lay.viewCY : Between(r, -1, lay.viewH);
             {
                 // quickInfo of the same cell through the view: the origin put so that (rx, ry) is the cell; every
                 // 16th case shifted off the map (the border's text).
@@ -616,12 +658,15 @@ TEST(Diff_AdvMapHover) {
                 const int cx = int(ci % size_t(size)), cy = int(ci / size_t(size) % size_t(size));
                 const int cz = int(ci / (size_t(size) * size_t(size)));
                 int ox = cx - rx, oy = cy - ry;
-                if (r() % 16 == 0) (r() % 2 ? ox : oy) += r() % 2 ? size : -size;
+                // (Not with HD.TE: its handler reads the cell before anything asks whether there is one.)
+                if (r() % 16 == 0 && !lay.hd) (r() % 2 ? ox : oy) += r() % 2 ? size : -size;
                 nmtest::Put32(s.adv.data() + 0xe4, (uint32_t(ox) & 0x3ff) | (uint32_t(oy) & 0x3ff) << 16 |
                                                        (uint32_t(cz) & 0xf) << 26);
                 const LiftedSnapshot before = takeLifted();
                 const std::optional<std::string> q = QuickInfoText(w, hw, Point::Make(ox, oy, cz), rx, ry, cz);
-                if (!q) {
+                // HD.TE shows an artifact in a window of its own (HdPicture_MapArtifact).
+                const bool hdArtifact = lay.hd && cell.objectType == int32_t(h3::content::ObjectType::Artifact);
+                if (!q || hdArtifact) {
                     putLifted(before);  // the image's quickInfo is not run
                     ++quickRefused;
                 } else {
@@ -687,7 +732,7 @@ TEST(Diff_AdvMapHover) {
             nb.hero = -1;
             nb.unknown1b = 2;
             boats.push_back(nb);
-            uint8_t* block = ref::CallCdecl<uint8_t*>(0x616ed2, 0x28u);
+            uint8_t* block = ref::CallCdecl<uint8_t*>(uint32_t(advstand::g::GogAddr(0x616ed2)), 0x28u);
             std::memset(block, 0, 0x28);
             std::memset(block, 0xff, 6);
             block[0x1b] = 2;
@@ -748,13 +793,13 @@ TEST(Diff_AdvMapHover) {
             nmtest::Put32(it + 0x00, uint32_t(id));
             {  // uitest14: NewmapCell::getMapExtraInfo GOG 0x4fcc30 of the boat's cell: the boat's saved setup (0x4fcc65)
                 uint32_t extra = 0;
-                const uint32_t theirs = ref::CallThis<uint32_t>(0x4fcc30, static_cast<void*>(it));
+                const uint32_t theirs = ref::CallThis<uint32_t>(uint32_t(advstand::g::GogAddr(0x4fcc30)), static_cast<void*>(it));
                 if (!CellMapExtraInfo(w, t, extra) || extra != theirs)
                     fail(name + " boat cell " + std::to_string(ti) + ": getMapExtraInfo " + std::to_string(theirs) + " / " +
                          std::to_string(extra));
                 ++counts["boat cells' extra info"];
             }
-            const int rx = Between(boatR, 0, 18), ry = Between(boatR, 0, 16);
+            const int rx = Between(boatR, 0, w.layout.viewW - 1), ry = Between(boatR, 0, w.layout.viewH - 1);
             const int cx = int(ci % size_t(size)), cy = int(ci / size_t(size) % size_t(size));
             const int cz = int(ci / (size_t(size) * size_t(size)));
             const int ox = cx - rx, oy = cy - ry;
@@ -801,7 +846,7 @@ TEST(Diff_AdvMapHover) {
         }
         if (madeBoat) {
             boats.clear();
-            ref::CallCdecl<void>(0x60ab30, static_cast<void*>(imageBoats));  // operator delete
+            ref::CallCdecl<void>(uint32_t(advstand::g::GogAddr(0x60ab30)), static_cast<void*>(imageBoats));  // operator delete
             std::memcpy(g + 0x4e3b8 + 4, savedBoatVector, sizeof savedBoatVector);
         }
         // uitest14: NewmapCell::getTriggerCell GOG 0x4fcaa0 over the map's cells with the object list never allocated
@@ -821,7 +866,7 @@ TEST(Diff_AdvMapHover) {
                 if (cell.objectType == 0 && ci % 5) continue;
                 ++asked;
                 uint8_t* refCell = imageCells + ci * h3::map::kCellSize;
-                const uint8_t* r = ref::CallThis<uint8_t*>(0x4fcaa0, static_cast<void*>(refCell));
+                const uint8_t* r = ref::CallThis<uint8_t*>(uint32_t(advstand::g::GogAddr(0x4fcaa0)), static_cast<void*>(refCell));
                 const h3::map::MapCell* m = TriggerCell(w, cell);
                 const long long ri = r ? (long long)((r - imageCells) / h3::map::kCellSize) : -1;
                 const long long mi2 = m ? (long long)(m - cellsR.data()) : -1;
@@ -846,9 +891,9 @@ TEST(Diff_AdvMapHover) {
 namespace {
 
 namespace hp {  // GOG addresses
-constexpr uint32_t kProcessHover = 0x40e360, kWaitingHover = 0x40deb0;
-constexpr uint32_t kSetPointer = 0x50cca0, kMouseCoords = 0x50d500, kSeedTo = 0x4194a0, kWindowHover = 0x403010;
-constexpr uint32_t kSearchArray = 0x699284, kMouseManager = 0x699260, kCurPlayerBit = 0x69ccc4;
+constexpr advstand::g::GogAddr kProcessHover = 0x40e360, kWaitingHover = 0x40deb0;
+constexpr advstand::g::GogAddr kSetPointer = 0x50cca0, kMouseCoords = 0x50d500, kSeedTo = 0x4194a0, kWindowHover = 0x403010;
+constexpr advstand::g::GogAddr kSearchArray = 0x699284, kMouseManager = 0x699260, kCurPlayerBit = 0x69ccc4;
 constexpr size_t kPathRecord = 0x1e;
 }  // namespace hp
 
@@ -879,7 +924,7 @@ uint32_t Get32(const uint8_t* p) {
 }  // namespace
 
 TEST(Diff_AdvMapPointer) {
-    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("GOG (or the HD stand) only");
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
     if (maps.empty()) SKIP("no maps");
@@ -920,6 +965,15 @@ TEST(Diff_AdvMapPointer) {
     jump(hp::kMouseCoords, reinterpret_cast<const void*>(&RefMouseCoords));
     jump(hp::kSeedTo, reinterpret_cast<const void*>(&RefSeedTo));
     jump(hp::kWindowHover, reinterpret_cast<const void*>(&RefWindowHover));
+    if (ref::CurrentBuild() == ref::Build::Eng) {
+        // HD's two handlers of the window's own hover (compared by HdAdv_Texts and HdAdv_PanelAndLists) stay out.
+        constexpr uint32_t kHoverCall = 0x40eb47, kWaitingHoverCall = 0x40e1cc;
+        for (uint32_t at : {kHoverCall, kWaitingHoverCall}) {
+            auto call = uistand::Jump(at, reinterpret_cast<const void*>(&RefWindowHover));
+            call[0] = 0xe8;
+            patches.push_back(std::make_unique<uistand::BytePatch>(at, call));
+        }
+    }
     std::vector<std::unique_ptr<advstand::SavedGlobal>> saved;
     for (uint32_t a : {hv::kCurWatchPlayer, hv::kNetLocalGamePos, hp::kSearchArray, hp::kMouseManager})
         saved.push_back(std::make_unique<advstand::SavedGlobal>(a, 4));
@@ -930,16 +984,17 @@ TEST(Diff_AdvMapPointer) {
     const uint32_t imageSearch = At<uint32_t>(hp::kSearchArray), imageMouse = At<uint32_t>(hp::kMouseManager);
     alignas(4) static uint8_t chatEdit[0x80] = {};
     alignas(4) static uint8_t mapWidget[0x40] = {};
+    const h3::ui::ScreenLayout& lay = as.world.layout;
     {
         const uint32_t p = uint32_t(uintptr_t(chatEdit));
         std::memcpy(as.refAdvWindow + 0x58, &p, 4);
         const uint32_t m = uint32_t(uintptr_t(mapWidget));
         std::memcpy(as.refAdvWindow + 0x50, &m, 4);
-        const int16_t rect[4] = {8, 8, 592, 576};
+        const int16_t rect[4] = {8, 8, int16_t(592 + lay.dx), int16_t(576 + lay.dy)};
         std::memcpy(mapWidget + 0x18, rect, 8);
     }
     HoverControl hc;
-    hc.mapRect = {8, 8, 592, 576};
+    hc.mapRect = {8, 8, 592 + lay.dx, 576 + lay.dy};
     hc.objectTypes = &s.db.objectTypes;
 
     uint8_t* g = s.ls->g;
@@ -968,14 +1023,61 @@ TEST(Diff_AdvMapPointer) {
         AdvMapWorld& w = as.world;
         const int levels = game.map.map.body.underground ? 2 : 1;
         std::mt19937 r(uint32_t(mi * 7717 + 5));
+        {  // L2B-B01: town::hasGarrison GOG 0x5bdfe0 (processHover's town arm) against TownHasGarrison, with crafted
+           // garrison heroes, visiting heroes and slots on both sides; put back after each case.
+            uint8_t* imageTowns = const_cast<uint8_t*>(h3mtest::Ptr(g + nmtest::nm::kTowns + 4));
+            std::mt19937 gr(uint32_t(mi * 6151 + 3));
+            const size_t heroCount = game.heroes.size();
+            for (size_t t = 0; t < game.towns.size() && heroCount > 0 && bad < 10; ++t) {
+                h3::game::TownState& town = game.towns[t];
+                uint8_t* it = imageTowns + t * h3::game::kTownStateSize;
+                const h3::game::TownState savedTown = town;
+                std::vector<uint8_t> savedImage(it, it + h3::game::kTownStateSize);
+                for (int k = 0; k < 6 && bad < 10; ++k) {
+                    const int32_t gh = gr() % 3 ? int32_t(gr() % heroCount) : -1;
+                    town.garrisonHero = gh;
+                    town.visitingHero = gr() % 4 == 0 ? int32_t(gr() % heroCount) : -1;
+                    for (int32_t& type : town.garrisonTypes) type = gr() % 3 == 0 ? int32_t(gr() % 150) : -1;
+                    nmtest::Put32(it + 0x0c, uint32_t(town.garrisonHero));
+                    nmtest::Put32(it + 0x10, uint32_t(town.visitingHero));
+                    std::memcpy(it + 0xe0, town.garrisonTypes, sizeof town.garrisonTypes);
+                    int32_t savedArmy[h3::game::kArmySlotCount] = {};
+                    uint8_t savedImageArmy[sizeof savedArmy] = {};
+                    if (gh >= 0) {
+                        h3::game::HeroState& h = game.heroes[size_t(gh)];
+                        std::memcpy(savedArmy, h.armyTypes, sizeof savedArmy);
+                        std::memcpy(savedImageArmy, nmtest::HeroAt(g, gh) + 0x91, sizeof savedImageArmy);
+                        const bool empty = gr() % 2 != 0;
+                        for (int32_t& type : h.armyTypes) type = empty || gr() % 3 ? -1 : int32_t(gr() % 150);
+                        std::memcpy(nmtest::HeroAt(g, gh) + 0x91, h.armyTypes, sizeof h.armyTypes);
+                    }
+                    const bool theirs = ref::CallThis<uint8_t>(uint32_t(advstand::g::GogAddr(0x5bdfe0)), static_cast<void*>(it)) != 0;
+                    const std::optional<bool> ours = TownHasGarrison(w, town);
+                    if (!ours || *ours != theirs)
+                        fail(name + " town " + std::to_string(t) + " case " + std::to_string(k) + " hasGarrison: " +
+                             std::to_string(theirs) + " / " + (ours ? std::to_string(*ours) : "not reproduced") +
+                             " (garrison hero " + std::to_string(gh) + ", visiting " +
+                             std::to_string(town.visitingHero) + ")");
+                    ++counts[gh >= 0 ? "L2B-B01: hasGarrison with a garrison hero" : "L2B-B01: hasGarrison, no garrison hero"];
+                    if (gh >= 0) {
+                        std::memcpy(game.heroes[size_t(gh)].armyTypes, savedArmy, sizeof savedArmy);
+                        std::memcpy(nmtest::HeroAt(g, gh) + 0x91, savedImageArmy, sizeof savedImageArmy);
+                    }
+                }
+                town = savedTown;
+                std::memcpy(it, savedImage.data(), savedImage.size());
+            }
+        }
         std::mt19937 craftR(uint32_t(mi * 4219 + 77));
         std::mt19937 lhR(uint32_t(mi * 3301 + 19));  // uitest9
+        std::mt19937 edgeR(uint32_t(mi * 2917 + 41));
         std::vector<uint8_t> pathCells(size_t(levels) * 2 * size_t(w.mapWidth) * size_t(w.mapHeight) * hp::kPathRecord);
         std::vector<int32_t> mapHeroes;
         for (const h3::game::HeroState& h : game.heroes)
             if (h.z >= 0 && h.owner >= 0 && h.owner < 8) mapHeroes.push_back(h.id);
         HoverWorld hw;
         hw.texts = &texts;
+        hw.artifacts = &s.db.artifacts;
         const int cases = test::Full() ? 400 : 120;
         for (int k = 0; k < cases && bad < 10; ++k) {
             const std::string where = name + " case " + std::to_string(k);
@@ -1008,28 +1110,30 @@ TEST(Diff_AdvMapPointer) {
             hw.curWatchPlayer = Between(r, -1, 7);
             hw.netLocalGamePos = r() % 2 ? p : Between(r, 0, 7);
             At<int32_t>(hv::kCurWatchPlayer) = hw.curWatchPlayer;
+            hdopt::HdPlusWatch();
             At<int32_t>(hv::kNetLocalGamePos) = hw.netLocalGamePos;
             hc.curPlayerBit = r() % 3 == 0 ? uint8_t(r()) : uint8_t(1u << p);
             At<uint8_t>(hp::kCurPlayerBit) = hc.curPlayerBit;
             as.WriteWorld(w);
 
             AdvMapView v;
-            v.radarOrigin = Point::Make(Between(r, -9, w.mapWidth - 10), Between(r, -8, w.mapHeight - 9),
+            v.radarOrigin = Point::Make(Between(r, -lay.viewCX, w.mapWidth - 1 - lay.viewCX),
+                                        Between(r, -lay.viewCY, w.mapHeight - 1 - lay.viewCY),
                                         Between(r, 0, levels - 1));
             if (hero >= 0 && r() % 2) {
                 const h3::game::HeroState& h = game.heroes[size_t(hero)];
-                v.radarOrigin = Point::Make(h.x - 9, h.y - 8, h.z);
+                v.radarOrigin = Point::Make(h.x - lay.viewCX, h.y - lay.viewCY, h.z);
             }
             v.cursorType = r() % 3 == 0 ? 8 : 34;
             v.debugViewAll = r() % 8 == 0;
-            v.lastHoverX = Between(r, -1, 19);
-            v.lastHoverY = Between(r, -1, 18);
+            v.lastHoverX = Between(r, -1, lay.viewW);
+            v.lastHoverY = Between(r, -1, lay.viewH + 1);
             v.advCommand = Between(r, -1, 8);
-            g_mouseX = r() % 5 == 0 ? Between(r, -10, 810) : Between(r, 8, 599);
-            g_mouseY = r() % 5 == 0 ? Between(r, -10, 610) : Between(r, 8, 583);
+            g_mouseX = r() % 5 == 0 ? Between(r, -10, lay.w + 10) : Between(r, 8, lay.w - 201);
+            g_mouseY = r() % 5 == 0 ? Between(r, -10, lay.h + 10) : Between(r, 8, lay.h - 17);
             if (r() % 3 == 0) {  // the hero's own cell or its neighbours
-                g_mouseX = 8 + 32 * Between(r, 8, 10) + Between(r, 0, 31) - 8;
-                g_mouseY = 8 + 32 * Between(r, 7, 9) + Between(r, 0, 31) - 8;
+                g_mouseX = 8 + 32 * Between(r, lay.viewCX - 1, lay.viewCX + 1) + Between(r, 0, 31) - 8;
+                g_mouseY = 8 + 32 * Between(r, lay.viewCY - 1, lay.viewCY + 1) + Between(r, 0, 31) - 8;
             }
             // uitest9: on a third of the cases (their own stream) the pointer over a town or a hero of the map whose
             // owner (another player) becomes a local human, the hero's owner the network seat on half of them:
@@ -1049,7 +1153,7 @@ TEST(Diff_AdvMapPointer) {
                         ox = lt.x, oy = lt.y, oz = lt.z, owner = lt.owner;
                     }
                     if (owner >= 0 && owner < 8 && owner != p && oz >= 0 && oz < levels) {
-                        const int cx = Between(lr, 1, 17), cy = Between(lr, 1, 16);
+                        const int cx = Between(lr, 1, lay.viewW - 2), cy = Between(lr, 1, lay.viewH - 1);
                         v.radarOrigin = Point::Make(ox - cx, oy - cy, oz);
                         g_mouseX = 32 * cx + Between(lr, 0, 31);
                         g_mouseY = 32 * cy + Between(lr, 0, 31);
@@ -1067,7 +1171,15 @@ TEST(Diff_AdvMapPointer) {
                     }
                 }
             }
-            const int frame0 = Between(r, 0, 45);
+            int frame0 = Between(r, 0, 45);
+            // The scroll pointers (32..39) kept near the screen's edges, dropped away from them.
+            if (edgeR() % 4 == 0) {
+                const auto beside = [&](int size) { return edgeR() % 2 ? Between(edgeR, -2, 20) : size - Between(edgeR, -2, 34); };
+                frame0 = Between(edgeR, 31, 40);
+                g_mouseX = edgeR() % 3 ? beside(lay.w) : Between(edgeR, 0, lay.w - 1);
+                g_mouseY = edgeR() % 3 ? beside(lay.h) : Between(edgeR, 0, lay.h - 1);
+                ++counts["a scroll pointer near the screen's edge"];
+            }
             int myFrame = frame0;
             // The search cell under the pointer (both sides).
             for (uint8_t& b : pathCells) b = 0;
@@ -1104,7 +1216,13 @@ TEST(Diff_AdvMapPointer) {
                 c.type = mc.objectType;
                 crafted = c;
                 const std::vector<h3::map::Boat>& boats = game.map.map.objects.boats;
-                switch (craftR() % 6) {
+                bool badTown = false;
+                switch (craftR() % 7) {
+                case 6:  // BT-Q7-1: a town footprint cell (not the trigger) whose extraInfo is -1 or past the towns
+                    mc.objectType = 98;
+                    mc.setup = craftR() % 2 ? 0xffffffffu : uint32_t(game.towns.size());
+                    badTown = true;
+                    break;
                 case 0: {  // a shipyard, owned by a team mate, the player or no one
                     mc.objectType = 87;
                     const int k = int(craftR() % 4);
@@ -1138,6 +1256,10 @@ TEST(Diff_AdvMapPointer) {
                     break;
                 }
                 if (craftR() % 2) mc.flags ^= 0x1000;  // the trigger
+                if (badTown) {
+                    mc.flags &= uint16_t(~0x1000u);  // processHover tests m_isTrigger before reading the town
+                    ++counts["BT-Q7-1: a non-trigger town cell with a bad town id"];
+                }
                 if (craftR() % 4 == 0) mc.flags ^= 0x100;  // a monster's zone
                 std::memcpy(ic, &mc.setup, 4);
                 ic[4] = mc.terrain;

@@ -12,6 +12,8 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <map>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -19,11 +21,16 @@
 #include "difftest/coverage.h"
 #include "difftest/hero_stand.h"
 #include "difftest/throw_catch.h"
+#include "difftest/rng_trace.h"
 #include "h3/adv/ai_start_turn.h"
+#include "h3/core/refusal.h"
 #include "h3/adv/economy.h"
 #include "h3/adv/new_day.h"
 #include "h3/game/town_state.h"
+#include "h3/map/game_memory.h"
 #include "h3/map/game_setup.h"
+#include "h3/map/player_record.h"
+#include "h3/play/game_state.h"
 #include "h3/map/newmap_recruits.h"
 #include "h3/town/town_rules.h"
 #include "test.h"
@@ -38,7 +45,7 @@ using h3mtest::VcStr;
 namespace {
 
 // The RNG state after a comparison: one more rand on each side.
-bool SameRng(h3::Random& rng) { return ref::CallCdecl<int>(hs::kRand) == rng.Next(); }
+bool SameRng(h3::Random& rng) { return rngtrace::SameRng(hs::kRand, rng); }
 
 void Seed(h3::Random& rng, uint32_t seed) {
     ref::CallCdecl<void>(hs::kSrand, seed);
@@ -272,7 +279,21 @@ TEST(Diff_HeroState_SetupOrigData) {
             WriteHero(HeroAt(s.g, i), heroes[size_t(i)]);
         }
         Seed(rng, 1000u + uint32_t(round));
+        // The visited kinds of objects and the keymasters of the last game: left as they are, or cleared by HD+'s link
+        // on the function (a run on the HD stand with HD+.MapRules).
+        constexpr size_t kInfoFlags = 0x4e344, kKeymasters = 0x4e364;
+        auto game = std::make_unique<h3::map::NewMapGame>();
+        for (uint8_t& b : game->visits.infoFlags) b = uint8_t(0x40 + round);
+        for (uint8_t& b : game->visits.keymasters) b = uint8_t(0x80 + round);
+        std::memcpy(s.g + kInfoFlags, game->visits.infoFlags.data(), game->visits.infoFlags.size());
+        std::memcpy(s.g + kKeymasters, game->visits.keymasters.data(), game->visits.keymasters.size());
         ref::CallThis<void>(hs::kSetupOrigData, static_cast<void*>(s.g));
+        h3::map::ApplyOrigData(d, *game);
+        if (std::memcmp(s.g + kInfoFlags, game->visits.infoFlags.data(), game->visits.infoFlags.size()) != 0 ||
+            std::memcmp(s.g + kKeymasters, game->visits.keymasters.data(), game->visits.keymasters.size()) != 0) {
+            ++bad;
+            if (reported++ < 5) test::Fail(__FILE__, __LINE__, "setupOrigData: the last game's visits");
+        }
         h3::map::SetupOrigData(sc, heroes, d, line12, t, rng);
         for (const OrigSlot& slot : OrigSlots(s.g))
             if (std::memcmp(slot.image, raw + slot.offset, slot.size) != 0) {
@@ -534,6 +555,109 @@ TEST(Diff_HeroState_Artifacts) {
     CHECK_EQ(bad, 0);
 }
 
+// ADV-F09: hero::updateSpellList with a spell scroll whose spell is past 0..69 (a hacked map's scroll): the unchecked
+// m_availableSpells[spell] = 1 writes the byte at +0x430 + spell of the contiguous records of game::m_heroes - the
+// hero's later fields or another hero's record, before or after it - and, outside the records, the game object's byte
+// there (past hero 155's record the tail from m_heroAvailability: heroOwner, ...; before hero 0's the player records).
+// The tables are bound to the game as the game path binds them (map::BindHeroRecords, the App's). All 156 records on
+// both sides, compared whole after every call; a write outside them compares the game's byte there (set to the same
+// random value on both sides first). A byte the game model does not hold (heap pointers, the biographies' VC6
+// strings) is refused on our side and the original is not called for it. The visitor's and the written record are
+// made anew after each call: a byte written into another hero's artifact id would send that hero's next
+// updateSpellList past the artifact tables.
+TEST(Diff_HeroState_ScrollPastSpells) {
+    HeroStand s;
+    if (!s.ok) SKIP("no game data");
+    std::mt19937 r(909);
+    h3::map::NewMapGame game;
+    game.heroes.assign(kHeroCount, HeroState{});
+    std::vector<HeroState>& heroes = game.heroes;
+    const auto resync = [&] {
+        for (int i = 0; i < kHeroCount; ++i) {
+            heroes[size_t(i)] = GameHero(r, true);
+            WriteHero(HeroAt(s.g, i), heroes[size_t(i)]);
+        }
+    };
+    resync();
+    HeroTables t = s.Tables();
+    h3::map::BindHeroRecords(t, game);
+    h3::map::GameMemory mem(game);
+    constexpr int32_t kScroll = 1;  // the spell scroll artifact
+    constexpr int64_t kAvailable = 0x430, kBiography = kHeroBiographyOffset, kBiographyBytes = 16;
+    std::vector<int32_t> spells;
+    for (int32_t sp = 70; sp <= 1000; sp += 7) spells.push_back(sp);
+    for (int32_t sp : {70, 71, 0x61, 0x62, 0x63, 192, 0x492, 0x492 * 3 + 5, 0xe245, -1, -2, -0x45, -0x430, -0x431, -0x492,
+                       -0x492 * 7})
+        spells.push_back(sp);
+    int bad = 0, runs = 0, refused = 0, others = 0, intoGame = 0;
+    for (int32_t sp : spells) {
+        for (int rep = 0; rep < 4; ++rep) {
+            // The last repetition takes the first or the last hero: its write leaves the records sooner.
+            const int i = rep < 3 ? int(r() % kHeroCount) : sp < 0 ? 0 : kHeroCount - 1;
+            HeroState& h = heroes[size_t(i)];
+            const int slot = int(r() % 19);
+            h.bodyArtifacts[slot] = HeroArtifact{kScroll, sp};
+            uint8_t* e = HeroAt(s.g, i);
+            WriteHero(e, h);
+            const int64_t total = int64_t(i) * kHeroStateSize + kAvailable + sp;
+            const int64_t at = ((total % kHeroStateSize) + kHeroStateSize) % kHeroStateSize;
+            const bool past = total < 0 || total >= int64_t(kHeroCount) * kHeroStateSize;
+            const int64_t gameOff = int64_t(kGameHeroes) + total;
+            // The game's byte there, the same random value on both sides; not held: refused.
+            bool outside = past ? !mem.Held(gameOff) : (at >= kBiography && at < kBiography + kBiographyBytes);
+            if (past && !outside) {
+                const uint8_t v = uint8_t(r() % 2 ? 0 : r());
+                if (mem.PutU8(gameOff, v)) s.g[gameOff] = v;
+                else outside = true;
+            }
+            h3::refusal::Clear();
+            if (!outside) ref::CallThis<void>(hs::kUpdateSpells, static_cast<void*>(e));
+            UpdateAvailableSpells(h, t);
+            const bool noted = h3::refusal::Count() > 0;
+            ++runs;
+            if (outside) {
+                ++refused;
+                if (!noted && bad++ < 5) test::Fail(__FILE__, __LINE__, "spell " + std::to_string(sp) + ": not refused");
+                resync();
+                continue;
+            }
+            if (noted && bad++ < 5) test::Fail(__FILE__, __LINE__, "spell " + std::to_string(sp) + ": refused");
+            if (past) {
+                ++intoGame;
+                const std::optional<uint8_t> ours = mem.U8(gameOff);
+                if ((!ours || *ours != s.g[gameOff]) && bad++ < 5)
+                    test::Fail(__FILE__, __LINE__, "spell " + std::to_string(sp) + " hero " + std::to_string(i) +
+                                                       ": game+" + std::to_string(gameOff) + " ours " +
+                                                       (ours ? std::to_string(*ours) : "unheld") + ", image " +
+                                                       std::to_string(s.g[gameOff]));
+            } else if (total / kHeroStateSize != i) {
+                ++others;
+            }
+            for (int k = 0; k < kHeroCount; ++k) {
+                const std::string d = DiffHero(HeroAt(s.g, k), heroes[size_t(k)]);
+                if (!d.empty() && bad++ < 5)
+                    test::Fail(__FILE__, __LINE__, "spell " + std::to_string(sp) + " hero " + std::to_string(i) +
+                                                       " slot " + std::to_string(slot) + ": record " + std::to_string(k) + " " + d);
+            }
+            if (bad) {
+                resync();
+                continue;
+            }
+            heroes[size_t(i)] = GameHero(r, true);
+            WriteHero(HeroAt(s.g, i), heroes[size_t(i)]);
+            if (!past) {
+                const int64_t k = total / kHeroStateSize;
+                heroes[size_t(k)] = GameHero(r, true);
+                WriteHero(HeroAt(s.g, int(k)), heroes[size_t(k)]);
+            }
+        }
+    }
+    std::printf("  %d runs: refused %d, into another record %d, into the game past the records %d\n", runs, refused,
+                others, intoGame);
+    CHECK_EQ(bad, 0);
+    CHECK(intoGame > 0);
+}
+
 namespace {
 namespace wr {
 constexpr ref::Addr kSetWeeklyRecruits = {0x4c8110, 0x4c8210};  // thiscall game::setWeeklyRecruits(player)
@@ -635,7 +759,7 @@ TEST(Diff_HeroState_Recruits) {
     const int savedMode = *mode;
     std::mt19937 r(4140);
     h3::Random rng;
-    int bad = 0, ids = 0, none = 0, recruits = 0, skipped = 0, tutorial = 0, spells = 0;
+    int bad = 0, ids = 0, none = 0, recruits = 0, skipped = 0, tutorial = 0, spells = 0, belowMinusOne = 0;
     for (int it = 0; it < 3000 && bad < 8; ++it) {
         WorldBuffers wb;
         TavernCase c = RandomTavern(r, s.g, t, wb);
@@ -646,7 +770,9 @@ TEST(Diff_HeroState_Recruits) {
         }
         std::string d;
         if (it % 2 == 0) {
-            const int32_t player = r() % 10 == 0 ? -1 : int32_t(r() % 8);
+            // GF-IO-14: now and then a player below -1 (rehomeCampaignHeroSetup's setup owner byte): with no free hero
+            // the original returns heroIdNone (otherwise the pool's bitset throws: ours refuses).
+            const int32_t player = r() % 10 == 0 ? -1 : r() % 8 == 0 ? -2 - int32_t(r() % 127) : int32_t(r() % 8);
             const int32_t exclude = r() % 3 == 0 ? 18 : int32_t(r() % 18);
             const bool native = r() % 2 != 0;
             const int32_t forced = r() % 2 ? 18 : int32_t(r() % 19);
@@ -661,6 +787,7 @@ TEST(Diff_HeroState_Recruits) {
             if (theirs != *ours) d = "getNewHeroId " + std::to_string(theirs) + "/" + std::to_string(*ours);
             ids += *ours >= 0;
             none += *ours < 0;
+            belowMinusOne += player < -1;
         } else {
             const int32_t player = int32_t(r() % 8);
             const auto before = c.rw.recruits[size_t(player)];
@@ -685,9 +812,89 @@ TEST(Diff_HeroState_Recruits) {
     }
     *mode = savedMode;
     ClearWorld(s.g);
-    std::printf("  getNewHeroId: %d heroes found, %d none; setWeeklyRecruits: %d recruits (%d with Intelligence), %d "
-                "tutorial cases; %d not reproduced\n", ids, none, recruits, spells, tutorial, skipped);
+    std::printf("  getNewHeroId: %d heroes found, %d none (%d for a player below -1); setWeeklyRecruits: %d recruits (%d "
+                "with Intelligence), %d tutorial cases; %d not reproduced\n", ids, none, belowMinusOne, recruits, spells,
+                tutorial, skipped);
+    CHECK(belowMinusOne > 0);
     CHECK_EQ(bad, 0);
+}
+
+// GF-GAME-05: game::getNewHeroId GOG 0x4bb5e0 with the values the original reads unchecked - the player -128, -2, -1,
+// 8, 9, 127, 255; the excluded class -2, -1, 17..19, 255; the forced class -1, 0, 17..19, 255; a hacked hero table's
+// classes -128, -1, 18, 19, 127 on some heroes; the player's town type -2, 9, 255 - each dimension at min, max and
+// one past max, the others in range. Where ours gives a hero both sides must agree (the id and the RNG); where ours
+// refuses for the player the image must throw (std::out_of_range); the other refusals read the frame's undefined
+// slots (the caller's saved registers or frame) and the image's outcome there is only counted.
+TEST(Diff_GfGame05_NewHeroIdOor) {
+    HeroStand s;
+    if (!s.ok) SKIP("no game data");
+    const HeroTables t = s.Tables();
+    int* mode = *At<int*>(wr::kResourceModePtr);
+    const int savedMode = *mode;
+    std::mt19937 r(50505);
+    h3::Random rng;
+    static const int32_t kPlayers[] = {-128, -2, -1, 0, 7, 8, 9, 127, 255};
+    static const int32_t kExcludes[] = {-2, -1, 0, 17, 18, 19, 255};
+    static const int32_t kForced[] = {-1, 0, 17, 18, 19, 255};
+    static const int32_t kClasses[] = {-128, -1, 18, 19, 127};
+    static const int32_t kTowns[] = {-2, -1, 0, 8, 9, 255};
+    int bad = 0, compared = 0;
+    std::map<std::string, int> outcomes;
+    const int rounds = test::Full() ? 1200 : 240;
+    for (int it = 0; it < rounds && bad < 8; ++it) {
+        WorldBuffers wb;
+        TavernCase c = RandomTavern(r, s.g, t, wb);
+        const int dim = it % 5;
+        int32_t player = int32_t(r() % 8), exclude = r() % 3 == 0 ? 18 : int32_t(r() % 18),
+                forced = r() % 2 ? 18 : int32_t(r() % 19);
+        const bool native = r() % 2 != 0;
+        if (dim == 0) player = kPlayers[(it / 5) % 9];
+        if (dim == 1) exclude = kExcludes[(it / 5) % 7];
+        if (dim == 2) forced = kForced[(it / 5) % 6];
+        if (dim == 3)
+            for (int k = 0; k < 3; ++k) {  // a hacked hero table: three heroes' classes
+                const size_t h = r() % c.heroes.size();
+                c.heroes[h].heroClass = kClasses[(it / 5 + size_t(k)) % 5];
+                WriteHero(HeroAt(s.g, int(h)), c.heroes[h]);
+            }
+        if (dim == 4) {
+            c.rw.townType[size_t(player)] = kTowns[(it / 5) % 6];
+            Put32(s.g + wr::kTownType + 4 * size_t(player), uint32_t(c.rw.townType[size_t(player)]));
+        }
+        Seed(rng, uint32_t(it * 131 + 7));
+        const std::optional<int32_t> ours =
+            h3::map::GetNewHeroId(player, exclude, native, forced, c.heroes, c.sc, c.rw, t, c.w, rng);
+        if (ours) {
+            const int32_t theirs = ref::CallThis<int32_t>(wr::kGetNewHeroId, static_cast<void*>(s.g), player, exclude,
+                                                          uint32_t(native ? 1 : 0), forced);
+            ++compared;
+            std::string d;
+            if (theirs != *ours) d = std::to_string(theirs) + "/" + std::to_string(*ours);
+            else if (!SameRng(rng)) d = "RNG state";
+            if (!d.empty() && bad++ < 8)
+                test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + " dim " + std::to_string(dim) + ": " + d);
+            continue;
+        }
+        const throwcatch::Outcome o = throwcatch::Classify([&] {
+            ref::CallThis<int32_t>(wr::kGetNewHeroId, static_cast<void*>(s.g), player, exclude, uint32_t(native ? 1 : 0),
+                                   forced);
+        });
+        static const char* const kDims[] = {"player", "excluded class", "forced class", "hero class", "town type"};
+        ++outcomes[std::string(kDims[dim]) + ": " + throwcatch::OutcomeName(o)];
+        // A player outside -1..7 with a free hero: bitset::test's std::out_of_range. Every other refusal is a read of
+        // the frame's undefined slots (the caller's saved registers or frame): the image's outcome is only counted.
+        const bool playerOut = player < -1 || player > 7;
+        if (playerOut && o != throwcatch::Outcome::Threw && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + " (" + kDims[dim] + "): ours refuses, the image does not throw (player " +
+                                               std::to_string(player) + ", exclude " + std::to_string(exclude) +
+                                               ", forced " + std::to_string(forced) + ")");
+    }
+    *mode = savedMode;
+    ClearWorld(s.g);
+    std::printf("  %d of %d cases compared alike\n", compared, rounds);
+    for (const auto& [what, n] : outcomes) std::printf("  refused, the image %s: %d\n", what.c_str(), n);
+    CHECK_EQ(bad, 0);
+    CHECK(compared > 0);
 }
 
 namespace {
@@ -802,7 +1009,8 @@ void BuildEconomy(std::mt19937& r, uint8_t* g, const HeroTables& t, EconomyCase&
         std::memcpy(e + 0x108, ps.income.data(), 28);
         e[0xe2] = ps.human;
         c.isDead[size_t(p)] = uint8_t(r() % 5 == 0);
-        c.handicap[size_t(p)] = int8_t(r() % 3);
+        // GF-GAME-10: now and then a hacked save's handicap outside 0..2 (g_productionHandicap read past its table).
+        c.handicap[size_t(p)] = int8_t(r() % 16 ? int(r() % 3) : int(int8_t(r())));
         g[ec::kIsDead + size_t(p)] = c.isDead[size_t(p)];
         g[ec::kHandicap + size_t(p)] = uint8_t(c.handicap[size_t(p)]);
     }
@@ -906,7 +1114,7 @@ TEST(Diff_Economy_Production) {
         return;
     }
     std::mt19937 r(2711);
-    int bad = 0, runs = 0, skipped = 0, nonzero = 0;
+    int bad = 0, runs = 0, skipped = 0, nonzero = 0, hackedHandicaps = 0;
     for (int it = 0; it < 4000 && bad < 8; ++it) {
         EconomyCase c;
         BuildEconomy(r, s.g, t, c, &levels);
@@ -920,6 +1128,7 @@ TEST(Diff_Economy_Production) {
             }
             ref::CallThis<void>(ec::kCalculateProduction, static_cast<void*>(s.g));
             d = CompareIncome(s.g, c);
+            for (int p = 0; p < 8; ++p) hackedHandicaps += !c.isDead[size_t(p)] && (c.handicap[size_t(p)] < 0 || c.handicap[size_t(p)] > 2);
             for (const auto& p : c.players) nonzero += p.income[6] != 0;
         } else if (kind == 1) {
             const int32_t p = int32_t(r() % 8);
@@ -939,8 +1148,9 @@ TEST(Diff_Economy_Production) {
             ++runs;
             const int32_t theirs = ref::CallThis<int32_t>(ec::kGoldIncome, static_cast<void*>(c.townBuf.data() + i * kTownStateSize),
                                                           uint32_t(silo));
-            const int32_t ours = h3::adv::GoldIncome(c.towns[i], silo);
-            if (theirs != ours) d = "GoldIncome " + std::to_string(theirs) + "/" + std::to_string(ours);
+            const std::optional<int32_t> ours = h3::adv::GoldIncome(c.towns[i], silo);
+            if (!ours) d = "GoldIncome refused for a loaded town";
+            else if (theirs != *ours) d = "GoldIncome " + std::to_string(theirs) + "/" + std::to_string(*ours);
         } else if (kind == 3) {
             const int i = int(r() % kHeroCount);
             const std::optional<int32_t> ours = h3::adv::GeneratedGold(h3::model::Hero::Of(c.heroes[size_t(i)]), c.ctx);
@@ -967,7 +1177,191 @@ TEST(Diff_Economy_Production) {
         if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + ": " + d);
     }
     for (uint32_t off : {kGameTowns + 4, kGameTowns + 8, ec::kMines + 4, ec::kMines + 8}) Put32(s.g + off, 0);
-    std::printf("  %d runs (%d players with gold income), %d not reproduced\n", runs, nonzero, skipped);
+    std::printf("  %d runs (%d players with gold income), %d not reproduced; %d productions with a handicap outside 0..2 "
+                "(GF-GAME-10)\n", runs, nonzero, skipped, hackedHandicaps);
+    CHECK(hackedHandicaps > 0);
+    CHECK_EQ(bad, 0);
+}
+
+// GF-GAME-10: calculateProduction's unchecked indices on a hacked save, over the game object's byte model (the app's
+// path: EconomyOf(NewMapGame) with the player records' source and sink). Each case hacks one of: a Rampart's mystic
+// pond (count 128..255 added unsigned; resource -128..127 or a huge int32: production[type] lands on other fields of the
+// record, the next records, the hero records or the setups before them), a mine (owner 8..127, type -128..5:
+// g_mineProduction[type] from the .data before the table), a town owner 8..127 (silo, treasury, pond into
+// m_players[owner]) or a hero owner -128..127 other than -1 (the resource specialty's ++production[k]); crystal dragons
+// there set crystalDragonIncome[owner] on the stack frame. Where ours emulates, the image runs too and the touched
+// dwords are compared; where ours refuses, the target must be memory the model does not hold (or a frame write outside
+// the dead bytes), and the image is not run (it would write into the stand's own memory).
+TEST(Diff_Economy_ProductionOverlaid) {
+    HeroStand s;
+    if (!s.ok) SKIP("no game data");
+    const HeroTables t = s.Tables();
+    h3::game::HeroLevelConstants levels;
+    if (!h3::game::LoadHeroLevelConstants(s.exe, ref::ExeFor<h3::game::HeroLevelExeData>(), levels)) {
+        test::Fail(__FILE__, __LINE__, "the level constants");
+        return;
+    }
+    for (int k = -128; k < 128; ++k)
+        if (k >= 0 && k < 7) CHECK_EQ(levels.mineProduction[size_t(k + 128)], h3::adv::kMineProduction[size_t(k)]);
+    std::mt19937 r(10101);
+    int bad = 0, compared = 0, refused = 0, kinds[4] = {};
+    const int n = test::Full() ? 4000 : 1200;
+    for (int it = 0; it < n && bad < 8; ++it) {
+        EconomyCase c;
+        BuildEconomy(r, s.g, t, c, &levels);
+        const int kind = it % 4;
+        // The hacked target: the dword the original writes (game offset), or none.
+        std::vector<int64_t> targets;
+        std::string note;  // the hacked values (failure messages)
+        auto production = [](int32_t owner, int32_t k) {
+            return h3::map::GameMemory::PlayerOffset(owner) + 0x108 + int64_t(int32_t(uint32_t(k) * 4u));
+        };
+        if (kind == 0) {
+            // A Rampart with the pond on day 1.
+            if (c.towns.empty()) continue;
+            const size_t i = r() % c.towns.size();
+            TownState& tw = c.towns[i];
+            tw.type = 1;
+            tw.owner = int8_t(r() % 8);
+            tw.builtIncluded |= uint64_t(1) << h3::adv::kMysticPond;
+            tw.mysticPondCount = int8_t(r() % 3 ? 1 + r() % 4 : 128 + r() % 128);
+            const int pick = int(r() % 8);
+            tw.mysticPondType = pick == 0 ? int32_t(r() % 7) : pick == 1 ? int32_t(0x40000000u + r() % 8) : int32_t(int8_t(r()));
+            c.day = 1;
+            std::memcpy(s.g + ec::kDay, &c.day, 2);
+            TownToBytes(tw, c.townBuf.data() + i * kTownStateSize);
+            targets.push_back(production(tw.owner, tw.mysticPondType));
+            note = "pond owner " + std::to_string(tw.owner) + " count " + std::to_string(uint8_t(tw.mysticPondCount)) +
+                   " type " + std::to_string(tw.mysticPondType) + " town " + std::to_string(i);
+        } else if (kind == 1) {
+            if (c.mines.empty()) continue;
+            const size_t i = r() % c.mines.size();
+            h3::map::Mine& m = c.mines[i];
+            m.owner = uint8_t(8 + r() % 120);
+            m.type = uint8_t(r() % 2 ? int(r() % 6) : int(int8_t(0x80 + r() % 128)));
+            c.mineBuf[0x40 * i] = m.owner;
+            c.mineBuf[0x40 * i + 1] = m.type;
+            targets.push_back(production(int8_t(m.owner), int8_t(m.type)));
+            note = "mine owner " + std::to_string(m.owner) + " type " + std::to_string(int8_t(m.type));
+        } else if (kind == 2) {
+            if (c.towns.empty()) continue;
+            const size_t i = r() % c.towns.size();
+            TownState& tw = c.towns[i];
+            tw.owner = int8_t(8 + r() % 120);
+            if (r() % 2) {
+                tw.type = 1;
+                tw.builtIncluded |= (uint64_t(1) << h3::adv::kMysticPond) | (uint64_t(1) << h3::adv::kTreasury);
+                tw.mysticPondType = int32_t(r() % 7);
+                c.day = 1;
+                std::memcpy(s.g + ec::kDay, &c.day, 2);
+            }
+            TownToBytes(tw, c.townBuf.data() + i * kTownStateSize);
+            for (int k = 0; k < 7; ++k) targets.push_back(production(tw.owner, k));
+        } else {
+            const int i = int(r() % kHeroCount);
+            HeroState& h = c.heroes[size_t(i)];
+            do h.owner = int8_t(r()); while (h.owner == -1 || (h.owner >= 0 && h.owner < 8));
+            WriteHero(HeroAt(s.g, i), h);
+            if (size_t(i) < t.specialties->size()) {
+                const h3::game::HeroSpecialty& sp = (*t.specialties)[size_t(i)];
+                if (sp.type == int32_t(h3::model::SpecialtyKind::Resource) && sp.bonusId >= 0 && sp.bonusId <= 5)
+                    targets.push_back(production(h.owner, sp.bonusId));
+            }
+        }
+        // Ours over a NewMapGame with the records' source (the image's record bytes, the model's fields over them) and
+        // sink, as the app's Game::Setup registers them.
+        h3::map::NewMapGame ng;
+        ng.players = c.players;
+        ng.playerTowns = c.playerTowns;
+        ng.heroes = c.heroes;
+        ng.towns = c.towns;
+        ng.map.map.objects.mines = c.mines;
+        ng.isDead = c.isDead;
+        ng.handicap = c.handicap;
+        ng.difficulty = c.difficulty;
+        ng.date.day = c.day;
+        std::array<h3::map::PlayerRecordBytes, 8> records;
+        for (int p = 0; p < 8; ++p) std::memcpy(records[size_t(p)].data(), s.g + hs::kPlayers + 0x168 * size_t(p), 0x168);
+        const h3::map::ScopedPlayerRecordSource source([&](int p, h3::map::PlayerRecordBytes& out) {
+            if (p < 0 || p >= 8) return false;
+            out = records[size_t(p)];
+            h3::play::PutPlayerRecord(ng.players[size_t(p)], ng.playerTowns[size_t(p)], ng.visits.players[size_t(p)], out);
+            return true;
+        });
+        const h3::map::ScopedPlayerRecordSink sink([&](int p, const h3::map::PlayerRecordBytes& in) {
+            if (p < 0 || p >= 8) return false;
+            records[size_t(p)] = in;
+            h3::play::GetPlayerRecord(in, ng.players[size_t(p)], ng.playerTowns[size_t(p)], ng.visits.players[size_t(p)]);
+            return true;
+        });
+        h3::map::GameMemory mem(ng);
+        std::vector<std::optional<int32_t>> oursBefore, theirsBefore;
+        for (const int64_t off : targets) {
+            oursBefore.push_back(mem.I32(off));
+            theirsBefore.push_back(off >= 0 && off + 4 <= int64_t(h3mtest::a::kGameSize) ? std::optional<int32_t>(I32(s.g + off))
+                                                                                 : std::nullopt);
+        }
+        h3::adv::EconomyContext ctx = h3::adv::EconomyOf(ng, t.specialties, &levels);
+        if (h3::adv::CalculateProduction(ctx) != 0) {
+            ++refused;
+            // A refusal only where a target is not held (or a crystal dragon's frame write: no target then).
+            bool anyUnheld = false;
+            for (const auto& v : oursBefore) anyUnheld = anyUnheld || !v;
+            // A target inside a player's hero or town list (record +0x08..+0x8b): the add changes a list slot, and the
+            // players' loop that follows reads that list (numOfGivenArtifact: a hero id or town index off the lists) -
+            // ours refuses there.
+            for (const int64_t off : targets) {
+                const int64_t rel = off - int64_t(hs::kPlayers);
+                if (rel >= 0 && rel < 8 * 0x168 && rel % 0x168 >= 0x08 && rel % 0x168 < 0x8c) anyUnheld = true;
+                // A target over a hero record's id (+0x1a, int32; an overlaid owner's row reaches the hero records): the
+                // add changes the id, and the players' loop that follows indexes the per-hero tables by it
+                // (getGeneratedGold's g_heroSpecificAbilities[id], unknown memory for a changed id) - ours refuses there.
+                const int64_t inHeroes = off - h3::map::GameMemory::HeroOffset(0);
+                constexpr int64_t kHeroIdAt = 0x1a, kHeroIdEnd = kHeroIdAt + 4;
+                if (inHeroes > -4 && inHeroes < int64_t(kHeroCount) * int64_t(h3::game::kHeroStateSize)) {
+                    const int64_t at = (inHeroes + int64_t(h3::game::kHeroStateSize)) % int64_t(h3::game::kHeroStateSize);
+                    for (int64_t b = 0; b < 4; ++b) {
+                        const int64_t k = (at + b) % int64_t(h3::game::kHeroStateSize);
+                        if (k >= kHeroIdAt && k < kHeroIdEnd) anyUnheld = true;
+                    }
+                }
+            }
+            if (!anyUnheld && kind != 2 && kind != 3) {
+                if (bad++ < 8)
+                    test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + ": refused with every target held (" + note + ")");
+            }
+            continue;
+        }
+        bool safe = true;
+        for (const auto& v : theirsBefore) safe = safe && v.has_value();
+        if (!safe) {
+            if (bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + ": emulated past the game object");
+            continue;
+        }
+        ref::CallThis<void>(ec::kCalculateProduction, static_cast<void*>(s.g));
+        ++compared;
+        ++kinds[kind];
+        std::string d;
+        for (int p = 0; p < 8 && d.empty(); ++p)
+            for (int k = 0; k < 7 && d.empty(); ++k)
+                if (I32(s.g + hs::kPlayers + 0x168 * size_t(p) + 0x108 + 4 * size_t(k)) != ng.players[size_t(p)].income[size_t(k)])
+                    d = "player " + std::to_string(p) + " income " + std::to_string(k);
+        for (size_t i = 0; i < targets.size() && d.empty(); ++i) {
+            const std::optional<int32_t> ours = mem.I32(targets[i]);
+            const int32_t theirs = I32(s.g + targets[i]);
+            // The change at the target (the before values may differ where the stand's image bytes are not ours).
+            // (a target ours does not hold: the original must have left it as it was - ours would have refused a write)
+            if (!ours && !oursBefore[i] && theirs == *theirsBefore[i]) continue;
+            if (!ours || int32_t(uint32_t(*ours) - uint32_t(*oursBefore[i])) != int32_t(uint32_t(theirs) - uint32_t(*theirsBefore[i])))
+                d = "target +0x" + [&] { char b[16]; std::snprintf(b, sizeof b, "%llx", (long long)targets[i]); return std::string(b); }() +
+                    ": " + std::to_string(theirs - *theirsBefore[i]) + "/" + (ours ? std::to_string(*ours - *oursBefore[i]) : "?");
+        }
+        if (!d.empty() && bad++ < 8) test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + " kind " + std::to_string(kind) + ": " + d);
+    }
+    for (uint32_t off : {kGameTowns + 4, kGameTowns + 8, ec::kMines + 4, ec::kMines + 8}) Put32(s.g + off, 0);
+    std::printf("  %d compared (pond %d, mine %d, town owner %d, hero owner %d), %d refused\n", compared, kinds[0], kinds[1],
+                kinds[2], kinds[3], refused);
+    CHECK(kinds[0] > 50 && kinds[1] > 50 && kinds[2] > 50 && kinds[3] > 50);
     CHECK_EQ(bad, 0);
 }
 
@@ -1203,4 +1597,80 @@ TEST(Diff_OorPlayerLists_Economy) {
                 unknown);
     CHECK_EQ(bad, 0);
     CHECK(compared > 0);
+}
+
+// ADV-F12a: playerData::hasCapitol GOG 0x4b9c00 of a town's hacked owner byte 8..127 (town::canEverBuild's capitol
+// check: the AI's and the town screen's building rules). m_players[owner] unchecked: the record lies over m_towns'
+// vector (8) and the hero records (9..127); its +0x3e count and +0x40 town ids are hero bytes, written here into the
+// image's heroes and read back into ours (HeroFromBytes, a round-trip check), then ours (town::HasCapitol over
+// map::GameMemory) against the image's on the same record.
+TEST(Diff_OorOwnerCapitol) {
+    HeroStand s;
+    if (!s.ok) SKIP("no game data");
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    const HeroTables t = s.Tables();
+    std::mt19937 r(1212);
+    int bad = 0, compared = 0, refused = 0, roundTrip = 0, withCapitol = 0, faultedBoth = 0;
+    for (int it = 0; it < test::Cases(1200) && bad < 8; ++it) {
+        EconomyCase c;
+        BuildEconomy(r, s.g, t, c);
+        if (c.towns.empty()) continue;
+        static const int kOwners[] = {8, 9, 10, 11, 12, 13, 50, 100, 126, 127};
+        const int p = r() % 3 ? int(8 + r() % 4) : kOwners[r() % std::size(kOwners)];
+        const uint32_t record = hs::kPlayers + 0x168 * uint32_t(p);
+        // The count and the ids: a few listed towns (now and then a hacked count or a -1 id).
+        const int count = r() % 8 == 0 ? int(int8_t(r())) : int(r() % 4);
+        std::vector<std::pair<uint32_t, uint8_t>> bytes{{record + 0x3e, uint8_t(count)}};
+        for (int k = 0; k < 6; ++k)
+            bytes.push_back({record + 0x40 + uint32_t(k), r() % 10 == 0 ? uint8_t(0xff) : uint8_t(r() % c.towns.size())});
+        std::vector<int> touched;
+        for (const auto& [at, v] : bytes) {
+            s.g[at] = v;
+            const int h = int((at - kGameHeroes) / kHeroStateSize);
+            if (std::find(touched.begin(), touched.end(), h) == touched.end()) touched.push_back(h);
+        }
+        bool same = true;
+        for (int h : touched) {
+            HeroFromBytes(HeroAt(s.g, h), c.heroes[size_t(h)]);
+            std::array<uint8_t, kHeroStateSize> back{};
+            HeroToBytes(c.heroes[size_t(h)], back.data());
+            for (const auto& [at, v] : bytes)
+                if (int((at - kGameHeroes) / kHeroStateSize) == h && back[(at - kGameHeroes) % kHeroStateSize] != v) same = false;
+        }
+        if (!same) {
+            ++roundTrip;
+            for (int h : touched) WriteHero(HeroAt(s.g, h), c.heroes[size_t(h)]);
+            continue;
+        }
+        h3::map::NewMapGame g;
+        g.heroes = c.heroes;
+        g.towns = c.towns;
+        g.players = c.players;
+        g.playerTowns = c.playerTowns;
+        const std::optional<bool> ours = h3::town::HasCapitol(g, p);
+        void* pd = s.g + record;
+        int32_t theirs = 0;
+        const uint32_t fault = throwcatch::CallGuarded([&] { theirs = int32_t(ref::CallThis<uint8_t>(nl::kHasCapitol, pd)); });
+        std::string d;
+        if (!ours) {
+            ++refused;
+            if (fault == EXCEPTION_ACCESS_VIOLATION) ++faultedBoth;
+            else if (count >= 0 && count <= 6) d = "ours refused, the image ran (" + std::to_string(theirs) + ")";
+        } else if (fault) {
+            d = "ours " + std::to_string(int(*ours)) + ", the image faulted " + std::to_string(fault);
+        } else {
+            ++compared;
+            withCapitol += *ours;
+            if (theirs != int32_t(*ours)) d = "image " + std::to_string(theirs) + ", ours " + std::to_string(int(*ours));
+        }
+        if (!d.empty() && bad++ < 8)
+            test::Fail(__FILE__, __LINE__, "case " + std::to_string(it) + " owner " + std::to_string(p) + " count " +
+                                               std::to_string(count) + ": " + d);
+    }
+    for (uint32_t off : {kGameTowns + 4, kGameTowns + 8, ec::kMines + 4, ec::kMines + 8}) Put32(s.g + off, 0);
+    std::printf("  %d equal (%d with a capitol), %d refused (%d faulted in the image too), %d not round-tripped\n",
+                compared, withCapitol, refused, faultedBoth, roundTrip);
+    CHECK_EQ(bad, 0);
+    CHECK(compared > 0);
+    CHECK(withCapitol > 0);
 }

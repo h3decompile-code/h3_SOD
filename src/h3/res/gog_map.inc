@@ -198,6 +198,7 @@ constexpr BuildRange kGogCode[] = {
     {0x5bcbf0, 0x5ef85f, -1024},
     {0x5ef860, 0x5f154d, -976},
     {0x5f1570, 0x5f4b38, -928},
+    {0x5f4b90, 0x5f4b9d, -802400},
     {0x5f4ba0, 0x5fe2c1, -944},
     {0x5fe4e0, 0x6073fb, -1472},
     {0x607400, 0x607401, -1472},

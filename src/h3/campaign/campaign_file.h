@@ -27,6 +27,9 @@ class ExeImage;
 namespace h3::campaign {
 
 constexpr int kCampaignMapCount = 21;       // g_campaignMapTraits
+// The region byte's range: CampaignHeaderStruct::load reads g_campaignMapTraits[byte].m_numRegions unchecked, entries
+// 21..255 being the .data bytes after the table (GF-CAMP-02).
+constexpr int kRegionByteCount = 256;
 constexpr int32_t kNoCampaign = kCampaignMapCount;  // the current campaign: none (SCampaign, g_game->m_campaign)
 constexpr int kCrossoverCreatures = 145;    // bitset<145>
 constexpr int kCrossoverArtifacts = 144;    // bitset<144>; files before version 6 hold 129 bits
@@ -38,11 +41,22 @@ struct CampaignExeData {
     uint32_t eventBuildings = 0x688910;  // i32[9][41] g_eventBuildingIds: .h3m building -> building id
     static CampaignExeData Rus();
 };
+// GF-CAMP-03: TCampaignBuildingBonus::setTown reads g_eventBuildingIds[town][building] with both unchecked: the flat
+// index town * 41 + building over the exe's words around the table. kEventBuildingFlatFirst..Last covers a main town
+// type -1..9 and a building byte 0..255: words of constant tables (Diff_Campaign_BuildingBonusTown checks every one
+// against the running image). Further on (town 10..255) the .data holds globals the game writes (heap pointers):
+// refused.
+constexpr int32_t kEventBuildingFlatFirst = -kEventBuildingCount, kEventBuildingFlatLast = 9 * kEventBuildingCount + 255;
 struct CampaignConstants {
-    std::array<int32_t, kCampaignMapCount> numRegions{};
+    std::array<int32_t, kRegionByteCount> numRegions{};  // [21..255]: the exe's .data words past the table
     std::array<std::array<int32_t, kEventBuildingCount>, kTownTypeCount> eventBuildings{};
+    // The words at flat indexes kEventBuildingFlatFirst.. (the file's initialized data; past it, the .bss, none).
+    std::vector<int32_t> eventBuildingsFlat;
 };
 bool LoadCampaignConstants(const res::ExeImage& exe, const CampaignExeData& d, CampaignConstants& out);
+struct Bonus;
+// TCampaignBuildingBonus::setTown GOG 0x4847e0 (campaign_file.cpp). false: not reproduced.
+bool SetBuildingBonusTown(Bonus& b, int32_t town, const CampaignConstants& k);
 
 // ECampaignBonusType.
 enum BonusType : int32_t {

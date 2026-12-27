@@ -1,10 +1,18 @@
 // The adventure manager's input (see adv_manager.h). Checked against the instructions of the GOG exe: where homm3-decomp's
 // source and the exe differ, the exe wins (noted at the place).
 #include "h3/adv/adv_manager.h"
+
+#include <algorithm>
 #include "h3/map/player_record.h"
 #include "h3/adv/adv_ids.h"
+#include "h3/adv/hd_adv_input.h"
+#include "h3/adv/sodsp_adv_input.h"
 
+#include "h3/game/player_did.h"
 #include "h3/game/victory.h"
+#include "h3/mod/hdplus.h"
+#include "h3/mod/options.h"
+#include "h3/ui/layout.h"
 
 namespace h3::adv {
 
@@ -16,7 +24,8 @@ constexpr int kKeyEscape = 0x01, kKeyT = 0x14, kKeyI = 0x17, kKeyP = 0x19, kKeyE
 constexpr int kKeypad[8] = {0x48, 0x49, 0x4d, 0x51, 0x50, 0x4f, 0x4b, 0x47};
 // g_normalDirTable 0x678150.
 constexpr int8_t kDirTable[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
-constexpr int kDialogAccept = 0x7805;
+constexpr int kDialogAccept = 0x7805, kDialogOkCancel = 2;  // the answer; the kind of dialog
+constexpr int kTextRestart = 68, kTextQuit = 69;             // genrltxt.txt: "are you sure"
 constexpr int kScenInfoRestart = 0x6f;  // SYSOPT_COMMAND_111: the scenario info's and the options' restart button
 constexpr int kWidgetUpdateDimmed = 0x4008;
 constexpr int kMoveButtonStatus = 5;    // WIDGET_SET_STATUS
@@ -30,6 +39,25 @@ constexpr int kObjectAnchor = Raw(ObjectType::AnchorPoint);  // the trigger cell
 constexpr int kMapSmall = 36, kMapMedium = 72, kMapLarge = 108;  // the map sides S, M, L (the radar's scale)
 
 map::PlayerState& Player(const AdvInputWorld& w, int32_t p) { return w.game->players[size_t(p & 7)]; }
+
+// HD+'s HiHook on advManager::main (handler 0x0109d7e0): Space does nothing for a hero on the entrance of a
+// town of nobody or of another team that no hero visits and that has troops (its garrison hero's, else its own).
+bool HdSpaceStays(const AdvInputWorld& w) {
+    const int32_t hero = w.game->players[size_t(w.localPlayer & 7)].currentHero;
+    if (hero < 0 || size_t(hero) >= w.game->heroes.size()) return false;
+    const game::HeroState& h = w.game->heroes[size_t(hero)];
+    for (const game::TownState& t : w.game->towns) {  // game::getTownId ENG 0x4bb530: the first at the point
+        if (uint8_t(t.x) != h.x || uint8_t(t.y) != h.y || uint8_t(t.z) != h.z) continue;
+        if (t.visitingHero != -1) return false;
+        constexpr uint32_t kHeaderTeams = 0x0d;  // mapInfo +0x0d: the players' team bytes
+        const auto team = [&w](int32_t p) { return w.game->map.header.U8(kHeaderTeams + uint32_t(p)); };
+        if (t.owner != -1 && team(h.owner) == team(t.owner)) return false;
+        const bool garrisoned = t.garrisonHero >= 0 && size_t(t.garrisonHero) < w.game->heroes.size();
+        const int32_t* types = garrisoned ? w.game->heroes[size_t(t.garrisonHero)].armyTypes : t.garrisonTypes;
+        return std::any_of(types, types + game::kArmySlotCount, [](int32_t type) { return type != -1; });
+    }
+    return false;
+}
 
 // playerData::isLocalHuman GOG 0x4bad80 of player p (false outside 0..7).
 bool IsLocalHuman(const AdvInputWorld& w, int32_t p) {
@@ -68,19 +96,21 @@ const map::MapCell* Cell(const AdvInputWorld& w, int32_t index) {
     return &cells[size_t(index)];
 }
 
-uint16_t MapExtra(const AdvInputWorld& w, uint32_t p) {  // getMapExtra 0x4f79b0
+// getMapExtra GOG 0x4f79b0, unchecked in the original. nullopt: past the vision array (heap not modelled).
+std::optional<uint16_t> MapExtra(const AdvInputWorld& w, uint32_t p) {
     const std::vector<uint8_t>& t = w.game->map.map.body.tileVision;
     const int64_t i = (int64_t(w.mapHeight) * PointZ(p) + PointY(p)) * w.mapWidth + PointX(p);
-    if (i < 0 || size_t(i) * 2 + 1 >= t.size()) return 0;
+    if (i < 0 || size_t(i) * 2 + 1 >= t.size()) return std::nullopt;
     return uint16_t(t[size_t(i) * 2] | t[size_t(i) * 2 + 1] << 8);
 }
 
 // The view's centre (getMapCenter: the origin + (9, 8)).
 uint32_t MapCenter(const AdvInputState& s) {
-    return MakePoint(PointX(s.radarOrigin) + 9, PointY(s.radarOrigin) + 8, PointZ(s.radarOrigin));
+    return MakePoint(PointX(s.radarOrigin) + ui::Layout().viewCX, PointY(s.radarOrigin) + ui::Layout().viewCY, PointZ(s.radarOrigin));
 }
 
 void CompleteDraw(const AdvInputState& s, AdvInputHost& host) {  // completeDraw(0)
+    // host: CompleteDraw - advManager::completeDraw GOG 0x40f3f0 (the radar origin's x, y, z, 0, 1)
     host.CompleteDraw(PointX(s.radarOrigin), PointY(s.radarOrigin), PointZ(s.radarOrigin), false, true);
 }
 
@@ -96,6 +126,15 @@ void Terminate(ui::Message& msg) {
 }
 
 }  // namespace
+
+int CommandOfKey(int scanCode) {
+    switch (scanCode) {
+    case kKeyN: return kGameCommandNewGame;
+    case kKeyL: return kGameCommandLoadGame;
+    case kKeyEscape: return kGameCommandMainMenu;
+    default: return -1;
+    }
+}
 
 int32_t NextTown(const map::NewMapGame& g, int32_t p, int32_t currentPlayer) {
     const map::PlayerTowns& pt = g.playerTowns[size_t(p & 7)];
@@ -114,10 +153,10 @@ int32_t NextTown(const map::NewMapGame& g, int32_t p, int32_t currentPlayer) {
     return -1;
 }
 
-void UpdateScreen(AdvInputState& s, AdvInputHost& host) {
-    host.WmUpdateScreen(0, 8, 0x260, 0x220);
+void UpdateScreen(AdvInputState& s, AdvInputHost& host, bool runsWhenPaused) {
+    host.WmUpdateScreen(0, ui::ScreenLayout::kMapShownY, ui::Layout().MapShownW(), ui::Layout().MapShownH());
     const uint32_t now = host.Time();
-    if (int32_t(now - s.animationTimer) >= 0 && !s.animCtrPaused) {
+    if (int32_t(now - s.animationTimer) >= 0 && (s.animCtrPaused != 0) == runsWhenPaused) {
         ++s.animCtr;
         const int32_t elapsed = int32_t(now - s.animationTimer);
         s.animationTimer += uint32_t(elapsed > 180 ? elapsed : 180);
@@ -126,7 +165,7 @@ void UpdateScreen(AdvInputState& s, AdvInputHost& host) {
 }
 
 void HideRoute(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, bool updateScreen, bool removeTarget,
-               bool changeButton) {
+               bool changeButton, bool runsWhenPaused) {
     if (!RouteOwner(w)) return;
     if (changeButton) host.Broadcast(ui::kMsgWidget, kMoveButtonStatus, kAdvMoveId, kWidgetUpdateDimmed);
     if (removeTarget) {
@@ -138,7 +177,7 @@ void HideRoute(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, boo
     s.showRoute = 0;
     if (!updateScreen) return;
     CompleteDraw(s, host);
-    UpdateScreen(s, host);
+    UpdateScreen(s, host, runsWhenPaused);
 }
 
 void CheckDimNextHeroBut(const AdvInputWorld& w, AdvInputHost& host) {
@@ -156,12 +195,23 @@ void ForceNewHover(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host)
     host.ProcessHover(x, y);
 }
 
+// HD.UI.Ext.AdvMgr bit 1.
+static bool HdManager() { return mod::Current().hd.extAdvMgr; }
+
 int AdvMain(AdvInputState& s, AdvInputWorld& w, AdvInputHost& host, ui::Message& msg) {
+    // HD+'s HiHook on the whole function (0x408710): nothing at all happens for such a Space.
+    if (mod::HdMapRules() && msg.id == ui::kMsgKeyDown && msg.codeX == kKeySpace && w.localPlayer == w.currentPlayer &&
+        HdSpaceStays(w)) {
+        mod::NoteChange("HD+: Space at a defended town");
+        return 0;
+    }
     if (s.status == 2) return 0;
+    if (HdManager() && HdMouse(host, msg)) return 0;
     if (w.gameOver) {
         Terminate(msg);
         return ui::kForward;
     }
+    // Inlined here: CTurnDuration::isExpired GOG 0x557aa0 (the host's TurnDuration::IsExpired, read into turnExpired)
     if (w.turnExpired) {
         host.TurnExpiredDialog(General(w, 202));
         host.ClearTurnDuration();
@@ -176,13 +226,13 @@ int AdvMain(AdvInputState& s, AdvInputWorld& w, AdvInputHost& host, ui::Message&
             cur.human = 0;
             w.isLocal[size_t(w.currentPlayer & 7)] = 0;
         }
-        host.DoAI(w.netLocalGamePos);
+        host.DoAI(w.netLocalGamePos);  // host: DoAI — philAI::doAI GOG 0x525e80
         if (solo) {
             cur.human = 1;
             w.isLocal[size_t(w.currentPlayer & 7)] = 1;
             if (!w.remoteOn) s.mapVisibilityBit = 0xff;
         }
-        host.NextPlayer();
+        host.NextPlayer();  // host: NextPlayer — game::nextPlayer GOG 0x4c6fe0
         return ui::kConsume;
     }
     if (w.foregroundApp) host.CheckScreenScroll();
@@ -206,19 +256,34 @@ int AdvMain(AdvInputState& s, AdvInputWorld& w, AdvInputHost& host, ui::Message&
         }
         break;
     }
-    case ui::kMsgKeyDown:
+    case ui::kMsgKeyDown: {
+        const int key = msg.codeX;
+        if (mod::SodSpLoaded())
+            if (const std::optional<int> done = SodSpKeyBefore(s, w, host, msg)) {
+                result = *done;
+                break;
+            }
         result = ProcessKeyPress(s, w, host, msg, triggerPoint, eventCell);
+        if (result != 0 && HdManager()) HdKeyPressed(w, host, msg);
+        if (mod::Current().hd.suits) HdSuitKey(w, host, msg);
+        // SoD_SP's hook of the call was put last: it is around HD's, its end sees the hero in the new costume
+        if (mod::SodSpLoaded()) SodSpKeyAfter(s, w, host, key);
         break;
+    }
     case ui::kMsgMouseMove:
         result = host.ProcessHover(msg.mouseX, msg.mouseY);
         break;
     case ui::kMsgWidget:
         if (msg.codeX == ui::kEvSelect) {
+            SodSpPanelSelect panel(s, w, msg);
+            if (panel.Eats()) return 0;
             result = ProcessSelect(s, w, host, msg, triggerPoint, eventCell);
+            panel.After(s, host);
         } else if (msg.codeX == ui::kEvDeselect) {
             if (!(msg.qualifier & ui::kModRight)) result = ProcessDeSelect(s, w, host, msg, triggerPoint, eventCell);
         } else if (msg.codeX == ui::kEvRightSelect) {
-            if ((msg.qualifier & ui::kModRight) && !host.ProcessRightSelect(msg))
+            if ((msg.qualifier & ui::kModRight) && !(HdManager() && HdRightSelect(s, w, host, msg)) &&
+                !host.ProcessRightSelect(msg))
                 result = ProcessSelect(s, w, host, msg, triggerPoint, eventCell);
         }
         break;
@@ -261,6 +326,7 @@ int ProcessKeyPress(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
             host.SetHeroContext(local.currentHero, 0, false, true);
         }
         const uint32_t at = MakePoint(currHero->x, currHero->y, currHero->z);
+        // Inlined here: NewfullMap::zCell GOG 0x408770 (getCell's cell index of the hero's point).
         const int32_t index = CellIndex(w, at);
         const map::MapCell* cell = Cell(w, index);
         if (!cell) {
@@ -285,8 +351,9 @@ int ProcessKeyPress(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
         return 1;
     case kKeyN:
     case kKeyL:
+        // host: IsMultiplayer — game::isMultiplayer GOG 0x4cec90 (g_remoteOn or hot seat).
         if (host.IsMultiplayer()) break;
-        if (host.NormalDialog(General(w, msg.codeX == kKeyN ? 68 : 69), 2) != kDialogAccept) break;
+        if (host.NormalDialog(General(w, msg.codeX == kKeyN ? kTextRestart : kTextQuit), kDialogOkCancel) != kDialogAccept) break;
         s.exitFlag = true;
         s.gameCommand = msg.codeX == kKeyN ? kGameCommandNewGame : kGameCommandLoadGame;
         return 1;
@@ -305,7 +372,7 @@ int ProcessKeyPress(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
     case kKeyI:
         host.SetPointer(0, 1);
         if (host.ShowScenInfo() != kScenInfoRestart) break;
-        if (host.NormalDialog(General(w, 68), 2) != kDialogAccept) break;
+        if (host.NormalDialog(General(w, kTextRestart), kDialogOkCancel) != kDialogAccept) break;
         s.gameCommand = kGameCommandQuit;
         s.exitFlag = true;
         return 1;
@@ -382,9 +449,9 @@ int ProcessSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, 
     map::PlayerState& local = Player(w, w.localPlayer);
     const bool waiting = !IsLocalHuman(w, w.currentPlayer);
     const int id = msg.codeY;
-    if ((id >= kAdvHero0Id && id < kAdvHero0Id + 5) || (id >= kAdvHeroLocator0Id && id < kAdvHeroLocator0Id + 5)) {
-        int slot = id - kAdvHero0Id;
-        if (slot > 4) slot = id - kAdvHeroLocator0Id;
+    if (HdManager() && HdSelect(s, w, host, msg)) return 1;
+    const ui::AdvLists& lists = ui::Lists();
+    if (const int slot = std::max(lists.PortraitSlot(id), lists.LocatorSlot(id)); slot >= 0) {
         const std::optional<int32_t> read = PlayerHero(local, w.localPlayer, w.topHero + slot);
         if (slot < local.heroCount && !read) {
             s.refused = "processSelect: the hero button's slot past the hero list (unknown memory)";
@@ -399,9 +466,9 @@ int ProcessSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, 
                 host.SetHeroContext(hero, 0, waiting, true);
             }
         }
-    } else if (id >= kAdvTown0Id && id < kAdvTown0Id + 5) {
+    } else if (const int line = lists.TownSlot(id); line >= 0) {
         // No check against the town count: an empty button acts on the list's next byte.
-        const int index = w.topTown + id - kAdvTown0Id;
+        const int index = w.topTown + line;
         const map::PlayerTowns& pt = w.game->playerTowns[size_t(w.localPlayer & 7)];
         const std::optional<int8_t> read = map::PlayerTownAt(pt.towns, w.localPlayer & 7, index);
         if (!read) {
@@ -409,7 +476,7 @@ int ProcessSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, 
             return 1;
         }
         const int32_t town = *read;
-        if (!waiting) HideRoute(s, w, host, true, false, true);
+        if (!waiting) HideRoute(s, w, host, true, false, true, HdManager());  // (HD_SOD 0x0101cbf4)
         if (town == local.currentTown) {
             s.advCommand = kAdvCommandViewTown;
             eventCell = host.DoAdvCommand(triggerPoint);
@@ -426,11 +493,35 @@ int ProcessSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, 
     return 1;
 }
 
+// HD's five buttons beside its long lists (HD_SOD 0x0101bef0): the adventure options' actions without its window.
+static bool ProcessSmallButton(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, int id) {
+    const bool ownTurn = w.localPlayer == w.currentPlayer;
+    switch (id) {
+    case kAdvHdViewWorldId: host.ViewWorld(0, 0); return true;
+    case kAdvHdReplayId:
+        if (ownTurn) host.ReplayEvents();
+        return true;
+    case kAdvHdPuzzleId: host.ViewPuzzle(); return true;
+    case kAdvHdDigId:
+        if (ownTurn) host.ProcessSearch(-1, 0, 0);
+        return true;
+    case kAdvHdScenarioInfoId:
+        if (host.ShowScenInfo() == kScenInfoRestart && host.NormalDialog(General(w, kTextRestart), kDialogOkCancel) == kDialogAccept) {
+            s.gameCommand = kGameCommandQuit;
+            s.exitFlag = true;
+        }
+        return true;
+    }
+    return false;
+}
+
 int ProcessDeSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, const ui::Message& msg,
                     uint32_t& triggerPoint, int32_t& eventCell) {
     map::PlayerState& local = Player(w, w.localPlayer);
     const bool waiting = !IsLocalHuman(w, w.currentPlayer);
     const int id = msg.codeY;
+    if (HdManager() && HdDeSelect(s, w, host, msg)) return 1;
+    if (ui::Lists().Long() && ProcessSmallButton(s, w, host, id)) return 1;
     switch (id) {
     case kAdvQuestLogId:
         host.QuestLog(w.localPlayer);
@@ -450,7 +541,10 @@ int ProcessDeSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
             s.refused = "processDeSelect: the sleeping hero past the heroes";
             return 1;
         }
-        sleeper->isSleeping = !sleeper->isSleeping;
+        {
+            const game::Doing doing(game::Did::kSleep, local.currentHero);
+            sleeper->isSleeping = !sleeper->isSleeping;
+        }
         if (sleeper->isSleeping) {
             if (!waiting) HideRoute(s, w, host, true, false, true);
             host.SetHeroContext(host.NextHero(w.localPlayer), 0, waiting, true);
@@ -469,7 +563,7 @@ int ProcessDeSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
         eventCell = host.DoAdvCommand(triggerPoint);
         break;
     case kAdvAdventureOptionsId:
-        if (host.AdventureOptions() == kScenInfoRestart && host.NormalDialog(General(w, 68), 2) == kDialogAccept) {
+        if (host.AdventureOptions() == kScenInfoRestart && host.NormalDialog(General(w, kTextRestart), kDialogOkCancel) == kDialogAccept) {
             s.gameCommand = kGameCommandQuit;
             s.exitFlag = true;
         }
@@ -477,16 +571,17 @@ int ProcessDeSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
     case kAdvSystemOptionsId:
         s.exitFlag = host.SystemOptions();
         break;
-    case kAdvEndTurnId:
-        if (!w.tutorial && host.HasMobileHero(w.currentPlayer) && w.moveReminder) {
-            if (host.NormalDialog(General(w, 56), 2) == kDialogAccept) host.NextPlayer();
+    case kAdvEndTurnId:  // host: NextPlayer — game::nextPlayer GOG 0x4c6fe0
+        // (HD+, 0x409c84 and 0x409d68 below: the watched player's heroes)
+        if (!w.tutorial && host.HasMobileHero(mod::ShownPlayer(w.currentPlayer, w.curWatchPlayer)) && w.moveReminder) {
+            if (host.NormalDialog(General(w, 56), kDialogOkCancel) == kDialogAccept) host.NextPlayer();
         } else {
             host.NextPlayer();
         }
         break;
     case kAdvNextHeroId:
         if (!waiting) HideRoute(s, w, host, true, false, false);
-        host.SetHeroContext(host.NextHero(w.currentPlayer), 0, waiting, true);
+        host.SetHeroContext(host.NextHero(mod::ShownPlayer(w.currentPlayer, w.curWatchPlayer)), 0, waiting, true);
         break;
     case kAdvKingdomOverviewId: {
         if (w.lowMemory) host.SetEnvironmentOrigin(MakePoint(-1, -1, 0), 1);
@@ -549,7 +644,12 @@ void ProcessMapSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& ho
     if (!Valid(w, hover)) return;
     s.lastHoverX = PointX(hover) - PointX(s.radarOrigin);
     s.lastHoverY = PointY(hover) - PointY(s.radarOrigin);
-    const bool visible = (MapExtra(w, hover) & bit) != 0;
+    const std::optional<uint16_t> extra = MapExtra(w, hover);
+    if (!extra) {
+        s.refused = "processMapSelect: the vision word of a level past the map";
+        return;
+    }
+    const bool visible = (*extra & bit) != 0;
     const int32_t cellIndex = CellIndex(w, hover);
     const map::MapCell* cell = Cell(w, cellIndex);
     if (!cell) {
@@ -563,16 +663,21 @@ void ProcessMapSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& ho
         }
         int32_t type, index;
         const int32_t currHero = Player(w, w.currentPlayer).currentHero;
-        if (w.currentPlayer == w.localPlayer && s.lastHoverX == 9 && s.lastHoverY == 8 && currHero != -1 &&
+        if (w.currentPlayer == w.localPlayer && s.lastHoverX == ui::Layout().viewCX && s.lastHoverY == ui::Layout().viewCY && currHero != -1 &&
             s.curHeroMobile) {
             type = kObjectHero;
             index = currHero;
         } else {
             type = cell->objectType;
             index = int32_t(cell->setup);
+            if (mod::SodSpLoaded() && host.SodSpDialog(cellIndex)) return;  // SoD_SP's hook 0x40a6dd
         }
         switch (type) {
         case kObjectHero:
+            if (mod::SodSpLoaded() && (host.KeysHeld() & ui::kModControl)) {
+                host.SodSpBiography(index);
+                return;
+            }
             host.HeroQuickView(index, s.lastHoverX * 32, s.lastHoverY * 32, true);
             return;
         case kObjectGarrison:
@@ -651,8 +756,24 @@ void ProcessMapSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& ho
         }
         const int32_t owner = w.game->towns[size_t(index)].owner;
         const bool waiting = !IsLocalHuman(w, w.currentPlayer);
-        const bool sameTeam = w.curWatchPlayer >= 0 && owner >= 0 &&
-                              w.teams[size_t(w.curWatchPlayer & 7)] == w.teams[size_t(owner & 7)];
+        // [player + game + 0x1f879] for both (GOG 0x40ab18..0x40ab3a), unchecked: a player of 8.. reads mapInfo's
+        // bytes after the 8 teams (BT-Q8-8); past the header refused.
+        auto team = [&w](int32_t p) -> std::optional<int8_t> {
+            if (p < game::kPlayerCount) return w.teams[size_t(p)];
+            const map::MapHeader& hd = w.game->map.header;
+            constexpr int64_t kHeaderTeams = 0x0d;  // mapInfo +0x0d: the players' team bytes
+            if (size_t(kHeaderTeams + int64_t(p)) >= hd.raw.size()) return std::nullopt;
+            return int8_t(hd.U8(size_t(kHeaderTeams + p)));
+        };
+        bool sameTeam = false;
+        if (w.curWatchPlayer >= 0 && owner >= 0) {
+            const std::optional<int8_t> a = team(w.curWatchPlayer), b = team(owner);
+            if (!a || !b) {
+                s.refused = "processMapSelect: a team byte past the map header";
+                return;
+            }
+            sameTeam = *a == *b;
+        }
         if (sameTeam || s.debugViewAll) host.SetTownContext(index, waiting, true);
         return;
     }
@@ -661,8 +782,20 @@ void ProcessMapSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& ho
 
 namespace {
 // The radar's map cell of a pointer offset: (int)((float)offset / scale), the quotient in the FPU's double precision.
+constexpr float kRadarSize = 144.0f;
 int RadarCell(int offset, float scale) { return int(double(float(offset)) / double(scale)); }
 }  // namespace
+
+float RadarScale(int32_t mapHeight) {
+    // HD.SoD's LoHook 0x40a077 -> HD_SOD 0x01016290: any map size, and 108's scale unrounded.
+    if (mod::Current().hd.loaded) return kRadarSize / float(mapHeight);
+    switch (mapHeight) {
+    case kMapSmall: return 4.0f;
+    case kMapMedium: return 2.0f;
+    case kMapLarge: return 1.3333f;
+    default: return 1.0f;
+    }
+}
 
 void ProcessRadarSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, const ui::Message& msg) {
     if (msg.qualifier & ui::kModRight) {
@@ -670,20 +803,16 @@ void ProcessRadarSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& 
         return;
     }
     host.DemobilizeCurrHero(false, true);
-    float scale;
-    switch (w.mapHeight) {
-    case kMapSmall: scale = 4.0f; break;
-    case kMapMedium: scale = 2.0f; break;
-    case kMapLarge: scale = 1.3333f; break;
-    default: scale = 1.0f; break;
-    }
+    const float scale = RadarScale(w.mapHeight);
     const int mapY = RadarCell(msg.mouseY - w.radar.y, scale);
     const int mapX = RadarCell(msg.mouseX - w.radar.x, scale);
-    int x = PointX(MakePoint(mapX - 9, 0, 0)), y = PointY(MakePoint(0, mapY - 8, 0));
-    if (x < -9) x = -9;
-    if (y < -8) y = -8;
-    if (x > w.mapWidth - 10) x = w.mapWidth - 10;
-    if (y > w.mapHeight - 9) y = w.mapHeight - 9;
+    const int cx = ui::Layout().viewCX, cy = ui::Layout().viewCY;  // the view's centre: (9, 8) at 800x600
+    int x = PointX(MakePoint(mapX - cx, 0, 0)), y = PointY(MakePoint(0, mapY - cy, 0));
+    // HD widens these two tests and leaves the values behind them: past the edge the original's view centre.
+    if (x < -cx) x = -ui::ScreenLayout::kBaseCX;
+    if (y < -cy) y = -ui::ScreenLayout::kBaseCY;
+    if (x > w.mapWidth - cx - 1) x = w.mapWidth - cx - 1;
+    if (y > w.mapHeight - cy - 1) y = w.mapHeight - cy - 1;
     const int z = PointZ(s.radarOrigin);
     s.radarOrigin = MakePoint(x, y, z);
     auto redraw = [&] {
@@ -717,7 +846,7 @@ void ProcessRadarSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& 
             if (dragX > w.mapWidth - 1) dragX = w.mapWidth - 1;
             if (dragY < 0) dragY = 0;
             if (dragY > w.mapWidth - 1) dragY = w.mapWidth - 1;
-            s.radarOrigin = MakePoint(dragX - 9, dragY - 8, PointZ(s.radarOrigin));
+            s.radarOrigin = MakePoint(dragX - cx, dragY - cy, PointZ(s.radarOrigin));
             redraw();
             drag.id = 0;
         }

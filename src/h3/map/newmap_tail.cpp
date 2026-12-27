@@ -6,6 +6,7 @@
 #include "h3/map/map_ids.h"
 #include "h3/map/quest_texts.h"
 #include "h3/mod/options.h"
+#include "h3/mod/sodsp_map.h"
 
 namespace h3::map {
 
@@ -15,9 +16,11 @@ bool StoreRumourText(RumourState& s, const std::string& text) {
         return true;
     }
     const size_t over = text.size() + 1 - kRumourTextSize;  // the bytes past the buffer with the NUL
-    if (over > kCannedRumours) return false;
+    // After the flags: 2 padding bytes and the map rumours vector's allocator word (+0x4e646..+0x4e64b), which nothing
+    // reads; then the vector's pointers (GF-IO-12).
+    if (over > kCannedRumours + kRumourUnusedAfterFlags) return false;
     s.text = text.substr(0, kRumourTextSize);
-    for (size_t i = 0; i < over; ++i)
+    for (size_t i = 0; i < over && i < size_t(kCannedRumours); ++i)
         s.cannedUsed[i] = kRumourTextSize + i < text.size() ? uint8_t(text[kRumourTextSize + i]) : 0;
     return true;
 }
@@ -166,6 +169,7 @@ int GiveArtifactToHero(game::HeroState& h, const game::HeroArtifact& art, bool n
     h.owner = -1;
     const game::GiveArtifactResult r = game::GiveArtifact(h, art, t, *c.world);
     h.owner = owner;
+    if (r == game::GiveArtifactResult::Body) game::LookThrough(h, art.id);  // (without an owner it did not look)
     if (r == game::GiveArtifactResult::NotModelled) return kNotReproduced;
     if (r == game::GiveArtifactResult::None) return 0;  // neither the body nor the backpack took it
     if (placed) *placed = true;
@@ -271,6 +275,9 @@ int GiveStartingBonuses(StartingBonusContext& c) {
         const int32_t* row;
         if (!pl.human) {
             pl.aiType = rng.Range(0, 2);
+            // SoD_SP's LoHook 0x4bfee3: the map's AI tactic (mapInfo slot +0x04) over the roll.
+            if (mod::SodSpLoaded() && c.give.header)
+                pl.aiType = mod::SodSpMapAiType(pl.aiType, c.give.header->I32(kSlotOffset + kSlotSize * size_t(p) + 4));
             row = kStartingResourcesComputer[c.difficulty];
         } else {
             pl.aiType = 3;
@@ -363,6 +370,7 @@ int SetupAdjacentMonsters(AdjacentMonsterContext& c) {
                 const int r = FindAdjacentMonster(CellPoint{x, y, z}, ignore, c);
                 if (r == kNotReproduced) return kNotReproduced;
                 const int64_t i = (int64_t(c.mapHeight) * z + y) * c.mapWidth + x;  // H3TileVision::GetTile
+                // Inlined here: getMapExtraPtr GOG 0x4f79e0 (the index above)
                 if (i < 0 || size_t(i) * 2 + 1 >= m.tileVision.size()) return kNotReproduced;
                 uint8_t& hi = m.tileVision[size_t(i) * 2 + 1];
                 hi = r ? uint8_t(hi | 1) : uint8_t(hi & ~1);
@@ -428,23 +436,32 @@ int SetSpecialRumour(RumourContext& c) {
     const int16_t day = int16_t(uint16_t((uint16_t(d.month * 4 + d.week) - 5) * 7 + d.day));
     if (r1 < 80 && day > 1) {
         // value[8] and index[8] are setSpecialRumour's locals: they keep what the previous attempt left (sorted).
-        int32_t values[kPlayerCount];
-        int8_t order[kPlayerCount];
+        // m_numPlayers 9 or 10 from a save (OORR-Q7-5): value[8..9] / index[8..9] land in the frame's unused bytes
+        // (value[] at ebp-0x38, index[] at ebp-0x10; ebp-0x18..-0x11 and ebp-8, -7 hold no other local of 0x4cd170).
+        constexpr int kFrameSlots = kPlayerCount + 2;
+        int32_t values[kFrameSlots];
+        int8_t order[kFrameSlots];
         bool frameKnown = false;
         for (int attempt = 0; attempt < 200; ++attempt) {
             const int32_t category = rng.Range(6, 9);
             // getCategoryStats over playerCount players, then sortStats.
+            // Inlined here: sortStats GOG 0x5df160 (the exchange sort below)
             const int count = c.playerCount;
-            if (count < 2 || count > kPlayerCount) return kNotReproduced;  // values[1] / the arrays of 8
+            // <= 1: value[1] is the frame's leftover; >= 11: the writes reach the saved player pointer and beyond.
+            if (count < 2 || count > kFrameSlots) return kNotReproduced;
             for (int p = 0; p < count; ++p) {
                 order[p] = int8_t(p);
-                if (c.isDead[size_t(p)]) {
+                // m_playerDisabled[8], [9]: the low and high bytes of the date's day word (game+0x1f63e).
+                const uint8_t dead = p < kPlayerCount ? c.isDead[size_t(p)] : uint8_t(c.date.day >> (8 * (p - kPlayerCount)));
+                if (dead) {
                     values[p] = -1;
                     continue;
                 }
                 // No case for 9: the value stays what the previous attempt's sort left there; on the first attempt
-                // it is the frame's uninitialized stack (given by uninitializedStats, else not reproduced).
+                // it is the frame's uninitialized stack (given by uninitializedStats for the 8 slots, else not
+                // reproduced; slots 8 and 9 are never given).
                 if (category == 9) {
+                    if (attempt == 0 && p >= kPlayerCount) return kNotReproduced;
                     if (attempt == 0 && !frameKnown) {
                         const std::optional<std::array<int32_t, kPlayerCount>> f =
                             c.uninitializedStats ? c.uninitializedStats() : std::nullopt;
@@ -453,7 +470,7 @@ int SetSpecialRumour(RumourContext& c) {
                         frameKnown = true;
                         // the slots before p were set above (the dead ones -1)
                         for (int q = 0; q < p; ++q)
-                            if (c.isDead[size_t(q)]) values[q] = -1;
+                            if (c.isDead[size_t(q)]) values[q] = -1;  // q < p < 8 here
                     }
                     continue;
                 }
@@ -496,6 +513,7 @@ int SetSpecialRumour(RumourContext& c) {
                           {c.directions[size_t(dir)]});
     } else {
         // H3AdventureManager::GetMapItem: the position as 10-bit x, y and 4-bit z; an invalid one gives cell 0.
+        // Inlined here: advManager::getCell GOG 0x412bd0
         const int32_t x = int32_t(int16_t(uint16_t(c.grail.x << 6))) >> 6;
         const int32_t y = int32_t(int16_t(uint16_t(c.grail.y << 6))) >> 6;
         const int32_t z = int32_t(int16_t(uint16_t((c.grail.z & kPointZMask) << 12))) >> 12;

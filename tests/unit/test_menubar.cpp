@@ -10,6 +10,7 @@
 
 #include <windows.h>
 
+#include "h3/mod/options.h"
 #include "h3/ui/menubar.h"
 #include "test.h"
 
@@ -158,6 +159,11 @@ TEST(MenuBar_AppCommand) {
     CHECK_EQ(AppCommand(kMenuHelp, 1, h), 0);
     CHECK((calls == std::vector<std::string>{"desktop", "help .\\HEROES3.HLP 11"}));
     calls.clear();
+    const bool pack = h3::mod::Current().sodsp.loaded;
+    h3::mod::Current().sodsp.loaded = true;  // SoD_SP: the help command does nothing
+    CHECK_EQ(AppCommand(kMenuHelp, 1, h), 0);
+    CHECK(calls.empty());
+    h3::mod::Current().sodsp.loaded = pack;
     AppCommand(kMenuFullScreen, 0, h);
     CHECK_EQ(calls.size(), size_t(2));
     CHECK(calls.size() == 2 && calls[0] == "full 1" && calls[1] == kColorModeText);

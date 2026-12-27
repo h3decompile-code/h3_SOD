@@ -54,6 +54,12 @@ public:
     bool ReadRaw(int index, std::vector<uint8_t>& out) const;
     // Decompressed data (size bytes). false on a read or decompression error.
     bool Read(int index, std::vector<uint8_t>& out) const;
+    // LODFile::read GOG 0x4fab20 of count bytes after pointAt, as ReadFromBitmapResource's reads take them: an
+    // uncompressed entry is fread from the archive at its offset, so past a short entry the bytes that follow it in
+    // the file come in (GF-IO13-B5: an object's .msk). false where the original's read is not deterministic: a
+    // compressed entry shorter than count (memcpy past the inflated buffer) and a read past the file's end (fread
+    // leaves the rest of the destination as it was).
+    bool ReadStream(int index, size_t count, std::vector<uint8_t>& out) const;
 
 private:
     std::FILE* file_ = nullptr;

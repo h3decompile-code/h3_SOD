@@ -3,6 +3,10 @@
 #include "app/win.h"
 #include <mmsystem.h>
 
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <utility>
 #include <cstdio>
 
 #include "h3/adv/ai_artifact.h"
@@ -51,23 +55,74 @@ long StartupHost::RegQueryValueEx(uint32_t, const char* name, uint32_t* type, vo
 long StartupHost::RegSetValueEx(uint32_t, const char* name, uint32_t type, const void* data, uint32_t size) {
     for (Value& v : values_)
         if (_stricmp(v.name.c_str(), name) == 0) {
+            const std::vector<uint8_t> now(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+            changed_ |= v.type != type || v.data != now;
             v.type = type;
-            v.data.assign(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + size);
+            v.data = now;
             return kOk;
         }
+    changed_ = true;
     values_.push_back({name, type, std::vector<uint8_t>(static_cast<const uint8_t*>(data),
                                                         static_cast<const uint8_t*>(data) + size)});
     return kOk;
 }
 
-long StartupHost::RegCloseKey(uint32_t) { return kOk; }
+long StartupHost::RegCloseKey(uint32_t) {
+    if (written && std::exchange(changed_, false)) written();
+    return kOk;
+}
+
+namespace {
+constexpr uint32_t kText = 1, kNumber = 4;  // REG_SZ, REG_DWORD
+constexpr char kPlayerName[] = "Network Default Name";
+}  // namespace
+
+std::vector<std::pair<std::string, std::string>> StartupHost::IniValues() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const Value& v : values_) {
+        if (v.type == kNumber && v.data.size() == sizeof(int32_t)) {
+            int32_t n = 0;
+            std::memcpy(&n, v.data.data(), sizeof n);
+            out.emplace_back(v.name, std::to_string(n));
+        } else if (v.type == kText && v.name == kPlayerName) {
+            const std::string s(v.data.begin(), v.data.end());
+            out.emplace_back(v.name, s.c_str());
+        }
+    }
+    return out;
+}
+
+void StartupHost::PresetIniValues(const std::vector<std::pair<std::string, std::string>>& values) {
+    for (const auto& [name, text] : values) {
+        if (name == kPlayerName) {
+            constexpr size_t kMostName = 20;
+            std::vector<uint8_t> bytes(text.begin(), text.begin() + std::min(text.size(), kMostName));
+            bytes.push_back(0);
+            PresetValue(name.c_str(), kText, bytes);
+            continue;
+        }
+        char* end = nullptr;
+        const int32_t n = int32_t(std::strtol(text.c_str(), &end, 10));
+        if (end == text.c_str() || *end) continue;  // not a number: the value stays unset
+        std::vector<uint8_t> bytes(sizeof n);
+        std::memcpy(bytes.data(), &n, sizeof n);
+        PresetValue(name.c_str(), kNumber, bytes);
+    }
+}
 
 void StartupHost::GetCwd(char* buf, int size) {
     if (size <= 0) return;
     std::snprintf(buf, size_t(size), "%s", gameDir_.c_str());
 }
 
-uint32_t StartupHost::TimeMs() { return clock ? clock() : timeGetTime(); }
+uint32_t StartupHost::TimeMs() {
+    if (clock) return clock();
+    // Read only for the network files' name (generateUniqueSystemID: three sums of the time, a signed remainder). On a
+    // machine that has run for a week and more the original's sum is negative and the name gets characters no file
+    // may have ("RMT>S SC.BIN"): it cannot send the game. Three times this many ms stay positive.
+    constexpr uint32_t kMostTime = 0x1fffffff;
+    return timeGetTime() & kMostTime;
+}
 
 bool StartupHost::DesktopDeviceCaps(int32_t* bitsPerPixel, int32_t* width, int32_t* height) {
     if (fixedDesktop) {
@@ -110,6 +165,20 @@ bool GameData::Load(const std::string& dir, const std::string& exeFile, const ch
     }
     using namespace h3::game;
     rc.cache = &cache;
+    overlay.AddFolder(gameDir + "\\_HD3_Data\\Common");
+    rc.overlay = rc.spare = &overlay;
+    // _HD3_.dll 0x10073360: Fix.Cosmetic after Common, then Rus.Fonts when the game's language is Russian.
+    cosmeticFiles.AddFolder(gameDir + "\\_HD3_Data\\Common\\Fix.Cosmetic");
+    rc.cosmetic = &cosmeticFiles;
+    if (russian) {
+        russianFonts.AddFolder(gameDir + "\\_HD3_Data\\Common\\Rus.Fonts");
+        rc.russianFonts = &russianFonts;
+    }
+    for (const std::string& pack : packFolders) packFiles.AddFolder(pack);
+    if (!packFolders.empty()) rc.packs = &packFiles;
+    early.lods.looseArchive = [this](const char* name) { return h3::res::LooseFilesOf(rc).Find(name); };
+    bool textTooShort = false;
+    rc.onGeneralTextTooShort = [&textTooShort] { textTooShort = true; };
     rc.onMissing = [this](const char* func, int type, const char* name) {
         // The original's "ResourceManager" message box; the app logs its text.
         std::fprintf(stderr, "%s\n", h3::res::MissingResourceText(func, type, name).c_str());
@@ -128,10 +197,19 @@ bool GameData::Load(const std::string& dir, const std::string& exeFile, const ch
     c.resources = &rc;
     const char* message = nullptr;
     const EarlySetupResult r = EarlySetup(early, host, rng, c, &message);
+    rc.onGeneralTextTooShort = nullptr;
+    if (textTooShort) {  // HD: the message RunWithAB and shutDown
+        error = "genrltxt.txt has fewer lines than HD Mod's reference (_HD3_Data\\Common\\GENRLTXT.RUS): HD Mod does not "
+                "run with an older edition of the game's data";
+        return false;
+    }
     if (r != EarlySetupResult::Done) {
         error = std::string("earlySetup: ") + (message ? message : r == EarlySetupResult::NotReproduced ? "not reproduced" : "?");
         return false;
     }
+    // The packs' archives open in oldmain (H3.LodTable's LoHook 0x4eea79), after earlySetup read the game's tables:
+    // a table in a pack's archive changes nothing, a loose one does.
+    for (const std::string& pack : packArchiveFolders) early.lods.AddPackFolder(pack);
     GameDatabase& db = early.db;
     HeroExeData he;
     HeroLevelExeData hl;
@@ -187,7 +265,14 @@ bool GameData::Load(const std::string& dir, const std::string& exeFile, const ch
             t.deathCreature = cw.deathCreature;
             t.creatureStatic = cw.pointerSprites;  // UI round 21
             t.creatureAdvNames = cw.advNameTables;  // UI round 22: row -596
+            t.generator1Types = cw.generator1Types;  // ADV-F33: first-dwelling subtypes past the table
+            t.heroClassTraits = cw.heroClassTraits;  // QR-F-2: hero classes 18..99
+            t.difficultyRating = cw.difficultyRating;  // QR-F-10: setup difficulties 6..10, 13..127
         }
+    }
+    {
+        h3::game::TownPastTables tp;
+        if (Layout(tp)) townPast = std::make_unique<h3::game::ScopedTownPastTables>(exe, tp);
     }
     // oldmain's palettes.
     if (h3::res::Palette565Resource* p = h3::res::LoadPalette565(rc, "game.pal")) systemPalette = p->colors;

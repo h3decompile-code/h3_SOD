@@ -70,4 +70,57 @@ inline std::string LoadPuzzle(nmtest::Stand& s, h3::adv::PuzzleTables& tables) {
     return {};
 }
 
+// ADV-F15: every piece of the puzzles enlarged on both sides, as a modded LOD's bigger piece PCX gives it: `grow`
+// pixels more to the right and below (the new area opaque: pixel 1), the scanline the new width. Pieces near the view's
+// right or bottom edge then end past 608 x 544, and Bitmap816::mark_puzzle clamps their width / height (GOG 0x52c8ff,
+// 0x52c919). The stock pieces come back (both sides) with the destructor. `clamped` counts the pieces whose stock
+// position ends past the edge with the new size.
+class EnlargedPieces {
+public:
+    EnlargedPieces(h3::adv::PuzzleTables& t, int grow) : t_(t) {
+        for (int p = 0; p < h3::adv::kPuzzleCount; ++p)
+            for (int i = 0; i < h3::adv::kPuzzlePieces; ++i) {
+                h3::adv::PuzzlePiece& piece = t.pieces[size_t(p)][size_t(i)];
+                saved_.push_back(piece);
+                h3::adv::PuzzlePiece big;
+                big.width = piece.width + grow;
+                big.height = piece.height + grow;
+                big.scanline = big.width;
+                big.pixels.assign(size_t(big.scanline) * size_t(big.height), 1);
+                for (int32_t y = 0; y < piece.height; ++y)
+                    for (int32_t x = 0; x < piece.width; ++x)
+                        big.pixels[size_t(y) * size_t(big.scanline) + size_t(x)] =
+                            piece.pixels[size_t(y) * size_t(piece.scanline) + size_t(x)];
+                piece = std::move(big);
+                const int32_t x0 = t.x[size_t(p)][size_t(i)] - 8, y0 = t.y[size_t(p)][size_t(i)] - 8;
+                clamped += x0 + piece.width > 608 || y0 + piece.height > 544;
+                Point(p, i);
+            }
+    }
+    ~EnlargedPieces() {
+        size_t k = 0;
+        for (int p = 0; p < h3::adv::kPuzzleCount; ++p)
+            for (int i = 0; i < h3::adv::kPuzzlePieces; ++i) {
+                t_.pieces[size_t(p)][size_t(i)] = std::move(saved_[k++]);
+                Point(p, i);
+            }
+    }
+    EnlargedPieces(const EnlargedPieces&) = delete;
+    EnlargedPieces& operator=(const EnlargedPieces&) = delete;
+    int clamped = 0;
+
+private:
+    // The image's stand-in of the piece to our current record.
+    void Point(int p, int i) {
+        const h3::adv::PuzzlePiece& piece = t_.pieces[size_t(p)][size_t(i)];
+        std::vector<uint32_t>& o = g_bitmaps.objects[Lower(h3::adv::PuzzlePieceName(p, i))];
+        o[0x24 / 4] = uint32_t(piece.width);
+        o[0x28 / 4] = uint32_t(piece.height);
+        o[0x2c / 4] = uint32_t(piece.scanline);
+        o[0x30 / 4] = uint32_t(uintptr_t(piece.pixels.data()));
+    }
+    h3::adv::PuzzleTables& t_;
+    std::vector<h3::adv::PuzzlePiece> saved_;
+};
+
 }  // namespace puzzletest

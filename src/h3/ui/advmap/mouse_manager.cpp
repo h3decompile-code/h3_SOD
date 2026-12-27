@@ -9,6 +9,7 @@ namespace h3::ui::advmap {
 const char* const MouseManager::kSetSprites[5] = {"crdeflt.DEF", "cradvntr.DEF", "crcombat.DEF", "crspell.DEF",
                                                   "artifact.DEF"};
 
+// mouseManager::mouseManager GOG 0x50cb50
 MouseManager::MouseManager(Ui& u, MouseDisplay& d, const std::array<std::array<int32_t, 2>, 5 * 144>& h)
     : ui(u), display(d), hotSpots(h) {}
 
@@ -81,6 +82,8 @@ bool MouseManager::HotSpot(int& x, int& y) {
 void MouseManager::Blit(MouseSurface dst, const MouseRect& dstRect, MouseSurface src, const MouseRect& srcRect,
                         bool keySrc) {
     // ddBlit: nothing for an empty source; the clock read before the first try.
+    // not ported: ddRestoreFrontBuffer GOG 0x6003c0 and ddRestoreSurfaces GOG 0x6013a0 - DirectDraw's lost-surface
+    // recovery (DDERR_SURFACELOST / DDERR_WRONGMODE): the display's surfaces are never lost (platform).
     if (srcRect.Empty()) return;
     display.Time();
     display.Blit(dst, dstRect, src, srcRect, keySrc);
@@ -152,8 +155,8 @@ void MouseManager::Update(bool forceIt) {
     newRect.bottom = imageY + int(sprite->height);
     if (newRect.left < 0) newRect.left = 0;
     if (newRect.top < 0) newRect.top = 0;
-    if (newRect.right > 800) newRect.right = 800;
-    if (newRect.bottom > 600) newRect.bottom = 600;
+    if (newRect.right > Layout().w) newRect.right = Layout().w;
+    if (newRect.bottom > Layout().h) newRect.bottom = Layout().h;
 
     int surfaceWidth = 0, surfaceHeight = 0;
     if (newRect.left >= savedRect.right || newRect.right <= savedRect.left || newRect.top >= savedRect.bottom ||
@@ -235,6 +238,9 @@ void MouseManager::ShowPointer(bool force) {
 }
 
 void MouseManager::CheckUpdate() {
+    // host: Time — GameTime::get GOG 0x4f82e0 (display.Time(): the app's clock)
+    // not ported: TCSLock::TCSLock GOG 0x50d890 - m_sectionMouse only orders the pointer's thread against the main one;
+    // this port runs on one thread (App::BeginThread starts none, h3/ui/mouse_thread.h).
     if (!(timersGuard & 1)) {
         timersGuard |= 1;
         updateTime = display.Time() + 33;
@@ -254,7 +260,7 @@ void MouseManager::CheckUpdate() {
         updateTime = nextFrameTime(updateTime, 33);
         Update(false);
         if (display.OwnThread()) {
-            if (currentX < 0 || currentX >= 800 || currentY < 0 || currentY >= 600) {
+            if (currentX < 0 || currentX >= Layout().w || currentY < 0 || currentY >= Layout().h) {
                 if (!systemPointerIsOn) {
                     ShowSystemCursor(true);
                     systemPointerIsOn = 1;
@@ -282,6 +288,9 @@ void MouseManager::CheckUpdate() {
 void MouseManager::LoadFrame(int newFrame) {
     const uint32_t g = display.greenMask, b = display.blueMask;
     display.Fill(kPointerSurface, ((g * 255) / 255 & g) | ((b * 255) / 255 & b));
+    // The local bitmap over the locked surface is the display's (Lock):
+    // Inlined here: Bitmap16Bit::Bitmap16Bit GOG 0x44df70, Bitmap16Bit::reference GOG 0x44e250
+    // Inlined here: Bitmap16Bit::~Bitmap16Bit GOG 0x44e100 (Unlock)
     if (Bitmap16* bitmap = display.Lock(kPointerSurface)) {
         if (!sprite || newFrame < 0 || newFrame >= SpriteFrames(*sprite, 0))
             ++undefined;

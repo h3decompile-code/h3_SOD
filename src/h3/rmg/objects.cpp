@@ -93,6 +93,7 @@ void InsertWorkItem(std::vector<MapPosition>& positions, std::vector<int32_t>& c
 // The constructor (inlined, 0x547360): a 16x16 map (type_random_map's constructor), then reset 0x535040: the lists
 // emptied, every cell cleared, then dirt with frame 0 (getMapItem(0, 0) and setTerrain over the first level).
 TreasureGroup::TreasureGroup() {
+    // Inlined here: TRmgTreasureGroup::reset GOG 0x535040 (the lists, hasGuard and ready start empty / false)
     map.Allocate(kTreasureGroupMapSize, kTreasureGroupMapSize, 1);
     map.ClearMap();
     MapCell* item = &map.Item(0, 0);
@@ -226,6 +227,9 @@ Generator::~Generator() {
     templates.clear();
 }
 
+// type_random_map_generator::type_random_map_generator GOG 0x537b10: the generator's state, the templates and the
+// object generators.
+// t_abstract_random_generator::t_abstract_random_generator GOG 0x536070: the base, written out first.
 Generator::Generator(const GeneratorData& d, const GeneratorRequest& request, int32_t strength, int32_t seed,
                      Random& r, ProgressBar* progressBar)
     : data(d), rng(r) {
@@ -236,6 +240,7 @@ Generator::Generator(const GeneratorData& d, const GeneratorRequest& request, in
     mapVersion = request.mapVersion;
     if (progress) progress->SetTotal(progress->steps + request.width * request.height + 326900 + 0x3bc4);
     randomSeed = seed;
+    // rng: GOG 0x536148 (t_abstract_random_generator's srand)
     rng.Seed(uint32_t(seed));
     LoadObjectPrototypes();
     nextObjectId = 1;
@@ -244,6 +249,7 @@ Generator::Generator(const GeneratorData& d, const GeneratorRequest& request, in
     monsterStrength = strength;
     humanPlayerCount = request.humanPlayers, humanTeamCount = request.humanTeams;
     computerPlayerCount = request.computerPlayers, computerTeamCount = request.computerTeams;
+    // rng: GOG 0x537c89
     if (waterContent == kWaterRandom) waterContent = rng.Next() % 3;
     TemplateRequest tr;
     tr.width = width, tr.height = height, tr.levels = levels, tr.waterContent = waterContent;
@@ -270,6 +276,8 @@ Generator::Generator(const GeneratorData& d, const GeneratorRequest& request, in
 }
 
 void Generator::LoadObjectPrototypes() {
+    // not needed: TObjectTypeTable::load GOG 0x514d80 — data.objectsTxt is the same table, parsed from objects.txt
+    // by the host (App::Objects: ParseObjectTypeTable) and only read here (the monster sort swaps the refs' pointers).
     for (const map::ObjectTypeRecord& rec : *data.objectsTxt) {
         const int32_t type = rec.type;
         if (mapVersion < kMapSod && type >= kRmgFirstSodObjectType) continue;
@@ -296,6 +304,7 @@ void Generator::LoadObjectPrototypes() {
 }
 
 void Generator::ReadObjectPlacementRules() {
+    // Inlined here: ResourceManager::GetSpreadsheet GOG 0x55c0a0 (RandTrn.txt, loaded once: data.randTrnTxt)
     const res::TextTable& sheet = *data.randTrnTxt;
     std::vector<int32_t> objectTypes, terrains, subtypes;
     for (size_t row = kRmgFirstDataRow; row < sheet.Rows(); ++row) {
@@ -386,6 +395,7 @@ Definition* Generator::NewSpellScrollDefinition(int32_t level, int32_t value) {
 }
 
 void Generator::InitializeObjectGenerators() {
+    // Inlined here: type_treasure_def::type_treasure_def GOG 0x534160 (the four fields: NewDefinition)
     using K = DefinitionKind;
     auto creatureDef = [&](K kind, int32_t creature, int32_t questIndex) {
         Definition* d = NewBlackBoxCreatureDefinition(kind, creature);

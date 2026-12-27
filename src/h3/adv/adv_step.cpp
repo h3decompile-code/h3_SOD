@@ -1,14 +1,20 @@
 #include "h3/adv/adv_step.h"
 
+#include <cstring>
 #include <vector>
 
+#include "h3/mod/hd_sod.h"
 #include "h3/adv/adv_ids.h"
 #include "h3/adv/ai_move.h"
+#include "h3/adv/env_sounds.h"
 #include "h3/adv/new_week.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/adv/terrain_cost.h"
 #include "h3/game/hero_level.h"
 #include "h3/mod/options.h"
+#include "h3/mod/sodsp_fusion.h"
+#include "h3/ui/advmap/adv_cells.h"
+#include "h3/ui/layout.h"
 
 namespace h3::adv {
 
@@ -30,7 +36,6 @@ constexpr int32_t kAnchorPoint = Raw(ObjectType::AnchorPoint), kBoat = Raw(Objec
                   kShipwreck = Raw(ObjectType::Shipwreck), kSanctuary = Raw(ObjectType::Sanctuary),
                   kTown = Raw(ObjectType::Town), kBorderGate = Raw(ObjectType::BorderGate);
 constexpr uint32_t kEventForComputer = 0x40000;  // a map event's data bit 18: computer players trigger it too
-constexpr int32_t kViewCentreX = 9, kViewCentreY = 8;  // the adventure view's centre cell from the radar origin
 
 int32_t Sx10(int32_t v) { return int32_t(uint32_t(v) << 22) >> 22; }
 
@@ -49,6 +54,7 @@ struct Step {
 
     // advManager::getCell(point): cell 0 for a point type_point::isValid refuses.
     map::MapCell* Cell(int32_t x, int32_t y, int32_t z) {
+        // Inlined here: advManager::getCell GOG 0x412bd0 (with type_point::isValid GOG 0x4b1330)
         map::MapBody& b = g.map.map.body;
         size_t i = 0;
         if (x >= 0 && x < c.sw->mapWidth && y >= 0 && y < c.sw->mapHeight && z >= 0 && z <= b.underground)
@@ -102,17 +108,31 @@ struct Step {
         if (cell->flags & kEntrance) {
             const game::ObjectTypeTraits* tr = Traits(cell->objectType);
             if (!tr) return false;
-            if (tr->cannotEnter) return false;
+            if (mod::BlocksLanding(cell->objectType, tr->cannotEnter)) return false;
         }
         return true;
     }
-    // hero::isFlying(1): flying and not able to land here.
-    bool FlyingOver(const HeroState& h) { return Flying(h) && !CanLand(h); }
+    // hero::isFlying(1): flying and not able to land here. hooked: moveHero's two canLand calls SoD_SP's HiHook replaces
+    // (0x480728, 0x48087e; handler 0x1001c090): with HeroFusion (no multiplayer test) a hero whose cell is a Border Gate
+    // can land.
+    bool FlyingOver(const HeroState& h, bool hooked = false) {
+        if (!Flying(h)) return false;
+        bool land = CanLand(h);
+        if (hooked && !land && mod::HeroFusionOn()) {
+            const map::MapCell* cell = Cell(h.x, h.y, h.z);
+            if (cell && cell->objectType == mod::kFusionBorderGate) {
+                mod::NoteChange("HeroFusion: canLand on a Border Gate");
+                land = true;
+            }
+        }
+        return !land;
+    }
     bool AtTarget(const HeroState& h, uint32_t p) const {
         return Sx10(h.destX) == PointX(p) && Sx10(h.destY) == PointY(p) && int32_t(uint32_t(h.destZ) << 28) >> 28 == PointZ(p);
     }
 
     int32_t NomadsOf(const HeroState& h) const {
+        // Inlined here: armyGroup::getCreatureTotal GOG 0x44adc0 (the Nomads: the costs' hasNomad)
         int32_t n = 0;
         for (int k = 0; k < game::kArmySlotCount; ++k)
             if (h.armyTypes[k] == kNomad) n = int32_t(uint32_t(n) + uint32_t(h.armyCounts[k]));
@@ -142,13 +162,52 @@ struct Step {
     }
     // minimumTerrainCost(cell, pointsLeft, pathfinding, flying, waterWalking, hasNomad).
     std::optional<int32_t> MinimumCost(const map::MapCell& cell, int32_t left, const HeroState& h) {
+        // Inlined here: minimumTerrainCost GOG 0x4b1880 (calcTerrainCost with the cell's own road and terrain)
         const bool boat = (h.flags & kBoatFlag) != 0;
-        // SoD_SP's MovementBugs: the Angel Wings' expert flying (LoHook 0x480158).
-        const int32_t fly = !boat && mod::AngelWingsFlyNext() && Wears(h, kAngelWings) ? 3 : h.flyPower;
-        if (fly != h.flyPower) mod::NoteChange("MovementBugs: Angel Wings");
+        // SoD_SP's MovementBugs (or HeroFusion onto a hero's cell): the Angel Wings' expert flying (LoHook 0x480158).
+        const int32_t fly = !boat && mod::AngelWingsFlyNext(cell.objectType) && Wears(h, kAngelWings) ? 3 : h.flyPower;
+        if (fly != h.flyPower) mod::NoteChange("MovementBugs / HeroFusion: Angel Wings");
         return CalcTerrainCost(cell, 0, left, h.secSkill[0], cell.road, boat ? -1 : fly,
                                boat ? -1 : h.waterwalkPower, int8_t(cell.terrain), uint8_t(NomadsOf(h) > 0),
                                g.map.map.objects, Under(), t.constants);
+    }
+
+    // SoD_SP's HeroFusion in validMove's hero arm (LoHook 0x4817a6 at +0x2a6, handler 0x1001bd50): false makes the move
+    // invalid, true goes on with the original's sanctuary test. A hero in a boat may not step onto a hero out of one;
+    // a flier out of a boat (only reached with normalMoveOnly: the keyboard's move) needs its own cell to be landable,
+    // and the hero shown there (the mover itself) is taken off the cell first (restoreCell: SoD_SP's side effect, kept
+    // when the move is refused).
+    std::optional<bool> FusionValidMove(const HeroState& h, const map::MapCell& dest) {
+        if (h.flags & kBoatFlag) {
+            if (int32_t(dest.setup) == -1) return true;  // game::getHero(-1): NULL
+            const HeroState* occ = HeroAt(int32_t(dest.setup));
+            if (!occ) return std::nullopt;
+            if (occ->flags & kBoatFlag) return true;
+            mod::NoteChange("HeroFusion: validMove from a boat onto a hero");
+            return false;
+        }
+        if (h.flyPower == -1 && !Wears(h, kAngelWings)) return true;
+        const map::MapCell* src = Cell(h.x, h.y, h.z);
+        if (!src) return std::nullopt;
+        if ((src->flags & kBlocked) || src->terrain == kWater || src->terrain == kTerrainRock) {
+            mod::NoteChange("HeroFusion: validMove of a flier");
+            return false;
+        }
+        int32_t type = src->objectType;
+        if (type == kHero) {
+            type = h.objectTypeUnder;
+            if (int32_t(src->setup) != -1) {
+                HeroState* occ = HeroAt(int32_t(src->setup));
+                if (!occ) return std::nullopt;
+                if (occ->isVisible && RestoreCell(*occ, *c.sw) != 0) return std::nullopt;
+            }
+        }
+        const game::ObjectTypeTraits* tr = Traits(type);
+        if (!tr) return std::nullopt;
+        if (mod::BlocksLanding(type, tr->cannotEnter) == 0 && CanLand(h)) return bad ? std::nullopt : std::optional<bool>(true);
+        if (bad) return std::nullopt;
+        mod::NoteChange("HeroFusion: validMove of a flier");
+        return false;
     }
 
     std::optional<bool> ValidMove(const HeroState& h, int32_t direction, bool normalMoveOnly) {
@@ -198,6 +257,12 @@ struct Step {
             if (*b) return false;
         }
         if (dest->objectType == kHero) {
+            // SoD_SP's HeroFusion (LoHook 0x4817a6, handler 0x1001bd50) in single player.
+            if (mod::HeroFusionSp()) {
+                const std::optional<bool> fusion = FusionValidMove(h, *dest);
+                if (!fusion) return std::nullopt;
+                if (!*fusion) return false;
+            }
             const std::optional<int32_t> obj = CellMapObject(g, *dest);
             if (!obj) return std::nullopt;
             if (*obj == kSanctuary) {
@@ -224,13 +289,18 @@ struct Step {
         return true;
     }
 
-    // stopCursor(1) as moveHero inlines it (the stand sequence and the walk sample: the screen).
+    // stopCursor(1) as moveHero inlines it (the stand sequence: the screen's; the walk sample stopped).
     void StopCursor() {
+        // Inlined here: hero::getStandSequence GOG 0x4d9110 (CurrentStandSequence)
+        a.cursorSequence = CurrentStandSequence(c);
         a.cursorFrameCount = 0;
+        if (c.walkSampleStop) c.walkSampleStop();
+        a.newWalkSample = -1;
         a.cursorTurning = 0;
     }
 
     // The records of the boats and heroes.
+    // Inlined here: game::recordHideHero GOG 0x49c720 (the kHideHero record)
     void RecordHideHero(const HeroState& h) {
         map::PlayRecord r;
         r.kind = map::PlayRecord::kHideHero;
@@ -241,6 +311,7 @@ struct Step {
         r.garrison = 0;
         g.playRecords.push_back(r);
     }
+    // Inlined here: game::recordShowHero GOG 0x49cb20 (the kShowHero record)
     void RecordShowHero(const HeroState& h, uint32_t point, uint8_t reset) {
         map::PlayRecord r;
         r.kind = map::PlayRecord::kShowHero;
@@ -255,23 +326,21 @@ struct Step {
         g.playRecords.push_back(r);
     }
     void RecordBoat(map::PlayRecord::Kind kind, int32_t index, uint8_t occupied, int32_t hero, uint32_t point) {
-        const map::Boat& b = g.map.map.objects.boats[size_t(index)];
-        map::PlayRecord r;
-        r.kind = kind;
-        r.player = uint8_t(w.own->localPlayer);
-        r.boat.boat = index;
-        r.boat.occupied = occupied;
-        r.boat.previousOccupied = b.unknown24;
-        r.boat.occupyingHero = hero;
-        r.boat.previousHero = b.hero;
-        r.boat.location = point;
-        r.boat.previousLocation = MakePoint(int16_t(b.x), int16_t(b.y), int16_t(b.z));
-        g.playRecords.push_back(r);
+        adv::RecordBoat(g, w.own->localPlayer, kind, index, occupied, hero, point);
     }
 
-    // endMoveHero(hero, returnCell, isRemoteMove, origX, origY, standEnd, &foughtBattle).
+    // endMoveHero(hero, returnCell, isRemoteMove, origX, origY, standEnd, &foughtBattle), then its tail for a local
+    // human current player: setNoDialogMenus(1) (ADV-F44).
     map::MapCell* EndMove(HeroState& h, map::MapCell* returnCell, int32_t origX, int32_t origY, bool standEnd,
                           int32_t& fought, bool isRemoteMove = false) {
+        map::MapCell* r = EndMoveChecks(h, returnCell, origX, origY, standEnd, fought, isRemoteMove);
+        if (bad) return r;
+        // host: noDialogMenus - setNoDialogMenus GOG 0x4f81e0 (1)
+        if (IsLocalHuman(c.currentPlayer) && w.noDialogMenus) w.noDialogMenus(1);
+        return r;
+    }
+    map::MapCell* EndMoveChecks(HeroState& h, map::MapCell* returnCell, int32_t origX, int32_t origY, bool standEnd,
+                                int32_t& fought, bool isRemoteMove) {
         // advManager::updateRadar GOG 0x413790 (1, 1, 0, 0, 0): the host's screen.
         if (w.radarUpdated) w.radarUpdated();
         // A remote move (a network peer's, replayed) meets no adjacent monster and keeps its cell.
@@ -325,10 +394,11 @@ struct Step {
     map::MapCell* StopOnTrigger(HeroState& h, map::MapCell* dest, bool standEnd, int32_t& fought, int32_t cost,
                                 int32_t nextMin) {
         StopCursor();
-        if (a.completeDrawEnabled) a.radarOrigin = MakePoint(h.x - 9, h.y - 8, h.z);
+        if (a.completeDrawEnabled) a.radarOrigin = MakePoint(h.x - ui::Layout().viewCX, h.y - ui::Layout().viewCY, h.z);
         h.destX = h.destY = -1;
         // advManager::completeDraw GOG 0x40f3f0 (0) and updateScreen(0, 0): the host's screen.
         if (c.completeDraw) c.completeDraw();
+        if (g_stopObserver) g_stopObserver(h.id);
         h.movement -= cost;
         if (h.movement < nextMin) {
             h.movement = 0;
@@ -366,16 +436,21 @@ void TurnTo(HeroContextWorld& w, int32_t direction) {
     StopCursor(w, false);
 }
 
+AnimateMoveObserver g_animateMoveObserver = nullptr;
+StopObserver g_stopObserver = nullptr;
+
 void AnimateMove(HeroContextWorld& w, HeroState& h, int32_t direction, int32_t xInc, int32_t yInc,
                  const std::function<void(int32_t direction, int32_t dx, int32_t dy)>& frames) {
     AdvContext& a = *w.adv;
-    // m_scrollX, m_scrollY 0, startCursor's walk sequence (m_cursorSequence): the screen.
+    if (g_animateMoveObserver) g_animateMoveObserver(h.id, a.completeDrawEnabled, a.drawCursor);
+    // m_scrollX, m_scrollY 0: the screen.
     a.cursorDirection = direction;  // startCursor
+    a.cursorSequence = ui::advmap::StandSequence(direction) + ui::advmap::kWalkSequence;
     a.heroMoving = 1;
     h.x = int16_t(h.x + xInc);
     h.y = int16_t(h.y + yInc);
     if (a.completeDrawEnabled) {
-        a.radarOrigin = MakePoint(h.x - 9, h.y - 8, h.z);
+        a.radarOrigin = MakePoint(h.x - ui::Layout().viewCX, h.y - ui::Layout().viewCY, h.z);
         a.forceCompleteDraw = 1;
         // The frames (the view scrolled towards the hero's new cell at g_config.walkSpeed, completeDraw,
         // updateScreen, GameTime::delayTil): the host's screen.
@@ -384,12 +459,28 @@ void AnimateMove(HeroContextWorld& w, HeroState& h, int32_t direction, int32_t x
     a.heroMoving = 0;  // g_unnamed6968e8 := 0: not modelled (a screen flag)
 }
 
+void RecordBoat(map::NewMapGame& g, int32_t localPlayer, map::PlayRecord::Kind kind, int32_t index, uint8_t occupied,
+                int32_t hero, uint32_t point) {
+    const map::Boat& b = g.map.map.objects.boats[size_t(index)];
+    map::PlayRecord r;
+    r.kind = kind;
+    r.player = uint8_t(localPlayer);
+    r.boat.boat = index;
+    r.boat.occupied = occupied;
+    r.boat.previousOccupied = b.unknown24;
+    r.boat.occupyingHero = hero;
+    r.boat.previousHero = b.hero;
+    r.boat.location = point;
+    r.boat.previousLocation = MakePoint(int16_t(b.x), int16_t(b.y), int16_t(b.z));
+    g.playRecords.push_back(r);
+}
+
 int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& triggerPoint, int32_t& noMove,
                 bool computerMove, int32_t& foughtBattle, bool isRemoteMove, map::MapCell*& eventCell) {
     eventCell = nullptr;
-    // A network peer's move (isRemoteMove) with g_remoteOn: its boarding's restoreCell, the radar of the team and the
-    // early return of another player's hero are network play's (not modelled: refused).
-    if ((isRemoteMove && w.remoteOn) || direction < 0 || direction > 7) return kNotReproduced;
+    if (direction < 0 || direction > 7) return kNotReproduced;
+    // A network peer's move (isRemoteMove) with g_remoteOn (cursor.cpp:487-490, 530-532, 607-620).
+    const bool netRemote = w.remoteOn && isRemoteMove;
     HeroContextWorld& c = *w.context;
     map::NewMapGame& g = *c.game;
     AdvContext& a = *c.adv;
@@ -407,7 +498,7 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
     {
         const std::optional<bool> show = GetMoveShowIt(c, h, direction);
         if (!show) return kNotReproduced;
-        a.completeDrawEnabled = *show ? 1 : 0;
+        a.completeDrawEnabled = *show ? ShownAt(c, h.x, h.y, h.z, d.dx, d.dy) : 0;
         // Inlined here: CNetMsgHandler::isInPopup (m_netMsgHandler +0x38, its +4 byte; GOG 0x48072b).
         if (a.netHandlerInPopup) a.completeDrawEnabled = 0;
     }
@@ -432,28 +523,41 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
     if (a.cursorDirection != direction) TurnTo(c, direction);
     h.unk47 = uint8_t(direction);
     bool becameBoat = false;
+    bool enteredBoat = false;  // a network remote move boarded: doEventBoat at the early exit
     if ((h.flags & kBoatFlag) && dest->objectType == kAnchorPoint) {  // the boat stays behind
         std::vector<map::Boat>& boats = g.map.map.objects.boats;
         int32_t index = -1;
+        // Inlined here: game::getHeroBoat(id, 1) GOG 0x4ce900.
         for (size_t i = 0; i < boats.size() && index < 0; ++i)
             if (boats[i].active && boats[i].hero == h.id && boats[i].unknown24 == 1) index = int32_t(i);
-        if (index < 0) return kNotReproduced;  // getHeroBoat: NULL
+        // getHeroBoat: NULL. HD.SoD's dummy boat (mod::HeroBoatOrDummy) is not reproduced either: recordShowBoat
+        // stores the boat's index as its distance from the game's boats, a heap distance for the dummy.
+        if (index < 0) {
+            mod::HeroBoatOrDummy(nullptr, true);  // counted: the hook acted
+            return kNotReproduced;
+        }
+        if (netRemote) {  // the hero off its cell, out of the boat
+            if (RestoreCell(h, *c.sw) != 0) return kNotReproduced;
+            h.flags &= ~kBoatFlag;
+        }
         s.RecordHideHero(h);
+        // Inlined here: game::recordShowBoat GOG 0x49c900 (RecordBoat)
         s.RecordBoat(map::PlayRecord::kShowBoat, index, 0, boats[size_t(index)].hero, MakePoint(h.x, h.y, h.z));
         s.RecordShowHero(h, triggerPoint, 0);
         map::Boat& b = boats[size_t(index)];
         b.x = uint16_t(h.x);
         b.y = uint16_t(h.y);
         b.z = uint16_t(h.z);
-        if (!map::ObscureCell(b, kBoat, b.index, g.map.map.body)) return kNotReproduced;
+        if (!map::ObscureCell(b, kBoat, b.index, g.map.map.body, &g.towns)) return kNotReproduced;
         b.unknown24 = 0;
         b.unknown1b = h.unk47;
         a.drawCursor = 0;
         becameBoat = true;
         s.StopCursor();
+        // completeDraw(0), updateScreen(0, 0): the host's screen.
     }
-    // The route's arrow at the step cleared (*advManager::getRouteArrayPtr GOG 0x41b010 (next) = 0 with m_showRoute):
-    // the host's route (ui::advmap::RouteArrayPtr).
+    // The route's arrow at the step cleared (*getRouteArrayPtr(next) = 0 with m_showRoute): the host's route.
+    // host: routeStepped — advManager::getRouteArrayPtr GOG 0x41b010 (ui::advmap::RouteArrayPtr).
     if (a.routeShown && w.routeStepped) w.routeStepped(triggerPoint);
     if ((!s.Flying(h) || s.AtTarget(h, triggerPoint)) && (dest->flags & kEntrance)) {
         const std::optional<bool> valid = s.ValidMoveWithEvent(h, direction);
@@ -468,8 +572,19 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
                 s.RecordBoat(map::PlayRecord::kHideBoat, index, 1, h.id, 0);
                 s.RecordShowHero(h, triggerPoint, 1);
                 becameBoat = true;
-                s.StopCursor();
-                a.drawCursor = 0;  // fizzleCenter(0): the screen
+                if (netRemote) {
+                    if (RestoreCell(h, *c.sw) != 0) return kNotReproduced;
+                    enteredBoat = true;
+                } else {
+                    s.StopCursor();
+                    a.drawCursor = 0;
+                    // Inlined here: advManager::fizzleCenter GOG 0x4acbb0 (its sample; its screen: the hero fades
+                    // from the view).
+                    FizzleCenterSound(a.completeDrawEnabled != 0, int(FizzleSound::kKillFade), g.rng);
+                    // host: fizzleDraw - heroWindowManager::saveFizzleSourceX GOG 0x602cc0 (0xc0, 0xa0, 0xe0, 0xe0),
+                    // host: fizzleDraw - heroWindowManager::fizzleForwardX GOG 0x602dc0 (.., 0x41).
+                    if (a.completeDrawEnabled && c.fizzleDraw) c.fizzleDraw();
+                }
                 break;
             }
             case kHero:
@@ -478,7 +593,7 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
                     if (!other) return kNotReproduced;
                     if (!(other->flags & kBoatFlag)) return end(nullptr, origX, origY, standEnd, isRemoteMove);
                 }
-                if (!s.FlyingOver(h)) {
+                if (!s.FlyingOver(h, true)) {
                     if (s.bad) return kNotReproduced;
                     eventCell = s.StopOnTrigger(h, dest, standEnd, foughtBattle, *cost, *nextMin);
                     return s.bad ? kNotReproduced : 0;
@@ -516,7 +631,7 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
             default: {
                 const game::ObjectTypeTraits* tr = s.Traits(dest->objectType);
                 if (!tr) return kNotReproduced;
-                if (tr->cannotEnter && !s.FlyingOver(h)) {
+                if (mod::BlocksLanding(dest->objectType, tr->cannotEnter) && !s.FlyingOver(h, true)) {
                     if (s.bad) return kNotReproduced;
                     eventCell = s.StopOnTrigger(h, dest, standEnd, foughtBattle, *cost, *nextMin);
                     return s.bad ? kNotReproduced : 0;
@@ -532,6 +647,24 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
         if (!*valid) {
             if (computerMove) h.movement = 0;
             return end(nullptr, origX, origY, standEnd);
+        }
+        // CMCMoveHero (RS_MOVE_HERO 0x41a; packed 0x1b bytes, 0x1c on the wire: the hero id byte at +0x14, the
+        // direction +0x15, standEnd +0x16, the hero's point before the step +0x17). The original's byte +0x1b is
+        // uninitialised stack; ours sends 0 there (GF-NETSTUB-22).
+        // Inlined here: sendMapChange GOG 0x482390 (the host gates it: adventure control and g_remoteOn).
+        // host: sendMapChange — transmitRemoteData GOG 0x5545f0.
+        if (w.own->sendMapChange) {
+            constexpr int32_t kRsMoveHero = 0x41a, kMoveHeroSize = 0x1c;
+            constexpr size_t kMoveHeroAt = 0x14, kMoveDirAt = 0x15, kMoveStandEndAt = 0x16, kMovePointAt = 0x17;
+            std::vector<uint8_t> m(kMoveHeroSize, 0);
+            const int32_t header[5] = {-1, 0, kRsMoveHero, kMoveHeroSize, 0};
+            std::memcpy(m.data(), header, sizeof header);
+            m[kMoveHeroAt] = uint8_t(h.id);
+            m[kMoveDirAt] = uint8_t(direction);
+            m[kMoveStandEndAt] = uint8_t(standEnd);
+            const uint32_t at = MakePoint(h.x, h.y, h.z);
+            std::memcpy(m.data() + kMovePointAt, &at, sizeof at);
+            w.own->sendMapChange(m);
         }
     }
     // The remote move's hero off its cell again unless g_followPlayerMode [0x682a38] (GOG 0x481152..0x481166).
@@ -553,7 +686,29 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
         map::TownWorld tw = PlayTownWorld(g, *w.own);
         if (!map::SetVisibility(h.x + d.dx, h.y + d.dy, h.z, h.owner, *radius, isRemoteMove, tw)) return kNotReproduced;
     }
+    if (netRemote && w.radarUpdated) {
+        // getTeamMask(owner) & (1 << getLocalPlayerGamePos()): the mask's players share the owner's team byte (none for
+        // an owner outside 0..7); SHL takes the count mod 32. updateRadar(1, 1, 0, 0, 0) is the host's screen.
+        constexpr int32_t kShiftMask = 31;
+        constexpr size_t kHeaderTeams = 0x0d;  // mapInfo +0x0d: the players' team bytes
+        // Inlined here: game::getLocalPlayerGamePos GOG 0x4cea20 (the context's localGamePos)
+        const int32_t shift = c.localGamePos & kShiftMask;
+        const map::MapHeader& hd = g.map.header;
+        if (h.owner >= 0 && h.owner < map::kPlayerCount && shift < map::kPlayerCount &&
+            hd.U8(kHeaderTeams + size_t(h.owner)) == hd.U8(kHeaderTeams + size_t(shift)))
+            w.radarUpdated();
+    }
     a.forceCompleteDraw = 1;
+    // Another machine's player's step (not followed): the hero one cell on, no animation, no event.
+    if (netRemote && !w.followPlayerMode && !s.IsLocalHuman(c.currentPlayer)) {
+        h.x = int16_t(h.x + d.dx);
+        h.y = int16_t(h.y + d.dy);
+        // host: eventBoat — advManager::doEventBoat GOG 0x4a1010.
+        if (enteredBoat && (!w.eventBoat || w.eventBoat(h.id, dest) != 0)) return kNotReproduced;
+        if (DemobilizeCurrHero(c, false, true) != 0) return kNotReproduced;
+        eventCell = nullptr;
+        return 0;
+    }
     // The hero one cell on (it is off its cell while mobile), the view follows when drawn.
     AnimateMove(c, h, direction, d.dx, d.dy, w.animateMove);
     h.movement -= *cost;
@@ -569,17 +724,36 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
                    (!localHuman && (dest->setup & kEventForComputer) && (players & c.sw->playerBit));
     }
     if (!computerMove && hasEvent) standEnd = true;
-    if (standEnd) a.cursorFrameCount = 0;  // stopCursor(standEnd)
+    if (standEnd) s.StopCursor();  // stopCursor(standEnd)
     a.cursorTurning = 0;
+    // A computer's shown step that ends: completeDraw(0) and updateScreen(0, 0) (the hero in its stand frame) - the
+    // host's screen.
+    if (computerMove && standEnd && a.completeDrawEnabled && c.completeDraw) c.completeDraw();
     {
         const map::MapCell* centre =
-            s.Cell(PointX(a.radarOrigin) + kViewCentreX, PointY(a.radarOrigin) + kViewCentreY, PointZ(a.radarOrigin));
+            s.Cell(PointX(a.radarOrigin) + ui::Layout().viewCX, PointY(a.radarOrigin) + ui::Layout().viewCY, PointZ(a.radarOrigin));
         if (!centre) return kNotReproduced;
         const int32_t ground = int8_t(centre->terrain);
-        if (ground != a.lastTerrain) a.lastTerrain = ground;  // the ambient music and the walk sample: the screen
+        if (ground != a.lastTerrain) {
+            a.lastTerrain = ground;
+            // soundManager::switchAmbientMusic GOG 0x59a1e0 (the host's).
+            if (c.terrainMusic) c.terrainMusic(ground);
+            // The step sample of the hero's ground (cursorSamples[10] flying), memLooping 0: kept for drawCursor's
+            // frame 0 while the cursor is between frames, else at once (stopSample(g_walkSample), memorySample).
+            const map::MapCell* at = s.Cell(h.x, h.y, h.z);
+            if (!at) return kNotReproduced;
+            constexpr int32_t kFlyingSet = 10;
+            const int32_t set = s.Flying(h) ? kFlyingSet : int32_t(int8_t(at->terrain));
+            if (a.cursorFrameCount) {
+                a.newWalkSample = set;
+            } else {
+                a.newWalkSample = -1;
+                if (c.walkSampleStart) c.walkSampleStart(set, true);
+            }
+        }
     }
     if (w.environmentOrigin)  // setEnvironmentOrigin(getMapCenter(), 0)
-        w.environmentOrigin(MakePoint(PointX(a.radarOrigin) + kViewCentreX, PointY(a.radarOrigin) + kViewCentreY,
+        w.environmentOrigin(MakePoint(PointX(a.radarOrigin) + ui::Layout().viewCX, PointY(a.radarOrigin) + ui::Layout().viewCY,
                                      PointZ(a.radarOrigin)), 0);
     map::MapCell* returnCell = nullptr;
     map::MapCell* cell = s.Cell(triggerPoint);
@@ -588,9 +762,10 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
         const game::ObjectTypeTraits* tr = s.Traits(cell->objectType);
         if (!tr) return kNotReproduced;
         if ((!s.Flying(h) || s.AtTarget(h, triggerPoint)) &&
-            (!tr->cannotEnter || !s.FlyingOver(h) || cell->objectType == kBoat))
+            (!mod::BlocksLanding(cell->objectType, tr->cannotEnter) || !s.FlyingOver(h) || cell->objectType == kBoat))
             returnCell = cell;
         if (s.bad) return kNotReproduced;
+        // Inlined here: playerData::isHuman GOG 0x4bada0 (the garrison and border gate tests).
         const bool human = g.players[size_t(c.currentPlayer)].human != 0;
         using T = ObjectType;
         switch (content::FromRaw<T>(cell->objectType)) {
@@ -601,7 +776,8 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
             const int32_t owner = int8_t(g.map.map.objects.garrisons[size_t(gi)].owner);
             const int32_t local = w.own->localPlayer;
             const map::MapHeader& hd = g.map.header;
-            if (local >= 0 && owner >= 0 && local < map::kPlayerCount && owner < map::kPlayerCount &&
+            // header +0x0d + owner unchecked (GOG 0x481544): an owner of 8..127 reads mapInfo past the 8 teams (DI-Q8-6).
+            if (local >= 0 && owner >= 0 && local < map::kPlayerCount &&
                 hd.U8(0x0d + size_t(local)) == hd.U8(0x0d + size_t(owner)))
                 returnCell = nullptr;
             break;
@@ -624,6 +800,7 @@ int AdvMoveHero(AdvStepWorld& w, int32_t direction, bool standEnd, uint32_t& tri
     if (hasEvent) {
         a.heroMoveTriggeredEvent = 1;
         s.StopCursor();
+        // host: mapEvent — advManager::handleMapEvent GOG 0x4a0ed0.
         if (!w.mapEvent || w.mapEvent(h.id, dest, triggerPoint, !computerMove) != 0) return kNotReproduced;
     }
     return 0;

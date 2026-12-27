@@ -62,6 +62,12 @@ void TextFile::Parse(const uint8_t* data, size_t size) {
     }
 }
 
+void TextFile::SetLine(size_t i, const char* text) {
+    const size_t at = buffer_.size();
+    buffer_.insert(buffer_.end(), text, text + std::strlen(text) + 1);
+    lines_[i] = at;
+}
+
 // TSpreadsheetResource::TSpreadsheetResource GOG 0x5bbe70 (RUS 0x5bc2d0).
 void TextTable::Parse(const uint8_t* data, size_t size) {
     buffer_.assign(size + kPad, 0);

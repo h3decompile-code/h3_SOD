@@ -1,8 +1,11 @@
+#include "h3/mod/hdplus.h"
 #include "h3/ui/widgets.h"
 
 #include <algorithm>
 #include <cstring>
 
+#include "h3/mod/options.h"
+#include "h3/ui/hd_spell_scroll.h"
 #include "h3/ui/sprite.h"
 
 namespace h3::ui {
@@ -14,7 +17,7 @@ constexpr int kSeqPreWalk = 20, kSeqPostWalk = 21;
 }  // namespace
 
 void SetPlayerPaletteColors(res::Palette16& pal, const res::Palette16& players, int player) {
-    std::memcpy(pal.data() + 224, players.data() + player * 32, 32 * sizeof(uint16_t));
+    pal.Set(224, players, size_t(player) * 32, 32);
 }
 
 void SetPlayerPaletteColors(res::Palette888& pal, const res::Palette888& players, int player) {
@@ -103,8 +106,10 @@ int ColoredBorderFrame::Main(Message& msg) {
 
 // ---- BitmapBorder ----
 
+// bitmapBorder::bitmapBorder GOG 0x4502d0
 BitmapBorder::BitmapBorder(Ui& u, int x0, int y0, int w, int h, int id0, const char* img, int style0)
     : Border(u, x0, y0, w, h, id0, style0) {
+    // Inlined here: widget::initialize GOG 0x5fe480 (Widget's constructor and member initializers set the same fields)
     image = img ? ui.GetBitmap816(img) : nullptr;
 }
 
@@ -155,22 +160,16 @@ int BitmapBorder::Main(Message& msg) {
 
 // ---- BitmapBorder16 ----
 
+// bitmapBorder16::bitmapBorder16 GOG 0x450690
 BitmapBorder16::BitmapBorder16(Ui& u, int x0, int y0, int w, int h, int id0, const char* img, int style0)
     : Border(u, x0, y0, w, h, id0, style0) {
+    // Inlined here: widget::initialize GOG 0x5fe480 (Widget's constructor and member initializers set the same fields)
     image = img ? ui.GetBitmap16(img) : nullptr;
 }
 
 BitmapBorder16::~BitmapBorder16() {
     if (image) ui.Dispose(image);
 }
-
-namespace {
-void DrawPcx16(res::Pcx16Resource& p, int w, int h, Bitmap16& dst, int dx, int dy) {
-    Bitmap16 src;
-    src.Reference(p.width, p.height, p.width * 2, p.pixels.empty() ? nullptr : p.pixels.data());
-    src.Draw(0, 0, w, h, dst, dx, dy, false);
-}
-}  // namespace
 
 void BitmapBorder16::Draw() const {
     if (image) DrawPcx16(*image, width, height, ui.Screen(), ScreenX(), ScreenY());
@@ -188,6 +187,7 @@ void BitmapBorder16::SetImage(const char* name) {
     image = ui.GetBitmap16(name);
 }
 
+// bitmapBorder16::main GOG 0x450860
 int BitmapBorder16::Main(Message& msg) {
     if (sleepCount > 0) return 0;
     if (!(status & kStActive)) {
@@ -197,7 +197,7 @@ int BitmapBorder16::Main(Message& msg) {
     if (msg.id == kMsgWidget && msg.codeY == id) {
         switch (msg.codeX) {
         case kCmdSetPalette: return 1;
-        case kCmdSetImage: SetImage(msg.text); return 1;
+        case kCmdSetImage: SetImage(msg.text); return 1;  // Inlined here: ResourceManager::GetBitmap16 GOG 0x55afd0 (SetImage's)
         }
     }
     return Border::Main(msg);
@@ -205,6 +205,7 @@ int BitmapBorder16::Main(Message& msg) {
 
 // ---- TextWidget ----
 
+// textWidget::textWidget GOG 0x5bc280
 TextWidget::TextWidget(Ui& u, int x0, int y0, int w, int h, const char* t, const char* fontName, int c, int id0,
                        uint32_t j, int back, int /*style*/)
     : Widget(u, x0, y0, w, h, id0, 8), color(c), backColor(back), justify(j) {
@@ -216,7 +217,37 @@ TextWidget::~TextWidget() {
     if (font) ui.Dispose(font);
 }
 
+namespace {
+// HD_SOD 0x01075f50: the width of the characters from..to (both counted), the braces 0.
+int WidthOf(const res::Font& font, const std::string& text, size_t from, size_t to) {
+    std::string part;
+    for (size_t i = from; i <= to && i < text.size(); ++i)
+        if (text[i] != '{' && text[i] != '}') part += text[i];
+    return font.StringWidth(part.c_str());
+}
+}  // namespace
+
+// HD+'s HiHook on this function (0x5bc860, HD_SOD 0x01076000): a press on the first web address of a shown text, up to
+// the next space, opens it. The place is reckoned as if the text stood in one line from the widget's left edge.
+bool TextWidget::HdOpensAddress(const Message& msg) const {
+    if (!(status & kStDrawn) || msg.id != kMsgLeftDown || !font) return false;
+    const int left = msg.mouseX - parent->x - x, top = msg.mouseY - parent->y - y;
+    if (left < 0 || left >= uint16_t(width) || top < 0 || top >= uint16_t(height)) return false;
+    constexpr size_t kLongest = 0x800;  // HD's copy; a longer text ends its C runtime (not reproduced: no address)
+    if (text.size() >= kLongest) return false;
+    size_t from = text.find("http://");
+    if (from == std::string::npos) from = text.find("https://");
+    if (from == std::string::npos) return false;
+    const size_t end = std::min(text.find(' ', from), text.size());
+    const int before = WidthOf(*font, text, 0, from);
+    if (left < before || left > before + WidthOf(*font, text, from, end)) return false;
+    ui.host->ClickSound();
+    ui.host->OpenWebAddress(text.substr(from, end - from));
+    return true;
+}
+
 int TextWidget::Main(Message& msg) {
+    if (mod::Current().hd.plus && HdOpensAddress(msg)) return kConsume;
     if (sleepCount > 0) return 0;
     if (!(status & kStActive)) {
         if (msg.id == kMsgWidget) return Widget::Main(msg);
@@ -279,7 +310,7 @@ int TextWidget::Main(Message& msg) {
 
 void TextWidget::DrawText(const char* s, int dx, int dy, int w, int h, int c, uint32_t j, int cursor) const {
     Bitmap16& screen = ui.Screen();
-    res::TextSurface surface{reinterpret_cast<uint8_t*>(screen.Map(0, 0)), screen.Pitch()};
+    const res::TextSurface surface = screen.Text();
     bool hung = false, notReproduced = false;
     font->DrawBoundedString(s, surface, dx, dy, w, h, c, j, cursor, &hung, &notReproduced);
     if (hung || notReproduced) ++ui.textNotReproduced;
@@ -292,6 +323,7 @@ void TextWidget::Draw() const {
     DrawText(text.c_str(), dx, dy, width, height, (status & kStDimmed) ? color + 2 : color, justify, -1);
 }
 
+// bitmapBackedTextWidget::bitmapBackedTextWidget GOG 0x5bc760
 BitmapBackedTextWidget::BitmapBackedTextWidget(Ui& u, int x0, int y0, int w, int h, const char* t, const char* fontName,
                                                const char* back, int c, int id0, uint32_t j, int style0)
     : TextWidget(u, x0, y0, w, h, t, fontName, c, id0, j, 0, style0) {
@@ -308,11 +340,13 @@ void BitmapBackedTextWidget::Draw() const {
 
 // ---- IconWidget ----
 
+// iconWidget::iconWidget GOG 0x4ea720
 IconWidget::IconWidget(Ui& u, int x0, int y0, int w, int h, int id0, const char* image, int f, int sequence, bool flip,
                        uint32_t back, int style0)
     : Widget(u, x0, y0, w, h, id0, style0), frame(f), seqId(sequence), flipped(flip),
       backColor(static_cast<uint16_t>(back)) {
-    sprite = image ? ui.GetSprite(image) : nullptr;
+    if (image && std::strcmp(image, kHdSpellScrollArt) == 0) hdSprite = HdSpellScrollArt(ui);
+    sprite = image && !hdSprite ? ui.GetSprite(image) : nullptr;
 }
 
 IconWidget::~IconWidget() {
@@ -383,7 +417,7 @@ int IconWidget::Main(Message& msg) {
 }
 
 void IconWidget::DrawAt(int dx, int dy) const {
-    const res::Def& s = *sprite;
+    const res::Def& s = *Shown();
     const res::BlendMasks& m = ui.blend;
     Bitmap16& screen = ui.Screen();
     const int sw = static_cast<int>(s.width), sh = static_cast<int>(s.height);
@@ -400,7 +434,7 @@ void IconWidget::DrawAt(int dx, int dy) const {
 }
 
 void IconWidget::Draw() const {
-    if (!sprite) {  // the original faults here (Ui::faultedDraws)
+    if (!Shown()) {  // the original faults here (Ui::faultedDraws)
         ++ui.faultedDraws;
         return;
     }
@@ -410,8 +444,8 @@ void IconWidget::Draw() const {
         DrawAt(dx, dy);
         break;
     case kCentered:
-        if (static_cast<int>(sprite->width) < width) dx += (width - static_cast<int>(sprite->width)) / 2;
-        if (static_cast<int>(sprite->height) + 2 < height) dy += height - static_cast<int>(sprite->height) - 2;
+        if (static_cast<int>(Shown()->width) < width) dx += (width - static_cast<int>(Shown()->width)) / 2;
+        if (static_cast<int>(Shown()->height) + 2 < height) dy += height - static_cast<int>(Shown()->height) - 2;
         DrawAt(dx, dy);
         break;
     case kCreature: {
@@ -439,21 +473,25 @@ void IconWidget::Draw() const {
 }
 
 // iconWidget::setIconFrame GOG 0x4eaff0: f % the sequence's frame count. A sequence the DEF lacks has 0 frames: the
-// original divides by zero there (a crash, also through iconWidget::main and the random-frame walks); ours keeps the
-// frame instead of faulting.
+// original divides by zero there (`xor ecx,ecx; idiv ecx`, also through iconWidget::main and the random-frame walks);
+// ours keeps the frame and counts the fault (Ui::faultedDraws, BT-Q8-5).
 void IconWidget::SetIconFrame(int f) {
-    if (!sprite) {  // the NULL sprite's frame count: the original faults (Ui::faultedDraws)
+    if (!Shown()) {  // the NULL sprite's frame count: the original faults (Ui::faultedDraws)
         ++ui.faultedDraws;
         return;
     }
-    const int frames = SpriteFrames(*sprite, seqId);
-    if (frames == 0) return;
+    const int frames = SpriteFrames(*Shown(), seqId);
+    if (frames == 0) {
+        ++ui.faultedDraws;
+        return;
+    }
     frame = f % frames;
 }
 
 void IconWidget::SetSprite(const char* name) {
     if (sprite) ui.Dispose(sprite);
-    sprite = ui.GetSprite(name);
+    hdSprite = name && std::strcmp(name, kHdSpellScrollArt) == 0 ? HdSpellScrollArt(ui) : nullptr;
+    sprite = hdSprite ? nullptr : ui.GetSprite(name);
 }
 
 void IconWidget::SetPalette(const char* name) {
@@ -487,7 +525,7 @@ void IconWidget::NextRandomFrame(Random& rng) {
         static const int kList[11][2] = {{0, 65}, {2, 15}, {4, 5}, {1, 5}, {3, 4}, {11, 1},
                                          {12, 1}, {13, 1}, {14, 1}, {15, 1}, {16, 1}};
         do {
-            const int roll = rng.Range(1, 100);
+            const int roll = mod::ShownStream(rng).Range(1, 100);
             int cumulative = 0;
             unsigned pick = 0;
             for (; pick < 11; ++pick) {
@@ -518,7 +556,7 @@ void IconWidget::NextRandomSiegeEngineFrame(Random& rng) {
     static const int kList[4][2] = {{2, 94}, {14, 2}, {15, 2}, {16, 2}};
     int chosen;
     do {
-        const int roll = rng.Range(1, 100);
+        const int roll = mod::ShownStream(rng).Range(1, 100);
         int cumulative = 0;
         unsigned pick = 0;
         for (; pick < 4; ++pick) {
@@ -532,6 +570,7 @@ void IconWidget::NextRandomSiegeEngineFrame(Random& rng) {
 
 // ---- Button ----
 
+// button::button GOG 0x455ef0
 Button::Button(Ui& u, int x0, int y0, int w, int h, int id0, const char* image, int normal, int selected, bool end,
                int hotkey, int style0)
     : Widget(u, x0, y0, w, h, id0, style0), normalFrame(normal), selectedFrame(selected), endDialog(end ? 1 : 0) {
@@ -548,13 +587,16 @@ void Button::SetPalette(const char* name) {
     }
 }
 
+// button::setPlayerPaletteColors GOG 0x4569e0.
 void Button::SetPlayerColors(int player) {
+    // Inlined here: CSprite::GetPalette GOG 0x47bcc0 (icon->pal16)
     SetPlayerPaletteColors(icon->pal16, *ui.playerPalette, player);
     SetPlayerPaletteColors(icon->pal888, *ui.playerPalette24, player);
 }
 
 int Button::Main(Message& msg) {
     if (style == kStyleAutoRepeat && (status & kStSelected)) {
+        // host: Time - GameTime::get GOG 0x4f82e0 (ElapsedSince reads the clock through ui.Time)
         if (ui.ElapsedSince(ui.timers[kButtonRepeatTimer]) > 0) return Deselect(msg);
     }
     if (sleepCount > 0) return 0;
@@ -685,9 +727,11 @@ void Button::Draw() const {
                         ui.Screen(), ScreenX(), ScreenY(), false);
 }
 
+// textButton::textButton GOG 0x456a50
 TextButton::TextButton(Ui& u, int x0, int y0, int w, int h, int id0, const char* image, const char* t,
                        const char* fontName, int normal, int selected, bool end, int hotkey, int style0, int c)
     : Button(u, x0, y0, w, h, id0, image, normal, selected, end, hotkey, style0), textColor(c) {
+    // Inlined here: widget::initialize GOG 0x5fe480 (Widget's constructor and member initializers set the same fields)
     text = t ? t : "";
     font = ui.GetFont(fontName);
 }
@@ -702,7 +746,7 @@ void TextButton::Draw() const {
     const int dy = (status & kStSelected) ? y + parent->y : y + parent->y - 1;
     const int dx = (status & kStSelected) ? x + parent->x + 1 : x + parent->x;
     Bitmap16& screen = ui.Screen();
-    res::TextSurface surface{reinterpret_cast<uint8_t*>(screen.Map(0, 0)), screen.Pitch()};
+    const res::TextSurface surface = screen.Text();
     font->DrawBoundedString(text.c_str(), surface, dx, dy, width, height, c, 5, -1);
 }
 
@@ -717,6 +761,7 @@ int FuncButton::Main(Message& msg) {
 
 // ---- Slider ----
 
+// slider::slider GOG 0x5960d0
 Slider::Slider(Ui& u, int x0, int y0, int w, int h, int id0, int num, Function func, Graphics graphics, int page,
                bool hotKey)
     : Widget(u, x0, y0, w, h, id0, 1), pageSize(page) {
@@ -734,6 +779,7 @@ Slider::~Slider() {
     ui.Dispose(sprite);
 }
 
+// slider::initialize GOG 0x596050
 void Slider::InitGraphics(const char* name) {
     if (width > height) {
         length = width;
@@ -773,15 +819,40 @@ void Slider::Changed() {
     }
 }
 
+namespace {
+// A vertical slider's track. Its picture is 600 high, enough for the original's screen; a longer track (a long message
+// on a larger screen) repeats it.
+void DrawTrack(const res::Pcx8& p, int sx, int width, int length, Bitmap16& screen, int x, int y) {
+    int done = 0;
+    do {
+        DrawPcx8(p, sx, 0, width, length - done, screen, x, y + done, false);
+        done += int(p.height);
+    } while (p.height > 0 && done < length);
+}
+}  // namespace
+
 void Slider::KeyAccel(int f1, int f2, int f3, int f4, int key) {
+    // host: Time - GameTime::get GOG 0x4f82e0 (the repeat timer below)
     status |= kStSelected;
     Bitmap16& screen = ui.Screen();
     const int sw = static_cast<int>(sprite->width), sh = static_cast<int>(sprite->height);
     SpriteDrawInterface(*sprite, ui.blend, f1, 0, 0, sw, sh, screen, ScreenX(), ScreenY(), false);
+    // SoD_SP (the HiHooks 0x596520 .. 0x596655): a horizontal slider's end button, track and knob lie along it; the
+    // original draws them down from the first button, as a vertical one's.
+    const bool along = mod::SodSpLoaded() && uint16_t(height) < uint16_t(width);
     const int endY = parent->y + y - knobStart + length;
-    SpriteDrawInterface(*sprite, ui.blend, f2, 0, 0, sw, sh, screen, ScreenX(), endY, false);
-    DrawPcx8(bitmap->pcx, f3, 0, width, length - knobStart * 2, screen, ScreenX(), ScreenY() + knobStart, false);
-    SpriteDrawInterface(*sprite, ui.blend, f4, 0, 0, sw, sh, screen, ScreenX(), ScreenY() + knobPos, false);
+    if (along)
+        SpriteDrawInterface(*sprite, ui.blend, f2, 0, 0, sw, sh, screen, ScreenX() - knobStart + length, ScreenY(), false);
+    else
+        SpriteDrawInterface(*sprite, ui.blend, f2, 0, 0, sw, sh, screen, ScreenX(), endY, false);
+    if (along)
+        DrawPcx8(bitmap->pcx, f3, 0, length - knobStart * 2, uint16_t(height), screen, ScreenX() + knobStart, ScreenY(), false);
+    else if (height >= width)
+        DrawTrack(bitmap->pcx, f3, width, length - knobStart * 2, screen, ScreenX(), ScreenY() + knobStart);
+    else
+        DrawPcx8(bitmap->pcx, f3, 0, width, length - knobStart * 2, screen, ScreenX(), ScreenY() + knobStart, false);
+    SpriteDrawInterface(*sprite, ui.blend, f4, 0, 0, sw, sh, screen, ScreenX() + (along ? knobPos : 0),
+                        ScreenY() + (along ? 0 : knobPos), false);
     ui.wm->UpdateScreen(ScreenX(), ScreenY(), width, height);
     ui.timers[kButtonRepeatTimer] = ui.Time() + 60;
     Changed();
@@ -807,7 +878,27 @@ void Slider::KeyAccel(int f1, int f2, int f3, int f4, int key) {
     Changed();
 }
 
+void Slider::Wheel(const Message& msg) {
+    const bool lying = height < width;
+    const uint32_t first = uint32_t(lying ? ScreenX() : ScreenY()), size = uint32_t(uint16_t(lying ? width : height));
+    const uint32_t at = uint32_t(lying ? msg.mouseX : msg.mouseY);
+    if (at < first || at > first + size) return;
+    const uint32_t last = uint32_t(numStates) - 1;  // no states: no limit, as HD computes it
+    currentState = int(std::min(uint32_t(std::max(currentState - msg.codeX, 0)), last));
+    if (oldState == currentState) return;
+    oldState = currentState;
+    knobPos = (last ? int(uint32_t(currentState * knobRange) / last) : 0) + knobStart;  // HD divides by the 0 of one state
+    Draw();
+    OnValueChanged();
+    if (function) function(currentState, parent);
+}
+
 int Slider::Main(Message& msg) {
+    if (msg.id == kMsgHdWheel) {
+        if (mod::Current().hd.sliderWheel && (status & kStDrawn) && !(status & kStDimmed)) Wheel(msg);
+        return 0;
+    }
+    // host: Time - GameTime::get GOG 0x4f82e0 (ElapsedSince reads the clock through ui.Time)
     if (style == kStyleAutoRepeat && (status & kStSelected)) {
         if (ui.ElapsedSince(ui.timers[kButtonRepeatTimer]) > 0) return Deselect(msg);
     }
@@ -988,7 +1079,7 @@ void Slider::Draw() const {
         SpriteDrawInterface(*sprite, ui.blend, first ? 1 : 0, 0, 0, sw, sh, screen, sx0, sy0, false);
         const bool last = (status & kStSelected) && clickY - y > length - knobStart;
         SpriteDrawInterface(*sprite, ui.blend, last ? 3 : 2, 0, 0, sw, sh, screen, sx0, sy0 + length - knobStart, false);
-        DrawPcx8(bitmap->pcx, 0, 0, width, length - knobStart * 2, screen, sx0, sy0 + knobStart, false);
+        DrawTrack(bitmap->pcx, 0, width, length - knobStart * 2, screen, sx0, sy0 + knobStart);
         SpriteDrawInterface(*sprite, ui.blend, 4, 0, 0, sw, sh, screen, sx0, sy0 + knobPos, false);
     }
 }
@@ -1071,6 +1162,7 @@ void TextEntry::SetFocus(bool state) {
     }
 }
 
+// textEntryWidget::getCharPressed GOG 0x5baba0
 char TextEntry::CharPressed(const Message& msg) const {
     char pressed = 0;
     if (msg.codeX >= 0x100) {
@@ -1088,7 +1180,8 @@ char TextEntry::CharPressed(const Message& msg) const {
         }
     } else {
         pressed = static_cast<char>(msg.codeX);
-        if (pressed == '{' || pressed == '}') pressed = 0;
+        // HD's H3.TextColor: 0x5bafb7 (JMP over the test), a colour tag can be typed.
+        if (!mod::Current().hd.textColors && (pressed == '{' || pressed == '}')) pressed = 0;
     }
     return pressed;
 }
@@ -1161,7 +1254,173 @@ int TextEntry::OnKeyPress(Message& msg) {
     return kForward;
 }
 
+// ---- HD.UI.Ext.TextEditBox bit 2: HiHook 0x5bb500, HD_SOD 0x01021bd0 ----
+
+namespace {
+constexpr int kHdClipLimit = 0x22f;    // the characters HD takes of the clipboard's text
+constexpr size_t kHdPasteLimit = 0x600;  // HD's buffer for the pasted text
+// A character of the text; past its end HD reads what the string's memory holds, here nothing.
+char CharAt(const std::string& s, int i) { return i >= 0 && size_t(i) < s.size() ? s[size_t(i)] : '\0'; }
+}  // namespace
+
+void TextEntry::HdRedraw() {
+    Draw();
+    ui.wm->UpdateScreen(ScreenX(), ScreenY(), width, height);
+}
+
+// Ctrl+V, Shift+Ins: the clipboard's text up to its first line break or brace, at the caret; the whole of it or, when
+// the text would grow past the box's length, nothing.
+void TextEntry::HdPaste() {
+    std::string clip;
+    if (!ui.host->ReadClipboard(clip, kHdClipLimit)) return;
+    clip.resize(std::min(clip.size(), size_t(kHdClipLimit)));
+    clip = clip.substr(0, clip.find_first_of(std::string("\r\n{}\0", 5)));
+    const size_t size = text.size();
+    const size_t caret = std::min(size_t(cursorIndex), size + 1);
+    // HD's count for a text already longer than the box wraps around and its handler faults: here nothing is pasted.
+    if (clip.size() + size > maxLength || clip.size() + size > kHdPasteLimit) clip.clear();
+    const std::string pasted = text.substr(0, std::min(caret, size)) + clip + (caret < size ? text.substr(caret) : "");
+    SetText(pasted.c_str());
+    cursorIndex = static_cast<uint16_t>(std::min(clip.size() + caret, text.size() + 1));
+    // A key without a character: the owner takes the change as a typed key's.
+    Message key;
+    key.id = kMsgKeyDown;
+    key.codeX = kKeyKp8;
+    ui.input->Post(key);
+    HdRedraw();
+    if (ui.clickSample) ui.host->ClickSound();
+}
+
+// Ctrl+C, Ctrl+Ins: the whole text (HD has no selection).
+void TextEntry::HdCopy() {
+    if (ui.host->WriteClipboard(text) && ui.clickSample) ui.host->ClickSound();
+}
+
+// Ctrl+Backspace: from the caret back to the word's start (with the spaces behind it).
+void TextEntry::HdDeleteWord() {
+    const std::string tail = cursorIndex < text.size() ? text.substr(cursorIndex) : "";
+    int i = std::max(cursorIndex - 1, 0);
+    bool spaces = CharAt(text, i) == ' ';
+    for (;;) {
+        if (i == 0) {
+            SetText(tail.c_str());
+            cursorIndex = 0;
+            return;
+        }
+        --i;
+        if (CharAt(text, i) != ' ')
+            spaces = false;
+        else if (!spaces)
+            break;
+    }
+    const std::string kept = size_t(i + 1) < text.size() ? text.substr(0, size_t(i + 1)) + tail : text;
+    SetText(kept.c_str());
+    cursorIndex = static_cast<uint16_t>(i + 1);
+}
+
+// Ctrl+Left: the caret to the start of the word before it.
+void TextEntry::HdWordLeft() {
+    int i = std::max(cursorIndex - 1, 0);
+    bool spaces = CharAt(text, i) == ' ';
+    while (i != 0) {
+        --i;
+        if (CharAt(text, i) != ' ') {
+            spaces = false;
+        } else if (!spaces) {
+            cursorIndex = static_cast<uint16_t>(i + 1);
+            return;
+        }
+    }
+    cursorIndex = 0;
+}
+
+// Ctrl+Right: the caret to the start of the next word, or the text's end.
+void TextEntry::HdWordRight() {
+    const int size = static_cast<int>(text.size());
+    int i = std::max(cursorIndex - 1, 0);
+    bool spaces = CharAt(text, i) == ' ';
+    while (i < size) {
+        ++i;
+        if (CharAt(text, i) != ' ') {
+            spaces = false;
+        } else if (!spaces && CharAt(text, i + 1) != ' ') {
+            cursorIndex = static_cast<uint16_t>(i + 1);
+            return;
+        }
+    }
+    cursorIndex = static_cast<uint16_t>(size);
+}
+
+// A click in the box: the caret before the character under the pointer, or at the text's end. The widths are taken
+// from the text's start and the box's left (a scrolled box shows a later part: HD does not count that).
+void TextEntry::HdCaretAt(int mouseX) {
+    const int local = mouseX - parent->x;
+    const int left = static_cast<uint16_t>(boxX);
+    size_t caret = 0;
+    for (; caret < text.size(); ++caret) {
+        const int before = left + font->LineWidth(text.substr(0, caret).c_str());
+        const int after = left + font->LineWidth(text.substr(0, caret + 1).c_str());
+        if (before <= local && local < after) break;
+    }
+    cursorIndex = static_cast<uint16_t>(caret);
+    SetupDisplayString(text, cursorIndex);
+    HdRedraw();
+}
+
+bool TextEntry::HdMain(Message& msg, int& result) {
+    constexpr int kKeyC = 0x2e, kKeyV = 0x2f;  // scan codes
+    const bool usable = !(status & kStDisabled) && (status & kStDrawn) && !(status & kStDimmed) && hasFocus;
+    if (usable && msg.id == kMsgKeyDown) {
+        const bool control = (msg.qualifier & kModControl) != 0, shift = (msg.qualifier & kModShift) != 0;
+        bool taken = true;
+        if ((control && msg.codeX == kKeyV) || (shift && msg.codeX == kKeyKp0)) {
+            HdPaste();
+        } else if (control && (msg.codeX == kKeyC || msg.codeX == kKeyKp0)) {
+            HdCopy();
+        } else if (control && msg.codeX == kKeyBackspace) {
+            HdDeleteWord();
+            HdRedraw();
+        } else if (control && msg.codeX == kKeyKp4) {
+            HdWordLeft();
+            HdRedraw();
+        } else if (control && msg.codeX == kKeyKp6) {
+            HdWordRight();
+            HdRedraw();
+        } else {
+            taken = false;
+        }
+        if (taken) return result = kConsume, true;
+    }
+    if (usable && msg.id == kMsgLeftDown) {
+        // Unsigned compares and sizes, as HD's.
+        const uint32_t left = uint32_t(parent->x + x), top = uint32_t(parent->y + y);
+        const uint32_t mx = uint32_t(msg.mouseX), my = uint32_t(msg.mouseY);
+        if (left <= mx && mx < left + uint16_t(width) && top <= my && my < top + uint16_t(height)) HdCaretAt(msg.mouseX);
+    }
+    // A disabled box takes the keys without the original seeing them.
+    if ((status & kStDisabled) && msg.id == kMsgKeyDown) return result = kConsume, true;
+    return false;
+}
+
+void HdNumpadDigit(Message& msg, UiHost& host) {
+    constexpr int kFirstKey = 0x47;  // the pad's 7: the scan codes 0x47..0x53
+    struct PadKey {
+        int digit, virtualKey;  // the scan code of the digit's (or sign's) key, the pad's VK_NUMPAD0.. / VK_SUBTRACT / VK_DECIMAL
+    };
+    static constexpr PadKey kPad[] = {{0x08, 0x67}, {0x09, 0x68}, {0x0a, 0x69}, {0x0c, 0x6d}, {0x05, 0x64}, {0x06, 0x65}, {0x07, 0x66},
+                                      {-1, -1},     {0x02, 0x61}, {0x03, 0x62}, {0x04, 0x63}, {0x0b, 0x60}, {0x34, 0x6e}};
+    if (msg.id != kMsgKeyDown && msg.id != kMsgKeyUp) return;
+    const int i = msg.codeX - kFirstKey;
+    if (i < 0 || i >= int(std::size(kPad)) || kPad[i].digit < 0) return;
+    if (host.VirtualKeyHeld(kPad[i].virtualKey) == (msg.id == kMsgKeyDown)) msg.codeX = kPad[i].digit;
+}
+
 int TextEntry::Main(Message& msg) {
+    if (mod::Current().hd.plus) HdNumpadDigit(msg, *ui.host);
+    if (mod::Current().hd.textEditBox) {
+        int result = 0;
+        if (HdMain(msg, result)) return result;
+    }
     if (sleepCount > 0) return 0;
     const bool disabled = (status & kStDisabled) != 0;
     switch (msg.id) {
@@ -1240,7 +1499,9 @@ void TextEntry::Draw() const {
     if (!(status & kStDrawn)) return;
     Bitmap16& screen = ui.Screen();
     if (textBack) {
-        DrawPcx8(textBack->pcx, 0, 0, boxWidth, boxHeight, screen, ScreenX(), ScreenY(), false);
+        // HD+ (0x5bb7f3, 0x5bb7f9): the widget's present size, not the box's inside the inset.
+        const bool whole = mod::Current().hd.plus;
+        DrawPcx8(textBack->pcx, 0, 0, whole ? width : boxWidth, whole ? height : boxHeight, screen, ScreenX(), ScreenY(), false);
     } else if (saveBack) {
         if (!saved)
             SaveBackground();
@@ -1259,6 +1520,7 @@ void TextEntry::Draw() const {
 }
 
 void TextEntry::SetupDisplayString(std::string core, uint16_t cursor) {
+    // host: Time - GameTime::get GOG 0x4f82e0 (IsPast and the cursor flash timer)
     if (ui.IsPast(ui.timers[0])) {
         cursorFlashOn = static_cast<uint8_t>(1 - cursorFlashOn);
         ui.timers[0] = ui.Time() + 360;
@@ -1300,6 +1562,7 @@ void TextEntry::SetAutoDraw(bool on) {
 
 void TextSlider::OnValueChanged() { owner->Refresh(currentState); }
 
+// type_text_scroller::type_text_scroller GOG 0x5b9fb0
 TextScroller::TextScroller(Ui& u, const char* text, int x0, int y0, int w, int h, const char* font, int color,
                            Slider::Graphics graphics)
     : Widget(u, x0, y0, w, h, -1, 1), fontName(font) {
@@ -1366,6 +1629,7 @@ void TextScroller::Refresh(int firstLine) {
     ui.wm->UpdateScreen(ScreenX(), ScreenY(), width, height);
 }
 
+// type_text_scroller::setText GOG 0x5ba6e0
 void TextScroller::SetText(const char* text) {
     res::Font* f = ui.GetFont(fontName.c_str());
     lines = f->FillLines(text, width - 24);

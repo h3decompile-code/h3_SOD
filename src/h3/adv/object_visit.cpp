@@ -1,6 +1,7 @@
 #include "h3/adv/object_visit.h"
 
 #include "h3/adv/object_visit_impl.h"
+#include "h3/av/game_sound.h"
 
 #include <bitset>
 
@@ -15,6 +16,8 @@
 #include "h3/map/town_setup.h"
 #include "h3/mod/options.h"
 #include "h3/mod/sodsp_movement.h"
+#include "h3/mod/sodsp_fusion.h"
+#include "h3/ui/layout.h"
 
 namespace h3::adv {
 
@@ -34,21 +37,34 @@ constexpr int32_t kArtBallista = content::Raw(content::ArtifactId::Ballista),
 }  // namespace
 
 void SetInfoFlag(map::NewMapGame& g, int32_t kind, int32_t player) {
+    // Inlined here: game::getTeam GOG 0x4a5960 (the team byte; the caller checks the player first).
     if (player < 0 || player >= game::kPlayerCount) return;
-    const int8_t team = int8_t(g.map.header.U8(0x0d + uint32_t(player)));
+    constexpr uint32_t kHeaderTeams = 0x0d;  // mapInfo +0x0d: the players' team bytes
+    const int8_t team = int8_t(g.map.header.U8(kHeaderTeams + uint32_t(player)));
     for (int i = 0; i < game::kPlayerCount; ++i)
-        if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == team) g.visits.infoFlags[size_t(kind)] |= uint8_t(1u << i);
+        if (int8_t(g.map.header.U8(kHeaderTeams + uint32_t(i))) == team) g.visits.infoFlags[size_t(kind)] |= uint8_t(1u << i);
+}
+
+constexpr uint32_t kTeams = 0x0d;  // the map header's teams
+void MarkUniversity(map::NewMapGame& g, uint32_t index, int32_t player) {
+    if (player < 0 || player >= game::kPlayerCount) return;
+    std::vector<uint8_t>& marks = g.visits.universities;
+    if (marks.size() <= index) marks.resize(size_t(index) + 1);
+    const int8_t team = int8_t(g.map.header.U8(kTeams + uint32_t(player)));
+    for (int i = 0; i < game::kPlayerCount; ++i)
+        if (int8_t(g.map.header.U8(kTeams + uint32_t(i))) == team) marks[index] |= uint8_t(1u << i);
 }
 
 // game::makeTerrainVisible GOG 0x4ca240 (player, mask): every cell (the globals' size) whose terrain is in the mask is
 // seen by the player's team (getTeamMask; none for a player outside 0..7). A cell or vision tile past our arrays is not
 // reproduced (the result says which).
 MakeTerrainResult MakeTerrainVisible(map::NewMapGame& g, int32_t player, uint16_t visMask) {
+    // Inlined here: game::getTeam GOG 0x4a5960 (the team byte; the caller checks the player first).
     uint16_t team = 0;
     if (player >= 0 && player < game::kPlayerCount) {
-        const int8_t t = int8_t(g.map.header.U8(0x0d + uint32_t(player)));
+        const int8_t t = int8_t(g.map.header.U8(kTeams + uint32_t(player)));
         for (int i = 0; i < game::kPlayerCount; ++i)
-            if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == t) team = uint16_t(team | (1u << i));
+            if (int8_t(g.map.header.U8(kTeams + uint32_t(i))) == t) team = uint16_t(team | (1u << i));
     }
     const uint32_t mask = visMask;
     map::MapBody& b = g.map.map.body;
@@ -69,14 +85,16 @@ MakeTerrainResult MakeTerrainVisible(map::NewMapGame& g, int32_t player, uint16_
 }
 
 void SetCellVisited(const map::NewMapGame& g, uint32_t& data, int32_t player) {
+    // Inlined here: game::getTeam GOG 0x4a5960 (the team byte; the caller checks the player first).
     if (player < 0 || player >= game::kPlayerCount) return;
-    const int8_t team = int8_t(g.map.header.U8(0x0d + uint32_t(player)));
+    const int8_t team = int8_t(g.map.header.U8(kTeams + uint32_t(player)));
     for (int i = 0; i < game::kPlayerCount; ++i)
-        if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == team) data |= 1u << (5 + i);
+        if (int8_t(g.map.header.U8(kTeams + uint32_t(i))) == team) data |= 1u << (5 + i);
 }
 
 std::optional<bool> AiChooseResourceOrExperience(const map::NewMapGame& g, const HeroState& h, int32_t resource,
                                                  int32_t cost, int32_t experience) {
+    // Inlined here: hero::getPlayer GOG 0x4e56b0 (owner < 0: null, a fault in the original: refused).
     if (h.owner < 0 || h.owner >= map::kPlayerCount || resource < 0 || resource > kLastResource) return std::nullopt;
     const int32_t experienceValue = Ftol(double(float(experience)) * double(h.aiExperienceEffectiveness));
     const int32_t resourceValue = Ftol(double(cost) * g.players[size_t(h.owner)].aiResourceValue[size_t(resource)]);
@@ -86,9 +104,14 @@ std::optional<bool> AiChooseResourceOrExperience(const map::NewMapGame& g, const
 RecordedDialog ClassifyRecordedDialog(const std::array<int32_t, 11>& args) {
     switch (args[0]) {
     case visit::kBottomViewMessage: return RecordedDialog::kBottomViewMessage;
+    case kHdStatusRecord: return RecordedDialog::kBottomViewMessage;  // HD's status line (VisitWorld::hdStatus)
     case visit::kShipyardWindow: return RecordedDialog::kShipyard;
     case visit::kRewardsWindow: return RecordedDialog::kRewards;
     case visit::kTownScreen: return RecordedDialog::kTownScreen;
+    case visit::kScreenSetPointer: case visit::kScreenShowPointer: case visit::kScreenCompleteDraw:
+    case visit::kScreenUpdateScreen: case visit::kScreenUpdateRadar: case visit::kScreenDelay:
+    case visit::kScreenHeroLocators: case visit::kScreenBottomView: case visit::kScreenHeroLocator:
+        return RecordedDialog::kScreen;
     // normalDialog's box types with a button (doNormalDialog's switch: OK, yes/no, OK/cancel, wait, cancel, choose,
     // optional choice) and the right-click popup (closed by the button's release). Any other type builds a box
     // without a button: the original never asks for one.
@@ -115,6 +138,17 @@ bool ParseRewardsRecord(const std::string& text, std::string& message, std::vect
 bool GiveResource(map::NewMapGame& g, const HeroState& h, int32_t resource, int32_t amount) {
     if (h.owner < 0 || h.owner >= map::kPlayerCount) return false;
     game::GiveResource(g.players[size_t(h.owner)].resources, resource, amount, mod::Multiplayer());
+    // not called: game::isHuman(m_owner) GOG 0x4ce940 at the end: its result is discarded (a pure read, no effect).
+    // ui only: TAdventureMapWindow::updateResourceDisplay GOG 0x403f00 is the caller's (Visit::GiveResource, the only
+    // one: the context's resourceDisplay for the current player); this is the state part.
+    return true;
+}
+
+// The context's resourceDisplay is set by the host only while the adventure manager runs (m_status active).
+bool Visit::GiveResource(map::NewMapGame& game, const HeroState& who, int32_t resource, int32_t amount) {
+    if (!adv::GiveResource(game, who, resource, amount)) return false;
+    // host: resourceDisplay - TAdventureMapWindow::updateResourceDisplay GOG 0x403f00 (1, 1)
+    if (who.owner == w.context->currentPlayer && w.context->resourceDisplay) w.context->resourceDisplay();
     return true;
 }
 
@@ -124,11 +158,26 @@ namespace visit {
 // and object (the hero's visit bits by the cell's data), +1 to the skill and the info flag of the local player.
 int Visit::PrimarySkillObject(int visitKind, int visitedText, int text, int icon, int skill, int info) {
     const uint32_t bit = 1u << (cell->setup & 31);
+    // The four handlers' message calls (HD.TE's hooked sites, MapMessage) by the text row: Marletto Tower 40 / 39,
+    // Garden of Revelation 60 / 59, Mercenary Camp 81 / 80, Star Axis 101 / 100.
+    auto site = [](int row) -> uint32_t {
+        switch (row) {
+        case 40: return 0x4a1d0c;
+        case 39: return 0x4a1d43;
+        case 60: return 0x4a23cc;
+        case 59: return 0x4a2403;
+        case 81: return 0x4a356c;
+        case 80: return 0x4a35a3;
+        case 101: return 0x4a3a7c;
+        case 100: return 0x4a3ab3;
+        default: return 0;
+        }
+    };
     if (h.visitedObjects[visitKind] & bit) {
-        if (human) return Message(Event(visitedText));
+        if (human) return MapMessage(site(visitedText), Event(visitedText));
         return 0;
     }
-    if (human && Message(Event(text), icon, 1) != 0) return kNotReproduced;
+    if (human && MapMessage(site(text), Event(text), icon, 1) != 0) return kNotReproduced;
     AdjustPrimary(skill, 1);
     SetInfoFlag(g, info, w.localPlayer);
     h.visitedObjects[visitKind] |= bit;
@@ -147,7 +196,14 @@ int Visit::Arena() {
         BottomViewDefault();
         const std::optional<int32_t> r = Dialog(Event(0), 10, 0x1f, 2, 0x20, 2);
         if (!r) return Refuse("arena: a dialog without an answer");
-        if (*r == kDialogChoice2) stat = 1;
+        if (*r == kDialogChoice2) {
+            stat = 1;
+        } else if (*r != kDialogChoice1 && mod::SodSpLoaded()) {
+            // SoD_SP's direct write 0x49e4ed (0x47 -> 0x63, always with the pack): an answer that is neither choice
+            // returns here, without the +2 and without marking the arena (the original gives attack).
+            mod::NoteChange("SoD_SP loaded: arena's other answer");
+            return 0;
+        }
     } else if (Primary(0) > Primary(1)) {
         stat = 1;
     }
@@ -160,11 +216,11 @@ int Visit::Arena() {
 int Visit::Library() {
     const uint32_t bit = 1u << (cell->setup & 31);
     if (h.visitedObjects[kVisitLibrary] & bit) {
-        if (human) return Message(Event(67));
+        if (human) return MapMessage(0x4a2f3c, Event(67));
         return 0;
     }
     if (int32_t(h.level) + int32_t(h.secSkill[kDiplomacy]) * 2 >= 10) {
-        if (human && Message(Event(66)) != 0) return kNotReproduced;
+        if (human && MapMessage(0x4a2f8d, Event(66)) != 0) return kNotReproduced;
         AdjustPrimary(0, 2);
         AdjustPrimary(1, 2);
         AdjustPrimary(3, 2);
@@ -173,7 +229,7 @@ int Visit::Library() {
         h.visitedObjects[kVisitLibrary] |= bit;
         return 0;
     }
-    if (human) return Message(Event(68));
+    if (human) return MapMessage(0x4a3041, Event(68));
     return 0;
 }
 
@@ -257,11 +313,11 @@ int Visit::SchoolOfWar() {
 int Visit::FountainOfFortune() {
     SetCellVisited(g, cell->setup, h.owner);
     if ((h.flags & hero_flag::kFountainLuckMinus1) || (h.flags & (hero_flag::kFountainLuck1 | hero_flag::kFountainLuck2 | hero_flag::kFountainLuck3))) {
-        if (human) return Message(Event(56));
+        if (human) return MapMessage(0x4a223a, Event(56));
         return 0;
     }
     const int32_t luck = int32_t(cell->setup << 15) >> 28;
-    if (human && Message(Event(55), luck > 0 ? 11 : 13) != 0) return kNotReproduced;
+    if (human && MapMessage(0x4a2162, Event(55), luck > 0 ? 11 : 13) != 0) return kNotReproduced;
     switch (luck) {
     case -1: h.flags |= hero_flag::kFountainLuckMinus1; break;
     case 1: h.flags |= hero_flag::kFountainLuck1; break;
@@ -277,7 +333,7 @@ int Visit::FountainOfFortune() {
 // advManager::doEventIdol 0x4a12f0 (ENG 0x4a0f60): on day 7 luck and morale, on an odd day luck, else morale.
 int Visit::Idol() {
     if ((h.flags & hero_flag::kIdolMorale) || (h.flags & hero_flag::kIdolLuck)) {
-        if (human) return Message(Event(63));
+        if (human) return MapMessage(0x4a1109, Event(63));
         return 0;
     }
     const uint16_t day = g.date.day;
@@ -287,7 +343,7 @@ int Visit::Idol() {
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.flags |= hero_flag::kIdolLuck | hero_flag::kIdolMorale;
     } else if (day & 1) {
-        if (human && Message(Event(62), 0xb, 0) != 0) return kNotReproduced;
+        if (human && MapMessage(0x4a1025, Event(62), 0xb, 0) != 0) return kNotReproduced;
         h.luckBonus = int8_t(h.luckBonus + 1);
         h.flags |= hero_flag::kIdolMorale;
     } else {
@@ -302,18 +358,18 @@ int Visit::Idol() {
 // advManager::doEventTemple 0x4a6200 (ENG 0x4a5e70): +1 morale, +2 on day 7.
 int Visit::Temple() {
     if (h.flags & (hero_flag::kTempleDay7 | hero_flag::kTemple)) {
-        if (human) return Message(Event(141));
+        if (human) return MapMessage(0x4a5f92, Event(141));
         return 0;
     }
     SetInfoFlag(g, kInfoTemple, w.localPlayer);
     if (g.date.day == 7) {
         h.flags |= hero_flag::kTempleDay7;
         h.moraleBonus = int8_t(h.moraleBonus + 2);
-        if (human) return Message(Event(140), 14, 0, 14, 0);
+        if (human) return MapMessage(0x4a5f59, Event(140), 14, 0, 14, 0);
     } else {
         h.flags |= hero_flag::kTemple;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
-        if (human) return Message(Event(140), 14, 0);
+        if (human) return MapMessage(0x4a5f59, Event(140), 14, 0);
     }
     return 0;
 }
@@ -329,6 +385,8 @@ int Visit::Stables() {
         if (!toMax) return Refuse("stables: getMobility");
         if (*toMax) h.maxMovement = int32_t(uint32_t(h.maxMovement) + uint32_t(w.stablesBonus));
         h.movement = int32_t(uint32_t(h.movement) + uint32_t(w.stablesBonus));
+        // host: screen - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (kHeroLocators, GOG 0x4a60e7)
+        if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);
         granted = 1;
     }
     if (game::CreatureTypeCount(h, kCavalier)) {  // the cavaliers become champions
@@ -337,34 +395,39 @@ int Visit::Stables() {
     }
     if (!human) return 0;
     switch (granted) {
-    case 0: return Message(Event(136));
-    case 1: return Message(Event(137));
+    case 0: return MapMessage(0x4a5dbe, Event(136));
+    case 1: return MapMessage(0x4a5df0, Event(137));
     case 2: return Message(Event(138), 0x15, 11);
-    default: return Message(Event(139), 0x15, 11);
+    default: return MapMessage(0x4a5e54, Event(139), 0x15, 11);
     }
 }
 
 // advManager::doEventMagicSpring 0x4a3590 (ENG 0x4a3200): the spell points to twice the maximum while the spring is
-// full (bit 6); g_currentPlayer's springs (+0xbc) mark the cell's id.
+// full (bit 6); g_currentPlayer's springs (+0xbc) mark the cell's id. A full spring ends (also with no room) with a
+// human's updateHeroLocators(-1, 1, 1) and updBottomView(1, 1, 1) for anyone; an empty one returns before them.
 int Visit::MagicSpring() {
     SetInfoFlag(g, kInfoMagicSpring, w.localPlayer);
     VisitState::Player* p = CurrentVisits();
     if (!p) return Refuse("magic spring: no current player");
     p->springs |= 1u << (cell->setup & 0x1f);
     if (!((cell->setup >> 6) & 1)) {
-        if (human) return Message(Event(75));
+        if (human) return MapMessage(0x4a32aa, Event(75));
         return 0;
     }
     const std::optional<int32_t> max = MaxSpellPoints(h, *w.own->tables);
     if (!max) return Refuse("magic spring: getMaxMana");
     const int32_t cap = int32_t(uint32_t(*max) << 1);
     if (int32_t(h.spellPoints) >= cap) {
-        if (human) return Message(Event(76));
-        return 0;
+        if (human && MapMessage(0x4a332f, Event(76)) != 0) return kNotReproduced;
+    } else {
+        if (human && MapMessage(0x4a3361, Event(74)) != 0) return kNotReproduced;
+        h.spellPoints = int16_t(cap);
+        cell->setup &= ~0x40u;
     }
-    if (human && Message(Event(74)) != 0) return kNotReproduced;
-    h.spellPoints = int16_t(cap);
-    cell->setup &= ~0x40u;
+    // host: screen - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (kHeroLocators)
+    // host: screen - advManager::updBottomView GOG 0x415de0 (kBottomView)
+    if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);
+    Screen(VisitWorld::ScreenCall::kBottomView);
     return 0;
 }
 
@@ -372,20 +435,24 @@ int Visit::MagicSpring() {
 // cleared.
 int Visit::MagicWell() {
     if (h.flags & hero_flag::kWell) {
-        if (human) return Message(Event(78));
+        if (human) return MapMessage(0x4a33e6, Event(78));
         return 0;
     }
     cell->setup = 0;
     const std::optional<int32_t> max = MaxSpellPoints(h, *w.own->tables);
     if (!max) return Refuse("magic well: getMaxMana");
     if (int32_t(h.spellPoints) >= *max) {
-        if (human && Message(Event(79)) != 0) return kNotReproduced;
+        if (human && MapMessage(0x4a346f, Event(79)) != 0) return kNotReproduced;
     } else {
-        if (human && Message(Event(77)) != 0) return kNotReproduced;
+        if (human && MapMessage(0x4a34a1, Event(77)) != 0) return kNotReproduced;
         h.spellPoints = int16_t(*max);
         h.flags |= hero_flag::kWell;
     }
     SetInfoFlag(g, kInfoMagicWell, w.localPlayer);
+    // host: screen - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (kHeroLocators)
+    // host: screen - advManager::updBottomView GOG 0x415de0 (kBottomView)
+    if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);
+    Screen(VisitWorld::ScreenCall::kBottomView);
     return 0;
 }
 
@@ -396,10 +463,10 @@ int Visit::LeanTo() {
     const uint32_t id = cell->setup & 0x1f;
     const int16_t amount = int16_t((cell->setup >> 6) & 0xf);
     if (amount == 0) {
-        if (human && Message(Event(65)) != 0) return kNotReproduced;
+        if (human && MapMessage(0x4a2e5b, Event(65)) != 0) return kNotReproduced;
     } else {
         const int32_t resource = int32_t((cell->setup >> 10) & 0xf);
-        if (human && Message(Event(64), resource, amount) != 0) return kNotReproduced;
+        if (human && MapMessage(0x4a2ea6, Event(64), resource, amount) != 0) return kNotReproduced;
         if (!GiveResource(g, h, resource, amount)) return Refuse("lean-to: the hero's owner");
         cell->setup = (cell->setup & 0xffffc020u) | id;
     }
@@ -416,11 +483,11 @@ int Visit::MysticalGarden() {
     p->gardens |= 1u << (cell->setup & 0x1f);
     const int32_t resource = int32_t(cell->setup << 22) >> 28;
     if (!((cell->setup >> 10) & 1)) {
-        if (human) return Message(Event(93));
+        if (human) return MapMessage(0x4a389c, Event(93));
         return 0;
     }
     const int16_t amount = resource == kGold ? 500 : 5;
-    if (human && Message(Event(92), resource, amount) != 0) return kNotReproduced;
+    if (human && MapMessage(0x4a38ec, Event(92), resource, amount) != 0) return kNotReproduced;
     if (!GiveResource(g, h, resource, amount)) return Refuse("mystical garden: the hero's owner");
     cell->setup &= ~0x400u;
     return 0;
@@ -431,10 +498,10 @@ int Visit::WaterWheel() {
     const int32_t gold = int16_t(uint16_t((cell->setup & 0x1f) * 500));
     SetCellVisited(g, cell->setup, h.owner);
     if (gold == 0) {
-        if (human) return Message(Event(165));
+        if (human) return MapMessage(0x4a7aaf, Event(165));
         return 0;
     }
-    if (human && Message(Event(164), kGold, gold) != 0) return kNotReproduced;
+    if (human && MapMessage(0x4a7ae5, Event(164), kGold, gold) != 0) return kNotReproduced;
     if (!GiveResource(g, h, kGold, gold)) return Refuse("water wheel: the hero's owner");
     cell->setup &= ~0x1fu;
     return 0;
@@ -446,10 +513,10 @@ int Visit::Windmill() {
     const int16_t amount = int16_t((cell->setup >> 13) & 0xf);
     SetCellVisited(g, cell->setup, h.owner);
     if (amount == 0) {
-        if (human) return Message(Event(169));
+        if (human) return MapMessage(0x4a7c8e, Event(169));
         return 0;
     }
-    if (human && Message(Event(170), resource, amount) != 0) return kNotReproduced;
+    if (human && MapMessage(0x4a7cc6, Event(170), resource, amount) != 0) return kNotReproduced;
     if (!GiveResource(g, h, resource, amount)) return Refuse("windmill: the hero's owner");
     cell->setup = (cell->setup & 0xfffe1ff0u) ^ uint32_t(resource & 0xf);
     return 0;
@@ -469,7 +536,7 @@ int Visit::BorderGuard() {
         }
         return BorderGuardPass();
     }
-    if (human) return Message(Event(18));
+    if (human) return MapMessage(0x4a849b, Event(18));
     return 0;
 }
 
@@ -482,7 +549,7 @@ int Visit::Keymaster() {
         if (human) return Message(Event(20));
         return 0;
     }
-    if (human && Message(Event(19)) != 0) return kNotReproduced;
+    if (human && MapMessage(0x4a853a, Event(19)) != 0) return kNotReproduced;
     *flags |= w.curPlayerBit;
     return 0;
 }
@@ -493,19 +560,29 @@ int Visit::Lighthouse() {
     std::vector<map::Mine>& mines = g.map.map.objects.mines;
     if (cell->setup >= mines.size()) return Refuse("lighthouse: a mine past the mines");
     if (game::OnSameTeam(g, int8_t(mines[cell->setup].owner), w.localPlayer)) return 0;
-    if (human && Message(Event(69)) != 0) return kNotReproduced;
+    if (human && MapMessage(0x4a9156, Event(69)) != 0) return kNotReproduced;
     if (!w.victory) return Refuse("lighthouse: no victory context");
-    return game::ClaimMineInPlay(g, int32_t(cell->setup), w.localPlayer, 1, *w.victory);
+    const int r = game::ClaimMineInPlay(g, int32_t(cell->setup), w.localPlayer, 1, *w.victory);
+    // SoD_SP (LoHook 0x4a9173, handler 0x10004c20): in a human's visit g_currentPlayer's heroes in a boat get the
+    // maximum movement at sea again (the new lighthouse counts).
+    if (r != 0 || !human || !mod::SodSpLoaded()) return r;
+    const map::PlayerState* p = Current();
+    if (!p) return Refuse("lighthouse: no current player");
+    const game::HeroWorld hw = map::HeroWorldOf(g, w.own->rus);
+    if (!mod::RefreshBoatHeroesMax(g.heroes, p->heroes.data(), p->heroes.size(), *w.own->tables, hw))
+        return Refuse("lighthouse: SoD_SP's boat heroes");
+    return 0;
 }
 
 // The Redwood Observatory and the Pillar of Fire (inlined): the local player sees the cells around the object.
 int Visit::SetVisibilityAround(int32_t radius) {
-    if (human && Message(Event(cell->objectType == o::kObservatory ? 98 : 99)) != 0) return kNotReproduced;
+    if (human && (cell->objectType == o::kObservatory ? MapMessage(0x4a9630, Event(98)) : MapMessage(0x4a96b0, Event(99))) != 0) return kNotReproduced;
     // g_remoteOn: CSetVisibilityMsg(point, g_netLocalGamePos, 20) to everyone (transmitRemoteData GOG 0x5545f0).
     if (w.netBattle && w.netBattle->sendVisibility) w.netBattle->sendVisibility(point, w.localPlayer, radius);
     map::TownWorld tw = PlayTownWorld(g, *w.own);
     if (!map::SetVisibility(PointX(point), PointY(point), PointZ(point), w.localPlayer, radius, false, tw))
         return Refuse("observatory: setVisibility");
+    if (human) Screen(VisitWorld::ScreenCall::kRedraw);  // GOG 0x4a9ad7
     return 0;
 }
 
@@ -518,6 +595,8 @@ int Visit::HutOfMagi() {
     if (w.netBattle && w.netBattle->clearPopup && w.victory &&
         w.localPlayer == game::LocalPlayerGamePos(g, *w.victory))
         w.netBattle->clearPopup();
+    uint32_t& origin = w.context->adv->radarOrigin;
+    const uint32_t savedOrigin = origin;
     if (DemobilizeCurrHero(*w.context, false, true) != 0) return Refuse("hut of magi: demobilizeCurrHero");
     const map::MapBody& b = g.map.map.body;
     const int32_t width = g.map.scenario.mapWidth, height = g.map.scenario.mapHeight;
@@ -530,7 +609,14 @@ int Visit::HutOfMagi() {
                 if (c.objectType != o::kEyeOfMagi || !(c.flags & cell_flag::kTrigger)) continue;
                 map::TownWorld tw = PlayTownWorld(g, *w.own);
                 if (!map::SetVisibility(x, y, z, w.localPlayer, 10, false, tw)) return Refuse("hut of magi: setVisibility");
+                if (human) {  // the view on the eye (its x, y, z fields of m_radarOrigin; GOG 0x4a9347..0x4a93bd)
+                    const int32_t cx = ui::Layout().viewCX, cy = ui::Layout().viewCY;  // the origin: the view's centre - (9, 8)
+                    origin = (origin & ~kPointMask) | MakePoint(x - cx, y - cy, z);
+                    Screen(VisitWorld::ScreenCall::kEyeView);
+                }
             }
+    origin = savedOrigin;
+    if (human) Screen(VisitWorld::ScreenCall::kRedraw);
     return 0;
 }
 
@@ -549,8 +635,11 @@ int Visit::University() {
     const uint32_t index = uint32_t(university - g.lists.universities.data());
     if (human && !w.goSolo) {
         if (!w.windows) return Refuse("university: no window");
+        Screen(VisitWorld::ScreenCall::kAdventurePointer);
         if (w.windows->University(hero, int32_t(index)) != 0) return Refuse("university: the window");
         SetInfoFlag(g, kInfoUniversity, w.localPlayer);
+        // HD+ (LoHook 0x4aa22c): the visited university itself is marked for the same players.
+        if (mod::HdMapRules()) MarkUniversity(g, index, w.localPlayer);
         return 0;
     }
     if (!w.townVisit) return Refuse("university: no town visit world");
@@ -568,6 +657,7 @@ int Visit::HillFort() {
     if (!p) return Refuse("hill fort: no current player");
     if (human) {
         if (!w.windows) return Refuse("hill fort: no window");
+        Screen(VisitWorld::ScreenCall::kAdventurePointer);
         if (w.windows->HillFort(p->currentHero) != 0) return Refuse("hill fort: the window");
         SetInfoFlag(g, kInfoHillFort, w.localPlayer);
         return 0;
@@ -583,6 +673,7 @@ int Visit::HillFort() {
         if (upgrade == -1) continue;
         if (upgrade < 0 || size_t(upgrade) >= cr.size()) return Refuse("hill fort: an upgrade past the table");
         int32_t cost[game::kResourceCount];
+        // Inlined here: getUpgradeCost GOG 0x54e750
         for (int r = 0; r < game::kResourceCount; ++r) {
             const int32_t up = cr[size_t(upgrade)].cost[r], base = cr[size_t(type)].cost[r];
             cost[r] = up > base ? int32_t(uint32_t(up - base) * uint32_t(h.armyCounts[k])) : 0;
@@ -606,9 +697,13 @@ int Visit::HillFort() {
 // the hero with the ballista, the first aid tent and the ammo cart, all three on one stock of 4000.
 int Visit::WarFactory() {
     if (human) {
-        const std::optional<int32_t> r = Dialog(Event(157), 2);
-        if (!r) return Refuse("war machine factory: a dialog without an answer");
-        if (*r != kDialogAccept) return 0;
+        // Options::Hd::skipMapMessages: HD.TE's LoHook 0x4aa2b4 (handler 0x010b1f60) goes on at 0x4aa2f5 (no
+        // question).
+        if (!HdSkipsQuestion()) {
+            const std::optional<int32_t> r = Dialog(Event(157), 2);
+            if (!r) return Refuse("war machine factory: a dialog without an answer");
+            if (*r != kDialogAccept) return 0;
+        }
         if (!w.windows) return Refuse("war machine factory: no recruit window");
         int16_t quantity = 4000;
         RecruitRequest req;
@@ -626,6 +721,7 @@ int Visit::WarFactory() {
         const std::optional<int32_t> v = w.aiWarFactoryValue(hero, engine);
         if (!v) return Refuse("war machine factory: valueOfWarFactory");
         if (*v <= 0) continue;
+        // Inlined here: siegeArtifactToCreature GOG 0x550360 (the engine's creature)
         const int32_t creature = engine == kArtBallista ? kBallista : engine == kArtAmmoCart ? kAmmoCart : kFirstAidTent;
         const std::vector<game::CreatureInfo>& cr = *w.own->tables->creatures;
         if (size_t(creature) >= cr.size()) return Refuse("war machine factory: the creature");
@@ -637,22 +733,30 @@ int Visit::WarFactory() {
 
 // The Tavern (inlined): a human whose hero does not stand on the point (hero::getLocation) gets doMapTavern
 // 0x5d7e90 (ENG 0x5d8290): g_mapTavern set, doTavern's window, and on a hire hero::hire of the hero shown for the
-// local player at the point; then the adventure window's hero locators (not modelled). A computer passes.
+// local player at the point; then the adventure window's hero locators (updateHeroLocators(-1, 1, 1)). A computer
+// passes.
 int Visit::Tavern() {
     if (!human) return 0;
     if ((MakePoint(h.x, h.y, h.z) & kPointMask) == (point & kPointMask)) return 0;
     if (!w.windows) return Refuse("tavern: no tavern window");
+    Screen(VisitWorld::ScreenCall::kAdventurePointer);
     int32_t hired = -1;
     if (w.windows->MapTavern(hired) != 0) return Refuse("tavern: the window");
-    if (hired < 0) return 0;
-    if (!w.hire) return Refuse("tavern: no hire world");
-    return MapHire(g, hired, w.localPlayer, point, *w.hire) == 0 ? 0 : Refuse("tavern: hero::hire");
+    if (hired >= 0) {
+        if (!w.hire) return Refuse("tavern: no hire world");
+        if (MapHire(g, hired, w.localPlayer, point, *w.hire) != 0) return Refuse("tavern: hero::hire");
+    }
+    // host: screen - TAdventureMapWindow::updateHeroLocators GOG 0x4032e0 (kHeroLocators, GOG 0x4aa191, after
+    // doMapTavern)
+    Screen(VisitWorld::ScreenCall::kHeroLocators);
+    return 0;
 }
 
 // The Den of Thieves (inlined) for a human: the message (advevent.txt 142), then the thieves' guild's window with 99
 // guilds (every statistic shown).
 int Visit::DenOfThieves() {
-    if (Message(Event(142)) != 0) return kNotReproduced;
+    Screen(VisitWorld::ScreenCall::kAdventurePointer);
+    if (MapMessage(0x4a9e8d, Event(142)) != 0) return kNotReproduced;
     if (!w.windows) return Refuse("den of thieves: no window");
     return w.windows->ThievesGuild(99) == 0 ? 0 : Refuse("den of thieves: the window");
 }
@@ -668,6 +772,7 @@ int Visit::MarketWindow(VisitWindows::MarketKind kind) {
 // The Black Market (inlined): aiVisitBlackMarket for a computer, the market's window for a human.
 int Visit::BlackMarket() {
     if (cell->setup >= g.lists.blackMarkets.size()) return Refuse("black market: a market past the list");
+    // host: Market — doBlackMarket GOG 0x5ea100 (MarketWindow: the host's OpenBlackMarket and doMarket)
     if (human) return MarketWindow(VisitWindows::MarketKind::BlackMarket);
     if (!w.townVisit) return Refuse("black market: no town visit world");
     return AiVisitBlackMarket(*w.townVisit, hero, g.lists.blackMarkets[cell->setup].artifacts.data()) == 0
@@ -679,21 +784,38 @@ int Visit::BlackMarket() {
 // a computer then guesses the grail again (computeUALoc 0x4baed0: the owner's +0x39 := aiAttemptPuzzleGuess), a human
 // gets advevent 96 and viewPuzzle.
 int Visit::Obelisk() {
-    if (cell->setup >= 48) return Refuse("obelisk: an index past the obelisks");
-    uint8_t& visits = g.visits.obelisks[cell->setup];
+    // m_obeliskFlags[data] (game+0x4e3e9 + the dword, GOG 0x4a9872) read and written unchecked (DI-Q8-7): 48.. is
+    // the current rumour's buffer (game+0x4e419: its characters; the NUL and the bytes after it are left from older
+    // texts: refused), then the canned rumours' used flags (game+0x4e546); further on, and below 0, refused.
+    uint8_t* flags = nullptr;
+    const uint32_t index = cell->setup;
+    constexpr uint32_t kObelisks = 48;
+    if (index < kObelisks) {
+        flags = &g.visits.obelisks[index];
+    } else if (index - kObelisks < map::kRumourTextSize) {
+        std::string& text = g.rumour.text;
+        if (index - kObelisks >= text.size()) return Refuse("obelisk: an index on the rumour buffer past its text");
+        flags = reinterpret_cast<uint8_t*>(&text[index - kObelisks]);
+    } else if (index - kObelisks - map::kRumourTextSize < uint32_t(map::kCannedRumours)) {
+        flags = &g.rumour.cannedUsed[index - kObelisks - map::kRumourTextSize];
+    } else {
+        return Refuse("obelisk: an index past the game's known fields");
+    }
+    uint8_t& visits = *flags;
     if (visits & w.curPlayerBit) {
-        if (human) return Message(Event(97));
+        if (human) return MapMessage(0x4a95ea, Event(97));
         return 0;
     }
+    // Inlined here: game::getTeam GOG 0x4a5960 (the team byte; the caller checks the player first).
     uint8_t team = 0;
     if (w.localPlayer >= 0 && w.localPlayer < game::kPlayerCount) {
-        const int8_t t = int8_t(g.map.header.U8(0x0d + uint32_t(w.localPlayer)));
+        const int8_t t = int8_t(g.map.header.U8(kTeams + uint32_t(w.localPlayer)));
         for (int i = 0; i < game::kPlayerCount; ++i)
-            if (int8_t(g.map.header.U8(0x0d + uint32_t(i))) == t) team |= uint8_t(1u << i);
+            if (int8_t(g.map.header.U8(kTeams + uint32_t(i))) == t) team |= uint8_t(1u << i);
     }
     visits |= team;
     if (human) {
-        if (Message(Event(96)) != 0) return kNotReproduced;
+        if (MapMessage(0x4a957a, Event(96)) != 0) return kNotReproduced;
         return ViewPuzzle();
     }
     if (h.owner < 0 || h.owner >= game::kPlayerCount) return Refuse("obelisk: computeUALoc of no player");
@@ -719,7 +841,6 @@ int Visit::Obelisk() {
 // Colorize, the fizzle, the gems; after the window redrawAdvScreen, the ambient music and the sounds' origin
 // (setEnvironmentOrigin) unless the world view is open.
 int Visit::ViewPuzzle() {
-    // not ported: advManager::setEnvironmentOrigin GOG 0x4183d0 — the view's origin (UI).
     if (DemobilizeCurrHero(*w.context, false, true) != 0) return Refuse("viewPuzzle: demobilizeCurrHero");
     if (!w.victory) return Refuse("viewPuzzle: getLocalPlayerGamePos");
     const int32_t pos = game::LocalPlayerGamePos(g, *w.victory);
@@ -735,10 +856,24 @@ int Visit::ViewPuzzle() {
     g.visits.puzzleRemoved = removed.to_ullong();
     if (!w.windows) return Refuse("viewPuzzle: no window");
     const int32_t puzzle = g.start.townType[size_t(pos)];
-    if (w.windows->Puzzle(puzzle, g.visits.puzzleRemoved, g.lists.obeliskCount > 0) != 0)
+    // After TPuzzleWindow's constructor the sample (across the window, clearMemSample after it); with obelisks on the
+    // map, before doModal, the board's terrain drawn at game::getPuzzleOrigin: its sRand and two sRandom.
+    int32_t sample = -1;
+    const auto opened = [&sample] { sample = av::LoadPlaySample("Obelisk.wav"); };
+    const auto board = [this] { return PuzzleOrigin(g, g.rng, &w.level->lastSeed); };
+    // ui only: puzzleDraw's advManager::completeDraw GOG 0x40f3f0 (the terrain under the board) and
+    // ui only: TPuzzleWindow::~TPuzzleWindow GOG 0x52c5a0 are the window's (VisitWindows::Puzzle's override: its
+    // puzzleDraw callback draws the board)
+    if (w.windows->Puzzle(puzzle, g.visits.puzzleRemoved, g.lists.obeliskCount > 0, opened, board) != 0)
         return Refuse("viewPuzzle: the window");
-    // With obelisks on the map the board's terrain is drawn at game::getPuzzleOrigin: its sRand and two sRandom.
-    if (g.lists.obeliskCount > 0) PuzzleOrigin(g, g.rng, &w.level->lastSeed);
+    av::ClearMemSample(sample);
+    // Outside the world view: redrawAdvScreen(1, 0) (the host's), switchAmbientMusic(g_terrainMusicIds[m_lastTerrain])
+    // and setEnvironmentOrigin(getMapCenter(), 1).
+    const AdvContext& a = *w.context->adv;
+    if (!a.inViewWorld) {
+        if (w.context->terrainMusic) w.context->terrainMusic(a.lastTerrain);
+        if (w.context->environmentOrigin) w.context->environmentOrigin(MapCenterOf(a), 1);
+    }
     return 0;
 }
 
@@ -749,10 +884,11 @@ int Visit::AltarOfSacrifice() {
     if (!human) return 0;
     if (!w.windows) return Refuse("altar: no window");
     if (!w.victory) return Refuse("altar: getLocalPlayerGamePos");
+    Screen(VisitWorld::ScreenCall::kAdventurePointer);
     const auto give = [this](int32_t amount) { return GiveExperience(amount, true) == 0; };
     if (w.windows->Sacrifice(hero, game::LocalPlayerGamePos(g, *w.victory), give) != 0)
         return Refuse("altar: the window");
-    w.context->adv->seeding.calculated = 0;  // reseed
+    w.context->adv->seeding.calculated = 0;  // Inlined here: advManager::reseed GOG 0x40ec80
     SetInfoFlag(g, kInfoSacrifice, w.localPlayer);
     return 0;
 }
@@ -764,11 +900,23 @@ int Visit::AltarOfSacrifice() {
 int Visit::Cartographer() {
     if (!human) return 0;
     const int32_t sub = int16_t(cell->objectSubtype);
-    if (sub < 0 || sub > 2) return Refuse("cartographer: a subtype past the three");
-    if (g.visits.cartographers[size_t(sub)] & w.curPlayerBit) return Message(Event(24));
+    // m_cartographerFlags[subtype] (game+0x4e372 + the signed word) unchecked (DI-Q8-7): another subtype reads the
+    // game's neighbouring bytes (map::GameTailByte) for the two messages; only the offer is refused (the original
+    // shows none and reads the previous dialog's answer).
+    constexpr int64_t kGameCartographers = 0x4e372;
+    const uint8_t* bought = nullptr;
+    if (sub >= 0 && sub <= 2) {
+        bought = &g.visits.cartographers[size_t(sub)];
+    } else {
+        bought = map::GameTailByte(g.map.scenario, map::ScenarioTail{&g.randomArtifacts, &g.visits},
+                                   kGameCartographers + sub);
+        if (!bought) return Refuse("cartographer: a subtype past the game's known fields");
+    }
+    if (*bought & w.curPlayerBit) return MapMessage(0x4a86cc, Event(24));
     map::PlayerState* p = Current();
     if (!p) return Refuse("cartographer: no current player");
     if (p->resources[kGold] < 1000) return Message(Event(28));
+    if (sub < 0 || sub > 2) return Refuse("cartographer: a subtype past the three (no offer: the last dialog's answer)");
     const std::optional<int32_t> r = Dialog(Event(25 + sub), 2);
     if (!r) return Refuse("cartographer: a dialog without an answer");
     if (*r != kDialogAccept) return 0;
@@ -777,6 +925,7 @@ int Visit::Cartographer() {
     if (made == MakeTerrainResult::CellPastMap) return Refuse("cartographer: a cell past the map");
     if (made == MakeTerrainResult::TilePastVision) return Refuse("cartographer: a tile past the vision");
     g.visits.cartographers[size_t(sub)] |= w.curPlayerBit;
+    Screen(VisitWorld::ScreenCall::kRedraw);  // GOG 0x4a87b6
     return 0;
 }
 
@@ -784,9 +933,13 @@ int Visit::Dispatch(int32_t type) {
     switch (type) {
     // The primary-skill visitors.
     case o::kArena: return Arena();
+    // Inlined here: advManager::doEventDefenseTower GOG 0x4a2050 (PrimarySkillObject with the Marletto Tower's values)
     case o::kMarlettoTower: return PrimarySkillObject(kVisitMarletto, 40, 39, 0x20, 1, kInfoMarlettoTower);
+    // Inlined here: advManager::doEventGarden GOG 0x4a2710 (PrimarySkillObject with the Garden's values)
     case o::kGardenOfRevelation: return PrimarySkillObject(kVisitGarden, 60, 59, 0x22, 3, kInfoGardenOfRevelation);
+    // Inlined here: advManager::doEventMercenaryCamp GOG 0x4a38b0 (PrimarySkillObject with the Camp's values)
     case o::kMercenaryCamp: return PrimarySkillObject(kVisitMercenaryCamp, 81, 80, 0x1f, 0, kInfoMercenaryCamp);
+    // Inlined here: advManager::doEventPowerSchool GOG 0x4a3dc0 (PrimarySkillObject with the Star Axis' values)
     case o::kStarAxis: return PrimarySkillObject(kVisitStarAxis, 101, 100, 0x21, 2, kInfoStarAxis);
     case o::kLibrary: return Library();
     case o::kSchoolOfMagic: return SchoolOfMagic();
@@ -794,68 +947,75 @@ int Visit::Dispatch(int32_t type) {
 
     // The boosts (the inlined ones first).
     case o::kBuoy:
-        if (h.flags & hero_flag::kBuoy) return human ? Message(Event(22)) : 0;
+        if (h.flags & hero_flag::kBuoy) return human ? MapMessage(0x4a85a6, Event(22)) : 0;
         h.flags |= hero_flag::kBuoy;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         SetInfoFlag(g, kInfoBuoy, w.localPlayer);
-        return human ? Message(Event(21), 14, 0) : 0;
+        return human ? MapMessage(0x4a8645, Event(21), 14, 0) : 0;
     case o::kSwanPond:
-        if (h.flags & hero_flag::kSwanPond) return human ? Message(Event(30)) : 0;
+        if (h.flags & hero_flag::kSwanPond) return human ? MapMessage(0x4a885d, Event(30)) : 0;
         h.flags |= hero_flag::kSwanPond;
         SetInfoFlag(g, kInfoSwanPond, w.localPlayer);
         h.luckBonus = int8_t(h.luckBonus + 2);
         h.movement = 0;
-        return human ? Message(Event(29), 0xb, 0) : 0;
+        return human ? MapMessage(0x4a8904, Event(29), 0xb, 0) : 0;
     case o::kFaerieRing:
-        if (h.flags & hero_flag::kFaerieRing) return human ? Message(Event(50)) : 0;
-        if (human && Message(Event(49), 0xb, 0) != 0) return kNotReproduced;
+        if (h.flags & hero_flag::kFaerieRing) return human ? MapMessage(0x4a8b88, Event(50)) : 0;
+        if (human && MapMessage(0x4a8bcb, Event(49), 0xb, 0) != 0) return kNotReproduced;
         h.flags |= hero_flag::kFaerieRing;
         SetInfoFlag(g, kInfoFaerieRing, w.localPlayer);
         h.luckBonus = int8_t(h.luckBonus + 1);
         return 0;
     case o::kMermaid:
-        if (h.flags & hero_flag::kMermaid) return human ? Message(Event(82)) : 0;
-        if (human && Message(Event(83), 11, 0) != 0) return kNotReproduced;
+        if (h.flags & hero_flag::kMermaid) return human ? MapMessage(0x4a9341, Event(82)) : 0;
+        if (human && MapMessage(0x4a9385, Event(83), 11, 0) != 0) return kNotReproduced;
         h.flags |= hero_flag::kMermaid;
         SetInfoFlag(g, kInfoMermaid, w.localPlayer);
         h.luckBonus = int8_t(h.luckBonus + 1);
         return 0;
-    case o::kFountainOfYouth:  // advManager::doEventFountainOfYouth 0x4a25f0 (ENG 0x4a2260)
-        if (h.flags & hero_flag::kFountainOfYouth) return human ? Message(Event(58)) : 0;
-        if (human && Message(Event(57), 14, 0) != 0) return kNotReproduced;
+    case o::kFountainOfYouth:  // Inlined here: advManager::doEventFountainOfYouth GOG 0x4a25f0 (ENG 0x4a2260)
+        if (h.flags & hero_flag::kFountainOfYouth) return human ? MapMessage(0x4a22a8, Event(58)) : 0;
+        if (human && MapMessage(0x4a22e3, Event(57), 14, 0) != 0) return kNotReproduced;
         SetInfoFlag(g, kInfoFountainOfYouth, w.localPlayer);
         h.flags |= hero_flag::kFountainOfYouth;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.maxMovement += 400;
         h.movement += 400;
+        if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);  // L1-02: doEventFountainOfYouth's, human only
         return 0;
-    case o::kOasis:  // advManager::doEventOasis 0x4a3ca0 (ENG 0x4a3910)
-        if (h.flags & hero_flag::kOasis) return human ? Message(Event(94)) : 0;
-        if (human && Message(Event(95), 14, 0) != 0) return kNotReproduced;
+    case o::kOasis:  // Inlined here: advManager::doEventOasis GOG 0x4a3ca0 (ENG 0x4a3910)
+        if (h.flags & hero_flag::kOasis) return human ? MapMessage(0x4a3956, Event(94)) : 0;
+        if (human && MapMessage(0x4a398d, Event(95), 14, 0) != 0) return kNotReproduced;
         h.flags |= hero_flag::kOasis;
         SetInfoFlag(g, kInfoOasis, w.localPlayer);
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.maxMovement += 800;
         h.movement += 800;
+        if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);  // L1-02: doEventOasis's, human only
         return 0;
-    case o::kRallyFlag:  // advManager::doEventRallyFlag 0x4a44c0 (ENG 0x4a4130)
-        if (h.flags & hero_flag::kRallyFlag) return human ? Message(Event(110)) : 0;
-        if (human && Message(Event(111), 0xe, 0, 0xb, 0) != 0) return kNotReproduced;
+    case o::kRallyFlag:  // Inlined here: advManager::doEventRallyFlag 0x4a44c0 (ENG 0x4a4130)
+        if (h.flags & hero_flag::kRallyFlag) return human ? MapMessage(0x4a417a, Event(110)) : 0;
+        if (human && MapMessage(0x4a41b1, Event(111), 0xe, 0, 0xb, 0) != 0) return kNotReproduced;
         h.flags |= hero_flag::kRallyFlag;
         SetInfoFlag(g, kInfoRallyFlag, w.localPlayer);
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.luckBonus = int8_t(h.luckBonus + 1);
         h.maxMovement += 400;
         h.movement += 400;
+        // L1-02: updateHeroLocators(-1, 0, 0) for every player, (-1, 1, 1) for a human, then updBottomView(1, 1, 1).
+        Screen(VisitWorld::ScreenCall::kHeroLocatorsQuiet);
+        if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);
+        Screen(VisitWorld::ScreenCall::kBottomView);
         return 0;
-    case o::kWateringHole:  // advManager::doEventWateringHole 0x4a7ea0 (ENG 0x4a7b10)
-        if (h.flags & hero_flag::kWateringHole) return human ? Message(Event(167)) : 0;
-        if (human && Message(Event(166), 14, 0) != 0) return kNotReproduced;
+    case o::kWateringHole:  // Inlined here: advManager::doEventWateringHole GOG 0x4a7ea0 (ENG 0x4a7b10)
+        if (h.flags & hero_flag::kWateringHole) return human ? MapMessage(0x4a7b56, Event(167)) : 0;
+        if (human && MapMessage(0x4a7b91, Event(166), 14, 0) != 0) return kNotReproduced;
         SetInfoFlag(g, kInfoWateringHole, w.localPlayer);
         h.flags |= hero_flag::kWateringHole;
         h.moraleBonus = int8_t(h.moraleBonus + 1);
         h.maxMovement += 400;
         h.movement += 400;
+        if (human) Screen(VisitWorld::ScreenCall::kHeroLocators);  // GOG 0x4a7fa5
         return 0;
     case o::kFountainOfFortune: return FountainOfFortune();
     case o::kIdolOfFortune: return Idol();
@@ -882,7 +1042,7 @@ int Visit::Dispatch(int32_t type) {
 
     // What only a human is told.
     case o::kEyeOfMagi: return human ? Message(Event(48)) : 0;
-    case o::kSanctuary: return human ? Message(Event(114)) : 0;
+    case o::kSanctuary: return human ? MapMessage(0x4a9a0a, Event(114)) : 0;
     case o::kMonolithExit: return human ? Message(Event(70)) : 0;
 
     // The windows of a human (the AI does nothing here).
@@ -891,14 +1051,18 @@ int Visit::Dispatch(int32_t type) {
     case o::kAnchorPoint: return Anchor();
     case o::kMonolithEntrance: return Monolith(false);
     case o::kMonolithTwoWay: return Monolith(true);
+    // Inlined here: game::getRandomWhirlpool GOG 0x4cde20 (Whirlpool's RandomLith over the whirlpools)
     case o::kWhirlpool: return Whirlpool();
-    case o::kSubterraneanGate: return SubterraneanGate();
+    case o::kSubterraneanGate: return SubterraneanGate();  // with game::getUndergroundGateExit inlined
     case o::kCoverOfDarkness: return CoverOfDarkness();
 
     case o::kPandorasBox: return PandorasBox();
-    case o::kMonster: return WanderingMonster();
+    // doEventWanderingMonster (inlined): the attack pose drawn (completeDraw, updateScreen), then the result.
+    case o::kMonster: Screen(VisitWorld::ScreenCall::kMonsterRedraw); return WanderingMonster();
     case o::kHero: return Hero();
-    case o::kTown: return TownEvent();
+    // The Town, the Garrison and the Shipyard: setPointer(0, ADVENTURE_SET) and showPointer(1) first, for computers
+    // too.
+    case o::kTown: Screen(VisitWorld::ScreenCall::kAdventurePointer); return TownEvent();
     case o::kSeerHut: return SeerHut();
     case o::kQuestGuard: return QuestGuard();
 
@@ -913,11 +1077,18 @@ int Visit::Dispatch(int32_t type) {
     case o::kMine: return Mine();
     case o::kDwelling:
     case o::kDwellingMulti: return Dwelling();
-    case o::kGarrison: return Garrison();
-    case o::kShipyard: return Shipyard();
+    case o::kGarrison: Screen(VisitWorld::ScreenCall::kAdventurePointer); return Garrison();
+    case o::kShipyard: Screen(VisitWorld::ScreenCall::kAdventurePointer); return Shipyard();
     case o::kRefugeeCamp: return RefugeeCamp();
     case o::kSirens: return Sirens();
-    case o::kPrison: return Prison();
+    case o::kPrison:
+        // SoD_SP's HeroFusion (HiHook on the doEventPrison call 0x4a992c, handler 0x1001bb10): in single player a
+        // visitor standing on the prison (x and y, not z) does not free the prisoner onto its own cell; a human is told.
+        if (mod::HeroFusionSp() && uint16_t(h.x) == (point & 0x3ffu) && uint16_t(h.y) == ((point >> 16) & 0x3ffu)) {
+            mod::NoteChange("HeroFusion: the prison under the hero");
+            return human ? Message(mod::PrisonFusionText()) : 0;
+        }
+        return Prison();
     case o::kPyramid: return Pyramid();
 
     // A computer's purchases, the obelisk.
@@ -929,6 +1100,8 @@ int Visit::Dispatch(int32_t type) {
 
     case o::kCartographer: return Cartographer();
     case o::kTavern: return Tavern();
+    // host: Market - doTradingPost GOG 0x5ea0c0 (MarketWindow: the host's market window)
+    // host: Market - doFreelancersGuild GOG 0x5e9e60 (MarketWindow with the hero)
     case o::kTradingPost: return human ? MarketWindow(VisitWindows::MarketKind::TradingPost) : 0;
     case o::kFreelancersGuild: return human ? MarketWindow(VisitWindows::MarketKind::FreelancersGuild) : 0;
     case o::kDenOfThieves: return human ? DenOfThieves() : 0;
@@ -1033,10 +1206,39 @@ bool DispatchEventPorted(int32_t type, bool human) {
     }
 }
 
+VisitObserver g_visitObserver = nullptr;
+
+namespace {
+std::string SeenName(const VisitWorld& w, const map::MapCell& cell) {
+    if (!w.texts) return "";
+    const std::vector<std::string>* names = &w.texts->objectNames;
+    int32_t at = cell.objectType;
+    if (at == o::kCreatureBank)
+        names = &w.texts->creatureBanks, at = cell.objectSubtype;
+    else if (at == o::kDwelling)
+        names = &w.texts->dwellingNames, at = cell.objectSubtype;
+    return at >= 0 && size_t(at) < names->size() ? (*names)[size_t(at)] : "";
+}
+}  // namespace
+
 int DispatchEvent(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t point, bool human) {
     // not ported: advManager::updateRadar GOG 0x413790 — the minimap redraw (UI).
+    // ui only: CAdvPopup::~CAdvPopup GOG 0x41b120 (the University's window on dispatchEvent's stack) and
+    // ui only: THillFortWindow::~THillFortWindow GOG 0x4e7e10: the windows are VisitWindows' overrides' own.
+    // ui only: the arms' windows (Visit::Dispatch -> VisitWindows): THillFortWindow GOG 0x4e75f0, doModal GOG 0x4e7e90,
+    // ui only: type_university_window GOG 0x5ef500, doModal GOG 0x5f0a20, TThievesGuildWindow GOG 0x5c8190,
+    // ui only: heroWindow::centerWindow GOG 0x5ff240 (the windows centred by the overrides).
+    // ui only: the arms' screen work (the visit's ScreenCall): updateHeroLocators GOG 0x4032e0 (after doMapTavern),
+    // ui only: GameTime::delayTil GOG 0x4f82f0 (the 2 s look at a revealed cell), the inlined fizzleCenter's
+    // ui only: mouseManager::hidePointer GOG 0x50d540, saveFizzleSourceX GOG 0x602cc0 and fizzleForwardX GOG 0x602dc0.
+    // ui only: executive::doDialog GOG 0x4b0a10 - the war machine factory's recruitUnit loop: Visit::WarFactory's
+    // Recruit (VisitWindows' Recruit override, RunRecruit's ExecutiveDialog)
+    // The ocean bottle's eraseAndFizzle (inlined in GOG's dispatchEvent):
+    // covers: launchSample GOG 0x59a590 via Dispatch -> OceanBottle -> EraseAndFizzle -> FizzleCenter -> FizzleCenterSound -> LaunchSample
     w.refused = nullptr;
     map::NewMapGame& g = *w.game;
+    std::optional<game::HeroLook> look;
+    if (w.own && w.level) look.emplace(LookInPlay(g, *w.own, w.level->constants));
     if (cell && hero == -1) {
         // advManager::doEvent GOG 0x4aaaa0 with getCurrHero NULL (0x4aaace): moveHero returns the trigger cell it
         // computed before endMoveHero and handleMapEvent, so a walk onto a map event whose guards killed the hero
@@ -1057,6 +1259,7 @@ int DispatchEvent(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t poin
         w.refused = "a hero past the heroes";
         return kNotReproduced;
     }
+    if (g_visitObserver) g_visitObserver({hero, cell->objectType, cell->objectSubtype, point, SeenName(w, *cell)});
     // The type is read before mobilizeCurrHero: it takes the current hero off the map, and a visit of the current hero's
     // own cell (another hero meeting it) leaves the cell empty there; the original's switch runs on the type read first.
     const int32_t type = cell->objectType;
@@ -1064,8 +1267,10 @@ int DispatchEvent(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t poin
         w.refused = "mobilizeCurrHero";
         return kNotReproduced;
     }
+    // covers: advManager::viewPuzzle GOG 0x41a7f0 via Obelisk -> ViewPuzzle
+    // covers: recruitUnit::recruitUnit GOG 0x551460 via WarFactory -> Recruit -> ArmyRecruit
     Visit v{w, g, g.heroes[size_t(hero)], hero, cell, point, human};
-    return v.Dispatch(type);
+    return v.Finish(v.Dispatch(type));
 }
 
 // advManager::doEventShipyard 0x49e2e0 called by itself (doAdvCommand's ADV_COMMAND_SHIPYARD arm: no hero visits;
@@ -1079,7 +1284,34 @@ int DoEventShipyard(VisitWorld& w, map::MapCell* cell, uint32_t point, bool huma
     }
     HeroState none{};
     Visit v{w, g, none, -1, cell, point, human};
-    return v.Shipyard();
+    return v.Finish(v.Shipyard());
+}
+
+// advManager::combatMonsterEvent 0x4ac580 called by itself (ADV-G12's generator).
+int CombatMonsterEventDirect(VisitWorld& w, int32_t hero, map::MapCell* cell, uint32_t point, bool human, int32_t type,
+                             int32_t& number, int32_t type2, int32_t number2, int32_t groups2, int32_t type3,
+                             int32_t number3, int32_t groups3, int& winner) {
+    w.refused = nullptr;
+    map::NewMapGame& g = *w.game;
+    if (!cell || hero < 0 || size_t(hero) >= g.heroes.size()) {
+        w.refused = "combatMonsterEvent: no cell or a hero past the heroes";
+        return kNotReproduced;
+    }
+    Visit v{w, g, g.heroes[size_t(hero)], hero, cell, point, human};
+    const int r = v.CombatMonsterEvent(type, number, type2, number2, groups2, type3, number3, groups3, winner);
+    return w.refused ? kNotReproduced : r;  // CreatureName's refusal (raised creatures of type 150), as in Finish
+}
+
+// advManager::doEventBoat 0x4a1010 called by moveHero's network early exit (the boarding remote move).
+int DoEventBoat(VisitWorld& w, int32_t hero, map::MapCell* cell) {
+    w.refused = nullptr;
+    map::NewMapGame& g = *w.game;
+    if (!cell || hero < 0 || size_t(hero) >= g.heroes.size()) {
+        w.refused = "boat: no cell or a hero past the heroes";
+        return kNotReproduced;
+    }
+    Visit v{w, g, g.heroes[size_t(hero)], hero, cell, 0, false};
+    return v.Boat();
 }
 
 }  // namespace h3::adv

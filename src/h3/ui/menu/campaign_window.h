@@ -4,8 +4,8 @@
 // campaignWindowHandler 0x45f2f0; SCampaign::selectCampaign 0x489590 for the campaign chosen. One screen per set
 // (Restoration of Erathia, Armageddon's Blade, Shadow of Death): the campaigns the completed ones unlock, each a
 // 200 x 116 picture over its preview video, the hovered one's name, a check on the completed ones.
-// The previews play through the game's video (videoOpen per campaign; the Bink state each keeps, BinkPause and
-// restartBink on hover are the video's, not modelled - CampaignHost).
+// The previews play through the game's video: videoOpen per campaign, then the Bink state (BinkManager::g_playingBink)
+// each row keeps, BinkPause and restartBink on hover - the playback host's (CampaignHost's Preview* calls).
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -28,6 +28,13 @@ public:
     // The hovered preview plays (its saved Bink state restored, unpaused, restarted) or every preview pauses.
     virtual void PreviewPlay(int campaign) { (void)campaign; }
     virtual void PreviewPause() {}
+    // openPreview after its videoOpen: the playing Bink unpaused (m_paused 0, BinkPause(0)), its state
+    // copied into the row (g_campaignPreviews[campaign].m_binkState) and the playing one's m_bink cleared, so the next
+    // row's videoOpen does not close it.
+    virtual void PreviewKeep(int campaign) { (void)campaign; }
+    // The window's destructor: rows 0..5 only (the original's loop bound): each live saved state made the
+    // playing one, closeBink, and the cleared state written back. The other rows' videos stay open (as in the original).
+    virtual void PreviewsClose() {}
 };
 
 struct CampaignWorld {

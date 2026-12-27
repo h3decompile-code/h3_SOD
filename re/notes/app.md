@@ -38,6 +38,7 @@ wait 800          # milliseconds
 click 640 60      # a left click at the client position (800 x 600)
 rclick X Y        # a right click
 rdown X Y / rup X Y  # the right button held / released (a quick view stays up between them)
+hold N               # Shift 1, Ctrl 4, Alt 0x20 (decimal sum) held down until the next hold; 0 lets go
 move X Y
 key 0x1c          # a scan code (Enter 0x1c, Escape 0x01, E 0x12, H 0x23, D 0x20, arrows 0x48/0x50/0x4b/0x4d)
 shot FILE.bmp     # the screen (with the pointer) as a 24-bit BMP

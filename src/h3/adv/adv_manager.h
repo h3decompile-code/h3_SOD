@@ -14,10 +14,14 @@
 // read as flags only.
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string>
 
 #include "h3/adv/pathfinder.h"
 #include "h3/map/player_record.h"
 #include "h3/map/newmap.h"
+#include "h3/mod/sodsp_state.h"
+#include "h3/town/hd_qam.h"
 #include "h3/ui/message.h"
 
 namespace h3::adv {
@@ -28,6 +32,7 @@ enum AdvWidgetId : int32_t {
     kAdvSleepId = 6, kAdvMoveId = 7, kAdvCastSpellId = 8, kAdvAdventureOptionsId = 9, kAdvSystemOptionsId = 10,
     kAdvNextHeroId = 11, kAdvEndTurnId = 12, kAdvHeroUpId = 13, kAdvHeroDownId = 14, kAdvHero0Id = 15,
     kAdvTownUpId = 30, kAdvTownDownId = 31, kAdvTown0Id = 32, kAdvChatTextId = 37, kAdvHeroLocator0Id = 39,
+    kAdvHdViewWorldId = 0x3f, kAdvHdReplayId = 0x40, kAdvHdPuzzleId = 0x41, kAdvHdDigId = 0x42, kAdvHdScenarioInfoId = 0x43,
     kAdvHelpFirstId = 2000, kAdvHelpLastId = 2200,  // the right-click help band (genrltxt 110)
 };
 // m_advCommand (doAdvCommand's switch).
@@ -62,6 +67,7 @@ struct AdvInputState {
     int32_t gameCommand = 0;        // g_gameCommand 0x6976d8
     uint32_t forceSwitchMusic = 0;  // g_forceSwitchMusic 0x699544
     uint8_t mapVisibilityBit = 0;   // g_mapVisibilityBit 0x69ccbc (main's solo branch sets 0xff)
+    int32_t hdPanelSlot = -1;       // HD's chosen stack of the lower right panel (HD_SOD 0x011145d8; h3/adv/hd_adv_input.h)
     bool exitFlag = false;          // main's exitFlag (the turn loop ends with g_gameCommand)
     // Not the original's: what the original does past its arrays (a hero -1 dereferenced, ...); nothing more is done.
     const char* refused = nullptr;
@@ -175,6 +181,7 @@ public:
     virtual int32_t ShowScenInfo() = 0;                     // game::showScenInfo: m_dialogReturn
     virtual void QuestLog(int32_t player) = 0;              // doQuestLog
     virtual int32_t AdventureOptions() = 0;                 // doAdventureOptions: m_dialogReturn
+    virtual void ReplayEvents() {}                          // game::playRecordedEvents (HD's own button)
     virtual bool SystemOptions() = 0;                       // doSystemOptions: leave the game
     virtual void TrimLoopingSounds(int max) = 0;
     // game::overview: g_overviewReturnAction (2: a town's button) and g_overviewReturnActionExtra (the town).
@@ -186,12 +193,43 @@ public:
     virtual void TownQuickView(int32_t town, int x, int y, bool shadow) = 0;
     virtual void GarrisonQuickView(int32_t id, int x, int y) = 0;
     virtual void MonsterQuickView(int32_t cell, int x, int y) = 0;
+    // HD Mod's adventure manager (h3/adv/hd_adv_input.h; Options::Hd::extAdvMgr).
+    virtual town::hdqam::Context HdQuickArmy() { return {}; }  // what the quick army keys read
+    virtual void HdSplitArmy(const town::ArmyRef& army, int from, int to) { (void)army, (void)from, (void)to; }
+    virtual void HdViewArmy(const town::ArmyRef& army, int slot, int hero, bool showDismiss, bool rightMouse) {
+        (void)army, (void)slot, (void)hero, (void)showDismiss, (void)rightMouse;
+    }
+    virtual int32_t HdMobility(int32_t hero) { return (void)hero, 0; }  // hero::getMobility()
+    virtual void HdPanelFrame(int slot) { (void)slot; }  // the frame around a stack of the panel, on the screen
+    virtual void HdDrawPanel() {}                        // advManager::drawBottomView(1)
+    virtual void HdThievesGuild() {}
+    virtual void HdMarketplace() {}
+    virtual void HdWearSuit(int32_t hero, int suit, bool keepOthers) { (void)hero, (void)suit, (void)keepOthers; }
+    virtual void HdMenu(int x, int y) { (void)x, (void)y; }
+    virtual bool HdAskDig() { return true; }  // the question before a whole day of digging
+    // SoD_SP's keys and click (h3/adv/sodsp_adv_input.h).
+    virtual int KeysHeld() { return 0; }  // getCurrQuals (a widget's message of a right click does not carry them)
+    virtual void SodSpQuickSave() {}
+    virtual void SodSpQuickLoad() {}       // the main menu then opens the load list of this kind of game
+    virtual void SodSpOptions(bool colours) { (void)colours; }  // its option windows: F12, Ctrl + F12
+    virtual void SodSpNameQuickSaves() {}  // the window with the quick saves' prefix
+    virtual void SodSpBiography(int32_t hero) { (void)hero; }
+    // SoD_SP's window of what an object holds (Alt + right click; h3/ui/screens/sodsp_dialogs.h). false: not one of its
+    // objects, the original's view follows.
+    virtual bool SodSpDialog(int32_t cellIndex) { return (void)cellIndex, false; }
+    // The search's window, then the search (h3/adv/sodsp_find.h): how many were found and what they are called;
+    // nullopt: nothing was chosen.
+    virtual std::optional<int32_t> SodSpFind(mod::SodSpFind& find, std::string& name) {
+        return (void)find, (void)name, std::nullopt;
+    }
 };
 
 // advManager::main(msg): the message rewritten into the executive's terminate (MESSAGE_EXECUTIVE,
 // EXECUTIVE_COMMAND_TERMINATE_LOOP) when the game is over or a handler ends the turn loop. Returns the dispatch result
 // (0 suspended or the turn expired, 1 consumed, 2 forwarded).
 int AdvMain(AdvInputState& s, AdvInputWorld& w, AdvInputHost& host, ui::Message& msg);
+// The main menu's command a key of the map leaves the game with; -1: none.
+int CommandOfKey(int scanCode);
 int ProcessKeyPress(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, const ui::Message& msg,
                     uint32_t& triggerPoint, int32_t& eventCell);
 int ProcessSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, const ui::Message& msg,
@@ -200,6 +238,8 @@ int ProcessDeSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host
                     uint32_t& triggerPoint, int32_t& eventCell);
 void ProcessMapSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, const ui::Message& msg,
                       uint32_t& triggerPoint, int32_t& eventCell);
+// The radar's pixels per map cell of a click on it, by the map's height.
+float RadarScale(int32_t mapHeight);
 void ProcessRadarSelect(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, const ui::Message& msg);
 // playerData::nextTown 0x4bab40 (ENG 0x4ba800) of player p: its first town when the current player (g_currentPlayer,
 // not p) has no current town, else the town after the current player's current town in p's list (wrapping); -1 when
@@ -209,8 +249,10 @@ constexpr int32_t kTownListRefused = INT32_MIN;
 int32_t NextTown(const map::NewMapGame& g, int32_t p, int32_t currentPlayer);
 // The inlined helpers (also used by the host's own commands).
 void HideRoute(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host, bool updateScreen, bool removeTarget,
-               bool changeButton);
-void UpdateScreen(AdvInputState& s, AdvInputHost& host);  // advManager::updateScreen(0, 0) 0x40f270
+               bool changeButton, bool runsWhenPaused = false);
+// advManager::updateScreen(0, 0) 0x40f270. `runsWhenPaused`: HD's own copy of it in its town click tests the pause the
+// wrong way round (HD_SOD 0x0101cbf4).
+void UpdateScreen(AdvInputState& s, AdvInputHost& host, bool runsWhenPaused = false);
 void CheckDimNextHeroBut(const AdvInputWorld& w, AdvInputHost& host);
 void ForceNewHover(AdvInputState& s, const AdvInputWorld& w, AdvInputHost& host);
 

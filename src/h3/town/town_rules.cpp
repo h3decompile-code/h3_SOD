@@ -1,4 +1,5 @@
 #include "h3/town/town_rules.h"
+#include "h3/map/game_memory.h"
 #include "h3/map/player_record.h"
 
 #include "h3/adv/adv_ids.h"
@@ -62,11 +63,13 @@ const TownState* ListTown(const map::NewMapGame& g, int8_t id) {
 }  // namespace
 
 std::optional<bool> HasCapitol(const map::NewMapGame& g, int32_t player) {
-    if (player < 0 || player >= map::kPlayerCount) return std::nullopt;
-    const map::PlayerTowns& pt = g.playerTowns[size_t(player)];
-    // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
-    for (int i = 0; i < pt.count; ++i) {
-        const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, player, i);
+    // m_players[player] unchecked (GOG 0x4b9f44 `movsx eax,byte ptr [ecx+3Eh]`): a player outside 0..7 (a town's hacked
+    // owner byte) reads its overlaid record (ADV-F12); the list up to the count unchecked: a hacked count reads the
+    // record's next fields (player_record.h).
+    const std::optional<int8_t> count = map::AnyPlayerTownCount(g, player);
+    if (!count) return std::nullopt;
+    for (int i = 0; i < *count; ++i) {
+        const std::optional<int8_t> slot = map::AnyPlayerTownAt(g, player, i);
         if (!slot) return std::nullopt;
         const TownState* t = ListTown(g, *slot);
         if (!t) return std::nullopt;
@@ -114,11 +117,12 @@ int DestroyExtraCapitol(map::NewMapGame& g, int32_t town, const map::RandomObjec
     if (town < 0 || size_t(town) >= g.towns.size()) return kNotReproduced;
     TownState& t = g.towns[size_t(town)];
     if (!Built(t, B::Capitol) || t.owner < 0) return 0;
-    if (t.owner >= map::kPlayerCount) return kNotReproduced;
-    const map::PlayerTowns& pt = g.playerTowns[size_t(t.owner)];
-    // The list up to the count unchecked: a hacked count reads the record's next fields (player_record.h).
-    for (int i = 0; i < pt.count; ++i) {
-        const std::optional<int8_t> slot = map::PlayerTownAt(pt.towns, t.owner, i);
+    // m_players[owner] unchecked: an owner past 7 reads its overlaid record (ADV-F12); the list up to the count
+    // unchecked (player_record.h).
+    const std::optional<int8_t> count = map::AnyPlayerTownCount(g, t.owner);
+    if (!count) return kNotReproduced;
+    for (int i = 0; i < *count; ++i) {
+        const std::optional<int8_t> slot = map::AnyPlayerTownAt(g, t.owner, i);
         if (!slot) return kNotReproduced;
         const int8_t id = *slot;
         if (uint8_t(id) == t.number) continue;
@@ -156,11 +160,8 @@ int UpdateShipyard(map::NewMapGame& g, int32_t town, const game::TownConstants& 
     }
     if (!Built(t, B::Ship)) return 0;
     t.built &= ~BuildingBit(B::Ship);
-    if (int8_t(t.type) < 0 || t.type >= game::kTownTypeCount) return kNotReproduced;
-    t.builtIncluded = t.built;
-    for (int k = 0; k < game::kBuildingCount; ++k)
-        if (Built(t, k)) t.builtIncluded |= c.included[t.type * game::kBuildingCount + k];
-    return 0;
+    // updateFullBuildingMask (types 9..18 read the dwelling costs after the table, TH-Q1).
+    return game::UpdateFullBuildingMask(t, c) ? 0 : kNotReproduced;
 }
 
 std::optional<HallView> SetupHall(const TownState& t, const map::NewMapGame& g, int32_t localPlayer,

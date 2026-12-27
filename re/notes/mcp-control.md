@@ -72,7 +72,7 @@ Queries (read only):
 | `api.version` | - | `version`, `server`, `methods` |
 | `api.describe` | - | `methods[]`: name, kind, description, params (schema), available |
 | `game.date` | - | `running`, `day`, `week`, `month`, `dayNumber` |
-| `game.players` | - | `currentPlayer`, `players[8]`: player, color, name, human, aiType, alive, resources{wood..gold}, income{...}, heroes[], currentHero, towns[] |
+| `game.players` | - | `currentPlayer`, `players[8]`: player, color, name, human, aiType, alive, resources{wood..gold}, income{...}, tavern[2] (the heroes offered, -1 none), heroes[], currentHero, towns[] |
 | `game.heroes` | `player?`, `all?` | `heroes[]`: id, name, owner, position[x,y,z], class, level, experience, movement, maxMovement, spellPoints, army[] (default: heroes owned by a player) |
 | `game.hero` | `id` | the summary plus female, picture, sleeping, inBoat, flags, morale/luck bonus, primary{attack..knowledge}, secondary[] (skill, name, level, position in the hero screen), artifacts[] (slot, artifact, name, extra), backpack[], spells[], spellsAvailable[] |
 | `game.towns` | `player?` (-1 neutral) | `towns[]`: id, name, type, typeName, owner, position, garrisonHero, visitingHero, builtThisTurn |
@@ -88,7 +88,8 @@ Commands (as a player):
 
 | Method | Params | Effect |
 |---|---|---|
-| `input.click` | `x`, `y`, `button?` | a click queued like the script's `click` / `rclick` |
+| `input.click` | `x`, `y`, `button?`, `press?` | a click queued like the script's `click` / `rclick`; `press` down / up: the right button held and let go |
+| `input.hold` | `keys` | Shift, Ctrl, Alt and one letter kept down for what comes after; an empty list lets them go |
 | `input.move` | `x`, `y` | the mouse moved |
 | `input.key` | `key` (scan code or name: letters, digits, enter, esc, space, tab, backspace, arrows, pageup/down, home, end, delete, shift, ctrl, alt, f1..f10) | a key pressed and released |
 | `input.wait` | `ms` | a pause in the queue |
@@ -108,6 +109,29 @@ Notes on the data: the selected hero of a human's turn is lifted off its cell (a
 the original), so `map.cells` lists the heroes of the rectangle separately. Values are the raw stored ones
 (out-of-range values of hacked maps are reported as they are; names only where the id is in its table). The API sees
 the whole state (no fog of war): it is a debugging and testing interface.
+
+### The AI player's methods
+
+`play_look.cpp` reads, `play_control.cpp` orders; the driver is `tools/play/h3play.py`, the manual
+[docs/skills/heroes3-play](../../docs/skills/heroes3-play/SKILL.md). Every order goes through the game's own input and
+is an action: it answers `{action}`, `play.result` tells `running`, `done`, `no_effect`, `failed` (with the reason) or
+`timeout`, with what changed for the player meanwhile. Nothing here shows a future roll.
+
+| Method | Params |
+|---|---|
+| `look.state`, `look.battle`, `look.texts` | - |
+| `look.window` | `all?` |
+| `look.battle_orders` | `stack?` (a letter of `look.battle`, the enemy's too) |
+| `look.objects` | `x? y? z? w? h? type? maxCost? max?` |
+| `look.path` | `x y z` |
+| `play.result` | `action` |
+| `play.select` | `hero` |
+| `play.go` | `x y z hero?` |
+| `play.click` | `widget` or `x y`, `right?` |
+| `play.answer` | `yes` |
+| `play.key` | `key` |
+| `play.end_turn` | - |
+| `play.battle` | `order`, `hex? from? spell? hex2? rounds?` |
 
 ## How to use
 

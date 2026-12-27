@@ -1,4 +1,5 @@
 #include "h3/combat/battle_start.h"
+#include "h3/core/refusal.h"
 #include "h3/game/town_state.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include "h3/combat/human.h"
 #include "h3/combat/next_army.h"
 #include "h3/map/h3m_random.h"
+#include "h3/mod/hdplus.h"
 #include "h3/mod/options.h"
 
 namespace h3::combat {
@@ -70,6 +72,7 @@ struct Picker {
     Picker(int32_t lo, int32_t hi) : low(lo), left(hi - lo + 1), available(size_t(hi - lo + 1), 1) {}
     int32_t Pick(Random& rng) {
         if (left <= 0) return low - 1;
+        // rng: GOG 0x50c761 (TPickANumber::pick)
         int32_t skip = rng.Range(0, left - 1);
         size_t idx = 0;
         for (;; ++idx) {
@@ -105,13 +108,13 @@ std::optional<bool> Deploy(Battle& b, int32_t side, int32_t index, int32_t type,
                            const game::HeroState* hero, int32_t hex, int32_t slot, const CombatContext& c) {
     // A type outside the table (a hacked army's int16 slot) reads the exe's row (UI round 22, CreatureStatsAt);
     // unknown memory there is refused by InitStack.
-    if (index < 0 || index >= kStacksPerSide) return std::nullopt;
+    if (index < 0 || index >= kStacksPerSide) return H3_REFUSED;
     const StackRef r{int8_t(side), int8_t(index)};
     b.Links(r).auraTargets.clear();  // army::initClean
     b.Links(r).auraSources.clear();
     const uint32_t now = Shown(b) ? b.view->Time() : c.now;  // army::initClean reads the clock
-    if (!InitStack(b.At(r), type, count, hero, side, index, hex, slot, now, b.field, c)) return std::nullopt;
-    if (hex >= 0 && hex < kHexCount && !AddAura(b, r)) return std::nullopt;
+    if (!InitStack(b.At(r), type, count, hero, side, index, hex, slot, now, b.field, c)) return H3_REFUSED;
+    if (hex >= 0 && hex < kHexCount && !AddAura(b, r)) return H3_REFUSED;
     return true;
 }
 
@@ -179,9 +182,9 @@ std::optional<int32_t> MoreTreesNear(const map::MapBody& m, int32_t width, int32
     const int32_t left = std::max(x - 3, 0), right = std::min(x + 4, width);
     for (int32_t py = top; py < bottom; ++py)
         for (int32_t px = left; px < right; ++px) {
-            // type_point::isValid checks x and y only.
+            // Inlined here: type_point::isValid GOG 0x4b1330 (getCell's test: x and y only; the loop stays on the map)
             const int64_t i = (int64_t(z) * m.size + py) * m.size + px;
-            if (i < 0 || uint64_t(i) >= m.cells.size()) return std::nullopt;
+            if (i < 0 || uint64_t(i) >= m.cells.size()) return H3_REFUSED;
             switch (m.cells[size_t(i)].objectType) {
             case Raw(ObjectType::Brush):
             case Raw(ObjectType::Bush):
@@ -211,7 +214,7 @@ std::optional<BattleSite> SiteAt(const map::MapBody& m, const map::MapObjects& s
     // advManager::getCell: a point outside the map (x, y) reads cell 0.
     const bool valid = x >= 0 && y >= 0 && x < width && y < height;
     const int64_t i = valid ? (int64_t(z) * m.size + y) * m.size + x : 0;
-    if (i < 0 || uint64_t(i) >= m.cells.size()) return std::nullopt;
+    if (i < 0 || uint64_t(i) >= m.cells.size()) return H3_REFUSED;
     const map::MapCell& cell = m.cells[size_t(i)];
     BattleSite site;
     site.x = int16_t(x);
@@ -219,14 +222,14 @@ std::optional<BattleSite> SiteAt(const map::MapBody& m, const map::MapObjects& s
     site.z = int16_t(z);
     // getMapObject / getMapExtraInfo: a hero's cell reads what is under a visible hero, a boat's what it obscures.
     if (cell.objectType == Raw(ObjectType::Hero)) {
-        if (cell.setup >= heroes.size()) return std::nullopt;
+        if (cell.setup >= heroes.size()) return H3_REFUSED;
         const game::HeroState& h = heroes[cell.setup];
         site.objectType = h.isVisible ? h.objectTypeUnder : 0;
         site.extraInfo = h.objectBelowSetup;
     } else {
         const std::optional<int32_t> type = map::CellObjectType(cell, s);
         const std::optional<uint32_t> data = map::CellObjectData(cell, s);
-        if (!type || !data) return std::nullopt;
+        if (!type || !data) return H3_REFUSED;
         site.objectType = *type;
         site.extraInfo = *data;
     }
@@ -237,10 +240,10 @@ std::optional<BattleSite> SiteAt(const map::MapBody& m, const map::MapObjects& s
     for (size_t k = 0; k < heroes.size(); ++k)
         under[k] = {heroes[k].isVisible, heroes[k].objectTypeUnder, heroes[k].objectBelowFlag};
     const std::optional<int32_t> special = adv::SpecialTerrain(cell, s, under);
-    if (!special) return std::nullopt;
+    if (!special) return H3_REFUSED;
     site.specialTerrain = *special;
     const std::optional<int32_t> trees = MoreTreesNear(m, width, height, x, y, z);
-    if (!trees) return std::nullopt;
+    if (!trees) return H3_REFUSED;
     site.trees = *trees;
     site.mines = mines;
     return site;
@@ -343,6 +346,47 @@ HeroSpriteName HeroSpriteRead(const StartConstants& k, int32_t heroClass, int32_
     return out;
 }
 
+HeroSpriteRecord HeroSpriteRecordRead(const StartConstants& k, int32_t heroClass, int32_t sex) {
+    HeroSpriteRecord out;
+    if (!k.oorExe || sex < 0 || sex > 1) return out;
+    const HeroSpriteName r = HeroSpriteRead(k, heroClass, sex);
+    if (r.read != OorRead::Runs) return out;
+    const res::ExeImage& exe = *k.oorExe;
+    // The name: fixed bytes, or a string of the initialized .data that names a DEF (the exe's literals live there:
+    // "CH00.DEF" at GOG 0x66feb4, "ObLPs03.def" 0x66d2e8 - nothing writes them). A .data run that is no printable DEF
+    // name may be a buffer the game rewrites: not known.
+    constexpr size_t kLongestName = 64;  // a DEF name; a longer run of bytes is not one
+    std::string name;
+    bool fromData = false;
+    for (uint32_t at = r.name;; ++at) {
+        const uint8_t* c = GogFixed(exe, at, 1);
+        if (!c) {
+            c = exe.At(at, 1);
+            fromData = true;
+        }
+        if (!c || name.size() > kLongestName) return out;
+        if (*c == 0) break;
+        name += char(*c);
+    }
+    if (fromData) {
+        const bool printable = std::all_of(name.begin(), name.end(), [](char ch) { return ch >= 0x20 && ch < 0x7f; });
+        const bool def = name.size() > 4 && _stricmp(name.c_str() + name.size() - 4, ".def") == 0;
+        if (!printable || !def) return out;
+    }
+    out.known = true;
+    out.name = name;
+    const uint32_t e = kGogHeroSprites + uint32_t(r.town) * 0x20 + uint32_t(sex) * 0x10;
+    // The record's casting fields after the name pointer: x, y and the casting frame (one dword each).
+    constexpr uint32_t kCastX = 0x4, kCastY = 0x8, kCastFrame = 0xc, kRecordEnd = 0x10;
+    if (const uint8_t* p = GogFixed(exe, e + kCastX, kRecordEnd - kCastX)) {
+        out.castKnown = true;
+        out.castX = int32_t(GogU32(p));
+        out.castY = int32_t(GogU32(p + (kCastY - kCastX)));
+        out.castFrame = int32_t(GogU32(p + (kCastFrame - kCastX)));
+    }
+    return out;
+}
+
 bool LoadOorSiegeRows(const res::ExeImage& exe, StartConstants& out) {
     auto fixed = [&](uint32_t va, size_t n) { return GogFixed(exe, va, n); };
     auto u32 = GogU32;
@@ -401,6 +445,9 @@ bool LoadOorSiegeRows(const res::ExeImage& exe, StartConstants& out) {
 // combatManager::determineCombatTerrain 0x4643b0.
 std::optional<bool> DetermineCombatTerrain(Battle& b, const BattleSite& site, const CombatContext& c) {
     BattleField& f = b.field;
+    // Inlined here: NewmapCell::getMapObject GOG 0x4fcbd0 (site.objectType: SiteAt reads what a hero or boat obscures)
+    // Inlined here: NewmapCell::getMapExtraInfo GOG 0x4fcc30 (site.extraInfo, read the same way by SiteAt)
+    // Inlined here: NewmapCell::getSpecialTerrain GOG 0x4fce20 (site.specialTerrain: SiteAt's adv::SpecialTerrain)
     f.specialTerrain = -1;
     b.onBoats = 0;
     b.antiMagicGarrison = 0;
@@ -411,6 +458,7 @@ std::optional<bool> DetermineCombatTerrain(Battle& b, const BattleSite& site, co
     if (z & 8) z -= 16;
     if (f.hasTown) {
         // town::getNativeTerrain: the table by the signed char type, unchecked (a hacked type reads the words around).
+        // Inlined here: town::getNativeTerrain GOG 0x5c1440
         terrain = c.constants->townNativeTerrain[int8_t(f.townType) + kSignedByteBias];
     } else if (InBoat(f.heroes[0]) || InBoat(f.heroes[1]) ||
                (site.objectType == Raw(ObjectType::Shipwreck) && entrance) ||
@@ -420,7 +468,7 @@ std::optional<bool> DetermineCombatTerrain(Battle& b, const BattleSite& site, co
     } else if (z > 0) {
         terrain = Raw(Terrain::Subterranean);  // subterranean
     } else if (site.objectType == Raw(ObjectType::Mine) && entrance) {
-        if (!site.mines || site.extraInfo >= site.mines->size()) return std::nullopt;
+        if (!site.mines || site.extraInfo >= site.mines->size()) return H3_REFUSED;
         const MineInfo& mine = (*site.mines)[site.extraInfo];
         if (mine.type == Raw(content::Resource::Gold) || mine.type == Raw(content::Resource::Crystal) ||
             mine.abandoned) {
@@ -469,6 +517,7 @@ int32_t BackgroundCode(Battle& b, const BattleSite& site) {
     } else if (f.specialTerrain == kSpecialNone) {
         code = kBeachBackground;
     } else {
+        // Inlined here: advManager::moreTreesNear GOG 0x41adb0 (site.trees: SiteAt's MoreTreesNear of the battle's cell)
         code = f.landType * 3 + site.trees;
     }
     b.combatCycleType = 1;
@@ -480,6 +529,7 @@ int32_t BackgroundCode(Battle& b, const BattleSite& site) {
 std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatContext& c, Random& rng,
                                 StartGlobals& g) {
     g.combatSeed = in.seed;
+    // Inlined here: sRand GOG 0x50c5f0 (rng.Seed); advManager::getCell GOG 0x412bd0 (the caller's SiteAt: in.site)
     g.lastSeed = uint32_t(in.x) * 0x1aed3u + uint32_t(in.y) * 0x28f79u + 0x13ea1u;  // sRand keeps its seed
     rng.Seed(g.lastSeed);
     b.mapPoint = (uint32_t(uint16_t(in.site.x)) & 0x3ff) | ((uint32_t(uint16_t(in.site.y)) & 0x3ff) << kPointYShift) |
@@ -499,10 +549,12 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
             b.localHuman[side] = 0;
             b.angelicAlliance[side] = 0;
         } else {
-            if (p >= map::kPlayerCount) return std::nullopt;
+            if (p >= map::kPlayerCount) return H3_REFUSED;
+            // Inlined here: game::isHuman GOG 0x4ce940 and game::isLocalHuman GOG 0x4ce970 (the player's flags)
             b.notAi[side] = in.players[size_t(p)].human;
             b.localHuman[side] = in.players[size_t(p)].localHuman;
-            // playerData::hasGivenArtifact GOG 0x4bacb0 (the Angelic Alliance): the caller's, in players[].
+            // not called here: playerData::hasGivenArtifact GOG 0x4bacb0 (the Angelic Alliance) - by design: the
+            // caller evaluates it into players[] just before setupCombat (app/combat.cpp).
             b.angelicAlliance[side] = in.players[size_t(p)].angelicAlliance;
         }
         b.artifactCast[side] = 1;
@@ -538,7 +590,7 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
         }
         f.siegeKind = kDrawbridgeUp;  // the drawbridge up
     }
-    if (!DetermineCombatTerrain(b, in.site, c)) return std::nullopt;
+    if (!DetermineCombatTerrain(b, in.site, c)) return H3_REFUSED;
     b.surrounded = in.surrounded;
     b.background = BackgroundCode(b, in.site);
     // getBackgroundName's terrain arm reads g_terrainCombatBackgrounds[terrain][trees] (GOG 0x63d2f0, 10 x 3 name
@@ -549,12 +601,13 @@ std::optional<bool> SetupCombat(Battle& b, const StartInputs& in, const CombatCo
         !b.onBoats && (f.landType < Raw(Terrain::Dirt) || f.landType > Raw(Terrain::Rock))) {
         const uint32_t entry = kGogTerrainBackgrounds + uint32_t(f.landType) * 12 + uint32_t(in.site.trees) * 4;
         g.originalFaults = in.start && in.start->oorExe && GogAddress(entry) == OorRead::Faults;
-        return std::nullopt;
+        return H3_REFUSED;
     }
     return true;
 }
 
 // combatManager::initializeArchers 0x466c50.
+// drawing only: ResourceManager::GetSprite GOG 0x55c7b0 - the towers' archer DEF (the combat screen loads it)
 void InitializeArchers(Battle& b, const StartConstants& k) {
     for (TowerState& t : b.towers) t = TowerState{};
     if (b.field.siege < kSiegeCitadel) return;
@@ -606,6 +659,13 @@ std::optional<bool> LoadArmies(Battle& b, bool surrounded, const StartInputs& in
     // not ported: army::loadResources GOG 0x43d9f0 — the stacks' sprites and sounds (the combat screen loads them).
     const StartConstants& k = *in.start;
     BattleField& f = b.field;
+    // H3.CombatAnimation's LoHook 0x4631e6 (handler 0x10001190): the marks of the stacks, the heroes and the heroes'
+    // flags of the battle before are cleared, the towers' are not.
+    if (mod::SodSp(&mod::Options::SodSp::combatAnimation)) {
+        constexpr size_t kClearedMarks = 0x2c;
+        std::fill_n(b.redraw.begin(), kClearedMarks, uint8_t(0));
+        mod::NoteChange("H3.CombatAnimation: a new battle's marks");
+    }
     for (int32_t side = 0; side < kSides; ++side) {
         for (int32_t slot = 0; slot < kSideStacks; ++slot) {
             const StackRef r{int8_t(side), int8_t(slot)};
@@ -618,11 +678,12 @@ std::optional<bool> LoadArmies(Battle& b, bool surrounded, const StartInputs& in
         }
         b.stackCount[size_t(side)] = 0;
         const game::HeroState* hero = f.heroes[size_t(side)];
-        if (!b.hasArmyGroup[size_t(side)]) return std::nullopt;  // getNumArmies on a null group
+        if (!b.hasArmyGroup[size_t(side)]) return H3_REFUSED;  // getNumArmies on a null group
         const auto& types = b.armyGroupTypes[size_t(side)];
         const auto& counts = b.armyGroupCounts[size_t(side)];
         const bool grouped = hero && (hero->unk48 & 1) && b.notAi[size_t(side)];
-        int32_t layout = -1;  // armyGroup::getNumArmies - 1
+        // Inlined here: armyGroup::getNumArmies GOG 0x44acc0 (minus 1: the deployment layout)
+        int32_t layout = -1;
         for (int32_t t : types) layout += t != -1;
         int32_t placed = 0;
         for (int32_t i = 0; i < kHeroArmySlots; ++i) {
@@ -632,32 +693,32 @@ std::optional<bool> LoadArmies(Battle& b, bool surrounded, const StartInputs& in
                 hex = k.deploySurrounded[side][placed];
             } else {
                 const int32_t ordinal = grouped ? k.deployGrouped[layout][placed] : k.deploySpread[layout][placed];
-                if (ordinal < 0 || ordinal > kHeroArmySlots - 1) return std::nullopt;
+                if (ordinal < 0 || ordinal > kHeroArmySlots - 1) return H3_REFUSED;
                 hex = k.deployHexes[side][ordinal];
             }
-            if (!Deploy(b, side, placed, types[size_t(i)], counts[size_t(i)], hero, hex, i, c)) return std::nullopt;
+            if (!Deploy(b, side, placed, types[size_t(i)], counts[size_t(i)], hero, hex, i, c)) return H3_REFUSED;
             ++placed;
         }
         if (hero && !surrounded) {
             const game::HeroTables& t = *c.tables;
             if (f.siege > kSiegeNone && side == 0) {
-                if (!Deploy(b, 0, placed, kCatapult, 1, hero, kCatapultHex, -1, c)) return std::nullopt;
+                if (!Deploy(b, 0, placed, kCatapult, 1, hero, kCatapultHex, -1, c)) return H3_REFUSED;
                 ++placed;
             }
             if (game::WearsArtifact(*hero, Raw(ArtifactId::Ballista), t) && (f.siege == kSiegeNone || side != 1)) {
                 if (!Deploy(b, side, placed, kBallista, 1, hero, side ? kBallistaHexRight : kBallistaHexLeft, -1, c))
-                    return std::nullopt;
+                    return H3_REFUSED;
                 ++placed;
             }
             if (game::WearsArtifact(*hero, Raw(ArtifactId::FirstAidTent), t)) {
                 const int32_t tentHex = side ? kFirstAidTentHexRight : kFirstAidTentHexLeft;
                 if (!Deploy(b, side, placed, kFirstAidTent, 1, hero, tentHex, -1, c))
-                    return std::nullopt;
+                    return H3_REFUSED;
                 ++placed;
             }
             if (game::WearsArtifact(*hero, Raw(ArtifactId::AmmoCart), t)) {
                 if (!Deploy(b, side, placed, kAmmoCart, 1, hero, side ? kAmmoCartHexRight : kAmmoCartHexLeft, -1, c))
-                    return std::nullopt;
+                    return H3_REFUSED;
                 ++placed;
             }
         }
@@ -668,15 +729,15 @@ std::optional<bool> LoadArmies(Battle& b, bool surrounded, const StartInputs& in
             town.built = f.townBuilt;
             int32_t archers = 0, archerLevel = 0;
             game::CalcNumLevelArchers(town, archers, archerLevel);
-            if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kKeepHex, -1, c)) return std::nullopt;
+            if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kKeepHex, -1, c)) return H3_REFUSED;
             b.towers[0].armySlot = placed;
             ++placed;
             if (f.siege == kSiegeCastle) {
                 archers = (archers + 1) / 2;
-                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kUpperTowerHex, -1, c)) return std::nullopt;
+                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kUpperTowerHex, -1, c)) return H3_REFUSED;
                 b.towers[2].armySlot = placed;
                 ++placed;
-                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kLowerTowerHex, -1, c)) return std::nullopt;
+                if (!Deploy(b, 1, placed, kArrowTower, archers, hero, kLowerTowerHex, -1, c)) return H3_REFUSED;
                 b.towers[1].armySlot = placed;
                 ++placed;
             }
@@ -762,13 +823,14 @@ std::optional<bool> InitNonVisualVars(Battle& b, const StartInputs& in, const Co
     b.f132b0 = {};
     b.winner = 3;
     b.activeStack = StackRef{};
-    if (b.blueHighlight) {  // turnOffHighlighter(false)
+    // Inlined here: combatManager::turnOffHighlighter GOG 0x477e10 (false: no redraw marked)
+    if (b.blueHighlight) {
         b.blueHighlight = 0;
         b.creatureAtMousePos = -1;
     }
     SetupAdjacency(b);
     GenerateMap(b);
-    if (!LoadArmies(b, b.surrounded != 0, in, c)) return std::nullopt;
+    if (!LoadArmies(b, b.surrounded != 0, in, c)) return H3_REFUSED;
     // checkNativeTerrain (inlined).
     for (size_t side = 0; side < kSides; ++side) {
         b.onNativeTerrain[side] = 0;
@@ -787,9 +849,11 @@ namespace {
 // below its first row, not the first column and not past column 15 with its width, no obstacle bits on the anchor
 // or its cells (columns 3..13); on RoE/AB maps the shape keeps two hexes before a fortified Stronghold's wall. The
 // obstacle (its DEF loaded, owner -1, visible, no damage or duration, no dispel effect) blocks its cells.
+// drawing only: ResourceManager::GetSprite GOG 0x55c7b0 - the obstacle's DEF (the combat screen loads it)
 std::optional<bool> PlaceRandomObstacle(Battle& b, const ObstacleShape& shape, int16_t id, const CombatContext& c,
                                         Random& rng) {
     const BattleField& f = b.field;
+    // Inlined here: TPickANumber::TPickANumber GOG 0x50c6e0 and TPickANumber::pick GOG 0x50c740 (Picker, this file)
     Picker picker(kObstacleFirstHex, kObstacleLastHex);
     for (;;) {
         const int32_t hex = picker.Pick(rng);
@@ -806,7 +870,7 @@ std::optional<bool> PlaceRandomObstacle(Battle& b, const ObstacleShape& shape, i
                 overlap = true;
                 break;
             }
-            if (cell < 0 || cell >= kHexCount) return std::nullopt;
+            if (cell < 0 || cell >= kHexCount) return H3_REFUSED;
             if (f.obstacleBits[size_t(cell)] & kObstacleBitsMask) {
                 overlap = true;
                 break;
@@ -818,7 +882,7 @@ std::optional<bool> PlaceRandomObstacle(Battle& b, const ObstacleShape& shape, i
             if (wall == kDrawbridgeHex) wall = 0x5d;
             if (wall - 2 <= shape.width + hex) continue;
         }
-        if (!AddObstacle(b, shape.cells, uint8_t(hex), -1, 1, 0, 0, -1, hex, 2, id)) return std::nullopt;
+        if (!AddObstacle(b, shape.cells, uint8_t(hex), -1, 1, 0, 0, -1, hex, 2, id)) return H3_REFUSED;
         return true;
     }
 }
@@ -827,6 +891,7 @@ std::optional<bool> PlaceRandomObstacle(Battle& b, const ObstacleShape& shape, i
 // hexes (up to 25, -1 ends) are blocked and counted, +0x53a0 keeps it.
 int32_t PlaceLargeObstacle(Battle& b, uint32_t terrainMask, uint32_t specialMask, const StartConstants& k,
                            Random& rng) {
+    // Inlined here: TPickANumber::TPickANumber GOG 0x50c6e0 and TPickANumber::pick GOG 0x50c740 (Picker, this file)
     Picker picker(0, kElevationOverlays - 1);
     int32_t id = picker.Pick(rng);
     for (;; id = picker.Pick(rng)) {
@@ -848,6 +913,7 @@ int32_t PlaceLargeObstacle(Battle& b, uint32_t terrainMask, uint32_t specialMask
 // of a listed shape loses the bit 0x01 on its anchor and puts it on one of its cells (mod::AnchorMoveOf). The handler
 // writes the cell unchecked: the shapes' minimum rows and widths keep it on the field for every anchor placeObstacle
 // draws (the Tower moat's land mines have no case).
+// drawing only: ResourceManager::GetSprite GOG 0x55c7b0 - setupAndLoadObstacles' DEFs (the combat screen loads them)
 void AnchorBugMove(Battle& b) {
     constexpr uint8_t kNotOrigin = 0xfe;  // all but obstacleBits 0x01
     if (!mod::AnchorBugOn()) return;
@@ -888,10 +954,10 @@ std::optional<bool> SetupAndLoadObstaclesOriginal(Battle& b, const StartInputs& 
             // s_wallTraits[type] past its 9 rows: the static words OpenBattle's loadIcons check let through, else
             // run-time memory (not reproduced).
             const OorSiegeRow& row = k.oorSiege[size_t(townType + kSignedByteBias)];
-            if (!row.hitPointsKnown) return std::nullopt;
+            if (!row.hitPointsKnown) return H3_REFUSED;
             for (size_t w = 0; w < kWallSections; ++w) b.wallLevel[w] = row.hitPoints[w];
         } else {
-            if (!in.walls) return std::nullopt;
+            if (!in.walls) return H3_REFUSED;
             for (size_t w = 0; w < kWallSections; ++w)
                 b.wallLevel[w] = (*in.walls)[size_t(townType) * kWallSections + w].hitPoints;
         }
@@ -913,10 +979,11 @@ std::optional<bool> SetupAndLoadObstaclesOriginal(Battle& b, const StartInputs& 
                 const int32_t hex = c.constants->moatA[row];
                 const game::HeroState* hero = f.heroes[1];
                 auto landMine = [&](int32_t power, int32_t level) -> std::optional<int32_t> {
-                    //  combatManager::computeSpellDamage GOG 0x5a7890 (Land Mine, power, level) without a hero or
+                    // Inlined here: combatManager::computeSpellDamage GOG 0x5a7890 (Land Mine, power, level)
+                    // without a hero or
                     // target. m_effect[level] unchecked (game::SpellEffectAt).
                     const std::optional<int32_t> effect = game::SpellEffectAt(*c.spells, Raw(SpellId::LandMine), level);
-                    if (!effect) return std::nullopt;
+                    if (!effect) return H3_REFUSED;
                     const game::SpellInfo& sp = (*c.spells)[Raw(SpellId::LandMine)];
                     return SpellDamageOnTarget(*effect + sp.power * power, Raw(SpellId::LandMine), nullptr, nullptr, c);
                 };
@@ -928,25 +995,25 @@ std::optional<bool> SetupAndLoadObstaclesOriginal(Battle& b, const StartInputs& 
                     std::optional<int32_t> d;
                     if (hero) {
                         const std::optional<int32_t> level = heroLevel();
-                        if (!level) return std::nullopt;
+                        if (!level) return H3_REFUSED;
                         d = landMine(b.spellPower[1], *level);
                     } else {
                         d = landMine(3, 0);
                     }
-                    if (!d) return std::nullopt;
+                    if (!d) return H3_REFUSED;
                     damage = *d;
                 } else {
                     damage = k.moatDamage[kTownTower];
                     if (hero) {
                         const std::optional<int32_t> level = heroLevel();
-                        if (!level) return std::nullopt;
+                        if (!level) return H3_REFUSED;
                         const std::optional<int32_t> d = landMine(b.spellPower[1], *level);
-                        if (!d) return std::nullopt;
+                        if (!d) return H3_REFUSED;
                         if (*d > damage) damage = *d;
                     }
                 }
                 if (!AddObstacle(b, k.landMine.cells, uint8_t(hex), 1, 0, damage, 0, 0x3b, hex, 8, 92))
-                    return std::nullopt;
+                    return H3_REFUSED;
             }
         }
         if (c.mapKind > kMapAB || townType != kTownStronghold || f.siege < kSiegeCitadel) return true;
@@ -956,12 +1023,14 @@ std::optional<bool> SetupAndLoadObstaclesOriginal(Battle& b, const StartInputs& 
         return true;
     }
     const bool fortifiedStronghold = f.siege >= kSiegeCitadel && townType == kTownStronghold;
+    // rng: GOG 0x466776 (one CALL for both arms)
     int32_t budget = fortifiedStronghold ? rng.Range(10, 16) : rng.Range(5, 12);
     uint32_t terrainMask = 0, specialMask = 0;
     if (f.specialTerrain != -1)
         specialMask = 1u << (f.specialTerrain & 31);
     else
         terrainMask = 1u << (f.landType & 31);
+    // Inlined here: TPickANumber::TPickANumber GOG 0x50c6e0 and TPickANumber::pick GOG 0x50c740 (Picker, this file)
     if (!fortifiedStronghold && rng.Range(1, kPercentMax) <= kLargeObstacleChance)
         budget -= PlaceLargeObstacle(b, terrainMask, specialMask, k, rng) / 2;
     int32_t placed = 0;
@@ -976,7 +1045,7 @@ std::optional<bool> SetupAndLoadObstaclesOriginal(Battle& b, const StartInputs& 
         }
         if (id < 0) break;
         const std::optional<bool> ok = PlaceRandomObstacle(b, k.obstacles[size_t(id)], int16_t(id), c, rng);
-        if (!ok) return std::nullopt;
+        if (!ok) return H3_REFUSED;
         if (*ok) placed += int32_t(k.obstacles[size_t(id)].cells.size());
     }
     return true;
@@ -992,7 +1061,7 @@ std::optional<bool> PlaceAllObstacles(Battle& b, const StartConstants& k, const 
         specialMask = 1u << (f.specialTerrain & 31);
     else
         terrainMask = 1u << (f.landType & 31);
-    // TPickANumber::TPickANumber GOG 0x50c6e0 (0, 90); Pick: TPickANumber::pick GOG 0x50c740
+    // Inlined here: TPickANumber::TPickANumber GOG 0x50c6e0 (0, 90) and TPickANumber::pick GOG 0x50c740 (Picker)
     Picker picker(0, kObstacleShapes - 1);
     for (;;) {
         int32_t id;
@@ -1003,26 +1072,46 @@ std::optional<bool> PlaceAllObstacles(Battle& b, const StartConstants& k, const 
             if ((s.terrainMask & terrainMask) || (s.specialMask & specialMask)) break;
         }
         if (id < 0) return true;
-        if (!PlaceRandomObstacle(b, k.obstacles[size_t(id)], int16_t(id), c, rng)) return std::nullopt;
+        if (!PlaceRandomObstacle(b, k.obstacles[size_t(id)], int16_t(id), c, rng)) return H3_REFUSED;
     }
 }
 
 // combatManager::open 0x462a20, the battle part.
+// host: BattleOpened - Bitmap16Bit::Bitmap16Bit GOG 0x44df70 and combatManager::loadIcons GOG 0x463370 (the
+// host: BattleOpened - screen's OpenCombatScreen), TCombatWindow::TCombatWindow GOG 0x4721d0, combatManager::drawFrame
+// host: BattleOpened - GOG 0x494440, mouseManager::setPointer GOG 0x50cca0 and showPointer GOG 0x50d5b0 (app/combat.cpp)
 std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loop, const CombatContext& c, Random& rng,
                                StartGlobals& g, StartTrace* trace) {
-    // A visible battle's kbChangeMenu(g_gameMenu) GOG 0x4f8180 and its three CheckMenuItem: the view's BattleOpened
-    // (the host's: app/combat.cpp).
-    if (!Runs(b)) return std::nullopt;
+    // host: BattleOpened - heroWindowManager::fadeScreen GOG 0x602c50, heroWindowManager::addWindow GOG 0x6023b0,
+    // host: BattleOpened - heroWindow::widgetSetStatus GOG 0x5feed0 (the placing side's buttons), heroWindowManager::updateScreen
+    // host: BattleOpened - GOG 0x602bd0 and normalDialogTimeOut GOG 0x4f6530 (the tactics help; app/combat.cpp's window).
+    // host: BattleOpened - kbChangeMenu GOG 0x4f8180 (g_gameMenu, then its three CheckMenuItem; a visible battle;
+    // app/combat.cpp's battleOpened).
+    if (!Runs(b)) return H3_REFUSED;
+    // host: BattleView::BattleOpened — game::isLocalHuman GOG 0x4ce970 (the placing side's dimmed buttons)
+    // host: BattleView::BattleOpened — GameTime::get GOG 0x4f82e0 (g_timers[0] and [8]: app.ui.timers)
+    // not ported: memError GOG 0x4f42c0 — TCombatWindow's allocation failing (make_unique throws instead)
+    // host: BattleOpening — soundManager::stopAllSamples GOG 0x599d90 (the screen's samples stopped)
+    // host: BattleOpening — loadPlaySample GOG 0x59a470 (battle%02d.wav)
+    // host: BattleOpened — waitEndSample GOG 0x59a4c0 (the opening sample, 10 s at most)
+    // host: BattleOpened — soundManager::startMP3 GOG 0x59acb0 (combat%02d)
+    // not called here: CNetMsgHandlerPause::CNetMsgHandlerPause GOG 0x557e30 - open's last step, the host's
+    // (app/combat.cpp: h3::net::CombatNetPause from after this to combatManager::close).
+    // not called here: CChatManager::pauseTimeOuts GOG 0x554050 and resumeTimeOuts GOG 0x554060 - the host's, around
+    // OpenBattle (app/combat.cpp).
     const bool shown = Shown(b);
-    g.mouseHexCleared = !shown;  // the option is restored only before the visible battle's fade in
-    if (shown) b.view->BattleOpening(rng.Range(1, kBattleSounds) - 1);  // battle%02d.wav, the screen fades out
+    // The option is restored only before the visible battle's fade in. HD.UI.CombatMgr.CursorShadowAlwaysOn NOPs the
+    // save, the clear and the restore: the option is never touched.
+    g.mouseHexCleared = !shown && !mod::Current().hd.cursorShadowAlwaysOn;
+    if (shown && mod::SodSp(&mod::Options::SodSp::combatObstacles)) rng.Seed(g.lastSeed);
+    if (shown) b.view->BattleOpening(mod::OpeningSoundStream(rng).Range(1, kBattleSounds) - 1);  // battle%02d.wav, the screen fades out
     // loadIcons: the heroes' animation frames; a town type outside 0..8 reads past the wall rows (OorSiegeRow), and
     // initializeArchers past the archer rows.
     b.heroFrameType = {};
     b.heroFrameIndex = {};
     auto stop = [&](OorRead read) {
         g.originalFaults = read == OorRead::Faults;
-        return std::nullopt;
+        return H3_REFUSED;
     };
     const int8_t townType = int8_t(b.field.townType);
     const bool oorTown = b.field.siege > kSiegeNone && (townType < 0 || townType > Raw(TownType::Conflux));
@@ -1043,10 +1132,10 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
         return stop(in.start->oorSiege[size_t(townType + kSignedByteBias)].archers);
     InitializeArchers(b, *in.start);
     if (trace) trace->stage = 1;
-    if (!InitNonVisualVars(b, in, c, g)) return std::nullopt;
+    if (!InitNonVisualVars(b, in, c, g)) return H3_REFUSED;
     if (trace) trace->stage = 2;
     const size_t obstaclesBefore = b.obstacles.size();
-    if (!SetupAndLoadObstacles(b, in, c, rng)) return std::nullopt;
+    if (!SetupAndLoadObstacles(b, in, c, rng)) return H3_REFUSED;
     g.combatActive = b.combatCycleType;
     const game::HeroState* left = b.field.heroes[0];
     const game::HeroState* right = b.field.heroes[1];
@@ -1058,7 +1147,7 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
     const int32_t tacticsSide = rightTactics > leftTactics;
     if (b.tacticsPhase && shown && b.notAi[size_t(tacticsSide)]) {
         const game::HeroState* h = b.field.heroes[size_t(tacticsSide)];
-        if (!h) return std::nullopt;  // a null hero read
+        if (!h) return H3_REFUSED;  // a null hero read
         if (!(h->unk48 & 2)) b.tacticsPhase = 0;
     }
     b.turnNumber = 0;
@@ -1067,18 +1156,18 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
     b.currentMonIndex = 0;
     if (trace) trace->stage = 3;
     const std::optional<bool> lm = UpdateArmyLuckAndMorale(b, loop, c);
-    if (!lm) return std::nullopt;
+    if (!lm) return H3_REFUSED;
     b.waitPhase = 0;
     if (shown) {
         if (b.tacticsPhase) b.currentActiveSide = b.placementDepth <= 0;  // the placing side
-        b.view->BattleOpened(rng.Range(1, kCombatMusic));  // the window, the first frame, combat%02d music
+        b.view->BattleOpened(mod::ShownStream(rng).Range(1, kCombatMusic));  // the window, the first frame, combat%02d music
     }
     // resetCycleTimers reads the clock (timeGetTime): in a visible battle the time after the fade in.
-    ResetCycleTimers(b, shown ? b.view->Time() : loop.now, rng);
-    if (shown) {
-        b.view->InputFlush();
-        ResetMouse(b);
-    }
+    ResetCycleTimers(b, shown ? b.view->Time() : loop.now, mod::ShownStream(rng));
+    // host: BattleView::InputFlush — inputManager::flush GOG 0x4ec570
+    // The flush runs in a quick combat too (L2A-G2-3); resetMouse returns at once in a quick combat.
+    if (b.view) b.view->InputFlush();
+    if (shown) ResetMouse(b);
     if (shown && b.tacticsPhase) b.view->PlacementHelp(b.playerIds[size_t(b.currentActiveSide)]);
     if (trace) {
         trace->tactics = b.tacticsPhase != 0;
@@ -1091,7 +1180,7 @@ std::optional<bool> OpenBattle(Battle& b, const StartInputs& in, LoopInputs& loo
     }
     const std::optional<bool> next =
         NextArmy(b, false, loop.heroes, *loop.search, *loop.retreat, *loop.path, c, rng);
-    if (!next) return std::nullopt;
+    if (!next) return H3_REFUSED;
     if (trace) trace->stage = 5;
     return true;
 }

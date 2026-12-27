@@ -5,7 +5,7 @@
 // advManager::viewPuzzle 0x41a7f0 around the window (the board set up by setupPuzzlePieces, the adventure map's
 // terrain under the board drawn by puzzleDraw with the grail's mark, colorized and fizzled in, the gems, the sample,
 // the adventure screen redrawn after) belongs to the adventure map's view and is not ported here.
-// Not modelled: g_soundManager->stopAllSamples(1) in the constructor (the sound).
+// The constructor's g_soundManager->stopAllSamples(1) goes to the host (ScreenHost::StopAllSamples).
 #include <array>
 #include <bitset>
 #include <memory>
@@ -26,6 +26,13 @@ public:
     // the resource bar; returns the pieces drawn.
     int UpdatePuzzle(bool full);
     int WindowHandler(Message& msg) override;
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
+    // A piece of the picture w x h at its place in the window, cut at the edges of HD's board (HD_SOD 0x010135e0).
+    struct PieceBlit {
+        int x, y, w, h;
+    };
+    static PieceBlit HdPiece(int pieceX, int pieceY, int w, int h);
 
     const adv::PuzzleTables& tables;
     const std::bitset<adv::kPuzzlePieces>& removed;

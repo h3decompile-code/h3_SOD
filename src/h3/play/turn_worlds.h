@@ -18,6 +18,7 @@ struct AiTurn::Worlds {
     game::HeroLevelWorld lev;
     std::vector<adv::HeroUnder> under;
     adv::OwnershipContext oc;
+    std::unique_ptr<game::HeroLook> look;  // the heroes' look on this turn's map
     adv::TownBuyContext buy;
     std::array<std::array<double, 7>, 8> values{};
     adv::AiCreatureWorld cw;

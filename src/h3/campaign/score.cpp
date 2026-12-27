@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "h3/core/crt.h"
 #include "h3/res/exe_image.h"
 
 namespace h3::campaign {
@@ -29,6 +30,10 @@ bool LoadScoreConstants(const res::ExeImage& exe, const ScoreExeData& d, ScoreCo
     if (!f || !t) return false;
     std::memcpy(out.difficultyFactors.data(), f, sizeof out.difficultyFactors);
     std::memcpy(out.creatureTable.data(), t, sizeof out.creatureTable);
+    const uint32_t windowAt = d.difficultyFactors - uint32_t(sizeof(float)) * kDifficultyWindowZero;
+    const uint8_t* w = exe.At(windowAt, sizeof out.difficultyWindow);
+    out.hasDifficultyWindow = w != nullptr;
+    if (w) std::memcpy(out.difficultyWindow.data(), w, sizeof out.difficultyWindow);
     return true;
 }
 
@@ -58,12 +63,29 @@ std::optional<int16_t> BaseMapScore(const ScoreGame& g) {
 }
 
 std::optional<int16_t> MapScore(const ScoreGame& g, const ScoreConstants& k) {
+    // Inlined here: game::getLocalPlayer GOG 0x4ce9b0 (retail inlines getBaseMapScore: BaseMapScore's players[pos])
     const std::optional<int16_t> base = BaseMapScore(g);
     if (!base) return std::nullopt;
-    if (g.difficulty < 0 || g.difficulty > kLastDifficulty) return std::nullopt;  // the factor read outside the table
+    const std::optional<float> factor = DifficultyFactor(g.difficulty, k);  // the signed byte unchecked
+    if (!factor) return std::nullopt;
     // fild / fstp float / fld / fmul float / _ftol: the product of two floats is exact in the x87's 64-bit mantissa.
-    const double product = double(float(*base)) * double(k.difficultyFactors[size_t(g.difficulty)]);
-    return int16_t(int32_t(std::trunc(product)));
+    const double product = double(float(*base)) * double(*factor);
+    return int16_t(Ftol(product));
+}
+
+std::optional<float> DifficultyFactor(int32_t difficulty, const ScoreConstants& k) {
+    if (difficulty >= 0 && difficulty <= kLastDifficulty) return k.difficultyFactors[size_t(difficulty)];
+    if (!k.hasDifficultyWindow || difficulty < -kDifficultyWindowZero ||
+        difficulty >= kDifficultyWindow - kDifficultyWindowZero)
+        return std::nullopt;
+    return k.difficultyWindow[size_t(difficulty + kDifficultyWindowZero)];
+}
+
+std::optional<int32_t> DifficultyRating(int32_t difficulty, const ScoreConstants& k) {
+    const std::optional<float> factor = DifficultyFactor(difficulty, k);
+    if (!factor) return std::nullopt;
+    constexpr float kRatingScale = 100.0f;
+    return Ftol(double(*factor) * double(kRatingScale));
 }
 
 std::optional<int32_t> MonType(int32_t score, int32_t type, const ScoreConstants& k) {

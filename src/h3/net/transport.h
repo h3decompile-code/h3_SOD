@@ -40,7 +40,8 @@ constexpr HResult kErrGeneric = HResult(0x80004005u), kErrUnsupported = HResult(
 constexpr HResult kErrAlreadyInitialized = DpErr(5), kErrInvalidFlags = DpErr(120), kErrInvalidPlayer = DpErr(150),
                   kErrInvalidGroup = DpErr(155), kErrNoConnection = DpErr(170), kErrNoSessions = DpErr(220),
                   kErrTimeout = DpErr(240), kErrSessionLost = DpErr(310), kErrUninitialized = DpErr(320),
-                  kErrNoNewPlayers = DpErr(330), kErrInvalidPassword = DpErr(340), kErrNotLobbied = DpErr(1070);
+                  kErrNoNewPlayers = DpErr(330), kErrInvalidPassword = DpErr(340), kErrNotLobbied = DpErr(1070),
+                  kErrUnavailable = DpErr(190);
 
 // A framed two-way channel (in-process pair or a TCP connection). onFrame may run on any thread; onClose once.
 class Pipe {

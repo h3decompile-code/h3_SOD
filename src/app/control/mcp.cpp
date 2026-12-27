@@ -8,7 +8,7 @@ namespace {
 constexpr const char* kInstructions =
     "Tools to inspect and drive a running h3_game (a Heroes of Might and Magic III reimplementation) started with "
     "--control. Queries (h3_game_*, h3_map_*, h3_ui_*, h3_events_poll) only read the game; h3_input_* give input as a "
-    "user would (800x600 screen coordinates, keys), h3_game_end_turn presses End Turn. Start with h3_ui_screen to see "
+    "user would (coordinates of the presented frame, keys), h3_game_end_turn presses End Turn. Start with h3_ui_screen to see "
     "where the game is; poll h3_events_poll for turns, battles and dialogs.";
 
 Json ToolText(const std::string& text, bool isError) {

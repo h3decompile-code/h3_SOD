@@ -32,7 +32,8 @@ std::string ResourceCache::Key(const char* name) {
 
 // ResourceManager::Close GOG 0x55a550's inlined Expunge: every cached resource deleted.
 ResourceCache::~ResourceCache() {
-    // Close's LODFile::clear GOG 0x4fa590 per archive is LodArchive::Close, run by LodSet's destructor.
+    // not called here: Close's LODFile::clear GOG 0x4fa590 per archive is LodArchive::Close, run by LodSet's
+    // destructor.
     for (auto& kv : items_) delete kv.second;
 }
 

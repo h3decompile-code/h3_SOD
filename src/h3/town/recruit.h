@@ -59,6 +59,7 @@ struct RecruitWorld {
     const std::vector<game::CreatureInfo>* creatures = nullptr;  // cost, attributes (the war machines)
     int32_t localPlayer = 0;      // g_netLocalGamePos (viewOnly)
     int32_t currentPlayer = 0;    // g_currentPlayer: whose resources pay
+    int32_t watchPlayer = -1;     // g_curWatchPlayer (HD+: whose resources the window counts with); -1: currentPlayer
     map::OwnedArtifactContext* artifacts = nullptr;  // hero::giveArtifact of the war machines
     Random* rng = nullptr;        // setSummoningGenerator (the portal)
     // A creature type past the table: the original reads akCreatureTypeTraits[type] unchecked (the cost, the
@@ -84,6 +85,9 @@ std::optional<RecruitUnit> TownRecruit(const RecruitWorld& w, int32_t town, int3
 // none: nullopt with `none` set (the message). Else recruitUnit(town::getArmy, 1, the creature, &portalCount, the
 // rest -1/NULL): source -1, the town's army, one creature. nullopt (none unset): not reproduced.
 std::optional<RecruitUnit> PortalRecruit(const RecruitWorld& w, int32_t town, bool& none);
+// HD+'s LoHook in doPortalOfSummoning (0x5d2ddc, 0x010999d0): the portal of another's town is only looked at. In the
+// town's own screen only: the fort's window and the kingdom overview make their unit without it.
+void HdPlusTownPortal(RecruitUnit& u, const RecruitWorld& w, int32_t town);
 
 // recruitUnit(armyGroup*, isGarrison, 4 creatures and stocks) 0x551350 (0x551750) and recruitUnit(hero, 4 creatures
 // and stocks) 0x551460 (0x551860): source -1 (RECRUIT_SOURCE_NONE), not view only, the first creature selected, the

@@ -17,9 +17,12 @@
 
 #include "difftest/advmap_stand.h"
 #include "difftest/h3m_stand.h"
+#include "difftest/hd_options.h"
 #include "difftest/newmap_stand.h"
 #include "difftest/ref_image.h"
+#include "h3/mod/options.h"
 #include "h3/res/gzip.h"
+#include "h3/ui/advmap/adv_cells.h"
 #include "h3/ui/advmap/adv_view.h"
 #include "h3/ui/sprite.h"
 #include "test.h"
@@ -28,7 +31,7 @@ using namespace h3::ui::advmap;
 
 namespace {
 
-constexpr uint32_t kDrawGround = 0x412900;  // advManager::drawGround (GOG)
+constexpr advstand::g::GogAddr kDrawGround = 0x412900;  // advManager::drawGround (GOG)
 
 uint32_t PackPoint(Point p) {
     return (uint32_t(uint16_t(p.x)) & 0x3ff) | ((uint32_t(uint16_t(p.y)) & 0x3ff) << 16) |
@@ -51,25 +54,21 @@ bool Guarded(F f) {
     }
 }
 
-int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
-
-std::string FirstDiff(const std::vector<uint16_t>& a, const std::vector<uint16_t>& b) {
-    for (size_t i = 0; i < a.size(); ++i)
-        if (a[i] != b[i]) {
-            size_t n = 0;
-            for (size_t j = i; j < a.size(); ++j) n += a[j] != b[j];
-            return "pixel (" + std::to_string(i % 800) + ", " + std::to_string(i / 800) + ") ours " +
-                   std::to_string(a[i]) + " image " + std::to_string(b[i]) + ", " + std::to_string(n) + " differ";
-        }
-    return "";
+std::string Text(const std::vector<advstand::Rect>& rects) {
+    std::string s;
+    for (const advstand::Rect& q : rects)
+        s += "[" + std::to_string(q.x) + " " + std::to_string(q.y) + " " + std::to_string(q.w) + " " + std::to_string(q.h) + "]";
+    return s;
 }
+
+int Between(std::mt19937& r, int lo, int hi) { return lo + int(r() % uint32_t(hi - lo + 1)); }
 
 // A random view of the map: its origin around a random cell (the edges and beyond included).
 AdvMapView RandomView(std::mt19937& r, const AdvMapWorld& w, int levels, std::vector<uint16_t>& route,
                       const h3::map::NewMapGame& game) {
     AdvMapView v;
     const int cx = Between(r, -3, w.mapWidth + 2), cy = Between(r, -3, w.mapHeight + 2);
-    v.radarOrigin = Point::Make(cx - 9, cy - 8, Between(r, 0, levels - 1));
+    v.radarOrigin = Point::Make(cx - w.layout.viewCX, cy - w.layout.viewCY, Between(r, 0, levels - 1));
     if (r() % 4 == 0) {
         v.scrollX = Between(r, -32, 32);
         v.scrollY = Between(r, -32, 32);
@@ -147,7 +146,7 @@ private:
 }  // namespace
 
 TEST(Diff_AdvMapDraw) {
-    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    if (ref::CurrentBuild() == ref::Build::Rus) SKIP("GOG (or the HD stand) only");
     const std::string gameDir = test::OriginalDir();
     const std::vector<std::filesystem::path> maps = h3mtest::MapFiles(gameDir);
     if (maps.empty()) SKIP("no maps");
@@ -164,6 +163,7 @@ TEST(Diff_AdvMapDraw) {
     std::map<std::string, int> skipped;
     size_t changedPixels = 0;
     int bad = 0, mapsRun = 0, draws = 0, radars = 0, logos = 0, undefinedDraws = 0, undefinedRadars = 0, boatHeroes = 0, offMapCases = 0, hackedOrigins = 0;
+    int hdRects = 0, hdGrids = 0;
     int edgeDraws = 0, undefinedEdges = 0;  // oor-close-advmap: drawGround on one cell past -16
     auto fail = [&](const std::string& what) {
         if (bad++ < 10) test::Fail(__FILE__, __LINE__, what);
@@ -246,7 +246,7 @@ TEST(Diff_AdvMapDraw) {
                 for (int c = 0; c < 2; ++c) {
                     const int srcX = rD() % 3 == 0 ? Between(rD, 0, w.mapWidth - 1) : Between(rD, -40, -17);
                     const int srcY = srcX >= 0 || rD() % 2 ? Between(rD, -40, -17) : Between(rD, -16, -2);
-                    const int dx = Between(rD, -1, 19), dy = Between(rD, -1, 17);
+                    const int dx = Between(rD, -1, w.layout.viewW), dy = Between(rD, -1, w.layout.viewH);
                     as.Reset(uint32_t(rD()));
                     AdvMapView mine = v;
                     DrawGround(mine, w, srcX, srcY, v.radarOrigin.z, dx, dy);
@@ -263,17 +263,62 @@ TEST(Diff_AdvMapDraw) {
                         continue;
                     }
                     ++edgeDraws;
-                    const std::string d = FirstDiff(as.myScreen, as.refScreen);
+                    const std::string d = advstand::ScreenDifference(as.myScreen, as.refScreen);
                     if (!d.empty())
                         fail(name + " case " + std::to_string(k) + " drawGround (" + std::to_string(srcX) + ", " +
                              std::to_string(srcY) + "): " + d);
                 }
+            }
+            // SoD_SP's hidden events shown (the option runs findme1 / findme2): a third of the cells with objects around the
+            // view become events on both sides, so some lie under a hero's part, a boat's and the cursor.
+            struct EventCells {
+                struct Cell {
+                    int32_t* ours;
+                    uint8_t* theirs;
+                    int32_t type;
+                };
+                std::vector<Cell> cells;
+                static void Put(const Cell& c, int32_t type) { *c.ours = type, std::memcpy(c.theirs, &type, 4); }
+                ~EventCells() {
+                    for (const Cell& c : cells) Put(c, c.type);
+                }
+            } eventCells;
+            if (w.eventPicture) {
+                constexpr size_t kCellBytes = 0x26, kCellType = 0x1e;
+                std::mt19937 rE(uint32_t(mi * 16807u + uint32_t(k) * 48271u + 0x411203u));
+                std::vector<h3::map::MapCell>& cells = game.map.map.body.cells;
+                uint8_t* const theirs = reinterpret_cast<uint8_t*>(uintptr_t(*reinterpret_cast<const uint32_t*>(s.ls->fm + 0xD0)));
+                for (int y = std::max(0, v.radarOrigin.y - 1); y < std::min(w.mapHeight, v.radarOrigin.y + w.layout.viewH + 1); ++y)
+                    for (int x = std::max(0, v.radarOrigin.x - 1); x < std::min(w.mapWidth, v.radarOrigin.x + w.layout.viewW + 1); ++x) {
+                        const size_t i = size_t((v.radarOrigin.z * w.mapHeight + y) * w.mapWidth + x);
+                        const int32_t type = cells[i].objectType;
+                        if (rE() % 3 || cells[i].draws.empty() || type == int32_t(h3::content::ObjectType::Hero) ||
+                            type == int32_t(h3::content::ObjectType::Boat))
+                            continue;
+                        eventCells.cells.push_back({&cells[i].objectType, theirs + i * kCellBytes + kCellType, type});
+                        EventCells::Put(eventCells.cells.back(), int32_t(h3::content::ObjectType::Event));
+                    }
             }
             // completeDraw.
             {
                 as.Reset(uint32_t(r()));
                 const bool force = r() % 2, bottom = r() % 2;
                 int startX = v.radarOrigin.x, startY = v.radarOrigin.y, z = v.radarOrigin.z;
+                // With HD: its frame of Dimension Door's reach and its grid of the cells, each on a third of the cases.
+                std::mt19937 rH(uint32_t(mi * 48271u + uint32_t(k) * 69621u + 5u));
+                int32_t* hdRect = w.layout.hd ? hdopt::HdVariable("HD.DimDoor.ShowRect") : nullptr;
+                int32_t* hdGrid = w.layout.hd ? hdopt::HdVariable("HD.DrawMapGrid") : nullptr;
+                if (hdRect) h3::mod::HdDimDoorRect() = (*hdRect = rH() % 3 == 0) != 0;
+                if (hdGrid) h3::mod::HdDrawMapGrid() = (*hdGrid = rH() % 3 == 0) != 0;
+                hdRects += hdRect && *hdRect;
+                hdGrids += hdGrid && *hdGrid;
+                struct HdFlagsOff {
+                    int32_t *rect, *grid;
+                    ~HdFlagsOff() {
+                        if (rect) *rect = 0, h3::mod::HdDimDoorRect() = false;
+                        if (grid) *grid = 0, h3::mod::HdDrawMapGrid() = false;
+                    }
+                } hdFlagsOff{hdRect, hdGrid};
                 AdvMapView mine = v;
                 CompleteDraw(mine, w, startX, startY, z, force, bottom);
                 if (mine.undefined) {
@@ -295,12 +340,14 @@ TEST(Diff_AdvMapDraw) {
                     }
                     AdvMapView theirs = v;
                     as.ReadView(theirs);
-                    const std::string d = FirstDiff(as.myScreen, as.refScreen);
+                    const std::string d = advstand::ScreenDifference(as.myScreen, as.refScreen);
                     if (!d.empty())
                         fail(name + " case " + std::to_string(k) + " completeDraw: " + d);
                     else if (theirs.cursorFrameCount != mine.cursorFrameCount || theirs.drawCursor != mine.drawCursor ||
                              theirs.cursorDrawn != mine.cursorDrawn)
                         fail(name + " case " + std::to_string(k) + " completeDraw: the cursor fields");
+                    else if (hdRect && (*hdRect != 0) != h3::mod::HdDimDoorRect())
+                        fail(name + " case " + std::to_string(k) + " completeDraw: HD.DimDoor.ShowRect after it");
                 }
             }
             // updateRadar.
@@ -323,15 +370,32 @@ TEST(Diff_AdvMapDraw) {
                     }
                     ++radars;
                     if (!v.heroLogoShowing && !w.currentPlayerHuman) ++logos;
+                    const std::string state = " (map " + std::to_string(w.mapWidth) + ", human " +
+                                              std::to_string(w.currentPlayerHuman) + ", logo " +
+                                              std::to_string(v.heroLogoShowing) + ", update " + std::to_string(update) +
+                                              ", view world " + std::to_string(w.inViewWorld) + " " +
+                                              std::to_string(w.viewWorldScale) + ")";
                     AdvMapView theirs = v;
                     as.ReadView(theirs);
-                    const std::string d = FirstDiff(as.myScreen, as.refScreen);
-                    if (!d.empty())
-                        fail(name + " case " + std::to_string(k) + " updateRadar: " + d);
+                    const std::string d = advstand::ScreenDifference(as.myScreen, as.refScreen);
+                    if (!d.empty()) {
+                        std::string cells;  // what stands on the first differing cells of an extra large map
+                        for (int c = 0, n = 0; w.mapWidth == 144 && !uistand::g_surface.deep && c < 144 * 144 && n < 6; ++c) {
+                            const int x = c % 144, y = c / 144;
+                            const size_t at = size_t(y + w.radarRect.y) * size_t(uistand::g_surface.w) + size_t(x + w.radarRect.x);
+                            if (as.myScreen[at] == as.refScreen[at]) continue;
+                            const h3::map::MapCell* m = CellOf(w, x, y, v.radarOrigin.z);
+                            cells += " cell " + std::to_string(x) + "," + std::to_string(y) + " type " +
+                                     std::to_string(m->objectType) + "/" + std::to_string(int(m->setup)) + " flags " + std::to_string(int(m->flags));
+                            ++n;
+                        }
+                        fail(name + " case " + std::to_string(k) + " updateRadar: " + d + state + cells);
+                    }
                     else if (theirs.heroLogoShowing != mine.heroLogoShowing)
                         fail(name + " case " + std::to_string(k) + " updateRadar: heroLogoShowing");
                     else if (as.myUpdates != advstand::Stand::refUpdates)
-                        fail(name + " case " + std::to_string(k) + " updateRadar: the update rectangles");
+                        fail(name + " case " + std::to_string(k) + " updateRadar: the update rectangles " +
+                             Text(as.myUpdates) + " image " + Text(advstand::Stand::refUpdates) + state);
                 }
             }
         }
@@ -342,6 +406,7 @@ TEST(Diff_AdvMapDraw) {
     std::printf("  pixels a completeDraw changed (average): %zu; cases with locations past the map: %d; view origins "
                 "past -16 (a hacked hero's): %d\n",
                 draws ? changedPixels / size_t(draws) : 0, offMapCases, hackedOrigins);
+    if (hdRects || hdGrids) std::printf("  HD's frame of Dimension Door: %d draws, its grid: %d\n", hdRects, hdGrids);
     std::printf("  drawGround on one cell past -16: %d drawn, %d refused (a negative edge frame)\n", edgeDraws,
                 undefinedEdges);
     for (const auto& [why, n] : skipped) std::printf("    skipped %d: %s\n", n, why.c_str());

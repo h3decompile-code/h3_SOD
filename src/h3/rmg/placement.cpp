@@ -2,7 +2,9 @@
 // keymaster tents with their border guards, prisons. Reference: GOG HEROES3.EXE (homm3-decomp src/rmg.cpp).
 #include <algorithm>
 #include <cmath>
+#include "h3/core/crt.h"
 
+#include "h3/mod/options.h"
 #include "h3/rmg/generator.h"
 #include "h3/rmg/rmg_ids.h"
 
@@ -31,7 +33,7 @@ constexpr int32_t kLowQuestArtifactCount = 20;
 void Generator::PlacePrimaryTown(Zone& zone) {
     const TemplateZone& slot = *zone.templateZone;
     const int32_t alignment = zone.alignment;
-    const int32_t player = playerIndexMap[slot.playerIndex + 1];
+    const int32_t player = PlayerIndexAt(slot.playerIndex + 1);
     if (slot.townPlacement[kPlayerCastles] > 0 && TryPlacePrimaryTown(zone, alignment, player, true)) return;
     if (slot.townPlacement[kPlayerTowns] > 0 && TryPlacePrimaryTown(zone, alignment, player, false)) return;
     if (slot.townPlacement[kNeutralCastles] > 0 && TryPlacePrimaryTown(zone, alignment, -1, true)) return;
@@ -41,7 +43,7 @@ void Generator::PlacePrimaryTown(Zone& zone) {
 void Generator::PlaceAdditionalTowns(Zone& zone) {
     const TemplateZone& slot = *zone.templateZone;
     const int32_t alignment = zone.alignment;
-    const int32_t player = playerIndexMap[slot.playerIndex + 1];
+    const int32_t player = PlayerIndexAt(slot.playerIndex + 1);
     bool skipPrimary = true;
     const struct {
         int32_t countSlot, player;
@@ -795,8 +797,10 @@ bool Generator::PlaceTreasureGroup(TreasureGroup& group, Zone& zone, int32_t spa
     for (; position.y < b.maximumY; ++position.y)
         for (position.x = b.minimumX; position.x < b.maximumX; ++position.x) {
             const MapCell& c = Item(position.x + center.x, position.y + center.y, position.z);
-            if (c.zone == zoneIndex && c.objectDistance >= spacing && CanPlaceTreasureGroup(group, position, zone)) {
-                if (c.objectDistance > spacing) {
+            // asm 0x5471f6..0x5471fd and 0x547225..0x547233: the 16-bit distance and the spacing compare unsigned.
+            if (c.zone == zoneIndex && uint32_t(c.objectDistance) >= uint32_t(spacing) &&
+                CanPlaceTreasureGroup(group, position, zone)) {
+                if (uint32_t(c.objectDistance) > uint32_t(spacing)) {
                     spacing = c.objectDistance;
                     candidates.clear();
                 }
@@ -819,15 +823,18 @@ void Generator::PlaceZoneTreasures(Zone& zone) {
     for (int band = 0; band < kRmgTreasureBands; ++band) {
         if (slot.treasure[band].maximum >= 100 && slot.treasure[band].density > 0) {
             finished[band] = false;
-            density += slot.treasure[band].density;
-            product *= slot.treasure[band].density;
+            // (a custom rmg.txt's densities can overflow both: the image's add / imul wrap)
+            density = int32_t(uint32_t(density) + uint32_t(slot.treasure[band].density));
+            product = int32_t(uint32_t(product) * uint32_t(slot.treasure[band].density));
         } else {
             finished[band] = true;
         }
     }
     if (density == 0) return;
-    const int32_t spacing = zone.terrain == kTerrainWater ? int32_t(std::sqrt(double(1600 / density)))
-                                                          : int32_t(std::sqrt(double(800 / density)));
+    // sqrt 0x617b94, then _ftol 0x6179d4 (FISTP m64, the low dword): a wrapped negative density gives sqrt's NaN,
+    // which is 0 here (DI2-Q7-1).
+    const int32_t spacing = zone.terrain == kTerrainWater ? Ftol(std::sqrt(double(1600 / density)))
+                                                          : Ftol(std::sqrt(double(800 / density)));
     int32_t count[kRmgTreasureBands] = {0, 0, 0}, step[kRmgTreasureBands] = {0, 0, 0};
     for (int band = 0; band < kRmgTreasureBands; ++band)
         if (slot.treasure[band].maximum >= 100 && slot.treasure[band].density > 0)
@@ -838,7 +845,7 @@ void Generator::PlaceZoneTreasures(Zone& zone) {
             if (!finished[band] && (selected == -1 || count[band] < minimumCount))
                 minimumCount = count[band], selected = band;
         if (selected == -1) break;
-        count[selected] += step[selected];
+        count[selected] = int32_t(uint32_t(count[selected]) + uint32_t(step[selected]));
         auto attempt3 = [&](bool compact) {
             int attempt;
             for (attempt = 0; attempt < 3; ++attempt) {
@@ -863,17 +870,53 @@ void Generator::PlaceZoneTreasures(Zone& zone) {
 
 // --- Prisons, seer huts, keymaster tents ---------------------------------------------------------------------------
 
-int32_t Generator::SelectPrisonHero() {
+int32_t SelectPrisonHeroFrom(uint8_t (&disabled)[kRmgHeroCount], int32_t mapVersion, Random& rng,
+                             const uint8_t* excluded) {
     int32_t available = 0, hero;
+    if (excluded) {
+        for (hero = 0; hero < kRmgHeroCount; ++hero)
+            if (!disabled[hero] && !excluded[hero]) ++available;
+        if (available > 0) {
+            int32_t r = rng.Range(0, available - 1);
+            for (hero = 0; hero < kRmgHeroCount; ++hero)
+                if (!disabled[hero] && !excluded[hero]) {
+                    if (r < 1) {
+                        disabled[hero] = 1;
+                        return hero;
+                    }
+                    --r;
+                }
+        }
+        return -1;
+    }
     const int32_t count = mapVersion >= kMapAb ? 145 : 128;
     for (hero = count - 1; hero >= 0; --hero)
-        if (!disabledHeroes[hero]) ++available;
+        if (!disabled[hero]) ++available;
     if (!available) return -1;
     int32_t selected = rng.Next() % available;
     for (hero = count - 1; hero >= 0; --hero)
-        if (!disabledHeroes[hero] && --selected < 0) break;
-    disabledHeroes[hero] = 1;
+        if (!disabled[hero] && --selected < 0) break;
+    disabled[hero] = 1;
     return hero;
+}
+
+int32_t PrisonExclusionFrom(const std::array<int32_t, kRmgPlayerCount>& record, uint8_t (&excluded)[kRmgHeroCount]) {
+    int32_t outside = 0;
+    for (uint8_t& e : excluded) e = 0;
+    for (const int32_t hero : record) {
+        if (hero == -1) continue;
+        if (hero < 0 || hero >= kRmgHeroCount) {
+            ++outside;
+            continue;
+        }
+        excluded[hero] = 1;
+    }
+    return outside;
+}
+
+int32_t Generator::SelectPrisonHero() {
+    const bool fixed = mod::Current().hd.fixRmgStartingHeroInPrison;
+    return SelectPrisonHeroFrom(disabledHeroes, mapVersion, rng, fixed ? prisonExcluded : nullptr);
 }
 
 void Generator::CalculateQuestZoneDistances(Zone& origin) {
@@ -948,6 +991,8 @@ bool Generator::PlaceSeerHutForArtifact(Object* object) {
     object->properties = properties;
     ++properties->refCount;
     Zone& origin = ZoneAt(Item(object->position).zone);
+    // Inlined here: TRmgTreasureGroup::reset GOG 0x535040 (in TreasureGroup's constructor)
+    // covers: type_random_map::type_random_map GOG 0x530fb0 via TreasureGroup::TreasureGroup -> CellGrid::Allocate
     TreasureGroup group;
     const map::ObjectTypeRecord& t = Type(seerHut);
     const Point position{int32_t((uint32_t(group.map.width) + uint32_t(t.width)) / 2),
@@ -976,6 +1021,7 @@ bool Generator::PlaceKeyTentGuard(Object* object, int32_t maxValue) {
     if (index == guards.size()) return false;
     Zone& origin = ZoneAt(Item(object->position).zone);
     Prototype* properties = guards[index];
+    // covers: type_random_map::type_random_map GOG 0x530fb0 via TreasureGroup::TreasureGroup -> CellGrid::Allocate
     TreasureGroup group;
     Object* guard = NewObject(properties);
     auto nextColor = [&]() {

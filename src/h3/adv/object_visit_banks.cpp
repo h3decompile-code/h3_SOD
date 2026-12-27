@@ -6,6 +6,7 @@
 #include "h3/adv/object_visit_impl.h"
 #include "h3/adv/pathfinder.h"
 #include "h3/core/crt.h"
+#include "h3/mod/hdplus.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -14,21 +15,25 @@ namespace h3::adv::visit {
 
 namespace {
 
+constexpr size_t kAiValueOffset = 0x40;     // akCreatureTypeTraits' aiValue
 constexpr uint32_t kBankEmpty = 0x2000000;  // ExtraInfoUnion's creature bank: m_empty
 
 // formatString GOG 0x404ae0 with two arguments of the given kinds.
 std::string FormatCountName(const std::string& format, int32_t count, const std::string& name) {
+    // Inlined here: formatString GOG 0x50c600 (vsprintf into its 512-byte static buffer; ours a 2048-byte local).
     char buf[2048];
     std::snprintf(buf, sizeof buf, format.c_str(), count, name.c_str());
     return buf;
 }
 std::string FormatTwo(const std::string& format, const std::string& a, const std::string& b) {
+    // Inlined here: formatString GOG 0x50c600 (vsprintf into its 512-byte static buffer; ours a 2048-byte local).
     char buf[2048];
     std::snprintf(buf, sizeof buf, format.c_str(), a.c_str(), b.c_str());
     return buf;
 }
 
 std::string FormatName(const std::string& format, const std::string& name) {
+    // Inlined here: formatString GOG 0x50c600 (vsprintf into its 512-byte static buffer; ours a 2048-byte local).
     char buf[2048];
     std::snprintf(buf, sizeof buf, format.c_str(), name.c_str());
     return buf;
@@ -55,6 +60,7 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
     // name is "") with the guards' total before the battle (armyGroup::getCreatureTotal: the counts of the used slots).
     int32_t leader = -1, guardTotal = 0;
     const std::vector<game::CreatureInfo>& creatures = *w.own->tables->creatures;
+    // Inlined here: armyGroup::getCreatureTotal() GOG 0x44ada0.
     for (int i = 0; i < game::kArmySlotCount; ++i)
         if (bank.guards.types[i] != -1) guardTotal = int32_t(uint32_t(guardTotal) + uint32_t(bank.guards.counts[i]));
     if (humanPlayer) {
@@ -62,10 +68,18 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
         for (int i = 0; i < game::kArmySlotCount; ++i) {
             const int32_t type = bank.guards.types[i];
             if (type == -1) continue;
-            // akCreatureTypeTraits[type] without a range check: a type past the table reads other data.
-            if (type < 0 || size_t(type) >= creatures.size()) return Refuse("creature bank: a guard past the creatures");
-            if (creatures[size_t(type)].aiValue > best) {
-                best = creatures[size_t(type)].aiValue;
+            // akCreatureTypeTraits[type].aiValue (+0x40) without a range check (GOG 0x4abe2a, a signed compare): a type
+            // past the table reads the exe's data there (game::CreatureRowI32; ADV-F33), unknown memory refuses.
+            int32_t aiValue;
+            if (type >= 0 && size_t(type) < creatures.size()) {
+                aiValue = creatures[size_t(type)].aiValue;
+            } else {
+                const std::optional<int32_t> v = game::CreatureRowI32(*w.own->tables, type, kAiValueOffset);
+                if (!v) return Refuse("creature bank: a guard's row is unknown memory");
+                aiValue = *v;
+            }
+            if (aiValue > best) {
+                best = aiValue;
                 leader = type;
             }
         }
@@ -73,28 +87,36 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
     if (DemobilizeCurrHero(*w.context, false, true) != 0) return Refuse("creatureBankEvent: demobilizeCurrHero");
     const int32_t px = PointX(point), py = PointY(point), pz = PointZ(point);
     const int32_t seed = int32_t(uint32_t(py) * 0x36814u + uint32_t(pz) * 0x3d0b5u + uint32_t(px) * 0x29875u + 0x14075u);
-    g.rng.Seed(uint32_t(seed));  // sRand
-    w.level->lastSeed = uint32_t(seed);  // the visit keeps sRand's seed in the level world (DispatchEvent)
+    const uint32_t bankSeed =
+        mod::PlaceSeed(uint32_t(seed), &mod::Options::SodSp::originalRng, g.map.header.name, g.map.header.Size());
+    g.rng.Seed(bankSeed);  // Inlined here: sRand GOG 0x50c5f0
+    w.level->lastSeed = bankSeed;  // the visit keeps sRand's seed in the level world (DispatchEvent)
     combat::AiArmy a;
     for (int i = 0; i < game::kArmySlotCount; ++i) {
         a.types[size_t(i)] = bank.guards.types[i];
         a.counts[size_t(i)] = bank.guards.counts[i];
     }
     int winner = 0;
-    if (DoCombat(-1, -1, -1, a, seed, winner, false, true) != 0) return kNotReproduced;
+    rightPlace = {bank.guards.types, bank.guards.counts};
+    const int fought = DoCombat(-1, -1, -1, a, seed, winner, false, true);
+    rightPlace = {};
+    if (fought != 0) return kNotReproduced;
     for (int i = 0; i < game::kArmySlotCount; ++i) {
         bank.guards.types[i] = a.types[size_t(i)];
         bank.guards.counts[i] = a.counts[size_t(i)];
     }
     if (MobilizeCurrHero(*w.context, 0, false, true) != 0) return Refuse("creatureBankEvent: mobilizeCurrHero");
     if (winner != 0) return 0;
+    // The reward count byte (+0x58) is tested signed (MOV AL,[EBX+0x58]; TEST AL,AL; JLE at 0x4abf50 and 0x4ac3ca):
+    // a hacked save's 0x80..0xff gives no creatures (ADV-F11). Where it is above 0 it equals the unsigned byte.
+    const bool rewardCreatures = int8_t(bank.rewardCount) > 0;
     if (humanPlayer) {
         // The reward window: the creatures (0x15), the artifacts (8), the resources above 0 (gold as 0x24 when there
         // are artifacts), each named ("%d %s", advevent 45), joined with ", " and genrltxt 142 before the last, in
         // advevent 34 with the leader's name; extendedDialog(text, list, -1, -1, 0).
         std::vector<std::pair<int32_t, int32_t>> list;
         std::vector<std::string> names;
-        if (bank.rewardCount > 0) {
+        if (rewardCreatures) {
             list.emplace_back(0x15, bank.rewardType);
             names.push_back(FormatCountName("%d %s", bank.rewardCount, CreatureName(bank.rewardType, bank.rewardCount != 1)));
         }
@@ -118,17 +140,18 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
         }
         std::string text = FormatTwo(Event(34), CreatureName(leader, guardTotal != 1), result) + '';
         for (const auto& r : list) text += std::to_string(r.first) + ":" + std::to_string(r.second) + ";";
+        // host: answer — extendedDialog GOG 0x4f7690 (the recorded reward window: App::ShowRecordedDialog)
         if (!DialogArgs(text, {kRewardsWindow, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0}))
             return Refuse("creature bank: the reward window");
     }
-    if (bank.rewardCount > 0 && humanPlayer) {
+    if (rewardCreatures && humanPlayer) {
         // armyGroup::add, else doMonsterJoinDialog(hero, type, count) (the join window).
         if (!ArmyAdd(bank.rewardType, bank.rewardCount)) {
             if (!w.windows) return Refuse("doMonsterJoinDialog: no join window");
             if (w.windows->MonsterJoinStack(hero, bank.rewardType, bank.rewardCount) != 0)
                 return Refuse("doMonsterJoinDialog: the window");
         }
-    } else if (bank.rewardCount > 0) {
+    } else if (rewardCreatures) {
         const int32_t type = bank.rewardType;
         // armyGroup::add(type, count, -1): the stack of the type, else the first empty slot.
         int slot = -1;
@@ -150,6 +173,12 @@ int Visit::CreatureBankEvent(bool humanPlayer) {
         if (GiveArtifact(art) != 0) return kNotReproduced;
     for (int m = 0; m <= 6; ++m)
         if (!GiveResource(g, h, m, bank.resources[size_t(m)])) return Refuse("creature bank: the hero's owner");
+    // SoD_SP (LoHook 0x4ac157, handler 0x100044a0): when the cell is a hero's (type 0x22, its 16 bits),
+    // mobilizeCurrHero(0, 0, 0) again before the bank is marked empty.
+    if (mod::SodSpLoaded() && uint16_t(cell->objectType) == 0x22) {
+        mod::NoteChange("SoD_SP: creature bank's mobilizeCurrHero");
+        if (MobilizeCurrHero(*w.context, 0, false, false) != 0) return Refuse("creatureBankEvent: mobilizeCurrHero");
+    }
     cell->setup |= kBankEmpty;
     return CheckLevel();
 }
@@ -161,7 +190,7 @@ int Visit::CreatureBank() {
     const std::vector<std::string>& names = w.texts->creatureBanks;
     const std::string name = subtype >= 0 && size_t(subtype) < names.size() ? names[size_t(subtype)] : std::string();
     SetCellVisited(g, cell->setup, h.owner);
-    if (cell->setup & kBankEmpty) return human ? Message(FormatName(Event(33), name)) : 0;
+    if (cell->setup & kBankEmpty) return human ? MapMessage(0x4a131b, FormatName(Event(33), name)) : 0;
     if (human) {
         BottomViewDefault();
         const std::optional<int32_t> a = Dialog(FormatName(Event(32), name), 2);
@@ -182,7 +211,7 @@ int Visit::DragonUtopia() {
     if (cell->setup & kBankEmpty) {
         if (human) {
             const std::vector<std::string>& gt = w.texts->general;
-            return Message(gt.size() > 425 ? gt[425] : std::string());
+            return MapMessage(0x4a1e06, gt.size() > 425 ? gt[425] : std::string());
         }
     } else if (human) {
         BottomViewDefault();
@@ -215,7 +244,7 @@ int Visit::UndeadLair(int question, uint32_t visitedFlag) {
     }
     SetCellVisited(g, cell->setup, h.owner);
     if (cell->setup & kBankEmpty) {
-        if (lairHuman && Message(Event(question + 1), 0x10, 0) != 0) return kNotReproduced;
+        if (lairHuman && MapMessage(0x4ac21d, Event(question + 1), 0x10, 0) != 0) return kNotReproduced;
         if (h.flags & visitedFlag) return 0;
         h.flags |= visitedFlag;
         h.moraleBonus = int8_t(h.moraleBonus - 1);

@@ -85,6 +85,11 @@ void AdoptGarbage(uint8_t* g, NewMapGame& game, std::vector<uint32_t>* boatBits)
     }
     points(game.lists.whirlpools, img.whirlpools);
     points(game.lists.gates.positions, img.gates.positions);
+    // The gate exits: -1 for a gate, a packed point (with the same stack bits) for a monolith of subtype 10.
+    for (size_t i = 0; i < game.lists.gates.exits.size() && i < img.gates.exits.size(); ++i) {
+        int32_t& e = game.lists.gates.exits[i];
+        if (e != -1) e = int32_t((uint32_t(e) & kPointMask) | (uint32_t(img.gates.exits[i]) & ~kPointMask));
+    }
     // A monster quest's position word keeps the heap bits of its constructor.
     // (The image's state lists the quests by the huts and guards that hold them; ours in reading order.)
     MapObjects& o = game.map.map.objects;
@@ -374,6 +379,14 @@ std::string FirstDifference(const SaveGameState& a, const SaveGameState& b) {
                  x.cellSetup == y.cellSetup && x.active == y.active && x.index == y.index && x.subtype == y.subtype &&
                  x.unknown1b == y.unknown1b && x.owner == y.owner && x.hero == y.hero && x.unknown24 == y.unknown24);
         same("boat " + std::to_string(i) + "'s position bits", xb == yb);
+        if (d == "boat " + std::to_string(i))
+            for (const h3::map::Boat* v : {&x, &y}) {
+                char fields[160];
+                std::snprintf(fields, sizeof fields, "%s at %d %d %d (%d %d %d) over %d: type %d entrance %d data %08x; active %d index %d type %d owner %d hero %d",
+                              v == &x ? "," : " /", v->x, v->y, v->z, v->px, v->py, v->pz, v->obscuring, v->cellObjectType, v->cellEntrance,
+                              v->cellSetup, v->active, v->index, v->subtype, v->owner, v->hero);
+                d += fields;
+            }
     }
     for (size_t p = 0; p < 8; ++p)
         part("player " + std::to_string(p), Written([&](SaveFile& f) { SavePlayer(f, a.players[p]); }),

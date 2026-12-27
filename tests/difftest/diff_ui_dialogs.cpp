@@ -17,6 +17,9 @@
 #include "difftest/app_dialog_probe.h"
 #include "difftest/ref_image.h"
 #include "difftest/ui_stand.h"
+#include "difftest/rng_trace.h"
+#include "h3/mod/number_text.h"
+#include "h3/mod/options.h"
 #include "h3/ui/dialog.h"
 #include "h3/ui/normal_dialog.h"
 #include "h3/ui/screens/screen.h"
@@ -30,12 +33,12 @@ using uistand::RefMessage;
 
 namespace {
 namespace g {  // GOG addresses
-constexpr uint32_t kDialogBox = 0x48fdc0, kTextDialog = 0x4907e0, kTextDialogSetup = 0x490820;
-constexpr uint32_t kAddWindow = 0x6023b0, kRemoveWindow = 0x6024a0;
-constexpr uint32_t kFadeScreen = 0x602c50, kSaveFizzle = 0x602cc0, kFizzle = 0x602dc0;
-constexpr uint32_t kReleaseFizzle = 0x6030c0;  // heroWindowManager::releaseFizzleSource
-constexpr uint32_t kKeyboardHandler = 0x4ec0e0, kMouseHandler = 0x4ec290, kGetEvent = 0x4ec590, kPeekEvent = 0x4ec640;
-constexpr uint32_t kIcon = 0x4ea720, kNextRandomFrame = 0x4eb060, kNextSiegeFrame = 0x4eb250;
+constexpr uistand::GogAddr kDialogBox = 0x48fdc0, kTextDialog = 0x4907e0, kTextDialogSetup = 0x490820;
+constexpr uistand::GogAddr kAddWindow = 0x6023b0, kRemoveWindow = 0x6024a0;
+constexpr uistand::GogAddr kFadeScreen = 0x602c50, kSaveFizzle = 0x602cc0, kFizzle = 0x602dc0;
+constexpr uistand::GogAddr kReleaseFizzle = 0x6030c0;  // heroWindowManager::releaseFizzleSource
+constexpr uistand::GogAddr kKeyboardHandler = 0x4ec0e0, kMouseHandler = 0x4ec290, kGetEvent = 0x4ec590, kPeekEvent = 0x4ec640;
+constexpr uistand::GogAddr kIcon = 0x4ea720, kNextRandomFrame = 0x4eb060, kNextSiegeFrame = 0x4eb250;
 }  // namespace g
 
 template <class T>
@@ -59,25 +62,41 @@ void RefRelease(void* res) {
     ref::CallThis<void>(RdA<uint32_t>(vt, 4), res);  // the resource manager's dereference
 }
 
+// Where a box of ours counts its place from: the canvas, or the surface for one at the caller's own place there.
+int BoxX(const NormalDialogInfo& box) { return box.wholeScreen ? 0 : uistand::CanvasX(); }
+int BoxY(const NormalDialogInfo& box) { return box.wholeScreen ? 0 : uistand::CanvasY(); }
+
 struct Diff {
     int bad = 0;
     std::string where;
     void Fail(const std::string& what) {
         if (bad++ < 10) test::Fail(__FILE__, __LINE__, where + ": " + what);
     }
+    static std::string FirstBlit(const uistand::Stand& st) {
+        const auto text = [](const std::vector<uistand::Blit>& v, size_t i) {
+            if (i >= v.size()) return std::string("none");
+            return std::to_string(v[i].l) + "," + std::to_string(v[i].t) + "-" + std::to_string(v[i].r) + "," + std::to_string(v[i].b) +
+                   " sum " + std::to_string(v[i].sum);
+        };
+        for (size_t i = 0; i < st.refBlits.size() || i < st.host.blits.size(); ++i)
+            if (text(st.refBlits, i) != text(st.host.blits, i))
+                return ", #" + std::to_string(i) + ": " + text(st.refBlits, i) + " vs " + text(st.host.blits, i);
+        return "";
+    }
     template <class A, class B>
     void Eq(const A& theirs, const B& ours, const char* what) {
         if (!(theirs == ours)) Fail(std::string(what) + " " + std::to_string(theirs) + " vs " + std::to_string(ours));
     }
+    void Pixels(const std::vector<uint16_t>& theirs, const std::vector<uint16_t>& ours, const char* when = "") {
+        const uistand::Differing d = uistand::DifferentPixels(theirs, ours);
+        if (d.count)
+            Fail(std::string(when) + "screen: " + std::to_string(d.count) + " pixels in (" + std::to_string(d.l) + "," +
+                 std::to_string(d.t) + ")-(" + std::to_string(d.r) + "," + std::to_string(d.b) + ")");
+    }
     void Screens(uistand::Stand& st) {
-        if (st.refScreen != st.myScreen) {
-            size_t k = 0;
-            while (st.refScreen[k] == st.myScreen[k]) ++k;
-            Fail("screen pixel (" + std::to_string(k % 800) + "," + std::to_string(k / 800) + ") " +
-                 std::to_string(st.refScreen[k]) + " vs " + std::to_string(st.myScreen[k]));
-        }
+        Pixels(st.refScreen, st.myScreen);
         if (st.refBlits != st.host.blits)
-            Fail("blits " + std::to_string(st.refBlits.size()) + " vs " + std::to_string(st.host.blits.size()));
+            Fail("blits " + std::to_string(st.refBlits.size()) + " vs " + std::to_string(st.host.blits.size()) + FirstBlit(st));
     }
 };
 
@@ -130,7 +149,7 @@ TEST(Diff_UiDialogFrames) {
             const int x = Between(rng, 0, 800 - w), y = Between(rng, 0, 600 - h);
             df.where = "dialog box " + std::to_string(i) + " (" + std::to_string(x) + "," + std::to_string(y) + " " +
                        std::to_string(w) + "x" + std::to_string(h) + ")";
-            ref::CallThis<void*>(g::kDialogBox, static_cast<void*>(refWin.data()), x, y, w, h, type);
+            ref::CallThis<void*>(g::kDialogBox, static_cast<void*>(refWin.data()), x + uistand::CanvasX(), y + uistand::CanvasY(), w, h, type);
             mine = std::make_unique<DialogBox>(st.ui, x, y, w, h, type);
             df.Eq(Rd<int32_t>(refWin.data(), 0x4c), static_cast<DialogBox&>(*mine).beginId, "beginId");
             df.Eq(Rd<int32_t>(refWin.data(), 0x50), static_cast<DialogBox&>(*mine).endId, "endId");
@@ -150,8 +169,8 @@ TEST(Diff_UiDialogFrames) {
             mine = std::make_unique<TextDialog>(st.ui, text.c_str(), myFont, type);
             ++texts;
         }
-        df.Eq(Rd<int32_t>(refWin.data(), 0x18), mine->x, "x");
-        df.Eq(Rd<int32_t>(refWin.data(), 0x1c), mine->y, "y");
+        df.Eq(Rd<int32_t>(refWin.data(), 0x18) - uistand::CanvasX(), mine->x, "x");
+        df.Eq(Rd<int32_t>(refWin.data(), 0x1c) - uistand::CanvasY(), mine->y, "y");
         df.Eq(Rd<int32_t>(refWin.data(), 0x20), mine->width, "width");
         df.Eq(Rd<int32_t>(refWin.data(), 0x24), mine->height, "height");
         CompareChain(df, refWin.data(), *mine);
@@ -176,7 +195,7 @@ TEST(Diff_UiDialogFrames) {
             const bool openOnly = (type & kWinSaveBackground) && openRng() % 4 == 0;
             uistand::g_clock = clock0;
             if (openOnly)
-                ref::CallThis<int>(0x5feae0, static_cast<void*>(refWin.data()), -1, 1);  // heroWindow::open
+                ref::CallThis<int>(uistand::GogAddr(0x5feae0), static_cast<void*>(refWin.data()), -1, 1);  // heroWindow::open
             else
                 ref::CallThis<void>(g::kAddWindow, static_cast<void*>(st.refWm), static_cast<void*>(refWin.data()), -1, 1);
             uistand::g_clock = clock0;
@@ -215,6 +234,16 @@ TEST(Diff_UiFades) {
     std::mt19937 extra(9104);
     int resaved = 0, released = 0;
     Diff df;
+    // A whole-picture run (hd_picture.h): the whole surface of any size and depth, each frame's pixels compared too, and
+    // every fade let through (which of them HD shows at a size is HdSprites_Fades').
+    const bool picture = uistand::g_surface.picture;
+    const h3::ui::WindowManager::CanvasScope whole(picture ? st.wm.get() : nullptr, true);
+    const int moreW = uistand::g_surface.w - 800, moreH = uistand::g_surface.h - 600;
+    // HD.SoD's hook on fadeScreen (0x0103b8f0) lets only two callers through and its hook on fadeFromBlack (0x0103b830)
+    // only fadeScreen's own call: the first is off here (HdSprites_Fades compares it), the fades come from fadeScreen.
+    std::unique_ptr<uistand::BytePatch> anyCaller;
+    if (picture) anyCaller = std::make_unique<uistand::BytePatch>(g::kFadeScreen, std::vector<uint8_t>{0x55, 0x8b, 0xec, 0x8b, 0x45, 0x08});
+    if (picture) st.SumBlits(true);
     const int n = test::Cases(120);
     for (int i = 0; i < n && df.bad < 10; ++i) {
         st.Reset(rng());
@@ -226,18 +255,18 @@ TEST(Diff_UiFades) {
             uistand::g_clock = clock0;
             ref::CallThis<void>(g::kFadeScreen, static_cast<void*>(st.refWm), 1, speed, int(expect));
             uistand::g_clock = clock0;
-            st.wm->FadeScreen(1, speed, expect);
+            st.wm->FadeScreen(1, speed, expect, picture);
             df.Screens(st);
             df.Eq(int(st.refWm[0x48]), int(st.wm->waitingForFadeIn), "waiting for the fade-in");
             uistand::g_clock = clock0 + 1000;
             ref::CallThis<void>(g::kFadeScreen, static_cast<void*>(st.refWm), 0, speed, 0);
             uistand::g_clock = clock0 + 1000;
-            st.wm->FadeScreen(0, speed, false);
+            st.wm->FadeScreen(0, speed, false, picture);
             df.Screens(st);
             df.Eq(int(st.refWm[0x48]), int(st.wm->waitingForFadeIn), "waiting for the fade-in");
         } else {  // a fizzle from a saved source to the new screen
-            const int x = Between(rng, -100, 750), y = Between(rng, -100, 550);
-            const int w = Between(rng, -10, 500), h = Between(rng, -10, 400);
+            const int x = Between(rng, -100, 750 + moreW), y = Between(rng, -100, 550 + moreH);
+            const int w = Between(rng, -10, 500 + moreW), h = Between(rng, -10, 400 + moreH);
             df.where = "fizzle " + std::to_string(i);
             if (extra() % 3 == 0) {  // a source saved first, then replaced by the save below
                 const int x0 = Between(extra, 0, 700), y0 = Between(extra, 0, 500);
@@ -249,6 +278,10 @@ TEST(Diff_UiFades) {
             }
             ref::CallThis<void>(g::kSaveFizzle, static_cast<void*>(st.refWm), x, y, w, h);
             st.wm->SaveFizzleSourceX(x, y, w, h);
+            if (const uint32_t source = Rd<uint32_t>(st.refWm, 0x4c); source && st.wm->fizzleSource) {
+                df.Eq(RdA<int32_t>(source, 0x24), st.wm->fizzleSource->Width(), "the fizzle source's width");
+                df.Eq(RdA<int32_t>(source, 0x28), st.wm->fizzleSource->Height(), "the fizzle source's height");
+            }
             for (size_t k = 0; k < st.refScreen.size(); k += 3) st.refScreen[k] = st.myScreen[k] = uint16_t(rng());
             const int fx = rng() % 4 == 0 ? x + Between(rng, -5, 5) : x, fy = y;
             const int fade = rng() % 3 == 0 ? -1 : Between(rng, 0, 60);
@@ -371,7 +404,7 @@ TEST(Diff_UiIconAnimation) {
         const std::string& name = creatures[rng() % creatures.size()];
         df.where = "icon " + name;
         const uint32_t seed = uint32_t(rng());
-        ref::CallCdecl<void>(ref::GogOf(0x61841f), seed);
+        ref::CallCdecl<void>(ref::Addr{0x61841f, 0}, seed);
         myRng.Seed(seed);
         std::vector<uint8_t> refIcon(0x80, 0);
         ref::CallThis<void*>(g::kIcon, static_cast<void*>(refIcon.data()), 0, 0, 100, 100, 1, name.c_str(), 0, 0, 0, 0,
@@ -408,7 +441,7 @@ TEST(Diff_UiIconAnimation) {
             df.Eq(Rd<int32_t>(refIcon.data(), 0x40), mine.postPostWalkSequence, "after-walk sequence");
             ++steps;
         }
-        df.Eq(ref::CallCdecl<int>(ref::GogOf(0x61842c)), myRng.Next(), "rand");
+        df.Eq(int(rngtrace::SameRng(ref::Addr{0x61842c, 0}, myRng)), 1, "rand");
         RefDestroy(refIcon.data());
     }
     std::printf("  %d animation steps (%d from a sequence the DEF lacks)\n", steps, missing);
@@ -419,15 +452,15 @@ TEST(Diff_UiIconAnimation) {
 
 namespace {
 namespace nd {  // GOG addresses
-constexpr uint32_t kIconCtor = 0x4f6490, kIconDtor = 0x4f64c0, kIconSet = 0x4f4eb0, kCalculate = 0x4f5d80;
-constexpr uint32_t kNormalDialog = 0x4f6570, kDoDialog = 0x602520, kDoQuickView = 0x602a40;
-constexpr uint32_t kVideoPause = 0x5977a0, kVideoResume = 0x597850;
-constexpr uint32_t kMediumFont = 0x698a0c, kSmallFont = 0x698a08, kGame = 0x6994e8, kDPlay = 0x69d808;
-constexpr uint32_t kLocalGamePos = 0x4cea20;
+constexpr uistand::GogAddr kIconCtor = 0x4f6490, kIconDtor = 0x4f64c0, kIconSet = 0x4f4eb0, kCalculate = 0x4f5d80;
+constexpr uistand::GogAddr kNormalDialog = 0x4f6570, kDoDialog = 0x602520, kDoQuickView = 0x602a40;
+constexpr uistand::GogAddr kVideoPause = 0x5977a0, kVideoResume = 0x597850;
+constexpr uistand::GogAddr kMediumFont = 0x698a0c, kSmallFont = 0x698a08, kGame = 0x6994e8, kDPlay = 0x69d808;
+constexpr uistand::GogAddr kLocalGamePos = 0x4cea20;
 // doNormalDialog's deadline: what it reads and writes, and its clock reads' return addresses.
-constexpr uint32_t kRemoteOn = 0x69954c, kGoSolo = 0x691209, kGameOver = 0x6972b8, kTurnDuration = 0x69d630;
-constexpr uint32_t kInCampaign = 0x69774c, kDeadline = 0x697784;
-constexpr uint32_t kDoNormalDialog = 0x4f6990, kDoNormalDialogEnd = 0x4f75e8, kStartRead = 0x4f6a70,
+constexpr uistand::GogAddr kRemoteOn = 0x69954c, kGoSolo = 0x691209, kGameOver = 0x6972b8, kTurnDuration = 0x69d630;
+constexpr uistand::GogAddr kInCampaign = 0x69774c, kDeadline = 0x697784;
+constexpr uistand::GogAddr kDoNormalDialog = 0x4f6990, kDoNormalDialogEnd = 0x4f75e8, kStartRead = 0x4f6a70,
                    kSoloRead = 0x4f74c4, kIsClose = 0x557d00, kIsCloseEnd = 0x557d60;
 }  // namespace nd
 
@@ -496,7 +529,7 @@ uint32_t g_capturedDeadline = 0;
 // Diff_UiNormalDialog's choose boxes: the picture choices clicked in the open box (eventWindowHandler GOG 0x4f0fc0's
 // DIALOG_RETURN_CHOICE_1 / _2 arms over g_normalDialogWindow, which doNormalDialog set): after each click the
 // widgets' statuses, g_normalDialogSelection and the screen.
-constexpr uint32_t kEventWindowHandler = 0x4f0fc0, kNormalDialogSelection = 0x6993d4;
+constexpr uistand::GogAddr kEventWindowHandler = 0x4f0fc0, kNormalDialogSelection = 0x6993d4;
 std::vector<int> g_choiceClicks;
 struct ChoiceStep {
     std::vector<int16_t> statuses;
@@ -535,8 +568,8 @@ void Capture(void* window) {
     for (const Captured::W& c : g_captured.chain) first |= c.id == 0x7809, second |= c.id == int16_t(0x780a);
     if (!first || !second) g_choiceClicks.clear();
     if (std::getenv("H3_TRACE") && !g_choiceClicks.empty())
-        std::printf("  image type %d window %08x (this %p) selection %d\n", *reinterpret_cast<const int32_t*>(uintptr_t(0x699520)),
-                    *reinterpret_cast<const uint32_t*>(uintptr_t(0x699590)), window,
+        std::printf("  image type %d window %08x (this %p) selection %d\n", *reinterpret_cast<const int32_t*>(uintptr_t(uistand::ImageAddress(0x699520))),
+                    *reinterpret_cast<const uint32_t*>(uintptr_t(uistand::ImageAddress(0x699590))), window,
                     *reinterpret_cast<const int32_t*>(uintptr_t(kNormalDialogSelection)));
     // (the clicks with no deadline - ours has none -, the box's own put back after them)
     const uint32_t deadline = *reinterpret_cast<const uint32_t*>(uintptr_t(nd::kDeadline));
@@ -602,7 +635,7 @@ TEST(Diff_UiNormalDialog) {
         const uint32_t lines = uint32_t(uintptr_t(kGeneralLines));
         std::memcpy(generalText + 0x20, &lines, 4);
     }
-    st.SetGlobal(0x6a5d5c, uint32_t(uintptr_t(generalText)));
+    st.SetGlobal(uistand::ImageAddress(0x6a5d5c), uint32_t(uintptr_t(generalText)));
 
     // doNormalDialog's deadline inputs (net/debug coverage round 2), drawn per box and put back at the end.
     SavedImageBytes savedRemote(nd::kRemoteOn, 4), savedSolo(nd::kGoSolo, 1), savedOver(nd::kGameOver, 4),
@@ -690,8 +723,8 @@ TEST(Diff_UiNormalDialog) {
         ref::CallFast<void>(nd::kCalculate, static_cast<void*>(info.data()));
         CalculateNormalDialogSize(mine, *medium);
         const int32_t* ri = reinterpret_cast<const int32_t*>(info.data() + 0x10);
-        df.Eq(ri[0], mine.x, "x");
-        df.Eq(ri[1], mine.y, "y");
+        df.Eq(ri[0] - BoxX(mine), mine.x, "x");
+        df.Eq(ri[1] - BoxY(mine), mine.y, "y");
         df.Eq(ri[2], mine.width, "width");
         df.Eq(ri[3], mine.height, "height");
         df.Eq(ri[4], mine.textX, "text x");
@@ -727,6 +760,7 @@ TEST(Diff_UiNormalDialog) {
                                         call.timeout, res[2], q[2], *small, nullptr);
             CalculateNormalDialogSize(mine, *medium);
         }
+        const bool commas = h3::mod::SodSpNumbers();
         ++layouts;
         if (mine.textExpansion) ++expanded;
 
@@ -764,6 +798,13 @@ TEST(Diff_UiNormalDialog) {
             *reinterpret_cast<uint32_t*>(uintptr_t(nd::kDPlay)) = dplay ? uint32_t(uintptr_t(fakeDPlay)) : 0;
             times.turn = &turn;
         }
+        // SoD_SP's commas in the captions ask game::isMultiplayer: the box is made with this case's g_remoteOn.
+        h3::mod::Multiplayer() = times.remoteOn;
+        if (commas && times.remoteOn) {
+            mine = MakeNormalDialogInfo(st.ui, text.c_str(), type, x, y, res[0], q[0], res[1], q[1], call.special,
+                                        call.timeout, res[2], q[2], *small, nullptr);
+            CalculateNormalDialogSize(mine, *medium);
+        }
         g_choiceClicks.clear();
         if (type == kMbChoose || type == kMbChooseOptional)
             for (int k = Between(rng, 1, 4); k > 0; --k) g_choiceClicks.push_back(rng() % 2 ? 0x7809 : 0x780a);
@@ -774,6 +815,8 @@ TEST(Diff_UiNormalDialog) {
                             rec[8], rec[9], rec[10]);
         uistand::g_clockCallers = nullptr;
         *reinterpret_cast<uint32_t*>(uintptr_t(nd::kDPlay)) = 0;
+        h3::mod::Multiplayer() = false;
+        *reinterpret_cast<int32_t*>(uintptr_t(nd::kRemoteOn)) = 0;
         if (!g_captured.seen) {
             df.Fail("the image's box never reached the window manager");
             continue;
@@ -809,8 +852,8 @@ TEST(Diff_UiNormalDialog) {
         const auto specs = NormalDialogWidgets(mine, *medium, kGeneralLines[5]);
         st.host.blits.clear();
         std::unique_ptr<DialogBox> box = BuildNormalDialog(st.ui, mine, specs, localPos);
-        df.Eq(g_captured.x, box->x, "box x");
-        df.Eq(g_captured.y, box->y, "box y");
+        df.Eq(g_captured.x - BoxX(mine), box->x, "box x");
+        df.Eq(g_captured.y - BoxY(mine), box->y, "box y");
         df.Eq(g_captured.w, box->width, "box width");
         df.Eq(g_captured.h, box->height, "box height");
         size_t k = 0;
@@ -827,12 +870,7 @@ TEST(Diff_UiNormalDialog) {
         }
         df.Eq(g_captured.chain.size(), k, "widget count");
         st.wm->AddWindow(box.get(), -1, true);
-        if (g_captured.screen != st.myScreen) {
-            size_t p = 0;
-            while (g_captured.screen[p] == st.myScreen[p]) ++p;
-            df.Fail("screen pixel (" + std::to_string(p % 800) + "," + std::to_string(p / 800) + ") " +
-                    std::to_string(g_captured.screen[p]) + " vs " + std::to_string(st.myScreen[p]));
-        }
+        df.Pixels(g_captured.screen, st.myScreen);
         if (g_captured.blits != st.host.blits) df.Fail("blits");
         // The picture choices (eventWindowHandler's choice arms) on ours, step by step against the image's.
         app::NormalDialogHandlerProbe::Set(handlerApp, type, 0, 0, -1, box.get());
@@ -849,7 +887,7 @@ TEST(Diff_UiNormalDialog) {
                 df.Eq(ref.statuses[k], w->status, (cs + "(" + std::to_string(g_choiceClicks[c]) + ") widget " + std::to_string(k) +
                                                    " id " + std::to_string(w->id) + " status").c_str());
             df.Eq(ref.selection, app::NormalDialogHandlerProbe::Selection(handlerApp), (cs + "selection").c_str());
-            if (ref.screen != st.myScreen) df.Fail(cs + "screen");
+            df.Pixels(ref.screen, st.myScreen, cs.c_str());
             ++choiceClicks;
         }
         app::NormalDialogHandlerProbe::Set(handlerApp, 1, 0, 0, -1, nullptr);
@@ -865,6 +903,63 @@ TEST(Diff_UiNormalDialog) {
                 layouts, expanded, boxes, chests, deadlines, choiceClicks);
 }
 
+// A recording made at one screen size and watched at another: a click recorded in a message box meets the same button or
+// picture there (Window::PlacePlayed), though a long text makes the box higher on a higher screen.
+TEST(Replay_MessageBoxAtAnotherSize) {
+    uistand::Session session(false);
+    uistand::Stand& st = session.st;
+    if (!st.Ok()) SKIP("GOG with game data only");
+    h3::res::Font* medium = st.ui.GetFont("medfont.fnt");
+    h3::res::Font* small = st.ui.GetFont("smalfont.fnt");
+    CHECK(medium && small);
+    if (!medium || !small) return;
+    std::mt19937 rng(2149);
+    static constexpr int kSizes[][2] = {{800, 600}, {1024, 768}, {1707, 1067}};
+    static const int kTypes[] = {kMbOk, kMbYesNo, kMbOkCancel, kMbChoose};
+    int boxes = 0, higher = 0, places = 0, wrong = 0;
+    for (const auto& made : kSizes)
+        for (const auto& shown : kSizes) {
+            if (made[0] == shown[0]) continue;
+            for (int i = 0; i < 60; ++i) {
+                std::string text;
+                for (int words = i % 2 ? 150 + int(rng() % 250) : 1 + int(rng() % 60); words > 0; --words) text += "word ";
+                int res[3], q[3];
+                for (int k = 0; k < 3; ++k) RandomIcon(rng, res[k], q[k]);
+                const int type = kTypes[rng() % 4];
+                const auto info = [&] {
+                    h3::ui::NormalDialogInfo box = MakeNormalDialogInfo(st.ui, text.c_str(), type, -1, -1, res[0], q[0], res[1], q[1], 0, 0, res[2], q[2], *small, nullptr);
+                    CalculateNormalDialogSize(box, *medium);
+                    return box;
+                };
+                h3::ui::SetLayout(made[0], made[1]);
+                const h3::ui::NormalDialogInfo there = info();
+                CHECK(!there.played);
+                h3::ui::ScreenLayout played = h3::ui::Layout();
+                h3::ui::SetLayout(shown[0], shown[1]);
+                h3::ui::SetRulesLayout(&played);
+                const h3::ui::NormalDialogInfo here = info();
+                h3::ui::SetRulesLayout(nullptr);
+                const auto from = NormalDialogWidgets(there, *medium, "or"), to = NormalDialogWidgets(here, *medium, "or");
+                std::unique_ptr<DialogBox> box = BuildNormalDialog(st.ui, here, to, 0);
+                CHECK(box->played && from.size() == to.size());
+                if (!box->played || from.size() != to.size()) continue;
+                ++boxes, higher += there.height != here.height;
+                for (size_t k = 0; k < from.size(); ++k) {
+                    if (from[k].kind != DialogWidgetSpec::kButton && from[k].kind != DialogWidgetSpec::kFrame) continue;
+                    int px = there.x + from[k].x + 5, py = there.y + from[k].y + 5;
+                    box->PlacePlayed(px, py);
+                    ++places, wrong += px != box->x + to[k].x + 5 || py != box->y + to[k].y + 5;
+                }
+            }
+        }
+    h3::ui::SetLayout(800, 600);
+    st.ui.Dispose(medium);
+    st.ui.Dispose(small);
+    std::printf("  %d boxes, %d of another height, %d places\n", boxes, higher, places);
+    CHECK_EQ(wrong, 0);
+    CHECK(higher > 20 && places > 300);
+}
+
 // extendedDialog GOG 0x4f7690 (fastcall text, std::vector<type_dialog_resource>*, x, y, timeout): the rewards in pages
 // of eight, the text on the first page only (net/debug coverage round 2: no test had run it with rewards). Each page's
 // box at the window manager against ExtendedDialogPage + NormalDialogWidgets + BuildNormalDialog: the box, the widget
@@ -873,7 +968,7 @@ TEST(Diff_UiExtendedDialog) {
     uistand::Session session(false);
     uistand::Stand& st = session.st;
     if (!st.Ok()) SKIP("GOG with game data only");
-    constexpr uint32_t kExtendedDialog = 0x4f7690;
+    constexpr uistand::GogAddr kExtendedDialog = 0x4f7690;
     void* refMedium = uistand::Stand::RefGetFont("medfont.fnt");
     void* refSmall = uistand::Stand::RefGetFont("smalfont.fnt");
     res::Font* medium = st.ui.GetFont("medfont.fnt");
@@ -899,7 +994,7 @@ TEST(Diff_UiExtendedDialog) {
         const uint32_t lines = uint32_t(uintptr_t(kGeneralLines));
         std::memcpy(generalText + 0x20, &lines, 4);
     }
-    st.SetGlobal(0x6a5d5c, uint32_t(uintptr_t(generalText)));
+    st.SetGlobal(uistand::ImageAddress(0x6a5d5c), uint32_t(uintptr_t(generalText)));
 
     std::mt19937 rng(7307);
     Diff df;
@@ -949,8 +1044,8 @@ TEST(Diff_UiExtendedDialog) {
             const auto specs = NormalDialogWidgets(info, *medium, kGeneralLines[5]);
             st.host.blits.clear();
             std::unique_ptr<DialogBox> box = BuildNormalDialog(st.ui, info, specs, localPos);
-            df.Eq(c.x, box->x, "box x");
-            df.Eq(c.y, box->y, "box y");
+            df.Eq(c.x - BoxX(info), box->x, "box x");
+            df.Eq(c.y - BoxY(info), box->y, "box y");
             df.Eq(c.w, box->width, "box width");
             df.Eq(c.h, box->height, "box height");
             size_t k = 0;
@@ -967,11 +1062,7 @@ TEST(Diff_UiExtendedDialog) {
             }
             df.Eq(c.chain.size(), k, "widget count");
             st.wm->AddWindow(box.get(), -1, true);
-            if (c.screen != st.myScreen) {
-                size_t q = 0;
-                while (c.screen[q] == st.myScreen[q]) ++q;
-                df.Fail("screen pixel (" + std::to_string(q % 800) + "," + std::to_string(q / 800) + ")");
-            }
+            df.Pixels(c.screen, st.myScreen);
             if (c.blits != st.host.blits) df.Fail("blits");
             st.wm->RemoveWindow(box.get());
             df.where = pw;
@@ -995,8 +1086,8 @@ TEST(Diff_UiSubWindow) {
     uistand::Session session;
     uistand::Stand& st = session.st;
     if (!st.Ok()) SKIP("GOG with game data only");
-    constexpr uint32_t kWindow = 0x5fe9f0, kFrame = 0x450130;
-    constexpr uint32_t kSubCtor = 0x5aa3c0, kSubAdd = 0x5aa4a0, kSubDraw = 0x5aa4f0, kSubSave = 0x5aa560,
+    constexpr uistand::GogAddr kWindow = 0x5fe9f0, kFrame = 0x450130;
+    constexpr uistand::GogAddr kSubCtor = 0x5aa3c0, kSubAdd = 0x5aa4a0, kSubDraw = 0x5aa4f0, kSubSave = 0x5aa560,
                        kSubRestore = 0x5aa610;
     std::mt19937 rng(9113);
     Diff df;
@@ -1006,7 +1097,8 @@ TEST(Diff_UiSubWindow) {
         df.where = "subwindow " + std::to_string(i);
         const int wx = Between(rng, 0, 400), wy = Between(rng, 0, 300);
         std::vector<uint8_t> refWin(0x80, 0), refSub(0x40, 0);
-        ref::CallThis<void*>(kWindow, static_cast<void*>(refWin.data()), wx, wy, 800 - wx, 600 - wy, 0);
+        ref::CallThis<void*>(kWindow, static_cast<void*>(refWin.data()), wx + uistand::CanvasX(), wy + uistand::CanvasY(),
+                             800 - wx, 600 - wy, 0);
         Window win(st.ui, wx, wy, 800 - wx, 600 - wy, 0);
         const int sx = Between(rng, 0, 200), sy = Between(rng, 0, 150);
         const int sw = Between(rng, 1, 800 - wx - sx), sh = Between(rng, 1, 600 - wy - sy);
@@ -1050,4 +1142,118 @@ TEST(Diff_UiSubWindow) {
         RefDestroy(refSub.data());
     }
     std::printf("  %d subwindows\n", n);
+}
+
+namespace {
+std::vector<std::string>* g_videoCalls = nullptr;
+void __cdecl RecordVideoPause() {
+    if (g_videoCalls) g_videoCalls->push_back("videoPause");
+}
+void __cdecl RecordVideoResume() {
+    if (g_videoCalls) g_videoCalls->push_back("videoResume");
+}
+void __fastcall RecordQuickView(void*, int, void*) {
+    if (g_videoCalls) g_videoCalls->push_back("dialog");
+}
+int __fastcall RecordDoDialog(void*, int, void*, void*, int) {
+    if (g_videoCalls) g_videoCalls->push_back("dialog");
+    return 0;
+}
+
+// The App's video calls recorded instead of the playback host's.
+struct VideoCallApp : app::App {
+    using App::App;
+    std::vector<std::string>* calls = nullptr;
+    void VideoPause() override { calls->push_back("videoPause"); }
+    void VideoResume() override { calls->push_back("videoResume"); }
+};
+}  // namespace
+
+// doNormalDialog GOG 0x4f6990's videoPause GOG 0x5977a0 before the box's modal loop and videoResume GOG 0x597850 after
+// it (AUD-AVNET-13: App::DoNormalDialog had neither, so a video under a message box went on drawing and playing):
+// the image's normalDialog with both recorded and the window manager's loop stubbed, against App::RunNormalDialog with
+// the App's video calls recorded and the quick view's loop ended at its first pass (a pop-up: doQuickView; the image's
+// doDialog is recorded too in case a box goes there).
+TEST(Diff_UiNormalDialogVideoPause) {
+    uistand::Session session(false);
+    uistand::Stand& st = session.st;
+    if (!st.Ok()) SKIP("GOG with game data only");
+    void* refMedium = uistand::Stand::RefGetFont("medfont.fnt");
+    void* refSmall = uistand::Stand::RefGetFont("smalfont.fnt");
+    res::Font* medium = st.ui.GetFont("medfont.fnt");
+    res::Font* small = st.ui.GetFont("smalfont.fnt");
+    static std::vector<uint8_t> fakeGame(0x100000, 0);
+    st.SetGlobal(nd::kMediumFont, uint32_t(uintptr_t(refMedium)));
+    st.SetGlobal(nd::kSmallFont, uint32_t(uintptr_t(refSmall)));
+    st.SetGlobal(nd::kGame, uint32_t(uintptr_t(fakeGame.data())));
+    st.SetGlobal(nd::kDPlay, 0);
+    static const char* const kGeneralLines[8] = {"", "", "", "", "", "or", "", ""};
+    alignas(4) static uint8_t generalText[0x40] = {};
+    {
+        const uint32_t lines = uint32_t(uintptr_t(kGeneralLines));
+        std::memcpy(generalText + 0x20, &lines, 4);
+    }
+    st.SetGlobal(uistand::ImageAddress(0x6a5d5c), uint32_t(uintptr_t(generalText)));
+    SavedImageBytes savedRemote(nd::kRemoteOn, 4), savedSolo(nd::kGoSolo, 1), savedOver(nd::kGameOver, 4),
+        savedTurn(nd::kTurnDuration, 0x14);
+    *reinterpret_cast<int32_t*>(uintptr_t(nd::kRemoteOn)) = 0;
+    *reinterpret_cast<uint8_t*>(uintptr_t(nd::kGoSolo)) = 0;
+    std::memset(reinterpret_cast<void*>(uintptr_t(nd::kTurnDuration)), 0, 0x14);
+    st.Patch(nd::kDoDialog, uistand::Jump(nd::kDoDialog, reinterpret_cast<const void*>(&RecordDoDialog)));
+    st.Patch(nd::kDoQuickView, uistand::Jump(nd::kDoQuickView, reinterpret_cast<const void*>(&RecordQuickView)));
+    st.Patch(nd::kVideoPause, uistand::Jump(nd::kVideoPause, reinterpret_cast<const void*>(&RecordVideoPause)));
+    st.Patch(nd::kVideoResume, uistand::Jump(nd::kVideoResume, reinterpret_cast<const void*>(&RecordVideoResume)));
+
+    // Ours: a headless App over the stand's resources and fonts, its own window manager on a scratch screen.
+    app::Options o;
+    o.headless = true;
+    VideoCallApp a(o);
+    std::vector<std::string> ours;
+    a.calls = &ours;
+    a.ui.host = &a;
+    a.ui.res = st.ui.res;
+    a.ui.blend = st.ui.blend;
+    a.ui.systemPalette = st.ui.systemPalette;
+    a.ui.playerPalette = st.ui.playerPalette;
+    a.ui.playerPalette24 = st.ui.playerPalette24;
+    a.ui.input = st.ui.input;
+    a.smallFont = small;
+    a.mediumFont = medium;
+    static std::vector<uint16_t> screen(800 * 600);
+    a.wm = std::make_unique<WindowManager>(a.ui);
+    a.ui.wm = a.wm.get();
+    a.wm->Open(-1, 800, 600, 800 * 2, screen.data());
+    // The quick view's loop ends at its first pass.
+    a.wm->quickViewNet = [&ours] {
+        ours.push_back("dialog");
+        return true;
+    };
+
+    std::vector<std::string> image;
+    for (const int type : {kMbPopup}) {
+        image.clear();
+        ours.clear();
+        g_videoCalls = &image;
+        ref::CallFast<void>(nd::kNormalDialog, "The box", type, -1, -1, -1, 0, -1, 0, -1, 0, -1, 0);
+        g_videoCalls = nullptr;
+        screens::NormalDialogArgs call;
+        call.text = "The box";
+        call.type = type;
+        a.RunNormalDialog(call);
+        const std::vector<std::string> want = {"videoPause", "dialog", "videoResume"};
+        CHECK(image == want);
+        CHECK(ours == image);
+        if (ours != image) {
+            std::printf("  type %d: image", type);
+            for (const std::string& s : image) std::printf(" %s", s.c_str());
+            std::printf("; ours");
+            for (const std::string& s : ours) std::printf(" %s", s.c_str());
+            std::printf("\n");
+        }
+    }
+    a.wm.reset();
+    st.ui.Dispose(medium);
+    st.ui.Dispose(small);
+    RefRelease(refMedium);
+    RefRelease(refSmall);
 }

@@ -39,7 +39,7 @@ struct Region {
     std::string key;
     std::vector<uint8_t> bytes;
     std::vector<uint8_t> ignore;   // per byte: the bits not compared (0: all compared)
-    std::vector<uint16_t> reason;  // per byte with ignored bits: the index of its reason (Reasons())
+    std::vector<uint16_t> reason;  // per byte with ignored bits: the index of its reason (Reasons()); empty: none
     const Layout* layout = nullptr;
     uint32_t elemSize = 0;  // records of `layout` (0: a string or raw bytes)
 };
@@ -103,5 +103,9 @@ Stats& Counters();
 void PrintHistogram();
 // The time spent per phase of the comparisons.
 void PrintTimes();
+
+// The image's game globals the comparison reads (the "globals" region, and the tile vision pointer): their addresses
+// and sizes, for the harness that puts them back after every test (main.cpp).
+std::vector<std::pair<uint8_t*, size_t>> ImageGlobalSpans();
 
 }  // namespace wholecmp

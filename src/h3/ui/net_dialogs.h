@@ -49,6 +49,8 @@ public:
     int HandleMessage(Message& msg) override;
     void DrawWindow(bool update, int lowId, int highId) override;
     void TickAnimation();
+    void NextFrame(uint32_t now);
+    static constexpr int kFrameMs = 200;
     void DrawSprite();
     void CalcSpriteDimensions(const res::Def& sprite, int& maxWidth, int& maxHeight, int& minY) const;
 

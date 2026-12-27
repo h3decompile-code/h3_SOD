@@ -18,5 +18,7 @@ struct BuildRange {
 // The GOG address of an ENG HD one: inside a function with identical code (or a function's entry), or a data address
 // between two voted pairs with the same delta. nullopt: unknown (code that differs, data between different deltas).
 std::optional<uint32_t> GogFromEng(uint32_t eng);
+// The other way round (the HD stand runs tests written with GOG addresses on the ENG HD image).
+std::optional<uint32_t> EngFromGog(uint32_t gog);
 
 }  // namespace h3::res

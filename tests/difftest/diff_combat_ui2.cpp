@@ -33,20 +33,20 @@ namespace combat_ui2 {
 namespace {
 
 namespace cu {  // GOG addresses
-constexpr uint32_t kDoBolt = 0x5a5c20;  // thiscall, 17 arguments (handleResets .. flashLighten)
+constexpr uistand::GogAddr kDoBolt = 0x5a5c20;  // thiscall, 17 arguments (handleResets .. flashLighten)
 // thiscall (attacker name, attackerQty, damage, army* defender, deaths)
-constexpr uint32_t kDamageMessage = 0x469a90;
-constexpr uint32_t kShowSpellMessage = 0x5a8950;  // thiscall (isMonsterSpell, spell, army* target)
-constexpr uint32_t kShowMassSpell = 0x5a67c0;     // thiscall (bool (&effected)[2][20], effect, showWince)
+constexpr uistand::GogAddr kDamageMessage = 0x469a90;
+constexpr uistand::GogAddr kShowSpellMessage = 0x5a8950;  // thiscall (isMonsterSpell, spell, army* target)
+constexpr uistand::GogAddr kShowMassSpell = 0x5a67c0;     // thiscall (bool (&effected)[2][20], effect, showWince)
 constexpr uint32_t kEffected = 0x547c;            // combatManager::m_effected[2][20]
-constexpr uint32_t kResetLimitCreature = 0x493710;  // thiscall ()
-constexpr uint32_t kComputeMaxExtent = 0x495bf0;    // thiscall ()
-constexpr uint32_t kDrawFrame = 0x494440;           // thiscall (update, limitCreatureEffect, limitDraw, delay, ?, ?)
+constexpr uistand::GogAddr kResetLimitCreature = 0x493710;  // thiscall ()
+constexpr uistand::GogAddr kComputeMaxExtent = 0x495bf0;    // thiscall ()
+constexpr uistand::GogAddr kDrawFrame = 0x494440;           // thiscall (update, limitCreatureEffect, limitDraw, delay, ?, ?)
 constexpr uint32_t kExtent = 0x13d38;               // combatManager::m_extent (min x, min y, max x, max y)
-constexpr uint32_t kDrawObstacle = 0x495730;        // thiscall (hexcell&)
+constexpr uistand::GogAddr kDrawObstacle = 0x495730;        // thiscall (hexcell&)
 constexpr uint32_t kSaveBiggest = 0x13d2c, kLimitToExtent = 0x13d30, kComputeOnly = 0x13d34;
-constexpr uint32_t kCombatMessage = 0x472e90;  // TCombatWindow::combatMessage (text, keep, priority): recorded
-constexpr uint32_t kGame = 0x6994e8, kRemoteOn = 0x69954c;
+constexpr uistand::GogAddr kCombatMessage = 0x472e90;  // TCombatWindow::combatMessage (text, keep, priority): recorded
+constexpr uistand::GogAddr kGame = 0x6994e8, kRemoteOn = 0x69954c;
 constexpr uint32_t kTutorial = 0x1f69d, kPlayers = 0x20ad0, kPlayerSize = 0x168, kPlayerQuick = 0xe4;
 constexpr uint32_t kNotAi = 0x54a4, kOwners = 0x54a8;  // combatManager: the sides' human flags, their players
 }  // namespace cu
@@ -321,7 +321,7 @@ void MassSpells(combat_input::Case& c) {
     if (c.st.refBlits.size() - refBlits0 != c.st.host.blits.size() - myBlits0)
         d += " blits " + std::to_string(c.st.refBlits.size() - refBlits0) + "/" +
              std::to_string(c.st.host.blits.size() - myBlits0);
-    if (c.st.refScreen != c.st.myScreen) d += " screen";
+    if (uistand::DifferentPixels(c.st.refScreen, c.st.myScreen).count) d += " screen";
     const std::string dw = DiffWorld(c.s, c.w, before, {}, [](uint32_t off) {
         if (off >= 0x53ac && off < 0x53bc) return true;    // the saved screens
         if (off >= 0x5404 && off < 0x545c) return true;    // the heroes' pictures
@@ -417,7 +417,7 @@ void Extents(combat_input::Case& c) {
         if (c.st.refBlits.size() - refBlits0 != c.st.host.blits.size() - myBlits0)
             d += " blits " + std::to_string(c.st.refBlits.size() - refBlits0) + "/" +
                  std::to_string(c.st.host.blits.size() - myBlits0);
-        if (c.st.refScreen != c.st.myScreen) d += " screen";
+        if (uistand::DifferentPixels(c.st.refScreen, c.st.myScreen).count) d += " screen";
         if (std::memcmp(c.cm + ca::kCmRedraw, b.redraw.data(), 47) != 0) d += " marks";
         const std::string what = std::string(limitDraw ? " drawFrame(limitDraw)" : frame ? " drawFrame(limit)" : " computeMaxExtent") +
                                  (widen ? " widened" : "") +
@@ -471,7 +471,7 @@ void Extents(combat_input::Case& c) {
         if (refExtent[0] != scr.extent.minX || refExtent[1] != scr.extent.minY || refExtent[2] != scr.extent.maxX ||
             refExtent[3] != scr.extent.maxY)
             d += " extent";
-        if (c.st.refScreen != c.st.myScreen) d += " screen";
+        if (uistand::DifferentPixels(c.st.refScreen, c.st.myScreen).count) d += " screen";
         c.state.Check(d.empty(), "drawObstacle:" + d + " case " + std::to_string(c.it) + " hex " + std::to_string(hex) +
                                      (draw ? " drawn" : "") + (limit ? " limited" : ""));
         if (!d.empty()) {
@@ -522,6 +522,9 @@ BoltArgs RandomBolt(std::mt19937& r) {
     } else {
         static const int32_t kColors[] = {0x12c, 0x12e, 0x12f, 0x130, 0x131, 0x12d, 0x7fff, 0xf800, 0};
         a.color = kColors[r() % (sizeof kColors / sizeof kColors[0])];
+        // HD.SoD's LoHook at 0x5a5a88 (the spectrum's pixels; no caller in the game asks for them) replaces 5 bytes,
+        // not the store after them, which then writes through the bitmap object's address: heap damage in HD itself.
+        if (uistand::g_surface.Large() && (a.color == 0x12c || a.color == 0x12f)) a.color = 0x12e;
         // The span's rows: white / green 5 per edge (thickness up to 9, one more along the taper), the spectrum's 15.
         const int32_t widest = a.color == 0x12e || a.color == 0x130 ? 9 : a.color == 0x12c || a.color == 0x12f ? 14 : 16;
         a.startThick = Between(r, 1, widest);
@@ -573,10 +576,13 @@ BoltArgs RandomBolt(std::mt19937& r) {
 }  // namespace
 
 void Arm(uistand::Stand& st) {
-    constexpr uint32_t kPixelFormat = 0x68c850;  // DDPIXELFORMAT: +0x10 R, +0x14 G, +0x18 B masks
-    st.SetGlobal(kPixelFormat + 0x10, h3::ui::Bitmap16::masks.r);
-    st.SetGlobal(kPixelFormat + 0x14, h3::ui::Bitmap16::masks.g);
-    st.SetGlobal(kPixelFormat + 0x18, h3::ui::Bitmap16::masks.b);
+    constexpr uistand::GogAddr kPixelFormat = 0x68c850;  // DDPIXELFORMAT: +0x10 R, +0x14 G, +0x18 B masks
+    // HD's 32-bit surface gives its own masks there; HD.True32's hook of doBolt puts the 565 ones in for the call.
+    const h3::ui::ChannelMasks masks =
+        uistand::g_surface.deep ? h3::ui::ChannelMasks{0xff0000, 0xff00, 0xff} : h3::ui::Bitmap16::masks;
+    st.SetGlobal(kPixelFormat + 0x10, masks.r);
+    st.SetGlobal(kPixelFormat + 0x14, masks.g);
+    st.SetGlobal(kPixelFormat + 0x18, masks.b);
 }
 
 // The evidence for the triage of the drawing's inlined GetNumFrames arms (a sequence a creature's sprite lacks): which
@@ -727,6 +733,7 @@ void Steps(combat_input::Case& c) {
         const uint32_t c0 = uistand::g_clock;
         const size_t refBlits0 = c.st.refBlits.size(), myBlits0 = c.st.host.blits.size();
         ref::CallCdecl<void>(ca::kSrand, seed);
+        if (combat_stand::TheSecondStream().seed) combat_stand::TheSecondStream().seed(seed);  // HD+'s bolts (the HD stand)
         if (hidden) imageQuick = 1;
         if (std::getenv("H3_SCREEN_TRACE")) {
             std::fprintf(stderr, "  [bolt] case %d resets %d (%d,%d)-(%d,%d) split %d/%d thick %d/%d color %x distort %d..%d "
@@ -791,7 +798,7 @@ void Steps(combat_input::Case& c) {
         if (c.st.refBlits.size() - refBlits0 != c.st.host.blits.size() - myBlits0)
             d += " blits " + std::to_string(c.st.refBlits.size() - refBlits0) + "/" +
                  std::to_string(c.st.host.blits.size() - myBlits0);
-        if (c.st.refScreen != c.st.myScreen) {
+        if (uistand::DifferentPixels(c.st.refScreen, c.st.myScreen).count) {
             d += " screen";
             int shown = 0;
             for (size_t q = 0; q < c.st.refScreen.size() && shown < 4; ++q)

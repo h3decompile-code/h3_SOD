@@ -1,6 +1,7 @@
 // buildZoneBoundaries and its helpers (see zones.h).
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 
 #include "h3/rmg/terrain_painter.h"
 #include "h3/rmg/zones.h"
@@ -11,6 +12,9 @@ namespace h3::rmg {
 namespace {
 
 constexpr int32_t kTerrainWater = 8;
+// The allowed towns the stack test slot of buildZoneBoundaries reads uninitialized: the bytes of free's return
+// address 0x0061960a (GOG), the residue measured most often at that depth (RMG-23a); any nonzero byte means one rand().
+constexpr uint8_t kTestSlotResidue[kRmgTownTypeCount] = {0, 0, 0, 0x0a, 0x96, 0x61, 0, 0, 0};
 
 // g_rmgDirectionCosines / Sines (zones.cpp has the same tables).
 const double kCosines[kRmgRadialDirectionCount] = {1.0,     0.9807,  0.9239,  0.8315,  0.7071,  0.5556,  0.3827,  0.1951,
@@ -357,12 +361,18 @@ struct Builder {
             if (z->levelPosition.z == level) diagram.AddSite({z->levelPosition.x, z->levelPosition.y}, z.get());
         const int32_t originalZones = int32_t(l.zones.size());
         if (level == 1 || l.waterContent != kWaterNone) {
-            // The stack test zone: kind junction, index -1; its other fields are uninitialized in the original (zero
-            // here), so its constructor's random town takes no rand().
+            // The stack test zone: kind junction, index -1; the original (GOG 0x53e050) never writes its other
+            // fields. Its allowed towns (+0x41, [ebp-0x123]..[ebp-0x11b]) hold what the last heap call of
+            // initializeZones' zone positioning left at that depth (free's / _unlock's return addresses, RMG-23a):
+            // never all zero in any measured run, so its constructor (0x5329e0) always takes the rand() of
+            // selectAllowedTown (0x532a5b). The chosen town is never read (canPlaceZone looks at the alignment of
+            // human and computer zones only), so the residue is modelled by the bytes of free's return address
+            // 0x0061960a in towns 3..6; only the one draw matters.
             TemplateZone testSlot;
             testSlot.zoneIndex = -1;
             testSlot.kind = kZoneJunction;
             testSlot.size = 0;
+            std::copy(std::begin(kTestSlotResidue), std::end(kTestSlotResidue), testSlot.allowedTowns);
             Zone testZone(&testSlot, rng);
             Zone* added = nullptr;
             for (int32_t i = 0; i < originalZones; ++i) {
@@ -390,7 +400,9 @@ struct Builder {
                         slot->treasure[0] = {100, 1000, 5};
                         slot->treasure[1] = {2000, 6000, 1};
                         slot->kind = kZoneJunction;
-                        auto zone = std::make_unique<Zone>(slot.get(), rng);  // no allowed towns: no rand()
+                        // The new'd slot's allowed towns are uninitialized in the original too (heap reuse decides
+                        // whether a rand() is taken: not reproducible, RMG-23a); fresh zero memory here, no rand().
+                        auto zone = std::make_unique<Zone>(slot.get(), rng);
                         zone->terrain = kTerrainWater;
                         zone->levelPosition = position;
                         added = zone.get();

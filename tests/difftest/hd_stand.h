@@ -50,15 +50,37 @@ bool SavePatcherDump(const std::string& path);
 // not compared, nmtest::g_ignoreDefRefs).
 
 // After LoadHd: the bytes of every injection of hd_injections.csv (address, size, subsystem) as the file has them and
-// as HD left them, where they differ. Returns the number of injections recorded.
-int SnapshotPatches(const std::string& injectionsCsv, const std::string& exePath);
-// The original's bytes at every recorded injection (but H3.LodTable's), then HD's bytes at the injections whose
-// address is in `keep`. Returns how many of `keep` were found among the recorded injections.
+// as HD left them, where they differ. Returns the number of injections recorded. With `directWritesCsv`
+// (re/patchmap/sodsp_direct_writes.csv) also SoD_SP's own writes into the exe at load (constants, jumps to its naked
+// stubs, movsx -> movzx; no patcher injections): every site of the list with the file's bytes, the bytes after LoadHd
+// and SoD_SP's bytes from the list (task HD-S1). On the stand SoD_SP's installers do not take effect: they unprotect
+// each site with PAGE_EXECUTE_WRITECOPY, which VirtualProtect refuses for the image the stand maps as private memory
+// (the game's exe is a mapped image), so they skip the store; only the sites under other modules' injections differ.
+int SnapshotPatches(const std::string& injectionsCsv, const std::string& exePath,
+                    const std::string& directWritesCsv = std::string());
+// The original's bytes at every recorded injection (but H3.LodTable's) and then at every direct write, then HD's bytes
+// at the injections and SoD_SP's (as in the game, DirectWrite::sodsp) at the modelled direct writes whose address is
+// in `keep`. Returns how many of `keep` were found.
 int UseOriginal(const std::vector<uint32_t>& keep = {});
-// HD's bytes at every recorded injection (the state after LoadHd).
+// HD's bytes at every recorded injection and the bytes after LoadHd at every direct write (the state after LoadHd).
 void UseHd();
 // The recorded injections tied to an option (hd_injections.csv's option column, e.g. "SoD_SP.FixPrimaryOverflow").
 std::vector<uint32_t> InjectionsOf(const std::string& option);
+// Every injection of HD.True32 in the exe (hd_diff_true32.cpp).
+const std::vector<uint32_t>& True32Injections();
+// The recorded direct writes of SoD_SP (the list's distinct sites; *inForce: how many hold other bytes than the
+// file's after LoadHd), each with the file's bytes, the bytes after LoadHd, SoD_SP's bytes (empty: not modelled - a
+// value computed at run time, or a jump to a naked stub: hdopt::InstallSodSpStubs writes those of the options) and its
+// option (stub_options; "SoD_SP.loaded": unconditional).
+int DirectWriteCount(int* inForce = nullptr);
+struct DirectWrite {
+    uint32_t address;
+    std::vector<uint8_t> original, loaded, sodsp;
+    std::string option;
+};
+std::vector<DirectWrite> DirectWrites();
+// The direct writes of an option ("FixTurretBug", "BerserkAI", "FixCreaturesOverflow" or "SoD_SP.loaded"): a keep set.
+std::vector<uint32_t> DirectWritesOf(const std::string& option);
 
 // Diagnostics: the recorded injections whose HD bytes start with a JMP or CALL rel32: {address, target}.
 std::vector<std::pair<uint32_t, uint32_t>> InjectionJumps();
@@ -71,6 +93,8 @@ std::vector<std::pair<uint32_t, uint32_t>> InjectionJumps();
 // re/notes/hd-plus-handlers.md "How the handlers were tied"). Returns the number of addresses that hold a patch
 // object; -1 without patcher_x86.
 int DumpPatchObjects(const std::string& path);
+// The modules hooking an address, the outermost link of the chain first.
+std::vector<std::string> ChainOwners(uint32_t address);
 // Diagnostics: the ranges [begin, end) of the image's read-only sections (and the writable ones with `writable`) in
 // [from, to) whose bytes differ from the file now (the import table left out; gaps under 8 bytes merged).
 std::vector<std::pair<uint32_t, uint32_t>> ImageDiffs(const std::string& exePath, uint32_t from, uint32_t to,
@@ -87,6 +111,22 @@ public:
 
 private:
     int found_;
+};
+
+// For a scope: the hooks and patches of one module (its name as the patcher's owner, "SoD_SP") taken out of the chains
+// they share with other modules at one address, where OriginalWith can only keep the whole chain. Made while the image
+// holds HD's bytes (before OriginalWith), and ended there too: the bytes both switches write are recorded again. only:
+// just at these addresses (empty: at all of them).
+class WithoutOwner {
+public:
+    explicit WithoutOwner(const char* owner, const std::vector<uint32_t>& only = {});
+    ~WithoutOwner();
+    WithoutOwner(const WithoutOwner&) = delete;
+    WithoutOwner& operator=(const WithoutOwner&) = delete;
+    int Undone() const { return int(undone_.size()); }
+
+private:
+    std::vector<std::pair<void*, int>> undone_;  // the patch and its number in the chain, as Patch::Undo gave it
 };
 
 }  // namespace hd

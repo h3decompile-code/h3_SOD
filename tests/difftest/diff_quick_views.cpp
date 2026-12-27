@@ -14,12 +14,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
+#include "difftest/hd_plus_watch.h"
 #include "difftest/hero_stand.h"
 #include "difftest/screen_stand.h"
+#include "h3/game/hero_level.h"
 #include "h3/ui/screens/quick_views.h"
 #include "test.h"
 
@@ -29,10 +32,10 @@ using namespace h3::ui::screens;
 namespace {
 
 namespace qv {  // GOG addresses
-constexpr uint32_t kHeroCtor = 0x52ead0, kHeroDelete = 0x52f3a0, kTownCtor = 0x530120, kGarrisonCtor = 0x5307d0;
-constexpr uint32_t kTownDelete = 0x5307a0, kCenter = 0x530ca0, kCreatureCtor = 0x52f8c0, kCreatureDelete = 0x52fcf0;
-constexpr uint32_t kDoQuickView = 0x602a40, kWindowManager = 0x699280;
-constexpr uint32_t kCreatureTable = 0x6703b8;
+constexpr uistand::GogAddr kHeroCtor = 0x52ead0, kHeroDelete = 0x52f3a0, kTownCtor = 0x530120, kGarrisonCtor = 0x5307d0;
+constexpr uistand::GogAddr kTownDelete = 0x5307a0, kCenter = 0x530ca0, kCreatureCtor = 0x52f8c0, kCreatureDelete = 0x52fcf0;
+constexpr uistand::GogAddr kDoQuickView = 0x602a40, kWindowManager = 0x699280;
+constexpr uistand::GogAddr kCreatureTable = 0x6703b8;
 constexpr uint32_t kGameSetupAlignment = 0x1f6a0 + 0x10;
 // heroWindow's fields.
 constexpr size_t kType = 0x10, kX = 0x18, kY = 0x1c, kWidth = 0x20, kHeight = 0x24;
@@ -73,11 +76,11 @@ void RandomArmy(std::mt19937& r, scrstand::Screens& s, int32_t* types, int32_t* 
 }
 
 // The image's window at the place ours takes (advManager's limit arithmetic over the window's own size).
-void PlaceRef(uint8_t* w, int x, int y, bool shadow) {
+void PlaceRef(uint8_t* w, int x, int y, bool shadow, int margin = 1) {
     const int width = Get32(w + qv::kWidth), height = Get32(w + qv::kHeight);
     auto limit = [](int lo, int v, int hi) { return v < lo ? lo : v > hi ? hi : v; };
-    Put32(w + qv::kX, limit(width / 2, x, 799 - width / 2) - width / 2);
-    Put32(w + qv::kY, limit(height / 2, y, 599 - height / 2) - height / 2);
+    Put32(w + qv::kX, limit(width / 2, x, h3::ui::Layout().w - margin - width / 2) - width / 2);
+    Put32(w + qv::kY, limit(height / 2, y, h3::ui::Layout().h - margin - height / 2) - height / 2);
     if (!shadow) Put32(w + qv::kType, Get32(w + qv::kType) & ~0x10);
 }
 
@@ -89,12 +92,29 @@ TEST(Diff_MapQuickViews) {
     std::mt19937 r(31337);
     QuickViewWorld qw;
     qw.screens = &s.world;
+    qw.wholeScreen = h3::ui::Layout().hd;  // as the adventure screen opens them
     qw.aiValueBeforeTable = Get32(reinterpret_cast<const uint8_t*>(uintptr_t(qv::kCreatureTable - 0x74 + 0x40)));
-    int bad = 0, cases = 0, refused = 0;
+    int bad = 0, cases = 0, refused = 0, pastArmyCases = 0, pastArmyCompared = 0;
     int kinds[4] = {};
     const int n = test::Cases(600);
+    // A hero whose army QR-F-3 hacked gets its army back in the next case: the hacked types are for that hero's own
+    // view; a later town with the hero in its garrison draws them unchecked (town::getArmy), and a type without a
+    // cprsmall frame faults the image's CSprite::Draw (GOG 0x47c574, H3_FULL case 347).
+    int hackedHero = -1;
+    int32_t hackedTypes[7] = {}, hackedCounts[7] = {};
+    int ownerPastCases = 0, ownerPastCompared = 0, ownerMoraleCompared = 0;
+    std::array<uint8_t, 0x1cc> refSetup{};  // the image's setup record and mapInfo, read by TH-F10's owners
+    h3::map::MapHeader refHeader = s.game.map.header;
+    qw.setupRecord = &refSetup;
+    qw.header = &refHeader;
     for (int c = 0; c < n && bad < 8; ++c) {
+        bool pastArmyCase = false, ownerPastCase = false, ownerMorale = false;
         h3::map::NewMapGame& g = s.game;
+        if (hackedHero >= 0) {
+            std::memcpy(g.heroes[size_t(hackedHero)].armyTypes, hackedTypes, sizeof hackedTypes);
+            std::memcpy(g.heroes[size_t(hackedHero)].armyCounts, hackedCounts, sizeof hackedCounts);
+            hackedHero = -1;
+        }
         g.players = {};
         g.playerTowns = {};
         g.towns.clear();
@@ -122,6 +142,64 @@ TEST(Diff_MapQuickViews) {
             static const int kDisguise[] = {-1, -1, -1, 0, 1, 2, 3, 5};
             h.disguisePower = kDisguise[r() % 8];
             level = Between(r, 0, 2);
+            // QR-F-3, a stream of its own: with a disguise of none..advanced, hacked army types
+            // (rows below the table, past it, the static blocks, a constant-section row) whose AI value the scan
+            // compares. Kept only when every row is known and the winner has a cprsmall frame (types -2..148; past them
+            // the image's draw reads heap memory).
+            static std::mt19937 pastArmy(0xd15601);
+            if (h.disguisePower >= 0 && h.disguisePower <= 2) {
+                static const int32_t kPast[] = {-8, -7, -6, -5, -4, -3, -2, 150, 151, 155, 160, 170, 181, 555, 580, -596};
+                int32_t types[7];
+                std::memcpy(types, h.armyTypes, sizeof types);
+                for (int k = Between(pastArmy, 1, 3); k > 0; --k)
+                    types[pastArmy() % 7] = kPast[pastArmy() % (sizeof kPast / sizeof kPast[0])];
+                auto ai = [&](int32_t t) -> std::optional<int32_t> {
+                    if (t == -1) return qw.aiValueBeforeTable;
+                    if (t >= 0 && size_t(t) < s.port.db.creatures.size()) return s.port.db.creatures[size_t(t)].aiValue;
+                    return h3::game::CreatureRowI32(s.port.heroTables, t, 0x40);
+                };
+                bool known = true;
+                int32_t winner = -1;
+                for (int k = 0; k < 7 && known; ++k) {
+                    const std::optional<int32_t> a = ai(types[k]), b = ai(winner);
+                    known = a && b;
+                    if (known && (winner == -1 || *a > *b)) winner = types[k];
+                }
+                // No winner (the empty slot's value, read before the table, beat every type): each slot shows its
+                // own type, so every hacked type then needs a frame too (past them the image's CSprite::Draw,
+                // GOG 0x47c574, reads past the def's frames).
+                auto framed = [](int32_t t) { return t >= -2 && t < 149; };
+                bool drawnFramed = winner != -1 ? framed(winner) : true;
+                if (winner == -1)
+                    for (int k = 0; k < 7; ++k) drawnFramed = drawnFramed && (types[k] == -1 || framed(types[k]));
+                if (known && drawnFramed) {
+                    hackedHero = hero;
+                    std::memcpy(hackedTypes, h.armyTypes, sizeof hackedTypes);
+                    std::memcpy(hackedCounts, h.armyCounts, sizeof hackedCounts);
+                    for (int k = 0; k < 7; ++k)
+                        if (types[k] != h.armyTypes[k]) {
+                            h.armyTypes[k] = types[k];
+                            h.armyCounts[k] = types[k] == -1 ? 0 : Between(pastArmy, 1, 50);
+                        }
+                    pastArmyCase = true;
+                    ++pastArmyCases;
+                }
+            }
+            // TH-F10, a stream of its own: an Expert disguise of a hacked owner 8..127 (a save's signed owner byte): the
+            // scan's alignment is the dword at game +0x1f6b0 + 4 * owner, the setup record's next fields (8..110) or
+            // mapInfo's first bytes (111..127). Level 2 on half of them: the morale and luck too, whose Grail town test
+            // reads m_players[owner]'s towns over the hero records (QR1-T12a). The window's background takes the
+            // owner's colours from the 8-player palette first (past it: memory ours does not hold), so ours refuses
+            // every such case; the image's blits differ by those colours (seen 2026-12-11).
+            static std::mt19937 ownerPast(0x52ead0);
+            if (ownerPast() % 5 == 0) {
+                h.owner = int8_t(8 + ownerPast() % 120);
+                h.disguisePower = 3;
+                level = ownerPast() % 2 ? 1 : 2;
+                ownerMorale = level == 2;
+                ownerPastCase = true;
+                ++ownerPastCases;
+            }
         } else if (kind == 1) {
             h3::game::TownState t;
             t.type = uint8_t(r() % 9);
@@ -156,6 +234,8 @@ TEST(Diff_MapQuickViews) {
         s.SetCastleOpen(0);
         s.SyncGame();
         s.Reset(uint32_t(r()));
+        std::memcpy(refSetup.data(), s.refGame + 0x1f6a0, refSetup.size());
+        std::memcpy(refHeader.raw.data(), s.refGame + 0x1f86c, refHeader.raw.size());
         static char townName[32];
         if (kind == 1) {
             // The name (VC6 std::string at +0xc4: allocator, pointer, length, capacity): the stand leaves it alone.
@@ -165,7 +245,7 @@ TEST(Diff_MapQuickViews) {
             Put32(rec + 8, int32_t(std::strlen(townName)));
             Put32(rec + 12, int32_t(sizeof townName - 1));
         }
-        const int px = Between(r, -50, 850), py = Between(r, -50, 650);
+        const int px = Between(r, -50, h3::ui::Layout().w + 50), py = Between(r, -50, h3::ui::Layout().h + 50);
         const bool shadow = r() % 3 != 0;
         // The input: mouse moves (some with buttons that do not end the view), then the right button up.
         for (int i = Between(r, 0, 5); i > 0; --i) {
@@ -180,6 +260,23 @@ TEST(Diff_MapQuickViews) {
         s.Post(end);
 
         const uint32_t clock0 = uint32_t(r());
+        if (std::getenv("H3_TRACE")) {
+            std::fprintf(stderr, "case %d: kind %d level %d hero %d", c, kind, level, hero);
+            if (kind == 0) {
+                const h3::game::HeroState& th = g.heroes[size_t(hero)];
+                std::fprintf(stderr, " picture %d disguise %d army", int(th.picture), th.disguisePower);
+                for (int k = 0; k < 7; ++k) std::fprintf(stderr, " %d", th.armyTypes[k]);
+            } else if (kind == 1) {
+                std::fprintf(stderr, " town type %d army", int(g.towns[0].type));
+                for (int k = 0; k < 7; ++k) std::fprintf(stderr, " %d", g.towns[0].garrisonTypes[k]);
+            } else if (kind == 2) {
+                std::fprintf(stderr, " garrison army");
+                for (int k = 0; k < 7; ++k) std::fprintf(stderr, " %d", garrison.army.types[k]);
+            } else {
+                std::fprintf(stderr, " creature %d count %d", creature, count);
+            }
+            std::fprintf(stderr, "\n");
+        }
         uistand::g_clock = clock0;
         std::vector<uint8_t> window(0x200, 0);
         std::vector<uint8_t> refGarrison(0x40, 0);
@@ -201,7 +298,7 @@ TEST(Diff_MapQuickViews) {
                 if (kind == 2)
                     ref::CallThis<void>(qv::kCenter, static_cast<void*>(w), px, py);
                 else
-                    PlaceRef(w, px, py, kind == 3 || shadow);
+                    PlaceRef(w, px, py, kind == 3 || shadow, kind == 3 ? MonsterViewMargin(qw) : 1);
                 void* wm = reinterpret_cast<void*>(uintptr_t(uistand::At<uint32_t>(qv::kWindowManager)));
                 ref::CallThis<void>(qv::kDoQuickView, wm, static_cast<void*>(w));
                 const uint32_t del = kind == 0 ? qv::kHeroDelete : kind == 3 ? qv::kCreatureDelete : qv::kTownDelete;
@@ -214,25 +311,25 @@ TEST(Diff_MapQuickViews) {
         switch (kind) {
         case 0: {
             QuickHeroWindow w(qw, g.heroes[size_t(hero)], level);
-            PlaceQuickView(w, px, py, shadow);
+            PlaceQuickView(w, px, py, shadow, qw.wholeScreen);
             w.ui.wm->DoQuickView(&w);
             break;
         }
         case 1: {
             QuickTownWindow w(qw, g.towns[0], level);
-            PlaceQuickView(w, px, py, shadow);
+            PlaceQuickView(w, px, py, shadow, qw.wholeScreen);
             w.ui.wm->DoQuickView(&w);
             break;
         }
         case 2: {
             QuickTownWindow w(qw, garrison, level);
-            w.Center(px, py);
+            PlaceQuickView(w, px, py, true, qw.wholeScreen);
             w.ui.wm->DoQuickView(&w);
             break;
         }
         default: {
             QuickCreatureWindow w(qw, level, creature, count, disposition, cost);
-            PlaceQuickView(w, px, py, true);
+            PlaceQuickView(w, px, py, true, qw.wholeScreen, MonsterViewMargin(qw));
             w.ui.wm->DoQuickView(&w);
             break;
         }
@@ -243,22 +340,32 @@ TEST(Diff_MapQuickViews) {
             ++refused;
             continue;
         }
+        pastArmyCompared += pastArmyCase;
+        ownerPastCompared += ownerPastCase;
+        ownerMoraleCompared += ownerMorale;
         if (!d.empty() && bad++ < 8)
             test::Fail(__FILE__, __LINE__, "case " + std::to_string(c) + " (kind " + std::to_string(kind) + ", level " +
                                                std::to_string(level) + "): " + d);
     }
     std::printf("  %d quick views (%d not reproduced): %d heroes, %d towns, %d garrisons, %d creatures\n", cases, refused,
                 kinds[0], kinds[1], kinds[2], kinds[3]);
+    std::printf("  QR-F-3: %d disguised heroes with hacked army types (%d compared)\n", pastArmyCases, pastArmyCompared);
     CHECK(cases > 0);
+    std::printf("  TH-F10: %d Expert disguises of an owner 8..127 (%d compared: none expected)\n", ownerPastCases,
+                ownerPastCompared);
+    CHECK(pastArmyCompared > 0);
+    CHECK(ownerPastCases > 0);
+    CHECK_EQ(ownerPastCompared, 0);
+    CHECK_EQ(ownerMoraleCompared, 0);
     CHECK_EQ(bad, 0);
 }
 
 namespace {
 
 namespace qa {  // GOG addresses
-constexpr uint32_t kHeroQuickView = 0x416590, kTownQuickView = 0x4167a0, kGarrisonQuickView = 0x416f80;
-constexpr uint32_t kMonsterQuickView = 0x417150, kQuickWait = 0x530d30, kCreatureCtor = 0x52f8c0;
-constexpr uint32_t kCurWatchPlayer = 0x69778c, kNetLocalGamePos = 0x69cca8, kAdvManager = 0x699268;
+constexpr uistand::GogAddr kHeroQuickView = 0x416590, kTownQuickView = 0x4167a0, kGarrisonQuickView = 0x416f80;
+constexpr uistand::GogAddr kMonsterQuickView = 0x417150, kQuickWait = 0x530d30, kCreatureCtor = 0x52f8c0;
+constexpr uistand::GogAddr kCurWatchPlayer = 0x69778c, kNetLocalGamePos = 0x69cca8, kAdvManager = 0x699268;
 constexpr uint32_t kGameTeams = 0x1f879, kGameGarrisons = 0x4e3ac;
 }  // namespace qa
 
@@ -294,6 +401,12 @@ void __fastcall RecQuickWait(const uint8_t* window) {
 
 }  // namespace
 
+namespace {
+// Where the window stands on the surface: ours places it on the 800x600 canvas, which is centred, or on the whole screen.
+int OnScreenX(const h3::ui::Window& w) { return w.x + (w.fullScreen ? 0 : h3::ui::Layout().centerX); }
+int OnScreenY(const h3::ui::Window& w) { return w.y + (w.fullScreen ? 0 : h3::ui::Layout().centerY); }
+}  // namespace
+
 // The quick views' choices: advManager::heroQuickView / townQuickView / garrisonQuickView / monsterQuickView of the
 // image against ours over random players, teams, heroes with Visions (identify levels and ranges), thieves' guilds,
 // the debug view and the watching player; the windows' place, type and widget count (the view level) are compared,
@@ -304,6 +417,7 @@ TEST(Diff_MapQuickViewLevels) {
     std::mt19937 r(4242);
     QuickViewWorld qw;
     qw.screens = &s.world;
+    qw.wholeScreen = h3::ui::Layout().hd;  // as the adventure screen opens them
     qw.aiValueBeforeTable = Get32(reinterpret_cast<const uint8_t*>(uintptr_t(qv::kCreatureTable - 0x74 + 0x40)));
     qw.spells = &s.port.db.spells;
     uistand::BytePatch waitPatch(qa::kQuickWait, uistand::Jump(qa::kQuickWait, reinterpret_cast<const void*>(&RecQuickWait)));
@@ -316,6 +430,7 @@ TEST(Diff_MapQuickViewLevels) {
     std::vector<uint8_t> refGarrisons(0x40 * 4, 0);
     int bad = 0, cases = 0, refused = 0, debugTexts = 0;
     int kinds[4] = {}, levels[4][4] = {};
+    int hackedMonsters[2] = {};  // BT-Q7-7: types -1/-2 by view level
     const int n = test::Cases(2000);
     for (int c = 0; c < n && bad < 8; ++c) {
         h3::map::NewMapGame& g = s.game;
@@ -418,6 +533,7 @@ TEST(Diff_MapQuickViewLevels) {
         s.SyncGame();
         s.Reset(uint32_t(r()));
         uistand::At<int32_t>(qa::kCurWatchPlayer) = qw.curWatchPlayer;
+        hdopt::HdPlusWatch();
         uistand::At<int32_t>(qa::kNetLocalGamePos) = qw.netLocalGamePos;
         adv[0x3d] = uint8_t(qw.debugViewAll);
         Put32(adv.data() + 0xe4, int32_t((uint32_t(qw.radarOriginX) & 0x3ff) | (uint32_t(qw.radarOriginY) & 0x3ff) << 16 |
@@ -425,13 +541,14 @@ TEST(Diff_MapQuickViewLevels) {
 
         const int kind = int(r() % 4);
         ++kinds[kind];
-        const int px = Between(r, -20, 820), py = Between(r, -20, 620);
+        const h3::ui::ScreenLayout& lay = h3::ui::Layout();
+        const int px = Between(r, -20, lay.w + 20), py = Between(r, -20, lay.h + 20);
         const bool shadow = r() % 2 != 0;
         g_shown = Shown{};
         Shown mine;
-        bool reproduced = true, ran = true;
+        bool reproduced = true, ran = true, hacked = false;
         h3::map::MapCell cell;
-        const int cellx = Between(r, 0, 18), celly = Between(r, 0, 16);
+        const int cellx = Between(r, 0, lay.viewW - 1), celly = Between(r, 0, lay.viewH - 1);
         if (kind == 0) {
             const int id = r() % 2 && !used.empty() ? used[r() % used.size()] : int(r() % 156);
             h3::game::HeroState& h = g.heroes[size_t(id)];
@@ -447,8 +564,8 @@ TEST(Diff_MapQuickViewLevels) {
             } else {
                 ++levels[0][*level];
                 QuickHeroWindow w(qw, h, *level);
-                PlaceQuickView(w, px, py, shadow);
-                mine.x = w.x, mine.y = w.y, mine.type = int(w.type), mine.widgets = int(w.widgets.size()), mine.calls = 1;
+                PlaceQuickView(w, px, py, shadow, qw.wholeScreen);
+                mine.x = OnScreenX(w), mine.y = OnScreenY(w), mine.type = int(w.type), mine.widgets = int(w.widgets.size()), mine.calls = 1;
             }
         } else if (kind == 1) {
             const int id = int(r() % g.towns.size());
@@ -509,8 +626,8 @@ TEST(Diff_MapQuickViewLevels) {
                 } else {
                     ++levels[1][*level];
                     QuickTownWindow w(qw, g.towns[size_t(id)], *level);
-                    PlaceQuickView(w, px, py, shadow);
-                    mine.x = w.x, mine.y = w.y, mine.type = int(w.type), mine.widgets = int(w.widgets.size()), mine.calls = 1;
+                    PlaceQuickView(w, px, py, shadow, qw.wholeScreen);
+                    mine.x = OnScreenX(w), mine.y = OnScreenY(w), mine.type = int(w.type), mine.widgets = int(w.widgets.size()), mine.calls = 1;
                 }
             }
         } else if (kind == 2) {
@@ -522,8 +639,8 @@ TEST(Diff_MapQuickViewLevels) {
             } else {
                 ++levels[2][*level];
                 QuickTownWindow w(qw, g.map.map.objects.garrisons[size_t(id)], *level);
-                w.Center(px, py);
-                mine.x = w.x, mine.y = w.y, mine.type = int(w.type), mine.widgets = int(w.widgets.size()), mine.calls = 1;
+                PlaceQuickView(w, px, py, true, qw.wholeScreen);
+                mine.x = OnScreenX(w), mine.y = OnScreenY(w), mine.type = int(w.type), mine.widgets = int(w.widgets.size()), mine.calls = 1;
             }
         } else {
             cell.objectType = 54;
@@ -535,6 +652,14 @@ TEST(Diff_MapQuickViewLevels) {
                 std::mt19937 mq(uint32_t(c) * 7349u + 3u);
                 if (mq() % 2) cell.setup = (cell.setup & ~0x1f000u) | (uint32_t(Between(mq, -16, 15)) & 0x1fu) << 12;
                 if (mq() % 2) cell.setup = (cell.setup & ~0xfffu) | uint32_t(Between(mq, 1, 9));
+                // BT-Q7-7 (its own stream): a hacked object index 0xffff / 0xfffe - type -1 / -2 through the movsx,
+                // akCreatureTypeTraits' static rows before the table; counts below and above 1000.
+                std::mt19937 hq(uint32_t(c) * 4421u + 7u);
+                if (hq() % 4 == 0) {
+                    cell.objectSubtype = int16_t(hq() % 2 ? -1 : -2);
+                    cell.setup = (cell.setup & ~0xfffu) | uint32_t(hq() % 2 ? Between(hq, 1, 999) : Between(hq, 1000, 4095));
+                    hacked = true;
+                }
             }
             std::vector<uint8_t> refCell(h3::map::kCellSize, 0);
             Put32(refCell.data(), int32_t(cell.setup));
@@ -549,10 +674,12 @@ TEST(Diff_MapQuickViewLevels) {
                 reproduced = false;
             } else {
                 ++levels[3][v->viewLevel];
-                auto limit = [](int lo, int val, int hi) { return val < lo ? lo : val > hi ? hi : val; };
+                if (hacked) ++hackedMonsters[v->viewLevel];
+                h3::ui::Window w(s.st.ui, 0, 0, 256, 256, 0x12);  // the recorder's size
+                PlaceQuickView(w, cellx * 32, celly * 32, true, qw.wholeScreen, MonsterViewMargin(qw));
                 mine.level = v->viewLevel, mine.disposition = v->disposition, mine.cost = v->cost;
                 mine.creature = cell.objectSubtype, mine.count = int(cell.setup & 0xfff);
-                mine.x = limit(128, cellx * 32, 799 - 128) - 128, mine.y = limit(128, celly * 32, 599 - 128) - 128;
+                mine.x = OnScreenX(w), mine.y = OnScreenY(w);
                 mine.type = 0x12, mine.widgets = 0, mine.calls = 1;
                 g_shown.widgets = 0;
             }
@@ -589,6 +716,8 @@ TEST(Diff_MapQuickViewLevels) {
                 levels[1][2], levels[1][3], kinds[2], levels[2][0], levels[2][1], levels[2][2], levels[2][3], kinds[3],
                 levels[3][0], levels[3][1]);
     std::printf("  %d debug-view town texts\n", debugTexts);
+    std::printf("  BT-Q7-7: %d monsters of type -1/-2 shown (%d with details)\n", hackedMonsters[0] + hackedMonsters[1],
+                hackedMonsters[1]);
     CHECK(cases > 0);
     CHECK_EQ(bad, 0);
 }

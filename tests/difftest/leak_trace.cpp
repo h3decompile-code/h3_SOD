@@ -1,5 +1,6 @@
 // The image's allocator entered through trampolines (leak_trace.h).
 #include "difftest/leak_trace.h"
+#include "test.h"
 
 #include <windows.h>
 #include <intrin.h>
@@ -163,6 +164,11 @@ void __cdecl Free(void* p) {
     uint32_t caller = uint32_t(uintptr_t(_ReturnAddress()));
     // Through operator delete (GOG 0x60ab30: push [esp+4]; call free): its own caller, two words up the stack.
     if (caller == 0x60ab39) caller = reinterpret_cast<const uint32_t*>(_AddressOfReturnAddress())[2];
+    if (uintptr_t(p) >= 0x400000 && uintptr_t(p) < 0x800000 && std::getenv("H3_FREE_IMAGE_TRACE")) {
+        std::printf("[free] %s: the image's own memory %p freed, caller %08x\n",
+                    test::Current().name ? test::Current().name : "?", p, caller);
+        std::fflush(stdout);
+    }
     Removed(p, caller);
     ref::CallCdecl<void>(g_free, p);
 }

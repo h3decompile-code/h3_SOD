@@ -5,6 +5,7 @@
 // (g_remoteOn with a CDPlayHeroes): multiplayer over the network is out of scope (re/audit/not_planned.csv).
 // Diff-tested by Diff_RemoteLocal.
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 namespace h3::ui::advmap {
@@ -29,6 +30,24 @@ bool RemoteCleanup(RemoteGlobals& g, ui::advmap::ChatManager& chat);
 // pollRemote GOG 0x5546b0: nothing when the game is over, without g_remoteOn or without g_dPlay; false otherwise
 // (the "player active" message and CDPlayHeroes::pollRemote: network).
 bool PollRemote(const RemoteGlobals& g);
+
+// pollRemote GOG 0x5546b0 past its early return (GF-NET-01): a local human's turn keeps g_lastActiveUpdate GOG 0x69d818
+// (0: the first poll takes GameTime::get) and every 10 minutes (g_playerActiveUpdateInterval 600000, elapsedSince's
+// signed difference) sends a CPlayerActiveMsg (RS_PLAYER_ACTIVE 1071, 0x14 bytes) to everyone through
+// transmitRemoteData(msg, ALL, no compression, not guaranteed); another player's turn (or none) clears it; then
+// CDPlayHeroes::pollRemote. The host gives the clock (read as often as the original reads it), the transmission and
+// the poll.
+constexpr int32_t kPlayerActiveUpdateInterval = 600000;
+constexpr int32_t kRsPlayerActiveMsg = 1071;
+constexpr uint32_t kPlayerActiveMsgSize = 0x14;
+struct PollRemoteWorld {
+    bool hasCurrentPlayer = false;    // g_currentPlayer GOG 0x69ccb0 != null
+    bool currentLocalHuman = false;   // g_currentPlayer->isLocalHuman() (isHuman and m_isLocal)
+    std::function<uint32_t()> time;   // GameTime::get GOG 0x4f82e0
+    std::function<void()> sendPlayerActive;  // transmitRemoteData(CPlayerActiveMsg, ALL, false, false)
+    std::function<void()> dplayPoll;         // CDPlayHeroes::pollRemote GOG 0x552b60
+};
+void PollRemoteFull(const RemoteGlobals& g, uint32_t& lastActiveUpdate, PollRemoteWorld& w);
 
 // transmitRemoteData GOG 0x5545f0 / transmitRemoteDataDPID GOG 0x554560: 0 without g_remoteOn or g_dPlay; nullopt
 // otherwise (the message compressed and sent: network).

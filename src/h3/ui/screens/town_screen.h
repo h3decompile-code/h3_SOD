@@ -17,9 +17,10 @@
 // The game state changes (the strips' commands, the purchases, the buildings) are h3/town's; the windows of the town's
 // buildings are this directory's (hall, mage guild, fort, recruit, tavern, market, blacksmith, shipyard) or the
 // host's (the university, the town gate, the skeleton transformer, the quick views).
-// Not modelled: ResourceManager::del_Spr_from_Cache, the network (g_remoteOn: CTownNetMsgHandler, its gift
-// handler 0x5c66b0), playImmEffect (force feedback: no device), the build cheat's latch g_pendingTownBuild (main
-// reads it from TownScreenWorld::pendingBuild), CTurnDuration::pause/resume (the turn timer's).
+// Not modelled: ResourceManager::del_Spr_from_Cache, the network (g_remoteOn: CTownNetMsgHandler; its gift
+// handler 0x5c66b0 is not ported), the build cheat's latch g_pendingTownBuild (main reads it from
+// TownScreenWorld::pendingBuild). playImmEffect (force feedback: no device) and CTurnDuration::pause/resume are
+// the host's (ImmEffect, TurnTimerPause, TurnTimerResume).
 // The status line (m_statusText, +0x144) is 80 bytes: a longer line overwrites the manager's next fields (refused).
 #include <array>
 #include <memory>
@@ -29,12 +30,16 @@
 
 #include "h3/content/ids.h"
 #include "h3/map/newmap_tail.h"
+#include "h3/town/hd_buy_all.h"
+#include "h3/town/hd_qam.h"
 #include "h3/town/market.h"
 #include "h3/town/recruit.h"
 #include "h3/town/town_services.h"
+#include "h3/ui/hd_click_rects.h"
 #include "h3/ui/screens/adv_popup.h"
 #include "h3/ui/screens/hall.h"
 #include "h3/ui/screens/hero_screen.h"
+#include "h3/ui/screens/town_exchange.h"
 
 namespace h3::ui::screens {
 
@@ -53,6 +58,10 @@ struct TownScreenWorld {
     town::Market* marketState = nullptr;      // the market's globals (they outlive the windows)
     map::OwnedArtifactContext* artifacts = nullptr;  // the blacksmith
     bool buildAllBuildings = false;           // g_buildAllBuildings 0x6aaa5c (setupExtraStuff)
+    // advManager::heroSwap GOG 0x4aadf0 over the town screen (block B5, ExchangeHeroesCastle: the garrison's hero, the
+    // visiting one; its trade request and window, without the adventure screen's redraw). Unset: refused.
+    std::function<void(int garrisonHero, int visitingHero)> heroSwap;
+    bool exchangeButton = false;  // our mod's button for it is made too, not the key E only
     int pendingBuild = -1;                    // g_pendingTownBuild 0x67832c: the build cheat's latch (main drains it)
 };
 
@@ -98,6 +107,8 @@ private:
     ScreenWorld& world;
 };
 
+class GameChatEdit;
+
 class TownScreenWindow : public Window {
 public:
     enum : int {
@@ -110,6 +121,8 @@ public:
         kGarrisonCreature0 = 101, kGarrisonCount0 = 108, kHeroCreature0 = 126, kHeroCount0 = 133
     };
     TownScreenWindow(ScreenWorld& world, int currentTown);
+    Whose OriginalPlace(int& x, int& y) const override;  // a recording's places (window.h)
+    void PlaceHere(int& x, int& y) const override;
     void UpdateTownLocator(int i);
     void UpdateTownLocators();
     void SetBonusDisplay(game::TownState& t);
@@ -124,6 +137,16 @@ public:
     std::array<int, 8> bonusCreatures{};              // +0x94
     int currentTownIndex = 0;                         // g_currentTownIndex 0x6aaa50
     Random* rng = nullptr;                            // the game's rand (setSummoningGenerator)
+    // HD.TE's chat in the town (HiHook on the constructor, 0x010bfc70; HD.UI.Ext.TownMgr bit 2): the lines over the
+    // panorama and the field over the status line. nullptr without HD's town manager.
+    enum : int { kHdChatText = 7000, kHdChatEdit = 7001 };
+    TextWidget* hdChatText = nullptr;
+    GameChatEdit* hdChatEdit = nullptr;
+    void MakeExchangeButton();
+    ExchangeButton* exchangeButton = nullptr;  // nullptr: not made (TownScreenWorld::exchangeButton)
+    void HdMakeChat();
+    void HdDrawChat();  // 0x010bfc20: the last lines of the chat, drawn on the town
+    HdClickRects hdPanel;                             // HD's creature panel on a larger screen (empty: the original's)
 };
 
 class TownManager : public Manager {
@@ -132,12 +155,15 @@ public:
     ~TownManager() override;
     int Open() override;
     void Close() override;
-    int Main(Message& msg) override;
+    int Main(Message& msg) override;  // MainOriginal, or HdMain with HD's town manager (block B5)
 
     // m_command: what a click on a strip cell / portrait does (doCommand's cases; -1 none, -2 nothing selectable).
     enum : int {
         kDoSelect = 0, kDoViewArmy = 1, kDoMerge = 2, kDoMoveOrSwap = 3, kDoViewHero = 4, kDoSplit = 5,
-        kDoHeroToGarrison = 7, kDoHeroFromGarrison = 8, kDoSwapHeroes = 9
+        kDoHeroToGarrison = 7, kDoHeroFromGarrison = 8, kDoSwapHeroes = 9,
+        // HD's (HD.UI.Ext.TownMgr, block B5): a hero's only stack of more than one creature onto an empty slot / the
+        // same creature's slot moves all but one creature (HD_SOD FUN_010c95d0).
+        kDoHdMoveAllButOne = 10, kDoHdMergeAllButOne = 11
     };
 
     // The parts the other town windows and the tests use.
@@ -149,6 +175,16 @@ public:
     void DrawTown(bool update, int incFrame, bool drawHotspots);
     game::TownState& Town() const { return world.Town(); }
     TownScreenWindow& Window() const { return *townWindow; }
+    void HdRefreshAvailable();  // FUN_0100c6d0: the panel's numbers of creatures to recruit
+
+    // Block B5: HD's town manager (HD.UI.Ext.TownMgr bit 1, Options::Hd::extTownMgr; HD_SOD.dll addresses at
+    // 0x01000000, re/notes/hd_mod.md "Block B5"). HdResetSelection: FUN_0100f4b0 (no selection, the strips redrawn,
+    // the divide button dimmed, the screen updated); HdExchangeArmies: FUN_0100f5c0 (F10 / Ctrl on a portrait: the
+    // garrison's and the visiting hero's seven slots swapped); HdQamContext: the quick army helpers' context
+    // (town/hd_qam.h) with the dismiss question.
+    void HdResetSelection();
+    void HdExchangeArmies();
+    town::hdqam::Context HdQamContext();
 
     ScreenWorld& world;
     TownScreenWorld& tw;
@@ -172,9 +208,12 @@ public:
     int objToBuild = -1;                                      // +0x1b8
     int divideStatus = 0;                                     // +0x1c4
     int outlinedObjectId = -1;                                // g_outlinedTownObjectId 0x6aa9e8
+    std::array<int32_t, 8> hdGrowth{};  // HD_SOD 0x01116b08: the panel's growth texts as numbers (block B5)
     bool badTownType = false;  // ours: ChangeTown met a town type outside 0..8 (refused; Main ends the dialog)
 
 private:
+    friend struct HdTownTestAccess;  // the HD stand's tests (tests/difftest/hd_diff_town.cpp)
+    friend struct SodSpTownTestAccess;  // tests/difftest/hd_diff_sodsp_rest.cpp
     void SetupExtraStuff();
     void NewStrips();
     void UnloadTown();
@@ -184,12 +223,36 @@ private:
     void SelectArmy(Strip* from, int slot, bool isOwnerCell);
     void ArmyCommand(Strip* which, int i, int shift);
     void SetCommandAndText(Message& msg);
+    // Our mod's exchange between the garrison's and the visiting hero.
+    bool ExchangeAllowed() const;
+    void ExchangeHeroes();
+    bool ShowExchangeButton();        // with the option on, usable while the exchange is allowed; true: it changed
     void SetStatus(std::string text);
     void ShowText();
+    void DrawStatusLine();
     void DoCommand(int inCommand);
-    void MoveHeroToGarrison();
-    void MoveHeroFromGarrison();
-    void SwapHeroes();
+    bool MoveHeroToGarrison();
+    bool MoveHeroFromGarrison();
+    bool SwapHeroes();
+    int MainModes(Message& msg);      // the mods' own handling of the strips and keys, or MainOriginal
+    int MainWithChat(Message& msg);   // HD.TE's HiHook (0x010bfdf0) around it
+    std::optional<int> HdPlusMain(const Message& msg);  // HD+'s (0x01099400): the answer, or nothing: go on
+    void HdDropSelection();           // 0x01099300
+    int MainOriginal(Message& msg);   // the original's body
+    int HdMain(Message& msg);         // HD's HiHook 0x5d3640 -> FUN_0100f670
+    bool HdDoCommand(int inCommand);  // HD's HiHook 0x5d5010 -> FUN_01010c60 (true: handled, the original skipped)
+    bool HdSetArmyCommand(bool splitEnabled);  // HD's HiHook 0x5c7800 -> FUN_010109b0 (true: handled)
+    // The creature panel (townWindow->hdPanel, re/notes/hd_mod.md "Block C2"): the status line under the mouse (false:
+    // the original's hover), and a click's release (false: not on the panel).
+    bool HdHoverPanel(const Message& msg);
+    bool HdPanelReleased(const Message& msg);
+    std::optional<int> HdPanelCreature(int level) const;
+    town::hdbuy::Buyer HdBuyer();
+    int HdPanelLevel(int cell) const;  // FUN_0100f3c0
+    void HdShowAvailable();            // FUN_0100c870 after setBonusDisplay
+    bool SodSpEatsClick(const Message& msg) const;
+    bool SodSpUpgradeClick(int cell);
+    void HdMarket();                  // B: FUN_010ca980 (the marketplace from any town)
     void CycleOutline(int objectIndex, int x, int y, int w, int h);
     void BuildingPopup(int building, bool rightClick);
     void DoHall();
@@ -261,5 +324,10 @@ constexpr int kSpecialTextRows = 11, kSpecialTextSiloRow = 10, kDwellingTextRows
 constexpr int kBonusIcon0 = TownScreenWindow::kBonus0, kBonusText0 = TownScreenWindow::kBonusText0,
               kResText0 = ResourceDisplay::kTextId, kResBorder0 = ResourceDisplay::kBorderId;
 }  // namespace town_screen_ids
+
+// HD_SOD 0x010ca980: the marketplace over all the local player's towns that have one, from anywhere (town: the one on the
+// screen, whose visitor trades; null: none). HD_SOD 0x010cab00: the thieves' guild when a town has a tavern.
+void HdMarketplace(ScreenWorld& world, town::Market& m, const town::MarketWorld& mw, const game::TownState* town);
+void HdThievesGuild(ScreenWorld& world);
 
 }  // namespace h3::ui::screens

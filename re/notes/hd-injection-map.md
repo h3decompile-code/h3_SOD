@@ -562,10 +562,11 @@ installed only with `<HD+> = 1` (HD+, wzx_HW and part of HD.TE; what the handler
     outside HW games (`mod.HWrules.InGameFeatures` = 0 in the reference install's settings).
   - HD 0x4f3d20 (`_HD3_.dll`'s HiHook on shutDown, first of a chain with HD+'s two): always on, HD's own teardown:
     not_needed. MegaPack_Rus 0x57a283: with the pack (installed under every variant).
-  - The four hooks outside the exe: SoD_SP's two LoHooks are inside **HD_TC2.dll** (HD's 32-bit drawing module,
-    +0x336d56 and +0x337e63; the second only in a 32-bit mode), its HiHook is on **user32!CreateDialogParamA**
+  - The four hooks outside the exe: SoD_SP's two LoHooks are inside **HD_SOD.dll** (HD's updateRadar,
+    +0x16d56 and +0x17e63; the second only in a 32-bit mode), its HiHook is on **user32!CreateDialogParamA**
     (+0x2c600), all with SoD_SP loaded; H3.TextColor's LoHook (0x3244939 in the reference install's process) is installed later in
-    the game, inside another DLL (not in the stand's dump). All not_needed for our port (not the exe's code).
+    the game, inside HD_TC2.dll's 32-bit character drawing. What each does: `hd_mod.md` "SoD_SP's own option windows and its
+    last rows".
 - **Driven by no setting, kind by location only** (unchanged; the rule's best guess, to confirm per handler before
   porting): SoD_SP's 153 gate-only handlers (fixes without an option, or reading one through a helper), HD.TE's 112
   always-on hooks (99 in the visits), HD.SoD's 98, H3.LodTable's 102.

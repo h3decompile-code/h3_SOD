@@ -6,11 +6,19 @@
 
 namespace h3::game {
 
+namespace {
+SpellTextSource g_textSource = nullptr;
+}  // namespace
+
+void SetSpellTextSource(SpellTextSource source) { g_textSource = source; }
+
 std::optional<int32_t> SpellWord(const std::vector<SpellInfo>& spells, int32_t spell, int64_t offset) {
     if (spells.empty() || !spells[0].edges) return std::nullopt;
     const SpellTableEdges& e = *spells[0].edges;
     const int64_t n = int64_t(spells.size()) * 0x88;
     const int64_t at = int64_t(spell) * 0x88 + offset;  // from the table's start
+    for (const auto& r : kSpellRunTimeWritten)
+        if (at + 4 > r[0] && at < r[1]) return std::nullopt;
     auto word = [](const std::vector<uint8_t>& v, int64_t i) -> std::optional<int32_t> {
         if (i < 0 || i + 4 > int64_t(v.size())) return std::nullopt;
         int32_t x;
@@ -22,10 +30,17 @@ std::optional<int32_t> SpellWord(const std::vector<SpellInfo>& spells, int32_t s
     if (at % 4) return std::nullopt;  // the indexes read whole fields
     const SpellInfo& r = spells[size_t(at / 0x88)];
     const int32_t o = int32_t(at % 0x88);
+    auto text = [&](int k) -> std::optional<int32_t> {
+        if (!g_textSource) return int32_t(r.textVa[k]);
+        const std::optional<uint32_t> va = g_textSource(int32_t(at / 0x88), k);
+        if (!va) return std::nullopt;
+        return int32_t(*va);
+    };
     if (o >= 0x20 && o < 0x30) return r.cost[(o - 0x20) / 4];
     if (o >= 0x34 && o < 0x44) return r.effect[(o - 0x34) / 4];
     if (o >= 0x44 && o < 0x68) return r.chance[(o - 0x44) / 4];
     if (o >= 0x68 && o < 0x78) return r.aiValue[(o - 0x68) / 4];
+    if (o >= kSpellDescriptionTextField) return text(kSpellDescriptionText + (o - kSpellDescriptionTextField) / int32_t(sizeof(uint32_t)));
     switch (o) {
     case 0x00: return r.target;
     case 0x04: return int32_t(r.soundNameVa);
@@ -33,8 +48,10 @@ std::optional<int32_t> SpellWord(const std::vector<SpellInfo>& spells, int32_t s
     case 0x0c: return int32_t(r.flags);
     case 0x18: return r.level;
     case 0x1c: return int32_t(r.school);
+    case kSpellNameTextField: return text(kSpellNameText);
+    case kSpellShortNameTextField: return text(kSpellShortNameText);
     case 0x30: return r.power;
-    default: return std::nullopt;  // the texts' heap pointers
+    default: return std::nullopt;
     }
 }
 
@@ -50,6 +67,8 @@ bool LoadSpellTable(const res::ExeImage& exe, uint32_t tableVa, const res::TextT
         s.soundNameVa = u32(0x04);
         s.animation = int32_t(u32(0x08));
         s.flags = u32(0x0c);
+        for (int k = 0; k < kSpellTextCount; ++k)
+            s.textVa[k] = kSpellTextStandIn + uint32_t(i) * kSpellTextStandInRecord + uint32_t(k) * kSpellTextStandInText;
     }
     {
         auto edges = std::make_shared<SpellTableEdges>();

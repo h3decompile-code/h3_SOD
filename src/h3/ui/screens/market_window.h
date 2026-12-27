@@ -1,12 +1,12 @@
 #pragma once
 // The marketplace's five windows (homm3-decomp tradpost.cpp; GOG addresses), over h3/town/market.h's state and trades:
-//   TTradeResourceWindow: constructor 0x5df5f0, tradeResourceSlider 0x5e1600, update 0x5ea6e0, windowHandler 0x5ecfe0,
-//   setRolloverText 0x5ed3a0; TGiveResourceWindow: 0x5e16c0, giveResourceSlider 0x5e3670, update 0x5eaf50,
-//   windowHandler 0x5ed550, setRolloverText 0x5ed850; TBuyArtifactWindow: 0x5e3730, update 0x5eb6a0, windowHandler
-//   0x5ed9e0, setRolloverText 0x5eddd0; TSellArtifactWindow: 0x5e5730, update 0x5ebe80, updateSellArtifactWidget
-//   0x5ea5d0, windowHandler 0x5edf60 (the inlined updateMarketBackpack and backpack arrows), setRolloverText 0x5ee6c0;
-//   TSellCreatureWindow: 0x5e7c80, sellCreatureSlider 0x5e9c60, update 0x5ec550, windowHandler 0x5ee890,
-//   setRolloverText 0x5eebd0; the destructors; doMarket 0x5ea130 (the windows one after another by the tabs).
+//   TTradeResourceWindow: constructor 0x5df5f0, tradeResourceSlider 0x5e1600, update, windowHandler,
+//   setRolloverText 0x5ed3a0; TGiveResourceWindow: 0x5e16c0, giveResourceSlider 0x5e3670, update,
+//   windowHandler, setRolloverText 0x5ed850; TBuyArtifactWindow: 0x5e3730, update, windowHandler,
+//   setRolloverText 0x5eddd0; TSellArtifactWindow: 0x5e5730, update, updateSellArtifactWidget,
+//   windowHandler (the inlined updateMarketBackpack and backpack arrows), setRolloverText 0x5ee6c0;
+//   TSellCreatureWindow: 0x5e7c80, sellCreatureSlider 0x5e9c60, update, windowHandler,
+//   setRolloverText 0x5eebd0 (the updates and handlers claimed at their definitions); the destructors; doMarket 0x5ea130 (the windows one after another by the tabs).
 // The gift to a remote human player (CGiftMsg) is not modelled. The windows' last hovered widget (+0x60/+0x64/+0x88)
 // is left uninitialized by the original constructors; it starts at 0 here.
 #include "h3/town/market.h"
@@ -29,6 +29,15 @@ public:
     MarketWindow(ScreenWorld& world, town::Market& market, const town::MarketWorld& mw);
     // update(bUpdate): the texts, the widgets' states and, with bUpdate, the window drawn.
     virtual void Update(bool update) = 0;
+
+protected:
+    // HD+ (HiHooks 0x5ebaa0, 0x5ec280, 0x5ec950; 0x010997e0) around the update of the artifact and creature windows: the
+    // tabs of the trade and of the gifts stand last with a hero of the town's owner; with another's they are hidden.
+    void HdPlusBefore();
+    void HdPlusAfter();
+    std::optional<bool> HdOwnersHero() const;
+
+public:
     void SetRolloverText(int codeY);
 
     town::Market& m;
@@ -80,20 +89,41 @@ public:
     int WindowHandler(Message& msg) override;
 
 private:
+    void UpdateOriginal(bool update);
     std::string Rollover(int codeY) override;
 };
 
 class SellArtifactWindow : public MarketWindow {
+    friend struct HdWinTestAccess;  // the HD stand (tests/difftest/hd_diff_hero_windows.cpp)
 public:
     SellArtifactWindow(ScreenWorld& world, town::Market& market, const town::MarketWorld& mw);
+    ~SellArtifactWindow() override;
     void Update(bool update) override;
     int WindowHandler(Message& msg) override;
+    // HD.Fix.Crit.ArtMerchantDlg.Backpack (HD_SOD 0x010356b0), before the window's constructor.
+    static void HdCompact(const town::Market& market, ScreenWorld& world);
 
 private:
+    // HD.UI.Ext.ArtMerchantDlg bit 2: hd_sell_artifact.cpp.
+    void HdMakeWidgets();
+    void HdPutBack();
+    int HdSendSelect(int id);
+    int HdCell(const game::HeroState& h, int slot) const;
+    void HdSell();
+    void HdHover(Message& msg);
+    void UpdateOriginal(bool update);
+    void HdUpdate(bool update);
+    int WindowHandlerOriginal(Message& msg);
+    bool hd_ = false, fifthChosen_ = false;  // HD's 0x011168d0
+    game::HeroArtifact kept_;                // HD's 0x011168c4: the first miscellaneous slot's own artifact
     std::string Rollover(int codeY) override;
     // The artifact a slot shows (0..17 worn, 18..22 the backpack's five from the start).
     game::HeroArtifact SlotArtifact(int slot) const;
-    void UpdateSlotWidget(Message& msg, int slot);
+    void UpdateSlotWidget(Message& msg, int slot);  // with HD.UI.Ext.SpellScroll's hook around the original
+    void UpdateSlotWidgetOriginal(Message& msg, int slot);
+    // heroWindow::broadcastMessage of an artifact's frame, with HD.UI.Ext.SpellScroll's hook for this window's callers.
+    void SetArtifactFrame(Message& msg);
+    void SetArtifactFrame(int id, int artifact);
     void UpdateMarketBackpack();
 };
 
@@ -104,6 +134,7 @@ public:
     int WindowHandler(Message& msg) override;
 
 private:
+    void UpdateOriginal(bool update);
     std::string Rollover(int codeY) override;
 };
 

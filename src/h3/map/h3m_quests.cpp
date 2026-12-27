@@ -4,6 +4,7 @@
 
 #include "h3/map/h3m_objects.h"
 #include "h3/map/map_ids.h"
+#include "h3/mod/sodsp_map.h"
 
 namespace h3::map {
 
@@ -88,6 +89,8 @@ std::optional<Quest> CreateQuest(uint8_t type, bool seerHut, Random& rng) {
 // proposal and the completion text are set only when they are empty (the progress text is left as it is).
 bool SetArtifactQuestText(Quest& q, const ObjectReadContext& ctx) {
     const game::SeerHutColumn& column = (q.seerHut ? ctx.seerHut->seer : ctx.seerHut->guard)[size_t(q.textVariant)];
+    // An id outside the table (a negative RoE byte, GF-IO13-B2) reads a name pointer before it: unknown memory.
+    if (q.artifacts[0] < 0 || size_t(q.artifacts[0]) >= ctx.artifacts->size()) return false;
     const std::string& names = (*ctx.artifacts)[size_t(q.artifacts[0])].name;
     constexpr int kFormats = kQuestTextsPerType * kQuestArtifacts;  // 25
     if (q.proposal.empty() && !FormatString(column[kFormats + kQuestTextProposal], names, q.proposal)) return false;
@@ -122,8 +125,25 @@ int LoadSkillQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx) {
     return LoadQuestFromMapBase(f, q, ctx);
 }
 
+// g_game->m_artifactDisabled[a] = 1 with no bound (game+0x4e2b4). GF-IO13-B2: outside 0..143 the byte lands on the
+// game's fields around it - m_artifactUsed (-144..-1), the hero pool and owners below, the visit flags and keymaster
+// bytes above (up to 199) - through GameTailByte; the sign vector's allocator byte (200) is read by nothing. false: a
+// field the context does not give, the vectors' pointers past it, or the heroes below (refused).
+bool BanQuestArtifact(int32_t a, const ObjectReadContext& ctx) {
+    if (a >= 0 && a < game::kArtifactCount) {
+        (*ctx.artifactBanned)[size_t(a)] = 1;
+        return true;
+    }
+    if (!ctx.scenario) return false;
+    constexpr int64_t kArtifactDisabled = 0x4e2b4;  // game+
+    bool discard = false;
+    uint8_t* p = GameTailByte(*ctx.scenario, ctx.tail, kArtifactDisabled + a, &discard);
+    if (p) *p = 1;
+    return p || discard;
+}
+
 // type_artifact_quest::loadFromMap GOG 0x56fea0: u8 count, then i16 artifacts; each one is banned
-// (artifactBanned[a] := 1).
+// (artifactBanned[a] := 1, BanQuestArtifact).
 int LoadArtifactQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx) {
     Uninit<1> n;
     n.Read(f);
@@ -134,8 +154,7 @@ int LoadArtifactQuestFromMap(MapFile& f, Quest& q, const ObjectReadContext& ctx)
         if (!art.Known()) return kNotReproduced;
         const int32_t a = int16_t(art.U16());
         q.artifacts.push_back(a);
-        if (a < 0 || a >= game::kArtifactCount) return kNotReproduced;  // a write outside artifactBanned
-        (*ctx.artifactBanned)[size_t(a)] = 1;
+        if (!BanQuestArtifact(a, ctx)) return kNotReproduced;
     }
     return LoadQuestFromMapBase(f, q, ctx);
 }
@@ -188,21 +207,20 @@ int LoadQuest(MapFile& f, Quest& q, const ObjectReadContext& ctx) {
     }
 }
 
-// TSeerHut::read 0x5749e0 (0x574660); `huts` are the huts read so far (for the name choice). 0 or kNotReproduced.
+// TSeerHut::read GOG 0x574610 (ENG 0x5749e0, RUS 0x574660); `huts` are the huts read so far (for the name choice). 0 or kNotReproduced.
 int ReadSeerHut(MapFile& f, SeerHut& hut, std::optional<Quest>& quest, const std::vector<SeerHut>& huts,
                 const ObjectReadContext& ctx) {
     Slot4 a8{ctx.filePointer};
     if (ctx.version == kVersionRoE) {  // the global version
         // An artifact quest made in place (not by createQuest): rand() % 3 first, then u8 artifact (0xFF: no quest).
-        const int32_t variant = ctx.rng->Next() % kQuestTextVariants;
+        const int32_t variant = ctx.rng->Next() % kQuestTextVariants;  // rng: GOG 0x574647
         f.Read(&a8.b[kTopByte], 1);
         const int32_t art = int8_t(a8.b[kTopByte]);
         if (art != -1) {
             Quest q = NewQuest(kQuestArtifacts, true, *ctx.rng);
             q.artifacts.push_back(art);
             q.textVariant = variant;
-            if (art < 0) return kNotReproduced;  // artifactBanned[art] lands before the array (randomArtifacts)
-            (*ctx.artifactBanned)[size_t(art)] = 1;
+            if (!BanQuestArtifact(art, ctx)) return kNotReproduced;  // a negative byte: m_artifactUsed (its text refused)
             if (!SetArtifactQuestText(q, ctx)) return kNotReproduced;
             quest = std::move(q);
         }
@@ -277,14 +295,27 @@ int ReadSeerHut(MapFile& f, SeerHut& hut, std::optional<Quest>& quest, const std
     // The seer's name: N = the number of seer names; the names of the huts read so far are taken; then the
     // (rand() % (N − huts))-th free name (unsigned remainder), N if there is none.
     const uint32_t n = uint32_t(ctx.seerHut->names.size());
-    if (huts.size() >= n) return kNotReproduced;  // rand() % 0; more huts than names cannot be reached without it
     std::vector<uint8_t> free(n, 1);
-    for (const SeerHut& h : huts) {
-        const int32_t k = int8_t(h.name);  // MOVSX: a name >= 128 indexes before the buffer
-        if (k < 0 || uint32_t(k) >= n) return kNotReproduced;
-        free[size_t(k)] = 0;
+    uint32_t taken = uint32_t(huts.size());
+    if (mod::SodSpLoaded() && mod::SodSpSeerBlock(huts.size())) {
+        // SoD_SP's LoHooks 0x574d5c / 0x574df2: the names of huts B-1 .. B+m-2 taken (MOVZX), the divisor N - m.
+        const size_t block = huts.size() / mod::kSodSpSeerBlock * mod::kSodSpSeerBlock;
+        taken = uint32_t(huts.size() % mod::kSodSpSeerBlock);
+        for (size_t j = 0; j < taken; ++j) {
+            const uint32_t k = huts[block - 1 + j].name;
+            if (k >= n) return kNotReproduced;  // past the name table
+            free[k] = 0;
+        }
+        if (n == taken) return kNotReproduced;  // div by 0 (a wrapped divisor N < m below draws as the original)
+    } else {
+        if (huts.size() >= n) return kNotReproduced;  // rand() % 0; more huts than names cannot be reached without it
+        for (const SeerHut& h : huts) {
+            const int32_t k = int8_t(h.name);  // MOVSX: a name >= 128 indexes before the buffer
+            if (k < 0 || uint32_t(k) >= n) return kNotReproduced;
+            free[size_t(k)] = 0;
+        }
     }
-    int32_t r = int32_t(uint32_t(ctx.rng->Next()) % (n - uint32_t(huts.size())));
+    int32_t r = int32_t(uint32_t(ctx.rng->Next()) % (n - taken));  // rng: GOG 0x574a1d
     uint32_t i = 0;
     for (; i < n; ++i)
         if (free[i] && --r < 0) break;

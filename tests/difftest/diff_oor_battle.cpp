@@ -63,7 +63,7 @@ const int32_t kOutside[] = {-596, -596, -596, -596, 150, 151, 160, 181, 555, 556
 
 // The image's creature table (our stacks' stats in the table).
 std::vector<h3::combat::CreatureStats> ImageStats() {
-    const uint8_t* ct = reinterpret_cast<const uint8_t*>(uintptr_t(U32(ref::GogOf(kEngCreatureTraits))));
+    const uint8_t* ct = reinterpret_cast<const uint8_t*>(uintptr_t(U32(ref::Addr{kEngCreatureTraits, 0})));
     std::vector<h3::combat::CreatureStats> stats(h3::game::kCreatureCount);
     for (int i = 0; i < h3::game::kCreatureCount; ++i)
         h3::combat::StatsFromBytes(ct + size_t(i) * h3::combat::kCreatureStatsSize, stats[size_t(i)]);
@@ -99,7 +99,7 @@ TEST(Diff_OorBattle_Probe) {
     if (!st.Ok()) SKIP("no game data");
     cacheguard::Guard guard(st.cache);
     for (const char* name : {"TwCrPort.def", "cprsmall.def"}) {
-        const uint32_t sp = uint32_t(uintptr_t(ref::CallFast<void*>(ref::GogOf(0x55c9c0), name)));
+        const uint32_t sp = uint32_t(uintptr_t(ref::CallFast<void*>(ref::Addr{0x55c9c0, 0}, name)));
         const uint32_t s = U32(sp + 0x1c), seq = U32(s), n = U32(seq), f = U32(seq + 8);
         const int frame = std::strcmp(name, "TwCrPort.def") == 0 ? -594 % int(n) : -594;
         const uint32_t at = f + uint32_t(4 * frame);
@@ -128,8 +128,8 @@ TEST(Diff_OorBattle_CreaturePanel) {
     void* refSmall = uistand::Stand::RefGetFont("smalfont.fnt");
     s.st.SetGlobal(0x698a08, uint32_t(uintptr_t(refSmall)));
     std::vector<uint8_t> cm(kCmSize, 0);
-    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(kEngCombatManager)));
-    uint32_t* quickSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(kEngQuick)));
+    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{kEngCombatManager, 0}));
+    uint32_t* quickSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{kEngQuick, 0}));
     const uint32_t savedCm = *cmSlot, savedQuick = *quickSlot;
     *cmSlot = uint32_t(uintptr_t(cm.data()));
     *quickSlot = 0;
@@ -163,7 +163,7 @@ TEST(Diff_OorBattle_CreaturePanel) {
             uint8_t* e = cm.data() + h3::combat::kStacksOffset + size_t(side) * 21 * h3::combat::kBattleStackSize;
             std::memset(e + h3::combat::kSpellQueueOffset, 0, h3::combat::kSpellQueueSize);
             for (int32_t id : b.stacks[size_t(side)][0].spellQueue)
-                ref::CallThis<void>(ref::GogOf(0x43c810), static_cast<void*>(e + h3::combat::kSpellQueueOffset), &id);
+                ref::CallThis<void>(ref::Addr{0x43c810, 0}, static_cast<void*>(e + h3::combat::kSpellQueueOffset), &id);
         }
         combat_stand::Put32(cm.data() + 0x13300, 1);  // shown
         CombatWindowWorld world;
@@ -253,10 +253,10 @@ TEST(Diff_OorBattle_Results) {
     const std::vector<h3::combat::CreatureStats> stats = ImageStats();
     cacheguard::Guard guard(s.st.cache);
     std::vector<uint8_t> cm(kCmSize, 0);
-    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(kEngCombatManager)));
-    uint8_t* retreatedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::GogOf(kEngRetreated)));
-    uint8_t* surrenderedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::GogOf(kEngSurrendered)));
-    uint32_t* deadlineG = reinterpret_cast<uint32_t*>(uintptr_t(ref::GogOf(kEngDialogDeadline)));
+    uint32_t* cmSlot = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{kEngCombatManager, 0}));
+    uint8_t* retreatedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::Addr{kEngRetreated, 0}));
+    uint8_t* surrenderedG = reinterpret_cast<uint8_t*>(uintptr_t(ref::Addr{kEngSurrendered, 0}));
+    uint32_t* deadlineG = reinterpret_cast<uint32_t*>(uintptr_t(ref::Addr{kEngDialogDeadline, 0}));
     int32_t* resultG = reinterpret_cast<int32_t*>(uintptr_t(crw::kCombatResult));
     const uint32_t savedCm = *cmSlot;
     const uint8_t savedRetreated = *retreatedG, savedSurrendered = *surrenderedG;

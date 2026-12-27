@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 
 #include "h3/map/map_ids.h"
+#include "h3/mod/options.h"
 #include "h3/res/def.h"
 
 namespace h3::map {
@@ -24,9 +26,13 @@ bool MaskBit(uint64_t mask, int32_t dx, int32_t dy) {
     return (mask >> (kTemplateMaskCells - 1 - (dy * kTemplateMaskWidth + dx))) & 1;
 }
 
-// The same for an ObjectDraw's tile byte: dy and dx are its high and low nibbles read as signed (SAR).
-bool TileBit(uint64_t mask, uint8_t tile) {
+// The same for an ObjectDraw's tile byte: dy and dx are its high and low nibbles read as signed (SAR). A save's draw
+// records are loaded raw, so the bit index 47 − (dy·8 + dx) can leave 0..47: there bitset<48>::test throws
+// out_of_range (`cmp esi,30h; jb`, else _Xran GOG 0x41b410) and the game dies - nullopt (ADV-F08).
+std::optional<bool> TileBit(uint64_t mask, uint8_t tile) {
     const int32_t dy = int8_t(tile) >> 4, dx = int8_t(uint8_t(tile << 4)) >> 4;
+    const uint32_t pos = uint32_t(kTemplateMaskCells - 1 - (dy * kTemplateMaskWidth + dx));
+    if (pos >= uint32_t(kTemplateMaskCells)) return std::nullopt;
     return MaskBit(mask, dx, dy);
 }
 
@@ -172,9 +178,13 @@ int CalcCellExtra(MapCell& c, uint8_t flag, MapObjects& s) {
         const ObjectDraw& d = c.draws[k];
         const MapObject& o = s.objects[d.object];
         const ObjectTemplate& t = templates[o.templateIndex];
-        if (TileBit(t.entrances, d.tile)) {
-            // HD+ LoHook #1812 sits on the subtype write (0x505e15); the stand runs the exe without HD Mod.
+        const std::optional<bool> entrance = TileBit(t.entrances, d.tile);  // the trigger test (GOG 0x505758)
+        if (!entrance) return kNotReproduced;
+        if (*entrance) {
+            const int16_t subtype = c.objectSubtype;
             TakeObject(c, d, o, t, flag);
+            // HD+ (LoHook 0x505e15, handler 0x0109d750): without flag the entrance keeps the cell's subtype too.
+            if (!flag && mod::HdMapRules()) c.objectSubtype = subtype;
             c.flags |= kCellEntrance;
             return 0;
         }
@@ -184,7 +194,10 @@ int CalcCellExtra(MapCell& c, uint8_t flag, MapObjects& s) {
             const ObjectDraw& d = c.draws[k];
             const MapObject& o = s.objects[d.object];
             const ObjectTemplate& t = templates[o.templateIndex];
-            if ((pass == 1 || Flaggable(t.type)) && !TileBit(t.passability, d.tile)) {
+            if (pass == 0 && !Flaggable(t.type)) continue;  // hasFlag before the test (GOG 0x50583c, 0x505914)
+            const std::optional<bool> passable = TileBit(t.passability, d.tile);
+            if (!passable) return kNotReproduced;
+            if (!*passable) {
                 TakeObject(c, d, o, t, flag);
                 c.flags = uint16_t((c.flags & (kCellFlagsAll & ~kCellCanDig)) | kCellBlocked);  // cannot dig
                 return 0;
@@ -293,6 +306,7 @@ int InitializeShipyardBoatPositions(MapBody& m, int32_t mapWidth, int32_t mapHei
                 for (const auto& off : kShipyardBoatOffsets) {
                     bx = Signed10(x + off[0]);
                     by = Signed10(y + off[1]);
+                    // Inlined here: type_point::isValid GOG 0x4b1330 (the bounds test below)
                     if (bx < 0 || bx >= mapWidth || by < 0 || by >= mapHeight) continue;
                     const MapCell* w = CellAt(m, (int64_t(Signed4(z)) * m.size + by) * m.size + bx);
                     if (!w) return kNotReproduced;

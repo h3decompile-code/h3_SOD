@@ -92,7 +92,7 @@ TEST(Diff_CombatAttack_Path) {
         // One search in four from an empty open list without storage (net-leftovers): pushCombatPoint's push_back
         // then grows the vector (0x4b3d6d) instead of reusing the capacity an earlier search left. Its own stream.
         if ((uint32_t(it) * 2654435761u >> 10) % 4 == 0) {
-            if (const uint32_t old = U32At(sa + 0x3c)) ref::CallCdecl<void>(0x60ab30, reinterpret_cast<void*>(uintptr_t(old)));
+            if (const uint32_t old = U32At(sa + 0x3c)) ref::CallCdecl<void>(ref::Addr{0x60b0f0, 0} /* GOG 0x60ab30 */, reinterpret_cast<void*>(uintptr_t(old)));
             Put32(sa + 0x3c, 0), Put32(sa + 0x40, 0), Put32(sa + 0x44, 0);
         }
         World ours = w;
@@ -321,6 +321,7 @@ TEST(Diff_CombatAttack_Obstacles) {
             o.ownerSide = int8_t(r() % 2);
             o.triggered = uint8_t(r() % 4 == 0);
             o.damage = int32_t(r() % 200);
+            o.duration = int32_t((it + (&o - b.obstacles.data())) % 4) - 1;
             o.cells.resize(r() % 4);
             for (int8_t& c : o.cells) c = int8_t(int32_t(r() % 7) - 3);
         }
@@ -359,7 +360,7 @@ TEST(Diff_CombatAttack_Obstacles) {
         WriteWorld(s, w);
         // The image's obstacles: DEF stand-ins and templates (count +6, offsets +8).
         std::vector<std::vector<uint8_t>> infos(b.obstacles.size());
-        uint8_t* obs = ImageNew(b.obstacles.size() * 0x18);
+        uint8_t* obs = ImageNew((b.obstacles.size() + 1) * 0x18);  // one more: HD+ writes past the last at a bad index
         for (size_t k = 0; k < b.obstacles.size(); ++k) {
             const Battle::Obstacle& o = b.obstacles[k];
             infos[k].assign(8 + o.cells.size() + 4, 0);
@@ -373,6 +374,7 @@ TEST(Diff_CombatAttack_Obstacles) {
             e[9] = uint8_t(o.ownerSide);
             e[0xa] = o.triggered;
             Put32(e + 0xc, uint32_t(o.damage));
+            Put32(e + 0x10, uint32_t(o.duration));
         }
         Put32(s.cm + kCmObstacles + 4, uint32_t(uintptr_t(obs)));
         Put32(s.cm + kCmObstacles + 8, uint32_t(uintptr_t(obs + b.obstacles.size() * 0x18)));
@@ -424,6 +426,7 @@ TEST(Diff_CombatAttack_Obstacles) {
         for (size_t q = 0; q < b.obstacles.size(); ++q) {
             const bool present = U32At(obs + q * 0x18) != 0;
             if (present != ours.b.obstacles[q].present) d += "obstacle " + Str(int64_t(q)) + " ";
+            if (int32_t(U32At(obs + q * 0x18 + 0x10)) != ours.b.obstacles[q].duration) d += "duration " + Str(int64_t(q)) + " ";
             if (b.obstacles[q].present && !present && defs[q].released != 1) d += "release ";
         }
         k->Check(d.empty(), what + ": " + d);

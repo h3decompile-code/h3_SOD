@@ -313,6 +313,63 @@ TEST(Diff_CsLock) {
     DeleteCriticalSection(&cs);
 }
 
+// getAvailableDiskSpace GOG 0x50c7a0 against app::GetAvailableDiskSpace: the image's GetDiskFreeSpaceA import and our
+// seam both answer from one fake drive - random cluster and sector sizes and free clusters (large ones wrap the
+// 32-bit product), one case in eight a failure (0, whatever the outputs hold) - and the root asked (null in both).
+namespace {
+struct FakeDrive {
+    BOOL ok = TRUE;
+    DWORD sectors = 0, bytes = 0, freeClusters = 0, total = 0;
+    int calls = 0;
+    bool nullRoot = true;
+} g_drive;
+BOOL WINAPI FakeGetDiskFreeSpace(LPCSTR root, LPDWORD sectors, LPDWORD bytes, LPDWORD freeClusters, LPDWORD total) {
+    ++g_drive.calls;
+    g_drive.nullRoot = g_drive.nullRoot && root == nullptr;
+    *sectors = g_drive.sectors;
+    *bytes = g_drive.bytes;
+    *freeClusters = g_drive.freeClusters;
+    *total = g_drive.total;
+    return g_drive.ok;
+}
+}  // namespace
+
+TEST(Diff_AvailableDiskSpace) {
+    if (ref::CurrentBuild() != ref::Build::Gog) SKIP("GOG only");
+    CHECK(ref::HookImport("KERNEL32.dll", "GetDiskFreeSpaceA", reinterpret_cast<const void*>(&FakeGetDiskFreeSpace)));
+    std::mt19937 r(0x50c7a0);
+    int bad = 0, wrapped = 0, low = 0, failed = 0;
+    const int kCases = 4000;
+    for (int c = 0; c < kCases; ++c) {
+        g_drive.ok = r() % 8 ? TRUE : FALSE;
+        g_drive.sectors = c < 4 ? uint32_t(c) : (r() % 4 ? (1u << (r() % 8)) : r());
+        g_drive.bytes = r() % 4 ? (512u << (r() % 4)) : r() % 0x10000;
+        g_drive.freeClusters = r() % 3 == 0 ? r() % 0x400 : (r() % 2 ? r() : r() % 0x1000000);
+        g_drive.total = r();
+        g_drive.calls = 0;
+        const uint32_t ref = ref::CallCdecl<uint32_t>(0x50c7a0);
+        const int refCalls = g_drive.calls;
+        g_drive.calls = 0;
+        const uint32_t ours = app::GetAvailableDiskSpace(
+            reinterpret_cast<app::GetDiskFreeSpaceFn>(&FakeGetDiskFreeSpace));
+        if (ref != ours || refCalls != 1 || g_drive.calls != 1) {
+            if (++bad <= 5)
+                std::printf("  case %d: ok %d %u*%u*%u: ref 0x%x ours 0x%x\n", c, int(g_drive.ok), g_drive.freeClusters,
+                            g_drive.bytes, g_drive.sectors, ref, ours);
+        }
+        if (!g_drive.ok) ++failed;
+        else if (uint64_t(g_drive.freeClusters) * g_drive.bytes * g_drive.sectors > 0xffffffffull) ++wrapped;
+        if (ref < 0x500000) ++low;
+    }
+    ref::HookImport("KERNEL32.dll", "GetDiskFreeSpaceA",
+                    reinterpret_cast<const void*>(GetProcAddress(GetModuleHandleA("KERNEL32.dll"), "GetDiskFreeSpaceA")));
+    std::printf("  getAvailableDiskSpace: %d cases, %d failed, %d wrapped, %d under 5 MB\n", kCases, failed, wrapped,
+                low);
+    CHECK(g_drive.nullRoot);
+    CHECK(failed > 0 && wrapped > 0 && low > 0);
+    CHECK_EQ(bad, 0);
+}
+
 // The object slot traits: the image's constructors (vtable 0x6402c4 terrain, 0x6402d4 all terrains, 0x6402dc
 // category; the field at +4) and destructor (the base's 0x6402cc), and contains over records (TObjectType 0x4c: the
 // recommended terrain mask +0x18, the slot category +0x24) with random masks (whole words too: count reads them all)

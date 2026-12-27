@@ -49,7 +49,7 @@ struct Zone {
     std::vector<Point> boundary;         // +0x3f4: the clipped polygon's vertices
     std::vector<Point> entrances;        // +0x404: connection entrances
 
-    // TRmgZone(slot): the alignment is a random allowed town (rand() over the allowed ones), or -1.
+    // TRmgZone::TRmgZone GOG 0x5329e0 (slot): the alignment is a random allowed town (rand() over the allowed ones), or -1.
     Zone(TemplateZone* slot, Random& rng);
     Zone(const Zone&) = default;
     Zone& operator=(const Zone&) = default;
@@ -176,6 +176,20 @@ struct ZoneLayout : CellGrid {
     int32_t playerIndexMap[kRmgPlayerCount + 1]{-1, -1, -1, -1, -1, -1, -1, -1, -1};  // +1-based template player -> seat
     int32_t townChoices[kRmgPlayerCount]{-1, -1, -1, -1, -1, -1, -1, -1};
     std::vector<std::unique_ptr<Zone>> zones;
+    // m_opaque0f04 (+0xf04..+0xf23), the eight dwords after m_playerIndexMap (+0xee0): the constructor (0x537b10)
+    // leaves them as the heap held them; generate's player map writes them when a slot search runs past the eight
+    // seats (indices 9..16: each player after that takes the next index).
+    int32_t playerIndexTail[kRmgPlayerCount]{-1, -1, -1, -1, -1, -1, -1, -1};
+    bool playerIndexTailSet[kRmgPlayerCount] = {};
+    int32_t nextObjectId = 1;  // m_nextObjectId (+0xf44): the constructor's 1, taken by each new town / object
+    // m_playerIndexMap[index] read unchecked as the original does (index = a template player + 1; a modified
+    // rmg.txt's ownership column reaches past the nine entries, DI2-Q7-2): 9..16 the m_opaque0f04 dwords
+    // generate wrote it, 17..24 m_townChoices (+0xf24), 25 m_nextObjectId (+0xf44). NotReproduced for
+    // the uninitialized dwords (9..16 generate did not write), a negative index and past +0xf44 (the constructor's
+    // request fields, not modelled).
+    int32_t PlayerIndexAt(int32_t index) const;
+    // m_townChoices[player] read unchecked: 8 is m_nextObjectId (+0xf44); NotReproduced past it or below 0.
+    int32_t TownChoiceAt(int32_t player) const;
 };
 
 int32_t RmgDistance(int32_t x1, int32_t y1, int32_t x2, int32_t y2);  // (int)sqrt(dx*dx + dy*dy)

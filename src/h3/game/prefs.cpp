@@ -1,4 +1,5 @@
 #include "h3/game/prefs.h"
+#include "h3/mod/options.h"
 
 #include <cstdio>
 #include <cstring>
@@ -41,6 +42,7 @@ char IdCharacter(int32_t index) {
 int32_t Roll(PrefsHost& host, Random& rng) {
     const int32_t r = rng.Next() % 999999 + 1;
     return int32_t(host.TimeMs() + uint32_t(r));
+    // Inlined here: GameTime::get GOG 0x4f82e0 (host.TimeMs)
 }
 
 // generateUniqueSystemID, inlined into setGameDefaults and checkConfigFile.
@@ -121,6 +123,15 @@ void SetGameDefaults(Prefs& p, PrefsHost& host, Random& rng) {
         host.RegSetValueEx(key, "AppPath", kRegSz, p.regAppPath, uint32_t(std::strlen(p.regAppPath)));
         host.RegCloseKey(key);
     }
+    if (mod::Current().hd.firstRunDefaults) {  // HD's HiHook over the whole function
+        c.window.fullScreen = 0;  // HD's own ini key "Main Game Full Screen", shipped 0
+        constexpr int32_t kHdCombatSpeed = 2;  // the fastest
+        c.combatSpeed = kHdCombatSpeed;
+        c.combatAutoSpells = 0;
+        c.showCombatGrid = c.showCombatMouseHex = c.combatShadeLevel = c.combatArmyInfoLevel = 1;
+        p.firstTimeThrough = 0;
+        mod::NoteChange("HD.Misc.Misc: setGameDefaults");
+    }
 }
 
 void CheckConfigFile(Prefs& p, PrefsHost& host, Random& rng) {
@@ -147,7 +158,10 @@ void CheckConfigFile(Prefs& p, PrefsHost& host, Random& rng) {
     c.window.fullScreen &= 1;
 
     if (c.combatArmyInfoLevel < 0 || c.combatArmyInfoLevel > 2) c.combatArmyInfoLevel = 0;
-    if (c.combatSpeed < 0 || c.combatSpeed > 2) c.combatSpeed = 0;
+    if (c.combatSpeed < 0 || c.combatSpeed > mod::LastCombatSpeed()) {
+        mod::ResetCombatSpeed() = c.combatSpeed;
+        c.combatSpeed = 0;
+    }
     if (c.windowScrollSpeed < 0 || c.windowScrollSpeed > 2) c.windowScrollSpeed = 1;
     if (c.walkSpeed[0] < 2 || c.walkSpeed[0] > 5) c.walkSpeed[0] = 3;
     if (c.walkSpeed[1] <= 0 || c.walkSpeed[1] > 4) c.walkSpeed[1] = 2;
